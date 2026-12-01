@@ -1326,7 +1326,11 @@ impl State<'_> {
                     ));
                 }
             }
-            if self.inputs.iter().all(|input| input.dropped) && !self.inputs.is_empty() {
+            // A linker option is an input of Clang's too.
+            if self.inputs.iter().all(|input| input.dropped)
+                && !self.inputs.is_empty()
+                && self.linker_words.is_empty()
+            {
                 self.error(format_args!("no input files"));
             }
         }
