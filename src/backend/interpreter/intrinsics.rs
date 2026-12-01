@@ -450,8 +450,7 @@ fn convert<const N: usize>(source: &Bytes, count: usize, truncate: bool) -> Byte
 /// `sqrtps` and `sqrtpd`: the correctly rounded square root of each of
 /// `count` lanes of `N` bytes. A NaN comes back quiet, and a negative lane
 /// gives the default NaN, the negative quiet NaN with no payload, whatever
-/// the host's NaN is. Intel SDM Vol. 2B, "SQRTPS"; Vol. 1, §4.8.3.7,
-/// "QNaN Floating-Point Indefinite".
+/// the host's NaN is. Intel SDM Vol. 2B, "SQRTPS"; Vol. 1, §4.8.3.7.
 fn square_roots<const N: usize>(source: &Bytes, count: usize) -> Bytes {
     let mut bytes = [0; 32];
     for index in 0..count {

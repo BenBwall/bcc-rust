@@ -158,7 +158,7 @@ mod tests {
     /// The SSE and SSE2 square roots and conversions to integers over
     /// special inputs in every rounding mode print what GCC's and the
     /// pinned Clang's builds print: the result's bits, `errno`, which stays
-    /// 0 for a negative square root, and FE_INVALID and FE_INEXACT. The
+    /// 0 for a negative square root, and `FE_INVALID` and `FE_INEXACT`. The
     /// interpreter, which models neither another rounding mode nor the
     /// flags, runs the program with `NO_FENV`, against references built
     /// so.
@@ -246,19 +246,27 @@ mod tests {
                 ("wide_pd", "_mm256_sqrt_pd", "vsqrtpd\t%ymm"),
             ] {
                 let mut lines = function_lines(&assembly, function);
-                if lines.iter().any(|line| line.trim_start().starts_with("call")) {
+                if calls(&lines) > 0 {
                     assert_eq!(calls(&lines), 1, "{level} {function}:\n{assembly}");
                     assert!(
-                        lines.iter().any(|line| line.ends_with(&format!("\t{intrinsic}"))),
+                        lines
+                            .iter()
+                            .any(|line| line.ends_with(&format!("\t{intrinsic}"))),
                         "{level} {function}:\n{assembly}"
                     );
                     lines = function_lines(&assembly, intrinsic);
                 }
                 let mnemonic = instruction.split('\t').next().unwrap();
-                assert_eq!(mnemonics(&lines), [mnemonic], "{level} {function}:\n{assembly}");
+                assert_eq!(
+                    mnemonics(&lines),
+                    [mnemonic],
+                    "{level} {function}:\n{assembly}"
+                );
                 assert_eq!(calls(&lines), 0, "{level} {function}:\n{assembly}");
                 assert!(
-                    lines.iter().any(|line| line.trim_start().starts_with(instruction)),
+                    lines
+                        .iter()
+                        .any(|line| line.trim_start().starts_with(instruction)),
                     "{level} {function}:\n{assembly}"
                 );
             }
