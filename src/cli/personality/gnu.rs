@@ -218,6 +218,14 @@ pub(super) fn plan_translated(
     for option in std::mem::take(&mut state.unrecognized) {
         state.error(format_args!("unrecognized command-line option '{option}'"));
     }
+    // zig then checks its linker's arguments and stops at one it refuses,
+    // unless an option it refused stopped it already.
+    if let Some(message) = zig.and_then(|zig| zig.linker_error.as_deref()) {
+        if state.errors == 0 {
+            super::print(&format!("error: {message}\n"), true);
+        }
+        return Err(MainError::Reported(1));
+    }
     // Intel's driver remarks on a debug option that turns optimization off,
     // even before answering a query, and then checks its own options'
     // values.

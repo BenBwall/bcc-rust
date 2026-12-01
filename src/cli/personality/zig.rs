@@ -38,6 +38,8 @@ use super::{
 };
 use crate::target::Target;
 
+mod linker_arguments;
+
 /// The Clang release zig 0.17.1 bundles, which its `--version`,
 /// `-dumpversion` and `__clang_version__` give.
 pub(super) const CLANG_VERSION: &str = "22.1.8";
@@ -53,12 +55,24 @@ pub(super) fn plan(invocation: &Invocation) -> Result<Plan, MainError> {
     while let Some(argument) = arguments.next() {
         translation.argument(argument, &mut arguments)?;
     }
+    // zig checks the linker arguments after the rest, whatever the step, and
+    // bcc's Clang front reports the error after those about the options
+    // before it (`gnu::plan_translated`).
+    let linker_error = translation
+        .missing_operand
+        .take()
+        .or_else(|| linker_arguments::check(&translation.linker_arguments).err());
     // zig answers its linker's `--version` as it reads it, and with nothing
     // to build stops there.
     if translation.linker_version && translation.inputs == 0 {
+        if let Some(message) = linker_error {
+            fatal(format_args!("{message}"));
+            return Err(MainError::Reported(1));
+        }
         return Ok(Plan::default());
     }
-    let defaults = translation.defaults()?;
+    let mut defaults = translation.defaults()?;
+    defaults.linker_error = linker_error;
     gnu::plan_translated(invocation, &translation.out, gnu::Front::Zig(&defaults))
 }
 
@@ -216,6 +230,12 @@ struct Translation {
     /// Whether a linker option asked for the linker's version, which zig
     /// prints at once.
     linker_version:  bool,
+    /// The linker arguments zig checks after the command line, from `-Wl,`,
+    /// `-Xlinker` and `-z` ([`linker_arguments`]).
+    linker_arguments: Vec<String>,
+    /// zig's error about a `-Xlinker` or `-z` that ends the command line
+    /// without its operand.
+    missing_operand:  Option<String>,
 }
 
 impl Translation {
@@ -341,6 +361,28 @@ impl Translation {
                 self.shared = true;
                 self.out.push(argument.clone());
             },
+            // zig reads the operands of `-Xlinker` and `-z` as linker
+            // arguments, never as inputs.
+            | "-Xlinker" | "-z" => {
+                // Missing at the end, zig's error follows those about the
+                // options before, which bcc's Clang front reports.
+                let Some(operand) = rest.next() else {
+                    self.missing_operand = Some(format!("expected parameter after \"{text}\""));
+                    return Ok(());
+                };
+                let operand_text = operand.to_string_lossy();
+                if text == "-z" {
+                    self.linker_arguments.push("-z".into());
+                    self.linker_arguments.push(operand_text.into_owned());
+                } else {
+                    linker_arguments::collect(&operand_text, &mut self.linker_arguments);
+                    if self.linker_version_option(&operand_text) {
+                        return Ok(());
+                    }
+                }
+                self.out.push(argument.clone());
+                self.out.push(operand.clone());
+            },
             | "-x" => {
                 let Some(language) = rest.next() else {
                     fatal(format_args!("expected parameter after \"-x\""));
@@ -383,25 +425,11 @@ impl Translation {
                     self.queries = true;
                 }
                 if let Some(options) = text.strip_prefix("-Wl,") {
-                    // zig's own linker reads these, and answers `--version`
-                    // and `-v` in its own words (`zig ld`), which Meson
-                    // recognizes; a first line naming LLD would make Meson
-                    // take it for LLD.
                     let kept: Vec<&str> = options
                         .split(',')
                         .filter(|option| {
-                            let version = matches!(*option, "--version" | "-v");
-                            if version {
-                                self.linker_version = true;
-                                super::print(
-                                    &format!(
-                                        "zig ld {ZIG_VERSION} (bcc {}; not zig)\n",
-                                        env!("CARGO_PKG_VERSION")
-                                    ),
-                                    false,
-                                );
-                            }
-                            !version
+                            linker_arguments::collect(option, &mut self.linker_arguments);
+                            !self.linker_version_option(option)
                         })
                         .collect();
                     if !kept.is_empty() {
@@ -413,6 +441,26 @@ impl Translation {
             },
         }
         Ok(())
+    }
+
+    /// Whether `option`, a linker argument, asks for the linker's version:
+    /// zig's own linker answers `--version` and `-v` in its own words
+    /// (`zig ld`), which Meson recognizes; a first line naming LLD would
+    /// make Meson take it for LLD. bcc prints it at once and drops the
+    /// option.
+    fn linker_version_option(&mut self, option: &str) -> bool {
+        let version = matches!(option, "--version" | "-v");
+        if version {
+            self.linker_version = true;
+            super::print(
+                &format!(
+                    "zig ld {ZIG_VERSION} (bcc {}; not zig)\n",
+                    env!("CARGO_PKG_VERSION")
+                ),
+                false,
+            );
+        }
+        version
     }
 
     /// An input: a source zig compiles names the module after its stem.
@@ -746,6 +794,7 @@ impl Translation {
             link_after,
             triple: query.llvm_triple(target),
             machine: query.clang_triple.clone(),
+            linker_error: None,
         })
     }
 }
@@ -777,6 +826,10 @@ pub(super) struct Defaults {
     /// What Clang's own driver, which zig runs for `-dumpmachine`, makes of
     /// the `-target` operand.
     pub(super) machine:    String,
+    /// zig's message about the first linker argument it refuses
+    /// ([`linker_arguments::check`]), which it reports once it has read the
+    /// command line.
+    pub(super) linker_error: Option<String>,
 }
 
 impl Defaults {

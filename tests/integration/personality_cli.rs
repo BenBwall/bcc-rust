@@ -14027,6 +14027,42 @@ int g(void) { switch ((enum e)B) { case A: return 1; } return 0; }
         );
     }
 
+    /// zig reads the operands of `-Wl,`, `-Xlinker` and `-z` as its own
+    /// linker's arguments, whatever the step, and refuses one it does not
+    /// know, as zig 0.17.1 does.
+    #[test]
+    fn zig_checks_linker_arguments_in_every_step() {
+        let directory = Directory::new();
+        directory.write("a.c", "int a;\n");
+        directory.write("present.o", "");
+        for arguments in [
+            &["-Xlinker", "--gc-sections"][..],
+            &["-Wl,--gc-sections,-z,now"],
+            &["-z", "now"],
+            &["-Xlinker", "-soname", "-Xlinker", "x"],
+        ] {
+            let output = directory.bcc("--zig-cc-mode", &[&["-c", "a.c"], arguments].concat());
+            succeeds(&output);
+            assert_eq!(stderr(&output), "", "{arguments:?}");
+        }
+        for (arguments, message) in [
+            (&["-Xlinker", "missing.o"][..], "unsupported linker arg: missing.o"),
+            (&["-Xlinker", "present.o"], "unsupported linker arg: present.o"),
+            (&["-Wl,--bogus"], "unsupported linker arg: --bogus"),
+            (&["-Xlinker", "-soname"], "expected parameter after -soname"),
+            (&["-z", "bogus"], "unsupported linker extension flag: -z bogus"),
+            (&["-Xlinker"], "expected parameter after \"-Xlinker\""),
+            // zig refuses an option it does not know before it checks the
+            // linker arguments.
+            (&["--", "-Xlinker", "missing.o"], "unknown clang option: \"--\""),
+            (&["--", "-Xlinker"], "unknown clang option: \"--\""),
+        ] {
+            let output = directory.bcc("--zig-cc-mode", &[&["-c", "a.c"], arguments].concat());
+            assert_eq!(output.status.code(), Some(1), "{arguments:?}");
+            assert_eq!(stderr(&output), format!("error: {message}\n"), "{arguments:?}");
+        }
+    }
+
     /// Clang reports the linker options and the options of the link that a
     /// command line which does not link leaves unused, the linker inputs
     /// first and in order with the input files, then the other unused
