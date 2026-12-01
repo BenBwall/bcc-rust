@@ -14063,6 +14063,25 @@ int g(void) { switch ((enum e)B) { case A: return 1; } return 0; }
         }
     }
 
+    /// An option that ends the command line without its operand: GCC and
+    /// Clang say so in their own words, and only that (GCC 14, Clang 23).
+    #[test]
+    fn missing_operands_are_reported_as_gcc_and_clang_report_them() {
+        let directory = Directory::new();
+        directory.write("a.c", "int a;\n");
+        for (mode, expected) in [
+            ("--gcc-mode", "gcc: error: missing argument to '-Xlinker'\n"),
+            (
+                "--clang-mode",
+                "clang: error: argument to '-Xlinker' is missing (expected 1 value)\n",
+            ),
+        ] {
+            let output = directory.bcc(mode, &["-c", "a.c", "-Xlinker"]);
+            assert_eq!(output.status.code(), Some(1), "{mode}");
+            assert_eq!(stderr(&output), expected, "{mode}");
+        }
+    }
+
     /// Clang reports the linker options and the options of the link that a
     /// command line which does not link leaves unused, the linker inputs
     /// first and in order with the input files, then the other unused
