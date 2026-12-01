@@ -203,9 +203,9 @@ mod tests {
 
     /// The native back end emits `_mm_sqrt_ps`, `_mm256_sqrt_ps` (and its
     /// `double` form) and `_mm_cvtps_epi32` as one instruction each, with no
-    /// call and no scalar square root, and splits a 32-byte square root in
-    /// a function without AVX into two `sqrtps`. Freestanding, so the
-    /// headers need no C library.
+    /// call and no other square root or conversion, and splits a 32-byte
+    /// square root in a function without AVX into two `sqrtps`.
+    /// Freestanding, so the headers need no C library.
     #[test]
     fn native_square_roots_and_conversions_are_one_instruction() {
         let source = temporary("one-instruction.c");
@@ -237,29 +237,64 @@ mod tests {
             ]);
             assert!(output.status.success(), "{level}: {}", text(&output.stderr));
             let assembly = text(&output.stdout);
-            let count = |mnemonic: &str| {
-                assembly
-                    .lines()
-                    .filter(|line| line.split_whitespace().next() == Some(mnemonic))
-                    .count()
-            };
-            for (mnemonic, expected) in [
-                ("sqrtps", 3),
-                ("cvtps2dq", 1),
-                ("vsqrtps", 1),
-                ("vsqrtpd", 1),
-                ("sqrtss", 0),
-                ("sqrtsd", 0),
-                ("call", 0),
+            // -O0 calls the header's intrinsic, whose body holds the
+            // instruction; -O2 inlines it (and keeps its definition).
+            for (function, intrinsic, instruction) in [
+                ("root", "_mm_sqrt_ps", "sqrtps\t%xmm"),
+                ("convert", "_mm_cvtps_epi32", "cvtps2dq\t%xmm"),
+                ("wide", "_mm256_sqrt_ps", "vsqrtps\t%ymm"),
+                ("wide_pd", "_mm256_sqrt_pd", "vsqrtpd\t%ymm"),
             ] {
-                assert_eq!(count(mnemonic), expected, "{level} {mnemonic}:\n{assembly}");
+                let mut lines = function_lines(&assembly, function);
+                if lines.iter().any(|line| line.trim_start().starts_with("call")) {
+                    assert_eq!(calls(&lines), 1, "{level} {function}:\n{assembly}");
+                    assert!(
+                        lines.iter().any(|line| line.ends_with(&format!("\t{intrinsic}"))),
+                        "{level} {function}:\n{assembly}"
+                    );
+                    lines = function_lines(&assembly, intrinsic);
+                }
+                let mnemonic = instruction.split('\t').next().unwrap();
+                assert_eq!(mnemonics(&lines), [mnemonic], "{level} {function}:\n{assembly}");
+                assert_eq!(calls(&lines), 0, "{level} {function}:\n{assembly}");
+                assert!(
+                    lines.iter().any(|line| line.trim_start().starts_with(instruction)),
+                    "{level} {function}:\n{assembly}"
+                );
             }
-            assert!(
-                assembly.contains("vsqrtps\t%ymm") && assembly.contains("vsqrtpd\t%ymm"),
-                "{level}:\n{assembly}"
-            );
+            let halves = function_lines(&assembly, "halves");
+            assert_eq!(mnemonics(&halves), ["sqrtps"; 2], "{level}:\n{assembly}");
+            assert_eq!(calls(&halves), 0, "{level}:\n{assembly}");
         }
         std::fs::remove_file(source).unwrap();
+    }
+
+    /// The square root and conversion mnemonics among `lines`.
+    fn mnemonics<'a>(lines: &[&'a str]) -> Vec<&'a str> {
+        lines
+            .iter()
+            .filter_map(|line| line.split_whitespace().next())
+            .filter(|mnemonic| mnemonic.contains("sqrt") || mnemonic.contains("cvt"))
+            .collect()
+    }
+
+    /// The number of calls among `lines`.
+    fn calls(lines: &[&str]) -> usize {
+        lines
+            .iter()
+            .filter(|line| line.trim_start().starts_with("call"))
+            .count()
+    }
+
+    /// The lines of the function `name` in `assembly`, after its label up
+    /// to its `.size` directive.
+    fn function_lines<'a>(assembly: &'a str, name: &str) -> Vec<&'a str> {
+        let label = format!("{name}:");
+        let mut lines = assembly.lines().skip_while(|line| *line != label);
+        assert!(lines.next().is_some(), "no function {name}:\n{assembly}");
+        lines
+            .take_while(|line| !line.trim_start().starts_with(".size"))
+            .collect()
     }
 
     /// The bcc arms of the intrinsic programs, with their extra macros:
@@ -631,12 +666,15 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(_xgetbv(0)), long long), 
     ];
 
     /// The output of `source` built by `compiler` with `extra` arguments
-    /// (macros, more sources and objects) at -O0.
+    /// (macros, more sources, objects and libraries) at -O0. The arguments
+    /// follow `source`, so a library such as `-lm` resolves its references
+    /// under a linker that defaults to `--as-needed`, as Ubuntu's GCC does.
     fn build_and_run(compiler: &str, source: &str, extra: &[&str]) -> String {
         let executable = temporary("reference.exe");
         let built = Command::new(compiler)
+            .arg(source)
             .args(extra)
-            .args([source, "-O0", "-w", "-o"])
+            .args(["-O0", "-w", "-o"])
             .arg(&executable)
             .output()
             .unwrap();
