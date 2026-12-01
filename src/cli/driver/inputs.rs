@@ -28,6 +28,10 @@ pub(super) enum Input<'a> {
     Assembly(Assembly<'a>),
     /// An object, archive or library file, or a linker option.
     Link(&'a OsStr),
+    /// The operand of a `-Xlinker` option, which goes to the linker as it
+    /// is: it is never an input file of its own, even where it names one
+    /// or is spelled `-Xlinker`.
+    LinkerOperand(&'a OsStr),
 }
 
 impl<'a> Input<'a> {
@@ -45,7 +49,9 @@ impl<'a> Input<'a> {
             | Self::C(Source::File(path) | Source::Preprocessed(path)) if path != Path::new("-") =>
                 Some(path),
             | Self::Assembly(assembly) => Some(assembly.path),
-            | Self::Link(name) if !name.to_string_lossy().starts_with('-') => Some(Path::new(name)),
+            | Self::Link(name) | Self::LinkerOperand(name)
+                if !name.to_string_lossy().starts_with('-') =>
+                Some(Path::new(name)),
             | _ => None,
         }
     }
@@ -113,17 +119,12 @@ pub(super) fn ordered_inputs<'a>(
     }
     enum Item<'a> {
         File(&'a Path),
-        Link(&'a OsStr),
+        Link(Input<'a>),
         Language(&'a str),
     }
     if let Some(text) = &args.input.input {
         let mut inputs = Vec::from([Input::C(Source::Text(text))]);
-        inputs.extend(
-            args.driver
-                .link_option
-                .iter()
-                .map(|option| Input::Link(option.as_ref())),
-        );
+        inputs.extend(link_options(&args.driver.link_option));
         return Ok(inputs);
     }
     let indices = |id: &str| matches.indices_of(id).into_iter().flatten();
@@ -132,8 +133,8 @@ pub(super) fn ordered_inputs<'a>(
         .map(|(index, path)| (index, Item::File(path)))
         .chain(
             indices("link_option")
-                .zip(&args.driver.link_option)
-                .map(|(index, option)| (index, Item::Link(option.as_ref()))),
+                .zip(link_options(&args.driver.link_option))
+                .map(|(index, option)| (index, Item::Link(option))),
         )
         .chain(
             indices("language")
@@ -156,7 +157,7 @@ pub(super) fn ordered_inputs<'a>(
                     | _ => return Err(MainError::LanguageNotRecognized(name.into())),
                 };
             },
-            | Item::Link(option) => inputs.push(Input::Link(option)),
+            | Item::Link(option) => inputs.push(option),
             | Item::File(path) => inputs.push(match language {
                 | Some(Language::C) => Input::C(Source::File(path)),
                 | Some(Language::Preprocessed) => Input::C(Source::Preprocessed(path)),
@@ -170,13 +171,29 @@ pub(super) fn ordered_inputs<'a>(
     }
     if !args.input.link_only
         && inputs.iter().all(|input| {
-            matches!(input, Input::Link(option)
+            matches!(input, Input::Link(option) | Input::LinkerOperand(option)
             if option.to_string_lossy().starts_with('-'))
         })
     {
         return Err(MainError::Driver("no input files"));
     }
     Ok(inputs)
+}
+
+/// The linker options in order, each the command line gave as an option:
+/// the word after `-Xlinker` is its operand, so `-Xlinker -Xlinker x`
+/// passes `-Xlinker` itself and leaves `x` an input again, as GCC reads it.
+/// A file named `-Xlinker` comes from the input files and takes no operand.
+fn link_options(options: &[String]) -> impl Iterator<Item = Input<'_>> {
+    let mut operand = false;
+    options.iter().map(move |option| {
+        if std::mem::take(&mut operand) {
+            Input::LinkerOperand(option.as_ref())
+        } else {
+            operand = option == "-Xlinker";
+            Input::Link(option.as_ref())
+        }
+    })
 }
 
 /// The input `path` is without `-x`: `-` (stdin), `.c` and `.h` are C, `.i`
@@ -213,7 +230,7 @@ pub(in crate::cli) fn kind(path: &Path) -> InputKind {
         | Input::Assembly(assembly) => InputKind::Assembly {
             preprocessed: assembly.preprocessed(),
         },
-        | Input::Link(_) => InputKind::Link,
+        | Input::Link(_) | Input::LinkerOperand(_) => InputKind::Link,
     }
 }
 

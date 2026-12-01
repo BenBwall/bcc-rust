@@ -98,7 +98,7 @@ pub(super) fn run(args: &Cli, matches: &ArgMatches) -> Result<i32, MainError> {
     }
     let sources = inputs
         .iter()
-        .filter(|input| !matches!(input, Input::Link(_)))
+        .filter(|input| !matches!(input, Input::Link(_) | Input::LinkerOperand(_)))
         .count();
     let stage = if args.driver.preprocess || args.driver.dependencies.is_some() {
         Stage::Preprocess
@@ -131,17 +131,11 @@ pub(super) fn run(args: &Cli, matches: &ArgMatches) -> Result<i32, MainError> {
     }
     let mut status = 0;
     if stage != Stage::Link {
-        // `-Xlinker`'s operand is passed to the linker as it is, never read
-        // as a file: GCC says nothing about it, Clang only that `-Xlinker`
-        // went unused.
-        let mut operand = false;
+        // `-Xlinker`'s operand (`Input::LinkerOperand`) is passed to the
+        // linker as it is, never read as a file: GCC says nothing about it,
+        // Clang only that `-Xlinker` went unused.
         for input in &inputs {
-            let follows_xlinker = std::mem::take(&mut operand);
-            if let Input::Link(name) = input {
-                operand = !follows_xlinker && *name == "-Xlinker";
-            }
             if let Input::Link(name) = input
-                && !follows_xlinker
                 && !name.to_string_lossy().starts_with('-')
             {
                 report(
@@ -245,7 +239,7 @@ pub(super) fn run(args: &Cli, matches: &ArgMatches) -> Result<i32, MainError> {
             for input in &inputs {
                 let extension = if stage == Stage::Assemble { "s" } else { "o" };
                 match *input {
-                    | Input::Link(_) => {},
+                    | Input::Link(_) | Input::LinkerOperand(_) => {},
                     | Input::Assembly(assembly) =>
                         if stage == Stage::Compile {
                             let object = output_or_stem(output, assembly.path, extension)?;

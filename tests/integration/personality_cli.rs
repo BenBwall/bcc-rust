@@ -13901,6 +13901,23 @@ int g(void) { switch ((enum e)B) { case A: return 1; } return 0; }
             "{}",
             stderr(&output)
         );
+        // A file named `-Xlinker` after `--` is an input like any other, and
+        // takes no operand: the input after it is still one.
+        directory.write("-Xlinker", "");
+        directory.write("present.o", "");
+        let output = directory.bcc("", &["-c", "a.c", "--", "-Xlinker", "missing.o"]);
+        assert_eq!(output.status.code(), Some(1));
+        assert_eq!(
+            stderr(&output),
+            "warning: missing.o: linker input file unused because linking not done\n\
+             error: missing.o: linker input file not found: No such file or directory\n"
+        );
+        let output = directory.bcc("", &["-c", "a.c", "--", "-Xlinker", "present.o"]);
+        succeeds(&output);
+        assert_eq!(
+            stderr(&output),
+            "warning: present.o: linker input file unused because linking not done\n"
+        );
     }
 
     /// Clang reports the linker options and the options of the link that a
