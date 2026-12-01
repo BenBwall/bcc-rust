@@ -43,7 +43,7 @@ pub(super) const CLANG_VERSION: &str = "23.1.1";
 
 /// Translates an `icx` command line.
 pub(super) fn plan(invocation: &Invocation) -> Result<Plan, MainError> {
-    let arguments = without_empty_arguments(&invocation.arguments);
+    let arguments = without_dropped_empty_arguments(&invocation.arguments);
     let expanded = gnu::expand_response_files(invocation, &arguments, Compiler::Clang)?;
     let mut translation = Translation::default();
     let mut arguments = expanded.iter().peekable();
@@ -70,10 +70,51 @@ pub(super) fn plan(invocation: &Invocation) -> Result<Plan, MainError> {
     gnu::plan_translated(invocation, &translation.out, gnu::Front::Icx(&defaults))
 }
 
-/// The command line as Intel's wrappers, `icx` and `icx-cl`, hand it on:
-/// without its empty arguments, which they drop before any option reads
-/// them, so `-Xlinker ''` takes the argument after the empty one, or none.
-/// An empty argument a response file gives stays.
+/// The command line as `icx` hands it on, without the empty arguments it
+/// drops before any option reads them ([`without_empty_arguments`]), except
+/// an empty `-Xlinker` operand with another argument after it, which bcc
+/// reads as Clang does.
+///
+/// Intel's wrapper would give `-Xlinker` the next argument instead, for the
+/// link: `-Xlinker '' -shared` hands `-shared` to GNU ld, which `icx` links
+/// with and which accepts it. bcc links with LLD, which refuses `-shared`
+/// beside `-pie`, and `-flto` outright; read as Clang reads it, the empty
+/// operand goes to the linker, which ignores it, and `-shared` stays the
+/// driver's. Every other empty argument goes as in `icx`, with nothing
+/// after it too: `icx -c a.c -Xlinker ''` reports `-Xlinker`'s operand
+/// missing. Clang's options that take the next argument
+/// ([`gnu::SEPARATE_OPERANDS`]) tell a `-Xlinker` from an operand spelled
+/// so.
+fn without_dropped_empty_arguments(arguments: &[OsString]) -> Vec<OsString> {
+    let mut kept = Vec::with_capacity(arguments.len());
+    // The option before, which takes the next argument as its operand.
+    let mut option = None;
+    for (at, argument) in arguments.iter().enumerate() {
+        if argument.is_empty() {
+            if option == Some("-Xlinker") && arguments[at + 1..].iter().any(|next| !next.is_empty())
+            {
+                kept.push(argument.clone());
+                option = None;
+            }
+            continue;
+        }
+        option = match (option, argument.to_str()) {
+            | (None, Some(text)) => gnu::SEPARATE_OPERANDS
+                .into_iter()
+                .find(|option| *option == text),
+            | _ => None,
+        };
+        kept.push(argument.clone());
+    }
+    kept
+}
+
+/// The command line as Intel's wrappers hand it on: without its empty
+/// arguments, which they drop before any option reads them, so
+/// `-Xlinker ''` takes the argument after the empty one, or none. An empty
+/// argument a response file gives stays. `icx-cl` drops them all: the
+/// argument after an empty `-Xlinker` operand then reaches bcc's
+/// `lld-link` as it reaches the linker Intel's driver runs.
 pub(super) fn without_empty_arguments(arguments: &[OsString]) -> Vec<OsString> {
     arguments
         .iter()
