@@ -2426,9 +2426,9 @@ the BMI, BMI2 and LZCNT intrinsics as plain C over `__builtin_ctz`,
 LZCNT of zero are the operand's width, BEXTR's start and length and BZHI's
 index may exceed it, PDEP and PEXT loop over the mask's set bits, and MULX
 widens to `unsigned __int128`. Through LLVM at -O2, a caller with the
-feature gets TZCNT, LZCNT, ANDN, BLSI, BLSMSK, BLSR, BZHI and MULX selected
-from that C; PDEP and PEXT stay loops, and the native back end and the
-interpreter run the C as written. Each identity gets its compiler's
+feature gets TZCNT, LZCNT, ANDN, BLSI, BLSMSK, BLSR and MULX selected from
+that C; BEXTR and BZHI become shifts and masks, PDEP and PEXT stay loops,
+and the native back end and the interpreter run the C as written. Each identity gets its compiler's
 surface. Under the Clang identity (and clang-cl), as in Clang 23, any
 caller may count trailing and leading zeros (`__tzcnt_u16/32/64`,
 `_tzcnt_u32/64`, `_mm_tzcnt_32/64`, `_lzcnt_u32/64`, `__lzcnt32`, and the
