@@ -13,6 +13,8 @@
 //! named instructions in their SSE and VEX forms and `_xgetbv`, and
 //! `x86_sqrt_conversions.c` the square roots and conversions to integers,
 //! with `errno` and the exception flags, in every rounding mode,
+//! `x86_sqrt_discarded_lanes.c` the flags of square roots whose lanes go
+//! unused,
 //! `avx_target_abi_callee.c` with
 //! `avx_target_abi_caller.c` the vectors of functions whose `target`
 //! attribute turns AVX on, linked with either compiler's half, as
@@ -197,6 +199,47 @@ mod tests {
                 let context = format!("{identity} {defines:?} {flags:?}");
                 let stdout = run_arm(identity, &source, defines, &flags, &context);
                 assert_lines(&stdout, &expected, &context);
+            }
+        }
+    }
+
+    /// Each SSE square root raises `FE_INVALID` for a negative lane the
+    /// program never reads, on LLVM and the native back end at -O0 and
+    /// -O2, under both identities, as the pinned Clang's build does, where
+    /// LLVM would delete an `llvm.sqrt` with its unused lanes. Under GCC's
+    /// `-fsignaling-nans` a discarded `_mm_cvtps_epi32` and a generic
+    /// square root keep the flag too.
+    #[test]
+    fn discarded_square_root_lanes_raise_their_exceptions() {
+        if !cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        )) {
+            return;
+        }
+        let source = fixture("x86_sqrt_discarded_lanes.c");
+        let expected = "sqrt_ps 2 1\nsqrt_pd 2 1\nsqrt_ss 2 1\nsqrt_sd 2 1\n";
+        let clang = build_and_run("target/llvm/bin/clang", &source, &["-lm"]);
+        assert_eq!(clang, expected, "the pinned Clang");
+        let signaling = format!("{expected}cvtps2dq 0 1\nelementwise 2 1\n");
+        let arms: [(&str, &[&str], &str); 3] = [
+            ("--compiler-identity=clang", &[], expected),
+            ("--compiler-identity=gcc", &[], expected),
+            (
+                "--compiler-identity=gcc",
+                &["-fsignaling-nans", "-DSIGNALING"],
+                &signaling,
+            ),
+        ];
+        for (identity, extra, expected) in arms {
+            for backend in ["--backend=llvm", "--backend=native"] {
+                for level in ["-O0", "-O2"] {
+                    let flags = [extra, &[backend, level, "-lm"]].concat();
+                    let context = format!("{identity} {flags:?}");
+                    let stdout = run_arm(identity, &source, &[], &flags, &context);
+                    assert_lines(&stdout, expected, &context);
+                }
             }
         }
     }
