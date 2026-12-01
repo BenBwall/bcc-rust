@@ -221,6 +221,7 @@ impl<'a, 'id, 'm> Emitter<'a, 'id, 'm, '_> {
             entry: function.entry,
             naked_frame,
             function: self.functions[id.index()],
+            avx: api.avx(function.target),
             blocks: &blocks,
             slots: &slots,
             values,
@@ -531,6 +532,9 @@ struct BodyBuilder<'a, 'id, 'm, 'ir> {
     /// The bytes a naked function's body keeps below the entry `%rsp`.
     naked_frame: u64,
     function:    Val<'id>,
+    /// Whether the function has AVX, so that an instruction emitted as
+    /// assembly takes its VEX form, as LLVM's own do there.
+    avx:         bool,
     blocks:      &'a [Option<api::Block<'id>>],
     slots:       &'a [Val<'id>],
     values:      ArenaVec<'a, Option<Val<'id>>>,
@@ -1219,7 +1223,24 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
         };
         let mut overloads = ArenaVec::with_capacity_in(2, self.emitter.arena);
         overloads.extend([result, operand].into_iter().flatten());
-        let call = self.intrinsic(signature.llvm, &values, &overloads);
+        let call = if let Some(mnemonic) = self.assembled(intrinsic) {
+            self.instruction_asm(intrinsic, mnemonic, &values)
+        } else if signature.llvm == "llvm.sqrt"
+            && let Some(IntrinsicOperand::Scalar(lane) | IntrinsicOperand::Vector(lane, _)) =
+                signature.result
+            && self.strict(&[lane])
+        {
+            // `__builtin_elementwise_sqrt` keeps its exceptions under
+            // `-fsignaling-nans`, as every floating operation does there.
+            self.constrained(
+                "llvm.experimental.constrained.sqrt",
+                &values,
+                true,
+                &overloads,
+            )
+        } else {
+            self.intrinsic(signature.llvm, &values, &overloads)
+        };
         match (signature.result, destination) {
             | (Some(IntrinsicOperand::Vector(..)), Some(destination)) => {
                 let store = api.store(call, self.value(destination)?);
@@ -1229,6 +1250,96 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
             | (Some(IntrinsicOperand::Scalar(_)), _) => Ok(Some(call)),
             | _ => Ok(None),
         }
+    }
+
+    /// The mnemonic of a named instruction the function runs as assembly,
+    /// if it does: GCC's square roots always, since they keep their
+    /// exceptions as GCC's do, and under `-fsignaling-nans` the conversions
+    /// to integers too, which keep them there as the rest of the
+    /// function's floating operations do ([`strict`]).
+    ///
+    /// LLVM deletes or moves an unused `llvm.sqrt` or conversion, together
+    /// with its exceptions, since its default floating-point environment
+    /// makes their flags unobservable (LangRef, "Floating-Point
+    /// Environment"). Its constrained intrinsics keep them, but only in a
+    /// `strictfp` function whose floating operations are all constrained
+    /// (LangRef, "Constrained Floating-Point Intrinsics"), which would cost
+    /// the rest of a function that takes a square root its optimization.
+    /// The assembly computes the same result, and LLVM neither deletes it
+    /// nor moves it past a call that may read the flags.
+    const fn assembled(&self, intrinsic: Intrinsic) -> Option<&'static str> {
+        let strict = self.emitter.strict;
+        Some(match intrinsic {
+            | Intrinsic::SqrtPsStrict => "sqrtps",
+            | Intrinsic::SqrtPdStrict => "sqrtpd",
+            | Intrinsic::SqrtSsStrict => "sqrtss",
+            | Intrinsic::SqrtSdStrict => "sqrtsd",
+            | Intrinsic::CvtPs2dq | Intrinsic::CvtPs2dq256 if strict => "cvtps2dq",
+            | Intrinsic::CvttPs2dq | Intrinsic::CvttPs2dq256 if strict => "cvttps2dq",
+            | Intrinsic::CvtPd2dq | Intrinsic::CvtPd2dq256 if strict => "cvtpd2dq",
+            | Intrinsic::CvttPd2dq | Intrinsic::CvttPd2dq256 if strict => "cvttpd2dq",
+            | Intrinsic::CvtSs2si | Intrinsic::CvtSs2si64 if strict => "cvtss2si",
+            | Intrinsic::CvttSs2si | Intrinsic::CvttSs2si64 if strict => "cvttss2si",
+            | Intrinsic::CvtSd2si | Intrinsic::CvtSd2si64 if strict => "cvtsd2si",
+            | Intrinsic::CvttSd2si | Intrinsic::CvttSd2si64 if strict => "cvttsd2si",
+            | _ => return None,
+        })
+    }
+
+    /// The instruction `mnemonic` on the loaded `operands`, as assembly
+    /// with side effects that touch only memory nothing else names, as a
+    /// constrained intrinsic's do: its VEX form where the function has AVX
+    /// or the operand is 32 bytes. `sqrtss` and `sqrtsd` work in the
+    /// operand's own register, whose other lanes they keep.
+    fn instruction_asm(
+        &self,
+        intrinsic: Intrinsic,
+        mnemonic: &str,
+        operands: &[Val<'id>],
+    ) -> Val<'id> {
+        let api = self.emitter.api;
+        let arena = self.emitter.arena;
+        let signature = intrinsic.signature();
+        let wide = signature
+            .operands
+            .iter()
+            .any(|operand| operand.vector_bytes().is_some_and(|bytes| bytes > 16));
+        let v = if self.avx || wide { "v" } else { "" };
+        let merges = matches!(intrinsic, Intrinsic::SqrtSsStrict | Intrinsic::SqrtSdStrict);
+        let (template, constraints) = match (merges, api.intel_syntax()) {
+            | (true, _) if v.is_empty() => (format_in!(arena, "{mnemonic} $0, $0"), "=x,0"),
+            | (true, _) => (format_in!(arena, "v{mnemonic} $0, $0, $0"), "=x,0"),
+            | (false, false) => (
+                format_in!(arena, "{v}{mnemonic} $1, $0"),
+                result_constraint(signature.result),
+            ),
+            | (false, true) => (
+                format_in!(arena, "{v}{mnemonic} $0, $1"),
+                result_constraint(signature.result),
+            ),
+        };
+        let vector = |lane: Type, count: u8| api.vector(api.ty(lane), u32::from(count));
+        let result = match signature.result {
+            | Some(IntrinsicOperand::Vector(lane, count)) => vector(lane, count),
+            | Some(IntrinsicOperand::Scalar(ty)) => api.ty(ty),
+            | None => api.void(),
+        };
+        let mut parameters = ArenaVec::with_capacity_in(signature.operands.len(), arena);
+        parameters.extend(signature.operands.iter().map(|&operand| match operand {
+            | IntrinsicOperand::Vector(lane, count) => vector(lane, count),
+            | IntrinsicOperand::Scalar(ty) => api.ty(ty),
+        }));
+        let ty = api.signature(result, &parameters, false);
+        let asm = api.inline_asm(ty, &template, constraints, true);
+        let call = api.call(ty, asm, operands);
+        // `memory(inaccessiblemem: readwrite)`: read-write (3) for the
+        // inaccessible location, LLVM's second, and no other effect.
+        let effects = [
+            api.indexed_attribute(u32::MAX, "nounwind", 0, None),
+            api.indexed_attribute(u32::MAX, "memory", 3 << 2, None),
+        ];
+        api.add_attributes(call, &effects, true);
+        call
     }
 
     fn call(
@@ -1672,5 +1783,15 @@ impl<'s> IncomingEdges<'s> {
         self.order[start..end]
             .iter()
             .map(|&index| self.edges[index as usize])
+    }
+}
+
+/// The constraints of an instruction emitted as assembly on its operand in
+/// an XMM or YMM register: its result in one too, or in a general register
+/// for a conversion to an integer.
+const fn result_constraint(result: Option<IntrinsicOperand>) -> &'static str {
+    match result {
+        | Some(IntrinsicOperand::Scalar(_)) => "=r,x",
+        | _ => "=x,x",
     }
 }

@@ -205,6 +205,19 @@ intrinsics! {
     SqrtPd = "x86.sqrtpd" => overloaded(sig(Some(F64X2), &[F64X2], None, "llvm.sqrt")),
     SqrtPs256 = "x86.sqrtps256" => overloaded(sig(Some(F32X8), &[F32X8], None, "llvm.sqrt")),
     SqrtPd256 = "x86.sqrtpd256" => overloaded(sig(Some(F64X4), &[F64X4], None, "llvm.sqrt")),
+    /// The square roots of GCC's `__builtin_ia32_sqrtps` and its kin, which
+    /// `<xmmintrin.h>` and `<emmintrin.h>` call: the instruction itself,
+    /// raising the invalid-operation and precision exceptions where the
+    /// program runs it, even for a lane nothing reads, as GCC keeps it
+    /// under its default `-ftrapping-math`. `sqrtss` and `sqrtsd` take lane
+    /// 0's root and keep the other lanes. The LLVM back end emits the
+    /// instruction as assembly with side effects rather than the `llvm.sqrt`
+    /// named here, which LLVM deletes with its unused lanes. Intel SDM Vol.
+    /// 2B, "SQRTPS", "SQRTPD", "SQRTSS", "SQRTSD".
+    SqrtPsStrict = "x86.sqrtps_strict" => sig(Some(F32X4), &[F32X4], None, "llvm.sqrt"),
+    SqrtPdStrict = "x86.sqrtpd_strict" => sig(Some(F64X2), &[F64X2], None, "llvm.sqrt"),
+    SqrtSsStrict = "x86.sqrtss_strict" => sig(Some(F32X4), &[F32X4], None, "llvm.sqrt"),
+    SqrtSdStrict = "x86.sqrtsd_strict" => sig(Some(F64X2), &[F64X2], None, "llvm.sqrt"),
     /// The base raised to the `i32` exponent by repeated squaring, the
     /// reciprocal for a negative one, as libgcc's and compiler-rt's
     /// `__powisf2`, `__powidf2`, `__powixf2` and `__powitf2` compute it:

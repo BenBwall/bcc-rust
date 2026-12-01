@@ -117,6 +117,12 @@ impl Selector<'_, '_, '_> {
             | Intrinsic::CvttSs2si64
             | Intrinsic::CvttSd2si
             | Intrinsic::CvttSd2si64 => self.scalar_conversion(intrinsic, form, operands, result),
+            // `sqrtss` and `sqrtsd` have no VEX form here: the SSE one on
+            // the operand's own register keeps its other lanes.
+            | Intrinsic::SqrtSsStrict | Intrinsic::SqrtSdStrict => {
+                let op = vector_op(intrinsic);
+                self.vector_operation(op, VectorForm::Sse, 0, operands, destination);
+            },
             // Without AVX, a 32-byte square root is one on each half, as
             // LLVM legalizes `llvm.sqrt.v8f32` for SSE.
             | Intrinsic::SqrtPs256 | Intrinsic::SqrtPd256 if !self.avx => {
@@ -383,8 +389,10 @@ fn vector_op(intrinsic: Intrinsic) -> VectorOp {
         | Intrinsic::CvtPd2dq | Intrinsic::CvtPd2dq256 => VectorOp::CvtPd2dq,
         | Intrinsic::CvttPs2dq | Intrinsic::CvttPs2dq256 => VectorOp::CvttPs2dq,
         | Intrinsic::CvttPd2dq | Intrinsic::CvttPd2dq256 => VectorOp::CvttPd2dq,
-        | Intrinsic::SqrtPs | Intrinsic::SqrtPs256 => VectorOp::SqrtPs,
-        | Intrinsic::SqrtPd | Intrinsic::SqrtPd256 => VectorOp::SqrtPd,
+        | Intrinsic::SqrtPs | Intrinsic::SqrtPs256 | Intrinsic::SqrtPsStrict => VectorOp::SqrtPs,
+        | Intrinsic::SqrtPd | Intrinsic::SqrtPd256 | Intrinsic::SqrtPdStrict => VectorOp::SqrtPd,
+        | Intrinsic::SqrtSsStrict => VectorOp::SqrtSs,
+        | Intrinsic::SqrtSdStrict => VectorOp::SqrtSd,
         | other => unreachable!("{other} is no vector operation"),
     }
 }

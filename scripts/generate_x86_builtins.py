@@ -16,6 +16,15 @@ CLANG = next((p for p in (ROOT / "target/llvm/bin/clang.exe", ROOT / "target/llv
              ROOT / "target/llvm/bin/clang")
 OUT = ROOT / "target/vector-builtins"
 TRIPLES = ["x86_64-unknown-linux-gnu", "x86_64-unknown-linux-musl", "x86_64-w64-windows-gnu", "x86_64-pc-windows-msvc"]
+# GCC's builtins that bcc's headers call and Clang lacks, with their GCC 14
+# signatures (result first): the square roots, which GCC keeps with their
+# exceptions. They follow Clang's in the shard.
+GCC_ONLY = {
+    "__builtin_ia32_sqrtpd": ["V2d", "V2d"],
+    "__builtin_ia32_sqrtps": ["V4f", "V4f"],
+    "__builtin_ia32_sqrtsd": ["V2d", "V2d"],
+    "__builtin_ia32_sqrtss": ["V4f", "V4f"],
+}
 SCALARS = {"void":"v", "char":"c", "signed char":"a", "unsigned char":"A", "short":"s", "unsigned short":"S", "int":"i", "unsigned int":"I", "long":"l", "unsigned long":"L", "long long":"q", "unsigned long long":"Q", "float":"f", "double":"d"}
 SIZES = {"c":1,"a":1,"A":1,"s":2,"S":2,"i":4,"I":4,"q":8,"Q":8,"f":4,"d":8}
 
@@ -190,6 +199,10 @@ def emit(specs, ranges):
     text = HEADER
     text += "".join(f"const {alias}: T = {value};\n" for alias, value in sorted(aliases.items()))
     text += "\n/// Clang x86 intrinsic contracts in header-discovery order.\n#[rustfmt::skip]\n"
+    rows.append("    // GCC's square roots, which Clang 23 lacks (`GCC_ONLY` in the generator).")
+    for name, codes in GCC_ONLY.items():
+        names = [rust_type(code)[0] for code in codes]
+        rows.append(f'    x86(Id::{identity(name)}, "{name}", {names[0]}, &[{", ".join(names[1:])}], &[{", ".join("P" for _ in names[1:])}]),')
     text += "pub(super) const BUILTINS: &[BuiltinDescriptor] = &[\n" + "\n".join(rows) + "\n];\n"
     text += "\n/// Header calls owned by the scalar shard, with the Clang signature each\n"
     text += "/// scalar descriptor must agree with (checked by the registry tests).\n"
@@ -202,7 +215,7 @@ def emit(specs, ranges):
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    names = sorted(set(re.findall(r"\b__builtin_ia32_\w+", "\n".join(p.read_text() for p in (ROOT/"src/headers").glob("*.h")))) | {"__builtin_popcount", "__builtin_popcountll"})
+    names = sorted(set(re.findall(r"\b__builtin_ia32_\w+", "\n".join(p.read_text() for p in (ROOT/"src/headers").glob("*.h")))) - GCC_ONLY.keys() | {"__builtin_popcount", "__builtin_popcountll"})
     discovery = OUT/"discover.c"
     discovery.write_text("void f(void) {\n" + "\n".join(n+"();" for n in names) + "\n}\n")
     result = run(discovery,"-Xclang","-ast-dump=json","-Xclang","-ast-dump-filter=__builtin_")

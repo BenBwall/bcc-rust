@@ -2307,6 +2307,15 @@ impl Session<'_> {
         self.code.intel_syntax
     }
 
+    /// Whether a function with the `target` features `features`, else the
+    /// command line's, has AVX, and so the VEX instruction forms.
+    pub(super) const fn avx(&self, features: Option<crate::target::CodeFeatures>) -> bool {
+        match features {
+            | Some(features) => features.avx(),
+            | None => self.code.x86_features.avx(),
+        }
+    }
+
     pub(super) fn append_module_asm(&self, text: &str) {
         // LLVM reads module assembly as AT&T unless told otherwise, whatever
         // syntax it writes, as `-masm=intel` promises for all of `asm`.

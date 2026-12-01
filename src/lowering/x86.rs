@@ -280,6 +280,10 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
             | B::X86Roundpd256 => named(Intrinsic::RoundPd256),
             | B::X86Roundss => named(Intrinsic::RoundSs),
             | B::X86Roundsd => named(Intrinsic::RoundSd),
+            | B::X86Sqrtps => named(Intrinsic::SqrtPsStrict),
+            | B::X86Sqrtpd => named(Intrinsic::SqrtPdStrict),
+            | B::X86Sqrtss => named(Intrinsic::SqrtSsStrict),
+            | B::X86Sqrtsd => named(Intrinsic::SqrtSdStrict),
             | B::X86Cvtps2dq => named(Intrinsic::CvtPs2dq),
             | B::X86Cvtpd2dq => named(Intrinsic::CvtPd2dq),
             | B::X86Cvttps2dq => named(Intrinsic::CvttPs2dq),
@@ -590,6 +594,10 @@ pub(crate) const fn expands(id: BuiltinId) -> bool {
             | B::X86Shufpd256
             | B::X86Shufps
             | B::X86Shufps256
+            | B::X86Sqrtpd
+            | B::X86Sqrtps
+            | B::X86Sqrtsd
+            | B::X86Sqrtss
             | B::X86Undef256
             | B::X86VecExtV16hi
             | B::X86VecExtV16qi

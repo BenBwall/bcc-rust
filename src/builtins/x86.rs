@@ -481,6 +481,11 @@ pub(super) const BUILTINS: &[BuiltinDescriptor] = &[
     x86(Id::X86Vzeroall, "__builtin_ia32_vzeroall", VOID, &[], &[]),
     x86(Id::X86Vzeroupper, "__builtin_ia32_vzeroupper", VOID, &[], &[]),
     x86(Id::X86Xgetbv, "__builtin_ia32_xgetbv", ULLONG, &[UINT], &[P]),
+    // GCC's square roots, which Clang 23 lacks (`GCC_ONLY` in the generator).
+    x86(Id::X86Sqrtpd, "__builtin_ia32_sqrtpd", V2_DOUBLE, &[V2_DOUBLE], &[P]),
+    x86(Id::X86Sqrtps, "__builtin_ia32_sqrtps", V4_FLOAT, &[V4_FLOAT], &[P]),
+    x86(Id::X86Sqrtsd, "__builtin_ia32_sqrtsd", V2_DOUBLE, &[V2_DOUBLE], &[P]),
+    x86(Id::X86Sqrtss, "__builtin_ia32_sqrtss", V4_FLOAT, &[V4_FLOAT], &[P]),
 ];
 
 /// Header calls owned by the scalar shard, with the Clang signature each

@@ -4,7 +4,7 @@
  * plain C over GNU vector operations, which bcc lowers lane by lane on
  * every back end, as Intel's Intrinsics Guide specifies its result. The
  * square roots and the conversions to integers are the instructions
- * themselves instead: `__builtin_elementwise_sqrt` and the conversion
+ * themselves instead: GCC's square-root builtins and the conversion
  * builtins, which round as MXCSR says, raise the instructions' exceptions
  * and never set `errno`, as a library call would. An
  * intrinsic with an immediate operand is a macro that also names the
@@ -61,13 +61,11 @@ __BCC_SSE __m128 _mm_mul_ps(__m128 __a, __m128 __b) { return (__m128)((__v4sf)__
 __BCC_SSE __m128 _mm_div_ss(__m128 __a, __m128 __b) { return __bcc_low_ss(__a, __a / __b); }
 __BCC_SSE __m128 _mm_div_ps(__m128 __a, __m128 __b) { return (__m128)((__v4sf)__a / (__v4sf)__b); }
 
-/* SQRTSS and SQRTPS: a negative lane gives the default NaN. */
-__BCC_SSE __m128 _mm_sqrt_ss(__m128 __a) {
-  __v4sf __r = (__v4sf)__a;
-  __r[0] = __builtin_elementwise_sqrt(__r[0]);
-  return (__m128)__r;
-}
-__BCC_SSE __m128 _mm_sqrt_ps(__m128 __a) { return (__m128)__builtin_elementwise_sqrt((__v4sf)__a); }
+/* SQRTSS and SQRTPS through GCC's builtins, which raise the instruction's
+ * exceptions even for a lane the program never reads; a negative lane
+ * gives the default NaN. */
+__BCC_SSE __m128 _mm_sqrt_ss(__m128 __a) { return (__m128)__builtin_ia32_sqrtss((__v4sf)__a); }
+__BCC_SSE __m128 _mm_sqrt_ps(__m128 __a) { return (__m128)__builtin_ia32_sqrtps((__v4sf)__a); }
 
 /* RCPPS and RSQRTPS approximate within 1.5 * 2^-12; these give the
  * correctly rounded values, which lie within that bound but differ from

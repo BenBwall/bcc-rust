@@ -131,6 +131,10 @@ impl Machine<'_, '_, '_> {
             | Intrinsic::SqrtPd => Output::Vector(square_roots::<8>(&a, 2)),
             | Intrinsic::SqrtPs256 => Output::Vector(square_roots::<4>(&a, 8)),
             | Intrinsic::SqrtPd256 => Output::Vector(square_roots::<8>(&a, 4)),
+            | Intrinsic::SqrtPsStrict => Output::Vector(square_roots::<4>(&a, 4)),
+            | Intrinsic::SqrtPdStrict => Output::Vector(square_roots::<8>(&a, 2)),
+            | Intrinsic::SqrtSsStrict => Output::Vector(low_root::<4>(&a)),
+            | Intrinsic::SqrtSdStrict => Output::Vector(low_root::<8>(&a)),
             | Intrinsic::CvtPs2dq => Output::Vector(convert::<4>(&a, 4, false)),
             | Intrinsic::CvttPs2dq => Output::Vector(convert::<4>(&a, 4, true)),
             | Intrinsic::CvtPd2dq => Output::Vector(convert::<8>(&a, 2, false)),
@@ -444,6 +448,14 @@ fn convert<const N: usize>(source: &Bytes, count: usize, truncate: bool) -> Byte
         };
         bytes[4 * index..4 * index + 4].copy_from_slice(&value.to_le_bytes());
     }
+    bytes
+}
+
+/// `sqrtss` or `sqrtsd` (`N` bytes a lane) on `source`'s register: lane
+/// 0's root, the other lanes as they are.
+fn low_root<const N: usize>(source: &Bytes) -> Bytes {
+    let mut bytes = *source;
+    bytes[..N].copy_from_slice(&square_roots::<N>(source, 1)[..N]);
     bytes
 }
 
