@@ -2393,8 +2393,10 @@ accepts `#pragma STDC FENV_ACCESS ON` but does not implement it (C99
 at `-O2` a conversion, a division or a `__builtin_elementwise_sqrt` whose
 result is unused may be deleted together with the flags it would raise
 (Clang 23 keeps the division and the generic square root under the pragma
-but also drops an unused `_mm_cvtps_epi32`); under `-fsignaling-nans` the
-LLVM back end keeps them all. `_mm256_sqrt_ps` and `_mm256_sqrt_pd` remain
+but also drops an unused `_mm_cvtps_epi32`). Under the GCC identity's
+`-fsignaling-nans` the LLVM back end keeps the conversions and the generic
+square roots too, though bcc's optimizer still deletes an unused division.
+`_mm256_sqrt_ps` and `_mm256_sqrt_pd` remain
 `__builtin_elementwise_sqrt`, as in Clang's `<avxintrin.h>`; `min` and
 `max` keep the second operand for NaNs; the string comparisons
 (`_mm_cmpistri` and family) follow the SDM's PCMPxSTRx definition. An
