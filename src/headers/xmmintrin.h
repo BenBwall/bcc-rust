@@ -2,7 +2,11 @@
  *
  * Written for bcc; part of bcc and under its licence. Each intrinsic is
  * plain C over GNU vector operations, which bcc lowers lane by lane on
- * every back end, as Intel's Intrinsics Guide specifies its result. An
+ * every back end, as Intel's Intrinsics Guide specifies its result. The
+ * square roots and the conversions to integers are the instructions
+ * themselves instead: `__builtin_elementwise_sqrt` and the conversion
+ * builtins, which round as MXCSR says, raise the instructions' exceptions
+ * and never set `errno`, as a library call would. An
  * intrinsic with an immediate operand is a macro that also names the
  * corresponding GCC/Clang builtin inside `sizeof`, which is not evaluated:
  * the call only lets semantic analysis check the immediate, as GCC and
@@ -46,18 +50,6 @@ __BCC_SSE __m128 __bcc_select_ps(__v4si __mask, __m128 __a, __m128 __b) {
   return (__m128)((__mask & (__v4si)__a) | (~__mask & (__v4si)__b));
 }
 
-/* CVTSS2SI and friends: an integer of `bits` bits, or the integer
- * indefinite value (the most negative one) for a NaN or a value out of
- * range. The value has already been rounded or truncated. */
-__BCC_SSE int __bcc_to_i32(double __x) {
-  return (__x >= -2147483648.0 && __x < 2147483648.0) ? (int)__x : (int)(-2147483647 - 1);
-}
-__BCC_SSE long long __bcc_to_i64(double __x) {
-  return (__x >= -9223372036854775808.0 && __x < 9223372036854775808.0)
-             ? (long long)__x
-             : (long long)(-9223372036854775807LL - 1);
-}
-
 /* Arithmetic */
 
 __BCC_SSE __m128 _mm_add_ss(__m128 __a, __m128 __b) { return __bcc_low_ss(__a, __a + __b); }
@@ -69,18 +61,13 @@ __BCC_SSE __m128 _mm_mul_ps(__m128 __a, __m128 __b) { return (__m128)((__v4sf)__
 __BCC_SSE __m128 _mm_div_ss(__m128 __a, __m128 __b) { return __bcc_low_ss(__a, __a / __b); }
 __BCC_SSE __m128 _mm_div_ps(__m128 __a, __m128 __b) { return (__m128)((__v4sf)__a / (__v4sf)__b); }
 
+/* SQRTSS and SQRTPS: a negative lane gives the default NaN. */
 __BCC_SSE __m128 _mm_sqrt_ss(__m128 __a) {
   __v4sf __r = (__v4sf)__a;
-  __r[0] = __builtin_sqrtf(__r[0]);
+  __r[0] = __builtin_elementwise_sqrt(__r[0]);
   return (__m128)__r;
 }
-__BCC_SSE __m128 _mm_sqrt_ps(__m128 __a) {
-  __v4sf __r = (__v4sf)__a;
-  int __i;
-  for (__i = 0; __i < 4; ++__i)
-    __r[__i] = __builtin_sqrtf(__r[__i]);
-  return (__m128)__r;
-}
+__BCC_SSE __m128 _mm_sqrt_ps(__m128 __a) { return (__m128)__builtin_elementwise_sqrt((__v4sf)__a); }
 
 /* RCPPS and RSQRTPS approximate within 1.5 * 2^-12; these give the
  * correctly rounded values, which lie within that bound but differ from
@@ -98,7 +85,7 @@ __BCC_SSE float __bcc_rcp(float __x) {
 __BCC_SSE float __bcc_rsqrt(float __x) {
   if (__builtin_fabsf(__x) < 0x1p-126f)
     return __builtin_copysignf(__builtin_inff(), __x);
-  return 1.0f / __builtin_sqrtf(__x);
+  return 1.0f / __builtin_elementwise_sqrt(__x);
 }
 __BCC_SSE __m128 _mm_rcp_ps(__m128 __a) {
   return (__m128){__bcc_rcp(__a[0]), __bcc_rcp(__a[1]), __bcc_rcp(__a[2]), __bcc_rcp(__a[3])};
@@ -244,15 +231,16 @@ __BCC_SSE __m128 __bcc_cmp_ps(__m128 __a, __m128 __b, int __p) {
   __BCC_IMMEDIATE(__builtin_ia32_cmpss((__v4sf)(__m128)(a), (__v4sf)(__m128)(b), (c)), \
                   __bcc_low_ss((__m128)(a), __bcc_cmp_ps((__m128)(a), (__m128)(b), (c))))
 
-/* Conversions. CVTSS2SI rounds by the current rounding mode, as
- * `nearbyint` does; CVTTSS2SI truncates. */
+/* Conversions. CVTSS2SI rounds by MXCSR's rounding mode; CVTTSS2SI
+ * truncates; NaN and out of range give the integer indefinite and raise
+ * the invalid-operation exception. */
 
-__BCC_SSE int _mm_cvtss_si32(__m128 __a) { return __bcc_to_i32(__builtin_nearbyintf(__a[0])); }
+__BCC_SSE int _mm_cvtss_si32(__m128 __a) { return __builtin_ia32_cvtss2si((__v4sf)__a); }
 __BCC_SSE int _mm_cvt_ss2si(__m128 __a) { return _mm_cvtss_si32(__a); }
-__BCC_SSE int _mm_cvttss_si32(__m128 __a) { return __bcc_to_i32(__builtin_truncf(__a[0])); }
+__BCC_SSE int _mm_cvttss_si32(__m128 __a) { return __builtin_ia32_cvttss2si((__v4sf)__a); }
 __BCC_SSE int _mm_cvtt_ss2si(__m128 __a) { return _mm_cvttss_si32(__a); }
-__BCC_SSE long long _mm_cvtss_si64(__m128 __a) { return __bcc_to_i64(__builtin_nearbyintf(__a[0])); }
-__BCC_SSE long long _mm_cvttss_si64(__m128 __a) { return __bcc_to_i64(__builtin_truncf(__a[0])); }
+__BCC_SSE long long _mm_cvtss_si64(__m128 __a) { return __builtin_ia32_cvtss2si64((__v4sf)__a); }
+__BCC_SSE long long _mm_cvttss_si64(__m128 __a) { return __builtin_ia32_cvttss2si64((__v4sf)__a); }
 __BCC_SSE __m128 _mm_cvtsi32_ss(__m128 __a, int __b) {
   __a[0] = (float)__b;
   return __a;
@@ -268,19 +256,16 @@ __BCC_SSE float _mm_cvtss_f32(__m128 __a) { return __a[0]; }
 #define _mm_cvttss_si64x(a) _mm_cvttss_si64(a)
 #define _mm_cvtsi64x_ss(a, b) _mm_cvtsi64_ss((a), (b))
 
-/* Conversions to and from MMX registers. */
+/* Conversions to and from MMX registers. CVTPS2PI converts lanes 0 and 1
+ * as CVTPS2DQ does, here with the upper lanes zero, which raise nothing. */
 __BCC_SSE __m64 _mm_cvtps_pi32(__m128 __a) {
-  __v2si __r;
-  __r[0] = __bcc_to_i32(__builtin_nearbyintf(__a[0]));
-  __r[1] = __bcc_to_i32(__builtin_nearbyintf(__a[1]));
-  return (__m64)__r;
+  __v4si __r = (__v4si)__builtin_ia32_cvtps2dq((__v4sf){__a[0], __a[1], 0, 0});
+  return (__m64)(__v2si){__r[0], __r[1]};
 }
 __BCC_SSE __m64 _mm_cvt_ps2pi(__m128 __a) { return _mm_cvtps_pi32(__a); }
 __BCC_SSE __m64 _mm_cvttps_pi32(__m128 __a) {
-  __v2si __r;
-  __r[0] = __bcc_to_i32(__builtin_truncf(__a[0]));
-  __r[1] = __bcc_to_i32(__builtin_truncf(__a[1]));
-  return (__m64)__r;
+  __v4si __r = (__v4si)__builtin_ia32_cvttps2dq((__v4sf){__a[0], __a[1], 0, 0});
+  return (__m64)(__v2si){__r[0], __r[1]};
 }
 __BCC_SSE __m64 _mm_cvtt_ps2pi(__m128 __a) { return _mm_cvttps_pi32(__a); }
 __BCC_SSE __m128 _mm_cvtpi32_ps(__m128 __a, __m64 __b) {
@@ -327,19 +312,21 @@ __BCC_SSE __m128 _mm_cvtpi32x2_ps(__m64 __a, __m64 __b) {
 }
 /* CVTPS2PI then PACKSSDW: saturated to 16 bits, out of range 0x8000. */
 __BCC_SSE __m64 _mm_cvtps_pi16(__m128 __a) {
+  __v4si __w = (__v4si)__builtin_ia32_cvtps2dq((__v4sf)__a);
   __v4hi __r;
   int __i;
   for (__i = 0; __i < 4; ++__i) {
-    int __v = __bcc_to_i32(__builtin_nearbyintf(__a[__i]));
+    int __v = __w[__i];
     __r[__i] = (short)(__v > 32767 ? 32767 : __v < -32768 ? -32768 : __v);
   }
   return (__m64)__r;
 }
 __BCC_SSE __m64 _mm_cvtps_pi8(__m128 __a) {
+  __v4si __w = (__v4si)__builtin_ia32_cvtps2dq((__v4sf)__a);
   __v8qs __r = (__v8qs){0};
   int __i;
   for (__i = 0; __i < 4; ++__i) {
-    int __v = __bcc_to_i32(__builtin_nearbyintf(__a[__i]));
+    int __v = __w[__i];
     __v = __v > 32767 ? 32767 : __v < -32768 ? -32768 : __v;
     __r[__i] = (signed char)(__v > 127 ? 127 : __v < -128 ? -128 : __v);
   }

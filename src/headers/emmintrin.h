@@ -41,13 +41,13 @@ __BCC_SSE __m128d _mm_mul_sd(__m128d __a, __m128d __b) { return __bcc_low_sd(__a
 __BCC_SSE __m128d _mm_mul_pd(__m128d __a, __m128d __b) { return (__m128d)((__v2df)__a * (__v2df)__b); }
 __BCC_SSE __m128d _mm_div_sd(__m128d __a, __m128d __b) { return __bcc_low_sd(__a, __a / __b); }
 __BCC_SSE __m128d _mm_div_pd(__m128d __a, __m128d __b) { return (__m128d)((__v2df)__a / (__v2df)__b); }
+/* SQRTSD and SQRTPD: lane 0 of `__b`'s root with lane 1 of `__a`, and
+ * each lane's root; a negative lane gives the default NaN. */
 __BCC_SSE __m128d _mm_sqrt_sd(__m128d __a, __m128d __b) {
-  __a[0] = __builtin_sqrt(__b[0]);
+  __a[0] = __builtin_elementwise_sqrt(__b[0]);
   return __a;
 }
-__BCC_SSE __m128d _mm_sqrt_pd(__m128d __a) {
-  return (__m128d){__builtin_sqrt(__a[0]), __builtin_sqrt(__a[1])};
-}
+__BCC_SSE __m128d _mm_sqrt_pd(__m128d __a) { return (__m128d)__builtin_elementwise_sqrt((__v2df)__a); }
 __BCC_SSE __m128d _mm_min_pd(__m128d __a, __m128d __b) {
   return __bcc_select_pd((__v2df)__a < (__v2df)__b, __a, __b);
 }
@@ -119,37 +119,32 @@ __BCC_SSE __m128d __bcc_cmp_pd(__m128d __a, __m128d __b, int __p) {
   __BCC_IMMEDIATE(__builtin_ia32_cmpsd((__v2df)(__m128d)(a), (__v2df)(__m128d)(b), (c)), \
                   __bcc_low_sd((__m128d)(a), __bcc_cmp_pd((__m128d)(a), (__m128d)(b), (c))))
 
-/* Conversions. CVTPD2DQ and friends round by the current rounding mode;
- * the `cvtt` forms truncate; out of range is the integer indefinite. */
+/* Conversions. CVTPD2DQ and friends round by MXCSR's rounding mode; the
+ * `cvtt` forms truncate; NaN and out of range give the integer indefinite
+ * and raise the invalid-operation exception. */
 
 __BCC_SSE __m128 _mm_cvtpd_ps(__m128d __a) { return (__m128){(float)__a[0], (float)__a[1], 0, 0}; }
 __BCC_SSE __m128d _mm_cvtps_pd(__m128 __a) { return (__m128d){__a[0], __a[1]}; }
 __BCC_SSE __m128d _mm_cvtepi32_pd(__m128i __a) {
   return (__m128d){((__v4si)__a)[0], ((__v4si)__a)[1]};
 }
-__BCC_SSE __m128i _mm_cvtpd_epi32(__m128d __a) {
-  return (__m128i)(__v4si){__bcc_to_i32(__builtin_nearbyint(__a[0])),
-                           __bcc_to_i32(__builtin_nearbyint(__a[1])), 0, 0};
-}
-__BCC_SSE __m128i _mm_cvttpd_epi32(__m128d __a) {
-  return (__m128i)(__v4si){__bcc_to_i32(__builtin_trunc(__a[0])),
-                           __bcc_to_i32(__builtin_trunc(__a[1])), 0, 0};
-}
+__BCC_SSE __m128i _mm_cvtpd_epi32(__m128d __a) { return (__m128i)__builtin_ia32_cvtpd2dq((__v2df)__a); }
+__BCC_SSE __m128i _mm_cvttpd_epi32(__m128d __a) { return (__m128i)__builtin_ia32_cvttpd2dq((__v2df)__a); }
 __BCC_SSE __m64 _mm_cvtpd_pi32(__m128d __a) {
-  return (__m64)(__v2si){__bcc_to_i32(__builtin_nearbyint(__a[0])),
-                         __bcc_to_i32(__builtin_nearbyint(__a[1]))};
+  __v4si __r = (__v4si)__builtin_ia32_cvtpd2dq((__v2df)__a);
+  return (__m64)(__v2si){__r[0], __r[1]};
 }
 __BCC_SSE __m64 _mm_cvttpd_pi32(__m128d __a) {
-  return (__m64)(__v2si){__bcc_to_i32(__builtin_trunc(__a[0])),
-                         __bcc_to_i32(__builtin_trunc(__a[1]))};
+  __v4si __r = (__v4si)__builtin_ia32_cvttpd2dq((__v2df)__a);
+  return (__m64)(__v2si){__r[0], __r[1]};
 }
 __BCC_SSE __m128d _mm_cvtpi32_pd(__m64 __a) {
   return (__m128d){((__v2si)__a)[0], ((__v2si)__a)[1]};
 }
-__BCC_SSE int _mm_cvtsd_si32(__m128d __a) { return __bcc_to_i32(__builtin_nearbyint(__a[0])); }
-__BCC_SSE int _mm_cvttsd_si32(__m128d __a) { return __bcc_to_i32(__builtin_trunc(__a[0])); }
-__BCC_SSE long long _mm_cvtsd_si64(__m128d __a) { return __bcc_to_i64(__builtin_nearbyint(__a[0])); }
-__BCC_SSE long long _mm_cvttsd_si64(__m128d __a) { return __bcc_to_i64(__builtin_trunc(__a[0])); }
+__BCC_SSE int _mm_cvtsd_si32(__m128d __a) { return __builtin_ia32_cvtsd2si((__v2df)__a); }
+__BCC_SSE int _mm_cvttsd_si32(__m128d __a) { return __builtin_ia32_cvttsd2si((__v2df)__a); }
+__BCC_SSE long long _mm_cvtsd_si64(__m128d __a) { return __builtin_ia32_cvtsd2si64((__v2df)__a); }
+__BCC_SSE long long _mm_cvttsd_si64(__m128d __a) { return __builtin_ia32_cvttsd2si64((__v2df)__a); }
 #define _mm_cvtsd_si64x(a) _mm_cvtsd_si64(a)
 #define _mm_cvttsd_si64x(a) _mm_cvttsd_si64(a)
 __BCC_SSE __m128 _mm_cvtsd_ss(__m128 __a, __m128d __b) {
@@ -174,20 +169,8 @@ __BCC_SSE __m128 _mm_cvtepi32_ps(__m128i __a) {
   __v4si __x = (__v4si)__a;
   return (__m128){(float)__x[0], (float)__x[1], (float)__x[2], (float)__x[3]};
 }
-__BCC_SSE __m128i _mm_cvtps_epi32(__m128 __a) {
-  __v4si __r;
-  int __i;
-  for (__i = 0; __i < 4; ++__i)
-    __r[__i] = __bcc_to_i32(__builtin_nearbyintf(__a[__i]));
-  return (__m128i)__r;
-}
-__BCC_SSE __m128i _mm_cvttps_epi32(__m128 __a) {
-  __v4si __r;
-  int __i;
-  for (__i = 0; __i < 4; ++__i)
-    __r[__i] = __bcc_to_i32(__builtin_truncf(__a[__i]));
-  return (__m128i)__r;
-}
+__BCC_SSE __m128i _mm_cvtps_epi32(__m128 __a) { return (__m128i)__builtin_ia32_cvtps2dq((__v4sf)__a); }
+__BCC_SSE __m128i _mm_cvttps_epi32(__m128 __a) { return (__m128i)__builtin_ia32_cvttps2dq((__v4sf)__a); }
 __BCC_SSE __m128i _mm_cvtsi32_si128(int __a) { return (__m128i)(__v4si){__a, 0, 0, 0}; }
 __BCC_SSE __m128i _mm_cvtsi64_si128(long long __a) { return (__m128i){__a, 0}; }
 #define _mm_cvtsi64x_si128(a) _mm_cvtsi64_si128(a)

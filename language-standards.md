@@ -2376,10 +2376,15 @@ SSE4.2, with `<crc32intrin.h>`) are bcc's own: written for bcc from Intel's
 definitions of each intrinsic, not derived from GCC's or Clang's headers,
 and under bcc's licence. Every intrinsic GCC 15 and Clang 23 declare in
 them is plain C over GNU vector operations (and, for MMX, 8-byte vectors),
-so it compiles and runs on the interpreter, LLVM and the native back end
-with no x86 builtin lowered: saturating, horizontal and widening arithmetic
-loop over lanes; conversions round by the current rounding mode through
-`nearbyint` and give the integer indefinite value out of range; `min` and
+so it compiles and runs on the interpreter, LLVM and the native back end:
+saturating, horizontal and widening arithmetic loop over lanes. The square
+roots and the conversions to integers are the instructions themselves:
+`__builtin_elementwise_sqrt` and the `__builtin_ia32_cvt*2dq` and
+`cvt*2si` builtins, which every back end but WebAssembly lowers, so a
+negative lane leaves `errno` alone, a conversion rounds by MXCSR's mode,
+gives the integer indefinite value for NaN and out of range and raises
+`FE_INVALID` and `FE_INEXACT` as the instruction does (the interpreter
+rounds to nearest and records no flags); `min` and
 `max` keep the second operand for NaNs; the string comparisons
 (`_mm_cmpistri` and family) follow the SDM's PCMPxSTRx definition. An
 intrinsic with an immediate operand is a macro that also names the GCC/Clang

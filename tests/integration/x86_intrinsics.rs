@@ -11,6 +11,8 @@
 //! and PCLMULQDQ intrinsics whose builtins lowering expands, against both
 //! GCC's and the pinned Clang's builds, `x86_named_instructions.c` the
 //! named instructions in their SSE and VEX forms and `_xgetbv`, and
+//! `x86_sqrt_conversions.c` the square roots and conversions to integers,
+//! with `errno` and the exception flags, in every rounding mode,
 //! `avx_target_abi_callee.c` with
 //! `avx_target_abi_caller.c` the vectors of functions whose `target`
 //! attribute turns AVX on, linked with either compiler's half, as
@@ -151,6 +153,113 @@ mod tests {
                 assert_lines(&stdout, &expected, &context);
             }
         }
+    }
+
+    /// The SSE and SSE2 square roots and conversions to integers over
+    /// special inputs in every rounding mode print what GCC's and the
+    /// pinned Clang's builds print: the result's bits, `errno`, which stays
+    /// 0 for a negative square root, and FE_INVALID and FE_INEXACT. The
+    /// interpreter, which models neither another rounding mode nor the
+    /// flags, runs the program with `NO_FENV`, against references built
+    /// so.
+    #[test]
+    fn sqrt_and_conversions_match_gcc_and_clang() {
+        if !cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        )) {
+            return;
+        }
+        let source = fixture("x86_sqrt_conversions.c");
+        let mut references = vec![("--compiler-identity=clang", "target/llvm/bin/clang")];
+        if Command::new("gcc").arg("--version").output().is_ok() {
+            references.push(("--compiler-identity=gcc", "gcc"));
+        }
+        let interpreted = ["-DNO_FENV"];
+        for (identity, compiler) in references {
+            let expected = build_and_run(compiler, &source, &["-lm"]);
+            assert!(
+                !expected.contains(" e33 "),
+                "{compiler} set errno:\n{expected}"
+            );
+            for (defines, flags) in arms(&interpreted) {
+                let expected = if defines.is_empty() {
+                    expected.clone()
+                } else {
+                    build_and_run(compiler, &source, &[defines, &["-lm"]].concat())
+                };
+                let flags = if flags[0] == "--interpret" {
+                    flags.to_vec()
+                } else {
+                    [flags, &["-lm"]].concat()
+                };
+                let context = format!("{identity} {defines:?} {flags:?}");
+                let stdout = run_arm(identity, &source, defines, &flags, &context);
+                assert_lines(&stdout, &expected, &context);
+            }
+        }
+    }
+
+    /// The native back end emits `_mm_sqrt_ps`, `_mm256_sqrt_ps` (and its
+    /// `double` form) and `_mm_cvtps_epi32` as one instruction each, with no
+    /// call and no scalar square root, and splits a 32-byte square root in
+    /// a function without AVX into two `sqrtps`. Freestanding, so the
+    /// headers need no C library.
+    #[test]
+    fn native_square_roots_and_conversions_are_one_instruction() {
+        let source = temporary("one-instruction.c");
+        std::fs::write(
+            &source,
+            concat!(
+                "#include <immintrin.h>\n",
+                "__m128 root(__m128 a) { return _mm_sqrt_ps(a); }\n",
+                "__m128i convert(__m128 a) { return _mm_cvtps_epi32(a); }\n",
+                "__attribute__((target(\"avx\"))) void wide(__m256 *a) { *a = _mm256_sqrt_ps(*a); \
+                 }\n",
+                "__attribute__((target(\"avx\"))) void wide_pd(__m256d *a) { *a = \
+                 _mm256_sqrt_pd(*a); }\n",
+                "typedef float v8 __attribute__((vector_size(32)));\n",
+                "void halves(v8 *a) { *a = __builtin_elementwise_sqrt(*a); }\n",
+            ),
+        )
+        .unwrap();
+        let source = source.to_str().unwrap();
+        for level in ["-O0", "-O2"] {
+            let output = bcc(&[
+                "-ffreestanding",
+                "--backend=native",
+                level,
+                "-S",
+                "-o",
+                "-",
+                source,
+            ]);
+            assert!(output.status.success(), "{level}: {}", text(&output.stderr));
+            let assembly = text(&output.stdout);
+            let count = |mnemonic: &str| {
+                assembly
+                    .lines()
+                    .filter(|line| line.split_whitespace().next() == Some(mnemonic))
+                    .count()
+            };
+            for (mnemonic, expected) in [
+                ("sqrtps", 3),
+                ("cvtps2dq", 1),
+                ("vsqrtps", 1),
+                ("vsqrtpd", 1),
+                ("sqrtss", 0),
+                ("sqrtsd", 0),
+                ("call", 0),
+            ] {
+                assert_eq!(count(mnemonic), expected, "{level} {mnemonic}:\n{assembly}");
+            }
+            assert!(
+                assembly.contains("vsqrtps\t%ymm") && assembly.contains("vsqrtpd\t%ymm"),
+                "{level}:\n{assembly}"
+            );
+        }
+        std::fs::remove_file(source).unwrap();
     }
 
     /// The bcc arms of the intrinsic programs, with their extra macros:
