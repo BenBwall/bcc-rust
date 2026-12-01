@@ -1251,12 +1251,11 @@ impl State<'_> {
             | "-m32" | "-mx32" | "-m16" => self.unsupported(text, "bcc compiles for x86-64 only"),
             | "-traditional" | "-traditional-cpp" =>
                 self.unsupported(text, "bcc has no traditional preprocessor"),
-            | _ =>
-                match self.operand(text, rest) {
-                    | Some((option, Some(operand))) => self.with_operand(option, operand),
-                    | Some((_, None)) => {},
-                    | None => self.flag(text),
-                },
+            | _ => match self.operand(text, rest) {
+                | Some((option, Some(operand))) => self.with_operand(option, operand),
+                | Some((_, None)) => {},
+                | None => self.flag(text),
+            },
         }
         None
     }

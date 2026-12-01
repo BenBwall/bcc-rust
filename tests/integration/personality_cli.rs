@@ -13909,8 +13909,8 @@ int g(void) { switch ((enum e)B) { case A: return 1; } return 0; }
         assert_eq!(output.status.code(), Some(1));
         assert_eq!(
             stderr(&output),
-            "warning: missing.o: linker input file unused because linking not done\n\
-             error: missing.o: linker input file not found: No such file or directory\n"
+            "warning: missing.o: linker input file unused because linking not done\nerror: \
+             missing.o: linker input file not found: No such file or directory\n"
         );
         let output = directory.bcc("", &["-c", "a.c", "--", "-Xlinker", "present.o"]);
         succeeds(&output);
@@ -13971,11 +13971,25 @@ int g(void) { switch ((enum e)B) { case A: return 1; } return 0; }
                        [-Wunused-command-line-argument]\n",
             ),
             (
-                &["/c", "a.c", "b.obj", "-Xlinker", "foo", "-Wno-unused-command-line-argument"],
+                &[
+                    "/c",
+                    "a.c",
+                    "b.obj",
+                    "-Xlinker",
+                    "foo",
+                    "-Wno-unused-command-line-argument",
+                ],
                 String::new(),
             ),
             (
-                &["/c", "a.c", "b.obj", "-Xlinker", "foo", "-Qunused-arguments"],
+                &[
+                    "/c",
+                    "a.c",
+                    "b.obj",
+                    "-Xlinker",
+                    "foo",
+                    "-Qunused-arguments",
+                ],
                 String::new(),
             ),
         ];
@@ -13986,7 +14000,14 @@ int g(void) { switch ((enum e)B) { case A: return 1; } return 0; }
         }
         let failing: [(&[&str], String); 4] = [
             (
-                &["/c", "a.c", "b.obj", "-Xlinker", "foo", "-Werror=unused-command-line-argument"],
+                &[
+                    "/c",
+                    "a.c",
+                    "b.obj",
+                    "-Xlinker",
+                    "foo",
+                    "-Werror=unused-command-line-argument",
+                ],
                 error("b.obj") + &error("-Xlinker foo"),
             ),
             (
@@ -13994,7 +14015,12 @@ int g(void) { switch ((enum e)B) { case A: return 1; } return 0; }
                 "clang-cl: error: no such file or directory: 'missing.c'\n".to_owned() + &xlinker,
             ),
             (
-                &["/c", "missing.c", "b.obj", "-Werror=unused-command-line-argument"],
+                &[
+                    "/c",
+                    "missing.c",
+                    "b.obj",
+                    "-Werror=unused-command-line-argument",
+                ],
                 "clang-cl: error: no such file or directory: 'missing.c'\n".to_owned()
                     + &error("b.obj"),
             ),
@@ -14046,20 +14072,36 @@ int g(void) { switch ((enum e)B) { case A: return 1; } return 0; }
             assert_eq!(stderr(&output), "", "{arguments:?}");
         }
         for (arguments, message) in [
-            (&["-Xlinker", "missing.o"][..], "unsupported linker arg: missing.o"),
-            (&["-Xlinker", "present.o"], "unsupported linker arg: present.o"),
+            (
+                &["-Xlinker", "missing.o"][..],
+                "unsupported linker arg: missing.o",
+            ),
+            (
+                &["-Xlinker", "present.o"],
+                "unsupported linker arg: present.o",
+            ),
             (&["-Wl,--bogus"], "unsupported linker arg: --bogus"),
             (&["-Xlinker", "-soname"], "expected parameter after -soname"),
-            (&["-z", "bogus"], "unsupported linker extension flag: -z bogus"),
+            (
+                &["-z", "bogus"],
+                "unsupported linker extension flag: -z bogus",
+            ),
             (&["-Xlinker"], "expected parameter after \"-Xlinker\""),
             // zig refuses an option it does not know before it checks the
             // linker arguments.
-            (&["--", "-Xlinker", "missing.o"], "unknown clang option: \"--\""),
+            (
+                &["--", "-Xlinker", "missing.o"],
+                "unknown clang option: \"--\"",
+            ),
             (&["--", "-Xlinker"], "unknown clang option: \"--\""),
         ] {
             let output = directory.bcc("--zig-cc-mode", &[&["-c", "a.c"], arguments].concat());
             assert_eq!(output.status.code(), Some(1), "{arguments:?}");
-            assert_eq!(stderr(&output), format!("error: {message}\n"), "{arguments:?}");
+            assert_eq!(
+                stderr(&output),
+                format!("error: {message}\n"),
+                "{arguments:?}"
+            );
         }
     }
 
@@ -14132,9 +14174,8 @@ int g(void) { switch ((enum e)B) { case A: return 1; } return 0; }
             assert_eq!(
                 stderr(&output),
                 format!(
-                    "clang: error: no such file or directory: 'nope.c'\n\
-                     clang: warning: {shown}: 'linker' input unused \
-                     [-Wunused-command-line-argument]\n"
+                    "clang: error: no such file or directory: 'nope.c'\nclang: warning: {shown}: \
+                     'linker' input unused [-Wunused-command-line-argument]\n"
                 ),
                 "{option:?}"
             );

@@ -50,9 +50,7 @@ pub(super) fn check(arguments: &[String]) -> Result<(), String> {
         } else if let Some(rest) = argument.strip_prefix("-z") {
             let keyword = if rest.is_empty() { value()? } else { rest };
             if !Z_KEYWORDS.contains(&keyword)
-                && !Z_PREFIXES
-                    .iter()
-                    .any(|prefix| keyword.starts_with(prefix))
+                && !Z_PREFIXES.iter().any(|prefix| keyword.starts_with(prefix))
             {
                 return Err(format!("unsupported linker extension flag: -z {keyword}"));
             }
@@ -271,7 +269,10 @@ mod tests {
             (&[""], refused("unsupported linker arg: ")),
             (&["-lm"], refused("unsupported linker arg: -lm")),
             (&["-soname"], refused("expected parameter after -soname")),
-            (&["-z", "bogus"], refused("unsupported linker extension flag: -z bogus")),
+            (
+                &["-z", "bogus"],
+                refused("unsupported linker extension flag: -z bogus"),
+            ),
             (
                 &["-zstack-size=10"],
                 refused("unsupported linker extension flag: -z stack-size"),
@@ -280,7 +281,10 @@ mod tests {
                 &["--color-diagnostics=always"],
                 refused("unsupported linker arg: always"),
             ),
-            (&["-rpath", "/x", "--bogus"], refused("unsupported linker arg: --bogus")),
+            (
+                &["-rpath", "/x", "--bogus"],
+                refused("unsupported linker arg: --bogus"),
+            ),
         ];
         for (words, expected) in cases {
             assert_eq!(checked(words), expected, "{words:?}");

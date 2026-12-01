@@ -185,51 +185,51 @@ enum UndefinedChecks {
 )]
 struct Translation {
     /// The options zig passes on to Clang, and the inputs, in order.
-    out:             Vec<OsString>,
+    out:              Vec<OsString>,
     /// The `-target` operand.
-    query:           Option<String>,
+    query:            Option<String>,
     /// The `-mcpu=`, `-march=` or `-mtune=` operand, the last of them.
-    cpu:             Option<String>,
-    mode:            Mode,
+    cpu:              Option<String>,
+    mode:             Mode,
     /// `-fsanitize=undefined` and its relatives, when given.
-    undefined:       Option<UndefinedChecks>,
+    undefined:        Option<UndefinedChecks>,
     /// `-f[no-]sanitize=thread`, when given.
-    thread:          Option<bool>,
+    thread:           Option<bool>,
     /// `-f[no-]sanitize=fuzzer`, when given.
-    fuzzer:          bool,
+    fuzzer:           bool,
     /// `-f[no-]PIC` and `-f[no-]pic`, when given.
-    pic:             Option<bool>,
+    pic:              Option<bool>,
     /// `-f[no-]PIE` and `-f[no-]pie`, when given.
-    pie:             Option<bool>,
+    pie:              Option<bool>,
     /// `-f[no-]omit-frame-pointer`, when given.
-    omit_frame:      Option<bool>,
+    omit_frame:       Option<bool>,
     /// `-fstack-protector` and its relatives, when given.
-    stack_protector: Option<bool>,
+    stack_protector:  Option<bool>,
     /// `-s`, or a `-g` option that keeps debug information.
-    strip:           Option<bool>,
+    strip:            Option<bool>,
     /// The stage options zig reads: `-c`, `-S`, `-E`, `-M` and `-MM`.
-    stops:           bool,
+    stops:            bool,
     /// `-fsyntax-only`, which zig passes on and so still compiles.
-    syntax_only:     bool,
-    shared:          bool,
+    syntax_only:      bool,
+    shared:           bool,
     /// `-static`, and `-dynamic` taking it back.
-    static_link:     bool,
+    static_link:      bool,
     /// `-nostdlib`, `-nodefaultlibs` or `-nolibc`: no C library.
-    no_libc:         bool,
+    no_libc:          bool,
     /// The stem of the first C source, which zig names its module after.
-    module:          Option<String>,
+    module:           Option<String>,
     /// Whether any input is a source zig compiles.
-    has_sources:     bool,
+    has_sources:      bool,
     /// Whether a query (`--version`, `-dumpmachine`) or `-v` answers
     /// without compiling.
-    queries:         bool,
+    queries:          bool,
     /// The language `-x` selects, when it is not `none`.
-    language:        Option<String>,
+    language:         Option<String>,
     /// How many input files the command line names.
-    inputs:          usize,
+    inputs:           usize,
     /// Whether a linker option asked for the linker's version, which zig
     /// prints at once.
-    linker_version:  bool,
+    linker_version:   bool,
     /// The linker arguments zig checks after the command line, from `-Wl,`,
     /// `-Xlinker` and `-z` ([`linker_arguments`]).
     linker_arguments: Vec<String>,
@@ -813,19 +813,19 @@ fn bundled_undefined_runtime(target: Target) -> Option<PathBuf> {
 
 /// What zig gives Clang beside the options it passes on.
 pub(super) struct Defaults {
-    pub(super) target:     Target,
+    pub(super) target:       Target,
     /// bcc's options before the command line's own, in every step.
-    pub(super) compile:    Vec<OsString>,
+    pub(super) compile:      Vec<OsString>,
     /// bcc's options in a step that links.
-    pub(super) link:       Vec<OsString>,
+    pub(super) link:         Vec<OsString>,
     /// bcc's inputs after the command line's own in a step that links.
-    pub(super) link_after: Vec<OsString>,
+    pub(super) link_after:   Vec<OsString>,
     /// The LLVM triple of zig's target, which `--version` and `-v` print:
     /// `x86_64-unknown-linux5.10.0-gnu2.31.0`.
-    pub(super) triple:     String,
+    pub(super) triple:       String,
     /// What Clang's own driver, which zig runs for `-dumpmachine`, makes of
     /// the `-target` operand.
-    pub(super) machine:    String,
+    pub(super) machine:      String,
     /// zig's message about the first linker argument it refuses
     /// ([`linker_arguments::check`]), which it reports once it has read the
     /// command line.
