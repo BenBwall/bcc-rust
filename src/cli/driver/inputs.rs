@@ -184,14 +184,15 @@ pub(super) fn ordered_inputs<'a>(
 /// the word after `-Xlinker` is its operand, so `-Xlinker -Xlinker x`
 /// passes `-Xlinker` itself and leaves `x` an input again, as GCC reads it.
 /// A file named `-Xlinker` comes from the input files and takes no operand.
-fn link_options(options: &[String]) -> impl Iterator<Item = Input<'_>> {
+fn link_options<S: AsRef<OsStr>>(options: &[S]) -> impl Iterator<Item = Input<'_>> {
     let mut operand = false;
     options.iter().map(move |option| {
+        let option = option.as_ref();
         if std::mem::take(&mut operand) {
-            Input::LinkerOperand(option.as_ref())
+            Input::LinkerOperand(option)
         } else {
             operand = option == "-Xlinker";
-            Input::Link(option.as_ref())
+            Input::Link(option)
         }
     })
 }
