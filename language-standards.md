@@ -2384,7 +2384,11 @@ roots and the conversions to integers are the instructions themselves:
 negative lane leaves `errno` alone, a conversion rounds by MXCSR's mode,
 gives the integer indefinite value for NaN and out of range and raises
 `FE_INVALID` and `FE_INEXACT` as the instruction does (the interpreter
-rounds to nearest and records no flags); `min` and
+rounds to nearest and records no flags). Like all of bcc's floating-point
+arithmetic, they assume the default floating-point environment: bcc accepts
+`#pragma STDC FENV_ACCESS ON` but does not implement it (C99 §7.6.1p2), so
+at `-O2` a square root, conversion or division whose result is unused may be
+deleted together with the flags it would raise, where Clang keeps it; `min` and
 `max` keep the second operand for NaNs; the string comparisons
 (`_mm_cmpistri` and family) follow the SDM's PCMPxSTRx definition. An
 intrinsic with an immediate operand is a macro that also names the GCC/Clang
