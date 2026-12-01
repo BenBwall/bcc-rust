@@ -116,7 +116,13 @@ pub(super) fn plan(invocation: &Invocation) -> Result<Plan, MainError> {
     // clang-cl's `-m` and `-march=` options in order, for how vectors travel.
     let mut x86_options: Vec<&str> = Vec::new();
     // `CL`, the command line with its command files, then `_CL_`.
-    let expanded = match command_files::expand(&invocation.arguments, clang_cl) {
+    // Intel's wrapper drops the empty arguments first.
+    let arguments = if invocation.personality == Personality::IcxCl {
+        icx::without_empty_arguments(&invocation.arguments)
+    } else {
+        invocation.arguments.clone()
+    };
+    let expanded = match command_files::expand(&arguments, clang_cl) {
         | Ok(arguments) => arguments,
         | Err(CommandFileError::Unreadable(file)) => {
             state.command_line_error(
