@@ -2428,18 +2428,21 @@ index may exceed it, PDEP and PEXT loop over the mask's set bits, and MULX
 widens to `unsigned __int128`. Through LLVM at -O2, a caller with the
 feature gets TZCNT, LZCNT, ANDN, BLSI, BLSMSK, BLSR and MULX selected from
 that C; BEXTR and BZHI become shifts and masks, PDEP and PEXT stay loops,
-and the native back end and the interpreter run the C as written. Each identity gets its compiler's
-surface. Under the Clang identity (and clang-cl), as in Clang 23, any
-caller may count trailing and leading zeros (`__tzcnt_u16/32/64`,
-`_tzcnt_u32/64`, `_mm_tzcnt_32/64`, `_lzcnt_u32/64`, `__lzcnt32`, and the
-`__lzcnt16` and `__lzcnt64` macros, which the MSVC target leaves to MSVC's
-own `__lzcnt` family). The other intrinsics, including `_bextr2_u32/64`,
-need BMI or BMI2, and the `_andn_u32`-style names are macros. Under the GCC
-identity, as in GCC 14, every function needs its feature, each name is its
-own function, there is no `_mm_tzcnt_*` or `_bextr2_*`, `_mulx_u32` is
-32-bit only, and `<x86gprintrin.h>` declares them as well as
-`<immintrin.h>`. A caller without the feature hears the same `always_inline`
-target-mismatch error as for AVX.
+and the native back end and the interpreter run the C as written. Each
+identity gets its compiler's surface. Under the Clang identity (and
+clang-cl), as in Clang 23, any caller may count trailing and leading zeros
+(`__tzcnt_u16/32/64`, `_tzcnt_u32/64`, `_mm_tzcnt_32/64`, `_lzcnt_u32/64`,
+`__lzcnt32`, and the `__lzcnt16` and `__lzcnt64` macros, which the MSVC
+target leaves to MSVC's own `__lzcnt` family). bcc has no builtins for that
+family yet (nor for `__popcnt` or `_BitScanForward`), so under clang-cl a
+call to `__lzcnt16` or `__lzcnt64` is an undeclared function where clang-cl
+accepts it. The other intrinsics, including `_bextr2_u32/64`, need BMI or
+BMI2, and the `_andn_u32`-style names are macros. Under the GCC identity, as
+in GCC 14, every function needs its feature, each name is its own function,
+there is no `_mm_tzcnt_*` or `_bextr2_*`, `_mulx_u32` is 32-bit only, and
+`<x86gprintrin.h>` declares them as well as `<immintrin.h>`. A caller
+without the feature hears the same `always_inline` target-mismatch error as
+for AVX.
 
 ### Common GCC scalar intrinsics (2026-10-12)
 
