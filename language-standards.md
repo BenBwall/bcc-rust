@@ -2420,6 +2420,27 @@ GCC's "inlining failed in call to 'always_inline' '_xgetbv': target
 specific option mismatch". The headers are x86 only, as GCC's and Clang's
 are.
 
+`<bmiintrin.h>`, `<bmi2intrin.h>` and `<lzcntintrin.h>` (2026-12-01) give
+the BMI, BMI2 and LZCNT intrinsics as plain C over `__builtin_ctz`,
+`__builtin_clz` and bit operations, exact for every operand: TZCNT and
+LZCNT of zero are the operand's width, BEXTR's start and length and BZHI's
+index may exceed it, PDEP and PEXT loop over the mask's set bits, and MULX
+widens to `unsigned __int128`. Through LLVM at -O2, a caller with the
+feature gets TZCNT, LZCNT, ANDN, BLSI, BLSMSK, BLSR, BZHI and MULX selected
+from that C; PDEP and PEXT stay loops, and the native back end and the
+interpreter run the C as written. Each identity gets its compiler's
+surface. Under the Clang identity (and clang-cl), as in Clang 23, any
+caller may count trailing and leading zeros (`__tzcnt_u16/32/64`,
+`_tzcnt_u32/64`, `_mm_tzcnt_32/64`, `_lzcnt_u32/64`, `__lzcnt32`, and the
+`__lzcnt16` and `__lzcnt64` macros, which the MSVC target leaves to MSVC's
+own `__lzcnt` family). The other intrinsics, including `_bextr2_u32/64`,
+need BMI or BMI2, and the `_andn_u32`-style names are macros. Under the GCC
+identity, as in GCC 14, every function needs its feature, each name is its
+own function, there is no `_mm_tzcnt_*` or `_bextr2_*`, `_mulx_u32` is
+32-bit only, and `<x86gprintrin.h>` declares them as well as
+`<immintrin.h>`. A caller without the feature hears the same `always_inline`
+target-mismatch error as for AVX.
+
 ### Common GCC scalar intrinsics (2026-10-12)
 
 `GnuBuiltins` is a GNU-origin feature in the existing configuration vocabulary.
