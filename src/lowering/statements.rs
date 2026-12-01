@@ -1165,6 +1165,7 @@ impl<'u, 'a, 'tu, 'ir, 's> FunctionLowerer<'u, 'a, 'tu, 'ir, 's> {
             trampolines: ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, scratch),
             receiver: None,
             ub: super::sanitizer::FunctionSanitizer::new(scratch),
+            borrowed: crate::target::LentFeatures::NONE,
         };
         lowerer.ub.disabled = lowerer
             .unit

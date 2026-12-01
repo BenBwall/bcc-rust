@@ -537,13 +537,21 @@ impl Cli {
     fn code_options(&self) -> CodeOptions {
         // WebAssembly has no such features: `report_x86_options_on_wasm`
         // refuses them.
+        let identity = CompilerIdentity::from(self.compiler_identity);
         let x86_features = if self.target.is_wasm() {
             crate::target::X86Features::NONE
         } else {
-            crate::target::X86Features::from_options(
+            let features = crate::target::X86Features::from_options(
                 &self.language_option.iter().map(std::ops::Deref::deref),
-                CompilerIdentity::from(self.compiler_identity) != CompilerIdentity::Gcc,
-            )
+                identity != CompilerIdentity::Gcc,
+            );
+            // `cl` takes the intrinsics of SSE3 to SSE4.2 in any function,
+            // and TCC has no `target` attribute to ask for them with.
+            if matches!(identity, CompilerIdentity::Msvc | CompilerIdentity::Tcc) {
+                features.lending_all()
+            } else {
+                features
+            }
         };
         CodeOptions {
             x86_features,
@@ -1296,7 +1304,8 @@ impl LanguageFlag {
             | _ if is_hardening_option(text) => return Some(Self::Code),
             | _ if is_diagnostic_presentation(text) => return Some(Self::Presentation),
             | _ if crate::target::is_feature_option(text)
-                || text == crate::target::UNKNOWN_VECTOR_ABI =>
+                || text == crate::target::UNKNOWN_VECTOR_ABI
+                || text.starts_with(crate::target::LENT_FEATURES) =>
                 return Some(Self::Code),
             | "-fbuiltin" | "-fno-builtin" => return Some(Self::Builtins),
             | "-fpermissive" => return Some(Self::Permissive(true)),

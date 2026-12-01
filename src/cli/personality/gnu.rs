@@ -434,6 +434,10 @@ pub(super) fn plan_translated(
     if x86.unknown_vector_abi() == Some(32) {
         common.push(UNKNOWN_VECTOR_ABI.into());
     }
+    // The intrinsics of an ignored `-march=`'s features up to SSE4.2.
+    if let Some(option) = x86.lent_features_option() {
+        common.push(option.to_string().into());
+    }
     // GCC applies a final `-Ofast`'s `-ffast-math` before every other
     // option, so any floating-point option overrides it; Clang applies it
     // where the `-Ofast` stands (`State::flag`). GCC's level also limits

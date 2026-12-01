@@ -401,8 +401,14 @@ impl<'u, 'a, 'tu, 'ir, 's> FunctionLowerer<'u, 'a, 'tu, 'ir, 's> {
         let _ = options;
         result?;
         lowerer.finish_body()?;
-        let FunctionLowerer { unit, draft, .. } = lowerer;
+        let FunctionLowerer {
+            unit,
+            draft,
+            borrowed,
+            ..
+        } = lowerer;
         emit::emit(draft, &mut unit.module, func, &mut unit.call_diagnostics)?;
+        unit.lend_features(func, borrowed);
         unit.defines_symbol(crate::ir::Symbol::Function(func));
         if cfg!(debug_assertions) {
             let errors = verify_function(&unit.module, func, Profile::PreAbi, scratch);
@@ -704,6 +710,9 @@ struct FunctionLowerer<'u, 'a, 'tu, 'ir, 's> {
     receiver:            Option<Receiver>,
     /// What `UndefinedBehaviorSanitizer`'s checks remember (`sanitizer.rs`).
     ub:                  sanitizer::FunctionSanitizer<'s, 'tu>,
+    /// The features the body's intrinsics and builtins borrowed from the
+    /// command line (`target_features.rs`).
+    borrowed:            crate::target::LentFeatures,
 }
 
 /// Where a nested function's jump to a label of a function around it

@@ -442,10 +442,13 @@ pub(super) fn plan(invocation: &Invocation) -> Result<Plan, MainError> {
         intel.apply(&invocation.name, &mut common, target);
     }
     common.append(&mut state.bcc);
-    if X86Features::from_options(&x86_options.iter().copied(), true).unknown_vector_abi()
-        == Some(32)
-    {
+    let x86 = X86Features::from_options(&x86_options.iter().copied(), true);
+    if x86.unknown_vector_abi() == Some(32) {
         common.push(UNKNOWN_VECTOR_ABI.into());
+    }
+    // The intrinsics of an ignored `-march=`'s features up to SSE4.2.
+    if let Some(option) = x86.lent_features_option() {
+        common.push(option.to_string().into());
     }
     if !clang_cl {
         common.extend(state.coded_warning_options());

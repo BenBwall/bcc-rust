@@ -3,9 +3,16 @@
 //! changes for its own code. Each option turns on what its feature needs and
 //! off what needs it, as GCC and Clang do, and the result decides the
 //! predefined macros, what LLVM may generate, and, for AVX, how vectors of 32
-//! bytes and more travel. Intrinsics do not depend on the command line: bcc's
-//! headers compute them on any x86-64, and only those whose header function
-//! carries a `target` attribute ask the calling function for its features.
+//! bytes and more travel. The intrinsics of bcc's headers from SSE3 on ask the
+//! calling function for their features, through their functions' `target`
+//! attributes and their builtins, as GCC's and Clang's do.
+//!
+//! Some features a function may use without having them ([`LENDABLE`]): those
+//! up to SSE4.2 of a processor `-march=` names that bcc ignores, which GCC and
+//! Clang would turn on, and under `cl` and TCC, which take their intrinsics
+//! anywhere, all of them. A function that calls such an intrinsic or builtin
+//! borrows the feature for its own code ([`LentFeatures`]); the command line's
+//! code and macros stay without it.
 //!
 //! The last `-march=` names defaults, which an explicit option outranks
 //! wherever it stands: `-mno-avx -march=x86-64-v3` has no AVX, and `-mavx2
@@ -118,6 +125,10 @@ const COMMAND_LINE_MASK: u128 = SSE3
 
 const ALL_FEATURES: u128 = u128::MAX >> (128 - FEATURES.len());
 
+/// The features a function may borrow: those before AVX whose intrinsics
+/// bcc's headers give, which change nothing about how vectors travel.
+const LENDABLE: u128 = SSE3 | SSSE3 | SSE4_1 | SSE4_2 | POPCNT | CRC32;
+
 const V2: u128 = SSE4_2 | SSE4_1 | SSSE3 | SSE3 | POPCNT | SAHF;
 const V3: u128 = V2 | AVX | AVX2 | FMA | F16C | BMI | BMI2 | LZCNT | MOVBE | XSAVE;
 
@@ -138,6 +149,11 @@ pub(crate) struct X86Features {
     cpu:          Option<Cpu>,
     /// The last `-march=` names a processor this table doesn't model.
     unknown_cpu:  bool,
+    /// The features of [`LENDABLE`] the processor of that `-march=` has.
+    ignored_cpu:  u128,
+    /// Every feature of [`LENDABLE`] is there to borrow, as `cl` and TCC
+    /// take their intrinsics in any function.
+    lends_all:    bool,
     /// A feature option outside this table turned on AVX, which nothing has
     /// turned off since. Turning off the option's kin leaves AVX on.
     unknown_avx:  bool,
@@ -148,6 +164,11 @@ pub(crate) struct X86Features {
 /// The option the GCC and Clang personalities give for a `-march=` or feature
 /// option outside the table that is in effect at the end of the command line.
 pub(crate) const UNKNOWN_VECTOR_ABI: &str = "--unknown-vector-abi";
+
+/// The option the GCC and Clang personalities give for a `-march=` they
+/// ignore that is in effect at the end of the command line, followed by the
+/// features of [`LENDABLE`] its processor has, by name, parted by commas.
+pub(crate) const LENT_FEATURES: &str = "--lent-x86-features=";
 
 /// A processor LLVM generates for, apart from baseline `x86-64`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -168,6 +189,8 @@ impl X86Features {
         architecture: 0,
         cpu:          None,
         unknown_cpu:  false,
+        ignored_cpu:  0,
+        lends_all:    false,
         unknown_avx:  false,
         clang:        false,
     };
@@ -210,12 +233,28 @@ impl X86Features {
         features
     }
 
+    /// These features with every one of [`LENDABLE`] there to borrow, for
+    /// `cl` and TCC, which take the intrinsics of SSE3 to SSE4.2 in any
+    /// function. MSVC: "Intrinsics available on all architectures" leaves
+    /// `/arch` to code generation.
+    pub(crate) const fn lending_all(self) -> Self {
+        Self {
+            lends_all: true,
+            ..self
+        }
+    }
+
     /// Reads one option, if it is one of these. A later `-march=` replaces an
     /// earlier one's defaults and leaves the explicit `-m` options alone, as in
     /// both compilers.
     fn apply(&mut self, option: &str) {
         if let Some(architecture) = option.strip_prefix("-march=") {
             self.architecture(architecture);
+        } else if let Some(names) = option.strip_prefix(LENT_FEATURES) {
+            self.ignored_cpu = names
+                .split(',')
+                .filter_map(|name| find(name, LENDABLE))
+                .fold(0, |lent, bit| lent | bit);
         } else if let Some(name) = option.strip_prefix("-m")
             && self.machine(name, COMMAND_LINE_MASK).is_none()
             && turns_on_avx(name)
@@ -252,6 +291,15 @@ impl X86Features {
         self.cpu = cpu;
         self.architecture = features;
         self.unknown_cpu = !BASELINE_ARCHITECTURES.contains(&architecture) && cpu.is_none();
+        // A processor bcc doesn't generate code for keeps the features up to
+        // SSE4.2 it has for intrinsics; one the table doesn't know, all of them.
+        self.ignored_cpu = if self.unknown_cpu {
+            processor(architecture, self.clang, false).map_or(LENDABLE, |row| {
+                PROCESSORS[usize::from(row)].features[usize::from(self.clang)] & LENDABLE
+            })
+        } else {
+            0
+        };
     }
 
     /// Reads `name`, what follows `-m` or a part of a `target` attribute, if it
@@ -307,6 +355,43 @@ impl X86Features {
             enabled |= FEATURES[bit].defaults[compiler] & !self.decided;
         }
         enabled
+    }
+
+    /// The [`LENT_FEATURES`] option that tells bcc what an ignored `-march=`
+    /// lends, which the personalities give after the options bcc reads.
+    pub(crate) fn lent_features_option(self) -> Option<impl fmt::Display> {
+        let lent = self.ignored_cpu;
+        (lent != 0).then(move || {
+            fmt::from_fn(move |f| {
+                f.write_str(LENT_FEATURES)?;
+                let mut names = FEATURES
+                    .iter()
+                    .enumerate()
+                    .filter(|&(bit, _)| lent >> bit & 1 != 0)
+                    .map(|(_, feature)| feature.name);
+                if let Some(first) = names.next() {
+                    f.write_str(first)?;
+                }
+                names.try_for_each(|name| write!(f, ",{name}"))
+            })
+        })
+    }
+
+    /// The features of [`LENDABLE`] a function may borrow: those lent that no
+    /// explicit option turned off.
+    const fn lendable(self) -> u128 {
+        let lendable = if self.lends_all {
+            LENDABLE
+        } else {
+            self.ignored_cpu
+        };
+        lendable & !self.decided
+    }
+
+    /// The features a function's intrinsics and builtins may use: those in
+    /// effect and those it may borrow.
+    const fn usable(self) -> u128 {
+        self.enabled() | self.lendable()
     }
 
     /// `-march=x86-64-v2` has CRC32 of its own in Clang, and from SSE4.2 alone
@@ -475,6 +560,7 @@ impl FunctionTarget {
         features.cpu = Some(Cpu::Named(row));
         features.architecture = PROCESSORS[usize::from(row)].features[compiler];
         features.unknown_cpu = false;
+        features.ignored_cpu = 0;
         if !features.clang {
             features.turned_on = 0;
             features.decided = 0;
@@ -524,27 +610,60 @@ impl FunctionTarget {
         }
     }
 
-    /// The feature the x86 builtin `name` needs that this function lacks, if
-    /// any, as Clang measured it.
-    pub(crate) fn lacks_builtin_feature(&self, name: &str) -> Option<&'static str> {
-        let row = BUILTINS
-            .binary_search_by(|&(builtin, _)| builtin.cmp(name))
-            .ok()?;
+    /// The feature the x86 builtin `name` needs, as Clang measured it, when
+    /// this function lacks it: `Err` with its name when the function may not
+    /// use it, else what the function borrows to use it.
+    pub(crate) fn builtin_feature(&self, name: &str) -> Result<LentFeatures, &'static str> {
+        let Ok(row) = BUILTINS.binary_search_by(|&(builtin, _)| builtin.cmp(name)) else {
+            return Ok(LentFeatures::NONE);
+        };
         let bit = BUILTINS[row].1;
-        (self.features.enabled() & bit == 0).then(|| FEATURES[index(bit)].name)
+        let compiler = usize::from(self.features.clang);
+        self.borrow(bit | FEATURES[index(bit)].needs[compiler], bit)
     }
 
-    /// The first feature `callee` uses that this function lacks, if any, which
-    /// Clang names when it refuses to inline an `always_inline` function: one
-    /// the callee's attribute itself named, if there is one.
-    pub(crate) fn missing(&self, callee: &Self) -> Option<&'static str> {
-        let missing = callee.features.enabled() & !self.features.enabled();
+    /// What this function lacks of what `callee` uses: `Err` with the first
+    /// feature it may not use, which Clang names when it refuses to inline an
+    /// `always_inline` function, one the callee's attribute itself named if
+    /// there is one; else what the function borrows to use the rest.
+    pub(crate) fn callee_features(&self, callee: &Self) -> Result<LentFeatures, &'static str> {
+        let used = callee.features.enabled();
+        let missing = used & !self.features.usable();
         let first = if missing & callee.named != 0 {
             missing & callee.named
         } else {
             missing
         };
-        (first != 0).then(|| FEATURES[first.trailing_zeros() as usize].name)
+        self.borrow(used, first)
+    }
+
+    /// The features of `used` this function lacks, which it borrows, or
+    /// `Err` with the first of `first` when one of those it may not use.
+    fn borrow(&self, used: u128, first: u128) -> Result<LentFeatures, &'static str> {
+        let lacking = used & !self.features.enabled();
+        if lacking & !self.features.lendable() == 0 {
+            Ok(LentFeatures(lacking))
+        } else {
+            let first = if first & lacking != 0 { first & lacking } else { lacking };
+            Err(FEATURES[first.trailing_zeros() as usize].name)
+        }
+    }
+}
+
+/// Features a function's code borrows to run the intrinsics and builtins it
+/// calls, from those the command line lends ([`LENDABLE`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct LentFeatures(u128);
+
+impl LentFeatures {
+    pub(crate) const NONE: Self = Self(0);
+
+    pub(crate) const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    pub(crate) const fn and(self, other: Self) -> Self {
+        Self(self.0 | other.0)
     }
 }
 
@@ -564,6 +683,14 @@ impl CodeFeatures {
     /// Whether the code may use AVX instructions.
     pub(crate) const fn avx(&self) -> bool {
         self.enabled & AVX != 0
+    }
+
+    /// These features with those `lent` on as well.
+    pub(crate) const fn with(self, lent: LentFeatures) -> Self {
+        Self {
+            enabled: self.enabled | lent.0,
+            ..self
+        }
     }
 
     /// Whether this function's code may use everything `callee`'s does, so
