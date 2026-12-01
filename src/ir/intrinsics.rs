@@ -124,6 +124,7 @@ const F32X8: IntrinsicOperand = V(Type::F32, 8);
 const F64X2: IntrinsicOperand = V(Type::F64, 2);
 const F64X4: IntrinsicOperand = V(Type::F64, 4);
 const I32: IntrinsicOperand = S(Type::I32);
+const I64: IntrinsicOperand = S(Type::I64);
 
 const fn sig(
     result: Option<IntrinsicOperand>,
@@ -196,6 +197,14 @@ intrinsics! {
         => overloaded(sig(Some(S(Type::F32)), &[S(Type::F32)], None, "llvm.sqrt")),
     SqrtF64 = "x86.sqrtsd"
         => overloaded(sig(Some(S(Type::F64)), &[S(Type::F64)], None, "llvm.sqrt")),
+    /// The correctly rounded square root of each lane (`sqrtps`,
+    /// `sqrtpd`), for `__builtin_elementwise_sqrt` on a whole SSE or AVX
+    /// vector: a negative lane gives the default NaN and leaves `errno`
+    /// alone. Intel SDM Vol. 2B, "SQRTPS", "SQRTPD".
+    SqrtPs = "x86.sqrtps" => overloaded(sig(Some(F32X4), &[F32X4], None, "llvm.sqrt")),
+    SqrtPd = "x86.sqrtpd" => overloaded(sig(Some(F64X2), &[F64X2], None, "llvm.sqrt")),
+    SqrtPs256 = "x86.sqrtps256" => overloaded(sig(Some(F32X8), &[F32X8], None, "llvm.sqrt")),
+    SqrtPd256 = "x86.sqrtpd256" => overloaded(sig(Some(F64X4), &[F64X4], None, "llvm.sqrt")),
     /// The base raised to the `i32` exponent by repeated squaring, the
     /// reciprocal for a negative one, as libgcc's and compiler-rt's
     /// `__powisf2`, `__powidf2`, `__powixf2` and `__powitf2` compute it:
@@ -253,7 +262,18 @@ intrinsics! {
         => sig(Some(F64X2), &[F64X2, F64X2], Some(Type::I32), "llvm.x86.sse41.round.sd"),
     /// Each lane converted to `i32` in the rounding mode of MXCSR, which is
     /// to nearest, ties to even; a lane out of range or NaN gives
-    /// `0x80000000` (`vcvtps2dq`). Intel SDM Vol. 2A, "CVTPS2DQ".
+    /// `0x80000000` and raises the invalid-operation exception, and an
+    /// inexact lane the precision one (`cvtps2dq`). `cvtpd2dq` writes its
+    /// two results to the low lanes and zeroes the upper two. Intel SDM
+    /// Vol. 2A, "CVTPS2DQ", "CVTPD2DQ".
+    CvtPs2dq = "x86.cvtps2dq" => sig(Some(I32X4), &[F32X4], None, "llvm.x86.sse2.cvtps2dq"),
+    CvtPd2dq = "x86.cvtpd2dq" => sig(Some(I32X4), &[F64X2], None, "llvm.x86.sse2.cvtpd2dq"),
+    /// As `cvtps2dq`, truncating (`cvttps2dq`). Intel SDM Vol. 2A,
+    /// "CVTTPS2DQ", "CVTTPD2DQ".
+    CvttPs2dq = "x86.cvttps2dq" => sig(Some(I32X4), &[F32X4], None, "llvm.x86.sse2.cvttps2dq"),
+    CvttPd2dq = "x86.cvttpd2dq" => sig(Some(I32X4), &[F64X2], None, "llvm.x86.sse2.cvttpd2dq"),
+    /// The 32-byte forms (`vcvtps2dq`); `vcvtpd2dq` narrows four doubles
+    /// to a 16-byte vector.
     CvtPs2dq256 = "x86.cvtps2dq256"
         => sig(Some(I32X8), &[F32X8], None, "llvm.x86.avx.cvt.ps2dq.256"),
     CvtPd2dq256 = "x86.cvtpd2dq256"
@@ -264,6 +284,21 @@ intrinsics! {
         => sig(Some(I32X8), &[F32X8], None, "llvm.x86.avx.cvtt.ps2dq.256"),
     CvttPd2dq256 = "x86.cvttpd2dq256"
         => sig(Some(I32X4), &[F64X4], None, "llvm.x86.avx.cvtt.pd2dq.256"),
+    /// Lane 0 converted to a 32- or 64-bit integer as `cvtps2dq` converts
+    /// a lane, the integer indefinite being the integer's minimum
+    /// (`cvtss2si`, `cvtsd2si`). Intel SDM Vol. 2A, "CVTSS2SI", "CVTSD2SI".
+    CvtSs2si = "x86.cvtss2si" => sig(Some(I32), &[F32X4], None, "llvm.x86.sse.cvtss2si"),
+    CvtSs2si64 = "x86.cvtss2si64" => sig(Some(I64), &[F32X4], None, "llvm.x86.sse.cvtss2si64"),
+    CvtSd2si = "x86.cvtsd2si" => sig(Some(I32), &[F64X2], None, "llvm.x86.sse2.cvtsd2si"),
+    CvtSd2si64 = "x86.cvtsd2si64" => sig(Some(I64), &[F64X2], None, "llvm.x86.sse2.cvtsd2si64"),
+    /// As `cvtss2si`, truncating (`cvttss2si`, `cvttsd2si`). Intel SDM
+    /// Vol. 2A, "CVTTSS2SI", "CVTTSD2SI".
+    CvttSs2si = "x86.cvttss2si" => sig(Some(I32), &[F32X4], None, "llvm.x86.sse.cvttss2si"),
+    CvttSs2si64 = "x86.cvttss2si64"
+        => sig(Some(I64), &[F32X4], None, "llvm.x86.sse.cvttss2si64"),
+    CvttSd2si = "x86.cvttsd2si" => sig(Some(I32), &[F64X2], None, "llvm.x86.sse2.cvttsd2si"),
+    CvttSd2si64 = "x86.cvttsd2si64"
+        => sig(Some(I64), &[F64X2], None, "llvm.x86.sse2.cvttsd2si64"),
     /// Zeroes the upper halves of the YMM registers (`vzeroupper`), which
     /// holds no value of the program. Intel SDM Vol. 2C, "VZEROUPPER".
     Vzeroupper = "x86.vzeroupper" => sig(None, &[], None, "llvm.x86.avx.vzeroupper"),
@@ -273,7 +308,7 @@ intrinsics! {
     /// XCR0, the state components the operating system manages, for 0.
     /// Intel SDM Vol. 2C, "XGETBV"; Clang `BuiltinsX86.td`,
     /// `__builtin_ia32_xgetbv`.
-    Xgetbv = "x86.xgetbv" => sig(Some(S(Type::I64)), &[I32], None, "llvm.x86.xgetbv"),
+    Xgetbv = "x86.xgetbv" => sig(Some(I64), &[I32], None, "llvm.x86.xgetbv"),
     /// SSE4.2 string comparisons of implicit length, which end at the first
     /// zero element (`pcmpistri`, `pcmpistrm`): the immediate selects the
     /// element type, the aggregation and the polarity, and each builtin

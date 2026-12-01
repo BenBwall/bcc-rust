@@ -1208,6 +1208,8 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
         }
         let result = match signature.result {
             | Some(IntrinsicOperand::Scalar(ty)) if signature.overloaded => Some(api.ty(ty)),
+            | Some(IntrinsicOperand::Vector(lane, count)) if signature.overloaded =>
+                Some(vector(lane, count)),
             | _ => None,
         };
         let operand = match signature.operands.last() {

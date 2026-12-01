@@ -425,7 +425,7 @@ fn x86(inst: MInst) -> (Vec<(Reg, Access)>, Flags) {
             at.reg(dst, Merge);
             Flags::Untouched
         },
-        // `cvtts*2si` writes a 32- or 64-bit integer register. `movd`/`movq`
+        // `cvt(t)s*2si` writes a 32- or 64-bit integer register. `movd`/`movq`
         // to an SSE register zero the upper lanes; to a general one, `movd`
         // zero-extends.
         | MInst::FloatToInt { dst, src, .. } | MInst::MovGx { dst, src, .. } => {
@@ -512,9 +512,9 @@ fn x86(inst: MInst) -> (Vec<(Reg, Access)>, Flags) {
         // in dst with the round key in src; `pclmulqdq` multiplies a
         // quadword of each; `roundss` rounds src's low lane into dst and
         // keeps dst's others. `aesimc`, `aeskeygenassist`, the packed
-        // roundings, the conversions and the approximate reciprocals compute
-        // all of dst from src. `sqrtss` writes dst's low lane and keeps the
-        // rest. None touches the flags.
+        // roundings, the conversions, the approximate reciprocals and the
+        // packed square roots compute all of dst from src. `sqrtss` writes
+        // dst's low lane and keeps the rest. None touches the flags.
         | MInst::Vector { op, dst, src, .. } => {
             at.reg(src, Read);
             at.reg(
@@ -537,7 +537,9 @@ fn x86(inst: MInst) -> (Vec<(Reg, Access)>, Flags) {
                     | VectorOp::CvtPd2dq
                     | VectorOp::CvttPd2dq
                     | VectorOp::RcpPs
-                    | VectorOp::RsqrtPs => Write,
+                    | VectorOp::RsqrtPs
+                    | VectorOp::SqrtPs
+                    | VectorOp::SqrtPd => Write,
                 },
             );
             Flags::Untouched
@@ -809,6 +811,8 @@ fn forms() -> Vec<MInst> {
             VectorOp::RsqrtPs,
             VectorOp::SqrtSs,
             VectorOp::SqrtSd,
+            VectorOp::SqrtPs,
+            VectorOp::SqrtPd,
         ].into_iter().flat_map(|op| {
             vector_forms.map(|form| MInst::Vector { op, form, imm: 9, dst: v(), src: v() })
         }).collect::<Vec<_>>(),
@@ -843,7 +847,11 @@ fn forms() -> Vec<MInst> {
             wide.map(|float| MInst::IntToFloat { int, float, dst: v(), src: v() })
         }).collect::<Vec<_>>(),
         FloatToInt => wide.into_iter().flat_map(|float| {
-            wide.map(|int| MInst::FloatToInt { float, int, dst: v(), src: v() })
+            wide.into_iter().flat_map(move |int| {
+                [true, false].map(|truncate| {
+                    MInst::FloatToInt { float, int, truncate, dst: v(), src: v() }
+                })
+            })
         }).collect::<Vec<_>>(),
         FloatToFloat => wide.map(|from| MInst::FloatToFloat { from, dst: v(), src: v() }),
         MovGx => wide.map(|width| MInst::MovGx { width, dst: v(), src: v() }),
