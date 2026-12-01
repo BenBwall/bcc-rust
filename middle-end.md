@@ -3549,10 +3549,11 @@ MXCSR's mode, with the integer indefinite for NaN and out-of-range lanes,
 raising the instructions' exceptions), `VRCPPS`, `VRSQRTPS`, `VZEROUPPER`,
 `VZEROALL`, the SSE4.2 string comparisons, the square roots behind
 `__builtin_elementwise_sqrt` (`SQRTSS`/`SQRTSD`, and `SQRTPS`/`SQRTPD` on a
-whole vector), and `XGETBV` behind `_xgetbv`. `<xmmintrin.h>` and
-`<emmintrin.h>` reach the conversions and square roots through these, so
-`_mm_sqrt_ps` of a negative lane leaves `errno` alone and `_mm_cvtps_epi32`
-of a NaN raises `FE_INVALID`, as with GCC and Clang.
+whole vector) and behind GCC's `__builtin_ia32_sqrt{ps,pd,ss,sd}`, and
+`XGETBV` behind `_xgetbv`. `<xmmintrin.h>` and `<emmintrin.h>` reach the
+conversions and square roots through these, so `_mm_sqrt_ps` of a negative
+lane leaves `errno` alone and raises `FE_INVALID` even when that lane goes
+unused, and `_mm_cvtps_epi32` of a NaN raises `FE_INVALID`, as with GCC.
 Its vector operands are `ptr` values to their bytes and a vector result goes
 through a destination `ptr`, its first operand; a scalar result is its value,
 and an immediate is part of the record. The verifier checks the operands
@@ -3561,7 +3562,17 @@ writes memory it does not name, and it is never removed.
 
 - The LLVM back end loads each vector operand as an LLVM vector (alignment 1,
   since a vector object may sit in a packed record), calls the LLVM intrinsic,
-  and stores a vector result.
+  and stores a vector result. GCC's square roots (`x86.sqrtps_strict` and its
+  kin, behind `__builtin_ia32_sqrtps` and so `_mm_sqrt_ps`) are the
+  instruction as assembly with side effects on inaccessible memory, in its VEX
+  form where the function has AVX: LLVM would delete an `llvm.sqrt` whose
+  lanes go unused, and with it the exceptions GCC keeps, and its constrained
+  `llvm.experimental.constrained.sqrt` is allowed only in a `strictfp`
+  function whose floating operations are all constrained (LangRef,
+  "Constrained Floating-Point Intrinsics"). Under `-fsignaling-nans` the
+  conversions to integers are assembly too, and the square roots of
+  `__builtin_elementwise_sqrt` are constrained, like the function's other
+  floating operations.
 - The interpreter (`backend/interpreter/intrinsics.rs`) computes AES from
   FIPS 197, the carry-less product, the rounding modes, the conversions (in
   MXCSR's default mode, to nearest even, without the exception flags, which
