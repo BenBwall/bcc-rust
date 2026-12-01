@@ -131,8 +131,17 @@ pub(super) fn run(args: &Cli, matches: &ArgMatches) -> Result<i32, MainError> {
     }
     let mut status = 0;
     if stage != Stage::Link {
+        // `-Xlinker`'s operand is passed to the linker as it is, never read
+        // as a file: GCC says nothing about it, Clang only that `-Xlinker`
+        // went unused.
+        let mut operand = false;
         for input in &inputs {
+            let follows_xlinker = std::mem::take(&mut operand);
+            if let Input::Link(name) = input {
+                operand = !follows_xlinker && *name == "-Xlinker";
+            }
             if let Input::Link(name) = input
+                && !follows_xlinker
                 && !name.to_string_lossy().starts_with('-')
             {
                 report(

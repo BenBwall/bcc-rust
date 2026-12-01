@@ -13865,6 +13865,44 @@ int g(void) { switch ((enum e)B) { case A: return 1; } return 0; }
         }
     }
 
+    /// `-Xlinker`'s operand goes to the linker as it is and is never read as
+    /// an input file, even where it names one that does not exist: a
+    /// command line that does not link says nothing about it under GCC, and
+    /// only that `-Xlinker` went unused under Clang and clang-cl.
+    #[test]
+    fn xlinker_operands_are_not_input_files() {
+        let directory = Directory::new();
+        directory.write("a.c", "int a;\n");
+        let unused = |driver: &str| {
+            format!(
+                "{driver}: warning: -Xlinker missing.o: 'linker' input unused \
+                 [-Wunused-command-line-argument]\n"
+            )
+        };
+        for (mode, flag, expected) in [
+            ("--gcc-mode", "-c", String::new()),
+            ("", "-c", String::new()),
+            ("--clang-mode", "-c", unused("clang")),
+            ("--clang-cl-mode", "/c", unused("clang-cl")),
+        ] {
+            let output = directory.bcc(mode, &[flag, "a.c", "-Xlinker", "missing.o"]);
+            succeeds(&output);
+            assert_eq!(stderr(&output), expected, "{mode}");
+        }
+        // `-Xlinker -Xlinker` passes `-Xlinker` itself; what follows is an
+        // input again.
+        let output = directory.bcc(
+            "--gcc-mode",
+            &["-c", "a.c", "-Xlinker", "-Xlinker", "missing.o"],
+        );
+        assert_eq!(output.status.code(), Some(1));
+        assert!(
+            stderr(&output).contains("missing.o: linker input file not found"),
+            "{}",
+            stderr(&output)
+        );
+    }
+
     /// Clang reports the linker options and the options of the link that a
     /// command line which does not link leaves unused, the linker inputs
     /// first and in order with the input files, then the other unused

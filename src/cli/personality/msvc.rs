@@ -2208,7 +2208,7 @@ impl State {
             // A linker option clang-cl's driver hands no step but a link.
             | BccReading::LinkerInputUnused => {
                 invocation.warning(format_args!(
-                    "{text}: 'linker' input unused [-Wunused-command-line-argument]"
+                    "{shown}: 'linker' input unused [-Wunused-command-line-argument]"
                 ));
                 return;
             },
@@ -2310,8 +2310,9 @@ enum BccReading {
     /// It does nothing in the step, and clang-cl says nothing of it (`-dM`
     /// without `-E`, `-save-temps`).
     Inert,
-    /// `-Wl,` in a step that does not link: clang-cl's driver warns that
-    /// the linker input is unused; bcc warns as it does and drops it.
+    /// `-Wl,` or `-Xlinker` in a step that does not link: clang-cl's driver
+    /// warns that the linker input is unused; bcc warns as it does and drops
+    /// it.
     LinkerInputUnused,
     /// `-shared` in a link, which makes a DLL.
     Shared,
@@ -2360,6 +2361,10 @@ fn bcc_reading(words: &[&str], step: ClangStep) -> BccReading {
         } else {
             LinkerInputUnused
         };
+    }
+    // `-Xlinker`'s operand goes to a link, as Clang's own does.
+    if text == "-Xlinker" && values.len() == 1 && step != ClangStep::Link {
+        return LinkerInputUnused;
     }
     // The options whose value bcc's command line checks.
     let valid = |valid: bool| if valid { Read } else { Refused };
@@ -3093,6 +3098,9 @@ mod tests {
             (&["-Wl,-foo"], Compile, LinkerInputUnused),
             (&["-Wl,-foo"], Preprocess, LinkerInputUnused),
             (&["-Wl,-foo"], Link, Refused),
+            (&["-Xlinker", "foo"], Compile, LinkerInputUnused),
+            (&["-Xlinker", "foo"], Syntax, LinkerInputUnused),
+            (&["-Xlinker", "foo"], Link, Read),
             (&["-Wp,-DX"], Preprocess, Refused),
             (&["-Wa,-bogus"], Compile, Refused),
             (&["-sectcreate", "a", "b", "c"], Compile, Unused),
