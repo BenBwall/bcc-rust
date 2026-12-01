@@ -31,6 +31,22 @@ pub(super) fn collect(argument: &str, arguments: &mut Vec<String>) {
     }
 }
 
+/// Whether `argument`, the linker argument after `arguments`, asks for the
+/// linker's version: `--version` or `-v` where zig reads an argument of its
+/// own, and not as the value of the one before (`-rpath -v`), which zig's
+/// loop over the linker arguments takes without looking at it.
+pub(super) fn is_version_request(arguments: &[String], argument: &str) -> bool {
+    if !matches!(argument, "--version" | "-v") {
+        return false;
+    }
+    let mut arguments = arguments.iter().map(String::as_str);
+    let mut awaits_value = false;
+    while let Some(argument) = arguments.next() {
+        awaits_value = takes_value(argument) && arguments.next().is_none();
+    }
+    !awaits_value
+}
+
 /// Checks the linker arguments as zig reads them after the command line, in
 /// order: returns zig's message about the first it refuses. `--version`
 /// stops zig there.
@@ -61,6 +77,11 @@ pub(super) fn check(arguments: &[String]) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Whether zig takes the linker argument after `argument` as its value.
+fn takes_value(argument: &str) -> bool {
+    argument == "-z" || TAKES_VALUE.contains(&argument)
 }
 
 /// The linker arguments zig reads in place among the inputs.
@@ -249,6 +270,37 @@ mod tests {
             collect(word, &mut arguments);
         }
         check(&arguments)
+    }
+
+    /// `--version` and `-v` ask for the version only where zig reads an
+    /// argument of its own (zig 0.17.1: `-Xlinker -rpath -Xlinker -v`
+    /// records `RUNPATH [-v]`).
+    #[test]
+    fn version_requests_are_arguments_not_values() {
+        let arguments = |words: &[&str]| -> Vec<String> {
+            let mut arguments = Vec::new();
+            for word in words {
+                collect(word, &mut arguments);
+            }
+            arguments
+        };
+        let cases: [(&[&str], &str, bool); 8] = [
+            (&[], "-v", true),
+            (&[], "--version", true),
+            (&[], "-V", false),
+            (&["-rpath"], "-v", false),
+            (&["-rpath"], "--version", false),
+            (&["-rpath", "/x"], "-v", true),
+            (&["-z"], "-v", false),
+            (&["--rpath=/x", "--as-needed"], "--version", true),
+        ];
+        for (before, argument, expected) in cases {
+            assert_eq!(
+                is_version_request(&arguments(before), argument),
+                expected,
+                "{before:?} {argument}"
+            );
+        }
     }
 
     /// Each case and what zig 0.17.1 says about it (`zig cc -c a.c` with

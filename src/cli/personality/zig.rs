@@ -375,8 +375,11 @@ impl Translation {
                     self.linker_arguments.push("-z".into());
                     self.linker_arguments.push(operand_text.into_owned());
                 } else {
+                    let version =
+                        linker_arguments::is_version_request(&self.linker_arguments, &operand_text);
                     linker_arguments::collect(&operand_text, &mut self.linker_arguments);
-                    if self.linker_version_option(&operand_text) {
+                    if version {
+                        self.print_linker_version();
                         return Ok(());
                     }
                 }
@@ -398,6 +401,14 @@ impl Translation {
                      \"jobserver\""
                 ));
                 return Err(MainError::Reported(1));
+            },
+            // zig reads the options Clang takes with the next argument as
+            // Clang does, and the operand as theirs (`-I -Xlinker`).
+            | _ if gnu::SEPARATE_OPERANDS.contains(&text) => {
+                self.out.push(argument.clone());
+                if let Some(operand) = rest.next() {
+                    self.out.push(operand.clone());
+                }
             },
             | _ => {
                 if text.starts_with("-g") {
@@ -428,8 +439,15 @@ impl Translation {
                     let kept: Vec<&str> = options
                         .split(',')
                         .filter(|option| {
+                            let version = linker_arguments::is_version_request(
+                                &self.linker_arguments,
+                                option,
+                            );
                             linker_arguments::collect(option, &mut self.linker_arguments);
-                            !self.linker_version_option(option)
+                            if version {
+                                self.print_linker_version();
+                            }
+                            !version
                         })
                         .collect();
                     if !kept.is_empty() {
@@ -443,24 +461,20 @@ impl Translation {
         Ok(())
     }
 
-    /// Whether `option`, a linker argument, asks for the linker's version:
-    /// zig's own linker answers `--version` and `-v` in its own words
-    /// (`zig ld`), which Meson recognizes; a first line naming LLD would
-    /// make Meson take it for LLD. bcc prints it at once and drops the
-    /// option.
-    fn linker_version_option(&mut self, option: &str) -> bool {
-        let version = matches!(option, "--version" | "-v");
-        if version {
-            self.linker_version = true;
-            super::print(
-                &format!(
-                    "zig ld {ZIG_VERSION} (bcc {}; not zig)\n",
-                    env!("CARGO_PKG_VERSION")
-                ),
-                false,
-            );
-        }
-        version
+    /// Answers a linker argument that asks for the linker's version
+    /// ([`linker_arguments::is_version_request`]): zig's own linker answers
+    /// `--version` and `-v` in its own words (`zig ld`), which Meson
+    /// recognizes; a first line naming LLD would make Meson take it for
+    /// LLD. bcc prints it at once, and its caller drops the option.
+    fn print_linker_version(&mut self) {
+        self.linker_version = true;
+        super::print(
+            &format!(
+                "zig ld {ZIG_VERSION} (bcc {}; not zig)\n",
+                env!("CARGO_PKG_VERSION")
+            ),
+            false,
+        );
     }
 
     /// An input: a source zig compiles names the module after its stem.

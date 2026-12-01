@@ -921,6 +921,43 @@ const OPERAND_OPTIONS: [&str; 15] = [
     "-Xlinker",
 ];
 
+/// Clang's options that take their operand as the next argument, as
+/// [`State::operand`] reads them: the drivers in front of Clang's, `icx`
+/// and `zig cc`, pass the operand on with the option and read nothing
+/// else into it.
+pub(super) const SEPARATE_OPERANDS: [&str; 30] = [
+    "-o",
+    "-I",
+    "-D",
+    "-U",
+    "-include",
+    "-isystem",
+    "-iquote",
+    "-idirafter",
+    "-x",
+    "-l",
+    "-L",
+    "-MF",
+    "-MT",
+    "-MQ",
+    "-Xlinker",
+    "-target",
+    "--sysroot",
+    "-isysroot",
+    "-Xpreprocessor",
+    "-Xassembler",
+    "-Xclang",
+    "-Xbcc",
+    "-T",
+    "-u",
+    "-z",
+    "-e",
+    "--entry",
+    "--param",
+    "-B",
+    "-imacros",
+];
+
 /// Options bcc reads in GCC's spelling and that take no operand.
 const PLAIN_OPTIONS: [&str; 30] = [
     "-r",

@@ -437,7 +437,7 @@ impl Translation {
         }
         self.denormals.read(text);
         // Clang's options that take the next argument keep it.
-        if SEPARATE_OPERANDS.contains(&text) {
+        if gnu::SEPARATE_OPERANDS.contains(&text) {
             self.out.push(argument.clone());
             if let Some(operand) = rest.next() {
                 self.out.push(operand.clone());
@@ -630,41 +630,6 @@ const DEBUG_KINDS: [&str; 12] = [
     "pubnames",
     "semantic-stepping",
     "variable-locations",
-];
-
-/// Clang's options that take their operand as the next argument, which
-/// the wrapper passes on with them.
-const SEPARATE_OPERANDS: [&str; 30] = [
-    "-o",
-    "-I",
-    "-D",
-    "-U",
-    "-include",
-    "-isystem",
-    "-iquote",
-    "-idirafter",
-    "-x",
-    "-l",
-    "-L",
-    "-MF",
-    "-MT",
-    "-MQ",
-    "-Xlinker",
-    "-target",
-    "--sysroot",
-    "-isysroot",
-    "-Xpreprocessor",
-    "-Xassembler",
-    "-Xclang",
-    "-Xbcc",
-    "-T",
-    "-u",
-    "-z",
-    "-e",
-    "--entry",
-    "--param",
-    "-B",
-    "-imacros",
 ];
 
 /// What the wrapper does with one of Intel's own options.
