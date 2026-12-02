@@ -218,14 +218,6 @@ pub(super) fn plan_translated(
     for option in std::mem::take(&mut state.unrecognized) {
         state.error(format_args!("unrecognized command-line option '{option}'"));
     }
-    // zig then checks its linker's arguments and stops at one it refuses,
-    // unless an option it refused stopped it already.
-    if let Some(message) = zig.and_then(|zig| zig.linker_error.as_deref()) {
-        if state.errors == 0 {
-            super::print(&format!("error: {message}\n"), true);
-        }
-        return Err(MainError::Reported(1));
-    }
     // Intel's driver remarks on a debug option that turns optimization off,
     // even before answering a query, and then checks its own options'
     // values.
@@ -919,43 +911,6 @@ const OPERAND_OPTIONS: [&str; 15] = [
     "-MT",
     "-MQ",
     "-Xlinker",
-];
-
-/// Clang's options that take their operand as the next argument, as
-/// [`State::operand`] reads them: the drivers in front of Clang's, `icx`
-/// and `zig cc`, pass the operand on with the option and read nothing
-/// else into it.
-pub(super) const SEPARATE_OPERANDS: [&str; 30] = [
-    "-o",
-    "-I",
-    "-D",
-    "-U",
-    "-include",
-    "-isystem",
-    "-iquote",
-    "-idirafter",
-    "-x",
-    "-l",
-    "-L",
-    "-MF",
-    "-MT",
-    "-MQ",
-    "-Xlinker",
-    "-target",
-    "--sysroot",
-    "-isysroot",
-    "-Xpreprocessor",
-    "-Xassembler",
-    "-Xclang",
-    "-Xbcc",
-    "-T",
-    "-u",
-    "-z",
-    "-e",
-    "--entry",
-    "--param",
-    "-B",
-    "-imacros",
 ];
 
 /// Options bcc reads in GCC's spelling and that take no operand.
