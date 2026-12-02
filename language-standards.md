@@ -2379,8 +2379,11 @@ them is plain C over GNU vector operations (and, for MMX, 8-byte vectors),
 so it compiles and runs on the interpreter, LLVM and the native back end:
 saturating, horizontal and widening arithmetic loop over lanes. The square
 roots and the conversions to integers are the instructions themselves:
-GCC's `__builtin_ia32_sqrt{ps,pd,ss,sd}` (which Clang 23 lacks, and bcc
-accepts under every identity) and the `__builtin_ia32_cvt*2dq` and
+GCC's `__builtin_ia32_sqrt{ps,pd,ss,sd}` (which Clang 23 lacks: bcc has
+them under the GCC identity on x86 targets, where `__has_builtin` reports
+them as GCC 14's does, and the headers call them under every identity by
+the spelling `__bcc_builtin_ia32_sqrtps` and kin, which `__has_builtin`
+never reports) and the `__builtin_ia32_cvt*2dq` and
 `cvt*2si` builtins, which every back end but WebAssembly lowers, so a
 negative lane leaves `errno` alone, a conversion rounds by MXCSR's mode,
 gives the integer indefinite value for NaN and out of range and raises

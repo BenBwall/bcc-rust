@@ -320,6 +320,57 @@ mod tests {
         std::fs::remove_file(source).unwrap();
     }
 
+    /// `__has_builtin` reports GCC's square roots only under the GCC
+    /// identity on an x86 target, as GCC 14 and Clang 23 answer, and never
+    /// the spellings bcc's headers call them by.
+    #[test]
+    fn square_root_builtin_queries_answer_as_gcc_and_clang() {
+        let source = temporary("sqrt-queries.c");
+        std::fs::write(
+            &source,
+            concat!(
+                "__has_builtin(__builtin_ia32_sqrtps) __has_builtin(__builtin_ia32_sqrtpd) ",
+                "__has_builtin(__builtin_ia32_sqrtss) __has_builtin(__builtin_ia32_sqrtsd) ",
+                "__has_builtin(__bcc_builtin_ia32_sqrtps) \
+                 __has_builtin(__bcc_builtin_ia32_sqrtsd)\n",
+            ),
+        )
+        .unwrap();
+        let source = source.to_str().unwrap();
+        for identity in ["gcc", "clang", "clang-cl", "msvc", "tcc"] {
+            for target in [
+                "x86_64-unknown-linux-gnu",
+                "x86_64-pc-windows-msvc",
+                "wasm32-unknown-unknown",
+            ] {
+                let output = bcc(&[
+                    &format!("--compiler-identity={identity}"),
+                    &format!("--target={target}"),
+                    "-ffreestanding",
+                    "-E",
+                    "-P",
+                    source,
+                ]);
+                assert!(
+                    output.status.success(),
+                    "{identity} {target}: {}",
+                    text(&output.stderr)
+                );
+                let gcc = if identity == "gcc" && target.starts_with("x86_64") {
+                    "1"
+                } else {
+                    "0"
+                };
+                assert_eq!(
+                    text(&output.stdout).split_whitespace().collect::<Vec<_>>(),
+                    [gcc, gcc, gcc, gcc, "0", "0"],
+                    "{identity} {target}"
+                );
+            }
+        }
+        std::fs::remove_file(source).unwrap();
+    }
+
     /// The square root and conversion mnemonics among `lines`.
     fn mnemonics<'a>(lines: &[&'a str]) -> Vec<&'a str> {
         lines

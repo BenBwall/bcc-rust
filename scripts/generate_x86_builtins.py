@@ -16,9 +16,12 @@ CLANG = next((p for p in (ROOT / "target/llvm/bin/clang.exe", ROOT / "target/llv
              ROOT / "target/llvm/bin/clang")
 OUT = ROOT / "target/vector-builtins"
 TRIPLES = ["x86_64-unknown-linux-gnu", "x86_64-unknown-linux-musl", "x86_64-w64-windows-gnu", "x86_64-pc-windows-msvc"]
-# GCC's builtins that bcc's headers call and Clang lacks, with their GCC 14
-# signatures (result first): the square roots, which GCC keeps with their
-# exceptions. They follow Clang's in the shard.
+# GCC's builtins that Clang lacks, with their GCC 14 signatures (result
+# first): the square roots, which GCC keeps with their exceptions. They follow
+# Clang's in the shard, registered for the GCC identity on x86 alone
+# (`gcc_x86`), and then again under the `__bcc_` spelling that bcc's headers
+# call under every identity and `__has_builtin` never advertises
+# (`header_x86`).
 GCC_ONLY = {
     "__builtin_ia32_sqrtpd": ["V2d", "V2d"],
     "__builtin_ia32_sqrtps": ["V4f", "V4f"],
@@ -123,6 +126,36 @@ const fn x86(
     }
 }
 
+/// One of GCC's own x86 builtins, which Clang lacks: only the GCC identity
+/// has it, and only on an x86 target (`BuiltinDescriptor::accepted`), as
+/// GCC 14's `__has_builtin` and Clang 23's answer.
+const fn gcc_x86(
+    id: Id,
+    spelling: &'static str,
+    result: T,
+    parameters: &'static [T],
+    arguments: &'static [A],
+) -> BuiltinDescriptor {
+    let mut descriptor = x86(id, spelling, result, parameters, arguments);
+    descriptor.availability.feature = Some(Feature::GccOnlyBuiltins);
+    descriptor
+}
+
+/// The spelling of bcc's own under which its headers call one of GCC's x86
+/// builtins under every identity, and which `__has_builtin` never
+/// advertises ([`NamingPolicy::Internal`]).
+const fn header_x86(
+    id: Id,
+    spelling: &'static str,
+    result: T,
+    parameters: &'static [T],
+    arguments: &'static [A],
+) -> BuiltinDescriptor {
+    let mut descriptor = x86(id, spelling, result, parameters, arguments);
+    descriptor.availability.naming = NamingPolicy::Internal;
+    descriptor
+}
+
 /// An operand converted to its prototype parameter.
 const P: A = A::value(ConversionRule::Prototype);
 
@@ -199,10 +232,14 @@ def emit(specs, ranges):
     text = HEADER
     text += "".join(f"const {alias}: T = {value};\n" for alias, value in sorted(aliases.items()))
     text += "\n/// Clang x86 intrinsic contracts in header-discovery order.\n#[rustfmt::skip]\n"
-    rows.append("    // GCC's square roots, which Clang 23 lacks (`GCC_ONLY` in the generator).")
-    for name, codes in GCC_ONLY.items():
-        names = [rust_type(code)[0] for code in codes]
-        rows.append(f'    x86(Id::{identity(name)}, "{name}", {names[0]}, &[{", ".join(names[1:])}], &[{", ".join("P" for _ in names[1:])}]),')
+    rows.append("    // GCC's square roots, which Clang 23 lacks, and the spellings bcc's")
+    rows.append("    // headers call for them (`GCC_ONLY` in the generator).")
+    for constructor, prefix, id_prefix in (("gcc_x86", "", "X86"), ("header_x86", "__bcc_", "X86Bcc")):
+        for name, codes in GCC_ONLY.items():
+            names = [rust_type(code)[0] for code in codes]
+            ident = id_prefix + identity(name).removeprefix("X86")
+            spelling = prefix + name.removeprefix("__") if prefix else name
+            rows.append(f'    {constructor}(Id::{ident}, "{spelling}", {names[0]}, &[{", ".join(names[1:])}], &[{", ".join("P" for _ in names[1:])}]),')
     text += "pub(super) const BUILTINS: &[BuiltinDescriptor] = &[\n" + "\n".join(rows) + "\n];\n"
     text += "\n/// Header calls owned by the scalar shard, with the Clang signature each\n"
     text += "/// scalar descriptor must agree with (checked by the registry tests).\n"

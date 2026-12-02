@@ -61,11 +61,12 @@ __BCC_SSE __m128 _mm_mul_ps(__m128 __a, __m128 __b) { return (__m128)((__v4sf)__
 __BCC_SSE __m128 _mm_div_ss(__m128 __a, __m128 __b) { return __bcc_low_ss(__a, __a / __b); }
 __BCC_SSE __m128 _mm_div_ps(__m128 __a, __m128 __b) { return (__m128)((__v4sf)__a / (__v4sf)__b); }
 
-/* SQRTSS and SQRTPS through GCC's builtins, which raise the instruction's
- * exceptions even for a lane the program never reads; a negative lane
- * gives the default NaN. */
-__BCC_SSE __m128 _mm_sqrt_ss(__m128 __a) { return (__m128)__builtin_ia32_sqrtss((__v4sf)__a); }
-__BCC_SSE __m128 _mm_sqrt_ps(__m128 __a) { return (__m128)__builtin_ia32_sqrtps((__v4sf)__a); }
+/* SQRTSS and SQRTPS through GCC's builtins, under bcc's own spelling, which
+ * __has_builtin does not report, since Clang lacks them: they raise the
+ * instruction's exceptions even for a lane the program never reads, and a
+ * negative lane gives the default NaN. */
+__BCC_SSE __m128 _mm_sqrt_ss(__m128 __a) { return (__m128)__bcc_builtin_ia32_sqrtss((__v4sf)__a); }
+__BCC_SSE __m128 _mm_sqrt_ps(__m128 __a) { return (__m128)__bcc_builtin_ia32_sqrtps((__v4sf)__a); }
 
 /* RCPPS and RSQRTPS approximate within 1.5 * 2^-12; these give the
  * correctly rounded values, which lie within that bound but differ from

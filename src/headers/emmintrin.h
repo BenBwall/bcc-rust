@@ -45,9 +45,9 @@ __BCC_SSE __m128d _mm_div_pd(__m128d __a, __m128d __b) { return (__m128d)((__v2d
  * root with lane 1 of `__a`, and each lane's root. */
 __BCC_SSE __m128d _mm_sqrt_sd(__m128d __a, __m128d __b) {
   __a[0] = __b[0];
-  return (__m128d)__builtin_ia32_sqrtsd((__v2df)__a);
+  return (__m128d)__bcc_builtin_ia32_sqrtsd((__v2df)__a);
 }
-__BCC_SSE __m128d _mm_sqrt_pd(__m128d __a) { return (__m128d)__builtin_ia32_sqrtpd((__v2df)__a); }
+__BCC_SSE __m128d _mm_sqrt_pd(__m128d __a) { return (__m128d)__bcc_builtin_ia32_sqrtpd((__v2df)__a); }
 __BCC_SSE __m128d _mm_min_pd(__m128d __a, __m128d __b) {
   return __bcc_select_pd((__v2df)__a < (__v2df)__b, __a, __b);
 }

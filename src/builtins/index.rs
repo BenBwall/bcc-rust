@@ -944,6 +944,10 @@ pub(crate) enum BuiltinId {
     X86Sqrtps = 925,
     X86Sqrtsd = 926,
     X86Sqrtss = 927,
+    X86BccSqrtpd = 928,
+    X86BccSqrtps = 929,
+    X86BccSqrtsd = 930,
+    X86BccSqrtss = 931,
 }
 
 impl BuiltinId {
@@ -1878,6 +1882,10 @@ impl BuiltinId {
             | Self::X86Sqrtps => &x86::BUILTINS[386],
             | Self::X86Sqrtsd => &x86::BUILTINS[387],
             | Self::X86Sqrtss => &x86::BUILTINS[388],
+            | Self::X86BccSqrtpd => &x86::BUILTINS[389],
+            | Self::X86BccSqrtps => &x86::BUILTINS[390],
+            | Self::X86BccSqrtsd => &x86::BUILTINS[391],
+            | Self::X86BccSqrtss => &x86::BUILTINS[392],
         }
     }
 }
@@ -1936,6 +1944,10 @@ const NAMES: &[(&str, BuiltinId)] = &[
     ("__atomic_test_and_set", BuiltinId::AtomicGnuTestAndSet),
     ("__atomic_thread_fence", BuiltinId::AtomicGnuThreadFence),
     ("__atomic_xor_fetch", BuiltinId::AtomicGnuXorFetch),
+    ("__bcc_builtin_ia32_sqrtpd", BuiltinId::X86BccSqrtpd),
+    ("__bcc_builtin_ia32_sqrtps", BuiltinId::X86BccSqrtps),
+    ("__bcc_builtin_ia32_sqrtsd", BuiltinId::X86BccSqrtsd),
+    ("__bcc_builtin_ia32_sqrtss", BuiltinId::X86BccSqrtss),
     ("__builtin___clear_cache", BuiltinId::ClearCache),
     ("__builtin___memcpy_chk", BuiltinId::CheckedMemcpy),
     ("__builtin___memmove_chk", BuiltinId::CheckedMemmove),

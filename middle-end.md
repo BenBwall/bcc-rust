@@ -3549,7 +3549,8 @@ MXCSR's mode, with the integer indefinite for NaN and out-of-range lanes,
 raising the instructions' exceptions), `VRCPPS`, `VRSQRTPS`, `VZEROUPPER`,
 `VZEROALL`, the SSE4.2 string comparisons, the square roots behind
 `__builtin_elementwise_sqrt` (`SQRTSS`/`SQRTSD`, and `SQRTPS`/`SQRTPD` on a
-whole vector) and behind GCC's `__builtin_ia32_sqrt{ps,pd,ss,sd}`, and
+whole vector) and behind GCC's `__builtin_ia32_sqrt{ps,pd,ss,sd}` (which
+the headers call as `__bcc_builtin_ia32_sqrtps` and kin), and
 `XGETBV` behind `_xgetbv`. `<xmmintrin.h>` and `<emmintrin.h>` reach the
 conversions and square roots through these, so `_mm_sqrt_ps` of a negative
 lane leaves `errno` alone and raises `FE_INVALID` even when that lane goes
