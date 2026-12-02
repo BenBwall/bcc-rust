@@ -13920,6 +13920,47 @@ int g(void) { switch ((enum e)B) { case A: return 1; } return 0; }
         );
     }
 
+    /// An empty `-Xlinker` operand, and every operand under `zig cc`, is
+    /// still checked as a linker input file in a step that does not link:
+    /// Intel's drivers drop an empty argument, which changes the word
+    /// `-Xlinker` takes, and zig refuses an operand outside its linker's
+    /// vocabulary, and bcc models neither yet.
+    #[test]
+    fn empty_and_zig_xlinker_operands_are_still_linker_inputs() {
+        let directory = Directory::new();
+        directory.write("a.c", "int a;\n");
+        let not_found = |driver: &str, name: &str| {
+            format!(
+                "{driver}: warning: {name}: linker input file unused because linking not \
+                 done\n{driver}: error: {name}: linker input file not found: No such file or \
+                 directory\n"
+            )
+        };
+        for (mode, flag, operand, expected) in [
+            (
+                "--zig-cc-mode",
+                "-c",
+                "missing.o",
+                not_found("zig", "missing.o"),
+            ),
+            ("--zig-cc-mode", "-c", "", not_found("zig", "")),
+            ("--gcc-mode", "-c", "", not_found("gcc", "")),
+            ("--clang-cl-mode", "/c", "", not_found("clang-cl", "")),
+            (
+                "--icx-mode",
+                "-c",
+                "",
+                "icx: warning: -Xlinker : 'linker' input unused [-Wunused-command-line-argument]\n"
+                    .to_owned()
+                    + &not_found("icx", ""),
+            ),
+        ] {
+            let output = directory.bcc(mode, &[flag, "a.c", "-Xlinker", operand]);
+            assert_eq!(output.status.code(), Some(1), "{mode} {operand:?}");
+            assert_eq!(stderr(&output), expected, "{mode} {operand:?}");
+        }
+    }
+
     /// clang-cl's driver warns about each linker input a step that does not
     /// link leaves unused, file or option, in command-line order with the
     /// options `/clang:` gives last, at the severity of
