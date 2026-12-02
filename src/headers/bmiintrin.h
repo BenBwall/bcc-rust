@@ -185,10 +185,14 @@ _blsr_u64(unsigned long long __X) {
 #define _blsmsk_u32 __blsmsk_u32
 #define _blsr_u32 __blsr_u32
 
+/* Clang's alias; cl declares none, so a program built as cl may define
+ * its own. */
+#if !defined(_MSC_VER) || defined(__clang__)
 static __inline__ int __RELAXED_FN_ATTRS
 _mm_tzcnt_32(unsigned int __X) {
   return (int)__tzcnt_u32(__X);
 }
+#endif
 
 /* Intel-specified, single-leading-underscore version of BEXTR2 */
 static __inline__ unsigned int __DEFAULT_FN_ATTRS
@@ -203,10 +207,12 @@ _bextr2_u32(unsigned int __X, unsigned int __Y) {
 #define _blsmsk_u64 __blsmsk_u64
 #define _blsr_u64 __blsr_u64
 
+#if !defined(_MSC_VER) || defined(__clang__)
 static __inline__ long long __RELAXED_FN_ATTRS
 _mm_tzcnt_64(unsigned long long __X) {
   return (long long)__tzcnt_u64(__X);
 }
+#endif
 
 /* Intel-specified, single-leading-underscore version of BEXTR2 */
 static __inline__ unsigned long long __DEFAULT_FN_ATTRS

@@ -222,6 +222,11 @@ g(unsigned long long a, unsigned long long b) {
          _lzcnt_u64(a) + __lzcnt32(a);
 }
 #endif
+#if defined(_MSC_VER) && !defined(__clang__)
+/* cl declares no `_mm_tzcnt_32`, so a program may define its own. */
+static int _mm_tzcnt_32(unsigned x) { return x != 0; }
+static long long _mm_tzcnt_64(unsigned long long x) { return x != 0; }
+#endif
 #if defined(_MSC_VER) && (defined(__lzcnt16) || defined(__lzcnt64))
 #error "MSVC's __lzcnt family is not a macro"
 #endif
@@ -243,7 +248,7 @@ g(unsigned long long a, unsigned long long b) {
                  be inlined into function 'f' that is compiled without support for '{feature}'"
             )
         };
-        let cases: [(&str, &str, &[&str], Option<String>); 19] = [
+        let cases: [(&str, &str, &[&str], Option<String>); 20] = [
             ("gcc", "immintrin.h", &[], None),
             ("gcc", "x86gprintrin.h", &[], None),
             (
@@ -343,6 +348,7 @@ g(unsigned long long a, unsigned long long b) {
                 Some(clang_refusal("__blsr_u64", "bmi")),
             ),
             ("msvc", "x86intrin.h", &[MSVC, EXTENSIONS], None),
+            ("msvc", "immintrin.h", &[MSVC, EXTENSIONS], None),
         ];
         for (identity, header, flags, expected) in cases {
             let output = bcc(&[
