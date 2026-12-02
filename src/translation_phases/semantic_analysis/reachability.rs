@@ -42,6 +42,7 @@ mod completion;
 mod known_conditions;
 mod return_flow;
 mod revisits;
+mod typeof_operands;
 
 pub(super) use completion::{
     Completed,
@@ -49,6 +50,8 @@ pub(super) use completion::{
     Nested,
 };
 use rustc_hash::FxBuildHasher;
+use typeof_operands::Fate;
+pub(super) use typeof_operands::TypeofOperands;
 
 use super::{
     Analyzer,
@@ -295,7 +298,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// Reports the warning at the end of the function if its expression
     /// `anchor` is reachable then, or outside a function at once, or after
     /// the initializer it is in ([`CompletionMark`]). Clang drops it in an
-    /// unevaluated operand ([`Self::runtime_warning_dropped`]).
+    /// unevaluated operand ([`Self::runtime_warning_fate`]).
     /// C99: §6.7.8, pp. 125-130; PDF pp. 137-142.
     /// C99: §5.1.1.3p1, p. 11; PDF p. 23.
     pub(super) fn warn_if_reachable(
@@ -306,8 +309,16 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         site: SourceVectors,
         name: Option<StringCacheId>,
     ) {
-        if self.tainted || self.runtime_warning_dropped() {
+        if self.tainted {
             return;
+        }
+        match self.runtime_warning_fate() {
+            | Fate::Give => {},
+            | Fate::Drop => return,
+            | Fate::Wait => {
+                self.wait_for_typeof(anchor, group, kind, site, name, false);
+                return;
+            },
         }
         let Some(function) = self.functions.current else {
             let order = self.file_initializer_order();
@@ -328,17 +339,6 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             unchecked: false,
             rejected: false,
         });
-    }
-
-    /// Whether Clang drops a warning about code that runs, or about an
-    /// unused result, here, before it queues it: in an unevaluated operand
-    /// (`DiagRuntimeBehavior` and `DiagnoseUnused` in Sema), which the
-    /// reachability walk does not read, a statement expression's full
-    /// expressions inside it included.
-    /// C99: §6.5.3.4p2, p. 80; PDF p. 92.
-    fn runtime_warning_dropped(&self) -> bool {
-        self.context.configuration.compiler_identity().rules() == RuleSet::Clang
-            && self.clang_unevaluated()
     }
 
     /// Where a warning about code that runs outside a function goes among
@@ -377,7 +377,15 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     ) {
         if self.functions.current.is_some() {
             self.warn_if_reachable(anchor, group, kind, site, name);
-        } else if !self.tainted && !self.functions.dead && !self.runtime_warning_dropped() {
+        } else if !self.tainted && !self.functions.dead {
+            match self.runtime_warning_fate() {
+                | Fate::Give => {},
+                | Fate::Drop => return,
+                | Fate::Wait => {
+                    self.wait_for_typeof(anchor, group, kind, site, name, true);
+                    return;
+                },
+            }
             let order = self.file_initializer_order();
             self.with_report_order(order, |analyzer| {
                 analyzer.hold_warning(super::functions::HeldWarning {

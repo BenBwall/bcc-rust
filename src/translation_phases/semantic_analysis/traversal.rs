@@ -278,9 +278,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 }
                 self.work
                     .push(Work::FunctionWork(FunctionWork::GenericMark(g)));
-                self.work.push(Work::Unevaluated(false));
+                self.work.push(Work::GenericControl(false));
                 self.syntax_operand(g.controlling);
-                self.work.push(Work::Unevaluated(true));
+                self.work.push(Work::GenericControl(true));
                 self.work
                     .push(Work::FunctionWork(FunctionWork::GenericMark(g)));
             },

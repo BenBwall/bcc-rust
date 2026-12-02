@@ -57,7 +57,15 @@ unevaluated (`sizeof`, `__alignof__`, `__typeof__`, a type name's bound, a
 file scope too), and warnings in the association a `_Generic` does not
 select and the operand `__builtin_choose_expr` does not select;
 `sema-runtime-order-unevaluated-fatal-clang` that the dropped warnings,
-promoted, do not stop the output. The four match Clang 23.1.5 byte for byte.
+promoted, do not stop the output. `sema-runtime-order-typeof-clang` pins that
+a `__typeof__` expression operand of variably modified type, which Clang
+builds again as evaluated, warns, in a prototype's or a definition's
+parameters, in a function, and in a `_Generic`'s controlling operand inside
+it, while a `sizeof` inside it or around the `__typeof__`, an inner
+`__typeof__` whose type is not variably modified, and an operand of a type
+that is not stay silent; `sema-runtime-order-typeof-fatal-clang` that the
+promoted warning stops the output there and not before. The six match Clang
+23.1.5 byte for byte.
 `sema-asm-operand-return-gcc` pins that GCC's identity
 does not read an `asm` operand's statement expression for `-Wreturn-type`
 (GCC 14.2 itself says nothing there).
