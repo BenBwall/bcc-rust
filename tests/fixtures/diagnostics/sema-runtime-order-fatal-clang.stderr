@@ -1,0 +1,7 @@
+sema-runtime-order-fatal-clang.c:7:11: warning: incompatible pointer types initializing 'long *' with an expression of type 'int *' [-Wincompatible-pointer-types]
+    7 |     long *wrong = &r;
+      |           ^       ~~
+sema-runtime-order-fatal-clang.c:6:15: fatal error: shift count >= width of type [-Wshift-count-overflow]
+    6 |     int r = i << 40;
+      |               ^  ~~
+1 warning and 1 error generated.

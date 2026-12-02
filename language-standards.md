@@ -4290,7 +4290,9 @@ parses an operator, unless the operand is under `sizeof`, `_Alignof`, `typeof`,
 a `_Generic` controlling expression or an association of another type, or is
 what a constant `&&`, `||` or `?:` skips; unreachable code still warns. Clang
 reports shift counts and zero divisors with `DiagRuntimeBehavior`, so not in a
-constant context or in code it can tell is unreachable, and overflow from a
+constant context or in code it can tell is unreachable, and in a function after
+what it reports at once, as the function ends (`semantic-analysis.md`,
+"Unused entities and values"), and overflow from a
 single evaluation of each full expression (`Sema::CheckForIntOverflow`), so
 that `y ? 2147483647+1 : 0` says nothing and `y + (2147483647+1)` does. The
 groups are `-Woverflow` (GCC), `-Winteger-overflow` (Clang),

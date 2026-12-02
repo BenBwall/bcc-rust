@@ -1,5 +1,30 @@
 # Diagnostic golden corpus
 
+Clang's queue of warnings about code that runs (2026-12-02): Clang reports
+what it gives through `DiagRuntimeBehavior` in a function as the function
+ends, after what it reports at once, in the order it queued them, and only
+where its control-flow graph reaches or holds nothing.
+`sema-runtime-order-clang` pins a shift, a zero divisor, a sign comparison
+and a null argument after the `-Wincompatible-pointer-types` warning a later
+line gives, an operator's warning before its full expression's conversion
+check, silence after a `return`, in `if (0)` and in a constant `?:` arm, a
+warning in an operand a `_Generic` or `__builtin_choose_expr` drops, in code
+that does not run too, a statement expression's own full expression in such
+an operand, and a file-scope initializer's warning after the others.
+`sema-runtime-order-error-clang` pins that after an error, `-Wint-conversion`
+included, every queued warning comes out in that function and the ones after
+it, but not after a warning `-Werror` made an error;
+`sema-runtime-order-fatal-clang` that a queued warning `-Werror` makes an
+error stops the output at its function's end, after a later line's warning.
+The three match Clang 23.1.5 byte for byte.
+`sema-runtime-order-conversions-clang` pins the order of a full expression's
+conversion checks (`AnalyzeImplicitConversions`): an initializer list's
+elements and a call's arguments last first, a comparison's tautology before
+its operands and its sign mismatch after them, a conditional's condition
+first. Its warning lines match Clang's in order; the ranges Clang draws under
+the operands of a comparison, an assignment and a conversion are missing, as
+everywhere for these warnings.
+
 TCC 0.9.27's warnings (2026-11-22): the `*-tcc-*` fixtures run with the
 options `--tcc-mode` passes bcc (`.args`) and match Ubuntu's TCC 0.9.27
 (`tcc -c`) byte for byte, exit status included.

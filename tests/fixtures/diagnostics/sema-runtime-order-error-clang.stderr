@@ -1,0 +1,17 @@
+sema-runtime-order-error-clang.c:6:15: error: division by zero is undefined [-Werror,-Wdivision-by-zero]
+    6 |     int r = i / 0;
+      |               ^ ~
+sema-runtime-order-error-clang.c:16:10: error: incompatible integer to pointer conversion initializing 'int *' with an expression of type 'int'; take the address with & [-Wint-conversion]
+   16 |     int *p = r;
+      |          ^   ~
+      |              &
+sema-runtime-order-error-clang.c:15:16: warning: shift count >= width of type [-Wshift-count-overflow]
+   15 |         r += i << 41;
+      |                ^  ~~
+sema-runtime-order-error-clang.c:18:12: warning: shift count is negative [-Wshift-count-negative]
+   18 |     r += i >> -1;
+      |            ^  ~~
+sema-runtime-order-error-clang.c:24:16: warning: comparison of integers of different signs: 'unsigned int' and 'int' [-Wsign-compare]
+   24 |         r += u < i;
+      |              ~ ^ ~
+3 warnings and 2 errors generated.

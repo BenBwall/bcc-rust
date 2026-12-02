@@ -1,0 +1,37 @@
+sema-runtime-order-clang.c:13:11: warning: incompatible pointer types initializing 'long *' with an expression of type 'int *' [-Wincompatible-pointer-types]
+   13 |     long *wrong = &r;
+      |           ^       ~~
+sema-runtime-order-clang.c:12:12: warning: division by zero is undefined [-Wdivision-by-zero]
+   12 |     r += i / 0;
+      |            ^ ~
+sema-runtime-order-clang.c:16:23: warning: shift count >= width of type [-Wshift-count-overflow]
+   16 |     r += (u < i) + (i << 41);
+      |                       ^  ~~
+sema-runtime-order-clang.c:16:13: warning: comparison of integers of different signs: 'unsigned int' and 'int' [-Wsign-compare]
+   16 |     r += (u < i) + (i << 41);
+      |           ~ ^ ~
+sema-runtime-order-clang.c:17:11: warning: null passed to a callee that requires a non-null argument [-Wnonnull]
+   17 |     take(0);
+      |          ~^
+sema-runtime-order-clang.c:33:11: warning: incompatible pointer types initializing 'long *' with an expression of type 'int *' [-Wincompatible-pointer-types]
+   33 |     long *wrong = &r;
+      |           ^       ~~
+sema-runtime-order-clang.c:26:38: warning: shift count >= width of type [-Wshift-count-overflow]
+   26 |     r += _Generic(0, int: 1, long: i << 42);
+      |                                      ^  ~~
+sema-runtime-order-clang.c:27:40: warning: shift count >= width of type [-Wshift-count-overflow]
+   27 |     r += __builtin_choose_expr(1, 2, i << 43);
+      |                                        ^  ~~
+sema-runtime-order-clang.c:29:50: warning: shift count >= width of type [-Wshift-count-overflow]
+   29 |         r += __builtin_choose_expr(1, i << 44, i << 45);
+      |                                                  ^  ~~
+sema-runtime-order-clang.c:30:46: warning: comparison of integers of different signs: 'unsigned int' and 'int' [-Wsign-compare]
+   30 |     r += _Generic(0, int: 1, long: ({ r += u < i; r; }));
+      |                                            ~ ^ ~
+sema-runtime-order-clang.c:31:23: warning: shift count is negative [-Wshift-count-negative]
+   31 |     r += ({ int t = i >> -1; t; });
+      |                       ^  ~~
+sema-runtime-order-clang.c:38:21: warning: shift count >= width of type [-Wshift-count-overflow]
+   38 | int file_scope = (1 << 47) + (0 ? 1 / 0 : 0);
+      |                     ^  ~~
+12 warnings generated.

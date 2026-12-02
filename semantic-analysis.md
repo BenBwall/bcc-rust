@@ -1291,8 +1291,26 @@ enumeration leaves `default` and its end no edge, an unreferenced label starts
 nothing, and `__builtin_trap` and `__builtin_assume(0)` end the path. A simple
 assignment runs its right operand first and a compound one its left. The `dead`
 flag does not serve here: it reports code generation's insertion point, which
-stays after `__builtin_trap` and exists in a loop that never runs. What the walk
-does not read stays silent. Local labels are told apart by their declaration.
+stays after `__builtin_trap` and exists in a loop that never runs. Local labels
+are told apart by their declaration.
+
+Under Clang's rules every `DiagRuntimeBehavior` warning bcc gives waits there:
+shift counts, zero divisors, a negative value shifted left, constant
+conversions (int-to-float included), sign and tautological comparisons, null
+arguments and discarded values. They come out at the function's end, after
+what Clang reports at once, in the order Clang queues them: an operator's or a
+call's as it is built, and the checks of a full expression's conversions once
+it is finished, in the order Clang's `AnalyzeImplicitConversions` walk reaches
+them (`reachability/completion.rs`), or once a declaration's initializer is
+finished. An expression the walk does not reach is one Clang's graph does not
+hold, in an operand a `_Generic` or `__builtin_choose_expr` drops, which Clang
+takes for reachable; a conversion check there stays silent unless it belongs to
+a statement expression's own full expression, since Clang's conversion walk
+does not look into the dropped operand. After an error that is no promoted
+warning (`hasUncompilableErrorOccurred`), every queued warning comes out
+without the walk. Outside a function a file-scope initializer's warnings come
+after what Clang reports at once in it, and the `dead` flag stands for the
+initializer's own graph.
 
 #### Uninitialized variables
 
