@@ -17,16 +17,19 @@
 //! and not a NaN, the helper takes `llvm.sqrt`, which LLVM folds; otherwise
 //! it runs the instruction, and LLVM drops the branch it does not take.
 //!
-//! Those are the roots LLVM folded when bcc's headers took them through
-//! libm's `sqrtf` and `sqrt`, which set `errno` for a negative operand
-//! alone, and Clang folds `llvm.sqrt` of any constant. In the default
-//! floating-point environment LLVM assumes, the folded root is the
-//! instruction's, correctly rounded to nearest, and no flag is observable
-//! (`LangRef`, "Floating-Point Environment"); like those, the fold drops the
-//! precision exception of an inexact root, which GCC keeps. A negative or
-//! NaN lane keeps the instruction and its invalid-operation exception.
-//! Under `-fsignaling-nans` the instruction always runs, as `sqrtf` was
-//! never folded there. Intel SDM Vol. 2B, "SQRTPS", "SQRTPD", "SQRTSS",
+//! Clang folds `llvm.sqrt` of any constant. In the default floating-point
+//! environment LLVM assumes, the folded root is the instruction's, correctly
+//! rounded to nearest, and no flag is observable (`LangRef`,
+//! "Floating-Point Environment"); like Clang's, the fold drops the precision
+//! exception of an inexact root, which GCC keeps. A negative or NaN lane
+//! keeps the instruction and its invalid-operation exception. The test
+//! covers the whole operand: a packed root with one lane that is variable,
+//! negative or NaN runs the instruction for every lane, as GCC's does, so a
+//! constant lane beside it follows MXCSR's rounding and raises its precision
+//! exception, where Clang folds that lane alone. Without `FENV_ACCESS ON`
+//! the flags and modes are not the program's to observe (C99 §7.6.1p2).
+//! Under `-fsignaling-nans` the instruction always runs, constants
+//! included, as GCC's does. Intel SDM Vol. 2B, "SQRTPS", "SQRTPD", "SQRTSS",
 //! "SQRTSD".
 use std::{
     cell::Cell,

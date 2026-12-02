@@ -3575,10 +3575,11 @@ writes memory it does not name, and it is never removed.
   and kin, `backend/llvm/square_roots.rs`; LLVM renames one whose name a C
   function's assembler label holds, and the back end defines the helpers
   by the handles it created, never by name) that takes `llvm.sqrt` instead
-  where `llvm.is.constant` finds the rooted lanes constant, non-negative and
-  not NaN, so that LLVM folds them as it folded `sqrtf` of such a constant
-  before; it drops an inexact constant root's precision exception, as
-  Clang's `llvm.sqrt` does. Under `-fsignaling-nans` the
+  where `llvm.is.constant` finds every rooted lane constant, non-negative
+  and not NaN, so that LLVM folds them as Clang's `llvm.sqrt`; it drops an
+  inexact constant root's precision exception, as Clang does. Any other
+  operand runs the instruction for every lane, as GCC does, and so does
+  every operand under `-fsignaling-nans`. Under `-fsignaling-nans` the
   conversions to integers are assembly too, and the square roots of
   `__builtin_elementwise_sqrt` are constrained, like the function's other
   floating operations.

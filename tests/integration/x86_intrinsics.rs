@@ -324,7 +324,8 @@ mod tests {
     /// rooted lanes are constant, non-negative and not NaN, as it folded
     /// `sqrtf` of such a constant before the headers took the instruction,
     /// and keeps the instruction for a negative or NaN lane, a variable
-    /// operand, at -O0 and under `-fsignaling-nans`.
+    /// operand, a constant lane beside a variable one (which GCC roots at
+    /// run time too), at -O0 and under `-fsignaling-nans`.
     #[test]
     fn llvm_folds_square_roots_of_nonnegative_constants() {
         let source = temporary("constant-roots.c");
@@ -343,12 +344,19 @@ mod tests {
                 "__m128 ss_negative(__m128 a) { return _mm_sqrt_ss(_mm_move_ss(a, \
                  _mm_set_ss(-9))); }\n",
                 "__m128 variable(__m128 a) { return _mm_sqrt_ps(a); }\n",
+                "__m128d mixed(double x) { return _mm_sqrt_pd(_mm_set_pd(x, 2)); }\n",
             ),
         )
         .unwrap();
         let source = source.to_str().unwrap();
         let folded = ["exact", "inexact", "pd", "ss", "sd"];
-        let kept = ["negative", "not_a_number", "ss_negative", "variable"];
+        let kept = [
+            "negative",
+            "not_a_number",
+            "ss_negative",
+            "variable",
+            "mixed",
+        ];
         for flags in [
             &["-O2"][..],
             &["-O2", "-mavx"],
