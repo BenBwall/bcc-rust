@@ -379,6 +379,88 @@ mod tests {
         std::fs::remove_file(source).unwrap();
     }
 
+    /// A C function may claim the name a square-root helper of the LLVM
+    /// back end asks for: it keeps its symbol and its body, with and
+    /// without a square root in its unit, at -O0 and -O2, with and without
+    /// AVX and under `-fsignaling-nans`, and LLVM names the helper anew.
+    #[test]
+    fn square_root_helpers_leave_user_symbols_alone() {
+        if !cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        )) {
+            return;
+        }
+        let source = temporary("helper-names.c");
+        std::fs::write(
+            &source,
+            concat!(
+                "#include <stdio.h>\n",
+                "#ifdef ROOT\n",
+                "#include <xmmintrin.h>\n",
+                "#endif\n",
+                "int f(int x) __asm__(\"bcc.sqrtps\");\n",
+                "int f(int x) { return x + 5; }\n",
+                "int g(int x) __asm__(\"bcc.vsqrtps\");\n",
+                "int g(int x) { return x * 3; }\n",
+                "int main(void) {\n",
+                "#ifdef ROOT\n",
+                "    volatile float nine = 9;\n",
+                "    printf(\"%g\\n\", _mm_cvtss_f32(_mm_sqrt_ps(_mm_set1_ps(nine))));\n",
+                "#endif\n",
+                "    printf(\"%d %d\\n\", f(1), g(2));\n",
+                "}\n",
+            ),
+        )
+        .unwrap();
+        let source = source.to_str().unwrap();
+        for signaling in [&[][..], &["-fsignaling-nans"]] {
+            for level in ["-O0", "-O2"] {
+                for (define, avx) in [("-UROOT", ""), ("-DROOT", ""), ("-DROOT", "-mavx")] {
+                    let mut args = vec!["--backend=llvm", level, define];
+                    args.extend_from_slice(signaling);
+                    args.extend(Some(avx).filter(|avx| !avx.is_empty()));
+                    let context = format!("{args:?}");
+                    let assembly = bcc(&[
+                        &["--compiler-identity=gcc"][..],
+                        &args,
+                        &["-S", "-o", "-", source],
+                    ]
+                    .concat());
+                    assert!(
+                        assembly.status.success(),
+                        "{context}: {}",
+                        text(&assembly.stderr)
+                    );
+                    let assembly = text(&assembly.stdout);
+                    for name in ["bcc.sqrtps", "bcc.vsqrtps"] {
+                        assert!(
+                            assembly.contains(&format!(".globl\t{name}\n")),
+                            "{context} {name}:\n{assembly}"
+                        );
+                        let lines = function_lines(&assembly, name);
+                        assert!(
+                            mnemonics(&lines).is_empty(),
+                            "{context} {name}:\n{assembly}"
+                        );
+                    }
+                    if avx.is_empty() {
+                        let expected = if define == "-DROOT" {
+                            "3\n6 6\n"
+                        } else {
+                            "6 6\n"
+                        };
+                        let stdout =
+                            run_arm("--compiler-identity=gcc", source, &[], &args, &context);
+                        assert_lines(&stdout, expected, &context);
+                    }
+                }
+            }
+        }
+        std::fs::remove_file(source).unwrap();
+    }
+
     /// `__has_builtin` reports GCC's square roots only under the GCC
     /// identity on an x86 target, as GCC 14 and Clang 23 answer, and never
     /// the spellings bcc's headers call them by.

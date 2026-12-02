@@ -1225,7 +1225,8 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
         let mut overloads = ArenaVec::with_capacity_in(2, self.emitter.arena);
         overloads.extend([result, operand].into_iter().flatten());
         let call = if !self.emitter.strict
-            && let Some(call) = square_roots::call(api, intrinsic, self.avx, &values)
+            && let Some(call) =
+                square_roots::call(api, self.emitter.square_roots, intrinsic, self.avx, &values)
         {
             call
         } else if let Some(mnemonic) = self.assembled(intrinsic) {

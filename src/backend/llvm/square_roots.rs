@@ -1,6 +1,12 @@
 //! GCC's SSE square roots (`__builtin_ia32_sqrtps` and its kin) outside
-//! `-fsignaling-nans`: each call runs the instruction through an internal
+//! `-fsignaling-nans`: each call runs the instruction through a private
 //! `alwaysinline` helper that folds a constant operand first.
+//!
+//! The back end keeps the handle of each helper it creates ([`Helpers`])
+//! and defines those alone, never looking one up by name: a C function may
+//! claim any assembler label (`__asm__("bcc.sqrtps")`), and LLVM then gives
+//! the helper another name. Private linkage keeps a helper that inlining
+//! leaves out of the object's symbol table.
 //!
 //! The instruction itself is side-effecting assembly, so that LLVM keeps the
 //! exceptions of a lane nothing reads, as GCC does
@@ -22,7 +28,10 @@
 //! Under `-fsignaling-nans` the instruction always runs, as `sqrtf` was
 //! never folded there. Intel SDM Vol. 2B, "SQRTPS", "SQRTPD", "SQRTSS",
 //! "SQRTSD".
-use std::ffi::CStr;
+use std::{
+    cell::Cell,
+    ffi::CStr,
+};
 
 use llvm_sys::LLVMRealPredicate;
 
@@ -44,39 +53,47 @@ use crate::{
     util::bump::Bump,
 };
 
+/// The helpers a module's functions call, by [`ROOTS`] entry, without and
+/// with AVX, each created on its first call.
+#[derive(Default)]
+pub(super) struct Helpers<'id>([[Cell<Option<Val<'id>>>; 2]; ROOTS.len()]);
+
 /// A call of the helper that takes the square root `intrinsic` of the one
-/// vector in `operands`, declared on first use and defined by [`define`]:
+/// vector in `operands`, created on first use and defined by [`define`]:
 /// the VEX form's where the calling function has AVX. `None` for any other
 /// intrinsic.
 pub(super) fn call<'id>(
     api: &Session<'id>,
+    helpers: &Helpers<'id>,
     intrinsic: Intrinsic,
     avx: bool,
     operands: &[Val<'id>],
 ) -> Option<Val<'id>> {
-    let root = ROOTS.iter().find(|root| root.intrinsic == intrinsic)?;
-    let name = root.helpers[usize::from(avx)];
+    let index = ROOTS.iter().position(|root| root.intrinsic == intrinsic)?;
     let ty = vector_type(api, intrinsic)?;
     let ty = api.signature(ty, &[ty], false);
-    let function = api
-        .named_function(name)
-        .unwrap_or_else(|| api.function(name, ty));
+    let slot = &helpers.0[index][usize::from(avx)];
+    let function = slot.get().unwrap_or_else(|| {
+        let function = api.function(ROOTS[index].helpers[usize::from(avx)], ty);
+        slot.set(Some(function));
+        function
+    });
     Some(api.call(ty, function, operands))
 }
 
 /// Defines each helper the module's functions call, after their bodies.
-pub(super) fn define(api: &Session<'_>, arena: &Bump) {
-    for root in &ROOTS {
-        for (avx, &name) in [false, true].into_iter().zip(&root.helpers) {
-            if let Some(function) = api.named_function(name) {
+pub(super) fn define<'id>(api: &Session<'id>, arena: &Bump, helpers: &Helpers<'id>) {
+    for (root, slots) in ROOTS.iter().zip(&helpers.0) {
+        for (avx, slot) in [false, true].into_iter().zip(slots) {
+            if let Some(function) = slot.get() {
                 define_helper(api, arena, root, avx, function);
             }
         }
     }
 }
 
-/// One of GCC's square roots, with its helpers' names, without and with
-/// AVX.
+/// One of GCC's square roots, with the names its helpers ask for, without
+/// and with AVX; LLVM renames a helper whose name a C function holds.
 struct Root {
     intrinsic: Intrinsic,
     mnemonic:  &'static str,
@@ -124,7 +141,7 @@ fn define_helper<'id>(
     let Some(IntrinsicOperand::Vector(lane, count)) = root.intrinsic.signature().result else {
         return;
     };
-    api.linkage(function, Linkage::Internal);
+    api.linkage(function, Linkage::Private);
     let attributes = [
         api.indexed_attribute(u32::MAX, "alwaysinline", 0, None),
         api.indexed_attribute(u32::MAX, "nounwind", 0, None),

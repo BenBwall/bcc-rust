@@ -3571,8 +3571,10 @@ writes memory it does not name, and it is never removed.
   `llvm.experimental.constrained.sqrt` is allowed only in a `strictfp`
   function whose floating operations are all constrained (LangRef,
   "Constrained Floating-Point Intrinsics"). Outside `-fsignaling-nans` each
-  is a call of an internal `alwaysinline` helper (`bcc.sqrtps`, `bcc.vsqrtps`
-  and kin, `backend/llvm/square_roots.rs`) that takes `llvm.sqrt` instead
+  is a call of a private `alwaysinline` helper (`bcc.sqrtps`, `bcc.vsqrtps`
+  and kin, `backend/llvm/square_roots.rs`; LLVM renames one whose name a C
+  function's assembler label holds, and the back end defines the helpers
+  by the handles it created, never by name) that takes `llvm.sqrt` instead
   where `llvm.is.constant` finds the rooted lanes constant, non-negative and
   not NaN, so that LLVM folds them as it folded `sqrtf` of such a constant
   before; it drops an inexact constant root's precision exception, as
