@@ -109,7 +109,14 @@ pub(super) fn run(args: &Cli, matches: &ArgMatches) -> Result<i32, MainError> {
         Stage::Inspect
     };
     if let Some(output) = output {
-        check_output(&inputs, output, stage == Stage::Link)?;
+        // clang-cl counts `-Xlinker`'s operand against `/Fo` even with `/c`,
+        // and its personality hands a link's compile step the same options,
+        // so only GCC's and Clang's compile steps may replace that file.
+        let cl = matches!(
+            args.compiler_identity,
+            super::arguments::Identity::ClangCl | super::arguments::Identity::Msvc
+        );
+        check_output(&inputs, output, stage == Stage::Link || cl)?;
     }
     if stage == Stage::Compile && args.target.is_wasm() {
         return Err(MainError::Driver(

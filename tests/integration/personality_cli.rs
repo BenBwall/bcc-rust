@@ -13898,6 +13898,12 @@ int g(void) { switch ((enum e)B) { case A: return 1; } return 0; }
             succeeds(&output);
             assert_eq!(stderr(&output), "");
         }
+        // clang-cl checks the operand against `/Fo` even with `/c`.
+        let output = directory.bcc(
+            "--clang-cl-mode",
+            &["/c", "a.c", "/Foa.o", "-Xlinker", "a.o"],
+        );
+        assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
         // `-Xlinker -Xlinker` passes `-Xlinker` itself; what follows is an
         // input again.
         let output = directory.bcc(

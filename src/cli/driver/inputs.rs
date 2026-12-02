@@ -288,8 +288,9 @@ pub(super) fn output_or_stem(
 /// link from replacing a source, as GCC refuses `gcc a.c b.c -o a.c`. The
 /// comparison is by file identity (device and inode on Unix), so a symbolic
 /// or hard link to an input is refused too. An input that cannot be read is
-/// left for its job to report. `links` says whether the step links, the
-/// only one that reads `-Xlinker`'s operand.
+/// left for its job to report. `links` says whether `-Xlinker`'s operand
+/// counts as an input: in a link, and under clang-cl, which checks it even
+/// in a step that does not link.
 pub(super) fn check_output(
     inputs: &[Input<'_>],
     output: &Path,
