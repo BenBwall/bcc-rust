@@ -2425,8 +2425,8 @@ back end; `_mm_round_ps` with `_MM_FROUND_NO_EXC` clear raises inexact as
 ROUNDPS does. Any other intrinsic with an immediate operand is a macro that
 also names the builtin inside `sizeof`, which is not evaluated. Either way
 semantic analysis checks the immediate as before, and the builtin, spelled in
-a system header's macro, is no `-pedantic` extension of the caller's code: under the
-Clang identity an out-of-range constant is Clang's
+a system header's macro, is no `-pedantic` extension of the caller's code:
+under the Clang identity an out-of-range constant is Clang's
 `-Wargument-outside-range` ("argument value 256 is outside the valid range
 [0, 255]"), an error that `-w`, `-Wno-argument-outside-range` and
 `-Wno-error=argument-outside-range` relax, and under the GCC identity an
@@ -2472,7 +2472,18 @@ leaves the predefined macros and the command line's code alone: a function
 that calls such an intrinsic, or one of its builtins, borrows the feature for
 its own code, so that LLVM may select the instruction there and the inliner
 may expand the intrinsic into it, and every other function stays baseline
-x86-64. An explicit `-mno-sse4.1` takes the feature (and what needs it) back.
+x86-64. A user `always_inline` function that borrowed lends in turn: every
+function that calls it directly borrows the same features, through nested
+wrappers and whatever the definitions' order, so that bcc's inliner and
+LLVM's always-inliner expand it there at every optimization level (an
+`extern inline` `gnu_inline` wrapper has no other definition to call). A
+function whose own `target` attribute turned such a feature off is refused
+at the call, as both compilers refuse to inline it there; Clang names the
+first feature its function lacks, AVX under `-march=haswell`, where bcc,
+which lends nothing from AVX on, names SSE4.1. A wrapper without
+`always_inline` that borrowed is a function of its own: bcc's inliner and
+LLVM's expand it only into callers with its features, so its calls stay
+calls. An explicit `-mno-sse4.1` takes the feature (and what needs it) back.
 
 Differences: `_mm_rcp_ps` and `_mm_rsqrt_ps` return the correctly rounded
 reciprocal (within the instructions' 1.5 * 2^-12 bound, but not a
