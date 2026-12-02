@@ -21,10 +21,10 @@
 //! keeps each repetition to what the new facts can change.
 //!
 //! A warning is reported only if the walk reached its expression. Clang takes
-//! an expression its graph does not hold for reachable, and so does this walk
-//! for a warning Clang gives as it builds an operator or a call, which can lie
-//! in an operand a `_Generic` or `__builtin_choose_expr` drops; the checks of
-//! a full expression's conversions never look there ([`completion`]). Under
+//! an expression its graph does not hold for reachable, as in an operand a
+//! `_Generic` or `__builtin_choose_expr` drops, and so does this walk, unless
+//! the warning is a check of a full expression's conversions that Clang's
+//! walk of that full expression does not reach either ([`completion`]). Under
 //! Clang's rules the warnings come in the order Clang queues them: as it
 //! builds each operator, and as it finishes each full expression. After an
 //! error that is no promoted warning, Clang reports each of them without
@@ -115,6 +115,10 @@ struct DeferredWarning {
     highlights: [SourceVectors; 2],
     /// It is about an `__except` filter.
     filter:     bool,
+    /// A check of a full expression's conversions that Clang's walk of its
+    /// full expression does not reach ([`completion`]), as in an operand a
+    /// selection drops.
+    unchecked:  bool,
 }
 
 /// Whether Clang gives the warning `kind` as it finishes a full expression
@@ -307,6 +311,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             name,
             highlights: self.highlights,
             filter: self.in_seh_filter(),
+            unchecked: false,
         });
     }
 
@@ -373,7 +378,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// before the current function's end, which keeps Clang from asking its
     /// graph which warnings are reachable.
     fn uncompilable_error(&mut self) -> bool {
-        self.hard_errors != 0 || self.prior_error_read()
+        // An error by default, a warning group's included, as GCC counts
+        // them.
+        self.hard_errors != 0 || self.unused.gcc_errors != 0 || self.prior_error_read()
     }
 
     /// Clang builds no control-flow graph for the function `function`: its
@@ -441,19 +448,19 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             for warning in &deferred {
                 if warning.function != function.id {
                     analyzer.reachability.deferred.push(*warning);
-                } else if if unwalked {
-                    true
-                } else if warning.filter {
+                } else if if warning.filter {
                     // Clang's graph holds no filter, and it takes what it
                     // cannot find as reachable.
                     !completed_expression_check(warning.kind)
+                } else if unwalked {
+                    !warning.unchecked
                 } else {
                     match flow.anchors.get(&warning.anchor).copied().flatten() {
                         | Some(reached) => reached,
-                        // Nor what a selection drops, which only a warning
-                        // given as an operator or a call is built can be
-                        // about.
-                        | None => clang && !completion::analyzed_conversion(warning.kind),
+                        // Nor what a selection drops, which a check of
+                        // conversions is about only from a full expression
+                        // of its own, in a statement expression.
+                        | None => clang && !warning.unchecked,
                     }
                 } {
                     analyzer.with_highlights(warning.highlights, |analyzer| {

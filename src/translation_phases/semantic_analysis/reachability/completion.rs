@@ -85,11 +85,7 @@ enum Step<'tu> {
 
 /// Whether Clang gives the warning `kind` from its walk of a finished full
 /// expression's conversions, rather than as it builds an operator or a call.
-/// Clang's graph holds every expression such a walk reaches, so one that the
-/// reachability walk does not reach is not reported; one queued as an
-/// operator is built may lie where the graph does not look, in an operand a
-/// selection drops, and is reported as reachable.
-pub(super) const fn analyzed_conversion(kind: SemanticErrorKind) -> bool {
+const fn analyzed_conversion(kind: SemanticErrorKind) -> bool {
     matches!(
         kind,
         SemanticErrorKind::SignCompare
@@ -158,7 +154,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
 
     /// Queues the checks waiting since the current mark in the order
     /// Clang's walk of `root` reaches their expressions, and those it does
-    /// not reach after them, in the order they came.
+    /// not reach after them, in the order they came, for the reachability
+    /// walk, which does not reach them either, to drop.
     pub(in crate::translation_phases::semantic_analysis) fn finish_completed_checks(
         &mut self,
         root: Completed<'tu>,
@@ -220,7 +217,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
         for (index, &warning) in waiting.iter().enumerate() {
             if !taken[index] {
-                self.reachability.deferred.push(warning);
+                self.reachability.deferred.push(DeferredWarning {
+                    unchecked: true,
+                    ..warning
+                });
             }
         }
     }

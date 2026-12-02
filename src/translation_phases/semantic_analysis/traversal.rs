@@ -223,6 +223,20 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 self.begin_statement_expression(s);
                 self.enter_statement_expression(e.source_vectors);
                 self.begin_nested_full_expressions();
+                // Clang checks each full expression inside as its own, an
+                // operand that a constant or a selection skips included, and
+                // queues its warnings about code that runs for its graph to
+                // decide, which does not hold what a selection drops
+                // ([`super::reachability`]).
+                if self.functions.skipped_operand
+                    && self.context.configuration.compiler_identity().rules()
+                        == crate::configuration::RuleSet::Clang
+                {
+                    self.work.push(Work::FunctionWork(
+                        FunctionWork::RestoreSkippedOperand(true),
+                    ));
+                    self.functions.skipped_operand = false;
+                }
                 self.work.push(Work::Statement(s, true));
             },
             | E::Generic(g) => {
