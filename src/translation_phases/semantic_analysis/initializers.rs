@@ -152,6 +152,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             .take()
             .unwrap_or_else(|| CheckBuffers::new_in(self.scratch));
         buffers.reset(initializer.source_vectors);
+        let before = self.semantic_errors;
         let checked = self.check_initializer_with(
             &mut buffers,
             ty,
@@ -160,6 +161,17 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             static_object,
             declaration_site,
         );
+        // Clang checks the conversions of the elements in the order of the
+        // subobjects they initialize ([`super::reachability`]).
+        if self.semantic_errors == before
+            && !self.types.unanalyzed(checked.0)
+            && self.completion_waiting()
+        {
+            self.record_subobject_order(
+                initializer,
+                buffers.writes.values_in_order(SUBOBJECT_VISITS),
+            );
+        }
         self.initializer_buffers = Some(buffers);
         checked
     }
@@ -738,11 +750,6 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 | Ok(completed) => completed,
                 | Err(rejected) => return rejected,
             };
-        // Clang checks the conversions of the elements in the order of the
-        // subobjects they initialize ([`super::reachability`]).
-        if self.semantic_errors == before && self.completion_waiting() {
-            self.record_subobject_order(initializer, writes.values_in_order(SUBOBJECT_VISITS));
-        }
         if self.semantic_errors == before
             && let Some(plan) = plan.finish(self.types.tu, ty, flexible.map(|array| array.written))
         {
