@@ -24,6 +24,17 @@ its operands and its sign mismatch after them, a conditional's condition
 first. Its warning lines match Clang's in order; the ranges Clang draws under
 the operands of a comparison, an assignment and a conversion are missing, as
 everywhere for these warnings.
+`sema-runtime-order-initializers-clang` pins a compound literal's checks
+after the operator warnings of the full expression around it, and an
+initializer list's checks in reverse subobject order: reordered, overridden
+and excess designated elements, a range, a union, nested aggregates and a
+partly overridden structure value. Its warning lines match Clang's in order,
+apart from the `[-Winitializer-overrides]` tag bcc leaves off.
+`sema-runtime-order-literal-fatal-clang` pins that a promoted shift, queued
+before a promoted comparison in a compound literal, stops the output, byte
+for byte as Clang. `sema-asm-operand-return-gcc` pins that GCC's identity
+does not read an `asm` operand's statement expression for `-Wreturn-type`
+(GCC 14.2 itself says nothing there).
 
 TCC 0.9.27's warnings (2026-11-22): the `*-tcc-*` fixtures run with the
 options `--tcc-mode` passes bcc (`.args`) and match Ubuntu's TCC 0.9.27

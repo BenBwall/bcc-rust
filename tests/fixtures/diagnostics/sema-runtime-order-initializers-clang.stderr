@@ -1,0 +1,112 @@
+sema-runtime-order-initializers-clang.c:12:37: warning: shift count >= width of type [-Wshift-count-overflow]
+   12 |     return ((int[]){u < i})[0] + (i << 40);
+      |                                     ^  ~~
+sema-runtime-order-initializers-clang.c:12:23: warning: comparison of integers of different signs: 'unsigned int' and 'int' [-Wsign-compare]
+   12 |     return ((int[]){u < i})[0] + (i << 40);
+      |                     ~ ^ ~
+sema-runtime-order-initializers-clang.c:17:37: warning: initializer overrides prior initialization of this subobject
+   17 |     int b[3] = { [0] = u < i, [0] = i < u, 4 };
+      |                                     ^~~~~
+sema-runtime-order-initializers-clang.c:17:24: note: previous initialization is here
+   17 |     int b[3] = { [0] = u < i, [0] = i < u, 4 };
+      |                        ^~~~~
+sema-runtime-order-initializers-clang.c:19:21: warning: excess elements in array initializer [-Wexcess-initializers]
+   19 |     int d[1] = { 1, u < i };
+      |                     ^~~~~
+sema-runtime-order-initializers-clang.c:22:51: warning: initializer overrides prior initialization of this subobject
+   22 |     struct Q n = { .z = u < i, .p.y = i < u, .p = { .x = u < i } };
+      |                                                   ^~~~~~~~~~~~~~
+sema-runtime-order-initializers-clang.c:22:34: note: previous initialization is here
+   22 |     struct Q n = { .z = u < i, .p.y = i < u, .p = { .x = u < i } };
+      |                                  ^~
+sema-runtime-order-initializers-clang.c:23:30: warning: initializer partially overrides prior initialization of this subobject
+   23 |     struct Q m = { .p = q, .p.y = u < i, .p.x = i < u };
+      |                              ^~
+sema-runtime-order-initializers-clang.c:23:25: note: previous initialization is here
+   23 |     struct Q m = { .p = q, .p.y = u < i, .p.x = i < u };
+      |                         ^
+sema-runtime-order-initializers-clang.c:23:44: warning: initializer partially overrides prior initialization of this subobject
+   23 |     struct Q m = { .p = q, .p.y = u < i, .p.x = i < u };
+      |                                            ^~
+sema-runtime-order-initializers-clang.c:23:25: note: previous initialization is here
+   23 |     struct Q m = { .p = q, .p.y = u < i, .p.x = i < u };
+      |                         ^
+sema-runtime-order-initializers-clang.c:24:31: warning: initializer overrides prior initialization of this subobject
+   24 |     union V v = { .w = u < i, .p.y = i < u };
+      |                               ^~~~~~~~~~~~
+sema-runtime-order-initializers-clang.c:24:24: note: previous initialization is here
+   24 |     union V v = { .w = u < i, .p.y = i < u };
+      |                        ^~~~~
+sema-runtime-order-initializers-clang.c:16:26: warning: comparison of integers of different signs: 'unsigned int' and 'int' [-Wsign-compare]
+   16 |     int a[2] = { [1] = u < i, [0] = i < u };
+      |                        ~ ^ ~
+sema-runtime-order-initializers-clang.c:16:39: warning: comparison of integers of different signs: 'int' and 'unsigned int' [-Wsign-compare]
+   16 |     int a[2] = { [1] = u < i, [0] = i < u };
+      |                                     ~ ^ ~
+sema-runtime-order-initializers-clang.c:17:39: warning: comparison of integers of different signs: 'int' and 'unsigned int' [-Wsign-compare]
+   17 |     int b[3] = { [0] = u < i, [0] = i < u, 4 };
+      |                                     ~ ^ ~
+sema-runtime-order-initializers-clang.c:18:32: warning: comparison of integers of different signs: 'unsigned int' and 'int' [-Wsign-compare]
+   18 |     int c[3] = { [0 ... 2] = u < i };
+      |                              ~ ^ ~
+sema-runtime-order-initializers-clang.c:18:32: warning: comparison of integers of different signs: 'unsigned int' and 'int' [-Wsign-compare]
+   18 |     int c[3] = { [0 ... 2] = u < i };
+      |                              ~ ^ ~
+sema-runtime-order-initializers-clang.c:18:32: warning: comparison of integers of different signs: 'unsigned int' and 'int' [-Wsign-compare]
+   18 |     int c[3] = { [0 ... 2] = u < i };
+      |                              ~ ^ ~
+sema-runtime-order-initializers-clang.c:20:25: warning: implicit conversion from 'int' to 'char' changes value from 300 to 44 [-Wconstant-conversion]
+   20 |     char e[3] = { [2] = 300, [0] = 400, 500 };
+      |                         ^~~
+sema-runtime-order-initializers-clang.c:20:41: warning: implicit conversion from 'int' to 'char' changes value from 500 to -12 [-Wconstant-conversion]
+   20 |     char e[3] = { [2] = 300, [0] = 400, 500 };
+      |                                         ^~~
+sema-runtime-order-initializers-clang.c:20:36: warning: implicit conversion from 'int' to 'char' changes value from 400 to -112 [-Wconstant-conversion]
+   20 |     char e[3] = { [2] = 300, [0] = 400, 500 };
+      |                                    ^~~
+sema-runtime-order-initializers-clang.c:21:27: warning: comparison of integers of different signs: 'unsigned int' and 'int' [-Wsign-compare]
+   21 |     struct P s = { .y = u < i, .x = i < u };
+      |                         ~ ^ ~
+sema-runtime-order-initializers-clang.c:21:39: warning: comparison of integers of different signs: 'int' and 'unsigned int' [-Wsign-compare]
+   21 |     struct P s = { .y = u < i, .x = i < u };
+      |                                     ~ ^ ~
+sema-runtime-order-initializers-clang.c:22:27: warning: comparison of integers of different signs: 'unsigned int' and 'int' [-Wsign-compare]
+   22 |     struct Q n = { .z = u < i, .p.y = i < u, .p = { .x = u < i } };
+      |                         ~ ^ ~
+sema-runtime-order-initializers-clang.c:22:60: warning: comparison of integers of different signs: 'unsigned int' and 'int' [-Wsign-compare]
+   22 |     struct Q n = { .z = u < i, .p.y = i < u, .p = { .x = u < i } };
+      |                                                          ~ ^ ~
+sema-runtime-order-initializers-clang.c:23:37: warning: comparison of integers of different signs: 'unsigned int' and 'int' [-Wsign-compare]
+   23 |     struct Q m = { .p = q, .p.y = u < i, .p.x = i < u };
+      |                                   ~ ^ ~
+sema-runtime-order-initializers-clang.c:23:51: warning: comparison of integers of different signs: 'int' and 'unsigned int' [-Wsign-compare]
+   23 |     struct Q m = { .p = q, .p.y = u < i, .p.x = i < u };
+      |                                                 ~ ^ ~
+sema-runtime-order-initializers-clang.c:24:40: warning: comparison of integers of different signs: 'int' and 'unsigned int' [-Wsign-compare]
+   24 |     union V v = { .w = u < i, .p.y = i < u };
+      |                                      ~ ^ ~
+sema-runtime-order-initializers-clang.c:25:33: warning: comparison of integers of different signs: 'unsigned int' and 'int' [-Wsign-compare]
+   25 |     struct Q r[2] = { [1].z = u < i, [0] = { { i < u, u < i }, 0 }, [1].p = { 1, i < u } };
+      |                               ~ ^ ~
+sema-runtime-order-initializers-clang.c:25:84: warning: comparison of integers of different signs: 'int' and 'unsigned int' [-Wsign-compare]
+   25 |     struct Q r[2] = { [1].z = u < i, [0] = { { i < u, u < i }, 0 }, [1].p = { 1, i < u } };
+      |                                                                                  ~ ^ ~
+sema-runtime-order-initializers-clang.c:25:57: warning: comparison of integers of different signs: 'unsigned int' and 'int' [-Wsign-compare]
+   25 |     struct Q r[2] = { [1].z = u < i, [0] = { { i < u, u < i }, 0 }, [1].p = { 1, i < u } };
+      |                                                       ~ ^ ~
+sema-runtime-order-initializers-clang.c:25:50: warning: comparison of integers of different signs: 'int' and 'unsigned int' [-Wsign-compare]
+   25 |     struct Q r[2] = { [1].z = u < i, [0] = { { i < u, u < i }, 0 }, [1].p = { 1, i < u } };
+      |                                                ~ ^ ~
+sema-runtime-order-initializers-clang.c:26:75: warning: comparison of integers of different signs: 'unsigned int' and 'int' [-Wsign-compare]
+   26 |     int t = ((int[]){ [1] = u < i, [0] = i < u })[0] + ((int[]){ i < u, u < i })[1];
+      |                                                                         ~ ^ ~
+sema-runtime-order-initializers-clang.c:26:68: warning: comparison of integers of different signs: 'int' and 'unsigned int' [-Wsign-compare]
+   26 |     int t = ((int[]){ [1] = u < i, [0] = i < u })[0] + ((int[]){ i < u, u < i })[1];
+      |                                                                  ~ ^ ~
+sema-runtime-order-initializers-clang.c:26:31: warning: comparison of integers of different signs: 'unsigned int' and 'int' [-Wsign-compare]
+   26 |     int t = ((int[]){ [1] = u < i, [0] = i < u })[0] + ((int[]){ i < u, u < i })[1];
+      |                             ~ ^ ~
+sema-runtime-order-initializers-clang.c:26:44: warning: comparison of integers of different signs: 'int' and 'unsigned int' [-Wsign-compare]
+   26 |     int t = ((int[]){ [1] = u < i, [0] = i < u })[0] + ((int[]){ i < u, u < i })[1];
+      |                                          ~ ^ ~
+32 warnings generated.

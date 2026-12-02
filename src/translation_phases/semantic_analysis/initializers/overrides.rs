@@ -31,7 +31,9 @@
 //! and `.b` writes inside that list. A written list is placed at its `{`, a
 //! subobject written only inside where its first write inside begins, and
 //! one an expression wrote where the first write inside it begins, as
-//! Clang's `DesignatedInitUpdateExpr` is.
+//! Clang's `DesignatedInitUpdateExpr` is. [`Writes::values_in_order`] lists
+//! the expressions those lists hold in the order of their subobjects, which
+//! is the order Clang checks their conversions in.
 //!
 //! C99: §6.7.8 paragraph 19, p. 127; PDF p. 139 (each initializer overrides
 //! any previously listed initializer for the same subobject); §6.7.8
@@ -246,6 +248,7 @@ impl<'s> Writes<'s> {
         let data = self.nodes[node as usize];
         let copy = self.node(data.state, data.source);
         let copied = &mut self.nodes[copy as usize];
+        copied.value = data.value;
         copied.member = data.member;
         copied.shared = shared;
         copied.list = data.list;
@@ -269,6 +272,7 @@ impl<'s> Writes<'s> {
         self.nodes.push(Node {
             state,
             source,
+            value: None,
             member: None,
             shared: false,
             edges: None,
@@ -277,6 +281,52 @@ impl<'s> Writes<'s> {
             list: (state == State::Written).then_some(source),
         });
         index
+    }
+
+    /// Records that the expression at address `value` wrote `node`, which
+    /// [`Self::values_in_order`] lists.
+    pub(super) fn hold(&mut self, node: u32, value: usize) {
+        self.nodes[node as usize].value = Some(value);
+    }
+
+    /// The addresses of the expressions that stay written, in the order of
+    /// the subobjects they initialize: Clang's structured initializer list
+    /// with its nested lists flattened, where a partly overridden
+    /// expression comes before what is written inside it (the base and
+    /// then the updater of a `DesignatedInitUpdateExpr`), and an expression
+    /// a range designator wrote comes once for each element. Expressions
+    /// that later writes replaced are not listed. `None` once more than
+    /// `limit` subobjects would be visited.
+    /// C99: §6.7.8 paragraphs 17-19, pp. 126-127; PDF pp. 138-139.
+    pub(super) fn values_in_order(&self, limit: usize) -> Option<&'s [usize]> {
+        let mut values = ArenaVec::new_in(self.scratch);
+        let mut work = ArenaVec::new_in(self.scratch);
+        let mut children = ArenaVec::new_in(self.scratch);
+        let mut visits = 0_usize;
+        work.push(Self::ROOT);
+        while let Some(node) = work.pop() {
+            visits += 1;
+            if visits > limit {
+                return None;
+            }
+            let data = self.nodes[node as usize];
+            values.extend(data.value);
+            children.clear();
+            let mut edge = data.edges;
+            while let Some(index) = edge {
+                let Edge { index, child, next } = self.edges[index as usize];
+                edge = next;
+                if self.children.get(&(node, index)) == Some(&child) {
+                    children.push((index, child));
+                }
+            }
+            // The latest edge for a subobject comes first; a later relink
+            // to the same node leaves an equal earlier one.
+            children.sort_by_key(|&(index, _)| index);
+            children.dedup_by_key(|&mut (index, _)| index);
+            work.extend(children.iter().rev().map(|&(_, child)| child));
+        }
+        Some(values.leak())
     }
 
     /// Empty storage; [`Self::reset`] readies it for an initializer.
@@ -340,6 +390,8 @@ struct Node {
     /// The write that gave the node its state, or where writes inside it
     /// begin.
     source: SourceVectors,
+    /// The address of the expression that wrote the node, if one did.
+    value:  Option<usize>,
     /// For a union, the member last selected.
     member: Option<u64>,
     /// Whether several range elements share the node.

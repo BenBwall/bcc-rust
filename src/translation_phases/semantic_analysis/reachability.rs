@@ -139,6 +139,9 @@ pub(super) struct ReachabilityState<'s> {
     /// expressions, which wait for them ([`completion`]).
     completing:                  ArenaVec<'s, DeferredWarning>,
     completion:                  CompletionMark,
+    /// The expressions of initializer lists with checks waiting, by the
+    /// list's address, in the order of the subobjects they initialize.
+    subobject_orders:            ArenaMap<'s, usize, &'s [usize]>,
     /// Each enumeration's values, by tag, which tell whether a switch covers
     /// them, with each name and whether an attribute marks it unused.
     pub(super) enumerators:      ArenaMap<'s, usize, ArenaVec<'s, (i128, StringCacheId, bool)>>,
@@ -156,6 +159,7 @@ impl<'s> ReachabilityState<'s> {
             deferred:         ArenaVec::new_in(scratch),
             completing:       ArenaVec::new_in(scratch),
             completion:       CompletionMark::default(),
+            subobject_orders: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             enumerators:      ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             enumerator_tags:  ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             selected_generic: ArenaMap::with_hasher_in(FxBuildHasher, scratch),

@@ -1302,7 +1302,12 @@ what Clang reports at once, in the order Clang queues them: an operator's or a
 call's as it is built, and the checks of a full expression's conversions once
 it is finished, in the order Clang's `AnalyzeImplicitConversions` walk reaches
 them (`reachability/completion.rs`), or once a declaration's initializer is
-finished. An expression the walk does not reach is one Clang's graph does not
+finished. A compound literal's wait for the full expression around it. The
+walk takes an initializer list's expressions in the order of the subobjects
+they initialize, which the initializer checker's override tree
+(`initializers/overrides.rs`) records as Clang's structured list holds them:
+an expression a later designator overrides, or an excess one, is not checked,
+and one a range designator wrote is checked for each element. An expression the walk does not reach is one Clang's graph does not
 hold, in an operand a `_Generic` or `__builtin_choose_expr` drops, which Clang
 takes for reachable; a conversion check there stays silent unless it belongs to
 a statement expression's own full expression, since Clang's conversion walk

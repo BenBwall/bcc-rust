@@ -738,6 +738,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 | Ok(completed) => completed,
                 | Err(rejected) => return rejected,
             };
+        // Clang checks the conversions of the elements in the order of the
+        // subobjects they initialize ([`super::reachability`]).
+        if self.semantic_errors == before && self.completion_waiting() {
+            self.record_subobject_order(initializer, writes.values_in_order(SUBOBJECT_VISITS));
+        }
         if self.semantic_errors == before
             && let Some(plan) = plan.finish(self.types.tu, ty, flexible.map(|array| array.written))
         {
@@ -2338,6 +2343,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 .is_some_and(|upper| upper.index - lower < RANGE_WRITES)
         });
         let (node, found, list) = writes.write(base, &steps, range, kind, source);
+        if let InitializerType::AssignmentExpression(e) = element.initializer.kind {
+            writes.hold(node, std::ptr::from_ref(e).addr());
+        }
         // Clang reports a replaced union member at the element's
         // designation, a partly replaced expression where the element
         // enters it, and a replaced subobject at the new initializer.
@@ -3002,6 +3010,10 @@ impl FlexibleExtent {
 /// element, so it may miss a warning but never invents one.
 /// GNU extension: GCC manual, "Designated Initializers".
 const RANGE_WRITES: u64 = 1 << 16;
+
+/// The most subobjects whose initializing expressions are listed in order
+/// for the checks of their conversions; past it, written order stands in.
+const SUBOBJECT_VISITS: usize = 1 << 16;
 
 /// The wrappers around a compound literal that still let it give a static
 /// object its bytes, as GCC's folder removes them.

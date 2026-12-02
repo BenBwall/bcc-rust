@@ -13,14 +13,19 @@
 //! stack: it steps through parentheses and the selection a `_Generic` or
 //! `__builtin_choose_expr` makes, goes no further into a statement
 //! expression or an unevaluated operand, and otherwise pushes an
-//! expression's operands in order, so it reaches them last first, an
-//! initializer list's elements and a call's arguments included. A
+//! expression's operands in order, so it reaches them last first, a call's
+//! arguments included. An initializer list's expressions are pushed in the
+//! order of the subobjects they initialize, as Clang's structured list holds
+//! them: one a later designator overrides, or an excess one, is not checked,
+//! and one a range designator wrote is checked once per element. A
 //! conditional checks its condition and then each operand it may yield, an
 //! assignment its left operand and then its right, and a comparison is
 //! checked for a tautology before its operands, which it checks left first,
 //! and for a sign mismatch after them.
 //! C99: §6.8 paragraph 4, p. 131; PDF p. 143 (full expressions);
 //! §5.1.1.3p1, p. 11; PDF p. 23.
+
+use rustc_hash::FxBuildHasher;
 
 use super::{
     super::{
@@ -48,7 +53,10 @@ use crate::{
             },
         },
     },
-    util::bump::ArenaVec,
+    util::bump::{
+        ArenaMap,
+        ArenaVec,
+    },
 };
 
 /// Where the warnings of the current full expression begin among those
@@ -92,13 +100,16 @@ pub(in crate::translation_phases::semantic_analysis) enum Completed<'tu> {
     Initializer(&'tu Initializer<'tu>),
 }
 
-/// One step of Clang's walk.
+/// One step of Clang's walk, which keeps the checks it makes unless it is
+/// in an initializer Clang's structured list does not hold: one a later
+/// designator overrides, or an excess one, whose conversions Clang never
+/// checks.
 #[derive(Clone, Copy)]
 enum Step<'tu> {
-    Expression(&'tu Expression<'tu>),
-    Initializer(&'tu Initializer<'tu>),
+    Expression(&'tu Expression<'tu>, bool),
+    Initializer(&'tu Initializer<'tu>, bool),
     /// A comparison whose operands are checked.
-    AfterOperands(&'tu Expression<'tu>),
+    AfterOperands(&'tu Expression<'tu>, bool),
 }
 
 /// Whether Clang gives the warning `kind` from its walk of a finished full
@@ -112,7 +123,7 @@ const fn analyzed_conversion(kind: SemanticErrorKind) -> bool {
     )
 }
 
-impl<'tu> Analyzer<'_, 'tu, '_> {
+impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// Queues `warning` for the end of its function, or under Clang's rules
     /// keeps a check of a full expression's conversions until that full
     /// expression is done ([`Self::finish_completed_checks`]).
@@ -164,6 +175,29 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         self.reachability.completion = mark;
     }
 
+    /// Whether checks of conversions wait for their full expression or
+    /// initializer.
+    pub(in crate::translation_phases::semantic_analysis) fn completion_waiting(&self) -> bool {
+        !self.reachability.completing.is_empty()
+    }
+
+    /// Keeps `order`, the addresses of the expressions in `initializer`
+    /// that stay written, in the order of the subobjects they initialize
+    /// (`Writes::values_in_order`), for the walk of the checks waiting in
+    /// it; without one the walk takes them in written order.
+    pub(in crate::translation_phases::semantic_analysis) fn record_subobject_order(
+        &mut self,
+        initializer: &'tu Initializer<'tu>,
+        order: Option<&'s [usize]>,
+    ) {
+        if let (InitializerType::InitializerList(_), Some(order)) = (initializer.kind, order) {
+            _ = self
+                .reachability
+                .subobject_orders
+                .insert(std::ptr::from_ref(initializer).addr(), order);
+        }
+    }
+
     /// Whether a finished full expression finishes its waiting checks too,
     /// which a declaration's initializer finishes instead.
     pub(in crate::translation_phases::semantic_analysis) const fn full_expression_completes(
@@ -196,43 +230,54 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         );
         by_anchor.sort_unstable();
         let taken = scratch.alloc_slice_fill_iter(waiting.iter().map(|_| false));
-        let mut take = |analyzer: &mut Self, e: &'tu Expression<'tu>, after_operands: bool| {
-            let anchor = std::ptr::from_ref(e).addr();
-            let first = by_anchor.partition_point(|&(other, _)| other < anchor);
-            for &(other, index) in &by_anchor[first..] {
-                if other != anchor {
-                    break;
+        let mut take =
+            |analyzer: &mut Self, e: &'tu Expression<'tu>, after_operands: bool, keep: bool| {
+                let anchor = std::ptr::from_ref(e).addr();
+                let first = by_anchor.partition_point(|&(other, _)| other < anchor);
+                for &(other, index) in &by_anchor[first..] {
+                    if other != anchor {
+                        break;
+                    }
+                    let warning = waiting[index];
+                    // An expression a range designator wrote is checked once
+                    // for each element it initializes.
+                    if (warning.kind == SemanticErrorKind::SignCompare) == after_operands {
+                        taken[index] = true;
+                        if keep {
+                            analyzer.reachability.deferred.push(warning);
+                        }
+                    }
                 }
-                let warning = waiting[index];
-                if !taken[index]
-                    && (warning.kind == SemanticErrorKind::SignCompare) == after_operands
-                {
-                    taken[index] = true;
-                    analyzer.reachability.deferred.push(warning);
-                }
-            }
-        };
+            };
         let mut steps = ArenaVec::new_in(scratch);
         steps.push(match root {
-            | Completed::Expression(e) => Step::Expression(e),
-            | Completed::Initializer(initializer) => Step::Initializer(initializer),
+            | Completed::Expression(e) => Step::Expression(e, true),
+            | Completed::Initializer(initializer) => Step::Initializer(initializer, true),
         });
         while let Some(step) = steps.pop() {
             match step {
-                | Step::Expression(e) => {
+                | Step::Expression(e, keep) => {
                     let e = self.conversion_walk_operand(e, &mut |analyzer, e| {
-                        take(analyzer, e, false);
+                        take(analyzer, e, false, keep);
                     });
-                    Self::conversion_walk_step(e, &mut steps);
+                    Self::conversion_walk_step(e, keep, &mut steps);
                 },
-                | Step::Initializer(initializer) => match initializer.kind {
-                    | InitializerType::AssignmentExpression(e) => steps.push(Step::Expression(e)),
-                    | InitializerType::InitializerList(list) =>
-                        for element in list.elements {
-                            steps.push(Step::Initializer(element.initializer));
-                        },
+                | Step::Initializer(initializer, keep) => match initializer.kind {
+                    | InitializerType::AssignmentExpression(e) =>
+                        steps.push(Step::Expression(e, keep)),
+                    | InitializerType::InitializerList(list) => {
+                        let address = std::ptr::from_ref(initializer).addr();
+                        match self.reachability.subobject_orders.get(&address).copied() {
+                            | Some(order) =>
+                                self.push_in_subobject_order(initializer, order, keep, &mut steps),
+                            | None =>
+                                for element in list.elements {
+                                    steps.push(Step::Initializer(element.initializer, keep));
+                                },
+                        }
+                    },
                 },
-                | Step::AfterOperands(e) => take(self, e, true),
+                | Step::AfterOperands(e, keep) => take(self, e, true, keep),
             }
         }
         for (index, &warning) in waiting.iter().enumerate() {
@@ -241,6 +286,50 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     unchecked: true,
                     ..warning
                 });
+            }
+        }
+    }
+
+    /// Pushes the expressions of the list `initializer` in `order`, the
+    /// order of the subobjects they initialize, as Clang's walk takes the
+    /// children of the structured initializer list it made
+    /// (`InitListChecker`), last first; an expression `order` does not hold,
+    /// which a later designator overrode or which was in excess, is in no
+    /// structured list, and its checks are dropped.
+    /// C99: §6.7.8 paragraphs 17-20, pp. 126-127; PDF pp. 138-139.
+    fn push_in_subobject_order(
+        &self,
+        initializer: &'tu Initializer<'tu>,
+        order: &[usize],
+        keep: bool,
+        steps: &mut ArenaVec<'_, Step<'tu>>,
+    ) {
+        let scratch = self.scratch;
+        let mut written = ArenaMap::with_hasher_in(FxBuildHasher, scratch);
+        let mut lists = ArenaVec::new_in(scratch);
+        lists.push(initializer);
+        while let Some(list) = lists.pop() {
+            match list.kind {
+                | InitializerType::AssignmentExpression(e) => {
+                    _ = written.insert(std::ptr::from_ref(e).addr(), (e, false));
+                },
+                | InitializerType::InitializerList(list) =>
+                    lists.extend(list.elements.iter().map(|element| element.initializer)),
+            }
+        }
+        for address in order {
+            if let Some((_, held)) = written.get_mut(address) {
+                *held = true;
+            }
+        }
+        for &(e, held) in written.values() {
+            if !held {
+                steps.push(Step::Expression(e, false));
+            }
+        }
+        for address in order {
+            if let Some(&(e, _)) = written.get(address) {
+                steps.push(Step::Expression(e, keep));
             }
         }
     }
@@ -276,17 +365,21 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// Pushes what Clang's walk checks after `e`, last first.
     /// C99: §6.5.8-§6.5.9, pp. 85-87; PDF pp. 97-99; §6.5.15-§6.5.16,
     /// pp. 90-93; PDF pp. 102-105.
-    fn conversion_walk_step(e: &'tu Expression<'tu>, steps: &mut ArenaVec<'_, Step<'tu>>) {
+    fn conversion_walk_step(
+        e: &'tu Expression<'tu>,
+        keep: bool,
+        steps: &mut ArenaVec<'_, Step<'tu>>,
+    ) {
         match e.kind {
             // `CheckConditionalOperator`: the condition, then each operand.
             | E::Conditional(c) => {
-                steps.push(Step::Expression(c.else_expression));
-                steps.push(Step::Expression(c.then_expression));
-                steps.push(Step::Expression(c.condition_expression));
+                steps.push(Step::Expression(c.else_expression, keep));
+                steps.push(Step::Expression(c.then_expression, keep));
+                steps.push(Step::Expression(c.condition_expression, keep));
             },
             | E::OmittedConditional(c) => {
-                steps.push(Step::Expression(c.else_expression));
-                steps.push(Step::Expression(c.condition_expression));
+                steps.push(Step::Expression(c.else_expression, keep));
+                steps.push(Step::Expression(c.condition_expression, keep));
             },
             // `AnalyzeComparison`, `AnalyzeAssignment` and
             // `AnalyzeCompoundAssignment` check the left operand first.
@@ -295,25 +388,25 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 left_expression,
                 right_expression,
             } if is_comparison(operator) => {
-                steps.push(Step::AfterOperands(e));
-                steps.push(Step::Expression(right_expression));
-                steps.push(Step::Expression(left_expression));
+                steps.push(Step::AfterOperands(e, keep));
+                steps.push(Step::Expression(right_expression, keep));
+                steps.push(Step::Expression(left_expression, keep));
             },
             | E::Binary {
                 operator,
                 left_expression,
                 right_expression,
             } if is_assignment(operator) => {
-                steps.push(Step::Expression(right_expression));
-                steps.push(Step::Expression(left_expression));
+                steps.push(Step::Expression(right_expression, keep));
+                steps.push(Step::Expression(left_expression, keep));
             },
             | E::Binary {
                 left_expression,
                 right_expression,
                 ..
             } => {
-                steps.push(Step::Expression(left_expression));
-                steps.push(Step::Expression(right_expression));
+                steps.push(Step::Expression(left_expression, keep));
+                steps.push(Step::Expression(right_expression, keep));
             },
             | E::Cast {
                 operand_expression, ..
@@ -328,21 +421,22 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             | E::IndirectMember {
                 base_expression: operand_expression,
                 ..
-            } => steps.push(Step::Expression(operand_expression)),
+            } => steps.push(Step::Expression(operand_expression, keep)),
             | E::Call {
                 function_expression,
                 arguments,
             } => {
-                steps.push(Step::Expression(function_expression));
+                steps.push(Step::Expression(function_expression, keep));
                 for &argument in arguments {
-                    steps.push(Step::Expression(argument));
+                    steps.push(Step::Expression(argument, keep));
                 }
             },
-            | E::CompoundLiteral { initializer, .. } => steps.push(Step::Initializer(initializer)),
+            | E::CompoundLiteral { initializer, .. } =>
+                steps.push(Step::Initializer(initializer, keep)),
             | E::Builtin(builtin) =>
                 for operand in builtin.operands {
                     if let SyntaxOperand::Expression(operand) = *operand {
-                        steps.push(Step::Expression(operand));
+                        steps.push(Step::Expression(operand, keep));
                     }
                 },
             // Not a statement expression, whose full expressions are done,
