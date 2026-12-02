@@ -50,7 +50,14 @@ direct comparison, an output's subscript, an `asm goto` input, a compound
 literal), while a statement expression's full expression in one and an
 operator's warning still warn; `sema-runtime-order-asm-error-clang` that an
 error before it, which makes Clang report every queued warning, brings none
-out. The two match Clang 23.1.5 byte for byte.
+out. `sema-runtime-order-unevaluated-clang` pins silence for a null argument,
+a sign comparison and an unused result in an operand Clang parses
+unevaluated (`sizeof`, `__alignof__`, `__typeof__`, a type name's bound, a
+`_Generic`'s controlling operand, and statement expressions inside them, at
+file scope too), and warnings in the association a `_Generic` does not
+select and the operand `__builtin_choose_expr` does not select;
+`sema-runtime-order-unevaluated-fatal-clang` that the dropped warnings,
+promoted, do not stop the output. The four match Clang 23.1.5 byte for byte.
 `sema-asm-operand-return-gcc` pins that GCC's identity
 does not read an `asm` operand's statement expression for `-Wreturn-type`
 (GCC 14.2 itself says nothing there).

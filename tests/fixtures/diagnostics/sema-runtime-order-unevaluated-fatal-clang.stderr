@@ -1,0 +1,4 @@
+sema-runtime-order-unevaluated-fatal-clang.c:11:27: fatal error: null passed to a callee that requires a non-null argument [-Wnonnull]
+   11 |         + callee((void *)0);
+      |                  ~~~~~~~~~^
+1 error generated.

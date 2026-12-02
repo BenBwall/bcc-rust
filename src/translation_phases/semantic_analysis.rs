@@ -679,8 +679,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             | Work::Unevaluated(enter) =>
                 if enter {
                     self.inhibited_evaluations += 1;
+                    self.unevaluated_operands += 1;
                 } else {
                     self.inhibited_evaluations -= 1;
+                    self.unevaluated_operands -= 1;
                 },
             | Work::DropCompletedChecks(completion) => self.drop_completed_checks(completion),
             | Work::LeaveExtension => self.extension_declarations -= 1,
@@ -2341,6 +2343,11 @@ struct Analyzer<'a, 'tu, 's> {
     /// C99: §6.5.3.4 paragraph 2, p. 80; PDF p. 92; §6.5.13-§6.5.15,
     /// pp. 89-91; PDF pp. 101-103.
     inhibited_evaluations:   u32,
+    /// How many enclosing operands of `typeof`, a `_Generic`'s controlling
+    /// operand or an attribute's condition Clang parses unevaluated
+    /// ([`Self::clang_unevaluated`]).
+    /// C11: §6.5.1.1p3, p. 79; PDF p. 97.
+    unevaluated_operands:    u32,
     /// How many enclosing `__extension__` operators silence `-pedantic`, as
     /// GCC's `disable_extension_diagnostics` and Clang's
     /// `ExtensionRAIIObject` do for the operand.
