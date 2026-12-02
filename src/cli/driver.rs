@@ -93,12 +93,9 @@ pub(super) fn run(args: &Cli, matches: &ArgMatches) -> Result<i32, MainError> {
     let inputs = ordered_inputs(args, matches)?;
     let generation = &args.code_generation;
     let output = generation.output_path.as_deref();
-    if let Some(output) = output {
-        check_output(&inputs, output)?;
-    }
     let sources = inputs
         .iter()
-        .filter(|input| !matches!(input, Input::Link(_)))
+        .filter(|input| !matches!(input, Input::Link(_) | Input::LinkerOperand(_)))
         .count();
     let stage = if args.driver.preprocess || args.driver.dependencies.is_some() {
         Stage::Preprocess
@@ -111,6 +108,16 @@ pub(super) fn run(args: &Cli, matches: &ArgMatches) -> Result<i32, MainError> {
     } else {
         Stage::Inspect
     };
+    if let Some(output) = output {
+        // clang-cl counts `-Xlinker`'s operand against `/Fo` even with `/c`,
+        // and its personality hands a link's compile step the same options,
+        // so only GCC's and Clang's compile steps may replace that file.
+        let cl = matches!(
+            args.compiler_identity,
+            super::arguments::Identity::ClangCl | super::arguments::Identity::Msvc
+        );
+        check_output(&inputs, output, stage == Stage::Link || cl)?;
+    }
     if stage == Stage::Compile && args.target.is_wasm() {
         return Err(MainError::Driver(
             "the wasm32 targets write linked modules only: use -o, -S or --emit=wasm instead of -c",
@@ -131,6 +138,9 @@ pub(super) fn run(args: &Cli, matches: &ArgMatches) -> Result<i32, MainError> {
     }
     let mut status = 0;
     if stage != Stage::Link {
+        // `-Xlinker`'s operand (`Input::LinkerOperand`) is passed to the
+        // linker as it is, never read as a file: GCC says nothing about it,
+        // Clang only that `-Xlinker` went unused.
         for input in &inputs {
             if let Input::Link(name) = input
                 && !name.to_string_lossy().starts_with('-')
@@ -236,7 +246,7 @@ pub(super) fn run(args: &Cli, matches: &ArgMatches) -> Result<i32, MainError> {
             for input in &inputs {
                 let extension = if stage == Stage::Assemble { "s" } else { "o" };
                 match *input {
-                    | Input::Link(_) => {},
+                    | Input::Link(_) | Input::LinkerOperand(_) => {},
                     | Input::Assembly(assembly) =>
                         if stage == Stage::Compile {
                             let object = output_or_stem(output, assembly.path, extension)?;

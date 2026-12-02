@@ -4,7 +4,9 @@
 //! an operand makes the whole result poison. `vrcpps` and `vrsqrtps` are
 //! approximations each processor computes its own way, so they stop the run
 //! as unsupported rather than give one processor's values; `xgetbv` reads
-//! the modeled processor's XCR0.
+//! the modeled processor's XCR0. The conversions round as MXCSR's default
+//! mode does, to nearest even, and no instruction records the exception
+//! flags: the interpreter models neither another mode nor the flags.
 
 use super::{
     Machine,
@@ -125,6 +127,26 @@ impl Machine<'_, '_, '_> {
                 Output::Vector(round_lanes::<8>(&a, &a, immediate, false)),
             | Intrinsic::RoundSs => Output::Vector(round_lanes::<4>(&b, &a, immediate, true)),
             | Intrinsic::RoundSd => Output::Vector(round_lanes::<8>(&b, &a, immediate, true)),
+            | Intrinsic::SqrtPs | Intrinsic::SqrtPsStrict =>
+                Output::Vector(square_roots::<4>(&a, 4)),
+            | Intrinsic::SqrtPd | Intrinsic::SqrtPdStrict =>
+                Output::Vector(square_roots::<8>(&a, 2)),
+            | Intrinsic::SqrtPs256 => Output::Vector(square_roots::<4>(&a, 8)),
+            | Intrinsic::SqrtPd256 => Output::Vector(square_roots::<8>(&a, 4)),
+            | Intrinsic::SqrtSsStrict => Output::Vector(low_root::<4>(&a)),
+            | Intrinsic::SqrtSdStrict => Output::Vector(low_root::<8>(&a)),
+            | Intrinsic::CvtPs2dq => Output::Vector(convert::<4>(&a, 4, false)),
+            | Intrinsic::CvttPs2dq => Output::Vector(convert::<4>(&a, 4, true)),
+            | Intrinsic::CvtPd2dq => Output::Vector(convert::<8>(&a, 2, false)),
+            | Intrinsic::CvttPd2dq => Output::Vector(convert::<8>(&a, 2, true)),
+            | Intrinsic::CvtSs2si => Output::Scalar(convert_scalar::<4>(&a, 32, false)),
+            | Intrinsic::CvttSs2si => Output::Scalar(convert_scalar::<4>(&a, 32, true)),
+            | Intrinsic::CvtSs2si64 => Output::Scalar(convert_scalar::<4>(&a, 64, false)),
+            | Intrinsic::CvttSs2si64 => Output::Scalar(convert_scalar::<4>(&a, 64, true)),
+            | Intrinsic::CvtSd2si => Output::Scalar(convert_scalar::<8>(&a, 32, false)),
+            | Intrinsic::CvttSd2si => Output::Scalar(convert_scalar::<8>(&a, 32, true)),
+            | Intrinsic::CvtSd2si64 => Output::Scalar(convert_scalar::<8>(&a, 64, false)),
+            | Intrinsic::CvttSd2si64 => Output::Scalar(convert_scalar::<8>(&a, 64, true)),
             | Intrinsic::CvtPs2dq256 => Output::Vector(convert::<4>(&a, 8, false)),
             | Intrinsic::CvttPs2dq256 => Output::Vector(convert::<4>(&a, 8, true)),
             | Intrinsic::CvtPd2dq256 => Output::Vector(convert::<8>(&a, 4, false)),
@@ -213,13 +235,10 @@ fn low_i32(bits: u128) -> i32 {
 }
 
 /// What an instruction computes.
-#[expect(
-    variant_size_differences,
-    reason = "a transient result, moved once into memory or a value"
-)]
 enum Output {
     Vector(Bytes),
-    Scalar(u32),
+    /// An `i32` result zero-extended, or an `i64` one.
+    Scalar(u64),
 }
 
 fn widen(state: [u8; 16]) -> Bytes {
@@ -432,6 +451,72 @@ fn convert<const N: usize>(source: &Bytes, count: usize, truncate: bool) -> Byte
     bytes
 }
 
+/// `sqrtss` or `sqrtsd` (`N` bytes a lane) on `source`'s register: lane
+/// 0's root, the other lanes as they are.
+fn low_root<const N: usize>(source: &Bytes) -> Bytes {
+    let mut bytes = *source;
+    bytes[..N].copy_from_slice(&square_roots::<N>(source, 1)[..N]);
+    bytes
+}
+
+/// `sqrtps` and `sqrtpd`: the correctly rounded square root of each of
+/// `count` lanes of `N` bytes. A NaN comes back quiet, and a negative lane
+/// gives the default NaN, the negative quiet NaN with no payload, whatever
+/// the host's NaN is. Intel SDM Vol. 2B, "SQRTPS"; Vol. 1, §4.8.3.7.
+fn square_roots<const N: usize>(source: &Bytes, count: usize) -> Bytes {
+    let mut bytes = [0; 32];
+    for index in 0..count {
+        let at = N * index;
+        if N == 4 {
+            let x = f32::from_le_bytes(source[at..at + 4].try_into().expect("four bytes"));
+            let root = if x.is_nan() {
+                f32::from_bits(x.to_bits() | 0x0040_0000)
+            } else if x < 0.0 {
+                f32::from_bits(0xFFC0_0000)
+            } else {
+                x.sqrt()
+            };
+            bytes[at..at + 4].copy_from_slice(&root.to_le_bytes());
+        } else {
+            let x = f64::from_le_bytes(source[at..at + 8].try_into().expect("eight bytes"));
+            let root = if x.is_nan() {
+                f64::from_bits(x.to_bits() | 0x0008_0000_0000_0000)
+            } else if x < 0.0 {
+                f64::from_bits(0xFFF8_0000_0000_0000)
+            } else {
+                x.sqrt()
+            };
+            bytes[at..at + 8].copy_from_slice(&root.to_le_bytes());
+        }
+    }
+    bytes
+}
+
+/// `cvtss2si` and its kin: lane 0 of `N` bytes converted to a `bits`-bit
+/// integer, rounded to nearest even or truncated; NaN and out-of-range
+/// values give the integer indefinite, the integer's minimum. The result is
+/// the integer's bits, zero-extended. Intel SDM Vol. 2A, "CVTSS2SI",
+/// "CVTSD2SI".
+fn convert_scalar<const N: usize>(source: &Bytes, bits: u32, truncate: bool) -> u64 {
+    let x = lane::<N>(source, 0);
+    let rounded = if truncate {
+        x.trunc()
+    } else {
+        x.round_ties_even()
+    };
+    let bound = 2_f64.powi(bits.cast_signed() - 1);
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "an integral value in the integer's range"
+    )]
+    let value = if (-bound..bound).contains(&rounded) {
+        rounded as i64
+    } else {
+        i64::MIN >> (64 - bits)
+    };
+    value.cast_unsigned() & (u64::MAX >> (64 - bits))
+}
+
 /// SSE4.2's string comparison of the elements of `a` (the first operand)
 /// with those of `b`: the immediate's bits 0-1 give the element type, bits
 /// 2-3 the aggregation, bits 4-5 the polarity and bit 6 the index or mask
@@ -501,7 +586,7 @@ fn string_compare(
         | 3 => result ^ ((1_u32 << b_valid) - 1),
         | _ => result,
     };
-    let flag = |set: bool| Output::Scalar(u32::from(set));
+    let flag = |set: bool| Output::Scalar(u64::from(set));
     let carry = result != 0;
     let zero = b_valid < count;
     match intrinsic {
@@ -519,13 +604,14 @@ fn string_compare(
             }
             Output::Vector(bytes)
         },
-        | Intrinsic::Pcmpistri128 | Intrinsic::Pcmpestri128 => Output::Scalar(if result == 0 {
-            if words { 8 } else { 16 }
-        } else if immediate & 0x40 != 0 {
-            result.ilog2()
-        } else {
-            result.trailing_zeros()
-        }),
+        | Intrinsic::Pcmpistri128 | Intrinsic::Pcmpestri128 =>
+            Output::Scalar(u64::from(if result == 0 {
+                if words { 8 } else { 16 }
+            } else if immediate & 0x40 != 0 {
+                result.ilog2()
+            } else {
+                result.trailing_zeros()
+            })),
         | Intrinsic::Pcmpistria128 | Intrinsic::Pcmpestria128 => flag(!carry && !zero),
         | Intrinsic::Pcmpistric128 | Intrinsic::Pcmpestric128 => flag(carry),
         | Intrinsic::Pcmpistrio128 | Intrinsic::Pcmpestrio128 => flag(result & 1 != 0),

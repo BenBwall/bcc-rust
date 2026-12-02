@@ -3533,7 +3533,8 @@ and the masked loads, stores and gathers, whose lanes each run in a guarded
 block so a masked-off lane's memory is never touched (`x86/masks.rs`).
 `lowering/elementwise.rs` applies `abs`, `min`, `max` (LLVM's `minnum` and
 `maxnum` for floating lanes), `add_sat`, `sub_sat` and `sqrt` to a scalar or to
-each lane; the non-temporal accesses are ordinary ones, and a
+each lane, except that the square root of a whole 16- or 32-byte `float` or
+`double` vector is one `SQRTPS`/`SQRTPD` instruction; the non-temporal accesses are ordinary ones, and a
 nondeterministic value is zero. A signed saturating sum or difference
 detects overflow in the operands' own width, which `__int128` needs, and a
 `long double`'s `abs` clears the sign byte in memory as `fabsl` does, since
@@ -3542,11 +3543,18 @@ x87's 80 bits have no integer of their width. Every back end runs this code.
 **Named instructions.** What no generic code computes exactly, or only at great
 length, is one `intrinsic` instruction (`ir/intrinsics.rs`), which names the
 instruction and the LLVM intrinsic Clang calls for it: the AES rounds and key
-assist, `PCLMULQDQ`, `ROUNDPS` and its kin, `VCVTPS2DQ`/`VCVTPD2DQ` (in MXCSR's
-mode, with the integer indefinite for NaN and out-of-range lanes) and their
-truncating forms, `VRCPPS`, `VRSQRTPS`, `VZEROUPPER`, `VZEROALL`, the SSE4.2
-string comparisons, the scalar square roots behind `__builtin_elementwise_sqrt`, and
-`XGETBV` behind `_xgetbv`.
+assist, `PCLMULQDQ`, `ROUNDPS` and its kin, `CVTPS2DQ`/`CVTPD2DQ`,
+`CVTSS2SI`/`CVTSD2SI` and their 32-byte, 64-bit and truncating forms (in
+MXCSR's mode, with the integer indefinite for NaN and out-of-range lanes,
+raising the instructions' exceptions), `VRCPPS`, `VRSQRTPS`, `VZEROUPPER`,
+`VZEROALL`, the SSE4.2 string comparisons, the square roots behind
+`__builtin_elementwise_sqrt` (`SQRTSS`/`SQRTSD`, and `SQRTPS`/`SQRTPD` on a
+whole vector) and behind GCC's `__builtin_ia32_sqrt{ps,pd,ss,sd}` (which
+the headers call as `__bcc_builtin_ia32_sqrtps` and kin), and
+`XGETBV` behind `_xgetbv`. `<xmmintrin.h>` and `<emmintrin.h>` reach the
+conversions and square roots through these, so `_mm_sqrt_ps` of a negative
+lane leaves `errno` alone and raises `FE_INVALID` even when that lane goes
+unused, and `_mm_cvtps_epi32` of a NaN raises `FE_INVALID`, as with GCC.
 Its vector operands are `ptr` values to their bytes and a vector result goes
 through a destination `ptr`, its first operand; a scalar result is its value,
 and an immediate is part of the record. The verifier checks the operands
@@ -3555,10 +3563,31 @@ writes memory it does not name, and it is never removed.
 
 - The LLVM back end loads each vector operand as an LLVM vector (alignment 1,
   since a vector object may sit in a packed record), calls the LLVM intrinsic,
-  and stores a vector result.
+  and stores a vector result. GCC's square roots (`x86.sqrtps_strict` and its
+  kin, behind `__builtin_ia32_sqrtps` and so `_mm_sqrt_ps`) are the
+  instruction as assembly with side effects on inaccessible memory, in its VEX
+  form where the function has AVX: LLVM would delete an `llvm.sqrt` whose
+  lanes go unused, and with it the exceptions GCC keeps, and its constrained
+  `llvm.experimental.constrained.sqrt` is allowed only in a `strictfp`
+  function whose floating operations are all constrained (LangRef,
+  "Constrained Floating-Point Intrinsics"). Outside `-fsignaling-nans` each
+  is a call of an internal `alwaysinline` helper (`__bcc_sqrtps`, `__bcc_vsqrtps`
+  and kin, `backend/llvm/square_roots.rs`; LLVM renames one whose name a C
+  function's assembler label holds, and the back end defines the helpers
+  by the handles it created, never by name) that takes `llvm.sqrt` instead
+  where `llvm.is.constant` finds every rooted lane constant, non-negative
+  and not NaN, so that LLVM folds them as Clang's `llvm.sqrt`; it drops an
+  inexact constant root's precision exception, as Clang does. Any other
+  operand runs the instruction for every lane, as GCC does, and so does
+  every operand under `-fsignaling-nans`. Under `-fsignaling-nans` the
+  conversions to integers are assembly too, and the square roots of
+  `__builtin_elementwise_sqrt` are constrained, like the function's other
+  floating operations.
 - The interpreter (`backend/interpreter/intrinsics.rs`) computes AES from
-  FIPS 197, the carry-less product, the rounding modes, the conversions and
-  the string comparisons (Intel SDM Vol. 1, §12.10) from the operand bytes,
+  FIPS 197, the carry-less product, the rounding modes, the conversions (in
+  MXCSR's default mode, to nearest even, without the exception flags, which
+  it does not model), the square roots and the string comparisons (Intel
+  SDM Vol. 1, §12.10) from the operand bytes,
   and stops on `VRCPPS` and `VRSQRTPS`, whose results each processor
   approximates its own way, as unsupported. `XGETBV` of XCR0 reads the
   modeled processor's: x87, SSE and AVX state, the registers whose
@@ -3569,10 +3598,11 @@ writes memory it does not name, and it is never removed.
   the result, so no virtual register holds a vector; a string comparison
   takes `%xmm1`/`%xmm2`, with its lengths in `%eax`/`%edx` and its index in
   `%ecx` or mask in `%xmm0`, and `XGETBV` reads `%ecx` and writes
-  `%edx:%eax`. A function whose features (its `target` attribute, else the
+  `%edx:%eax`; a scalar conversion reads lane 0 of `%xmm0` into an integer
+  register. A function whose features (its `target` attribute, else the
   command line's) include AVX gets the VEX forms, as GCC and Clang emit
-  there, and a 32-byte instruction, which needs VEX, is followed by
-  `VZEROUPPER`, since nothing else keeps a value in the upper halves and the
+  there; without AVX, a 32-byte square root is two `SQRTPS` on its halves.
+  A 32-byte instruction, which needs VEX, is followed by `VZEROUPPER`, since nothing else keeps a value in the upper halves and the
   SSE code after it would pay for the transition. The in-process encoder
   writes the VEX prefixes (`object/encoder/vector.rs`).
 - The WebAssembly back end refuses the instruction by name.

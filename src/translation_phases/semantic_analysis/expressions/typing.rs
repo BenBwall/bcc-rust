@@ -3248,8 +3248,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 | crate::builtins::NamingPolicy::GnuOrdinary =>
                     self.context.configuration.gnu_extensions(),
                 // Reserved intrinsics outside `__builtin_`, such as x86
-                // `__rdtsc`, are declared in every mode, as in Clang.
-                | crate::builtins::NamingPolicy::Reserved => true,
+                // `__rdtsc`, are declared in every mode, as in Clang, and so
+                // are the spellings only bcc's headers call.
+                | crate::builtins::NamingPolicy::Reserved
+                | crate::builtins::NamingPolicy::Internal => true,
                 | crate::builtins::NamingPolicy::Microsoft =>
                     self.context.configuration.msvc_compatibility(),
             }
