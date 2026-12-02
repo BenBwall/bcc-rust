@@ -111,6 +111,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         // initialized"), though analysis does not model it otherwise.
         let variable_size = self.variable_size(ty);
         if initializer.recovered || (self.types.unanalyzed(ty) && !variable_size) {
+            self.reject_subobject_order(initializer);
             return (ty, None);
         }
         if self.unused.missing_fields
@@ -141,6 +142,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 None,
                 None,
             );
+            self.reject_subobject_order(initializer);
             return (ty, None);
         }
         // The scratch arena lives for the whole translation unit, so buffers
@@ -152,7 +154,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             .take()
             .unwrap_or_else(|| CheckBuffers::new_in(self.scratch));
         buffers.reset(initializer.source_vectors);
-        let before = self.semantic_errors;
+        let hard_errors = self.hard_errors;
         let checked = self.check_initializer_with(
             &mut buffers,
             ty,
@@ -162,15 +164,17 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             declaration_site,
         );
         // Clang checks the conversions of the elements in the order of the
-        // subobjects they initialize ([`super::reachability`]).
-        if self.semantic_errors == before
-            && !self.types.unanalyzed(checked.0)
-            && self.completion_waiting()
-        {
+        // subobjects they initialize ([`super::reachability`]), which its
+        // structured list keeps after an error that is a warning by its
+        // nature, as an incompatible conversion is; one it rejects outright
+        // becomes a recovery expression, whose conversions it does not check.
+        if self.hard_errors == hard_errors && !self.types.unanalyzed(checked.0) {
             self.record_subobject_order(
                 initializer,
                 buffers.writes.values_in_order(SUBOBJECT_VISITS),
             );
+        } else {
+            self.reject_subobject_order(initializer);
         }
         self.initializer_buffers = Some(buffers);
         checked
@@ -321,22 +325,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                             );
                         },
                         | InitializerType::InitializerList(list) => {
-                            // GNU vector extension of C99 §6.7.8p13: a single
-                            // compatible vector initializes the whole object.
-                            if self.vector(target).is_some()
-                                && let [element] = list.elements.as_slice()
-                                && element.designation.is_none()
-                                && let InitializerType::AssignmentExpression(e) =
-                                    element.initializer.kind
-                                && self.vector_value_assignment(
-                                    target,
-                                    self.expression_info(e),
-                                    self.types.non_atomic(self.expression_info(e).ty),
-                                )
-                            {
+                            if let Some(element) = self.braced_vector(target, list, writes, node) {
                                 work.push(InitWork::Value(
                                     target,
-                                    element.initializer,
+                                    element,
                                     node,
                                     Site {
                                         scalar_source: Some(
@@ -354,7 +346,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                             // of pointers, initializes its first element like
                             // any other list (§6.7.8p17), as in Clang. What
                             // follows the string in the braces is excess.
-                            if let Some((e, extent)) = self.braced_string(target, list) {
+                            if let Some((e, extent)) =
+                                self.braced_string(target, list, writes, node)
+                            {
                                 plan.string(e, destination, completion);
                                 if std::ptr::eq(init, initializer) {
                                     count = count.max(extent);
@@ -634,6 +628,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     }
                     let Some(mut target) = self.subobject(cursor.container, cursor.index) else {
                         if self.excess_element(cursor.container, element.source_vectors) {
+                            self.hold_excess(writes, list.elements.as_slice().get(position..));
                             plan.close_zero(zero);
                         } else {
                             work.push(next_task(self.scratch.alloc(cursor), repeats, None));
@@ -711,6 +706,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     if let Some(flexible) = &mut flexible {
                         self.extend_flexible(flexible, &cursor, ty);
                     }
+                    writes.abbreviate(repeats > 1);
                     let (node, context) =
                         self.record_write(writes, base, &cursor, &starts, range, element);
                     // A braced scalar's element initializes the scalar itself.
@@ -2344,11 +2340,13 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             | InitializerType::AssignmentExpression(_) => Write::Expression,
         };
         let source = element.initializer.source_vectors;
-        let range = range.filter(|&(step, lower)| {
+        let recorded = range.filter(|&(step, lower)| {
             steps
                 .get(step)
                 .is_some_and(|upper| upper.index - lower < RANGE_WRITES)
         });
+        writes.abbreviate(recorded.is_none() && range.is_some());
+        let range = recorded;
         let (node, found, list) = writes.write(base, &steps, range, kind, source);
         if let InitializerType::AssignmentExpression(e) = element.initializer.kind {
             writes.hold(node, std::ptr::from_ref(e).addr());
@@ -2601,13 +2599,45 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 .is_some()
     }
 
+    /// The single compatible vector that initializes the whole vector
+    /// `target` from its braces, recorded as the value of `target`'s node
+    /// `node`.
+    /// C99: §6.7.8p13, p. 126; PDF p. 138.
+    /// GNU extension: GCC manual, "Vector Extensions".
+    fn braced_vector(
+        &self,
+        target: TypeId,
+        list: &BracedInitializerList<'tu>,
+        writes: &mut Writes<'_>,
+        node: u32,
+    ) -> Option<&'tu Initializer<'tu>> {
+        _ = self.vector(target)?;
+        let [element] = list.elements.as_slice() else {
+            return None;
+        };
+        let InitializerType::AssignmentExpression(e) = element.initializer.kind else {
+            return None;
+        };
+        let info = self.expression_info(e);
+        if element.designation.is_some()
+            || !self.vector_value_assignment(target, info, self.types.non_atomic(info.ty))
+        {
+            return None;
+        }
+        writes.hold(node, std::ptr::from_ref(e).addr());
+        Some(element.initializer)
+    }
+
     /// The string that initializes the whole array `target` from its first
-    /// element in braces, with the array's extent, reporting what follows it.
+    /// element in braces, with the array's extent, reporting what follows it
+    /// and recording the string as the value of `target`'s node `node`.
     /// C99: §6.7.8 paragraphs 14-15, pp. 126-127; PDF pp. 138-139.
     fn braced_string(
         &mut self,
         target: TypeId,
         list: &BracedInitializerList<'tu>,
+        writes: &mut Writes<'_>,
+        node: u32,
     ) -> Option<(&'tu Expression<'tu>, u64)> {
         let [element, rest @ ..] = list.elements.as_slice() else {
             return None;
@@ -2623,6 +2653,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
         let extent = self.initialize_string(target, e)?;
         self.excess_after_string(rest);
+        writes.hold(node, std::ptr::from_ref(e).addr());
+        self.hold_excess(writes, Some(rest));
         Some((e, extent))
     }
 
@@ -2795,6 +2827,28 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 );
                 identity.rules() == crate::configuration::RuleSet::Clang
             },
+        }
+    }
+
+    /// Records the expressions in `elements`, which are in excess, as
+    /// initializing no subobject: Clang drops them from its structured list
+    /// unchecked.
+    /// C99: §6.7.8 paragraph 2, p. 125; PDF p. 137.
+    fn hold_excess(&self, writes: &mut Writes<'_>, elements: Option<&[InitializerElement<'tu>]>) {
+        let mut work: ArenaVec<'_, &Initializer<'tu>> = ArenaVec::new_in(self.scratch);
+        work.extend(
+            elements
+                .into_iter()
+                .flatten()
+                .map(|element| element.initializer),
+        );
+        while let Some(initializer) = work.pop() {
+            match initializer.kind {
+                | InitializerType::AssignmentExpression(e) =>
+                    writes.hold_excess(std::ptr::from_ref(e).addr()),
+                | InitializerType::InitializerList(list) =>
+                    work.extend(list.elements.iter().map(|element| element.initializer)),
+            }
         }
     }
 

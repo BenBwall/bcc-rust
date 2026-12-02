@@ -120,6 +120,11 @@ struct DeferredWarning {
     /// full expression does not reach ([`completion`]), as in an operand a
     /// selection drops.
     unchecked:  bool,
+    /// A check of the conversions of an initializer that Clang rejects
+    /// and makes a recovery expression of, which does not check them
+    /// ([`completion`]): it is reported as the walk alone decides, even
+    /// when an error keeps Clang from asking its graph.
+    rejected:   bool,
 }
 
 /// Whether Clang gives the warning `kind` as it finishes a full expression
@@ -139,9 +144,9 @@ pub(super) struct ReachabilityState<'s> {
     /// expressions, which wait for them ([`completion`]).
     completing:                  ArenaVec<'s, DeferredWarning>,
     completion:                  CompletionMark,
-    /// The expressions of initializer lists with checks waiting, by the
-    /// list's address, in the order of the subobjects they initialize.
-    subobject_orders:            ArenaMap<'s, usize, &'s [usize]>,
+    /// How the walk of the checks waiting in an initializer list takes its
+    /// expressions, by the list's address.
+    subobject_orders:            ArenaMap<'s, usize, completion::ListOrder<'s>>,
     /// Each enumeration's values, by tag, which tell whether a switch covers
     /// them, with each name and whether an attribute marks it unused.
     pub(super) enumerators:      ArenaMap<'s, usize, ArenaVec<'s, (i128, StringCacheId, bool)>>,
@@ -317,6 +322,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             highlights: self.highlights,
             filter: self.in_seh_filter(),
             unchecked: false,
+            rejected: false,
         });
     }
 
@@ -422,8 +428,14 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         let mut flow = Flow::new(scratch);
         // After an error that is no promoted warning, Clang reports every
         // waiting warning without building the graph
-        // (`hasUncompilableErrorOccurred` in `IssueWarnings`).
-        let unwalked = self.without_clang_cfg(function.id) || clang && self.uncompilable_error();
+        // (`hasUncompilableErrorOccurred` in `IssueWarnings`). The walk
+        // still decides about a rejected initializer's.
+        let uncompilable = clang && self.uncompilable_error();
+        let unwalked = self.without_clang_cfg(function.id)
+            || uncompilable
+                && !deferred
+                    .iter()
+                    .any(|w| w.function == function.id && w.rejected);
         for warning in deferred.iter().filter(|w| w.function == function.id) {
             _ = flow
                 .anchors
@@ -458,6 +470,14 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     // cannot find as reachable.
                     !completed_expression_check(warning.kind)
                 } else if unwalked {
+                    warning.rejected || !warning.unchecked
+                } else if warning.rejected {
+                    flow.anchors
+                        .get(&warning.anchor)
+                        .copied()
+                        .flatten()
+                        .unwrap_or(false)
+                } else if uncompilable {
                     !warning.unchecked
                 } else {
                     match flow.anchors.get(&warning.anchor).copied().flatten() {

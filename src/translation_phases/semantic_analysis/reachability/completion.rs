@@ -17,7 +17,12 @@
 //! arguments included. An initializer list's expressions are pushed in the
 //! order of the subobjects they initialize, as Clang's structured list holds
 //! them: one a later designator overrides, or an excess one, is not checked,
-//! and one a range designator wrote is checked once per element. A
+//! and one a range designator wrote is checked once per element. Where that
+//! order is not known for each expression, as after a range designator
+//! whose every element is not recorded, they are checked once each in
+//! written order instead; an initializer Clang rejects outright, which it
+//! replaces with a recovery expression and does not check, keeps its
+//! warnings in written order for the reachability walk alone to decide. A
 //! conditional checks its condition and then each operand it may yield, an
 //! assignment its left operand and then its right, and a comparison is
 //! checked for a tautology before its operands, which it checks left first,
@@ -44,6 +49,7 @@ use crate::{
             SyntaxOperand,
             declaration_syntax::{
                 Initializer,
+                InitializerElement,
                 InitializerType,
             },
             syntax::{
@@ -100,16 +106,38 @@ pub(in crate::translation_phases::semantic_analysis) enum Completed<'tu> {
     Initializer(&'tu Initializer<'tu>),
 }
 
-/// One step of Clang's walk, which keeps the checks it makes unless it is
-/// in an initializer Clang's structured list does not hold: one a later
-/// designator overrides, or an excess one, whose conversions Clang never
-/// checks.
+/// How the walk takes the expressions of an initializer list
+/// ([`Analyzer::record_subobject_order`]).
+#[derive(Clone, Copy)]
+pub(in crate::translation_phases::semantic_analysis) enum ListOrder<'s> {
+    /// The addresses of the expressions in the order of the subobjects
+    /// they initialize, then of those known to initialize none.
+    Subobjects(&'s [usize], &'s [usize]),
+    /// Clang rejects the initializer.
+    Rejected,
+}
+
+/// What becomes of the checks one step of Clang's walk makes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Fate {
+    /// Kept in the order the walk makes them.
+    Kept,
+    /// Dropped: the expression is in an initializer Clang's structured list
+    /// does not hold, one a later designator overrides or an excess one,
+    /// whose conversions Clang never checks.
+    Dropped,
+    /// Kept for the reachability walk alone to decide, in an initializer
+    /// Clang rejects.
+    Rejected,
+}
+
+/// One step of Clang's walk.
 #[derive(Clone, Copy)]
 enum Step<'tu> {
-    Expression(&'tu Expression<'tu>, bool),
-    Initializer(&'tu Initializer<'tu>, bool),
+    Expression(&'tu Expression<'tu>, Fate),
+    Initializer(&'tu Initializer<'tu>, Fate),
     /// A comparison whose operands are checked.
-    AfterOperands(&'tu Expression<'tu>, bool),
+    AfterOperands(&'tu Expression<'tu>, Fate),
 }
 
 /// Whether Clang gives the warning `kind` from its walk of a finished full
@@ -181,16 +209,34 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         !self.reachability.completing.is_empty()
     }
 
-    /// Keeps `order`, the addresses of the expressions in `initializer`
-    /// that stay written, in the order of the subobjects they initialize
-    /// (`Writes::values_in_order`), for the walk of the checks waiting in
-    /// it; without one the walk takes them in written order.
+    /// Keeps `order` for the walk of the checks waiting in `initializer`:
+    /// the addresses of the expressions in it that stay written, in the
+    /// order of the subobjects they initialize, and then of those known to
+    /// initialize none (`Writes::values_in_order`). Without one the walk
+    /// takes them in written order.
     pub(in crate::translation_phases::semantic_analysis) fn record_subobject_order(
         &mut self,
         initializer: &'tu Initializer<'tu>,
-        order: Option<&'s [usize]>,
+        order: Option<(&'s [usize], &'s [usize])>,
     ) {
-        if let (InitializerType::InitializerList(_), Some(order)) = (initializer.kind, order) {
+        if let Some((order, dropped)) = order {
+            self.keep_list_order(initializer, ListOrder::Subobjects(order, dropped));
+        }
+    }
+
+    /// Records that Clang rejects `initializer`, which it does not check
+    /// the conversions of.
+    pub(in crate::translation_phases::semantic_analysis) fn reject_subobject_order(
+        &mut self,
+        initializer: &'tu Initializer<'tu>,
+    ) {
+        self.keep_list_order(initializer, ListOrder::Rejected);
+    }
+
+    fn keep_list_order(&mut self, initializer: &'tu Initializer<'tu>, order: ListOrder<'s>) {
+        if matches!(initializer.kind, InitializerType::InitializerList(_))
+            && self.completion_waiting()
+        {
             _ = self
                 .reachability
                 .subobject_orders
@@ -231,7 +277,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         by_anchor.sort_unstable();
         let taken = scratch.alloc_slice_fill_iter(waiting.iter().map(|_| false));
         let mut take =
-            |analyzer: &mut Self, e: &'tu Expression<'tu>, after_operands: bool, keep: bool| {
+            |analyzer: &mut Self, e: &'tu Expression<'tu>, after_operands: bool, fate: Fate| {
                 let anchor = std::ptr::from_ref(e).addr();
                 let first = by_anchor.partition_point(|&(other, _)| other < anchor);
                 for &(other, index) in &by_anchor[first..] {
@@ -243,65 +289,100 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     // for each element it initializes.
                     if (warning.kind == SemanticErrorKind::SignCompare) == after_operands {
                         taken[index] = true;
-                        if keep {
-                            analyzer.reachability.deferred.push(warning);
+                        if fate != Fate::Dropped {
+                            analyzer.reachability.deferred.push(DeferredWarning {
+                                rejected: fate == Fate::Rejected,
+                                ..warning
+                            });
                         }
                     }
                 }
             };
         let mut steps = ArenaVec::new_in(scratch);
-        steps.push(match root {
-            | Completed::Expression(e) => Step::Expression(e, true),
-            | Completed::Initializer(initializer) => Step::Initializer(initializer, true),
-        });
+        let rejected = match root {
+            | Completed::Expression(e) => {
+                steps.push(Step::Expression(e, Fate::Kept));
+                false
+            },
+            | Completed::Initializer(initializer) => {
+                steps.push(Step::Initializer(initializer, Fate::Kept));
+                matches!(
+                    self.list_order(initializer, Fate::Kept),
+                    Some(ListOrder::Rejected)
+                )
+            },
+        };
         while let Some(step) = steps.pop() {
             match step {
-                | Step::Expression(e, keep) => {
+                | Step::Expression(e, fate) => {
                     let e = self.conversion_walk_operand(e, &mut |analyzer, e| {
-                        take(analyzer, e, false, keep);
+                        take(analyzer, e, false, fate);
                     });
-                    Self::conversion_walk_step(e, keep, &mut steps);
+                    Self::conversion_walk_step(e, fate, &mut steps);
                 },
-                | Step::Initializer(initializer, keep) => match initializer.kind {
+                | Step::Initializer(initializer, fate) => match initializer.kind {
                     | InitializerType::AssignmentExpression(e) =>
-                        steps.push(Step::Expression(e, keep)),
-                    | InitializerType::InitializerList(list) => {
-                        let address = std::ptr::from_ref(initializer).addr();
-                        match self.reachability.subobject_orders.get(&address).copied() {
-                            | Some(order) =>
-                                self.push_in_subobject_order(initializer, order, keep, &mut steps),
-                            | None =>
-                                for element in list.elements {
-                                    steps.push(Step::Initializer(element.initializer, keep));
-                                },
-                        }
+                        steps.push(Step::Expression(e, fate)),
+                    | InitializerType::InitializerList(list) => match self
+                        .list_order(initializer, fate)
+                    {
+                        | Some(ListOrder::Subobjects(order, dropped)) => self
+                            .push_in_subobject_order(
+                                initializer,
+                                (order, dropped),
+                                fate,
+                                &mut steps,
+                            ),
+                        | Some(ListOrder::Rejected) => push_in_written_order(
+                            list.elements.as_slice(),
+                            Fate::Rejected,
+                            &mut steps,
+                        ),
+                        | None => push_in_written_order(list.elements.as_slice(), fate, &mut steps),
                     },
                 },
-                | Step::AfterOperands(e, keep) => take(self, e, true, keep),
+                | Step::AfterOperands(e, fate) => take(self, e, true, fate),
             }
         }
         for (index, &warning) in waiting.iter().enumerate() {
             if !taken[index] {
                 self.reachability.deferred.push(DeferredWarning {
                     unchecked: true,
+                    rejected,
                     ..warning
                 });
             }
         }
     }
 
+    /// How the walk takes the expressions of the list `initializer`, which
+    /// is in an initializer whose checks meet `fate`: inside one Clang
+    /// rejects, or one it drops, the list follows it.
+    fn list_order(&self, initializer: &'tu Initializer<'tu>, fate: Fate) -> Option<ListOrder<'s>> {
+        match fate {
+            | Fate::Kept => self
+                .reachability
+                .subobject_orders
+                .get(&std::ptr::from_ref(initializer).addr())
+                .copied(),
+            | Fate::Dropped | Fate::Rejected => None,
+        }
+    }
+
     /// Pushes the expressions of the list `initializer` in `order`, the
     /// order of the subobjects they initialize, as Clang's walk takes the
     /// children of the structured initializer list it made
-    /// (`InitListChecker`), last first; an expression `order` does not hold,
+    /// (`InitListChecker`), last first. An expression `dropped` holds,
     /// which a later designator overrode or which was in excess, is in no
-    /// structured list, and its checks are dropped.
+    /// structured list, and its checks are dropped. When some expression is
+    /// in neither, the order is not known, and the list is taken in written
+    /// order.
     /// C99: §6.7.8 paragraphs 17-20, pp. 126-127; PDF pp. 138-139.
     fn push_in_subobject_order(
         &self,
         initializer: &'tu Initializer<'tu>,
-        order: &[usize],
-        keep: bool,
+        (order, dropped): (&[usize], &[usize]),
+        fate: Fate,
         steps: &mut ArenaVec<'_, Step<'tu>>,
     ) {
         let scratch = self.scratch;
@@ -317,19 +398,25 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     lists.extend(list.elements.iter().map(|element| element.initializer)),
             }
         }
-        for address in order {
-            if let Some((_, held)) = written.get_mut(address) {
-                *held = true;
+        for address in order.iter().chain(dropped) {
+            if let Some((_, known)) = written.get_mut(address) {
+                *known = true;
             }
         }
-        for &(e, held) in written.values() {
-            if !held {
-                steps.push(Step::Expression(e, false));
+        if written.values().any(|&(_, known)| !known) {
+            if let InitializerType::InitializerList(list) = initializer.kind {
+                push_in_written_order(list.elements.as_slice(), fate, steps);
+            }
+            return;
+        }
+        for address in dropped {
+            if let Some(&(e, _)) = written.get(address) {
+                steps.push(Step::Expression(e, Fate::Dropped));
             }
         }
         for address in order {
             if let Some(&(e, _)) = written.get(address) {
-                steps.push(Step::Expression(e, keep));
+                steps.push(Step::Expression(e, fate));
             }
         }
     }
@@ -367,19 +454,19 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// pp. 90-93; PDF pp. 102-105.
     fn conversion_walk_step(
         e: &'tu Expression<'tu>,
-        keep: bool,
+        fate: Fate,
         steps: &mut ArenaVec<'_, Step<'tu>>,
     ) {
         match e.kind {
             // `CheckConditionalOperator`: the condition, then each operand.
             | E::Conditional(c) => {
-                steps.push(Step::Expression(c.else_expression, keep));
-                steps.push(Step::Expression(c.then_expression, keep));
-                steps.push(Step::Expression(c.condition_expression, keep));
+                steps.push(Step::Expression(c.else_expression, fate));
+                steps.push(Step::Expression(c.then_expression, fate));
+                steps.push(Step::Expression(c.condition_expression, fate));
             },
             | E::OmittedConditional(c) => {
-                steps.push(Step::Expression(c.else_expression, keep));
-                steps.push(Step::Expression(c.condition_expression, keep));
+                steps.push(Step::Expression(c.else_expression, fate));
+                steps.push(Step::Expression(c.condition_expression, fate));
             },
             // `AnalyzeComparison`, `AnalyzeAssignment` and
             // `AnalyzeCompoundAssignment` check the left operand first.
@@ -388,25 +475,25 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 left_expression,
                 right_expression,
             } if is_comparison(operator) => {
-                steps.push(Step::AfterOperands(e, keep));
-                steps.push(Step::Expression(right_expression, keep));
-                steps.push(Step::Expression(left_expression, keep));
+                steps.push(Step::AfterOperands(e, fate));
+                steps.push(Step::Expression(right_expression, fate));
+                steps.push(Step::Expression(left_expression, fate));
             },
             | E::Binary {
                 operator,
                 left_expression,
                 right_expression,
             } if is_assignment(operator) => {
-                steps.push(Step::Expression(right_expression, keep));
-                steps.push(Step::Expression(left_expression, keep));
+                steps.push(Step::Expression(right_expression, fate));
+                steps.push(Step::Expression(left_expression, fate));
             },
             | E::Binary {
                 left_expression,
                 right_expression,
                 ..
             } => {
-                steps.push(Step::Expression(left_expression, keep));
-                steps.push(Step::Expression(right_expression, keep));
+                steps.push(Step::Expression(left_expression, fate));
+                steps.push(Step::Expression(right_expression, fate));
             },
             | E::Cast {
                 operand_expression, ..
@@ -421,28 +508,40 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             | E::IndirectMember {
                 base_expression: operand_expression,
                 ..
-            } => steps.push(Step::Expression(operand_expression, keep)),
+            } => steps.push(Step::Expression(operand_expression, fate)),
             | E::Call {
                 function_expression,
                 arguments,
             } => {
-                steps.push(Step::Expression(function_expression, keep));
+                steps.push(Step::Expression(function_expression, fate));
                 for &argument in arguments {
-                    steps.push(Step::Expression(argument, keep));
+                    steps.push(Step::Expression(argument, fate));
                 }
             },
             | E::CompoundLiteral { initializer, .. } =>
-                steps.push(Step::Initializer(initializer, keep)),
+                steps.push(Step::Initializer(initializer, fate)),
             | E::Builtin(builtin) =>
                 for operand in builtin.operands {
                     if let SyntaxOperand::Expression(operand) = *operand {
-                        steps.push(Step::Expression(operand, keep));
+                        steps.push(Step::Expression(operand, fate));
                     }
                 },
             // Not a statement expression, whose full expressions are done,
             // nor an unevaluated operand.
             | _ => {},
         }
+    }
+}
+
+/// Pushes the initializers of `elements` so that the walk takes them in
+/// written order, as analysis met them.
+fn push_in_written_order<'tu>(
+    elements: &'tu [InitializerElement<'tu>],
+    fate: Fate,
+    steps: &mut ArenaVec<'_, Step<'tu>>,
+) {
+    for element in elements.iter().rev() {
+        steps.push(Step::Initializer(element.initializer, fate));
     }
 }
 

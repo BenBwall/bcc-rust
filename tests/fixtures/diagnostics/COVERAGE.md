@@ -30,6 +30,18 @@ initializer list's checks in reverse subobject order: reordered, overridden
 and excess designated elements, a range, a union, nested aggregates and a
 partly overridden structure value. Its warning lines match Clang's in order,
 apart from the `[-Winitializer-overrides]` tag bcc leaves off.
+`sema-runtime-order-kept-clang` pins that no initializer check is lost where
+the override tree cannot tell what an expression initializes: a range of
+several range designators and one too long to record each element of, partly
+overridden, keep their comparison, checked once (Clang checks the long one for
+each of its 65536 surviving elements), as does a braced vector's expression,
+while an excess element after a braced string is dropped as in Clang.
+`sema-runtime-order-kept-fatal-clang` pins that the kept comparison, promoted, stops the output as in Clang.
+`sema-runtime-order-rejected-clang` pins written order after
+`-Wint-conversion` errors, which leave Clang's list structured, and silence in
+code that does not run for initializers Clang rejects (a flexible array
+member's, a variable length array's, an invalid designator's); a reachable one
+keeps its comparison, which Clang's recovery expression drops.
 `sema-runtime-order-literal-fatal-clang` pins that a promoted shift, queued
 before a promoted comparison in a compound literal, stops the output, byte
 for byte as Clang. `sema-asm-operand-return-gcc` pins that GCC's identity
