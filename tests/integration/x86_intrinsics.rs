@@ -129,15 +129,7 @@ mod tests {
         )) {
             return;
         }
-        let flags = std::fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
-        let flags: Vec<&str> = flags
-            .lines()
-            .find_map(|line| line.strip_prefix("flags"))
-            .map_or_else(Vec::new, |line| line.split_whitespace().collect());
-        let missing: Vec<&str> = ["aes", "pclmulqdq", "sse4_2", "avx", "xsave"]
-            .into_iter()
-            .filter(|feature| !flags.contains(feature))
-            .collect();
+        let missing = missing_features(&["aes", "pclmulqdq", "sse4_2", "avx", "xsave"]);
         if !missing.is_empty() {
             eprintln!("note: the processor lacks {missing:?}; skipping the named instructions");
             return;
@@ -551,6 +543,257 @@ mod tests {
         assert!(lines.next().is_some(), "no function {name}:\n{assembly}");
         lines
             .take_while(|line| !line.trim_start().starts_with(".size"))
+            .collect()
+    }
+
+    /// The BMI, BMI2 and LZCNT intrinsics, built with `-mbmi -mbmi2
+    /// -mlzcnt`, print what GCC's and the pinned Clang's builds print, which
+    /// run the instructions, in every arm of [`arms`]: zero operands, BEXTR
+    /// fields and BZHI indexes past the operand's width, and any PDEP or
+    /// PEXT mask. Without a processor feature they need (`abm` is LZCNT),
+    /// the test says so and checks nothing.
+    #[test]
+    fn bmi_and_lzcnt_intrinsics_match_gcc_and_clang() {
+        if !cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        )) {
+            return;
+        }
+        let missing = missing_features(&["bmi1", "bmi2", "abm"]);
+        if !missing.is_empty() {
+            eprintln!("note: the processor lacks {missing:?}; skipping BMI and LZCNT");
+            return;
+        }
+        let source = fixture("x86_bmi_lzcnt.c");
+        let features = ["-mbmi", "-mbmi2", "-mlzcnt"];
+        let mut references = vec![("--compiler-identity=clang", "target/llvm/bin/clang")];
+        if Command::new("gcc").arg("--version").output().is_ok() {
+            references.push(("--compiler-identity=gcc", "gcc"));
+        }
+        for (identity, compiler) in references {
+            let expected = build_and_run(compiler, &source, &features);
+            for (_, flags) in arms(&[]) {
+                let context = format!("{identity} {flags:?}");
+                let stdout = run_arm(identity, &source, &features, flags, &context);
+                assert_lines(&stdout, &expected, &context);
+            }
+        }
+    }
+
+    /// Where each identity offers the BMI, BMI2 and LZCNT intrinsics, as
+    /// GCC 14 and Clang 23 do: Clang lets any caller count leading and
+    /// trailing zeros, and GCC needs each feature for every function, from
+    /// `-m` or a `target` attribute; only Clang has `_mm_tzcnt_*`, and only
+    /// GCC's <x86gprintrin.h> declares them. The MSVC identities take the
+    /// headers, and leave `__lzcnt16` and `__lzcnt64` to the MSVC
+    /// intrinsics. Freestanding, as
+    /// [`immediates_and_m64_follow_each_identity`] is.
+    #[test]
+    fn bmi_and_lzcnt_follow_each_identity() {
+        // The MSVC target with `-fms-extensions` predefines `_MSC_VER`.
+        const MSVC: &str = "--target=x86_64-pc-windows-msvc";
+        const EXTENSIONS: &str = "-fms-extensions";
+        const MSVC_CALL: &str = "-DCALL=_tzcnt_u64(a) + _lzcnt_u64(a) + __lzcnt32(a)";
+        let source = temporary("bmi.c");
+        std::fs::write(
+            &source,
+            r#"#include HEADER
+#if defined(__clang__) && !defined(_MSC_VER)
+unsigned long long relaxed(unsigned long long a) {
+  return _tzcnt_u64(a) + __tzcnt_u16(a) + _tzcnt_u32(a) + _mm_tzcnt_32(a) +
+         _mm_tzcnt_64(a) + _lzcnt_u32(a) + __lzcnt32(a) + _lzcnt_u64(a) +
+         __lzcnt16(a) + __lzcnt64(a);
+}
+#endif
+#ifdef CALL
+unsigned long long f(unsigned long long a, unsigned long long b) {
+  unsigned long long high;
+  (void)high;
+  return CALL;
+}
+#endif
+#if !defined(_MSC_VER) || defined(__clang__)
+__attribute__((target("bmi,bmi2,lzcnt"))) unsigned long long
+g(unsigned long long a, unsigned long long b) {
+  unsigned long long high;
+  return _tzcnt_u64(a) + _blsr_u64(a) + _bextr_u64(a, 1, 2) + _bzhi_u64(a, 3) +
+         _pdep_u64(a, b) + _pext_u64(a, b) + _mulx_u64(a, b, &high) +
+         _lzcnt_u64(a) + __lzcnt32(a);
+}
+#endif
+#if defined(_MSC_VER) && !defined(__clang__)
+/* cl declares no `_mm_tzcnt_32`, so a program may define its own. */
+static int _mm_tzcnt_32(unsigned x) { return x != 0; }
+static long long _mm_tzcnt_64(unsigned long long x) { return x != 0; }
+#endif
+#if defined(_MSC_VER) && (defined(__lzcnt16) || defined(__lzcnt64))
+#error "MSVC's __lzcnt family is not a macro"
+#endif
+"#,
+        )
+        .unwrap();
+        let source = source.to_str().unwrap();
+        let object = temporary("bmi.o");
+        let object = object.to_str().unwrap();
+        let gcc_refusal = |name: &str| {
+            format!(
+                "inlining failed in call to 'always_inline' '{name}': target specific option \
+                 mismatch"
+            )
+        };
+        let clang_refusal = |name: &str, feature: &str| {
+            format!(
+                "always_inline function '{name}' requires target feature '{feature}', but would \
+                 be inlined into function 'f' that is compiled without support for '{feature}'"
+            )
+        };
+        let cases: [(&str, &str, &[&str], Option<String>); 20] = [
+            ("gcc", "immintrin.h", &[], None),
+            ("gcc", "x86gprintrin.h", &[], None),
+            (
+                "gcc",
+                "immintrin.h",
+                &["-DCALL=_tzcnt_u64(a)"],
+                Some(gcc_refusal("_tzcnt_u64")),
+            ),
+            (
+                "gcc",
+                "immintrin.h",
+                &["-DCALL=__lzcnt16(a)"],
+                Some(gcc_refusal("__lzcnt16")),
+            ),
+            (
+                "gcc",
+                "immintrin.h",
+                &["-DCALL=_pext_u64(a, b)"],
+                Some(gcc_refusal("_pext_u64")),
+            ),
+            (
+                "gcc",
+                "immintrin.h",
+                &["-mbmi", "-DCALL=_tzcnt_u64(a) + __andn_u64(a, b)"],
+                None,
+            ),
+            (
+                "gcc",
+                "x86gprintrin.h",
+                &["-mbmi2", "-DCALL=_mulx_u64(a, b, &high)"],
+                None,
+            ),
+            (
+                "gcc",
+                "immintrin.h",
+                &["-mlzcnt", "-DCALL=__lzcnt16(a) + __lzcnt64(a)"],
+                None,
+            ),
+            (
+                "gcc",
+                "immintrin.h",
+                &["-mbmi", "-DCALL=_mm_tzcnt_64(a)"],
+                Some("_mm_tzcnt_64".to_owned()),
+            ),
+            (
+                "clang",
+                "immintrin.h",
+                &["-DCALL=_tzcnt_u64(a) + _lzcnt_u64(a)"],
+                None,
+            ),
+            (
+                "clang",
+                "immintrin.h",
+                &["-DCALL=_blsr_u64(a)"],
+                Some(clang_refusal("__blsr_u64", "bmi")),
+            ),
+            (
+                "clang",
+                "immintrin.h",
+                &["-DCALL=_bextr2_u32(a, b)"],
+                Some(clang_refusal("_bextr2_u32", "bmi")),
+            ),
+            (
+                "clang",
+                "immintrin.h",
+                &["-DCALL=_pdep_u64(a, b)"],
+                Some(clang_refusal("_pdep_u64", "bmi2")),
+            ),
+            (
+                "clang",
+                "immintrin.h",
+                &["-mbmi", "-DCALL=_blsr_u64(a) + _bextr2_u64(a, b)"],
+                None,
+            ),
+            (
+                "clang",
+                "x86intrin.h",
+                &["-mbmi2", "-DCALL=_bzhi_u32(a, b)"],
+                None,
+            ),
+            (
+                "clang",
+                "x86gprintrin.h",
+                &["-mbmi", "-DCALL=_blsr_u64(a)"],
+                Some("_blsr_u64".to_owned()),
+            ),
+            (
+                "clang-cl",
+                "immintrin.h",
+                &[MSVC, EXTENSIONS, MSVC_CALL],
+                None,
+            ),
+            (
+                "clang-cl",
+                "immintrin.h",
+                &[MSVC, EXTENSIONS, "-DCALL=_blsr_u64(a)"],
+                Some(clang_refusal("__blsr_u64", "bmi")),
+            ),
+            ("msvc", "x86intrin.h", &[MSVC, EXTENSIONS], None),
+            ("msvc", "immintrin.h", &[MSVC, EXTENSIONS], None),
+        ];
+        for (identity, header, flags, expected) in cases {
+            let output = bcc(&[
+                &[
+                    &format!("--compiler-identity={identity}"),
+                    &format!("-DHEADER=<{header}>"),
+                    "-ffreestanding",
+                    "-c",
+                    source,
+                    "-o",
+                    object,
+                ][..],
+                flags,
+            ]
+            .concat());
+            let context = format!("{identity} <{header}> {flags:?}");
+            let stderr = text(&output.stderr);
+            assert_eq!(
+                output.status.success(),
+                expected.is_none(),
+                "{context}: {stderr}"
+            );
+            assert!(
+                stderr.contains(expected.as_deref().unwrap_or("")),
+                "{context}: {stderr}"
+            );
+        }
+        std::fs::remove_file(source).unwrap();
+        if Path::new(object).exists() {
+            std::fs::remove_file(object).unwrap();
+        }
+    }
+
+    /// The `/proc/cpuinfo` flags among `features` that the processor lacks.
+    fn missing_features<'a>(features: &[&'a str]) -> Vec<&'a str> {
+        let flags = std::fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
+        let flags: Vec<&str> = flags
+            .lines()
+            .find_map(|line| line.strip_prefix("flags"))
+            .map_or_else(Vec::new, |line| line.split_whitespace().collect());
+        features
+            .iter()
+            .copied()
+            .filter(|feature| !flags.contains(feature))
             .collect()
     }
 
