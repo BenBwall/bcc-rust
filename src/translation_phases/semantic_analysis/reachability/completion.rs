@@ -1,0 +1,362 @@
+//! The order in which Clang queues the warnings it gives as it finishes a
+//! full expression (`Sema::CheckCompletedExpr`): its walk of the expression's
+//! implicit conversions (`AnalyzeImplicitConversions` in `SemaChecking.cpp`)
+//! reports a comparison's sign mismatch and tautology and a constant's
+//! changed value through `DiagRuntimeBehavior`, which queues them for the end
+//! of the function after what operators queued as they were built.
+//!
+//! Analysis meets those checks in its own order, so in a function the
+//! warnings wait here until their full expression, or the declaration
+//! initializer they belong to, is done; [`Analyzer::finish_completed_checks`]
+//! then hands them on in the order Clang's walk reaches them. That walk keeps
+//! a stack: it steps through parentheses and the selection a `_Generic` or
+//! `__builtin_choose_expr` makes, goes no further into a statement
+//! expression or an unevaluated operand, and otherwise pushes an
+//! expression's operands in order, so it reaches them last first, an
+//! initializer list's elements and a call's arguments included. A
+//! conditional checks its condition and then each operand it may yield, an
+//! assignment its left operand and then its right, and a comparison is
+//! checked for a tautology before its operands, which it checks left first,
+//! and for a sign mismatch after them.
+//! C99: §6.8 paragraph 4, p. 131; PDF p. 143 (full expressions);
+//! §5.1.1.3p1, p. 11; PDF p. 23.
+
+use super::{
+    super::{
+        Analyzer,
+        ExpressionType as E,
+        SemanticErrorKind,
+    },
+    DeferredWarning,
+};
+use crate::{
+    configuration::RuleSet,
+    translation_phases::{
+        Context,
+        SourceVectors,
+        parsing::{
+            SyntaxOperand,
+            declaration_syntax::{
+                Initializer,
+                InitializerType,
+            },
+            syntax::{
+                BinaryOperator as B,
+                Expression,
+                UnaryOperator as U,
+            },
+        },
+    },
+    util::bump::ArenaVec,
+};
+
+/// Where the warnings of the current full expression begin among those
+/// waiting, and whether a declaration's initializer, rather than the full
+/// expression, finishes them. Statement expressions and compound literals
+/// save and restore it around the full expressions they hold.
+#[derive(Clone, Copy, Default)]
+pub(in crate::translation_phases::semantic_analysis) struct CompletionMark {
+    pub(super) start:    u32,
+    initializer:         bool,
+    /// The end of the initializer of the object declared outside a function
+    /// that the code being analyzed is in: Clang queues a warning about code
+    /// that runs there until the declaration is complete
+    /// (`Sema::CheckCompleteVariableDeclaration`), after what it reports at
+    /// once, and asks the initializer's own graph, which the `dead` flag
+    /// stands for.
+    pub(super) file_end: Option<SourceVectors>,
+}
+
+/// What finishes the waiting warnings.
+#[derive(Clone, Copy)]
+pub(in crate::translation_phases::semantic_analysis) enum Completed<'tu> {
+    Expression(&'tu Expression<'tu>),
+    Initializer(&'tu Initializer<'tu>),
+}
+
+/// One step of Clang's walk.
+#[derive(Clone, Copy)]
+enum Step<'tu> {
+    Expression(&'tu Expression<'tu>),
+    Initializer(&'tu Initializer<'tu>),
+    /// A comparison whose operands are checked.
+    AfterOperands(&'tu Expression<'tu>),
+}
+
+/// Whether Clang gives the warning `kind` from its walk of a finished full
+/// expression's conversions, rather than as it builds an operator or a call.
+/// Clang's graph holds every expression such a walk reaches, so one that the
+/// reachability walk does not reach is not reported; one queued as an
+/// operator is built may lie where the graph does not look, in an operand a
+/// selection drops, and is reported as reachable.
+pub(super) const fn analyzed_conversion(kind: SemanticErrorKind) -> bool {
+    matches!(
+        kind,
+        SemanticErrorKind::SignCompare
+            | SemanticErrorKind::TypeLimits(_)
+            | SemanticErrorKind::ValueWarning(_)
+    )
+}
+
+impl<'tu> Analyzer<'_, 'tu, '_> {
+    /// Queues `warning` for the end of its function, or under Clang's rules
+    /// keeps a check of a full expression's conversions until that full
+    /// expression is done ([`Self::finish_completed_checks`]).
+    pub(super) fn defer_warning(&mut self, warning: DeferredWarning) {
+        let mark = self.reachability.completion;
+        if analyzed_conversion(warning.kind)
+            && (self.expression_depth != 0 || mark.initializer)
+            && self.context.configuration.compiler_identity().rules() == RuleSet::Clang
+        {
+            self.reachability.completing.push(warning);
+        } else {
+            self.reachability.deferred.push(warning);
+        }
+    }
+
+    /// Starts the full expressions inside the current one, or (`initializer`)
+    /// the initializer of a declaration, whose waiting checks finish
+    /// together: returns the mark to restore after them.
+    pub(in crate::translation_phases::semantic_analysis) fn begin_completed_checks(
+        &mut self,
+        initializer: Option<&'tu Initializer<'tu>>,
+    ) -> CompletionMark {
+        let start = u32::try_from(self.reachability.completing.len()).unwrap_or(u32::MAX);
+        let file_end = match initializer {
+            | Some(initializer) if self.functions.current.is_none() => Some(
+                self.context
+                    .file_location(Context::last_source_vector(initializer.source_vectors)),
+            ),
+            | Some(_) => None,
+            | None => self.reachability.completion.file_end,
+        };
+        std::mem::replace(
+            &mut self.reachability.completion,
+            CompletionMark {
+                start,
+                initializer: initializer.is_some(),
+                file_end,
+            },
+        )
+    }
+
+    /// Restores the mark [`Self::begin_completed_checks`] returned.
+    pub(in crate::translation_phases::semantic_analysis) const fn restore_completed_checks(
+        &mut self,
+        mark: CompletionMark,
+    ) {
+        self.reachability.completion = mark;
+    }
+
+    /// Whether a finished full expression finishes its waiting checks too,
+    /// which a declaration's initializer finishes instead.
+    pub(in crate::translation_phases::semantic_analysis) const fn full_expression_completes(
+        &self,
+    ) -> bool {
+        !self.reachability.completion.initializer
+    }
+
+    /// Queues the checks waiting since the current mark in the order
+    /// Clang's walk of `root` reaches their expressions, and those it does
+    /// not reach after them, in the order they came.
+    pub(in crate::translation_phases::semantic_analysis) fn finish_completed_checks(
+        &mut self,
+        root: Completed<'tu>,
+    ) {
+        let start = self.reachability.completion.start as usize;
+        if self.reachability.completing.len() <= start {
+            return;
+        }
+        let scratch = self.scratch;
+        let waiting = scratch.alloc_slice_copy(&self.reachability.completing[start..]);
+        self.reachability.completing.truncate(start);
+        // Each warning by its expression, in the order they came.
+        let by_anchor = scratch.alloc_slice_fill_iter(
+            waiting
+                .iter()
+                .enumerate()
+                .map(|(index, warning)| (warning.anchor, index)),
+        );
+        by_anchor.sort_unstable();
+        let taken = scratch.alloc_slice_fill_iter(waiting.iter().map(|_| false));
+        let mut take = |analyzer: &mut Self, e: &'tu Expression<'tu>, after_operands: bool| {
+            let anchor = std::ptr::from_ref(e).addr();
+            let first = by_anchor.partition_point(|&(other, _)| other < anchor);
+            for &(other, index) in &by_anchor[first..] {
+                if other != anchor {
+                    break;
+                }
+                let warning = waiting[index];
+                if !taken[index]
+                    && (warning.kind == SemanticErrorKind::SignCompare) == after_operands
+                {
+                    taken[index] = true;
+                    analyzer.reachability.deferred.push(warning);
+                }
+            }
+        };
+        let mut steps = ArenaVec::new_in(scratch);
+        steps.push(match root {
+            | Completed::Expression(e) => Step::Expression(e),
+            | Completed::Initializer(initializer) => Step::Initializer(initializer),
+        });
+        while let Some(step) = steps.pop() {
+            match step {
+                | Step::Expression(e) => {
+                    let e = self.conversion_walk_operand(e, &mut |analyzer, e| {
+                        take(analyzer, e, false);
+                    });
+                    Self::conversion_walk_step(e, &mut steps);
+                },
+                | Step::Initializer(initializer) => match initializer.kind {
+                    | InitializerType::AssignmentExpression(e) => steps.push(Step::Expression(e)),
+                    | InitializerType::InitializerList(list) =>
+                        for element in list.elements {
+                            steps.push(Step::Initializer(element.initializer));
+                        },
+                },
+                | Step::AfterOperands(e) => take(self, e, true),
+            }
+        }
+        for (index, &warning) in waiting.iter().enumerate() {
+            if !taken[index] {
+                self.reachability.deferred.push(warning);
+            }
+        }
+    }
+
+    /// The expression Clang's walk checks for `e` (`IgnoreParenImpCasts`),
+    /// through parentheses, `__extension__` and the operand a selection
+    /// takes, calling `visit` with `e` and each layer on the way.
+    /// GNU extension: GCC manual, "Other Builtins", "Alternate Keywords".
+    /// C11: §6.5.1.1p3, p. 79; PDF p. 97.
+    fn conversion_walk_operand(
+        &mut self,
+        mut e: &'tu Expression<'tu>,
+        visit: &mut impl FnMut(&mut Self, &'tu Expression<'tu>),
+    ) -> &'tu Expression<'tu> {
+        loop {
+            visit(self, e);
+            e = match e.kind {
+                | E::Parenthesized { expression }
+                | E::Unary {
+                    operator: U::Extension,
+                    operand_expression: expression,
+                } => expression,
+                | E::Generic(_) | E::Builtin(_) =>
+                    match self.expression_info(e).selected_expression {
+                        | Some(selected) if !std::ptr::eq(selected, e) => selected,
+                        | _ => return e,
+                    },
+                | _ => return e,
+            };
+        }
+    }
+
+    /// Pushes what Clang's walk checks after `e`, last first.
+    /// C99: §6.5.8-§6.5.9, pp. 85-87; PDF pp. 97-99; §6.5.15-§6.5.16,
+    /// pp. 90-93; PDF pp. 102-105.
+    fn conversion_walk_step(e: &'tu Expression<'tu>, steps: &mut ArenaVec<'_, Step<'tu>>) {
+        match e.kind {
+            // `CheckConditionalOperator`: the condition, then each operand.
+            | E::Conditional(c) => {
+                steps.push(Step::Expression(c.else_expression));
+                steps.push(Step::Expression(c.then_expression));
+                steps.push(Step::Expression(c.condition_expression));
+            },
+            | E::OmittedConditional(c) => {
+                steps.push(Step::Expression(c.else_expression));
+                steps.push(Step::Expression(c.condition_expression));
+            },
+            | E::Cast {
+                operand_expression, ..
+            } => steps.push(Step::Expression(operand_expression)),
+            // `AnalyzeComparison`, `AnalyzeAssignment` and
+            // `AnalyzeCompoundAssignment` check the left operand first.
+            | E::Binary {
+                operator,
+                left_expression,
+                right_expression,
+            } if is_comparison(operator) => {
+                steps.push(Step::AfterOperands(e));
+                steps.push(Step::Expression(right_expression));
+                steps.push(Step::Expression(left_expression));
+            },
+            | E::Binary {
+                operator,
+                left_expression,
+                right_expression,
+            } if is_assignment(operator) => {
+                steps.push(Step::Expression(right_expression));
+                steps.push(Step::Expression(left_expression));
+            },
+            | E::Binary {
+                left_expression,
+                right_expression,
+                ..
+            } => {
+                steps.push(Step::Expression(left_expression));
+                steps.push(Step::Expression(right_expression));
+            },
+            | E::Unary {
+                operand_expression, ..
+            }
+            | E::DirectMember {
+                base_expression: operand_expression,
+                ..
+            }
+            | E::IndirectMember {
+                base_expression: operand_expression,
+                ..
+            } => steps.push(Step::Expression(operand_expression)),
+            | E::Call {
+                function_expression,
+                arguments,
+            } => {
+                steps.push(Step::Expression(function_expression));
+                for &argument in arguments {
+                    steps.push(Step::Expression(argument));
+                }
+            },
+            | E::CompoundLiteral { initializer, .. } => steps.push(Step::Initializer(initializer)),
+            | E::Builtin(builtin) =>
+                for operand in builtin.operands {
+                    if let SyntaxOperand::Expression(operand) = *operand {
+                        steps.push(Step::Expression(operand));
+                    }
+                },
+            // Not a statement expression, whose full expressions are done,
+            // nor an unevaluated operand.
+            | _ => {},
+        }
+    }
+}
+
+const fn is_assignment(operator: B) -> bool {
+    matches!(
+        operator,
+        B::Assignment
+            | B::MultiplicationAssignment
+            | B::DivisionAssignment
+            | B::ModuloAssignment
+            | B::AdditionAssignment
+            | B::SubtractionAssignment
+            | B::LeftShiftAssignment
+            | B::RightShiftAssignment
+            | B::BitwiseAndAssignment
+            | B::BitwiseXorAssignment
+            | B::BitwiseOrAssignment
+    )
+}
+
+const fn is_comparison(operator: B) -> bool {
+    matches!(
+        operator,
+        B::LessThan
+            | B::GreaterThan
+            | B::LessThanOrEqual
+            | B::GreaterThanOrEqual
+            | B::Equal
+            | B::NotEqual
+    )
+}

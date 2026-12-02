@@ -696,10 +696,15 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         self.inhibited_evaluations -= 1;
                     }
                 },
-            | Work::RestoreFullExpression(depth, start, negations) => {
+            | Work::RestoreFullExpression(depth, start, negations, completion) => {
                 self.expression_depth = depth;
                 self.full_expression_start = start;
                 self.negations_start = negations;
+                self.restore_completed_checks(completion);
+            },
+            | Work::FinishInitializerChecks(initializer, completion) => {
+                self.finish_completed_checks(reachability::Completed::Initializer(initializer));
+                self.restore_completed_checks(completion);
             },
             | Work::ValueExpression(e) => {
                 let info = self.expression_info(e);
@@ -711,6 +716,15 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 self.work.push(Work::Initializer(initializer));
             },
             | Work::InitializeDeclaration(declarator, initializer) => {
+                // Clang checks the conversions of the whole initializer once
+                // it is done (`Sema::AddInitializerToDecl`).
+                if self.context.configuration.compiler_identity().rules()
+                    == crate::configuration::RuleSet::Clang
+                {
+                    let completion = self.begin_completed_checks(Some(initializer));
+                    self.work
+                        .push(Work::FinishInitializerChecks(initializer, completion));
+                }
                 let automatic = declarator
                     .identifier()
                     .and_then(|n| self.lookup(Namespace::Ordinary, n.name))
@@ -2104,7 +2118,10 @@ enum Work<'tu, 's> {
     ),
     /// Restores the full expression around a statement expression or a
     /// compound literal, whose parts are full expressions of their own.
-    RestoreFullExpression(u32, usize, usize),
+    RestoreFullExpression(u32, usize, usize, reachability::CompletionMark),
+    /// A declaration's initializer is done, and with it, under Clang's
+    /// rules, the checks of its conversions; restores the mark before it.
+    FinishInitializerChecks(&'tu Initializer<'tu>, reachability::CompletionMark),
     InitializeDeclaration(Declarator<'tu>, &'tu Initializer<'tu>),
     /// One init-declarator of a C23 `auto` or GNU `__auto_type`
     /// declaration, by index: its form is checked and its initializer

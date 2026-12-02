@@ -1339,8 +1339,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// GCC: `c_parser_declaration_or_fndef` in `c-parser.cc`, which calls
     /// `finish_function` once `c_parser_compound_statement` has consumed the
     /// closing brace, before it reads the next token.
+    /// Clang's question is the same ([`Self::uncompilable_error`]).
     /// C99: §5.1.1.3 paragraph 1, p. 11; PDF p. 23.
-    fn prior_error_read(&mut self) -> bool {
+    pub(super) fn prior_error_read(&mut self) -> bool {
         let Some(first) = self.unused.prior_error else {
             return false;
         };

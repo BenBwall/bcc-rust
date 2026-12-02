@@ -811,6 +811,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 self.flush_negations(converted.then_some(e), 0);
             }
             self.finish_full_expression(e, self.full_expression_start);
+            if self.full_expression_completes() {
+                self.finish_completed_checks(super::reachability::Completed::Expression(e));
+            }
         }
     }
 
@@ -869,10 +872,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// Starts the full expressions inside the current one, which a pushed
     /// continuation ends.
     pub(super) fn begin_nested_full_expressions(&mut self) {
+        let completion = self.begin_completed_checks(None);
         self.work.push(Work::RestoreFullExpression(
             self.expression_depth,
             self.full_expression_start,
             self.negations_start,
+            completion,
         ));
         self.expression_depth = 0;
         self.negations_start = self.bool_negations.len();
