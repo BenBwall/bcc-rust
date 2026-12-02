@@ -13890,6 +13890,14 @@ int g(void) { switch ((enum e)B) { case A: return 1; } return 0; }
             succeeds(&output);
             assert_eq!(stderr(&output), expected, "{mode}");
         }
+        // Nor is it an input the output may not replace: the object can be
+        // written again, as GCC and Clang rewrite it.
+        for _ in 0..2 {
+            let output =
+                directory.bcc("--gcc-mode", &["-c", "a.c", "-o", "a.o", "-Xlinker", "a.o"]);
+            succeeds(&output);
+            assert_eq!(stderr(&output), "");
+        }
         // `-Xlinker -Xlinker` passes `-Xlinker` itself; what follows is an
         // input again.
         let output = directory.bcc(

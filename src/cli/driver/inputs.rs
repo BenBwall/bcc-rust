@@ -288,12 +288,23 @@ pub(super) fn output_or_stem(
 /// link from replacing a source, as GCC refuses `gcc a.c b.c -o a.c`. The
 /// comparison is by file identity (device and inode on Unix), so a symbolic
 /// or hard link to an input is refused too. An input that cannot be read is
-/// left for its job to report.
-pub(super) fn check_output(inputs: &[Input<'_>], output: &Path) -> Result<(), MainError> {
+/// left for its job to report. `links` says whether the step links, the
+/// only one that reads `-Xlinker`'s operand.
+pub(super) fn check_output(
+    inputs: &[Input<'_>],
+    output: &Path,
+    links: bool,
+) -> Result<(), MainError> {
     if output == Path::new("-") {
         return Ok(());
     }
-    for path in inputs.iter().filter_map(|input| input.file()) {
+    // `-Xlinker`'s operand is no input of a step that does not link, so
+    // `-c a.c -o a.o -Xlinker a.o` may rewrite `a.o`, as with GCC and
+    // Clang; a link keeps the guard for the files its linker reads.
+    let inputs = inputs
+        .iter()
+        .filter(|input| links || !matches!(input, Input::LinkerOperand(_)));
+    for path in inputs.filter_map(|input| input.file()) {
         if std::fs::metadata(path).is_err() {
             continue;
         }

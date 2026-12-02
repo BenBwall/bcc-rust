@@ -93,9 +93,6 @@ pub(super) fn run(args: &Cli, matches: &ArgMatches) -> Result<i32, MainError> {
     let inputs = ordered_inputs(args, matches)?;
     let generation = &args.code_generation;
     let output = generation.output_path.as_deref();
-    if let Some(output) = output {
-        check_output(&inputs, output)?;
-    }
     let sources = inputs
         .iter()
         .filter(|input| !matches!(input, Input::Link(_) | Input::LinkerOperand(_)))
@@ -111,6 +108,9 @@ pub(super) fn run(args: &Cli, matches: &ArgMatches) -> Result<i32, MainError> {
     } else {
         Stage::Inspect
     };
+    if let Some(output) = output {
+        check_output(&inputs, output, stage == Stage::Link)?;
+    }
     if stage == Stage::Compile && args.target.is_wasm() {
         return Err(MainError::Driver(
             "the wasm32 targets write linked modules only: use -o, -S or --emit=wasm instead of -c",
