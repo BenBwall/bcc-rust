@@ -1,1 +1,0 @@
---compiler-extensions --compiler-identity=clang --diagnostic-format=clang -Wall -Wextra -Werror=nonnull -Wfatal-errors

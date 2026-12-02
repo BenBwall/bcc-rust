@@ -2627,50 +2627,6 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             })
     }
 
-    /// Whether a reference context entered inside `outer`, the context
-    /// around the expression being analyzed, is the operand of `typeof` or
-    /// `_Alignof` ([`Self::unevaluated_operand`]).
-    pub(super) fn unevaluated_operand_since(&self, outer: Option<usize>) -> bool {
-        let mut next = self.functions.reference_context;
-        while let Some(index) = next
-            && Some(index) != outer
-        {
-            let context = self.functions.reference_contexts[index];
-            if matches!(
-                context.kind,
-                ReferenceContextKind::Typeof(_) | ReferenceContextKind::Unevaluated
-            ) {
-                return true;
-            }
-            next = context.parent;
-        }
-        false
-    }
-
-    /// Whether the expression being analyzed is in an operand Clang parses
-    /// unevaluated: of `sizeof`, `_Alignof` or `typeof`, a type name's
-    /// included, or a `_Generic`'s controlling operand, a statement
-    /// expression's full expressions inside them too. Clang drops its
-    /// warnings about what runs there (`DiagRuntimeBehavior`), and about an
-    /// unused result (`DiagnoseUnused`), before it queues them; the
-    /// associations a `_Generic` does not select are not unevaluated.
-    /// C99: §6.5.3.4p2, p. 80; PDF p. 92. C11: §6.5.1.1p3, p. 79; PDF p. 97.
-    pub(super) fn clang_unevaluated(&self) -> bool {
-        self.unevaluated_operand() || self.unevaluated_operands != 0
-    }
-
-    /// Enters (`enter`) or leaves an operand Clang parses unevaluated
-    /// ([`Self::clang_unevaluated`]), which evaluates nothing.
-    pub(super) const fn unevaluated(&mut self, enter: bool) {
-        if enter {
-            self.inhibited_evaluations += 1;
-            self.unevaluated_operands += 1;
-        } else {
-            self.inhibited_evaluations -= 1;
-            self.unevaluated_operands -= 1;
-        }
-    }
-
     /// Whether the expression being analyzed is an operand of a `_Generic`, or
     /// of a `&&`, `||` or `?:` that a constant decides: Clang analyzes it,
     /// but drops its warnings about what runs.

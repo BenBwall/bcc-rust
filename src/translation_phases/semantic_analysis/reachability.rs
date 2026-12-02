@@ -24,10 +24,9 @@
 //! an expression its graph does not hold for reachable, as in an operand a
 //! `_Generic` or `__builtin_choose_expr` drops, and so does this walk, unless
 //! the warning is a check of a full expression's conversions that Clang's
-//! walk of that full expression does not reach either ([`completion`]). One
-//! in an unevaluated operand, which neither holds, Clang drops before it
-//! queues it, as it drops the checks of an `asm` operand's conversions,
-//! which no full expression finishes. Under
+//! walk of that full expression does not reach either ([`completion`]). It
+//! drops the checks of an `asm` operand's conversions, which no full
+//! expression finishes. Under
 //! Clang's rules the warnings come in the order Clang queues them: as it
 //! builds each operator, and as it finishes each full expression. After an
 //! error that is no promoted warning, Clang reports each of them without
@@ -42,7 +41,6 @@ mod completion;
 mod known_conditions;
 mod return_flow;
 mod revisits;
-mod typeof_operands;
 
 pub(super) use completion::{
     Completed,
@@ -50,8 +48,6 @@ pub(super) use completion::{
     Nested,
 };
 use rustc_hash::FxBuildHasher;
-use typeof_operands::Fate;
-pub(super) use typeof_operands::TypeofOperands;
 
 use super::{
     Analyzer,
@@ -297,8 +293,7 @@ impl<'s> Flow<'s> {
 impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// Reports the warning at the end of the function if its expression
     /// `anchor` is reachable then, or outside a function at once, or after
-    /// the initializer it is in ([`CompletionMark`]). Clang drops it in an
-    /// unevaluated operand ([`Self::runtime_warning_fate`]).
+    /// the initializer it is in ([`CompletionMark`]).
     /// C99: §6.7.8, pp. 125-130; PDF pp. 137-142.
     /// C99: §5.1.1.3p1, p. 11; PDF p. 23.
     pub(super) fn warn_if_reachable(
@@ -311,14 +306,6 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     ) {
         if self.tainted {
             return;
-        }
-        match self.runtime_warning_fate() {
-            | Fate::Give => {},
-            | Fate::Drop => return,
-            | Fate::Wait => {
-                self.wait_for_typeof(anchor, group, kind, site, name, false);
-                return;
-            },
         }
         let Some(function) = self.functions.current else {
             let order = self.file_initializer_order();
@@ -378,14 +365,6 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         if self.functions.current.is_some() {
             self.warn_if_reachable(anchor, group, kind, site, name);
         } else if !self.tainted && !self.functions.dead {
-            match self.runtime_warning_fate() {
-                | Fate::Give => {},
-                | Fate::Drop => return,
-                | Fate::Wait => {
-                    self.wait_for_typeof(anchor, group, kind, site, name, true);
-                    return;
-                },
-            }
             let order = self.file_initializer_order();
             self.with_report_order(order, |analyzer| {
                 analyzer.hold_warning(super::functions::HeldWarning {

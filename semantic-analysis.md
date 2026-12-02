@@ -1319,15 +1319,11 @@ the walk does not reach is one Clang's graph does not hold, in an operand a
 `_Generic` or `__builtin_choose_expr` drops, which Clang takes for reachable; a
 conversion check there stays silent unless it belongs to a statement
 expression's own full expression, since Clang's conversion walk does not look
-into the dropped operand. One in an operand Clang parses unevaluated it drops
-before it queues it, save in a `typeof` expression operand of variably
-modified type, which Clang builds again as evaluated where the `typeof` is
-(`TransformToPotentiallyEvaluated`): there each waits until the operand's
-type is known (`reachability/typeof_operands.rs`). After an error that is no
-promoted warning (`hasUncompilableErrorOccurred`), every queued warning comes
-out without the walk. Outside a function a file-scope initializer's warnings
-come after what Clang reports at once in it, and the `dead` flag stands for the
-initializer's own graph.
+into the dropped operand. After an error that is no promoted warning
+(`hasUncompilableErrorOccurred`), every queued warning comes out without the
+walk. Outside a function a file-scope initializer's warnings come after what
+Clang reports at once in it, and the `dead` flag stands for the initializer's
+own graph.
 
 #### Uninitialized variables
 

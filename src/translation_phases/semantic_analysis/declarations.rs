@@ -162,11 +162,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         };
         self.work.push(Work::Qualify(q, source));
         if let S::Extended(syntax @ super::ExtendedType::Typeof { operand, .. }) = spec {
-            self.enter_typeof(syntax, |analyzer| {
-                analyzer.work.push(Work::TypeofDone(syntax));
-                analyzer.work.push(Work::Unevaluated(false));
-                analyzer.syntax_operand(*operand);
-            });
+            self.enter_reference_context(Some(syntax));
+            self.work.push(Work::TypeofDone(syntax));
+            self.work.push(Work::Unevaluated(false));
+            self.syntax_operand(*operand);
             self.work.push(Work::Unevaluated(true));
             return;
         }

@@ -1,4 +1,0 @@
-sema-runtime-order-typeof-fatal-clang.c:9:56: fatal error: null passed to a callee that requires a non-null argument [-Wnonnull]
-    9 | void f(int n, int (*p)[n], __typeof__((callee((void *)0), p)) q);
-      |                                               ~~~~~~~~~^
-1 error generated.

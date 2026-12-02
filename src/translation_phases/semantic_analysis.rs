@@ -676,15 +676,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     }
                 }
             },
-            | Work::Unevaluated(enter) => self.unevaluated(enter),
-            | Work::GenericControl(enter) => {
-                self.unevaluated(enter);
+            | Work::Unevaluated(enter) =>
                 if enter {
-                    self.generic_controls += 1;
+                    self.inhibited_evaluations += 1;
                 } else {
-                    self.generic_controls -= 1;
-                }
-            },
+                    self.inhibited_evaluations -= 1;
+                },
             | Work::DropCompletedChecks(completion) => self.drop_completed_checks(completion),
             | Work::LeaveExtension => self.extension_declarations -= 1,
             | Work::ConstantContext => self.constant_contexts += 1,
@@ -872,8 +869,6 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 }
             },
             | Work::TypeofDone(syntax) => self.finish_typeof(syntax),
-            | Work::TypeofOperandBegin => self.begin_typeof_operand(),
-            | Work::TypeofOperandDone(syntax) => self.finish_typeof_operand(syntax),
             | Work::VectorAttributes(chain, site) => {
                 self.work.push(Work::VectorAttributesDone(chain, site));
                 self.attribute_chain_operands(chain);
@@ -2110,9 +2105,6 @@ enum Work<'tu, 's> {
     SkippedOperand(&'tu Expression<'tu>, bool, bool),
     /// Enters (`true`) or leaves an unevaluated operand.
     Unevaluated(bool),
-    /// Enters (`true`) or leaves a `_Generic`'s controlling operand, an
-    /// unevaluated operand ([`Analyzer::generic_controls`]).
-    GenericControl(bool),
     /// Leaves a declaration or function definition marked `__extension__`.
     LeaveExtension,
     /// Enters a context requiring a constant.
@@ -2276,13 +2268,6 @@ enum Work<'tu, 's> {
     SizeofDone(bool, SourceVectors),
     Atomic(SourceVectors),
     TypeofDone(&'tu ExtendedType<'tu>),
-    /// A `typeof`'s expression operand begins, whose warnings about code
-    /// that runs wait for its type under Clang's rules
-    /// ([`reachability::TypeofOperands`]).
-    TypeofOperandBegin,
-    /// The `typeof`'s context is left: its operand's waiting warnings are
-    /// given again or dropped.
-    TypeofOperandDone(&'tu ExtendedType<'tu>),
 }
 
 struct Analyzer<'a, 'tu, 's> {
@@ -2314,9 +2299,6 @@ struct Analyzer<'a, 'tu, 's> {
     type_name_sites:         ArenaMap<'s, usize, BoundSiteFacts<'tu>>,
     size_query_sites:        ArenaMap<'tu, usize, SizeQueryFacts<'tu>>,
     typeof_sites:            ArenaMap<'s, usize, BoundSiteFacts<'tu>>,
-    /// The `typeof` expression operands being analyzed, with the warnings
-    /// that wait for their types.
-    typeof_operands:         reachability::TypeofOperands<'tu, 's>,
     scope:                   usize,
     entries:                 ArenaVec<'s, Entry>,
     visible:                 ArenaMap<'s, (Namespace, StringCacheId), usize>,
@@ -2359,15 +2341,6 @@ struct Analyzer<'a, 'tu, 's> {
     /// C99: §6.5.3.4 paragraph 2, p. 80; PDF p. 92; §6.5.13-§6.5.15,
     /// pp. 89-91; PDF pp. 101-103.
     inhibited_evaluations:   u32,
-    /// How many enclosing operands of `typeof`, a `_Generic`'s controlling
-    /// operand or an attribute's condition Clang parses unevaluated
-    /// ([`Self::clang_unevaluated`]).
-    /// C11: §6.5.1.1p3, p. 79; PDF p. 97.
-    unevaluated_operands:    u32,
-    /// How many of those are a `_Generic`'s controlling operand, which
-    /// Clang checks again as evaluated in a `typeof` operand of variably
-    /// modified type ([`reachability::TypeofOperands`]).
-    generic_controls:        u32,
     /// How many enclosing `__extension__` operators silence `-pedantic`, as
     /// GCC's `disable_extension_diagnostics` and Clang's
     /// `ExtensionRAIIObject` do for the operand.
