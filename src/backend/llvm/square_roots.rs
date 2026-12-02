@@ -1,12 +1,14 @@
 //! GCC's SSE square roots (`__builtin_ia32_sqrtps` and its kin) outside
-//! `-fsignaling-nans`: each call runs the instruction through a private
+//! `-fsignaling-nans`: each call runs the instruction through an internal
 //! `alwaysinline` helper that folds a constant operand first.
 //!
 //! The back end keeps the handle of each helper it creates ([`Helpers`])
 //! and defines those alone, never looking one up by name: a C function may
 //! claim any assembler label (`__asm__("bcc.sqrtps")`), and LLVM then gives
-//! the helper another name. Private linkage keeps a helper that inlining
-//! leaves out of the object's symbol table.
+//! the helper another name. The linkage is internal, not private: a
+//! private symbol is written as `.L` and its name, which a C label can
+//! spell too (`__asm__(".Lbcc.sqrtps")`) where LLVM never compares them,
+//! while an internal one keeps the name LLVM made unique in the module.
 //!
 //! The instruction itself is side-effecting assembly, so that LLVM keeps the
 //! exceptions of a lane nothing reads, as GCC does
@@ -144,7 +146,7 @@ fn define_helper<'id>(
     let Some(IntrinsicOperand::Vector(lane, count)) = root.intrinsic.signature().result else {
         return;
     };
-    api.linkage(function, Linkage::Private);
+    api.linkage(function, Linkage::Internal);
     let attributes = [
         api.indexed_attribute(u32::MAX, "alwaysinline", 0, None),
         api.indexed_attribute(u32::MAX, "nounwind", 0, None),

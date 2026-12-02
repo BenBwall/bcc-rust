@@ -258,9 +258,6 @@ pub(super) struct Session<'id> {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Linkage {
     Internal,
-    /// An `Internal` definition whose symbol stays out of the object's
-    /// symbol table.
-    Private,
     /// A definition that a strong one replaces at link time.
     Weak,
     /// A declaration that may stay undefined, with a null address.
@@ -616,7 +613,6 @@ impl<'id> Session<'id> {
     pub(super) fn linkage(&self, value: Val<'id>, linkage: Linkage) {
         let linkage = match linkage {
             | Linkage::Internal => LLVMLinkage::LLVMInternalLinkage,
-            | Linkage::Private => LLVMLinkage::LLVMPrivateLinkage,
             | Linkage::Weak => LLVMLinkage::LLVMWeakAnyLinkage,
             | Linkage::ExternWeak => LLVMLinkage::LLVMExternalWeakLinkage,
             | Linkage::WeakOdr => LLVMLinkage::LLVMWeakODRLinkage,

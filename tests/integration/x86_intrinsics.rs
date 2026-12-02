@@ -412,18 +412,24 @@ mod tests {
                 "int f(int x) { return x + 5; }\n",
                 "int g(int x) __asm__(\"bcc.vsqrtps\");\n",
                 "int g(int x) { return x * 3; }\n",
+                "static int h(int x) __asm__(\".Lbcc.sqrtps\");\n",
+                "static int h(int x) { return x - 1; }\n",
+                "static int k(int x) __asm__(\".Lbcc.vsqrtps\");\n",
+                "static int k(int x) { return x - 2; }\n",
                 "int main(void) {\n",
                 "#ifdef ROOT\n",
                 "    volatile float nine = 9;\n",
                 "    printf(\"%g\\n\", _mm_cvtss_f32(_mm_sqrt_ps(_mm_set1_ps(nine))));\n",
                 "#endif\n",
-                "    printf(\"%d %d\\n\", f(1), g(2));\n",
+                "    printf(\"%d %d %d %d\\n\", f(1), g(2), h(5), k(5));\n",
                 "}\n",
             ),
         )
         .unwrap();
         let source = source.to_str().unwrap();
-        for signaling in [&[][..], &["-fsignaling-nans"]] {
+        // `--llvm-codegen-only` keeps the helpers out of line, where a
+        // private one would be written `.Lbcc.sqrtps` beside `h`.
+        for signaling in [&[][..], &["-fsignaling-nans"], &["--llvm-codegen-only"]] {
             for level in ["-O0", "-O2"] {
                 for (define, avx) in [("-UROOT", ""), ("-DROOT", ""), ("-DROOT", "-mavx")] {
                     let mut args = vec!["--backend=llvm", level, define];
@@ -455,9 +461,9 @@ mod tests {
                     }
                     if avx.is_empty() {
                         let expected = if define == "-DROOT" {
-                            "3\n6 6\n"
+                            "3\n6 6 4 3\n"
                         } else {
-                            "6 6\n"
+                            "6 6 4 3\n"
                         };
                         let stdout =
                             run_arm("--compiler-identity=gcc", source, &[], &args, &context);
