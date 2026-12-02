@@ -119,8 +119,8 @@ struct DeferredWarning {
     name:       Option<StringCacheId>,
     /// The ranges Clang underlines beside the caret.
     highlights: [SourceVectors; 2],
-    /// It is about an `__except` filter.
-    filter:     bool,
+    /// Whether Clang's graph holds its expression.
+    held:       Held,
     /// A check of a full expression's conversions that Clang's walk of its
     /// full expression does not reach ([`completion`]), as in an operand a
     /// selection drops.
@@ -130,10 +130,19 @@ struct DeferredWarning {
     /// ([`completion`]): it is reported as the walk alone decides, even
     /// when an error keeps Clang from asking its graph.
     rejected:   bool,
-    /// It is in an operand of a selection that Clang's graph may not hold
-    /// ([`Analyzer::in_selection_operand`]), which it then takes as
-    /// reachable.
-    selection:  bool,
+}
+
+/// Whether Clang's graph holds a waiting warning's expression; it takes one
+/// it does not hold as reachable.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Held {
+    /// As far as the walk reads it.
+    Walked,
+    /// It is about an `__except` filter, which the graph does not hold.
+    Filter,
+    /// It is in an operand a selection drops, which neither the graph nor
+    /// the walk holds ([`Analyzer::in_selection_operand`]).
+    Dropped,
 }
 
 /// Whether Clang gives the warning `kind` as it finishes a full expression
@@ -329,11 +338,17 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             site,
             name,
             highlights: self.highlights,
-            filter: self.in_seh_filter(),
+            held: if self.in_seh_filter() {
+                Held::Filter
+            } else if self.context.configuration.compiler_identity().rules() == RuleSet::Clang
+                && self.in_selection_operand()
+            {
+                Held::Dropped
+            } else {
+                Held::Walked
+            },
             unchecked: false,
             rejected: false,
-            selection: self.context.configuration.compiler_identity().rules() == RuleSet::Clang
-                && self.in_selection_operand(),
         });
     }
 
@@ -473,7 +488,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             for warning in &deferred {
                 if warning.function != function.id {
                     analyzer.reachability.deferred.push(*warning);
-                } else if if warning.filter {
+                } else if if warning.held == Held::Filter {
                     // Clang's graph holds no filter, and it takes what it
                     // cannot find as reachable.
                     !completed_expression_check(warning.kind)
@@ -487,7 +502,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         // either, but takes it for reachable; a check of
                         // conversions is about it only from a full
                         // expression of its own, in a statement expression.
-                        | None => warning.selection && !warning.unchecked && !warning.rejected,
+                        | None =>
+                            warning.held == Held::Dropped
+                                && !warning.unchecked
+                                && !warning.rejected,
                     }
                 } {
                     analyzer.with_highlights(warning.highlights, |analyzer| {
