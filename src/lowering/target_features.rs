@@ -310,17 +310,17 @@ impl Unit<'_, '_, '_> {
                         .target
                         .unwrap_or(command_line.code())
                 };
-                let (caller_code, callee_code) = (code(caller), code(call.callee));
-                if caller_code.includes(&callee_code) {
+                let (own, expanded) = (code(caller), code(call.callee));
+                if own.includes(&expanded) {
                     index += 1;
                     continue;
                 }
                 let target = calling
                     .and_then(|binding| self.attribute_target(binding))
                     .unwrap_or(&command_line);
-                match (target.inlined_code(&callee_code), calling) {
+                match (target.inlined_code(&expanded), calling) {
                     | (Ok(lent), _) => {
-                        self.module.function_mut(caller).target = Some(caller_code.with(lent));
+                        self.module.function_mut(caller).target = Some(own.with(lent));
                         changed = true;
                         index += 1;
                     },
