@@ -1,6 +1,7 @@
 //! Phase-7 arithmetic constant values, including complex components.
-//! Standard floating constants compute in the host `long double` carrier,
-//! rounded to their type's precision; binary128 constants compute with the
+//! Standard floating constants compute in the x87 `long double` carrier of
+//! the software floating library (`crate::float_parsing`), rounded to their
+//! type's precision; binary128 constants compute with the
 //! software IEEE binary128 arithmetic of `crate::binary128`, so a folded
 //! value is the one libgcc's routines give at run time.
 //! C99: §6.6p4-8, pp. 95-96; PDF pp. 107-108; arithmetic conversions
@@ -601,8 +602,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// A binary128 constant converted to the standard real or complex
     /// floating type `ty`, each component rounded once, as `__trunctfdf2`
     /// and its relatives round it (`__trunctfhf2` and `__trunctfbf2` for
-    /// the 16-bit types, not through binary32). `None` when the host
-    /// carrier cannot hold the x87 result.
+    /// the 16-bit types, not through binary32).
     /// C99: §6.3.1.5 paragraph 2, p. 44; PDF p. 56.
     pub(super) fn floating_from_binary128(
         &self,
@@ -620,7 +620,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             ))),
             | (_, 1) => Some(LongDouble::from_double(f64::from(component.to_f32()))),
             | (_, 2) => Some(LongDouble::from_double(component.to_f64())),
-            | _ => LongDouble::from_x87(component.to_x87()),
+            | _ => Some(LongDouble::from_x87(component.to_x87())),
         };
         Some(Floating {
             real: convert(value.real)?,
@@ -731,7 +731,7 @@ impl Analyzer<'_, '_, '_> {
             },
             | Type::F32 => LongDouble::from_double(f64::from(f32::from_bits(narrow(bits)?))),
             | Type::F64 => LongDouble::from_double(f64::from_bits(u64::try_from(bits).ok()?)),
-            | _ => LongDouble::from_x87(X87::from_bits(bits))?,
+            | _ => LongDouble::from_x87(X87::from_bits(bits)),
         })
     }
 }
@@ -859,7 +859,7 @@ fn quieted_nan(part: LongDouble, gcc: bool) -> LongDouble {
     };
     let bits = u128::from(1 << 63 | 1 << 62 | payload)
         | u128::from(0x7FFF_u16 | if sign { 0x8000 } else { 0 }) << 64;
-    LongDouble::from_x87(X87::from_bits(bits)).unwrap_or(part)
+    LongDouble::from_x87(X87::from_bits(bits))
 }
 
 /// A binary128 signaling NaN about to convert to another format, as
@@ -901,9 +901,7 @@ pub(super) fn round_half(value: LongDouble, format: HalfFormat) -> LongDouble {
         }
         let bits =
             u128::from(narrowed) | u128::from(0x7FFF_u16 | if sign { 0x8000 } else { 0 }) << 64;
-        if let Some(carrier) = LongDouble::from_x87(X87::from_bits(bits)) {
-            return carrier;
-        }
+        return LongDouble::from_x87(X87::from_bits(bits));
     }
     crate::float_parsing::bits::constant_bits(&value, ty)
         .and_then(|bits| u16::try_from(bits).ok())

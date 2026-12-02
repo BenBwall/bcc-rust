@@ -1,9 +1,11 @@
-//! Floating-constant conversion checks that the host conversion routines
-//! consume the complete spelling and reports overflow or underflow. Native
-//! `long double` values keep their initialized object representation, including
-//! zeroed padding, for later arithmetic and comparison.
+//! Floating-constant conversion checks that the conversion routines consume
+//! the complete spelling and reports overflow or underflow. `long double`
+//! values keep their object representation, including zeroed padding, for
+//! later arithmetic and comparison. The compiler's conversions and arithmetic
+//! come from a software floating library (`soft.rs`), so a constant folds to
+//! the same bits on every host.
 //!
-//! For `1.5L`, supplied with a NUL terminator, host conversion reads 1.5.
+//! For `1.5L`, supplied with a NUL terminator, conversion reads 1.5.
 //! The suffix check accepts `L`, and the finite nonzero result needs no range
 //! diagnostic.
 //!
@@ -13,15 +15,16 @@
 //! Files by role:
 //! - Target constant bits shared by semantic checks and lowering: `bits.rs`.
 //! - Other floating carriers: `conversion.rs`.
-//! - Native long-double representation: `representation.rs`.
+//! - The `long double` carrier: `representation.rs`.
 //! - Classification and conversion errors: `range.rs`.
-//! - Generated native bindings: `ffi.rs`, or without the C toolchain (the
-//!   explorer's WebAssembly build) their pure-Rust stand-in, `soft.rs`.
+//! - The software floating library: `soft.rs`.
+//! - Generated bindings to the host's C library and floating unit, for what the
+//!   interpreter computes at run time: `ffi.rs`.
 //! - Conversion fixtures: `tests.rs`.
 //!
 //! C99: phase 7, §5.1.1.2 paragraph 1, p. 10; PDF p. 22.
 //! Floating constants: §6.4.4.2 paragraphs 1-7, pp. 57-58;
-//! PDF pp. 69-70. Host conversion interfaces: §7.20.1.3 paragraphs 1-10,
+//! PDF pp. 69-70. Conversion interfaces: §7.20.1.3 paragraphs 1-10,
 //! pp. 308-310; PDF pp. 320-322.
 
 // Target object representations
@@ -32,13 +35,16 @@ mod complex;
 mod conversion;
 mod range;
 
-// Native representations
+// Representations and the library that computes with them
+mod representation;
+mod soft;
+
+// The host's C library and floating unit, for the interpreter's run-time
+// `strtod` family and complex routines; native tests compare `soft` with it.
+// Without the C toolchain (the explorer's WebAssembly build) the software
+// library stands in.
 #[cfg(feature = "native")]
 mod ffi;
-mod representation;
-// The C bridge's pure-Rust stand-in; native tests compare the two.
-#[cfg(any(test, not(feature = "native")))]
-mod soft;
 use std::ffi::c_char;
 
 pub(crate) use complex::{
@@ -56,6 +62,8 @@ pub(crate) use conversion::{
     string_to_double,
     string_to_float,
 };
+#[cfg(feature = "native")]
+use ffi as host;
 pub(crate) use range::{
     FloatRangeError,
     ParseFloatError,
@@ -66,12 +74,12 @@ use range::{
 };
 pub(crate) use representation::LongDouble;
 #[cfg(not(feature = "native"))]
-use soft as ffi;
+use soft as host;
 
 use crate::translation_phases::preprocessing::FloatTokenType;
 
 /// Converts a NUL-terminated `long double` constant spelling (with its `L`
-/// suffix) to the host `long double`.
+/// suffix) to the x87 `long double`.
 /// C99: type suffix §6.4.4.2p4, p. 58; PDF p. 70; `strtold` §7.20.1.3p1-4,
 /// pp. 308-309; PDF pp. 320-321.
 pub(crate) fn string_to_long_double(s: &str) -> Result<LongDouble, ParseFloatError> {
@@ -82,14 +90,14 @@ pub(crate) fn string_to_long_double(s: &str) -> Result<LongDouble, ParseFloatErr
     let mut endptr = std::ptr::null_mut();
     // SAFETY: The string is NUL-terminated and the end pointer is writable.
     let long_double =
-        unsafe { ffi::string_to_long_double(s.as_ptr().cast::<c_char>(), &raw mut endptr) };
+        unsafe { soft::string_to_long_double(s.as_ptr().cast::<c_char>(), &raw mut endptr) };
     if !consumed_whole_spelling(s, endptr, 1) {
         return Err(ParseFloatError::Invalid(FloatTokenType::LongDouble(
             LongDouble::ZERO,
         )));
     }
     let ret = LongDouble {
-        // SAFETY: The C function initializes every byte of the union.
+        // SAFETY: The library initializes every byte of the union.
         value: unsafe { long_double.bytes },
     };
     match range_error(ret.classify(), s) {

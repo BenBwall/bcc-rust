@@ -1,10 +1,14 @@
-//! Native complex arithmetic uses real scalar and output-pointer interfaces.
-//! No guest memory crosses the bridge. C99: §6.5.5-§6.5.6, pp. 82-84;
-//! PDF pp. 94-96; Annex G.5.1, pp. 469-472; PDF pp. 481-484.
+//! Complex multiplication and division: the host's runtime routines for the
+//! interpreter's binary32 and binary64 values, and the software library for
+//! folded `long double` carriers. They use real scalar and output-pointer
+//! interfaces, so no guest memory crosses the bridge.
+//! C99: §6.5.5-§6.5.6, pp. 82-84; PDF pp. 94-96; Annex G.5.1, pp. 469-472;
+//! PDF pp. 481-484.
 
 use super::{
     LongDouble,
-    ffi,
+    host,
+    soft,
 };
 
 pub(crate) fn complex_f32(a: [f32; 2], b: [f32; 2], operation: i32) -> [f32; 2] {
@@ -12,7 +16,7 @@ pub(crate) fn complex_f32(a: [f32; 2], b: [f32; 2], operation: i32) -> [f32; 2] 
     // SAFETY: Inputs have their declared real types and outputs are host
     // temporaries.
     unsafe {
-        ffi::bcc_complex_float(
+        host::bcc_complex_float(
             a[0],
             a[1],
             b[0],
@@ -30,7 +34,7 @@ pub(crate) fn complex_f64(a: [f64; 2], b: [f64; 2], operation: i32) -> [f64; 2] 
     // SAFETY: Inputs have their declared real types and outputs are host
     // temporaries.
     unsafe {
-        ffi::bcc_complex_double(
+        host::bcc_complex_double(
             a[0],
             a[1],
             b[0],
@@ -56,7 +60,7 @@ impl LongDouble {
         let (mut real, mut imag) = (Self::ZERO.to_ffi(), Self::ZERO.to_ffi());
         // SAFETY: Initialized carriers and writable host output objects.
         unsafe {
-            ffi::long_double_complex_arithmetic(
+            soft::long_double_complex_arithmetic(
                 a[0].to_ffi(),
                 a[1].to_ffi(),
                 b[0].to_ffi(),

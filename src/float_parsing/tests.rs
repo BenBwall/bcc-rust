@@ -3,8 +3,8 @@ use std::hint::black_box;
 use super::{
     FloatRangeError,
     ParseFloatError,
-    ffi,
     representation::LONG_DOUBLE_BYTES,
+    soft,
     string_to_double,
     string_to_float,
     string_to_long_double,
@@ -26,7 +26,7 @@ fn long_double_padding_is_deterministic() {
     let second = string_to_long_double("1.0L\0").unwrap();
 
     assert_eq!(first.value, second.value);
-    let value_bytes = ffi::LONG_DOUBLE_VALUE_BYTES as usize;
+    let value_bytes = soft::LONG_DOUBLE_VALUE_BYTES as usize;
     assert!(value_bytes <= LONG_DOUBLE_BYTES);
     assert!(
         first.value[value_bytes..].iter().all(|&byte| byte == 0),
@@ -111,10 +111,8 @@ fn signaling_nans_keep_their_format_and_payload() {
     assert_eq!(bits(0, 2, Type::F64), 0x7FF4_0000_0000_0000);
     assert_eq!(bits(5, 2, Type::F64), 0x7FF0_0000_0000_0005);
     assert_eq!(bits(5, 2, Type::F32), 0x7FC0_0000);
-    if ffi::LONG_DOUBLE_VALUE_BYTES != 8 {
-        assert_eq!(bits(3, 3, Type::F80), 0x7FFF_8000_0000_0000_0003);
-        assert_eq!(bits(0, 3, Type::F80), 0x7FFF_A000_0000_0000_0000);
-    }
+    assert_eq!(bits(3, 3, Type::F80), 0x7FFF_8000_0000_0000_0003);
+    assert_eq!(bits(0, 3, Type::F80), 0x7FFF_A000_0000_0000_0000);
     // Quiet NaNs keep their quiet bit and payload.
     assert_eq!(
         constant_bits(&LongDouble::quiet_nan(5, 2), Type::F64).unwrap(),

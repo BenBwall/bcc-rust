@@ -1,8 +1,9 @@
-//! A pure-Rust stand-in for the C floating bridge
-//! (`build_support/float_parsing.c` behind `ffi.rs`), for builds without a C
-//! toolchain such as the explorer's WebAssembly one. It has the bridge's
-//! interface, so the rest of `float_parsing` calls either the same way, and
-//! it reproduces the bridge as built for x86-64 Linux: `long double` is x87
+//! The software floating library the compiler converts and folds floating
+//! constants with, so a constant has the same bits on every host. It has the
+//! interface of the C bridge to the host (`build_support/float_parsing.c`
+//! behind `ffi.rs`), which the interpreter still calls for run-time `strtod`
+//! and complex routines and native tests compare it with, and it reproduces
+//! that bridge as built for x86-64 Linux: `long double` is x87
 //! double-extended precision in a 16-byte carrier with six zero padding
 //! bytes, conversions round as glibc's `strtod` family does, arithmetic
 //! rounds and chooses NaNs as the x87 FPU and SSE do, and complex operations
