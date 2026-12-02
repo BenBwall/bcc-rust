@@ -510,7 +510,8 @@ fn sse_x87_and_conversion_encodings() {
                 &mut text,
                 "movq %{gpr},%xmm{xmm}\nmovq %xmm{xmm},%{gpr}\ncvtsi2ssq \
                  %{gpr},%xmm{xmm}\ncvtsi2sdq %{gpr},%xmm{xmm}\ncvttss2si \
-                 %xmm{xmm},%{gpr}\ncvttsd2si %xmm{xmm},%{gpr}\n"
+                 %xmm{xmm},%{gpr}\ncvttsd2si %xmm{xmm},%{gpr}\ncvtss2si \
+                 %xmm{xmm},%{gpr}\ncvtsd2si %xmm{xmm},%{gpr}\n"
             )
             .unwrap();
         }
@@ -899,6 +900,8 @@ fn vector_extension_encodings() {
         "rsqrtps",
         "sqrtss",
         "sqrtsd",
+        "sqrtps",
+        "sqrtpd",
     ];
     let immediate = [
         "aeskeygenassist",
@@ -922,6 +925,8 @@ fn vector_extension_encodings() {
         "cvttpd2dq",
         "rcpps",
         "rsqrtps",
+        "sqrtps",
+        "sqrtpd",
     ];
     let unary_vex_immediate = [
         "aeskeygenassist",
@@ -956,7 +961,14 @@ fn vector_extension_encodings() {
             for op in ["roundps", "roundpd"] {
                 writeln!(&mut text, "v{op} $9,%ymm{a},%ymm{b}").unwrap();
             }
-            for op in ["cvtps2dq", "cvttps2dq", "rcpps", "rsqrtps"] {
+            for op in [
+                "cvtps2dq",
+                "cvttps2dq",
+                "rcpps",
+                "rsqrtps",
+                "sqrtps",
+                "sqrtpd",
+            ] {
                 writeln!(&mut text, "v{op} %ymm{a},%ymm{b}").unwrap();
             }
             for op in ["cvtpd2dq", "cvttpd2dq"] {

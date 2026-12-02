@@ -1062,12 +1062,13 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
             | MInst::FloatToInt {
                 float,
                 int,
+                truncate,
                 dst,
                 src,
             } => writeln!(
                 out,
                 "\t{}2si\t{}, {}",
-                scalar("cvtts", float),
+                scalar(if truncate { "cvtts" } else { "cvts" }, float),
                 reg(src, float),
                 reg(dst, int)
             ),
@@ -1894,7 +1895,7 @@ fn vector_instruction(
             }
             // `vcvtpd2dq` narrows four doubles in a YMM register to four
             // integers in an XMM one.
-            let to = if op.narrows() {
+            let to = if op.narrows() && form == VectorForm::Vex256 {
                 VectorForm::Vex128
             } else {
                 form

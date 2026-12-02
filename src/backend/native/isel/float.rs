@@ -261,6 +261,7 @@ impl Selector<'_, '_, '_> {
                 let src = self.reg(arg);
                 self.emit(MInst::FloatToInt {
                     float: float_width(from),
+                    truncate: true,
                     int: if ty.bits() > 32 {
                         Width::B64
                     } else {
@@ -277,6 +278,7 @@ impl Selector<'_, '_, '_> {
                 let src = self.reg(arg);
                 self.emit(MInst::FloatToInt {
                     float: float_width(from),
+                    truncate: true,
                     int: if ty.bits() >= 32 {
                         Width::B64
                     } else {
@@ -459,6 +461,7 @@ impl Selector<'_, '_, '_> {
         self.emit(MInst::FloatToInt {
             float,
             int: Width::B64,
+            truncate: true,
             dst,
             src: reduced,
         });

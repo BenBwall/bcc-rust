@@ -975,6 +975,8 @@ pub(crate) enum VectorOp {
     RsqrtPs,
     SqrtSs,
     SqrtSd,
+    SqrtPs,
+    SqrtPd,
 }
 
 impl VectorOp {
@@ -1000,6 +1002,8 @@ impl VectorOp {
             | Self::RsqrtPs => "rsqrtps",
             | Self::SqrtSs => "sqrtss",
             | Self::SqrtSd => "sqrtsd",
+            | Self::SqrtPs => "sqrtps",
+            | Self::SqrtPd => "sqrtpd",
         }
     }
 
@@ -1033,7 +1037,8 @@ impl VectorOp {
         )
     }
 
-    /// Whether a 32-byte source gives a 16-byte result (`vcvtpd2dq`).
+    /// Whether a 32-byte source gives a 16-byte result (`vcvtpd2dq`); the
+    /// 16-byte form writes the low half and zeroes the rest.
     pub(crate) const fn narrows(self) -> bool {
         matches!(self, Self::CvtPd2dq | Self::CvttPd2dq)
     }
@@ -1402,12 +1407,15 @@ pub(crate) enum MInst {
         dst:   Reg,
         src:   Reg,
     },
-    /// `cvttss2si`/`cvttsd2si`: truncation to a 32- or 64-bit integer.
+    /// `cvttss2si`/`cvttsd2si`: truncation to a 32- or 64-bit integer; or,
+    /// unless `truncate`, `cvtss2si`/`cvtsd2si`, which round in MXCSR's
+    /// rounding mode (the x86 intrinsics).
     FloatToInt {
-        float: Width,
-        int:   Width,
-        dst:   Reg,
-        src:   Reg,
+        float:    Width,
+        int:      Width,
+        truncate: bool,
+        dst:      Reg,
+        src:      Reg,
     },
     /// `cvtss2sd` (from `B32`) or `cvtsd2ss` (from `B64`).
     FloatToFloat {

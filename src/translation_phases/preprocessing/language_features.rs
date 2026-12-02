@@ -1734,7 +1734,8 @@ pub(super) fn overridable_gnu_builtin(name: &str) -> bool {
 /// Queries the builtin registry, independently of local bindings and of
 /// backend support. A keyword form is advertised where the keyword is
 /// active; a reserved call spelling always, a Microsoft one with Microsoft
-/// compatibility, and a plain GNU library name never.
+/// compatibility, and a plain GNU library name or a spelling only bcc's
+/// headers call never.
 /// Clang Language Extensions, Feature Checking Macros:
 /// <https://clang.llvm.org/docs/LanguageExtensions.html#has-builtin>
 /// Extension to C99 §6.10.1p4, p. 148; PDF p. 160.
@@ -1764,6 +1765,6 @@ fn has_builtin(context: &mut Context<'_>, spelling: &str) -> bool {
     match descriptor.availability.naming {
         | NamingPolicy::Reserved => true,
         | NamingPolicy::Microsoft => context.configuration.msvc_compatibility(),
-        | NamingPolicy::GnuOrdinary => false,
+        | NamingPolicy::GnuOrdinary | NamingPolicy::Internal => false,
     }
 }
