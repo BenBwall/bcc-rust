@@ -1,0 +1,22 @@
+sema-runtime-order-unevaluated-clang.c:15:42: warning: null passed to a callee that requires a non-null argument [-Wnonnull]
+   15 |     r += _Generic(0, int: 1, long: give(0));
+      |                                         ~^
+sema-runtime-order-unevaluated-clang.c:16:44: warning: null passed to a callee that requires a non-null argument [-Wnonnull]
+   16 |     r += __builtin_choose_expr(1, 3, give(0));
+      |                                           ~^
+sema-runtime-order-unevaluated-clang.c:17:47: warning: null passed to a callee that requires a non-null argument [-Wnonnull]
+   17 |     r += __builtin_choose_expr(1, 4, ({ take(0); 1; }));
+      |                                              ~^
+sema-runtime-order-unevaluated-clang.c:18:23: warning: comparison of integers of different signs: 'unsigned int' and 'int' [-Wsign-compare]
+   18 |     return r + t + (u < i);
+      |                     ~ ^ ~
+sema-runtime-order-unevaluated-clang.c:24:5: error: use of undeclared identifier 'missing'
+   24 |     missing = i;
+      |     ^~~~~~~
+sema-runtime-order-unevaluated-clang.c:26:15: warning: null passed to a callee that requires a non-null argument [-Wnonnull]
+   26 |         take(0);
+      |              ~^
+sema-runtime-order-unevaluated-clang.c:27:62: warning: null passed to a callee that requires a non-null argument [-Wnonnull]
+   27 |     return sizeof(give(0)) + _Generic(0, int: i, long: give(0));
+      |                                                             ~^
+6 warnings and 1 error generated.

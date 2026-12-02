@@ -1,0 +1,4 @@
+sema-runtime-order-literal-fatal-clang.c:5:37: fatal error: shift count >= width of type [-Wshift-count-overflow]
+    5 |     return ((int[]){u < i})[0] + (i << 40);
+      |                                     ^  ~~
+1 error generated.

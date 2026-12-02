@@ -1,0 +1,52 @@
+sema-runtime-order-conversions-clang.c:11:34: warning: implicit conversion from 'int' to 'unsigned char' changes value from 301 to 45 [-Wconstant-conversion]
+   11 |     unsigned char list[] = {300, 301};
+      |                                  ^~~
+sema-runtime-order-conversions-clang.c:11:29: warning: implicit conversion from 'int' to 'unsigned char' changes value from 300 to 44 [-Wconstant-conversion]
+   11 |     unsigned char list[] = {300, 301};
+      |                             ^~~
+sema-runtime-order-conversions-clang.c:12:15: warning: implicit conversion from 'int' to 'unsigned char' changes value from 303 to 47 [-Wconstant-conversion]
+   12 |     take(302, 303);
+      |               ^~~
+sema-runtime-order-conversions-clang.c:12:10: warning: implicit conversion from 'int' to 'unsigned char' changes value from 302 to 46 [-Wconstant-conversion]
+   12 |     take(302, 303);
+      |          ^~~
+sema-runtime-order-conversions-clang.c:13:38: warning: comparison of integers of different signs: 'unsigned int' and 'int' [-Wsign-compare]
+   13 |     int r = (u < i) + (c > 304) + (u > i);
+      |                                    ~ ^ ~
+sema-runtime-order-conversions-clang.c:13:26: warning: result of comparison of constant 304 with expression of type 'unsigned char' is always false [-Wtautological-constant-out-of-range-compare]
+   13 |     int r = (u < i) + (c > 304) + (u > i);
+      |                          ^
+sema-runtime-order-conversions-clang.c:13:16: warning: comparison of integers of different signs: 'unsigned int' and 'int' [-Wsign-compare]
+   13 |     int r = (u < i) + (c > 304) + (u > i);
+      |              ~ ^ ~
+sema-runtime-order-conversions-clang.c:14:25: warning: comparison of integers of different signs: 'unsigned int' and 'int' [-Wsign-compare]
+   14 |     r += (c > 305) + (u < i ? (u > i) : (c > 306));
+      |                       ~ ^ ~
+sema-runtime-order-conversions-clang.c:14:34: warning: comparison of integers of different signs: 'unsigned int' and 'int' [-Wsign-compare]
+   14 |     r += (c > 305) + (u < i ? (u > i) : (c > 306));
+      |                                ~ ^ ~
+sema-runtime-order-conversions-clang.c:14:44: warning: result of comparison of constant 306 with expression of type 'unsigned char' is always false [-Wtautological-constant-out-of-range-compare]
+   14 |     r += (c > 305) + (u < i ? (u > i) : (c > 306));
+      |                                            ^
+sema-runtime-order-conversions-clang.c:14:13: warning: result of comparison of constant 305 with expression of type 'unsigned char' is always false [-Wtautological-constant-out-of-range-compare]
+   14 |     r += (c > 305) + (u < i ? (u > i) : (c > 306));
+      |             ^
+sema-runtime-order-conversions-clang.c:15:37: warning: shift count >= width of type [-Wshift-count-overflow]
+   15 |     r += (c = 307) + (d > 308) + (i << 40);
+      |                                     ^  ~~
+sema-runtime-order-conversions-clang.c:15:25: warning: result of comparison of constant 308 with expression of type 'unsigned char' is always false [-Wtautological-constant-out-of-range-compare]
+   15 |     r += (c = 307) + (d > 308) + (i << 40);
+      |                         ^
+sema-runtime-order-conversions-clang.c:15:15: warning: implicit conversion from 'int' to 'unsigned char' changes value from 307 to 51 [-Wconstant-conversion]
+   15 |     r += (c = 307) + (d > 308) + (i << 40);
+      |               ^~~
+sema-runtime-order-conversions-clang.c:16:13: warning: comparison of integers of different signs: 'unsigned int' and 'int' [-Wsign-compare]
+   16 |     fl = (u < i) ? 16777217 : 16777219;
+      |           ~ ^ ~
+sema-runtime-order-conversions-clang.c:16:20: warning: implicit conversion from 'int' to 'float' changes value from 16777217 to 16777216 [-Wimplicit-const-int-float-conversion]
+   16 |     fl = (u < i) ? 16777217 : 16777219;
+      |                    ^~~~~~~~
+sema-runtime-order-conversions-clang.c:16:31: warning: implicit conversion from 'int' to 'float' changes value from 16777219 to 16777220 [-Wimplicit-const-int-float-conversion]
+   16 |     fl = (u < i) ? 16777217 : 16777219;
+      |                               ^~~~~~~~
+17 warnings generated.

@@ -21,18 +21,35 @@
 //! keeps each repetition to what the new facts can change.
 //!
 //! A warning is reported only if the walk reached its expression, so what the
-//! walk does not read stays silent: named `break` and `continue`, an `asm`
-//! operand, a type name's bounds in a cast. Clang's graph has no edge into an
+//! walk does not read stays silent: named `break` and `continue`, an
+//! unevaluated operand, a type name's bounds in a cast. Clang takes an
+//! expression its graph does not hold for reachable, and under its rules so
+//! does this walk for one in an operand a `_Generic` or
+//! `__builtin_choose_expr` drops, outside any unevaluated operand, unless
+//! the warning is a check of a full expression's conversions that Clang's
+//! walk of that full expression does not reach either ([`completion`]). It
+//! drops the checks of an `asm` operand's conversions, which no full
+//! expression finishes. Under Clang's rules the warnings come in the order
+//! Clang queues them: as it builds each operator, and as it finishes each
+//! full expression. After an error that is no promoted warning, Clang
+//! reports each of them without asking, which here is each the walk comes
+//! to, reachable or not. Clang's graph has no edge into an
 //! `__except` handler, and does not hold the filter, which it then takes as
 //! reachable; it builds no graph at all for a function with a `__finally`
 //! block, so it reports each of that function's warnings and says nothing of
 //! its end.
 //! C99: §5.1.1.3p1, p. 11; PDF p. 23; §6.8, pp. 131-139; PDF pp. 143-151.
 
+mod completion;
 mod known_conditions;
 mod return_flow;
 mod revisits;
 
+pub(super) use completion::{
+    Completed,
+    CompletionMark,
+    Nested,
+};
 use rustc_hash::FxBuildHasher;
 
 use super::{
@@ -102,8 +119,30 @@ struct DeferredWarning {
     name:       Option<StringCacheId>,
     /// The ranges Clang underlines beside the caret.
     highlights: [SourceVectors; 2],
-    /// It is about an `__except` filter.
-    filter:     bool,
+    /// Whether Clang's graph holds its expression.
+    held:       Held,
+    /// A check of a full expression's conversions that Clang's walk of its
+    /// full expression does not reach ([`completion`]), as in an operand a
+    /// selection drops.
+    unchecked:  bool,
+    /// A check of the conversions of an initializer that Clang rejects
+    /// and makes a recovery expression of, which does not check them
+    /// ([`completion`]): it is reported as the walk alone decides, even
+    /// when an error keeps Clang from asking its graph.
+    rejected:   bool,
+}
+
+/// Whether Clang's graph holds a waiting warning's expression; it takes one
+/// it does not hold as reachable.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Held {
+    /// As far as the walk reads it.
+    Walked,
+    /// It is about an `__except` filter, which the graph does not hold.
+    Filter,
+    /// It is in an operand a selection drops, which neither the graph nor
+    /// the walk holds ([`Analyzer::in_selection_operand`]).
+    Dropped,
 }
 
 /// Whether Clang gives the warning `kind` as it finishes a full expression
@@ -119,6 +158,13 @@ const fn completed_expression_check(kind: SemanticErrorKind) -> bool {
 /// What the walk needs that analysis alone knows.
 pub(super) struct ReachabilityState<'s> {
     deferred:                    ArenaVec<'s, DeferredWarning>,
+    /// Under Clang's rules, the checks of the conversions of unfinished full
+    /// expressions, which wait for them ([`completion`]).
+    completing:                  ArenaVec<'s, DeferredWarning>,
+    completion:                  CompletionMark,
+    /// How the walk of the checks waiting in an initializer list takes its
+    /// expressions, by the list's address.
+    subobject_orders:            ArenaMap<'s, usize, completion::ListOrder<'s>>,
     /// Each enumeration's values, by tag, which tell whether a switch covers
     /// them, with each name and whether an attribute marks it unused.
     pub(super) enumerators:      ArenaMap<'s, usize, ArenaVec<'s, (i128, StringCacheId, bool)>>,
@@ -134,6 +180,9 @@ impl<'s> ReachabilityState<'s> {
     pub(super) fn new(scratch: &'s Bump) -> Self {
         Self {
             deferred:         ArenaVec::new_in(scratch),
+            completing:       ArenaVec::new_in(scratch),
+            completion:       CompletionMark::default(),
+            subobject_orders: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             enumerators:      ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             enumerator_tags:  ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             selected_generic: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
@@ -168,8 +217,9 @@ struct Exits {
 
 /// One walk's knowledge, which only grows from pass to pass.
 struct Flow<'s> {
-    /// Each waiting warning's expression, and whether it is reached.
-    anchors:       ArenaMap<'s, usize, bool>,
+    /// Each waiting warning's expression, and whether it is reached, once
+    /// the walk comes to it.
+    anchors:       ArenaMap<'s, usize, Option<bool>>,
     /// Labels a reachable jump names: the local label's declaration, or 0 for
     /// a function's own label, and the name.
     jumped_to:     ArenaMap<'s, (usize, StringCacheId), ()>,
@@ -258,8 +308,9 @@ impl<'s> Flow<'s> {
 
 impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// Reports the warning at the end of the function if its expression
-    /// `anchor` is reachable then, or at once outside a function, where Clang
-    /// has no CFG to ask.
+    /// `anchor` is reachable then, or outside a function at once, or after
+    /// the initializer it is in ([`CompletionMark`]).
+    /// C99: §6.7.8, pp. 125-130; PDF pp. 137-142.
     /// C99: §5.1.1.3p1, p. 11; PDF p. 23.
     pub(super) fn warn_if_reachable(
         &mut self,
@@ -273,10 +324,13 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             return;
         }
         let Some(function) = self.functions.current else {
-            self.group_diagnostic(group, kind, site, name, None);
+            let order = self.file_initializer_order();
+            self.with_report_order(order, |analyzer| {
+                analyzer.group_diagnostic(group, kind, site, name, None);
+            });
             return;
         };
-        self.reachability.deferred.push(DeferredWarning {
+        self.defer_warning(DeferredWarning {
             function: function.id,
             anchor: std::ptr::from_ref(anchor).addr(),
             group,
@@ -284,8 +338,34 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             site,
             name,
             highlights: self.highlights,
-            filter: self.in_seh_filter(),
+            held: if self.in_seh_filter() {
+                Held::Filter
+            } else if self.context.configuration.compiler_identity().rules() == RuleSet::Clang
+                && self.in_selection_operand()
+            {
+                Held::Dropped
+            } else {
+                Held::Walked
+            },
+            unchecked: false,
+            rejected: false,
         });
+    }
+
+    /// Where a warning about code that runs outside a function goes among
+    /// the others ([`CompletionMark`]).
+    fn file_initializer_order(&self) -> ReportOrder {
+        self.reachability
+            .completion
+            .file_end
+            .map_or(self.report_order, ReportOrder::After)
+    }
+
+    /// Whether the code being analyzed outside a function is code that does
+    /// not run, which Clang's `DiagRuntimeBehavior` leaves out there. In a
+    /// function the warning waits for the reachability walk instead.
+    pub(super) const fn dead_outside_function(&self) -> bool {
+        self.functions.dead && self.functions.current.is_none()
     }
 
     /// [`Self::warn_if_reachable`] for a warning Clang's walk of a full
@@ -309,12 +389,15 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         if self.functions.current.is_some() {
             self.warn_if_reachable(anchor, group, kind, site, name);
         } else if !self.tainted && !self.functions.dead {
-            self.hold_warning(super::functions::HeldWarning {
-                group,
-                kind,
-                site,
-                name,
-                highlights: self.highlights,
+            let order = self.file_initializer_order();
+            self.with_report_order(order, |analyzer| {
+                analyzer.hold_warning(super::functions::HeldWarning {
+                    group,
+                    kind,
+                    site,
+                    name,
+                    highlights: analyzer.highlights,
+                });
             });
         }
     }
@@ -326,6 +409,15 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         {
             self.reachability.seh_finally.push(function.id);
         }
+    }
+
+    /// Whether an error that is not a promoted warning has been reported
+    /// before the current function's end, which keeps Clang from asking its
+    /// graph which warnings are reachable.
+    fn uncompilable_error(&mut self) -> bool {
+        // An error by default, a warning group's included, as GCC counts
+        // them.
+        self.hard_errors != 0 || self.unused.gcc_errors != 0 || self.prior_error_read()
     }
 
     /// Clang builds no control-flow graph for the function `function`: its
@@ -344,16 +436,33 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             return;
         };
         let scratch = self.scratch;
+        // Every full expression is done, so nothing should still wait for
+        // one; what does goes on as it came.
+        let start = self.reachability.completion.start as usize;
+        if self.reachability.completing.len() > start {
+            let waiting = scratch.alloc_slice_copy(&self.reachability.completing[start..]);
+            self.reachability.completing.truncate(start);
+            self.reachability.deferred.extend_from_slice(waiting);
+        }
         let deferred =
             std::mem::replace(&mut self.reachability.deferred, ArenaVec::new_in(scratch));
         if !deferred.iter().any(|w| w.function == function.id) {
             self.reachability.deferred = deferred;
             return;
         }
+        let clang = self.context.configuration.compiler_identity().rules() == RuleSet::Clang;
         let mut flow = Flow::new(scratch);
+        // After an error that is no promoted warning, Clang reports every
+        // waiting warning without building the graph
+        // (`hasUncompilableErrorOccurred` in `IssueWarnings`). The walk
+        // still runs: Clang queued no warning in what it does not come to,
+        // and it decides about a rejected initializer's.
+        let uncompilable = clang && self.uncompilable_error();
         let unwalked = self.without_clang_cfg(function.id);
         for warning in deferred.iter().filter(|w| w.function == function.id) {
-            _ = flow.anchors.insert(warning.anchor, unwalked);
+            _ = flow
+                .anchors
+                .insert(warning.anchor, unwalked.then_some(true));
         }
         if !unwalked {
             loop {
@@ -368,7 +477,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         let tainted = std::mem::replace(&mut self.tainted, false);
         // Clang reports them as it finishes the function, after what it
         // reported in the body (`AnalysisBasedWarnings::IssueWarnings`).
-        let order = if self.context.configuration.compiler_identity().rules() == RuleSet::Clang {
+        let order = if clang {
             ReportOrder::After(self.context.file_location(Context::last_source_vector(
                 function.syntax.body.source_vectors,
             )))
@@ -379,12 +488,25 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             for warning in &deferred {
                 if warning.function != function.id {
                     analyzer.reachability.deferred.push(*warning);
-                } else if if warning.filter {
+                } else if if warning.held == Held::Filter {
                     // Clang's graph holds no filter, and it takes what it
                     // cannot find as reachable.
                     !completed_expression_check(warning.kind)
+                } else if unwalked {
+                    warning.rejected || !warning.unchecked
                 } else {
-                    flow.anchors.get(&warning.anchor).copied().unwrap_or(false)
+                    match flow.anchors.get(&warning.anchor).copied().flatten() {
+                        | Some(_) if uncompilable && !warning.rejected => !warning.unchecked,
+                        | Some(reached) => reached,
+                        // Clang's graph does not hold what a selection drops
+                        // either, but takes it for reachable; a check of
+                        // conversions is about it only from a full
+                        // expression of its own, in a statement expression.
+                        | None =>
+                            warning.held == Held::Dropped
+                                && !warning.unchecked
+                                && !warning.rejected,
+                    }
                 } {
                     analyzer.with_highlights(warning.highlights, |analyzer| {
                         analyzer.group_diagnostic(
@@ -618,6 +740,15 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             },
             | S::Expression(slot) => self.flow_slot(flow, slot, live),
             | S::Asm(asm) => {
+                // `CFGBuilder::VisitGCCAsmStmt` holds the operands. GCC's
+                // return-flow analysis, which shares this walk, does not
+                // read them here.
+                let mut live = live;
+                if self.context.configuration.compiler_identity().rules() == RuleSet::Clang {
+                    for operand in asm.operands {
+                        live = self.flow_expression(flow, operand.expression, live);
+                    }
+                }
                 if live && asm.qualifiers.goto {
                     for name in asm.labels {
                         let label = Self::label_key(flow, name.name);
@@ -1120,7 +1251,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             | _ => live,
         };
         if let Some(reached) = flow.anchors.get_mut(&std::ptr::from_ref(e).addr()) {
-            *reached |= end;
+            *reached = Some(reached.unwrap_or(false) || end);
         }
         end
     }

@@ -1,5 +1,68 @@
 # Diagnostic golden corpus
 
+Clang's queue of warnings about code that runs (2026-12-02): Clang reports
+what it gives through `DiagRuntimeBehavior` in a function as the function
+ends, after what it reports at once, in the order it queued them, and only
+where its control-flow graph reaches or holds nothing.
+`sema-runtime-order-clang` pins a shift, a zero divisor, a sign comparison
+and a null argument after the `-Wincompatible-pointer-types` warning a later
+line gives, an operator's warning before its full expression's conversion
+check, silence after a `return`, in `if (0)` and in a constant `?:` arm, a
+warning in an operand a `_Generic` or `__builtin_choose_expr` drops, in code
+that does not run too, a statement expression's own full expression in such
+an operand, and a file-scope initializer's warning after the others.
+`sema-runtime-order-error-clang` pins that after an error, `-Wint-conversion`
+included, every queued warning comes out in that function and the ones after
+it, but not after a warning `-Werror` made an error;
+`sema-runtime-order-fatal-clang` that a queued warning `-Werror` makes an
+error stops the output at its function's end, after a later line's warning.
+The three match Clang 23.1.5 byte for byte.
+`sema-runtime-order-conversions-clang` pins the order of a full expression's
+conversion checks (`AnalyzeImplicitConversions`): an initializer list's
+elements and a call's arguments last first, a comparison's tautology before
+its operands and its sign mismatch after them, a conditional's condition
+first. Its warning lines match Clang's in order; the ranges Clang draws under
+the operands of a comparison, an assignment and a conversion are missing, as
+everywhere for these warnings.
+`sema-runtime-order-initializers-clang` pins a compound literal's checks
+after the operator warnings of the full expression around it, and an
+initializer list's checks in reverse subobject order: reordered, overridden
+and excess designated elements, a range, a union, nested aggregates and a
+partly overridden structure value. Its warning lines match Clang's in order,
+apart from the `[-Winitializer-overrides]` tag bcc leaves off.
+`sema-runtime-order-kept-clang` pins that no initializer check is lost where
+the override tree cannot tell what an expression initializes: a range of
+several range designators and one too long to record each element of, partly
+overridden, keep their comparison, checked once (Clang checks the long one for
+each of its 65536 surviving elements), as does a braced vector's expression,
+while an excess element after a braced string is dropped as in Clang.
+`sema-runtime-order-kept-fatal-clang` pins that the kept comparison, promoted, stops the output as in Clang.
+`sema-runtime-order-rejected-clang` pins written order after
+`-Wint-conversion` errors, which leave Clang's list structured, and silence in
+code that does not run for initializers Clang rejects (a flexible array
+member's, a variable length array's, an invalid designator's); a reachable one
+keeps its comparison, which Clang's recovery expression drops.
+`sema-runtime-order-literal-fatal-clang` pins that a promoted shift, queued
+before a promoted comparison in a compound literal, stops the output, byte
+for byte as Clang. `sema-runtime-order-asm-clang` pins that an `asm`
+operand, which is no full expression, has no conversion check of its own (a
+direct comparison, an output's subscript, an `asm goto` input, a compound
+literal), while a statement expression's full expression in one and an
+operator's warning still warn; `sema-runtime-order-asm-error-clang` that an
+error before it, which makes Clang report every queued warning, brings none
+out. `sema-runtime-order-unevaluated-clang` pins silence for a null argument in
+a function's unevaluated operands (`sizeof`, `__alignof__`, `__typeof__`, a
+`_Generic`'s controlling operand, a statement expression in `sizeof`, and a
+`sizeof` in an operand a selection drops), where Clang queues nothing, and the
+warning in the association a `_Generic` does not select and the operand
+`__builtin_choose_expr` does not select, a statement expression's there
+included; after an error, what Clang queued
+comes out, code that does not run and a dropped association included, but
+nothing from `sizeof`. The three match Clang 23.1.5 byte for byte.
+`sema-asm-operand-return-gcc` pins that GCC's identity
+does not read an `asm` operand's statement expression for `-Wreturn-type`
+(GCC 14.2 itself says nothing there).
+
 TCC 0.9.27's warnings (2026-11-22): the `*-tcc-*` fixtures run with the
 options `--tcc-mode` passes bcc (`.args`) and match Ubuntu's TCC 0.9.27
 (`tcc -c`) byte for byte, exit status included.

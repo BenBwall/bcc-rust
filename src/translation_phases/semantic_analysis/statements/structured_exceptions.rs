@@ -126,29 +126,6 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         )));
     }
 
-    /// Whether the code being analyzed is in an `__except` filter or
-    /// handler. Clang's control-flow graph does not reach the handler
-    /// (`CFGBuilder::VisitSEHTryStmt` adds no exception edges) and does not
-    /// hold the filter, so Clang's warnings about code that runs
-    /// (`DiagRuntimeBehavior`) wait there for the reachability walk, which
-    /// also knows whether the function has a graph at all.
-    pub(in crate::translation_phases::semantic_analysis) fn in_seh_handler(&self) -> bool {
-        let Some(point) = self.control.point() else {
-            return false;
-        };
-        let regions = &self.control.regions;
-        let mut block = regions[point.region.0].nearest_seh;
-        while let Some(region) = block {
-            if regions[region.0].kind == RegionKind::Seh(SehBlock::Except) {
-                return true;
-            }
-            block = regions[region.0]
-                .parent
-                .and_then(|parent| regions[parent.0].nearest_seh);
-        }
-        false
-    }
-
     /// Whether the code being analyzed is an `__except` filter, which Clang
     /// does not finish as a full expression (`Parser::ParseSEHExceptBlock`
     /// makes no `ActOnFinishFullExpr`), so checks neither its conversions

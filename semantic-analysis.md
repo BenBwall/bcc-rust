@@ -1291,8 +1291,40 @@ enumeration leaves `default` and its end no edge, an unreferenced label starts
 nothing, and `__builtin_trap` and `__builtin_assume(0)` end the path. A simple
 assignment runs its right operand first and a compound one its left. The `dead`
 flag does not serve here: it reports code generation's insertion point, which
-stays after `__builtin_trap` and exists in a loop that never runs. What the walk
-does not read stays silent. Local labels are told apart by their declaration.
+stays after `__builtin_trap` and exists in a loop that never runs. Local labels
+are told apart by their declaration.
+
+Under Clang's rules every `DiagRuntimeBehavior` warning bcc gives waits there:
+shift counts, zero divisors, a negative value shifted left, constant
+conversions (int-to-float included), sign and tautological comparisons, null
+arguments and discarded values. They come out at the function's end, after what
+Clang reports at once, in the order Clang queues them: an operator's or a
+call's as it is built, and the checks of a full expression's conversions once
+it is finished, in the order Clang's `AnalyzeImplicitConversions` walk reaches
+them (`reachability/completion.rs`), or once a declaration's initializer is
+finished. A compound literal's wait for the full expression around it. The walk
+takes an initializer list's expressions in the order of the subobjects they
+initialize, which the initializer checker's override tree
+(`initializers/overrides.rs`) records as Clang's structured list holds them: an
+expression a later designator overrides, or an excess one, is not checked, and
+one a range designator wrote is checked for each element. An expression the
+tree does not account for, as after a range too long to record each element of
+or a designation with several ranges, never counts as overridden: the list is
+then checked once per expression in written order. An initializer Clang rejects
+outright (a flexible array member's or a variable length array's, or one with
+an invalid designator) becomes its recovery expression, whose conversions Clang
+does not check; bcc keeps their warnings in written order and reports them
+where its reachability walk reaches them, even after an error. What the walk
+does not read stays silent, as an unevaluated operand does, where Clang queues
+nothing, save an operand a `_Generic` or `__builtin_choose_expr` drops outside
+any unevaluated operand: Clang's graph does not hold it either, and Clang takes
+it for reachable. A conversion check there stays silent unless it belongs to a
+statement expression's own full expression, since Clang's conversion walk does
+not look into the dropped operand. After an error that is no promoted warning
+(`hasUncompilableErrorOccurred`), every queued warning the walk comes to comes
+out, reachable or not. Outside a function a file-scope initializer's warnings
+come after what Clang reports at once in it, and the `dead` flag stands for the
+initializer's own graph.
 
 #### Uninitialized variables
 

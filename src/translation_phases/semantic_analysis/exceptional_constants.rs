@@ -196,7 +196,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         // GCC's report of a negative operand is
         // [`Self::report_gcc_negative_shift`], whatever the count.
         if self.negative_integer(left) {
-            if !gcc && self.constant_contexts == 0 && !self.functions.dead {
+            if !gcc && self.constant_contexts == 0 && !self.dead_outside_function() {
                 let text = self
                     .context
                     .string_cache
@@ -506,7 +506,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             return;
         };
         // Clang's `DiagRuntimeBehavior`: only code that may run.
-        if !gcc && (self.constant_contexts != 0 || self.functions.dead) {
+        if !gcc && (self.constant_contexts != 0 || self.dead_outside_function()) {
             return;
         }
         let (group, text) = match op {
@@ -664,10 +664,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         );
     }
 
-    /// Reports `text` under `group`, which selects its option and severity.
     /// [`Self::exceptional_warning`] for Clang's warning about the operator
-    /// `e` where code runs (`DiagRuntimeBehavior`), which waits for the
-    /// reachability walk in an `__except` filter or handler.
+    /// `e` where code runs (`DiagRuntimeBehavior`), which in a function waits
+    /// for its end and the reachability walk, after what Clang reports at
+    /// once ([`Self::warn_if_reachable`]).
     fn runtime_exceptional_warning(
         &mut self,
         e: &'tu Expression<'tu>,
@@ -675,7 +675,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         text: StringCacheId,
         source: SourceVectors,
     ) {
-        if self.exceptional_rules() == RuleSet::Clang && self.in_seh_handler() {
+        if self.exceptional_rules() == RuleSet::Clang {
             self.warn_if_reachable(
                 e,
                 group,
@@ -688,6 +688,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
     }
 
+    /// Reports `text` under `group`, which selects its option and severity.
     fn exceptional_warning(
         &mut self,
         group: DiagnosticGroup,

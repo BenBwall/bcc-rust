@@ -1,0 +1,7 @@
+sema-runtime-order-asm-clang.c:17:31: warning: comparison of integers of different signs: 'unsigned int' and 'int' [-Wsign-compare]
+   17 |     __asm__ ("" : : "r" (({ u < i; })));
+      |                             ~ ^ ~
+sema-runtime-order-asm-clang.c:18:28: warning: shift count >= width of type [-Wshift-count-overflow]
+   18 |     __asm__ ("" : : "r" (i << 40));
+      |                            ^  ~~
+2 warnings generated.

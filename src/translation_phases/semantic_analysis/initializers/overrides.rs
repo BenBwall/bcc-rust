@@ -31,7 +31,12 @@
 //! and `.b` writes inside that list. A written list is placed at its `{`, a
 //! subobject written only inside where its first write inside begins, and
 //! one an expression wrote where the first write inside it begins, as
-//! Clang's `DesignatedInitUpdateExpr` is.
+//! Clang's `DesignatedInitUpdateExpr` is. [`Writes::values_in_order`] lists
+//! the expressions those lists hold in the order of their subobjects, which
+//! is the order Clang checks their conversions in, with those that it knows
+//! initialize no subobject: overridden ones, and excess ones. Once a write
+//! stands for more elements than it records, the tree no longer tells
+//! which expressions still initialize something, and there is no order.
 //!
 //! C99: §6.7.8 paragraph 19, p. 127; PDF p. 139 (each initializer overrides
 //! any previously listed initializer for the same subobject); §6.7.8
@@ -51,15 +56,22 @@ use crate::{
 /// The subobjects an initializer has written, from the object's own node
 /// ([`Writes::ROOT`]).
 pub(super) struct Writes<'s> {
-    scratch:  &'s Bump,
-    nodes:    ArenaVec<'s, Node>,
+    scratch:     &'s Bump,
+    nodes:       ArenaVec<'s, Node>,
     /// The node of each written subobject by its container's node and its
     /// index there.
-    children: ArenaMap<'s, (u32, u64), u32>,
+    children:    ArenaMap<'s, (u32, u64), u32>,
     /// Every `children` entry ever made, linked per container from
     /// [`Node::edges`], so that a shared node can be copied with what is
     /// written inside it; an edge `children` no longer holds is stale.
-    edges:    ArenaVec<'s, Edge>,
+    edges:       ArenaVec<'s, Edge>,
+    /// The address of each expression [`Self::hold`] recorded.
+    held:        ArenaVec<'s, usize>,
+    /// The addresses of the excess expressions, which initialize nothing.
+    excess:      ArenaVec<'s, usize>,
+    /// Whether a write stood for elements it does not record
+    /// ([`Self::abbreviate`]).
+    abbreviated: bool,
 }
 
 impl<'s> Writes<'s> {
@@ -246,6 +258,7 @@ impl<'s> Writes<'s> {
         let data = self.nodes[node as usize];
         let copy = self.node(data.state, data.source);
         let copied = &mut self.nodes[copy as usize];
+        copied.value = data.value;
         copied.member = data.member;
         copied.shared = shared;
         copied.list = data.list;
@@ -269,6 +282,7 @@ impl<'s> Writes<'s> {
         self.nodes.push(Node {
             state,
             source,
+            value: None,
             member: None,
             shared: false,
             edges: None,
@@ -279,6 +293,83 @@ impl<'s> Writes<'s> {
         index
     }
 
+    /// Records that the expression at address `value` wrote `node`, which
+    /// [`Self::values_in_order`] lists.
+    pub(super) fn hold(&mut self, node: u32, value: usize) {
+        self.nodes[node as usize].value = Some(value);
+        self.held.push(value);
+    }
+
+    /// Records that the expression at address `value` is in excess, and
+    /// initializes no subobject.
+    pub(super) fn hold_excess(&mut self, value: usize) {
+        self.excess.push(value);
+    }
+
+    /// Records whether a write stood for more elements than it recorded
+    /// (`abbreviated`): a range too long to record each element of, or one
+    /// of several range designators in a designation, of which only the
+    /// last is recorded for each of its elements.
+    pub(super) const fn abbreviate(&mut self, abbreviated: bool) {
+        self.abbreviated |= abbreviated;
+    }
+
+    /// The addresses of the expressions that stay written, in the order of
+    /// the subobjects they initialize: Clang's structured initializer list
+    /// with its nested lists flattened, where a partly overridden
+    /// expression comes before what is written inside it (the base and
+    /// then the updater of a `DesignatedInitUpdateExpr`), and an expression
+    /// a range designator wrote comes once for each element. Then the
+    /// addresses of the expressions known to initialize no subobject: those
+    /// that later writes replaced, and those in excess. `None` once more
+    /// than `limit` subobjects would be visited, or once a write stood for
+    /// elements it does not record, after which an expression missing from
+    /// the tree may still initialize one of them.
+    /// C99: §6.7.8 paragraphs 17-19, pp. 126-127; PDF pp. 138-139.
+    pub(super) fn values_in_order(&self, limit: usize) -> Option<(&'s [usize], &'s [usize])> {
+        if self.abbreviated {
+            return None;
+        }
+        let mut values = ArenaVec::new_in(self.scratch);
+        let mut work = ArenaVec::new_in(self.scratch);
+        let mut children = ArenaVec::new_in(self.scratch);
+        let mut visits = 0_usize;
+        work.push(Self::ROOT);
+        while let Some(node) = work.pop() {
+            visits += 1;
+            if visits > limit {
+                return None;
+            }
+            let data = self.nodes[node as usize];
+            values.extend(data.value);
+            children.clear();
+            let mut edge = data.edges;
+            while let Some(index) = edge {
+                let Edge { index, child, next } = self.edges[index as usize];
+                edge = next;
+                if self.children.get(&(node, index)) == Some(&child) {
+                    children.push((index, child));
+                }
+            }
+            // The latest edge for a subobject comes first; a later relink
+            // to the same node leaves an equal earlier one.
+            children.sort_by_key(|&(index, _)| index);
+            children.dedup_by_key(|&mut (index, _)| index);
+            work.extend(children.iter().rev().map(|&(_, child)| child));
+        }
+        let mut stay = ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, self.scratch);
+        stay.extend(values.iter().map(|&value| (value, ())));
+        let mut dropped = ArenaVec::new_in(self.scratch);
+        dropped.extend(
+            self.held
+                .iter()
+                .copied()
+                .filter(|value| !stay.contains_key(value)),
+        );
+        dropped.extend_from_slice(&self.excess);
+        Some((values.leak(), dropped.leak()))
+    }
+
     /// Empty storage; [`Self::reset`] readies it for an initializer.
     pub(super) fn new_in(scratch: &'s Bump) -> Self {
         Self {
@@ -286,6 +377,9 @@ impl<'s> Writes<'s> {
             nodes: ArenaVec::new_in(scratch),
             children: ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, scratch),
             edges: ArenaVec::new_in(scratch),
+            held: ArenaVec::new_in(scratch),
+            excess: ArenaVec::new_in(scratch),
+            abbreviated: false,
         }
     }
 
@@ -295,6 +389,9 @@ impl<'s> Writes<'s> {
         self.nodes.clear();
         self.children.clear();
         self.edges.clear();
+        self.held.clear();
+        self.excess.clear();
+        self.abbreviated = false;
         _ = self.node(State::Written, source);
     }
 }
@@ -340,6 +437,8 @@ struct Node {
     /// The write that gave the node its state, or where writes inside it
     /// begin.
     source: SourceVectors,
+    /// The address of the expression that wrote the node, if one did.
+    value:  Option<usize>,
     /// For a union, the member last selected.
     member: Option<u64>,
     /// Whether several range elements share the node.

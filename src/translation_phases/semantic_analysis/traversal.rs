@@ -222,7 +222,23 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 self.begin_statement_expression_selections();
                 self.begin_statement_expression(s);
                 self.enter_statement_expression(e.source_vectors);
-                self.begin_nested_full_expressions();
+                self.begin_nested_full_expressions(
+                    super::reachability::Nested::StatementExpression,
+                );
+                // Clang checks each full expression inside as its own, an
+                // operand that a constant or a selection skips included, and
+                // queues its warnings about code that runs for its graph to
+                // decide, which does not hold what a selection drops
+                // ([`super::reachability`]).
+                if self.functions.skipped_operand
+                    && self.context.configuration.compiler_identity().rules()
+                        == crate::configuration::RuleSet::Clang
+                {
+                    self.work.push(Work::FunctionWork(
+                        FunctionWork::RestoreSkippedOperand(true),
+                    ));
+                    self.functions.skipped_operand = false;
+                }
                 self.work.push(Work::Statement(s, true));
             },
             | E::Generic(g) => {
@@ -811,6 +827,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 self.flush_negations(converted.then_some(e), 0);
             }
             self.finish_full_expression(e, self.full_expression_start);
+            if self.full_expression_completes() {
+                self.finish_completed_checks(super::reachability::Completed::Expression(e));
+            }
         }
     }
 
@@ -866,13 +885,18 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         self.types.composite(controlling, ty).is_none()
     }
 
-    /// Starts the full expressions inside the current one, which a pushed
-    /// continuation ends.
-    pub(super) fn begin_nested_full_expressions(&mut self) {
+    /// Starts the full expressions that `nested` holds inside the current
+    /// one, which a pushed continuation ends.
+    pub(super) fn begin_nested_full_expressions(
+        &mut self,
+        nested: super::reachability::Nested<'tu>,
+    ) {
+        let completion = self.begin_completed_checks(nested);
         self.work.push(Work::RestoreFullExpression(
             self.expression_depth,
             self.full_expression_start,
             self.negations_start,
+            completion,
         ));
         self.expression_depth = 0;
         self.negations_start = self.bool_negations.len();

@@ -95,13 +95,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         source: ExpressionInfo<'tu>,
     ) {
         // Clang's `DiagRuntimeBehavior`: only code that may run, outside
-        // unevaluated operands, untaken branches and constant contexts.
+        // unevaluated operands, untaken branches and constant contexts; in
+        // a function the reachability walk decides which code runs.
         if self.tainted
             || self.context.configuration.compiler_identity().rules()
                 != crate::configuration::RuleSet::Clang
             || self.inhibited_evaluations != 0
             || self.constant_contexts != 0
-            || self.functions.dead
+            || self.dead_outside_function()
         {
             return;
         }
@@ -159,23 +160,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         // Only the selected association's, which a generic selection waits
         // for.
         let group = G::ImplicitConstIntFloatConversion;
-        if self.in_seh_handler() {
-            self.warn_if_reachable(
-                source.expression,
-                group,
-                super::super::SemanticErrorKind::ValueWarning(group),
-                site,
-                Some(text),
-            );
-            return;
-        }
-        self.hold_warning(super::super::functions::HeldWarning {
+        self.warn_if_selected(
+            source.expression,
             group,
-            kind: super::super::SemanticErrorKind::ValueWarning(group),
+            super::super::SemanticErrorKind::ValueWarning(group),
             site,
-            name: Some(text),
-            highlights: self.highlights,
-        });
+            Some(text),
+        );
     }
 
     /// Whether `e`, which has no integer constant value, is an integer
