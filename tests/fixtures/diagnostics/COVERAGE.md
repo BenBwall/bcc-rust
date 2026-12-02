@@ -55,7 +55,8 @@ a function's unevaluated operands (`sizeof`, `__alignof__`, `__typeof__`, a
 `_Generic`'s controlling operand, a statement expression in `sizeof`, and a
 `sizeof` in an operand a selection drops), where Clang queues nothing, and the
 warning in the association a `_Generic` does not select and the operand
-`__builtin_choose_expr` does not select; after an error, what Clang queued
+`__builtin_choose_expr` does not select, a statement expression's there
+included; after an error, what Clang queued
 comes out, code that does not run and a dropped association included, but
 nothing from `sizeof`. The three match Clang 23.1.5 byte for byte.
 `sema-asm-operand-return-gcc` pins that GCC's identity

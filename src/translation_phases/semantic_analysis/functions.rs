@@ -795,6 +795,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     self.elide_condition_references(condition);
                     if arm.is_none() {
                         self.functions.selections.unselected = true;
+                        self.functions.selections.dropped = true;
                     }
                 }
                 if let Some(arm) = arm
@@ -2537,6 +2538,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             generics:   self.functions.generic_selections,
             held:       self.functions.held_warnings.len(),
             unselected: false,
+            dropped:    self.functions.selections.dropped,
         };
     }
 
@@ -2597,7 +2599,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// C11: §6.5.1.1p3, p. 79; PDF p. 97. GNU extension: GCC manual, "Other
     /// Builtins".
     pub(super) fn in_selection_operand(&self) -> bool {
-        (self.functions.generic_selections != 0 || self.functions.selections.unselected)
+        (self.functions.generic_selections != 0 || self.functions.selections.dropped)
             && self.inhibited_evaluations == 0
             && !self.unevaluated_context(false)
     }
@@ -3432,6 +3434,9 @@ pub(super) struct Selections {
     held:                  usize,
     /// The code is in an operand a `__builtin_choose_expr` does not select.
     pub(super) unselected: bool,
+    /// The code is in such an operand, or in a statement expression inside
+    /// one ([`Analyzer::in_selection_operand`]).
+    pub(super) dropped:    bool,
 }
 
 /// A break's evaluation context settles after an enclosing sizeof/typeof

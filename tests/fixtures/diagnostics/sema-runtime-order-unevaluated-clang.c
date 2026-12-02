@@ -14,6 +14,7 @@ int unevaluated(int i, unsigned u) {
     r += _Generic(0, int: 1, long: sizeof(give(0)));
     r += _Generic(0, int: 1, long: give(0));
     r += __builtin_choose_expr(1, 3, give(0));
+    r += __builtin_choose_expr(1, 4, ({ take(0); 1; }));
     return r + t + (u < i);
 }
 
