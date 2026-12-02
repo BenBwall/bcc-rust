@@ -2377,14 +2377,49 @@ definitions of each intrinsic, not derived from GCC's or Clang's headers,
 and under bcc's licence. Every intrinsic GCC 15 and Clang 23 declare in
 them is plain C over GNU vector operations (and, for MMX, 8-byte vectors),
 so it compiles and runs on the interpreter, LLVM and the native back end:
-saturating, horizontal and widening arithmetic loop over lanes; conversions
-round by the current rounding mode through `nearbyint` and give the integer
-indefinite value out of range; `min` and `max` keep the second operand for
-NaNs. The exceptions are the SSSE3 and SSE4.x intrinsics with an immediate
-operand (`_mm_alignr_epi8`, `_mm_round_*`, `_mm_floor_*`, `_mm_ceil_*`,
+saturating, horizontal and widening arithmetic loop over lanes. The square
+roots and the conversions to integers are the instructions themselves:
+GCC's `__builtin_ia32_sqrt{ps,pd,ss,sd}` (which Clang 23 lacks: bcc has
+them under the GCC identity on x86 targets, where `__has_builtin` reports
+them as GCC 14's does, and the headers call them under every identity by
+the spelling `__bcc_builtin_ia32_sqrtps` and kin, which `__has_builtin`
+never reports) and the `__builtin_ia32_cvt*2dq` and
+`cvt*2si` builtins, which every back end but WebAssembly lowers, so a
+negative lane leaves `errno` alone, a conversion rounds by MXCSR's mode,
+gives the integer indefinite value for NaN and out of range and raises
+`FE_INVALID` and `FE_INEXACT` as the instruction does (the interpreter
+rounds to nearest and records no flags). The SSE square roots raise their
+flags even for a lane the program never reads, as GCC's do: the LLVM back
+end emits them as assembly it can neither delete nor move past a call.
+Outside `-fsignaling-nans` it folds a root at `-O2` only where every rooted
+lane (each lane of a packed root, lane 0 of `sqrtss` and `sqrtsd`) is a
+constant that is non-negative and not NaN, as Clang folds `llvm.sqrt`,
+giving the root rounded to nearest and dropping the precision exception of
+an inexact one, which GCC 14 keeps. Otherwise the instruction roots every
+lane at run time, as GCC 14's does: in a packed root with a variable,
+negative or NaN lane, a constant lane follows MXCSR's rounding mode and
+raises `FE_INEXACT` where its root is inexact, where Clang folds that lane
+alone. Both are conforming, since bcc does not implement `FENV_ACCESS ON`
+and without it the flags a program tests and the modes it runs under are
+undefined (C99 §7.6.1p2, p. 189). Under `-fsignaling-nans` the instruction
+runs for every operand, constants included, as GCC 14's does. bcc
+accepts `#pragma STDC FENV_ACCESS ON` but does not implement it (C99
+§7.6.1p2): its optimizers assume the default floating-point environment, so
+at `-O2` a conversion, a division or a `__builtin_elementwise_sqrt` whose
+result is unused may be deleted together with the flags it would raise
+(Clang 23 keeps the division and the generic square root under the pragma
+but also drops an unused `_mm_cvtps_epi32`). Under the GCC identity's
+`-fsignaling-nans` the LLVM back end keeps the conversions and the generic
+square roots too, though bcc's optimizer still deletes an unused division.
+`_mm256_sqrt_ps` and `_mm256_sqrt_pd` remain
+`__builtin_elementwise_sqrt`, as in Clang's `<avxintrin.h>`; `min` and
+`max` keep the second operand for NaNs; the string comparisons
+(`_mm_cmpistri` and family) follow the SDM's PCMPxSTRx definition.
+The SSSE3 and SSE4.x intrinsics with an immediate operand are not plain C
+either (`_mm_alignr_epi8`, `_mm_round_*`, `_mm_floor_*`, `_mm_ceil_*`,
 `_mm_blend_*`, `_mm_dp_*`, `_mm_insert_*`, `_mm_extract_epi8`,
 `_mm_mpsadbw_epu8` and the string comparisons `_mm_cmpistr*` and
-`_mm_cmpestr*`), which are macros over the GCC/Clang builtin, as Clang's are,
+`_mm_cmpestr*`): they are macros over the GCC/Clang builtin, as Clang's are,
 and lower to the instruction (`roundps`, `pcmpistri`) or its lanes on every
 back end; `_mm_round_ps` with `_MM_FROUND_NO_EXC` clear raises inexact as
 ROUNDPS does. Any other intrinsic with an immediate operand is a macro that

@@ -280,6 +280,22 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
             | B::X86Roundpd256 => named(Intrinsic::RoundPd256),
             | B::X86Roundss => named(Intrinsic::RoundSs),
             | B::X86Roundsd => named(Intrinsic::RoundSd),
+            | B::X86Sqrtps | B::X86BccSqrtps => named(Intrinsic::SqrtPsStrict),
+            | B::X86Sqrtpd | B::X86BccSqrtpd => named(Intrinsic::SqrtPdStrict),
+            | B::X86Sqrtss | B::X86BccSqrtss => named(Intrinsic::SqrtSsStrict),
+            | B::X86Sqrtsd | B::X86BccSqrtsd => named(Intrinsic::SqrtSdStrict),
+            | B::X86Cvtps2dq => named(Intrinsic::CvtPs2dq),
+            | B::X86Cvtpd2dq => named(Intrinsic::CvtPd2dq),
+            | B::X86Cvttps2dq => named(Intrinsic::CvttPs2dq),
+            | B::X86Cvttpd2dq => named(Intrinsic::CvttPd2dq),
+            | B::X86Cvtss2si => named(Intrinsic::CvtSs2si),
+            | B::X86Cvtss2si64 => named(Intrinsic::CvtSs2si64),
+            | B::X86Cvtsd2si => named(Intrinsic::CvtSd2si),
+            | B::X86Cvtsd2si64 => named(Intrinsic::CvtSd2si64),
+            | B::X86Cvttss2si => named(Intrinsic::CvttSs2si),
+            | B::X86Cvttss2si64 => named(Intrinsic::CvttSs2si64),
+            | B::X86Cvttsd2si => named(Intrinsic::CvttSd2si),
+            | B::X86Cvttsd2si64 => named(Intrinsic::CvttSd2si64),
             | B::X86Cvtps2dq256 => named(Intrinsic::CvtPs2dq256),
             | B::X86Cvtpd2dq256 => named(Intrinsic::CvtPd2dq256),
             | B::X86Cvttps2dq256 => named(Intrinsic::CvttPs2dq256),
@@ -395,6 +411,10 @@ pub(crate) const fn expands(id: BuiltinId) -> bool {
             | B::X86Aesenclast128
             | B::X86Aesimc128
             | B::X86Aeskeygenassist128
+            | B::X86BccSqrtpd
+            | B::X86BccSqrtps
+            | B::X86BccSqrtsd
+            | B::X86BccSqrtss
             | B::X86Blendpd
             | B::X86Blendpd256
             | B::X86Blendps
@@ -407,11 +427,23 @@ pub(crate) const fn expands(id: BuiltinId) -> bool {
             | B::X86Cmpps256
             | B::X86Cmpsd
             | B::X86Cmpss
+            | B::X86Cvtpd2dq
             | B::X86Cvtpd2dq256
             | B::X86Cvtpd2ps256
+            | B::X86Cvtps2dq
             | B::X86Cvtps2dq256
+            | B::X86Cvtsd2si
+            | B::X86Cvtsd2si64
+            | B::X86Cvtss2si
+            | B::X86Cvtss2si64
+            | B::X86Cvttpd2dq
             | B::X86Cvttpd2dq256
+            | B::X86Cvttps2dq
             | B::X86Cvttps2dq256
+            | B::X86Cvttsd2si
+            | B::X86Cvttsd2si64
+            | B::X86Cvttss2si
+            | B::X86Cvttss2si64
             | B::X86Dppd
             | B::X86Dpps
             | B::X86Dpps256
@@ -566,6 +598,10 @@ pub(crate) const fn expands(id: BuiltinId) -> bool {
             | B::X86Shufpd256
             | B::X86Shufps
             | B::X86Shufps256
+            | B::X86Sqrtpd
+            | B::X86Sqrtps
+            | B::X86Sqrtsd
+            | B::X86Sqrtss
             | B::X86Undef256
             | B::X86VecExtV16hi
             | B::X86VecExtV16qi

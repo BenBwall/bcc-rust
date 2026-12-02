@@ -66,13 +66,23 @@ impl BuiltinDescriptor {
         configuration: crate::configuration::CompilerConfiguration,
     ) -> bool {
         self.availability.accepted(configuration)
-            && !(matches!(
-                self.operation,
-                BuiltinOperation::ReadTimestamp | BuiltinOperation::X86Instruction(_)
-            ) && matches!(
-                configuration.target(),
-                crate::target::Target::Wasm32Unknown | crate::target::Target::Wasm32Wasi
-            ))
+            && !(self.x86_only()
+                && matches!(
+                    configuration.target(),
+                    crate::target::Target::Wasm32Unknown | crate::target::Target::Wasm32Wasi
+                ))
+    }
+
+    /// Whether only an x86 target has the builtin: an x86 instruction, and
+    /// GCC's own x86 builtins, such as `__builtin_ia32_sqrtps`, which GCC has
+    /// for x86 alone. The x86 builtins Clang's headers call keep their
+    /// registry entries on WebAssembly, where the back end refuses a call.
+    fn x86_only(&self) -> bool {
+        matches!(
+            self.operation,
+            BuiltinOperation::ReadTimestamp | BuiltinOperation::X86Instruction(_)
+        ) || (matches!(self.operation, BuiltinOperation::Family(BuiltinFamily::X86))
+            && self.availability.feature == Some(Feature::GccOnlyBuiltins))
     }
 }
 
@@ -86,6 +96,11 @@ pub(crate) enum NamingPolicy {
     /// A Microsoft compiler intrinsic, which Clang provides only with
     /// Microsoft extensions (`__debugbreak`).
     Microsoft,
+    /// A spelling of bcc's own that only its headers call, such as
+    /// `__bcc_builtin_ia32_sqrtps`: a call takes it as a reserved one, but
+    /// `__has_builtin` never advertises it, so that a program's queries
+    /// answer as GCC's and Clang's do.
+    Internal,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

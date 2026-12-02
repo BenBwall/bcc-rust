@@ -11,14 +11,16 @@
 //! whose features include AVX gets the VEX forms, as GCC and Clang emit
 //! there; a 32-byte vector needs them, and a `vzeroupper` follows, since
 //! nothing else here keeps a value in the YMM registers' upper halves and
-//! the SSE code after it would otherwise pay for the transition. The scalar
-//! square roots compute on the values' own registers, and `xgetbv` reads its
-//! index from `%ecx` and its result from `%edx:%eax`. `powi` calls the
-//! runtime, as LLVM's code generator does.
+//! the SSE code after it would otherwise pay for the transition; a function
+//! without AVX takes a 32-byte square root as two `sqrtps` on its halves.
+//! The scalar square roots compute on the values' own registers, the scalar
+//! conversions (`cvtss2si`) read lane 0 of the loaded vector into an integer
+//! register, and `xgetbv` reads its index from `%ecx` and its result from
+//! `%edx:%eax`. `powi` calls the runtime, as LLVM's code generator does.
 //!
 //! Intel SDM Vol. 2A and 2B name each instruction ("AESENC", "PCLMULQDQ",
-//! "ROUNDPS", "CVTPS2DQ", "RCPPS", "SQRTSS", "PCMPISTRI", "VZEROUPPER",
-//! "XGETBV").
+//! "ROUNDPS", "CVTPS2DQ", "CVTSS2SI", "RCPPS", "SQRTPS", "SQRTSS",
+//! "PCMPISTRI", "VZEROUPPER", "XGETBV").
 
 use super::{
     Selector,
@@ -33,6 +35,7 @@ use crate::{
         AluOp,
         Cond,
         MInst,
+        Mem,
         Operand,
         PReg,
         Reg,
@@ -106,6 +109,26 @@ impl Selector<'_, '_, '_> {
                 all: intrinsic == Intrinsic::Vzeroall,
             }),
             | Intrinsic::Xgetbv => self.xgetbv(operands[0], result),
+            | Intrinsic::CvtSs2si
+            | Intrinsic::CvtSs2si64
+            | Intrinsic::CvtSd2si
+            | Intrinsic::CvtSd2si64
+            | Intrinsic::CvttSs2si
+            | Intrinsic::CvttSs2si64
+            | Intrinsic::CvttSd2si
+            | Intrinsic::CvttSd2si64 => self.scalar_conversion(intrinsic, form, operands, result),
+            // `sqrtss` and `sqrtsd` have no VEX form here: the SSE one on
+            // the operand's own register keeps its other lanes.
+            | Intrinsic::SqrtSsStrict | Intrinsic::SqrtSdStrict => {
+                let op = vector_op(intrinsic);
+                self.vector_operation(op, VectorForm::Sse, 0, operands, destination);
+            },
+            // Without AVX, a 32-byte square root is one on each half, as
+            // LLVM legalizes `llvm.sqrt.v8f32` for SSE.
+            | Intrinsic::SqrtPs256 | Intrinsic::SqrtPd256 if !self.avx => {
+                let destination = destination.expect("a square root has a vector result");
+                return self.halved(vector_op(intrinsic), operands[0], destination);
+            },
             | _ => match string_comparison(intrinsic) {
                 | Some((op, flag)) =>
                     self.string_comparison(op, flag, form, immediate, operands, destination, result),
@@ -168,13 +191,77 @@ impl Selector<'_, '_, '_> {
             dst: first,
             src,
         });
-        let stored = if op.narrows() {
+        let stored = if op.narrows() && form == VectorForm::Vex256 {
             VectorForm::Vex128
         } else {
             form
         };
         let destination = destination.expect("a vector operation has a vector result");
         self.store_vector(stored, first, destination);
+    }
+
+    /// `op` without AVX on each 16-byte half of the 32-byte vector `source`
+    /// addresses, the results stored through `destination`.
+    fn halved(&mut self, op: VectorOp, source: Value, destination: Value) {
+        let register = Reg::Phys(PReg::Xmm0);
+        let from = self.address(source);
+        let to = self.address(destination);
+        for half in [0, 16] {
+            let at = |mem: Mem| Mem {
+                disp: mem.disp + half,
+                ..mem
+            };
+            self.emit(MInst::VectorMove {
+                form: VectorForm::Sse,
+                load: true,
+                reg:  register,
+                mem:  at(from),
+            });
+            self.emit(MInst::Vector {
+                op,
+                form: VectorForm::Sse,
+                imm: 0,
+                dst: register,
+                src: register,
+            });
+            self.emit(MInst::VectorMove {
+                form: VectorForm::Sse,
+                load: false,
+                reg:  register,
+                mem:  at(to),
+            });
+        }
+    }
+
+    /// Lane 0 of the vector `operands[0]` addresses converted to an integer
+    /// (`cvtss2si` and its kin) as `result`.
+    fn scalar_conversion(
+        &mut self,
+        intrinsic: Intrinsic,
+        form: VectorForm,
+        operands: &[Value],
+        result: Option<Value>,
+    ) {
+        let (float, int, truncate) = match intrinsic {
+            | Intrinsic::CvtSs2si => (Width::B32, Width::B32, false),
+            | Intrinsic::CvtSs2si64 => (Width::B32, Width::B64, false),
+            | Intrinsic::CvtSd2si => (Width::B64, Width::B32, false),
+            | Intrinsic::CvtSd2si64 => (Width::B64, Width::B64, false),
+            | Intrinsic::CvttSs2si => (Width::B32, Width::B32, true),
+            | Intrinsic::CvttSs2si64 => (Width::B32, Width::B64, true),
+            | Intrinsic::CvttSd2si => (Width::B64, Width::B32, true),
+            | _ => (Width::B64, Width::B64, true),
+        };
+        let src = Reg::Phys(PReg::Xmm0);
+        self.load_vector(form, src, operands[0]);
+        let dst = self.result_reg(result);
+        self.emit(MInst::FloatToInt {
+            float,
+            int,
+            truncate,
+            dst,
+            src,
+        });
     }
 
     /// A string comparison of the vectors `operands` address (with the
@@ -298,10 +385,14 @@ fn vector_op(intrinsic: Intrinsic) -> VectorOp {
         | Intrinsic::RoundPd | Intrinsic::RoundPd256 => VectorOp::RoundPd,
         | Intrinsic::RoundSs => VectorOp::RoundSs,
         | Intrinsic::RoundSd => VectorOp::RoundSd,
-        | Intrinsic::CvtPs2dq256 => VectorOp::CvtPs2dq,
-        | Intrinsic::CvtPd2dq256 => VectorOp::CvtPd2dq,
-        | Intrinsic::CvttPs2dq256 => VectorOp::CvttPs2dq,
-        | Intrinsic::CvttPd2dq256 => VectorOp::CvttPd2dq,
+        | Intrinsic::CvtPs2dq | Intrinsic::CvtPs2dq256 => VectorOp::CvtPs2dq,
+        | Intrinsic::CvtPd2dq | Intrinsic::CvtPd2dq256 => VectorOp::CvtPd2dq,
+        | Intrinsic::CvttPs2dq | Intrinsic::CvttPs2dq256 => VectorOp::CvttPs2dq,
+        | Intrinsic::CvttPd2dq | Intrinsic::CvttPd2dq256 => VectorOp::CvttPd2dq,
+        | Intrinsic::SqrtPs | Intrinsic::SqrtPs256 | Intrinsic::SqrtPsStrict => VectorOp::SqrtPs,
+        | Intrinsic::SqrtPd | Intrinsic::SqrtPd256 | Intrinsic::SqrtPdStrict => VectorOp::SqrtPd,
+        | Intrinsic::SqrtSsStrict => VectorOp::SqrtSs,
+        | Intrinsic::SqrtSdStrict => VectorOp::SqrtSd,
         | other => unreachable!("{other} is no vector operation"),
     }
 }

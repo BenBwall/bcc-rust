@@ -67,6 +67,7 @@ use llvm_sys::{
         LLVMBuildCall2,
         LLVMBuildCast,
         LLVMBuildCondBr,
+        LLVMBuildExtractElement,
         LLVMBuildExtractValue,
         LLVMBuildFCmp,
         LLVMBuildFNeg,
@@ -76,6 +77,7 @@ use llvm_sys::{
         LLVMBuildICmp,
         LLVMBuildInBoundsGEP2,
         LLVMBuildIndirectBr,
+        LLVMBuildInsertElement,
         LLVMBuildInsertValue,
         LLVMBuildLoad2,
         LLVMBuildPhi,
@@ -979,6 +981,33 @@ impl<'id> Session<'id> {
         // SAFETY: Both handles belong to this session; size has integer type.
         Val(
             unsafe { LLVMBuildArrayAlloca(self.builder, ty.0, size.0, c"".as_ptr()) },
+            PhantomData,
+        )
+    }
+
+    /// Lane `index` of the vector `vector`.
+    pub(super) fn extract_element(&self, vector: Val<'id>, index: Val<'id>) -> Val<'id> {
+        // SAFETY: The type system ties handles to this live session; callers
+        // pass a vector and an integer index.
+        Val(
+            unsafe { LLVMBuildExtractElement(self.builder, vector.0, index.0, c"".as_ptr()) },
+            PhantomData,
+        )
+    }
+
+    /// The vector `vector` with lane `index` replaced by `value`.
+    pub(super) fn insert_element(
+        &self,
+        vector: Val<'id>,
+        value: Val<'id>,
+        index: Val<'id>,
+    ) -> Val<'id> {
+        // SAFETY: The type system ties handles to this live session; callers
+        // pass a vector, a value of its lane type and an integer index.
+        Val(
+            unsafe {
+                LLVMBuildInsertElement(self.builder, vector.0, value.0, index.0, c"".as_ptr())
+            },
             PhantomData,
         )
     }
@@ -2305,6 +2334,15 @@ impl Session<'_> {
     /// Whether `asm` text and what LLVM writes are in Intel syntax.
     pub(super) const fn intel_syntax(&self) -> bool {
         self.code.intel_syntax
+    }
+
+    /// Whether a function with the `target` features `features`, else the
+    /// command line's, has AVX, and so the VEX instruction forms.
+    pub(super) const fn avx(&self, features: Option<crate::target::CodeFeatures>) -> bool {
+        match features {
+            | Some(features) => features.avx(),
+            | None => self.code.x86_features.avx(),
+        }
     }
 
     pub(super) fn append_module_asm(&self, text: &str) {

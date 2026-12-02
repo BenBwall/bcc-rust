@@ -104,7 +104,7 @@ type Row = (&'static str, u8, u8, u8, bool, bool, Long, bool);
 
 /// The instructions by their SSE mnemonic.
 #[rustfmt::skip]
-const TABLE: [Row; 23] = [
+const TABLE: [Row; 25] = [
     // name, pp, map, opcode, imm, binary, long, has_vex
     ("aesenc",          1, 2, 0xDC, false, true,  Long::None,   true),
     ("aesenclast",      1, 2, 0xDD, false, true,  Long::None,   true),
@@ -125,6 +125,8 @@ const TABLE: [Row; 23] = [
     ("rsqrtps",         0, 1, 0x52, false, false, Long::Same,   true),
     ("sqrtss",          2, 1, 0x51, false, false, Long::None,   false),
     ("sqrtsd",          3, 1, 0x51, false, false, Long::None,   false),
+    ("sqrtps",          0, 1, 0x51, false, false, Long::Same,   true),
+    ("sqrtpd",          1, 1, 0x51, false, false, Long::Same,   true),
     ("pcmpestrm",       1, 3, 0x60, true,  false, Long::None,   true),
     ("pcmpestri",       1, 3, 0x61, true,  false, Long::None,   true),
     ("pcmpistrm",       1, 3, 0x62, true,  false, Long::None,   true),

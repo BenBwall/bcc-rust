@@ -481,6 +481,16 @@ pub(super) const BUILTINS: &[BuiltinDescriptor] = &[
     x86(Id::X86Vzeroall, "__builtin_ia32_vzeroall", VOID, &[], &[]),
     x86(Id::X86Vzeroupper, "__builtin_ia32_vzeroupper", VOID, &[], &[]),
     x86(Id::X86Xgetbv, "__builtin_ia32_xgetbv", ULLONG, &[UINT], &[P]),
+    // GCC's square roots, which Clang 23 lacks, and the spellings bcc's
+    // headers call for them (`GCC_ONLY` in the generator).
+    gcc_x86(Id::X86Sqrtpd, "__builtin_ia32_sqrtpd", V2_DOUBLE, &[V2_DOUBLE], &[P]),
+    gcc_x86(Id::X86Sqrtps, "__builtin_ia32_sqrtps", V4_FLOAT, &[V4_FLOAT], &[P]),
+    gcc_x86(Id::X86Sqrtsd, "__builtin_ia32_sqrtsd", V2_DOUBLE, &[V2_DOUBLE], &[P]),
+    gcc_x86(Id::X86Sqrtss, "__builtin_ia32_sqrtss", V4_FLOAT, &[V4_FLOAT], &[P]),
+    header_x86(Id::X86BccSqrtpd, "__bcc_builtin_ia32_sqrtpd", V2_DOUBLE, &[V2_DOUBLE], &[P]),
+    header_x86(Id::X86BccSqrtps, "__bcc_builtin_ia32_sqrtps", V4_FLOAT, &[V4_FLOAT], &[P]),
+    header_x86(Id::X86BccSqrtsd, "__bcc_builtin_ia32_sqrtsd", V2_DOUBLE, &[V2_DOUBLE], &[P]),
+    header_x86(Id::X86BccSqrtss, "__bcc_builtin_ia32_sqrtss", V4_FLOAT, &[V4_FLOAT], &[P]),
 ];
 
 /// Header calls owned by the scalar shard, with the Clang signature each
@@ -524,6 +534,36 @@ const fn x86(
         operation: BuiltinOperation::Family(BuiltinFamily::X86),
         library: None,
     }
+}
+
+/// One of GCC's own x86 builtins, which Clang lacks: only the GCC identity
+/// has it, and only on an x86 target (`BuiltinDescriptor::accepted`), as
+/// GCC 14's `__has_builtin` and Clang 23's answer.
+const fn gcc_x86(
+    id: Id,
+    spelling: &'static str,
+    result: T,
+    parameters: &'static [T],
+    arguments: &'static [A],
+) -> BuiltinDescriptor {
+    let mut descriptor = x86(id, spelling, result, parameters, arguments);
+    descriptor.availability.feature = Some(Feature::GccOnlyBuiltins);
+    descriptor
+}
+
+/// The spelling of bcc's own under which its headers call one of GCC's x86
+/// builtins under every identity, and which `__has_builtin` never
+/// advertises ([`NamingPolicy::Internal`]).
+const fn header_x86(
+    id: Id,
+    spelling: &'static str,
+    result: T,
+    parameters: &'static [T],
+    arguments: &'static [A],
+) -> BuiltinDescriptor {
+    let mut descriptor = x86(id, spelling, result, parameters, arguments);
+    descriptor.availability.naming = NamingPolicy::Internal;
+    descriptor
 }
 
 /// An operand converted to its prototype parameter.

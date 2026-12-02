@@ -1247,12 +1247,11 @@ impl State<'_> {
             | "-m32" | "-mx32" | "-m16" => self.unsupported(text, "bcc compiles for x86-64 only"),
             | "-traditional" | "-traditional-cpp" =>
                 self.unsupported(text, "bcc has no traditional preprocessor"),
-            | _ =>
-                if let Some((option, operand)) = self.operand(text, rest) {
-                    self.with_operand(option, operand);
-                } else {
-                    self.flag(text);
-                },
+            | _ => match self.operand(text, rest) {
+                | Some((option, Some(operand))) => self.with_operand(option, operand),
+                | Some((_, None)) => {},
+                | None => self.flag(text),
+            },
         }
         None
     }
@@ -1939,12 +1938,13 @@ impl State<'_> {
     }
 
     /// The option and its operand, joined or the next argument, of an
-    /// option that takes one.
+    /// option that takes one: no operand when the command line ends first,
+    /// which it reports as GCC's or Clang's driver does, and only that.
     fn operand<'r>(
         &mut self,
         text: &'r str,
         rest: &mut impl Iterator<Item = &'r OsStr>,
-    ) -> Option<(&'static str, &'r OsStr)> {
+    ) -> Option<(&'static str, Option<&'r OsStr>)> {
         const OTHER: [&str; 16] = [
             "-target",
             "--target",
@@ -1980,15 +1980,19 @@ impl State<'_> {
             | _ => joined,
         };
         if joined.is_empty() {
-            match rest.next() {
-                | Some(operand) => Some((option, operand)),
-                | None => {
+            let operand = rest.next();
+            if operand.is_none() {
+                if self.compiler == Compiler::Clang && self.zig.is_none() {
+                    self.error(format_args!(
+                        "argument to '{option}' is missing (expected 1 value)"
+                    ));
+                } else {
                     self.error(format_args!("missing argument to '{option}'"));
-                    None
-                },
+                }
             }
+            Some((option, operand))
         } else {
-            Some((option, OsStr::new(joined)))
+            Some((option, Some(OsStr::new(joined))))
         }
     }
 

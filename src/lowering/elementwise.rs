@@ -84,6 +84,18 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
             | _ => {},
         }
         if let Some(shape) = self.vector(ty) {
+            if id == BuiltinId::ElementwiseSqrt
+                && let Some(intrinsic) = packed_sqrt(shape.lane, shape.count)
+            {
+                let operand = vector_address(items[0], source)?;
+                let object = self.vector_object(shape, source)?;
+                let args = self.scratch.alloc_slice_copy(&[object, operand]);
+                _ = self.draft.push(Op::Intrinsic(intrinsic, 0, args), None);
+                return Ok(Item {
+                    operand: Operand::Aggregate(object),
+                    ty,
+                });
+            }
             let object = self.vector_object(shape, source)?;
             let mut bases = [object; 2];
             for (base, &item) in bases.iter_mut().zip(items) {
@@ -283,5 +295,19 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
             Operand::Value(self.lane(pointer, value_type, 0))
         };
         Ok(Item { operand, ty })
+    }
+}
+
+/// The square root of a whole SSE or AVX vector of `count` lanes of
+/// `lane`, one instruction as Clang's `llvm.sqrt` on the vector becomes:
+/// `sqrtps`, `sqrtpd` and their 32-byte forms. Other vectors take the
+/// square root lane by lane.
+const fn packed_sqrt(lane: Repr, count: u64) -> Option<Intrinsic> {
+    match (lane, count) {
+        | (Repr::Float { ty: Type::F32 }, 4) => Some(Intrinsic::SqrtPs),
+        | (Repr::Float { ty: Type::F64 }, 2) => Some(Intrinsic::SqrtPd),
+        | (Repr::Float { ty: Type::F32 }, 8) => Some(Intrinsic::SqrtPs256),
+        | (Repr::Float { ty: Type::F64 }, 4) => Some(Intrinsic::SqrtPd256),
+        | _ => None,
     }
 }

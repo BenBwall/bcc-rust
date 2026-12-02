@@ -43,7 +43,7 @@ fn m4_registry_ids_suffixes_and_preprocessing_support_agree() {
             .unwrap();
         }
     }
-    assert_eq!(ids.len(), 924);
+    assert_eq!(ids.len(), 932);
     source.push_str("int following;\n");
     for target in [
         Target::LinuxGnu,
@@ -380,7 +380,12 @@ fn m6_family_descriptors_retain_no_instance_and_keep_their_contracts() {
         );
         if descriptor.type_rule == TypeRule::X86Signature {
             x86 += 1;
-            assert!(descriptor.spelling.starts_with("__builtin_ia32_"));
+            assert!(
+                descriptor.spelling.starts_with("__builtin_ia32_")
+                    || descriptor.spelling.starts_with("__bcc_builtin_ia32_"),
+                "{}",
+                descriptor.spelling
+            );
             assert!(descriptor.signature.prototype && !descriptor.signature.variadic);
             let count = descriptor.signature.parameters.len();
             assert_eq!(descriptor.arguments.len(), count);
@@ -404,7 +409,7 @@ fn m6_family_descriptors_retain_no_instance_and_keep_their_contracts() {
             });
         }
     }
-    assert_eq!((x86, immediates), (385, 111));
+    assert_eq!((x86, immediates), (393, 111));
 }
 
 /// The generated x86 shard merges header calls that name a scalar spelling;
@@ -522,7 +527,9 @@ fn m6_x86_signatures_project_identically_on_every_target() {
                 let mut types = Vec::new();
                 for binding in unit.bindings {
                     let name = context.string_cache.at(binding.name.name);
-                    if !name.starts_with("__builtin_ia32_") {
+                    if !name.starts_with("__builtin_ia32_")
+                        && !name.starts_with("__bcc_builtin_ia32_")
+                    {
                         continue;
                     }
                     let TypeKind::Function {
@@ -542,7 +549,7 @@ fn m6_x86_signatures_project_identically_on_every_target() {
                         builtin_names::spell(unit, context, binding.ty)
                     ));
                 }
-                assert_eq!(types.len(), 385);
+                assert_eq!(types.len(), 393);
                 match &expected {
                     | Some(expected) => assert_eq!(&types, expected, "{target:?}"),
                     | None => expected = Some(types),

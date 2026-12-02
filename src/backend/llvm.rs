@@ -16,6 +16,7 @@ mod api;
 mod debug_info;
 mod function;
 mod global;
+mod square_roots;
 mod symbols;
 mod target;
 
@@ -187,6 +188,7 @@ fn build_module<'m>(
     let debug = debug_builder
         .as_ref()
         .and_then(|builder| debug_info::DebugEmitter::new(module, builder, arena));
+    let square_roots = square_roots::Helpers::default();
     let emitter = Emitter {
         module,
         api,
@@ -198,6 +200,7 @@ fn build_module<'m>(
         labels: &[],
         indirect_returns_twice: module.returns_twice_escapes(),
         strict,
+        square_roots: &square_roots,
     };
     // Bodies first: a relocation may take the address of a labeled block,
     // which exists once its function is built.
@@ -205,6 +208,7 @@ fn build_module<'m>(
     for (id, _) in module.functions() {
         labels.push(emitter.function(id)?);
     }
+    square_roots::define(api, arena, &square_roots);
     let emitter = Emitter {
         labels: &labels,
         ..emitter
@@ -236,6 +240,8 @@ struct Emitter<'a, 'id, 'm, 'ir> {
     indirect_returns_twice: bool,
     /// Floating operations keep their exceptions (`function::strict`).
     strict:                 bool,
+    /// The square-root helpers the functions call ([`square_roots`]).
+    square_roots:           &'a square_roots::Helpers<'id>,
 }
 
 fn uses_pre_abi_signature(module: &Module<'_>) -> bool {
