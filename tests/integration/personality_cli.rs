@@ -13868,7 +13868,8 @@ int g(void) { switch ((enum e)B) { case A: return 1; } return 0; }
     /// `-Xlinker`'s operand goes to the linker as it is and is never read as
     /// an input file, even where it names one that does not exist: a
     /// command line that does not link says nothing about it under GCC, and
-    /// only that `-Xlinker` went unused under Clang and clang-cl.
+    /// only that `-Xlinker` went unused under Clang. clang-cl warns as Clang
+    /// does, which bcc does not model yet: it says nothing.
     #[test]
     fn xlinker_operands_are_not_input_files() {
         let directory = Directory::new();
@@ -13883,7 +13884,7 @@ int g(void) { switch ((enum e)B) { case A: return 1; } return 0; }
             ("--gcc-mode", "-c", String::new()),
             ("", "-c", String::new()),
             ("--clang-mode", "-c", unused("clang")),
-            ("--clang-cl-mode", "/c", unused("clang-cl")),
+            ("--clang-cl-mode", "/c", String::new()),
         ] {
             let output = directory.bcc(mode, &[flag, "a.c", "-Xlinker", "missing.o"]);
             succeeds(&output);
@@ -13959,139 +13960,6 @@ int g(void) { switch ((enum e)B) { case A: return 1; } return 0; }
             assert_eq!(output.status.code(), Some(1), "{mode} {operand:?}");
             assert_eq!(stderr(&output), expected, "{mode} {operand:?}");
         }
-    }
-
-    /// clang-cl's driver warns about each linker input a step that does not
-    /// link leaves unused, file or option, in command-line order with the
-    /// options `/clang:` gives last, at the severity of
-    /// `-Wunused-command-line-argument`, after the missing inputs and before
-    /// the arguments no step uses; and a linker option left unused counts as
-    /// an input, so a step with nothing else to do succeeds. Each
-    /// expectation is clang-cl 23.1.5's (`clang --driver-mode=cl
-    /// --target=x86_64-pc-windows-msvc`).
-    #[test]
-    fn clang_cl_reports_unused_linker_inputs_as_clang_cl() {
-        let directory = Directory::new();
-        directory.write("a.c", "int a;\n");
-        directory.write("b.obj", "");
-        let warning = |shown: &str| {
-            format!(
-                "clang-cl: warning: {shown}: 'linker' input unused \
-                 [-Wunused-command-line-argument]\n"
-            )
-        };
-        let error = |shown: &str| {
-            format!(
-                "clang-cl: error: {shown}: 'linker' input unused \
-                 [-Werror,-Wunused-command-line-argument]\n"
-            )
-        };
-        let xlinker = warning("-Xlinker foo");
-        let succeeding: [(&[&str], String); 11] = [
-            (&["/c", "-Xlinker", "foo"], xlinker.clone()),
-            (&["/E", "-Xlinker", "foo"], xlinker.clone()),
-            (&["/P", "-Xlinker", "foo"], xlinker.clone()),
-            (&["/Zs", "-Xlinker", "foo"], xlinker.clone()),
-            (&["/c", "b.obj"], warning("b.obj")),
-            (
-                &["/c", "a.c", "-Xlinker", "foo", "b.obj"],
-                xlinker.clone() + &warning("b.obj"),
-            ),
-            (
-                &["/c", "a.c", "b.obj", "-Xlinker", "foo"],
-                warning("b.obj") + &xlinker,
-            ),
-            (
-                &["/c", "/clang:-Wl,-y", "b.obj", "a.c", "-Xlinker", "foo"],
-                warning("b.obj") + &xlinker + &warning("-Wl,-y"),
-            ),
-            (
-                &["/c", "a.c", "-Xlinker", "foo", "/clang:-shared"],
-                xlinker.clone()
-                    + "clang-cl: warning: argument unused during compilation: '-shared' \
-                       [-Wunused-command-line-argument]\n",
-            ),
-            (
-                &[
-                    "/c",
-                    "a.c",
-                    "b.obj",
-                    "-Xlinker",
-                    "foo",
-                    "-Wno-unused-command-line-argument",
-                ],
-                String::new(),
-            ),
-            (
-                &[
-                    "/c",
-                    "a.c",
-                    "b.obj",
-                    "-Xlinker",
-                    "foo",
-                    "-Qunused-arguments",
-                ],
-                String::new(),
-            ),
-        ];
-        for (arguments, expected) in succeeding {
-            let output = directory.bcc("--clang-cl-mode", arguments);
-            succeeds(&output);
-            assert_eq!(stderr(&output), expected, "{arguments:?}");
-        }
-        let failing: [(&[&str], String); 4] = [
-            (
-                &[
-                    "/c",
-                    "a.c",
-                    "b.obj",
-                    "-Xlinker",
-                    "foo",
-                    "-Werror=unused-command-line-argument",
-                ],
-                error("b.obj") + &error("-Xlinker foo"),
-            ),
-            (
-                &["/c", "missing.c", "-Xlinker", "foo"],
-                "clang-cl: error: no such file or directory: 'missing.c'\n".to_owned() + &xlinker,
-            ),
-            (
-                &[
-                    "/c",
-                    "missing.c",
-                    "b.obj",
-                    "-Werror=unused-command-line-argument",
-                ],
-                "clang-cl: error: no such file or directory: 'missing.c'\n".to_owned()
-                    + &error("b.obj"),
-            ),
-            (
-                &[
-                    "/c",
-                    "a.c",
-                    "b.obj",
-                    "-Xlinker",
-                    "foo",
-                    "-Wfatal-errors=unused-command-line-argument",
-                ],
-                "clang-cl: fatal error: b.obj: 'linker' input unused \
-                 [-Wunused-command-line-argument]\n"
-                    .to_owned(),
-            ),
-        ];
-        for (arguments, expected) in failing {
-            let output = directory.bcc("--clang-cl-mode", arguments);
-            assert_eq!(output.status.code(), Some(1), "{arguments:?}");
-            assert_eq!(stderr(&output), expected, "{arguments:?}");
-        }
-        // icx-cl's driver is clang-cl's, after its logo.
-        let output = directory.bcc("--icx-cl-mode", &["/c", "-Xlinker", "foo"]);
-        succeeds(&output);
-        assert!(
-            stderr(&output).ends_with(&warning("-Xlinker foo").replace("clang-cl", "icx-cl")),
-            "{}",
-            stderr(&output)
-        );
     }
 
     /// An option that ends the command line without its operand: GCC and

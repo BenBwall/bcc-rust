@@ -351,9 +351,7 @@ pub(super) fn plan(invocation: &Invocation) -> Result<Plan, MainError> {
     {
         state.object = Some(object);
     }
-    if state.check_inputs(invocation) {
-        return Err(MainError::Reported(1));
-    }
+    state.check_inputs(invocation);
     if state.warn_ignored(invocation, &expanded) {
         return Err(MainError::Reported(1));
     }
@@ -482,14 +480,9 @@ pub(super) fn plan(invocation: &Invocation) -> Result<Plan, MainError> {
         return Ok(plan);
     }
     if state.sources.is_empty() {
-        // clang-cl refuses a command line without inputs, as Clang does,
-        // but a linker option a step that does not link left unused is
-        // one, and the step has nothing to do. `cl` alone prints its usage
-        // to stdout after its banner; with options and no file it stops
-        // with error D8003.
-        if clang_cl && !state.linker_unused.is_empty() {
-            return Ok(plan);
-        }
+        // clang-cl refuses a command line without inputs, as Clang does.
+        // `cl` alone prints its usage to stdout after its banner; with
+        // options and no file it stops with error D8003.
         if clang_cl {
             invocation.error(format_args!("no input files"));
             return Err(MainError::Reported(error_status(invocation.personality)));
@@ -1122,14 +1115,9 @@ struct State {
     /// The arguments clang-cl's driver hands to no job, as it shows them,
     /// which it reports after everything else (`own_options`).
     unused:                  Vec<String>,
-    /// How clang-cl reports [`State::unused`] and the linker inputs a step
-    /// that does not link leaves unused ([`unused_argument_severity`]).
+    /// How clang-cl reports [`State::unused`]
+    /// ([`unused_argument_severity`]).
     unused_severity:         DriverSeverity,
-    /// The linker options a step that does not link leaves unused (`-Xlinker
-    /// foo`, `/clang:-Wl,-x`), as clang-cl shows them, each with how many
-    /// inputs come before it: its driver warns about them in order with the
-    /// unused linker input files ([`State::check_inputs`]).
-    linker_unused:           Vec<(usize, String)>,
     /// The warnings in clang-cl's group `-Woption-ignored` about its own
     /// options, given for each source it compiles (`own_options`).
     option_ignored:          Vec<String>,
@@ -1205,9 +1193,8 @@ struct State {
     ignored:                 Vec<(ClangIgnored, String)>,
     /// The Clang options, each with the values its bare name takes, that
     /// bcc reads differently in different kinds of step, which only the
-    /// whole command line decides ([`State::read_clang_options_by_step`]),
-    /// with how many inputs come before it.
-    clang_by_step:           Vec<(usize, Vec<String>)>,
+    /// whole command line decides ([`State::read_clang_options_by_step`]).
+    clang_by_step:           Vec<Vec<String>>,
     ignore_include_variable: bool,
     /// clang-cl's `/imsvc` directories, in order.
     imsvc:                   Vec<OsString>,
@@ -1247,7 +1234,6 @@ impl Default for State {
             openmp:                  None,
             unused:                  Vec::new(),
             unused_severity:         DriverSeverity::Warning,
-            linker_unused:           Vec::new(),
             option_ignored:          Vec::new(),
             quiet_driver:            false,
             reproducible:            false,
@@ -1778,23 +1764,14 @@ impl State {
     /// compiles it only as `/Tc` or `/Tp` names its language. It leaves a
     /// missing input for the linker to the linker, unless its name starts
     /// with `/`, as a mistyped option's does, and suggests the option one
-    /// edit away from a missing input's name. clang-cl's driver then warns
-    /// about each linker input, file or option, a step that does not link
-    /// leaves unused, in command-line order, even after an input error, at
-    /// the severity of `-Wunused-command-line-argument`. Returns whether a
-    /// fatal error stopped the command line.
-    fn check_inputs(&mut self, invocation: &Invocation) -> bool {
+    /// edit away from a missing input's name.
+    fn check_inputs(&mut self, invocation: &Invocation) {
         let clang_cl = invocation.personality.is_clang_cl();
         let links = !self.compile_only && self.preprocess.is_none() && !self.syntax_only;
         let preprocess = self.preprocess.is_some();
         let mut missing = 0;
         let mut errors = 0;
-        // Each unused linker input file, with its index among the inputs.
-        let mut unused_files = Vec::new();
-        let mut index = 0;
         self.sources.retain_mut(|source| {
-            let position = index;
-            index += 1;
             let path = Path::new(&source.path).display();
             if clang_cl && source.path == "-" && !source.is_c() && !source.cpp {
                 if preprocess {
@@ -1848,7 +1825,9 @@ impl State {
                 );
             }
             if clang_cl && !links {
-                unused_files.push((position, path.to_string()));
+                invocation.warning(format_args!(
+                    "{path}: 'linker' input unused [-Wunused-command-line-argument]"
+                ));
             } else if !clang_cl && self.compile_only {
                 super::print(
                     &format!(
@@ -1861,34 +1840,9 @@ impl State {
             true
         });
         self.errors += errors + missing;
-        if missing != 0 && self.sources.is_empty() && self.linker_unused.is_empty() {
+        if missing != 0 && self.sources.is_empty() {
             invocation.error(format_args!("no input files"));
         }
-        // A file comes after the options before it (`2 * index + 1`), an
-        // option after the files before it (`2 * count`).
-        let mut unused: Vec<(usize, String)> = unused_files
-            .into_iter()
-            .map(|(index, path)| (2 * index + 1, path))
-            .chain(
-                self.linker_unused
-                    .iter()
-                    .map(|(count, shown)| (2 * count, shown.clone())),
-            )
-            .collect();
-        unused.sort_by_key(|(order, _)| *order);
-        let severity = self.unused_severity;
-        for (_, shown) in unused {
-            let message = format!("{shown}: 'linker' input unused");
-            if self.driver_warning(
-                invocation,
-                severity,
-                "unused-command-line-argument",
-                &message,
-            ) {
-                return true;
-            }
-        }
-        false
     }
 
     /// Refuses `/Fo`, `/Fa` or `/Fi` naming a file for several sources, as
@@ -2186,16 +2140,13 @@ impl State {
         } else {
             let readings = ClangStep::ALL.map(|step| bcc_reading(words, step));
             if readings.iter().any(|&reading| reading != readings[0]) {
-                self.clang_by_step.push((
-                    self.sources.len(),
-                    words.iter().map(|&word| word.to_owned()).collect(),
-                ));
+                self.clang_by_step
+                    .push(words.iter().map(|&word| word.to_owned()).collect());
                 return;
             }
             readings[0]
         };
-        let position = self.sources.len();
-        self.apply_clang_reading(invocation, words, reading, position, out);
+        self.apply_clang_reading(invocation, words, reading, out);
     }
 
     /// Reads the Clang options whose reading depends on the kind of step
@@ -2203,10 +2154,9 @@ impl State {
     /// decided it, into `out`.
     fn read_clang_options_by_step(&mut self, invocation: &Invocation, out: &mut Vec<OsString>) {
         let step = self.clang_step();
-        for (position, words) in std::mem::take(&mut self.clang_by_step) {
+        for words in std::mem::take(&mut self.clang_by_step) {
             let words: Vec<&str> = words.iter().map(String::as_str).collect();
-            let reading = bcc_reading(&words, step);
-            self.apply_clang_reading(invocation, &words, reading, position, out);
+            self.apply_clang_reading(invocation, &words, bcc_reading(&words, step), out);
         }
     }
 
@@ -2225,14 +2175,13 @@ impl State {
         }
     }
 
-    /// Takes `words`, a Clang option and its values that `position` inputs
-    /// come before, as `reading` says, into `out` where bcc reads it.
+    /// Takes `words`, a Clang option and its values, as `reading` says,
+    /// into `out` where bcc reads it.
     fn apply_clang_reading(
         &mut self,
         invocation: &Invocation,
         words: &[&str],
         reading: BccReading,
-        position: usize,
         out: &mut Vec<OsString>,
     ) {
         let text = words[0];
@@ -2256,10 +2205,11 @@ impl State {
                 return;
             },
             | BccReading::Inert => return,
-            // A linker option clang-cl's driver hands no step but a link,
-            // reported with the inputs ([`State::check_inputs`]).
+            // A linker option clang-cl's driver hands no step but a link.
             | BccReading::LinkerInputUnused => {
-                self.linker_unused.push((position, shown));
+                invocation.warning(format_args!(
+                    "{text}: 'linker' input unused [-Wunused-command-line-argument]"
+                ));
                 return;
             },
             | BccReading::Shared => {
@@ -2360,9 +2310,8 @@ enum BccReading {
     /// It does nothing in the step, and clang-cl says nothing of it (`-dM`
     /// without `-E`, `-save-temps`).
     Inert,
-    /// `-Wl,` or `-Xlinker` in a step that does not link: clang-cl's driver
-    /// warns that the linker input is unused, with the unused input files;
-    /// bcc warns as it does and drops it.
+    /// `-Wl,` in a step that does not link: clang-cl's driver warns that
+    /// the linker input is unused; bcc warns as it does and drops it.
     LinkerInputUnused,
     /// `-shared` in a link, which makes a DLL.
     Shared,
@@ -2411,13 +2360,6 @@ fn bcc_reading(words: &[&str], step: ClangStep) -> BccReading {
         } else {
             LinkerInputUnused
         };
-    }
-    // `-Xlinker`'s operand goes to a link, as Clang's own does. An empty
-    // one goes on to bcc's driver, which reads it as a linker input of its
-    // own: `icx-cl` drops an empty argument, which changes the word
-    // `-Xlinker` takes.
-    if text == "-Xlinker" && values.len() == 1 && !values[0].is_empty() && step != ClangStep::Link {
-        return LinkerInputUnused;
     }
     // The options whose value bcc's command line checks.
     let valid = |valid: bool| if valid { Read } else { Refused };
@@ -3151,9 +3093,6 @@ mod tests {
             (&["-Wl,-foo"], Compile, LinkerInputUnused),
             (&["-Wl,-foo"], Preprocess, LinkerInputUnused),
             (&["-Wl,-foo"], Link, Refused),
-            (&["-Xlinker", "foo"], Compile, LinkerInputUnused),
-            (&["-Xlinker", "foo"], Syntax, LinkerInputUnused),
-            (&["-Xlinker", "foo"], Link, Read),
             (&["-Wp,-DX"], Preprocess, Refused),
             (&["-Wa,-bogus"], Compile, Refused),
             (&["-sectcreate", "a", "b", "c"], Compile, Unused),
