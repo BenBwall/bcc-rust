@@ -408,13 +408,13 @@ mod tests {
                 "#ifdef ROOT\n",
                 "#include <xmmintrin.h>\n",
                 "#endif\n",
-                "int f(int x) __asm__(\"bcc.sqrtps\");\n",
+                "int f(int x) __asm__(\"__bcc_sqrtps\");\n",
                 "int f(int x) { return x + 5; }\n",
-                "int g(int x) __asm__(\"bcc.vsqrtps\");\n",
+                "int g(int x) __asm__(\"__bcc_vsqrtps\");\n",
                 "int g(int x) { return x * 3; }\n",
-                "static int h(int x) __asm__(\".Lbcc.sqrtps\");\n",
+                "static int h(int x) __asm__(\".L__bcc_sqrtps\");\n",
                 "static int h(int x) { return x - 1; }\n",
-                "static int k(int x) __asm__(\".Lbcc.vsqrtps\");\n",
+                "static int k(int x) __asm__(\".L__bcc_vsqrtps\");\n",
                 "static int k(int x) { return x - 2; }\n",
                 "int main(void) {\n",
                 "#ifdef ROOT\n",
@@ -428,7 +428,7 @@ mod tests {
         .unwrap();
         let source = source.to_str().unwrap();
         // `--llvm-codegen-only` keeps the helpers out of line, where a
-        // private one would be written `.Lbcc.sqrtps` beside `h`.
+        // private one would be written `.L__bcc_sqrtps` beside `h`.
         for signaling in [&[][..], &["-fsignaling-nans"], &["--llvm-codegen-only"]] {
             for level in ["-O0", "-O2"] {
                 for (define, avx) in [("-UROOT", ""), ("-DROOT", ""), ("-DROOT", "-mavx")] {
@@ -448,7 +448,7 @@ mod tests {
                         text(&assembly.stderr)
                     );
                     let assembly = text(&assembly.stdout);
-                    for name in ["bcc.sqrtps", "bcc.vsqrtps"] {
+                    for name in ["__bcc_sqrtps", "__bcc_vsqrtps"] {
                         assert!(
                             assembly.contains(&format!(".globl\t{name}\n")),
                             "{context} {name}:\n{assembly}"

@@ -4,11 +4,15 @@
 //!
 //! The back end keeps the handle of each helper it creates ([`Helpers`])
 //! and defines those alone, never looking one up by name: a C function may
-//! claim any assembler label (`__asm__("bcc.sqrtps")`), and LLVM then gives
+//! claim any assembler label (`__asm__("__bcc_sqrtps")`), and LLVM then gives
 //! the helper another name. The linkage is internal, not private: a
 //! private symbol is written as `.L` and its name, which a C label can
-//! spell too (`__asm__(".Lbcc.sqrtps")`) where LLVM never compares them,
+//! spell too (`__asm__(".L__bcc_sqrtps")`) where LLVM never compares them,
 //! while an internal one keeps the name LLVM made unique in the module.
+//! Names inside file-scope `asm` are text LLVM never sees, so the helpers
+//! take names the implementation reserves (`__bcc_`; C99 §7.1.3p1, p. 166;
+//! PDF p. 178): only a program that already uses a reserved identifier
+//! there can meet one.
 //!
 //! The instruction itself is side-effecting assembly, so that LLVM keeps the
 //! exceptions of a lane nothing reads, as GCC does
@@ -112,25 +116,25 @@ const ROOTS: [Root; 4] = [
         intrinsic: Intrinsic::SqrtPsStrict,
         mnemonic:  "sqrtps",
         scalar:    false,
-        helpers:   [c"bcc.sqrtps", c"bcc.vsqrtps"],
+        helpers:   [c"__bcc_sqrtps", c"__bcc_vsqrtps"],
     },
     Root {
         intrinsic: Intrinsic::SqrtPdStrict,
         mnemonic:  "sqrtpd",
         scalar:    false,
-        helpers:   [c"bcc.sqrtpd", c"bcc.vsqrtpd"],
+        helpers:   [c"__bcc_sqrtpd", c"__bcc_vsqrtpd"],
     },
     Root {
         intrinsic: Intrinsic::SqrtSsStrict,
         mnemonic:  "sqrtss",
         scalar:    true,
-        helpers:   [c"bcc.sqrtss", c"bcc.vsqrtss"],
+        helpers:   [c"__bcc_sqrtss", c"__bcc_vsqrtss"],
     },
     Root {
         intrinsic: Intrinsic::SqrtSdStrict,
         mnemonic:  "sqrtsd",
         scalar:    true,
-        helpers:   [c"bcc.sqrtsd", c"bcc.vsqrtsd"],
+        helpers:   [c"__bcc_sqrtsd", c"__bcc_vsqrtsd"],
     },
 ];
 

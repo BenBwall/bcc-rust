@@ -3571,7 +3571,7 @@ writes memory it does not name, and it is never removed.
   `llvm.experimental.constrained.sqrt` is allowed only in a `strictfp`
   function whose floating operations are all constrained (LangRef,
   "Constrained Floating-Point Intrinsics"). Outside `-fsignaling-nans` each
-  is a call of an internal `alwaysinline` helper (`bcc.sqrtps`, `bcc.vsqrtps`
+  is a call of an internal `alwaysinline` helper (`__bcc_sqrtps`, `__bcc_vsqrtps`
   and kin, `backend/llvm/square_roots.rs`; LLVM renames one whose name a C
   function's assembler label holds, and the back end defines the helpers
   by the handles it created, never by name) that takes `llvm.sqrt` instead
