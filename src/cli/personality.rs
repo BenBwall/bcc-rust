@@ -269,8 +269,9 @@ impl Personality {
         Some((personality, target))
     }
 
-    /// What diagnostics call the driver.
-    const fn name(self) -> &'static str {
+    /// What diagnostics call the driver, and what the personality names
+    /// bcc's driver with `--driver-name`.
+    pub(super) const fn name(self) -> &'static str {
         match self {
             | Self::Gcc => "gcc",
             | Self::Clang => "clang",

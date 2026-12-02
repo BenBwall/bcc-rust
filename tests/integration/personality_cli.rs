@@ -13865,6 +13865,136 @@ int g(void) { switch ((enum e)B) { case A: return 1; } return 0; }
         }
     }
 
+    /// `-Xlinker`'s operand goes to the linker as it is and is never read as
+    /// an input file, even where it names one that does not exist: a
+    /// command line that does not link says nothing about it under GCC, and
+    /// only that `-Xlinker` went unused under Clang. clang-cl warns as Clang
+    /// does, which bcc does not model yet: it says nothing.
+    #[test]
+    fn xlinker_operands_are_not_input_files() {
+        let directory = Directory::new();
+        directory.write("a.c", "int a;\n");
+        let unused = |driver: &str| {
+            format!(
+                "{driver}: warning: -Xlinker missing.o: 'linker' input unused \
+                 [-Wunused-command-line-argument]\n"
+            )
+        };
+        for (mode, flag, expected) in [
+            ("--gcc-mode", "-c", String::new()),
+            ("", "-c", String::new()),
+            ("--clang-mode", "-c", unused("clang")),
+            ("--clang-cl-mode", "/c", String::new()),
+        ] {
+            let output = directory.bcc(mode, &[flag, "a.c", "-Xlinker", "missing.o"]);
+            succeeds(&output);
+            assert_eq!(stderr(&output), expected, "{mode}");
+        }
+        // Nor is it an input the output may not replace: the object can be
+        // written again, as GCC and Clang rewrite it.
+        for _ in 0..2 {
+            let output =
+                directory.bcc("--gcc-mode", &["-c", "a.c", "-o", "a.o", "-Xlinker", "a.o"]);
+            succeeds(&output);
+            assert_eq!(stderr(&output), "");
+        }
+        // clang-cl checks the operand against `/Fo` even with `/c`.
+        let output = directory.bcc(
+            "--clang-cl-mode",
+            &["/c", "a.c", "/Foa.o", "-Xlinker", "a.o"],
+        );
+        assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+        // `-Xlinker -Xlinker` passes `-Xlinker` itself; what follows is an
+        // input again.
+        let output = directory.bcc(
+            "--gcc-mode",
+            &["-c", "a.c", "-Xlinker", "-Xlinker", "missing.o"],
+        );
+        assert_eq!(output.status.code(), Some(1));
+        assert!(
+            stderr(&output).contains("missing.o: linker input file not found"),
+            "{}",
+            stderr(&output)
+        );
+        // A file named `-Xlinker` after `--` is an input like any other, and
+        // takes no operand: the input after it is still one.
+        directory.write("-Xlinker", "");
+        directory.write("present.o", "");
+        let output = directory.bcc("", &["-c", "a.c", "--", "-Xlinker", "missing.o"]);
+        assert_eq!(output.status.code(), Some(1));
+        assert_eq!(
+            stderr(&output),
+            "warning: missing.o: linker input file unused because linking not done\nerror: \
+             missing.o: linker input file not found: No such file or directory\n"
+        );
+        let output = directory.bcc("", &["-c", "a.c", "--", "-Xlinker", "present.o"]);
+        succeeds(&output);
+        assert_eq!(
+            stderr(&output),
+            "warning: present.o: linker input file unused because linking not done\n"
+        );
+    }
+
+    /// An empty `-Xlinker` operand, and every operand under `zig cc`, is
+    /// still checked as a linker input file in a step that does not link:
+    /// Intel's drivers drop an empty argument, which changes the word
+    /// `-Xlinker` takes, and zig refuses an operand outside its linker's
+    /// vocabulary, and bcc models neither yet.
+    #[test]
+    fn empty_and_zig_xlinker_operands_are_still_linker_inputs() {
+        let directory = Directory::new();
+        directory.write("a.c", "int a;\n");
+        let not_found = |driver: &str, name: &str| {
+            format!(
+                "{driver}: warning: {name}: linker input file unused because linking not \
+                 done\n{driver}: error: {name}: linker input file not found: No such file or \
+                 directory\n"
+            )
+        };
+        for (mode, flag, operand, expected) in [
+            (
+                "--zig-cc-mode",
+                "-c",
+                "missing.o",
+                not_found("zig", "missing.o"),
+            ),
+            ("--zig-cc-mode", "-c", "", not_found("zig", "")),
+            ("--gcc-mode", "-c", "", not_found("gcc", "")),
+            ("--clang-cl-mode", "/c", "", not_found("clang-cl", "")),
+            (
+                "--icx-mode",
+                "-c",
+                "",
+                "icx: warning: -Xlinker : 'linker' input unused [-Wunused-command-line-argument]\n"
+                    .to_owned()
+                    + &not_found("icx", ""),
+            ),
+        ] {
+            let output = directory.bcc(mode, &[flag, "a.c", "-Xlinker", operand]);
+            assert_eq!(output.status.code(), Some(1), "{mode} {operand:?}");
+            assert_eq!(stderr(&output), expected, "{mode} {operand:?}");
+        }
+    }
+
+    /// An option that ends the command line without its operand: GCC and
+    /// Clang say so in their own words, and only that (GCC 14, Clang 23).
+    #[test]
+    fn missing_operands_are_reported_as_gcc_and_clang_report_them() {
+        let directory = Directory::new();
+        directory.write("a.c", "int a;\n");
+        for (mode, expected) in [
+            ("--gcc-mode", "gcc: error: missing argument to '-Xlinker'\n"),
+            (
+                "--clang-mode",
+                "clang: error: argument to '-Xlinker' is missing (expected 1 value)\n",
+            ),
+        ] {
+            let output = directory.bcc(mode, &["-c", "a.c", "-Xlinker"]);
+            assert_eq!(output.status.code(), Some(1), "{mode}");
+            assert_eq!(stderr(&output), expected, "{mode}");
+        }
+    }
+
     /// Clang reports the linker options and the options of the link that a
     /// command line which does not link leaves unused, the linker inputs
     /// first and in order with the input files, then the other unused

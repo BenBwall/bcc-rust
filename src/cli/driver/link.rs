@@ -97,7 +97,7 @@ pub(super) fn link(args: &Cli, inputs: &[Input<'_>]) -> Result<i32, MainError> {
     let mut executable_stack = false;
     for input in inputs {
         let object = match input {
-            | Input::Link(_) => continue,
+            | Input::Link(_) | Input::LinkerOperand(_) => continue,
             | _ => TemporaryObject::create(output, "o", &arena)
                 .map(|(object, file)| {
                     drop(file);
@@ -156,14 +156,15 @@ pub(super) fn link(args: &Cli, inputs: &[Input<'_>]) -> Result<i32, MainError> {
     // LLD refuses such an object unless told: trampolines of GNU nested
     // functions run on the stack.
     executable_stack |= inputs.iter().any(|input| match input {
-        | Input::Link(option) => needs_executable_stack(Path::new(option)),
+        | Input::Link(option) | Input::LinkerOperand(option) =>
+            needs_executable_stack(Path::new(option)),
         | _ => false,
     }) || temporaries
         .iter()
         .any(|object| needs_executable_stack(object.path()));
     let mut temporaries = temporaries.iter();
     let ordered = inputs.iter().map(|input| match input {
-        | Input::Link(option) => *option,
+        | Input::Link(option) | Input::LinkerOperand(option) => *option,
         | _ => temporaries
             .next()
             .expect("each compiled input has an object")
