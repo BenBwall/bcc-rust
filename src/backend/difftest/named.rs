@@ -25,6 +25,7 @@ use super::generate::Rng;
 use crate::ir::{
     Intrinsic,
     IntrinsicOperand,
+    Type,
 };
 
 /// Vector slots per function.
@@ -372,9 +373,13 @@ impl<'r> Function<'r> {
             operands.join(", ")
         );
         match signature.result {
-            | Some(IntrinsicOperand::Scalar(_)) => {
+            | Some(IntrinsicOperand::Scalar(ty)) => {
                 let result = self.def(format_args!("{text}"));
-                let wide = self.def(format_args!("sext.i64 v{result}"));
+                let wide = if ty == Type::I64 {
+                    result
+                } else {
+                    self.def(format_args!("sext.i64 v{result}"))
+                };
                 let _ = self.def(format_args!("call @printf(v{format}, v{wide})"));
             },
             | Some(vector) => {

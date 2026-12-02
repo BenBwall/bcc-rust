@@ -14,7 +14,10 @@ use std::{
 use clap::ArgMatches;
 
 use super::{
-    super::output_file,
+    super::{
+        output_file,
+        personality::Personality,
+    },
     Cli,
     MainError,
 };
@@ -28,6 +31,10 @@ pub(super) enum Input<'a> {
     Assembly(Assembly<'a>),
     /// An object, archive or library file, or a linker option.
     Link(&'a OsStr),
+    /// The operand of a `-Xlinker` option, which goes to the linker as it
+    /// is: it is never an input file of its own, even where it names one
+    /// or is spelled `-Xlinker`.
+    LinkerOperand(&'a OsStr),
 }
 
 impl<'a> Input<'a> {
@@ -45,7 +52,9 @@ impl<'a> Input<'a> {
             | Self::C(Source::File(path) | Source::Preprocessed(path)) if path != Path::new("-") =>
                 Some(path),
             | Self::Assembly(assembly) => Some(assembly.path),
-            | Self::Link(name) if !name.to_string_lossy().starts_with('-') => Some(Path::new(name)),
+            | Self::Link(name) | Self::LinkerOperand(name)
+                if !name.to_string_lossy().starts_with('-') =>
+                Some(Path::new(name)),
             | _ => None,
         }
     }
@@ -113,17 +122,12 @@ pub(super) fn ordered_inputs<'a>(
     }
     enum Item<'a> {
         File(&'a Path),
-        Link(&'a OsStr),
+        Link(Input<'a>),
         Language(&'a str),
     }
     if let Some(text) = &args.input.input {
         let mut inputs = Vec::from([Input::C(Source::Text(text))]);
-        inputs.extend(
-            args.driver
-                .link_option
-                .iter()
-                .map(|option| Input::Link(option.as_ref())),
-        );
+        inputs.extend(link_options(args));
         return Ok(inputs);
     }
     let indices = |id: &str| matches.indices_of(id).into_iter().flatten();
@@ -132,8 +136,8 @@ pub(super) fn ordered_inputs<'a>(
         .map(|(index, path)| (index, Item::File(path)))
         .chain(
             indices("link_option")
-                .zip(&args.driver.link_option)
-                .map(|(index, option)| (index, Item::Link(option.as_ref()))),
+                .zip(link_options(args))
+                .map(|(index, option)| (index, Item::Link(option))),
         )
         .chain(
             indices("language")
@@ -156,7 +160,7 @@ pub(super) fn ordered_inputs<'a>(
                     | _ => return Err(MainError::LanguageNotRecognized(name.into())),
                 };
             },
-            | Item::Link(option) => inputs.push(Input::Link(option)),
+            | Item::Link(option) => inputs.push(option),
             | Item::File(path) => inputs.push(match language {
                 | Some(Language::C) => Input::C(Source::File(path)),
                 | Some(Language::Preprocessed) => Input::C(Source::Preprocessed(path)),
@@ -170,13 +174,37 @@ pub(super) fn ordered_inputs<'a>(
     }
     if !args.input.link_only
         && inputs.iter().all(|input| {
-            matches!(input, Input::Link(option)
+            matches!(input, Input::Link(option) | Input::LinkerOperand(option)
             if option.to_string_lossy().starts_with('-'))
         })
     {
         return Err(MainError::Driver("no input files"));
     }
     Ok(inputs)
+}
+
+/// The linker options in order, each the command line gave as an option:
+/// the word after `-Xlinker` is its operand, so `-Xlinker -Xlinker x`
+/// passes `-Xlinker` itself and leaves `x` an input again, as GCC reads it.
+/// A file named `-Xlinker` comes from the input files and takes no operand.
+///
+/// An empty operand, and every operand under `zig cc`, stays a linker input
+/// of its own: Intel's drivers drop an empty argument, which changes the
+/// word `-Xlinker` takes, and zig refuses an operand outside its linker's
+/// vocabulary even in a step that does not link. bcc models neither yet.
+fn link_options(args: &Cli) -> impl Iterator<Item = Input<'_>> {
+    // The zig personality names the driver after zig itself.
+    let zig = args.driver.driver_name.as_deref() == Some(Personality::ZigCc.name());
+    let mut operand = false;
+    args.driver.link_option.iter().map(move |option| {
+        let option: &OsStr = option.as_ref();
+        if std::mem::take(&mut operand) && !option.is_empty() && !zig {
+            Input::LinkerOperand(option)
+        } else {
+            operand = option == "-Xlinker";
+            Input::Link(option)
+        }
+    })
 }
 
 /// The input `path` is without `-x`: `-` (stdin), `.c` and `.h` are C, `.i`
@@ -213,7 +241,7 @@ pub(in crate::cli) fn kind(path: &Path) -> InputKind {
         | Input::Assembly(assembly) => InputKind::Assembly {
             preprocessed: assembly.preprocessed(),
         },
-        | Input::Link(_) => InputKind::Link,
+        | Input::Link(_) | Input::LinkerOperand(_) => InputKind::Link,
     }
 }
 
@@ -260,12 +288,24 @@ pub(super) fn output_or_stem(
 /// link from replacing a source, as GCC refuses `gcc a.c b.c -o a.c`. The
 /// comparison is by file identity (device and inode on Unix), so a symbolic
 /// or hard link to an input is refused too. An input that cannot be read is
-/// left for its job to report.
-pub(super) fn check_output(inputs: &[Input<'_>], output: &Path) -> Result<(), MainError> {
+/// left for its job to report. `links` says whether `-Xlinker`'s operand
+/// counts as an input: in a link, and under clang-cl, which checks it even
+/// in a step that does not link.
+pub(super) fn check_output(
+    inputs: &[Input<'_>],
+    output: &Path,
+    links: bool,
+) -> Result<(), MainError> {
     if output == Path::new("-") {
         return Ok(());
     }
-    for path in inputs.iter().filter_map(|input| input.file()) {
+    // `-Xlinker`'s operand is no input of a step that does not link, so
+    // `-c a.c -o a.o -Xlinker a.o` may rewrite `a.o`, as with GCC and
+    // Clang; a link keeps the guard for the files its linker reads.
+    let inputs = inputs
+        .iter()
+        .filter(|input| links || !matches!(input, Input::LinkerOperand(_)));
+    for path in inputs.filter_map(|input| input.file()) {
         if std::fs::metadata(path).is_err() {
             continue;
         }

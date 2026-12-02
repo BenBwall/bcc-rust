@@ -78,7 +78,8 @@ impl Analyzer<'_, '_, '_> {
         let descriptor = crate::builtins::lookup(spelling)?;
         let available = descriptor.accepted(configuration)
             && match descriptor.availability.naming {
-                | crate::builtins::NamingPolicy::Reserved => true,
+                | crate::builtins::NamingPolicy::Reserved
+                | crate::builtins::NamingPolicy::Internal => true,
                 | crate::builtins::NamingPolicy::GnuOrdinary =>
                     configuration.gnu_extensions() && self.library_name(spelling),
                 | crate::builtins::NamingPolicy::Microsoft => configuration.msvc_compatibility(),

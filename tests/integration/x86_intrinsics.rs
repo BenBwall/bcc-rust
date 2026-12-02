@@ -11,6 +11,10 @@
 //! and PCLMULQDQ intrinsics whose builtins lowering expands, against both
 //! GCC's and the pinned Clang's builds, `x86_named_instructions.c` the
 //! named instructions in their SSE and VEX forms and `_xgetbv`, and
+//! `x86_sqrt_conversions.c` the square roots and conversions to integers,
+//! with `errno` and the exception flags, in every rounding mode,
+//! `x86_sqrt_discarded_lanes.c` the flags of square roots whose lanes go
+//! unused,
 //! `avx_target_abi_callee.c` with
 //! `avx_target_abi_caller.c` the vectors of functions whose `target`
 //! attribute turns AVX on, linked with either compiler's half, as
@@ -125,15 +129,7 @@ mod tests {
         )) {
             return;
         }
-        let flags = std::fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
-        let flags: Vec<&str> = flags
-            .lines()
-            .find_map(|line| line.strip_prefix("flags"))
-            .map_or_else(Vec::new, |line| line.split_whitespace().collect());
-        let missing: Vec<&str> = ["aes", "pclmulqdq", "sse4_2", "avx", "xsave"]
-            .into_iter()
-            .filter(|feature| !flags.contains(feature))
-            .collect();
+        let missing = missing_features(&["aes", "pclmulqdq", "sse4_2", "avx", "xsave"]);
         if !missing.is_empty() {
             eprintln!("note: the processor lacks {missing:?}; skipping the named instructions");
             return;
@@ -151,6 +147,654 @@ mod tests {
                 assert_lines(&stdout, &expected, &context);
             }
         }
+    }
+
+    /// The SSE and SSE2 square roots and conversions to integers over
+    /// special inputs in every rounding mode print what GCC's and the
+    /// pinned Clang's builds print: the result's bits, `errno`, which stays
+    /// 0 for a negative square root, and `FE_INVALID` and `FE_INEXACT`. The
+    /// interpreter, which models neither another rounding mode nor the
+    /// flags, runs the program with `NO_FENV`, against references built
+    /// so.
+    #[test]
+    fn sqrt_and_conversions_match_gcc_and_clang() {
+        if !cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        )) {
+            return;
+        }
+        let source = fixture("x86_sqrt_conversions.c");
+        let mut references = vec![("--compiler-identity=clang", "target/llvm/bin/clang")];
+        if Command::new("gcc").arg("--version").output().is_ok() {
+            references.push(("--compiler-identity=gcc", "gcc"));
+        }
+        let interpreted = ["-DNO_FENV"];
+        for (identity, compiler) in references {
+            let expected = build_and_run(compiler, &source, &["-lm"]);
+            assert!(
+                !expected.contains(" e33 "),
+                "{compiler} set errno:\n{expected}"
+            );
+            for (defines, flags) in arms(&interpreted) {
+                let expected = if defines.is_empty() {
+                    expected.clone()
+                } else {
+                    build_and_run(compiler, &source, &[defines, &["-lm"]].concat())
+                };
+                let flags = if flags[0] == "--interpret" {
+                    flags.to_vec()
+                } else {
+                    [flags, &["-lm"]].concat()
+                };
+                let context = format!("{identity} {defines:?} {flags:?}");
+                let stdout = run_arm(identity, &source, defines, &flags, &context);
+                assert_lines(&stdout, &expected, &context);
+            }
+        }
+    }
+
+    /// Each SSE square root raises `FE_INVALID` for a negative lane the
+    /// program never reads, on LLVM and the native back end at -O0 and
+    /// -O2, under both identities, as the pinned Clang's build does, where
+    /// LLVM would delete an `llvm.sqrt` with its unused lanes. Under GCC's
+    /// `-fsignaling-nans` a discarded `_mm_cvtps_epi32` and a generic
+    /// square root keep the flag too.
+    #[test]
+    fn discarded_square_root_lanes_raise_their_exceptions() {
+        if !cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        )) {
+            return;
+        }
+        let source = fixture("x86_sqrt_discarded_lanes.c");
+        let expected = "sqrt_ps 2 1\nsqrt_pd 2 1\nsqrt_ss 2 1\nsqrt_sd 2 1\n";
+        let clang = build_and_run("target/llvm/bin/clang", &source, &["-lm"]);
+        assert_eq!(clang, expected, "the pinned Clang");
+        let signaling = format!("{expected}cvtps2dq 0 1\nelementwise 2 1\n");
+        let arms: [(&str, &[&str], &str); 3] = [
+            ("--compiler-identity=clang", &[], expected),
+            ("--compiler-identity=gcc", &[], expected),
+            (
+                "--compiler-identity=gcc",
+                &["-fsignaling-nans", "-DSIGNALING"],
+                &signaling,
+            ),
+        ];
+        for (identity, extra, expected) in arms {
+            for backend in ["--backend=llvm", "--backend=native"] {
+                for level in ["-O0", "-O2"] {
+                    let flags = [extra, &[backend, level, "-lm"]].concat();
+                    let context = format!("{identity} {flags:?}");
+                    let stdout = run_arm(identity, &source, &[], &flags, &context);
+                    assert_lines(&stdout, expected, &context);
+                }
+            }
+        }
+    }
+
+    /// The native back end emits `_mm_sqrt_ps`, `_mm256_sqrt_ps` (and its
+    /// `double` form) and `_mm_cvtps_epi32` as one instruction each, with no
+    /// call and no other square root or conversion, and splits a 32-byte
+    /// square root in a function without AVX into two `sqrtps`.
+    /// Freestanding, so the headers need no C library.
+    #[test]
+    fn native_square_roots_and_conversions_are_one_instruction() {
+        let source = temporary("one-instruction.c");
+        std::fs::write(
+            &source,
+            concat!(
+                "#include <immintrin.h>\n",
+                "__m128 root(__m128 a) { return _mm_sqrt_ps(a); }\n",
+                "__m128i convert(__m128 a) { return _mm_cvtps_epi32(a); }\n",
+                "__attribute__((target(\"avx\"))) void wide(__m256 *a) { *a = _mm256_sqrt_ps(*a); \
+                 }\n",
+                "__attribute__((target(\"avx\"))) void wide_pd(__m256d *a) { *a = \
+                 _mm256_sqrt_pd(*a); }\n",
+                "typedef float v8 __attribute__((vector_size(32)));\n",
+                "void halves(v8 *a) { *a = __builtin_elementwise_sqrt(*a); }\n",
+            ),
+        )
+        .unwrap();
+        let source = source.to_str().unwrap();
+        for level in ["-O0", "-O2"] {
+            let output = bcc(&[
+                "-ffreestanding",
+                "--backend=native",
+                level,
+                "-S",
+                "-o",
+                "-",
+                source,
+            ]);
+            assert!(output.status.success(), "{level}: {}", text(&output.stderr));
+            let assembly = text(&output.stdout);
+            // -O0 calls the header's intrinsic, whose body holds the
+            // instruction; -O2 inlines it (and keeps its definition).
+            for (function, intrinsic, instruction) in [
+                ("root", "_mm_sqrt_ps", "sqrtps\t%xmm"),
+                ("convert", "_mm_cvtps_epi32", "cvtps2dq\t%xmm"),
+                ("wide", "_mm256_sqrt_ps", "vsqrtps\t%ymm"),
+                ("wide_pd", "_mm256_sqrt_pd", "vsqrtpd\t%ymm"),
+            ] {
+                let mut lines = function_lines(&assembly, function);
+                if calls(&lines) > 0 {
+                    assert_eq!(calls(&lines), 1, "{level} {function}:\n{assembly}");
+                    assert!(
+                        lines
+                            .iter()
+                            .any(|line| line.ends_with(&format!("\t{intrinsic}"))),
+                        "{level} {function}:\n{assembly}"
+                    );
+                    lines = function_lines(&assembly, intrinsic);
+                }
+                let mnemonic = instruction.split('\t').next().unwrap();
+                assert_eq!(
+                    mnemonics(&lines),
+                    [mnemonic],
+                    "{level} {function}:\n{assembly}"
+                );
+                assert_eq!(calls(&lines), 0, "{level} {function}:\n{assembly}");
+                assert!(
+                    lines
+                        .iter()
+                        .any(|line| line.trim_start().starts_with(instruction)),
+                    "{level} {function}:\n{assembly}"
+                );
+            }
+            let halves = function_lines(&assembly, "halves");
+            assert_eq!(mnemonics(&halves), ["sqrtps"; 2], "{level}:\n{assembly}");
+            assert_eq!(calls(&halves), 0, "{level}:\n{assembly}");
+        }
+        std::fs::remove_file(source).unwrap();
+    }
+
+    /// At -O2 outside `-fsignaling-nans`, LLVM folds an SSE square root whose
+    /// rooted lanes are constant, non-negative and not NaN, as it folded
+    /// `sqrtf` of such a constant before the headers took the instruction,
+    /// and keeps the instruction for a negative or NaN lane, a variable
+    /// operand, a constant lane beside a variable one (which GCC roots at
+    /// run time too), at -O0 and under `-fsignaling-nans`.
+    #[test]
+    fn llvm_folds_square_roots_of_nonnegative_constants() {
+        let source = temporary("constant-roots.c");
+        std::fs::write(
+            &source,
+            concat!(
+                "#include <emmintrin.h>\n",
+                "__m128 exact(void) { return _mm_sqrt_ps(_mm_set1_ps(4)); }\n",
+                "__m128 inexact(void) { return _mm_sqrt_ps(_mm_set1_ps(2)); }\n",
+                "__m128d pd(void) { return _mm_sqrt_pd(_mm_set_pd(-0.0, 1e300)); }\n",
+                "__m128 ss(__m128 a) { return _mm_sqrt_ss(_mm_move_ss(a, _mm_set_ss(9))); }\n",
+                "__m128d sd(__m128d a) { return _mm_sqrt_sd(a, _mm_set_sd(2)); }\n",
+                "__m128 negative(void) { return _mm_sqrt_ps(_mm_set_ps(4, 4, 4, -1)); }\n",
+                "__m128 not_a_number(void) { return _mm_sqrt_ps(_mm_set_ps(4, 4, 4, \
+                 __builtin_nanf(\"\"))); }\n",
+                "__m128 ss_negative(__m128 a) { return _mm_sqrt_ss(_mm_move_ss(a, \
+                 _mm_set_ss(-9))); }\n",
+                "__m128 variable(__m128 a) { return _mm_sqrt_ps(a); }\n",
+                "__m128d mixed(double x) { return _mm_sqrt_pd(_mm_set_pd(x, 2)); }\n",
+            ),
+        )
+        .unwrap();
+        let source = source.to_str().unwrap();
+        let folded = ["exact", "inexact", "pd", "ss", "sd"];
+        let kept = [
+            "negative",
+            "not_a_number",
+            "ss_negative",
+            "variable",
+            "mixed",
+        ];
+        for flags in [
+            &["-O2"][..],
+            &["-O2", "-mavx"],
+            &["-O0"],
+            &["-O2", "--compiler-identity=gcc", "-fsignaling-nans"],
+        ] {
+            let mut args = vec!["-ffreestanding", "--backend=llvm", "-S", "-o", "-", source];
+            args.extend_from_slice(flags);
+            let output = bcc(&args);
+            assert!(
+                output.status.success(),
+                "{flags:?}: {}",
+                text(&output.stderr)
+            );
+            let assembly = text(&output.stdout);
+            let folds = flags == ["-O2"] || flags == ["-O2", "-mavx"];
+            for function in folded.iter().chain(&kept) {
+                let lines = function_lines(&assembly, function);
+                let expected = usize::from(!folds || kept.contains(function));
+                assert_eq!(
+                    mnemonics(&lines).len(),
+                    expected,
+                    "{flags:?} {function}:\n{assembly}"
+                );
+                assert_eq!(calls(&lines), 0, "{flags:?} {function}:\n{assembly}");
+            }
+        }
+        std::fs::remove_file(source).unwrap();
+    }
+
+    /// A C function may claim the name a square-root helper of the LLVM
+    /// back end asks for: it keeps its symbol and its body, with and
+    /// without a square root in its unit, at -O0 and -O2, with and without
+    /// AVX and under `-fsignaling-nans`, and LLVM names the helper anew.
+    #[test]
+    fn square_root_helpers_leave_user_symbols_alone() {
+        if !cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        )) {
+            return;
+        }
+        let source = temporary("helper-names.c");
+        std::fs::write(
+            &source,
+            concat!(
+                "#include <stdio.h>\n",
+                "#ifdef ROOT\n",
+                "#include <xmmintrin.h>\n",
+                "#endif\n",
+                "int f(int x) __asm__(\"__bcc_sqrtps\");\n",
+                "int f(int x) { return x + 5; }\n",
+                "int g(int x) __asm__(\"__bcc_vsqrtps\");\n",
+                "int g(int x) { return x * 3; }\n",
+                "static int h(int x) __asm__(\".L__bcc_sqrtps\");\n",
+                "static int h(int x) { return x - 1; }\n",
+                "static int k(int x) __asm__(\".L__bcc_vsqrtps\");\n",
+                "static int k(int x) { return x - 2; }\n",
+                "int main(void) {\n",
+                "#ifdef ROOT\n",
+                "    volatile float nine = 9;\n",
+                "    printf(\"%g\\n\", _mm_cvtss_f32(_mm_sqrt_ps(_mm_set1_ps(nine))));\n",
+                "#endif\n",
+                "    printf(\"%d %d %d %d\\n\", f(1), g(2), h(5), k(5));\n",
+                "}\n",
+            ),
+        )
+        .unwrap();
+        let source = source.to_str().unwrap();
+        // `--llvm-codegen-only` keeps the helpers out of line, where a
+        // private one would be written `.L__bcc_sqrtps` beside `h`.
+        for signaling in [&[][..], &["-fsignaling-nans"], &["--llvm-codegen-only"]] {
+            for level in ["-O0", "-O2"] {
+                for (define, avx) in [("-UROOT", ""), ("-DROOT", ""), ("-DROOT", "-mavx")] {
+                    let mut args = vec!["--backend=llvm", level, define];
+                    args.extend_from_slice(signaling);
+                    args.extend(Some(avx).filter(|avx| !avx.is_empty()));
+                    let context = format!("{args:?}");
+                    let assembly = bcc(&[
+                        &["--compiler-identity=gcc"][..],
+                        &args,
+                        &["-S", "-o", "-", source],
+                    ]
+                    .concat());
+                    assert!(
+                        assembly.status.success(),
+                        "{context}: {}",
+                        text(&assembly.stderr)
+                    );
+                    let assembly = text(&assembly.stdout);
+                    for name in ["__bcc_sqrtps", "__bcc_vsqrtps"] {
+                        assert!(
+                            assembly.contains(&format!(".globl\t{name}\n")),
+                            "{context} {name}:\n{assembly}"
+                        );
+                        let lines = function_lines(&assembly, name);
+                        assert!(
+                            mnemonics(&lines).is_empty(),
+                            "{context} {name}:\n{assembly}"
+                        );
+                    }
+                    if avx.is_empty() {
+                        let expected = if define == "-DROOT" {
+                            "3\n6 6 4 3\n"
+                        } else {
+                            "6 6 4 3\n"
+                        };
+                        let stdout =
+                            run_arm("--compiler-identity=gcc", source, &[], &args, &context);
+                        assert_lines(&stdout, expected, &context);
+                    }
+                }
+            }
+        }
+        std::fs::remove_file(source).unwrap();
+    }
+
+    /// `__has_builtin` reports GCC's square roots only under the GCC
+    /// identity on an x86 target, as GCC 14 and Clang 23 answer, and never
+    /// the spellings bcc's headers call them by.
+    #[test]
+    fn square_root_builtin_queries_answer_as_gcc_and_clang() {
+        let source = temporary("sqrt-queries.c");
+        std::fs::write(
+            &source,
+            concat!(
+                "__has_builtin(__builtin_ia32_sqrtps) __has_builtin(__builtin_ia32_sqrtpd) ",
+                "__has_builtin(__builtin_ia32_sqrtss) __has_builtin(__builtin_ia32_sqrtsd) ",
+                "__has_builtin(__bcc_builtin_ia32_sqrtps) \
+                 __has_builtin(__bcc_builtin_ia32_sqrtsd)\n",
+            ),
+        )
+        .unwrap();
+        let source = source.to_str().unwrap();
+        for identity in ["gcc", "clang", "clang-cl", "msvc", "tcc"] {
+            for target in [
+                "x86_64-unknown-linux-gnu",
+                "x86_64-pc-windows-msvc",
+                "wasm32-unknown-unknown",
+            ] {
+                let output = bcc(&[
+                    &format!("--compiler-identity={identity}"),
+                    &format!("--target={target}"),
+                    "-ffreestanding",
+                    "-E",
+                    "-P",
+                    source,
+                ]);
+                assert!(
+                    output.status.success(),
+                    "{identity} {target}: {}",
+                    text(&output.stderr)
+                );
+                let gcc = if identity == "gcc" && target.starts_with("x86_64") {
+                    "1"
+                } else {
+                    "0"
+                };
+                assert_eq!(
+                    text(&output.stdout).split_whitespace().collect::<Vec<_>>(),
+                    [gcc, gcc, gcc, gcc, "0", "0"],
+                    "{identity} {target}"
+                );
+            }
+        }
+        std::fs::remove_file(source).unwrap();
+    }
+
+    /// The square root and conversion mnemonics among `lines`.
+    fn mnemonics<'a>(lines: &[&'a str]) -> Vec<&'a str> {
+        lines
+            .iter()
+            .filter_map(|line| line.split_whitespace().next())
+            .filter(|mnemonic| mnemonic.contains("sqrt") || mnemonic.contains("cvt"))
+            .collect()
+    }
+
+    /// The number of calls among `lines`.
+    fn calls(lines: &[&str]) -> usize {
+        lines
+            .iter()
+            .filter(|line| line.trim_start().starts_with("call"))
+            .count()
+    }
+
+    /// The lines of the function `name` in `assembly`, after its label up
+    /// to its `.size` directive.
+    fn function_lines<'a>(assembly: &'a str, name: &str) -> Vec<&'a str> {
+        let label = format!("{name}:");
+        let mut lines = assembly.lines().skip_while(|line| *line != label);
+        assert!(lines.next().is_some(), "no function {name}:\n{assembly}");
+        lines
+            .take_while(|line| !line.trim_start().starts_with(".size"))
+            .collect()
+    }
+
+    /// The BMI, BMI2 and LZCNT intrinsics, built with `-mbmi -mbmi2
+    /// -mlzcnt`, print what GCC's and the pinned Clang's builds print, which
+    /// run the instructions, in every arm of [`arms`]: zero operands, BEXTR
+    /// fields and BZHI indexes past the operand's width, and any PDEP or
+    /// PEXT mask. Without a processor feature they need (`abm` is LZCNT),
+    /// the test says so and checks nothing.
+    #[test]
+    fn bmi_and_lzcnt_intrinsics_match_gcc_and_clang() {
+        if !cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        )) {
+            return;
+        }
+        let missing = missing_features(&["bmi1", "bmi2", "abm"]);
+        if !missing.is_empty() {
+            eprintln!("note: the processor lacks {missing:?}; skipping BMI and LZCNT");
+            return;
+        }
+        let source = fixture("x86_bmi_lzcnt.c");
+        let features = ["-mbmi", "-mbmi2", "-mlzcnt"];
+        let mut references = vec![("--compiler-identity=clang", "target/llvm/bin/clang")];
+        if Command::new("gcc").arg("--version").output().is_ok() {
+            references.push(("--compiler-identity=gcc", "gcc"));
+        }
+        for (identity, compiler) in references {
+            let expected = build_and_run(compiler, &source, &features);
+            for (_, flags) in arms(&[]) {
+                let context = format!("{identity} {flags:?}");
+                let stdout = run_arm(identity, &source, &features, flags, &context);
+                assert_lines(&stdout, &expected, &context);
+            }
+        }
+    }
+
+    /// Where each identity offers the BMI, BMI2 and LZCNT intrinsics, as
+    /// GCC 14 and Clang 23 do: Clang lets any caller count leading and
+    /// trailing zeros, and GCC needs each feature for every function, from
+    /// `-m` or a `target` attribute; only Clang has `_mm_tzcnt_*`, and only
+    /// GCC's <x86gprintrin.h> declares them. The MSVC identities take the
+    /// headers, and leave `__lzcnt16` and `__lzcnt64` to the MSVC
+    /// intrinsics. Freestanding, as
+    /// [`immediates_and_m64_follow_each_identity`] is.
+    #[test]
+    fn bmi_and_lzcnt_follow_each_identity() {
+        // The MSVC target with `-fms-extensions` predefines `_MSC_VER`.
+        const MSVC: &str = "--target=x86_64-pc-windows-msvc";
+        const EXTENSIONS: &str = "-fms-extensions";
+        const MSVC_CALL: &str = "-DCALL=_tzcnt_u64(a) + _lzcnt_u64(a) + __lzcnt32(a)";
+        let source = temporary("bmi.c");
+        std::fs::write(
+            &source,
+            r#"#include HEADER
+#if defined(__clang__) && !defined(_MSC_VER)
+unsigned long long relaxed(unsigned long long a) {
+  return _tzcnt_u64(a) + __tzcnt_u16(a) + _tzcnt_u32(a) + _mm_tzcnt_32(a) +
+         _mm_tzcnt_64(a) + _lzcnt_u32(a) + __lzcnt32(a) + _lzcnt_u64(a) +
+         __lzcnt16(a) + __lzcnt64(a);
+}
+#endif
+#ifdef CALL
+unsigned long long f(unsigned long long a, unsigned long long b) {
+  unsigned long long high;
+  (void)high;
+  return CALL;
+}
+#endif
+#if !defined(_MSC_VER) || defined(__clang__)
+__attribute__((target("bmi,bmi2,lzcnt"))) unsigned long long
+g(unsigned long long a, unsigned long long b) {
+  unsigned long long high;
+  return _tzcnt_u64(a) + _blsr_u64(a) + _bextr_u64(a, 1, 2) + _bzhi_u64(a, 3) +
+         _pdep_u64(a, b) + _pext_u64(a, b) + _mulx_u64(a, b, &high) +
+         _lzcnt_u64(a) + __lzcnt32(a);
+}
+#endif
+#if defined(_MSC_VER) && !defined(__clang__)
+/* cl declares no `_mm_tzcnt_32`, so a program may define its own. */
+static int _mm_tzcnt_32(unsigned x) { return x != 0; }
+static long long _mm_tzcnt_64(unsigned long long x) { return x != 0; }
+#endif
+#if defined(_MSC_VER) && (defined(__lzcnt16) || defined(__lzcnt64))
+#error "MSVC's __lzcnt family is not a macro"
+#endif
+"#,
+        )
+        .unwrap();
+        let source = source.to_str().unwrap();
+        let object = temporary("bmi.o");
+        let object = object.to_str().unwrap();
+        let gcc_refusal = |name: &str| {
+            format!(
+                "inlining failed in call to 'always_inline' '{name}': target specific option \
+                 mismatch"
+            )
+        };
+        let clang_refusal = |name: &str, feature: &str| {
+            format!(
+                "always_inline function '{name}' requires target feature '{feature}', but would \
+                 be inlined into function 'f' that is compiled without support for '{feature}'"
+            )
+        };
+        let cases: [(&str, &str, &[&str], Option<String>); 20] = [
+            ("gcc", "immintrin.h", &[], None),
+            ("gcc", "x86gprintrin.h", &[], None),
+            (
+                "gcc",
+                "immintrin.h",
+                &["-DCALL=_tzcnt_u64(a)"],
+                Some(gcc_refusal("_tzcnt_u64")),
+            ),
+            (
+                "gcc",
+                "immintrin.h",
+                &["-DCALL=__lzcnt16(a)"],
+                Some(gcc_refusal("__lzcnt16")),
+            ),
+            (
+                "gcc",
+                "immintrin.h",
+                &["-DCALL=_pext_u64(a, b)"],
+                Some(gcc_refusal("_pext_u64")),
+            ),
+            (
+                "gcc",
+                "immintrin.h",
+                &["-mbmi", "-DCALL=_tzcnt_u64(a) + __andn_u64(a, b)"],
+                None,
+            ),
+            (
+                "gcc",
+                "x86gprintrin.h",
+                &["-mbmi2", "-DCALL=_mulx_u64(a, b, &high)"],
+                None,
+            ),
+            (
+                "gcc",
+                "immintrin.h",
+                &["-mlzcnt", "-DCALL=__lzcnt16(a) + __lzcnt64(a)"],
+                None,
+            ),
+            (
+                "gcc",
+                "immintrin.h",
+                &["-mbmi", "-DCALL=_mm_tzcnt_64(a)"],
+                Some("_mm_tzcnt_64".to_owned()),
+            ),
+            (
+                "clang",
+                "immintrin.h",
+                &["-DCALL=_tzcnt_u64(a) + _lzcnt_u64(a)"],
+                None,
+            ),
+            (
+                "clang",
+                "immintrin.h",
+                &["-DCALL=_blsr_u64(a)"],
+                Some(clang_refusal("__blsr_u64", "bmi")),
+            ),
+            (
+                "clang",
+                "immintrin.h",
+                &["-DCALL=_bextr2_u32(a, b)"],
+                Some(clang_refusal("_bextr2_u32", "bmi")),
+            ),
+            (
+                "clang",
+                "immintrin.h",
+                &["-DCALL=_pdep_u64(a, b)"],
+                Some(clang_refusal("_pdep_u64", "bmi2")),
+            ),
+            (
+                "clang",
+                "immintrin.h",
+                &["-mbmi", "-DCALL=_blsr_u64(a) + _bextr2_u64(a, b)"],
+                None,
+            ),
+            (
+                "clang",
+                "x86intrin.h",
+                &["-mbmi2", "-DCALL=_bzhi_u32(a, b)"],
+                None,
+            ),
+            (
+                "clang",
+                "x86gprintrin.h",
+                &["-mbmi", "-DCALL=_blsr_u64(a)"],
+                Some("_blsr_u64".to_owned()),
+            ),
+            (
+                "clang-cl",
+                "immintrin.h",
+                &[MSVC, EXTENSIONS, MSVC_CALL],
+                None,
+            ),
+            (
+                "clang-cl",
+                "immintrin.h",
+                &[MSVC, EXTENSIONS, "-DCALL=_blsr_u64(a)"],
+                Some(clang_refusal("__blsr_u64", "bmi")),
+            ),
+            ("msvc", "x86intrin.h", &[MSVC, EXTENSIONS], None),
+            ("msvc", "immintrin.h", &[MSVC, EXTENSIONS], None),
+        ];
+        for (identity, header, flags, expected) in cases {
+            let output = bcc(&[
+                &[
+                    &format!("--compiler-identity={identity}"),
+                    &format!("-DHEADER=<{header}>"),
+                    "-ffreestanding",
+                    "-c",
+                    source,
+                    "-o",
+                    object,
+                ][..],
+                flags,
+            ]
+            .concat());
+            let context = format!("{identity} <{header}> {flags:?}");
+            let stderr = text(&output.stderr);
+            assert_eq!(
+                output.status.success(),
+                expected.is_none(),
+                "{context}: {stderr}"
+            );
+            assert!(
+                stderr.contains(expected.as_deref().unwrap_or("")),
+                "{context}: {stderr}"
+            );
+        }
+        std::fs::remove_file(source).unwrap();
+        if Path::new(object).exists() {
+            std::fs::remove_file(object).unwrap();
+        }
+    }
+
+    /// The `/proc/cpuinfo` flags among `features` that the processor lacks.
+    fn missing_features<'a>(features: &[&'a str]) -> Vec<&'a str> {
+        let flags = std::fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
+        let flags: Vec<&str> = flags
+            .lines()
+            .find_map(|line| line.strip_prefix("flags"))
+            .map_or_else(Vec::new, |line| line.split_whitespace().collect());
+        features
+            .iter()
+            .copied()
+            .filter(|feature| !flags.contains(feature))
+            .collect()
     }
 
     /// The bcc arms of the intrinsic programs, with their extra macros:
@@ -522,12 +1166,15 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(_xgetbv(0)), long long), 
     ];
 
     /// The output of `source` built by `compiler` with `extra` arguments
-    /// (macros, more sources and objects) at -O0.
+    /// (macros, more sources, objects and libraries) at -O0. The arguments
+    /// follow `source`, so a library such as `-lm` resolves its references
+    /// under a linker that defaults to `--as-needed`, as Ubuntu's GCC does.
     fn build_and_run(compiler: &str, source: &str, extra: &[&str]) -> String {
         let executable = temporary("reference.exe");
         let built = Command::new(compiler)
+            .arg(source)
             .args(extra)
-            .args([source, "-O0", "-w", "-o"])
+            .args(["-O0", "-w", "-o"])
             .arg(&executable)
             .output()
             .unwrap();

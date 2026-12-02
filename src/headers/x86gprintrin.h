@@ -7,8 +7,12 @@
 #endif
 #include <popcntintrin.h>
 #include <uintrintrin.h>
-/* GCC's umbrella declares `_xgetbv`; Clang's leaves it to <immintrin.h>. */
+/* GCC's umbrella declares BMI, BMI2, LZCNT and `_xgetbv`; Clang's leaves
+   them to <immintrin.h>. */
 #if defined(__GNUC__) && !defined(__clang__)
+#include <bmiintrin.h>
+#include <bmi2intrin.h>
+#include <lzcntintrin.h>
 #include <xsaveintrin.h>
 #endif
 #endif

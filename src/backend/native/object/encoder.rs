@@ -212,15 +212,21 @@ pub(super) fn instruction<'a>(name: &str, args: &'a str) -> Result<Code<'a>> {
             b.reg()?,
             a,
         )?,
-        | "cvttss2si" | "cvttsd2si" => code.rm(
-            if name == "cvttsd2si" {
+        | "cvttss2si" | "cvttsd2si" | "cvtss2si" | "cvtsd2si" => code.rm(
+            if name.ends_with("sd2si") {
                 &[0xF2]
             } else {
                 &[0xF3]
             },
             b.bits()? == 64,
             false,
-            &[0x0F, 0x2C],
+            // `cvtss2si` rounds as MXCSR says; `cvttss2si` truncates. Intel
+            // SDM Vol. 2A, "CVTSS2SI", "CVTTSS2SI".
+            if name.starts_with("cvtt") {
+                &[0x0F, 0x2C]
+            } else {
+                &[0x0F, 0x2D]
+            },
             b.reg()?,
             a,
         )?,
@@ -675,7 +681,7 @@ fn validate(name: &str, args: &str, operands: &[Operand<'_>]) -> Result<()> {
         | "xorps" | "addss" | "addsd" | "subss" | "subsd" | "mulss" | "mulsd" | "divss"
         | "divsd" | "ucomiss" | "ucomisd" | "cvtss2sd" | "cvtsd2ss" => form(&[Xm, Xmm]),
         | "cvtsi2ssl" | "cvtsi2ssq" | "cvtsi2sdl" | "cvtsi2sdq" => form(&[Rm(width(name)?), Xmm]),
-        | "cvttss2si" | "cvttsd2si" => {
+        | "cvttss2si" | "cvttsd2si" | "cvtss2si" | "cvtsd2si" => {
             if !matches!(b.bits()?, 32 | 64) {
                 return Err(Error("unsupported integer conversion width"));
             }

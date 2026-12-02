@@ -2376,10 +2376,43 @@ SSE4.2, with `<crc32intrin.h>`) are bcc's own: written for bcc from Intel's
 definitions of each intrinsic, not derived from GCC's or Clang's headers,
 and under bcc's licence. Every intrinsic GCC 15 and Clang 23 declare in
 them is plain C over GNU vector operations (and, for MMX, 8-byte vectors),
-so it compiles and runs on the interpreter, LLVM and the native back end
-with no x86 builtin lowered: saturating, horizontal and widening arithmetic
-loop over lanes; conversions round by the current rounding mode through
-`nearbyint` and give the integer indefinite value out of range; `min` and
+so it compiles and runs on the interpreter, LLVM and the native back end:
+saturating, horizontal and widening arithmetic loop over lanes. The square
+roots and the conversions to integers are the instructions themselves:
+GCC's `__builtin_ia32_sqrt{ps,pd,ss,sd}` (which Clang 23 lacks: bcc has
+them under the GCC identity on x86 targets, where `__has_builtin` reports
+them as GCC 14's does, and the headers call them under every identity by
+the spelling `__bcc_builtin_ia32_sqrtps` and kin, which `__has_builtin`
+never reports) and the `__builtin_ia32_cvt*2dq` and
+`cvt*2si` builtins, which every back end but WebAssembly lowers, so a
+negative lane leaves `errno` alone, a conversion rounds by MXCSR's mode,
+gives the integer indefinite value for NaN and out of range and raises
+`FE_INVALID` and `FE_INEXACT` as the instruction does (the interpreter
+rounds to nearest and records no flags). The SSE square roots raise their
+flags even for a lane the program never reads, as GCC's do: the LLVM back
+end emits them as assembly it can neither delete nor move past a call.
+Outside `-fsignaling-nans` it folds a root at `-O2` only where every rooted
+lane (each lane of a packed root, lane 0 of `sqrtss` and `sqrtsd`) is a
+constant that is non-negative and not NaN, as Clang folds `llvm.sqrt`,
+giving the root rounded to nearest and dropping the precision exception of
+an inexact one, which GCC 14 keeps. Otherwise the instruction roots every
+lane at run time, as GCC 14's does: in a packed root with a variable,
+negative or NaN lane, a constant lane follows MXCSR's rounding mode and
+raises `FE_INEXACT` where its root is inexact, where Clang folds that lane
+alone. Both are conforming, since bcc does not implement `FENV_ACCESS ON`
+and without it the flags a program tests and the modes it runs under are
+undefined (C99 §7.6.1p2, p. 189). Under `-fsignaling-nans` the instruction
+runs for every operand, constants included, as GCC 14's does. bcc
+accepts `#pragma STDC FENV_ACCESS ON` but does not implement it (C99
+§7.6.1p2): its optimizers assume the default floating-point environment, so
+at `-O2` a conversion, a division or a `__builtin_elementwise_sqrt` whose
+result is unused may be deleted together with the flags it would raise
+(Clang 23 keeps the division and the generic square root under the pragma
+but also drops an unused `_mm_cvtps_epi32`). Under the GCC identity's
+`-fsignaling-nans` the LLVM back end keeps the conversions and the generic
+square roots too, though bcc's optimizer still deletes an unused division.
+`_mm256_sqrt_ps` and `_mm256_sqrt_pd` remain
+`__builtin_elementwise_sqrt`, as in Clang's `<avxintrin.h>`; `min` and
 `max` keep the second operand for NaNs; the string comparisons
 (`_mm_cmpistri` and family) follow the SDM's PCMPxSTRx definition. An
 intrinsic with an immediate operand is a macro that also names the GCC/Clang
@@ -2419,6 +2452,30 @@ XSAVE hears Clang's "'__builtin_ia32_xgetbv' needs target feature xsave" or
 GCC's "inlining failed in call to 'always_inline' '_xgetbv': target
 specific option mismatch". The headers are x86 only, as GCC's and Clang's
 are.
+
+`<bmiintrin.h>`, `<bmi2intrin.h>` and `<lzcntintrin.h>` (2026-12-01) give
+the BMI, BMI2 and LZCNT intrinsics as plain C over `__builtin_ctz`,
+`__builtin_clz` and bit operations, exact for every operand: TZCNT and
+LZCNT of zero are the operand's width, BEXTR's start and length and BZHI's
+index may exceed it, PDEP and PEXT loop over the mask's set bits, and MULX
+widens to `unsigned __int128`. Through LLVM at -O2, a caller with the
+feature gets TZCNT, LZCNT, ANDN, BLSI, BLSMSK, BLSR and MULX selected from
+that C; BEXTR and BZHI become shifts and masks, PDEP and PEXT stay loops,
+and the native back end and the interpreter run the C as written. Each
+identity gets its compiler's surface. Under the Clang identity (and
+clang-cl), as in Clang 23, any caller may count trailing and leading zeros
+(`__tzcnt_u16/32/64`, `_tzcnt_u32/64`, `_mm_tzcnt_32/64`, `_lzcnt_u32/64`,
+`__lzcnt32`, and the `__lzcnt16` and `__lzcnt64` macros, which the MSVC
+target leaves to MSVC's own `__lzcnt` family). bcc has no builtins for that
+family yet (nor for `__popcnt` or `_BitScanForward`), so under clang-cl a
+call to `__lzcnt16` or `__lzcnt64` is an undeclared function where clang-cl
+accepts it. The other intrinsics, including `_bextr2_u32/64`, need BMI or
+BMI2, and the `_andn_u32`-style names are macros. Under the GCC identity, as
+in GCC 14, every function needs its feature, each name is its own function,
+there is no `_mm_tzcnt_*` or `_bextr2_*`, `_mulx_u32` is 32-bit only, and
+`<x86gprintrin.h>` declares them as well as `<immintrin.h>`. A caller
+without the feature hears the same `always_inline` target-mismatch error as
+for AVX.
 
 ### Common GCC scalar intrinsics (2026-10-12)
 
