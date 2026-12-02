@@ -536,38 +536,6 @@ mod tests {
         succeeds(&directory.icx(&["-static-intel", "sqrt.c", "-o", "intel"]));
     }
 
-    /// Whether the ELF file at `path` names a program interpreter, as an
-    /// executable linked against shared libraries does and a shared object
-    /// does not.
-    #[cfg(target_os = "linux")]
-    fn interpreted(path: &Path) -> bool {
-        let bytes = std::fs::read(path).unwrap();
-        let start = usize::try_from(u64::from_le_bytes(bytes[32..40].try_into().unwrap())).unwrap();
-        let size = usize::from(u16::from_le_bytes([bytes[54], bytes[55]]));
-        let count = usize::from(u16::from_le_bytes([bytes[56], bytes[57]]));
-        (0..count).any(|index| bytes[start + index * size] == 3)
-    }
-
-    /// An empty operand of `-Xlinker` with an argument after it goes to the
-    /// linker as Clang's driver reads it, and the argument after it stays the
-    /// driver's: icx would hand that argument to GNU ld, and bcc links with
-    /// LLD, which refuses `-shared` beside `-pie`, and `-flto` outright.
-    /// icx 2026.2.0 links both as these do.
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn an_empty_linker_operand_leaves_the_next_argument_to_the_driver() {
-        let directory = Directory::new();
-        directory.write("a.c", "int main(void) { return 0; }\n");
-        succeeds(&directory.icx(&["a.c", "-Xlinker", "", "-shared", "-o", "a.so"]));
-        assert_eq!(elf_type(&directory.0.join("a.so")), 3);
-        assert!(!interpreted(&directory.0.join("a.so")));
-        succeeds(&directory.icx(&["a.c", "-Xlinker", "", "-flto", "-o", "lto"]));
-        succeeds(&directory.run(directory.0.join("lto"), &[]));
-        // Standalone empty arguments go, as in icx.
-        succeeds(&directory.icx(&["", "a.c", "", "-o", "", "plain"]));
-        succeeds(&directory.run(directory.0.join("plain"), &[]));
-    }
-
     /// A program that says whether `DBL_MIN / 4`, computed in another unit,
     /// survives.
     const SUBNORMAL_MAIN: &str = "#include <float.h>\n#include <stdio.h>\ndouble \

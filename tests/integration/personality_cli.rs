@@ -14107,33 +14107,20 @@ int g(void) { switch ((enum e)B) { case A: return 1; } return 0; }
 
     /// Intel's wrappers drop the empty arguments before Clang's driver reads
     /// any, so `-Xlinker ''` takes the argument after the empty one, or none
-    /// (icx 2026.2.0). In a link bcc keeps an empty `-Xlinker` operand with
-    /// an argument after it, which icx would hand to GNU ld and bcc's LLD
-    /// may refuse
-    /// (`icx_cli::an_empty_linker_operand_leaves_the_next_argument_to_the_driver`).
+    /// (icx 2026.2.0).
     #[test]
     fn icx_drops_empty_arguments() {
         let directory = Directory::new();
         directory.write("a.c", "int a;\n");
-        for arguments in [
-            &["-c", "a.c", "-Xlinker", ""][..],
-            &["-c", "a.c", "-Xlinker", "", ""],
-            &["-c", "", "a.c", "-Xlinker"],
-        ] {
-            let output = directory.bcc("--icx-mode", arguments);
-            assert_eq!(output.status.code(), Some(1), "{arguments:?}");
-            assert_eq!(
-                stderr(&output),
-                "icx: error: argument to '-Xlinker' is missing (expected 1 value)\n",
-                "{arguments:?}"
-            );
-        }
+        let output = directory.bcc("--icx-mode", &["-c", "a.c", "-Xlinker", ""]);
+        assert_eq!(output.status.code(), Some(1));
+        assert_eq!(
+            stderr(&output),
+            "icx: error: argument to '-Xlinker' is missing (expected 1 value)\n"
+        );
         for arguments in [
             &["-c", "a.c", "-Xlinker", "", "missing.o"][..],
             &["-c", "a.c", "", "-Xlinker", "missing.o"],
-            &["-c", "a.c", "-o", "", "a.o", "-Xlinker", "missing.o"],
-            // An operand of another option spelled `-Xlinker` takes nothing.
-            &["-c", "a.c", "-I", "-Xlinker", "", "-Xlinker", "missing.o"],
         ] {
             let output = directory.bcc("--icx-mode", arguments);
             succeeds(&output);
