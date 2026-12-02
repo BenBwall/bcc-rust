@@ -14106,9 +14106,10 @@ int g(void) { switch ((enum e)B) { case A: return 1; } return 0; }
     }
 
     /// Intel's wrappers drop the empty arguments before Clang's driver reads
-    /// any, so a trailing `-Xlinker ''` has no operand (icx 2026.2.0). bcc
-    /// keeps an empty `-Xlinker` operand with an argument after it, which
-    /// icx would hand to GNU ld and bcc's LLD may refuse
+    /// any, so `-Xlinker ''` takes the argument after the empty one, or none
+    /// (icx 2026.2.0). In a link bcc keeps an empty `-Xlinker` operand with
+    /// an argument after it, which icx would hand to GNU ld and bcc's LLD
+    /// may refuse
     /// (`icx_cli::an_empty_linker_operand_leaves_the_next_argument_to_the_driver`).
     #[test]
     fn icx_drops_empty_arguments() {
@@ -14128,7 +14129,8 @@ int g(void) { switch ((enum e)B) { case A: return 1; } return 0; }
             );
         }
         for arguments in [
-            &["-c", "a.c", "", "-Xlinker", "missing.o"][..],
+            &["-c", "a.c", "-Xlinker", "", "missing.o"][..],
+            &["-c", "a.c", "", "-Xlinker", "missing.o"],
             &["-c", "a.c", "-o", "", "a.o", "-Xlinker", "missing.o"],
             // An operand of another option spelled `-Xlinker` takes nothing.
             &["-c", "a.c", "-I", "-Xlinker", "", "-Xlinker", "missing.o"],
@@ -14142,12 +14144,12 @@ int g(void) { switch ((enum e)B) { case A: return 1; } return 0; }
                 "{arguments:?}"
             );
         }
-        let output = directory.bcc("--icx-mode", &["-c", "a.c", "-Xlinker", "", "missing.o"]);
+        // The linker option that takes the source is an input still.
+        let output = directory.bcc("--icx-mode", &["/c", "-Xlinker", "", "a.c"]);
         assert_eq!(output.status.code(), Some(1));
         assert_eq!(
             stderr(&output),
-            "icx: error: no such file or directory: 'missing.o'\nicx: warning: -Xlinker : \
-             'linker' input unused [-Wunused-command-line-argument]\n"
+            "icx: error: no such file or directory: '/c'\n"
         );
     }
 

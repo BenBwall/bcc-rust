@@ -72,23 +72,26 @@ pub(super) fn plan(invocation: &Invocation) -> Result<Plan, MainError> {
 
 /// The command line as `icx` hands it on, without the empty arguments it
 /// drops before any option reads them ([`without_empty_arguments`]), except
-/// an empty `-Xlinker` operand with another argument after it, which bcc
-/// reads as Clang does.
+/// in a link an empty `-Xlinker` operand with another argument after it,
+/// which bcc reads as Clang does.
 ///
 /// Intel's wrapper would give `-Xlinker` the next argument instead, for the
 /// link: `-Xlinker '' -shared` hands `-shared` to GNU ld, which `icx` links
 /// with and which accepts it. bcc links with LLD, which refuses `-shared`
 /// beside `-pie`, and `-flto` outright; read as Clang reads it, the empty
 /// operand goes to the linker, which ignores it, and `-shared` stays the
-/// driver's. Every other empty argument goes as in `icx`, with nothing
-/// after it too: `icx -c a.c -Xlinker ''` reports `-Xlinker`'s operand
-/// missing. Clang's options that take the next argument
-/// ([`gnu::SEPARATE_OPERANDS`]) tell a `-Xlinker` from an operand spelled
-/// so.
+/// driver's. A command line that does not link so read goes as in `icx`
+/// (`-c a.c -Xlinker '' b.o` passes `b.o` to the unused link, and
+/// `-Xlinker '' -c a.c` links), and so does every other empty argument,
+/// with nothing after it too: `icx a.c -Xlinker ''` reports `-Xlinker`'s
+/// operand missing.
 fn without_dropped_empty_arguments(arguments: &[OsString]) -> Vec<OsString> {
     let mut kept = Vec::with_capacity(arguments.len());
-    // The option before, which takes the next argument as its operand.
+    // The option before, which takes the next argument as its operand
+    // ([`gnu::SEPARATE_OPERANDS`]).
     let mut option = None;
+    // Whether a stage option stops the command line before the link.
+    let mut stops = false;
     for (at, argument) in arguments.iter().enumerate() {
         if argument.is_empty() {
             if option == Some("-Xlinker") && arguments[at + 1..].iter().any(|next| !next.is_empty())
@@ -98,15 +101,23 @@ fn without_dropped_empty_arguments(arguments: &[OsString]) -> Vec<OsString> {
             }
             continue;
         }
-        option = match (option, argument.to_str()) {
-            | (None, Some(text)) => gnu::SEPARATE_OPERANDS
-                .into_iter()
-                .find(|option| *option == text),
+        let text = argument.to_str();
+        option = match (option, text) {
+            | (None, Some(text)) => {
+                stops |= matches!(text, "-c" | "-S" | "-E" | "-M" | "-MM" | "-fsyntax-only");
+                gnu::SEPARATE_OPERANDS
+                    .into_iter()
+                    .find(|option| *option == text)
+            },
             | _ => None,
         };
         kept.push(argument.clone());
     }
-    kept
+    if stops {
+        without_empty_arguments(arguments)
+    } else {
+        kept
+    }
 }
 
 /// The command line as Intel's wrappers hand it on: without its empty

@@ -2480,15 +2480,16 @@ model, and Intel's diagnostics name the source by its absolute path
   libraries and the strict model are errors in bcc where icx compiles.
 - **No `-qnextgen-diag` listing**; the option is accepted and prints
   nothing.
-- **An empty `-Xlinker` operand.** icx's wrapper drops the command line's
-  empty arguments before any option reads them, and so does bcc, except
-  an empty `-Xlinker` operand with an argument after it, which bcc reads
-  as Clang does: icx hands that argument to GNU ld, which takes
-  `-Xlinker '' -shared` and `-Xlinker '' -flto`, where bcc's LLD refuses
-  `-shared` beside `-pie` and `-flto` outright, so bcc leaves it to the
-  driver, as before; both links succeed as icx's do. `icx -c a.c -Xlinker '' b.o` then reports `b.o`
-  missing where icx warns that the linker input is unused; an empty
-  operand at the end is missing in both (`argument to '-Xlinker' is
+- **An empty `-Xlinker` operand in a link.** icx's wrapper drops the
+  command line's empty arguments before any option reads them, and so
+  does bcc, except in a link an empty `-Xlinker` operand with an argument
+  after it, which bcc reads as Clang does: icx hands that argument to GNU
+  ld, which takes `-Xlinker '' -shared` and `-Xlinker '' -flto`, where
+  bcc's LLD refuses `-shared` beside `-pie` and `-flto` outright, so bcc
+  leaves it to the driver, as before; both links succeed as icx's do. A
+  command line with `-c`, `-S`, `-E`, `-M`, `-MM` or `-fsyntax-only` goes
+  as in icx (`-c a.c -Xlinker '' b.o` warns that `b.o` is unused), and so
+  does an empty operand at the end (`argument to '-Xlinker' is
   missing`).
 - **Clang's own differences.** Diagnostics, `-E`'s markers, `-v`'s GCC
   installation lines and the `-dM` listing differ from icx exactly as the
