@@ -2390,11 +2390,19 @@ gives the integer indefinite value for NaN and out of range and raises
 `FE_INVALID` and `FE_INEXACT` as the instruction does (the interpreter
 rounds to nearest and records no flags). The SSE square roots raise their
 flags even for a lane the program never reads, as GCC's do: the LLVM back
-end emits them as assembly it can neither delete nor move past a call,
-except that outside `-fsignaling-nans` it folds the root of a constant
-operand whose rooted lanes are all non-negative and not NaN, as it folded
-`sqrtf` and Clang folds `llvm.sqrt`, dropping the precision exception of an
-inexact constant root, which GCC keeps. bcc
+end emits them as assembly it can neither delete nor move past a call.
+Outside `-fsignaling-nans` it folds a root at `-O2` only where every rooted
+lane (each lane of a packed root, lane 0 of `sqrtss` and `sqrtsd`) is a
+constant that is non-negative and not NaN, as Clang folds `llvm.sqrt`,
+giving the root rounded to nearest and dropping the precision exception of
+an inexact one, which GCC 14 keeps. Otherwise the instruction roots every
+lane at run time, as GCC 14's does: in a packed root with a variable,
+negative or NaN lane, a constant lane follows MXCSR's rounding mode and
+raises `FE_INEXACT` where its root is inexact, where Clang folds that lane
+alone. Both are conforming, since bcc does not implement `FENV_ACCESS ON`
+and without it the flags a program tests and the modes it runs under are
+undefined (C99 §7.6.1p2, p. 189). Under `-fsignaling-nans` the instruction
+runs for every operand, constants included, as GCC 14's does. bcc
 accepts `#pragma STDC FENV_ACCESS ON` but does not implement it (C99
 §7.6.1p2): its optimizers assume the default floating-point environment, so
 at `-O2` a conversion, a division or a `__builtin_elementwise_sqrt` whose
