@@ -712,7 +712,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             },
             | Work::CompoundInitializer(e, initializer) => {
                 self.work.push(Work::ExpressionDone(e));
-                self.begin_nested_full_expressions();
+                self.begin_nested_full_expressions(reachability::Nested::CompoundLiteral);
                 self.work.push(Work::Initializer(initializer));
             },
             | Work::InitializeDeclaration(declarator, initializer) => {
@@ -721,7 +721,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 if self.context.configuration.compiler_identity().rules()
                     == crate::configuration::RuleSet::Clang
                 {
-                    let completion = self.begin_completed_checks(Some(initializer));
+                    let completion =
+                        self.begin_completed_checks(reachability::Nested::Initializer(initializer));
                     self.work
                         .push(Work::FinishInitializerChecks(initializer, completion));
                 }

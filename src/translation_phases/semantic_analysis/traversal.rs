@@ -222,7 +222,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 self.begin_statement_expression_selections();
                 self.begin_statement_expression(s);
                 self.enter_statement_expression(e.source_vectors);
-                self.begin_nested_full_expressions();
+                self.begin_nested_full_expressions(
+                    super::reachability::Nested::StatementExpression,
+                );
                 // Clang checks each full expression inside as its own, an
                 // operand that a constant or a selection skips included, and
                 // queues its warnings about code that runs for its graph to
@@ -883,10 +885,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         self.types.composite(controlling, ty).is_none()
     }
 
-    /// Starts the full expressions inside the current one, which a pushed
-    /// continuation ends.
-    pub(super) fn begin_nested_full_expressions(&mut self) {
-        let completion = self.begin_completed_checks(None);
+    /// Starts the full expressions that `nested` holds inside the current
+    /// one, which a pushed continuation ends.
+    pub(super) fn begin_nested_full_expressions(
+        &mut self,
+        nested: super::reachability::Nested<'tu>,
+    ) {
+        let completion = self.begin_completed_checks(nested);
         self.work.push(Work::RestoreFullExpression(
             self.expression_depth,
             self.full_expression_start,

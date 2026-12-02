@@ -7,9 +7,10 @@
 //!
 //! Analysis meets those checks in its own order, so in a function the
 //! warnings wait here until their full expression, or the declaration
-//! initializer they belong to, is done; [`Analyzer::finish_completed_checks`]
-//! then hands them on in the order Clang's walk reaches them. That walk keeps
-//! a stack: it steps through parentheses and the selection a `_Generic` or
+//! initializer they belong to, is done; a compound literal's wait for the
+//! full expression around it. [`Analyzer::finish_completed_checks`] then
+//! hands them on in the order Clang's walk reaches them. That walk keeps a
+//! stack: it steps through parentheses and the selection a `_Generic` or
 //! `__builtin_choose_expr` makes, goes no further into a statement
 //! expression or an unevaluated operand, and otherwise pushes an
 //! expression's operands in order, so it reaches them last first, an
@@ -51,12 +52,14 @@ use crate::{
 };
 
 /// Where the warnings of the current full expression begin among those
-/// waiting, and whether a declaration's initializer, rather than the full
-/// expression, finishes them. Statement expressions and compound literals
-/// save and restore it around the full expressions they hold.
+/// waiting, and whether something else than the full expression finishes
+/// them: a declaration's initializer, or the full expression around a
+/// compound literal. Statement expressions and compound literals save and
+/// restore it around the full expressions they hold.
 #[derive(Clone, Copy, Default)]
 pub(in crate::translation_phases::semantic_analysis) struct CompletionMark {
     pub(super) start:    u32,
+    /// The full expressions finish no waiting checks.
     initializer:         bool,
     /// The end of the initializer of the object declared outside a function
     /// that the code being analyzed is in: Clang queues a warning about code
@@ -65,6 +68,21 @@ pub(in crate::translation_phases::semantic_analysis) struct CompletionMark {
     /// once, and asks the initializer's own graph, which the `dead` flag
     /// stands for.
     pub(super) file_end: Option<SourceVectors>,
+}
+
+/// What holds the full expressions that [`Analyzer::begin_completed_checks`]
+/// starts.
+#[derive(Clone, Copy)]
+pub(in crate::translation_phases::semantic_analysis) enum Nested<'tu> {
+    /// A statement expression: each full expression in it finishes its own
+    /// checks.
+    StatementExpression,
+    /// A compound literal, whose initializer is part of the full
+    /// expression around it (C99 §6.8p4), which Clang checks the
+    /// literal's conversions with: they wait for that one.
+    CompoundLiteral,
+    /// A declaration's initializer, which finishes them once it is done.
+    Initializer(&'tu Initializer<'tu>),
 }
 
 /// What finishes the waiting warnings.
@@ -110,27 +128,29 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
     }
 
-    /// Starts the full expressions inside the current one, or (`initializer`)
-    /// the initializer of a declaration, whose waiting checks finish
-    /// together: returns the mark to restore after them.
+    /// Starts the full expressions that `nested` holds inside the current
+    /// one, or the initializer of a declaration: returns the mark to restore
+    /// after them. A compound literal's checks stay waiting when it is
+    /// restored, for the full expression around it.
     pub(in crate::translation_phases::semantic_analysis) fn begin_completed_checks(
         &mut self,
-        initializer: Option<&'tu Initializer<'tu>>,
+        nested: Nested<'tu>,
     ) -> CompletionMark {
         let start = u32::try_from(self.reachability.completing.len()).unwrap_or(u32::MAX);
-        let file_end = match initializer {
-            | Some(initializer) if self.functions.current.is_none() => Some(
+        let file_end = match nested {
+            | Nested::Initializer(initializer) if self.functions.current.is_none() => Some(
                 self.context
                     .file_location(Context::last_source_vector(initializer.source_vectors)),
             ),
-            | Some(_) => None,
-            | None => self.reachability.completion.file_end,
+            | Nested::Initializer(_) => None,
+            | Nested::StatementExpression | Nested::CompoundLiteral =>
+                self.reachability.completion.file_end,
         };
         std::mem::replace(
             &mut self.reachability.completion,
             CompletionMark {
                 start,
-                initializer: initializer.is_some(),
+                initializer: !matches!(nested, Nested::StatementExpression),
                 file_end,
             },
         )

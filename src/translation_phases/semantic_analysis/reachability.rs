@@ -43,6 +43,7 @@ mod revisits;
 pub(super) use completion::{
     Completed,
     CompletionMark,
+    Nested,
 };
 use rustc_hash::FxBuildHasher;
 
