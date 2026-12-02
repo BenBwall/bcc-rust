@@ -20,17 +20,20 @@
 //! already passed, so it repeats until nothing new is reached, and `revisits`
 //! keeps each repetition to what the new facts can change.
 //!
-//! A warning is reported only if the walk reached its expression. Clang takes
-//! an expression its graph does not hold for reachable, as in an operand a
-//! `_Generic` or `__builtin_choose_expr` drops, and so does this walk, unless
+//! A warning is reported only if the walk reached its expression, so what the
+//! walk does not read stays silent: named `break` and `continue`, an
+//! unevaluated operand, a type name's bounds in a cast. Clang takes an
+//! expression its graph does not hold for reachable, and under its rules so
+//! does this walk for one in an operand a `_Generic` or
+//! `__builtin_choose_expr` drops, outside any unevaluated operand, unless
 //! the warning is a check of a full expression's conversions that Clang's
 //! walk of that full expression does not reach either ([`completion`]). It
 //! drops the checks of an `asm` operand's conversions, which no full
-//! expression finishes. Under
-//! Clang's rules the warnings come in the order Clang queues them: as it
-//! builds each operator, and as it finishes each full expression. After an
-//! error that is no promoted warning, Clang reports each of them without
-//! asking. Clang's graph has no edge into an
+//! expression finishes. Under Clang's rules the warnings come in the order
+//! Clang queues them: as it builds each operator, and as it finishes each
+//! full expression. After an error that is no promoted warning, Clang
+//! reports each of them without asking, which here is each the walk comes
+//! to, reachable or not. Clang's graph has no edge into an
 //! `__except` handler, and does not hold the filter, which it then takes as
 //! reachable; it builds no graph at all for a function with a `__finally`
 //! block, so it reports each of that function's warnings and says nothing of
@@ -127,6 +130,10 @@ struct DeferredWarning {
     /// ([`completion`]): it is reported as the walk alone decides, even
     /// when an error keeps Clang from asking its graph.
     rejected:   bool,
+    /// It is in an operand of a selection that Clang's graph may not hold
+    /// ([`Analyzer::in_selection_operand`]), which it then takes as
+    /// reachable.
+    selection:  bool,
 }
 
 /// Whether Clang gives the warning `kind` as it finishes a full expression
@@ -325,6 +332,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             filter: self.in_seh_filter(),
             unchecked: false,
             rejected: false,
+            selection: self.context.configuration.compiler_identity().rules() == RuleSet::Clang
+                && self.in_selection_operand(),
         });
     }
 
@@ -431,13 +440,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         // After an error that is no promoted warning, Clang reports every
         // waiting warning without building the graph
         // (`hasUncompilableErrorOccurred` in `IssueWarnings`). The walk
-        // still decides about a rejected initializer's.
+        // still runs: Clang queued no warning in what it does not come to,
+        // and it decides about a rejected initializer's.
         let uncompilable = clang && self.uncompilable_error();
-        let unwalked = self.without_clang_cfg(function.id)
-            || uncompilable
-                && !deferred
-                    .iter()
-                    .any(|w| w.function == function.id && w.rejected);
+        let unwalked = self.without_clang_cfg(function.id);
         for warning in deferred.iter().filter(|w| w.function == function.id) {
             _ = flow
                 .anchors
@@ -473,21 +479,15 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     !completed_expression_check(warning.kind)
                 } else if unwalked {
                     warning.rejected || !warning.unchecked
-                } else if warning.rejected {
-                    flow.anchors
-                        .get(&warning.anchor)
-                        .copied()
-                        .flatten()
-                        .unwrap_or(false)
-                } else if uncompilable {
-                    !warning.unchecked
                 } else {
                     match flow.anchors.get(&warning.anchor).copied().flatten() {
+                        | Some(_) if uncompilable && !warning.rejected => !warning.unchecked,
                         | Some(reached) => reached,
-                        // Nor what a selection drops, which a check of
-                        // conversions is about only from a full expression
-                        // of its own, in a statement expression.
-                        | None => clang && !warning.unchecked,
+                        // Clang's graph does not hold what a selection drops
+                        // either, but takes it for reachable; a check of
+                        // conversions is about it only from a full
+                        // expression of its own, in a statement expression.
+                        | None => warning.selection && !warning.unchecked && !warning.rejected,
                     }
                 } {
                     analyzer.with_highlights(warning.highlights, |analyzer| {

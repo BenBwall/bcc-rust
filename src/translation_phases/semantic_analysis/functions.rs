@@ -2589,6 +2589,19 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         skipped || self.unevaluated_context(false)
     }
 
+    /// Whether the expression being analyzed is in an association of a
+    /// `_Generic` or the operand a `__builtin_choose_expr` does not select,
+    /// and in no operand the program does not evaluate: Clang queues its
+    /// warnings about what runs there, and takes one in an operand its
+    /// control-flow graph drops for reachable ([`super::reachability`]).
+    /// C11: §6.5.1.1p3, p. 79; PDF p. 97. GNU extension: GCC manual, "Other
+    /// Builtins".
+    pub(super) fn in_selection_operand(&self) -> bool {
+        (self.functions.generic_selections != 0 || self.functions.selections.unselected)
+            && self.inhibited_evaluations == 0
+            && !self.unevaluated_context(false)
+    }
+
     /// Whether the expression being analyzed is in an operand of `sizeof`,
     /// `typeof` or `_Alignof`, a `_Generic`'s controlling operand, an
     /// operand a constant condition leaves unevaluated, or, with
