@@ -13,6 +13,8 @@
 //! named instructions in their SSE and VEX forms and `_xgetbv`, and
 //! `x86_sqrt_conversions.c` the square roots and conversions to integers,
 //! with `errno` and the exception flags, in every rounding mode,
+//! `x86_lent_inline.c` user `always_inline` wrappers of SSE3–SSE4.2
+//! intrinsics under an ignored `-march=haswell`,
 //! `x86_sqrt_discarded_lanes.c` the flags of square roots whose lanes go
 //! unused,
 //! `avx_target_abi_callee.c` with
@@ -1348,6 +1350,105 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(_xgetbv(0)), long long), 
                 assert_lines(&text(&run.stdout), expected, &context);
             }
         }
+    }
+
+    /// User `always_inline` wrappers of SSE3–SSE4.2 intrinsics under
+    /// `-march=haswell`, which bcc ignores but whose features it lends, and
+    /// `-march=native`: a `static inline` one, a GNU `extern inline` one with
+    /// no out-of-line definition, and nested ones defined after their
+    /// callers, expanded into plain functions and into functions whose
+    /// `target` attribute names a feature. Every function a wrapper is
+    /// expanded into borrows its features, so LLVM can select the wrapped
+    /// instructions there and its always-inliner expands the `extern inline`
+    /// call at -O0. Each build prints what GCC 14's and Clang 23's do. A
+    /// function whose `target` attribute turned a lent feature off is refused
+    /// at the call, in each compiler's words.
+    #[test]
+    fn lent_features_reach_always_inline_callers() {
+        if !cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        )) {
+            return;
+        }
+        let cpu = std::fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
+        let flags: Vec<&str> = cpu
+            .lines()
+            .find_map(|line| line.strip_prefix("flags"))
+            .map_or_else(Vec::new, |line| line.split_whitespace().collect());
+        if !["ssse3", "sse4_1", "sse4_2"]
+            .iter()
+            .all(|feature| flags.contains(feature))
+        {
+            eprintln!("note: the processor lacks SSSE3, SSE4.1 or SSE4.2; skipping");
+            return;
+        }
+        let expected = "2 -2\n2 -3\n-1\n2179309119 3835486074\n";
+        let source = fixture("x86_lent_inline.c");
+        for personality in ["--gcc-mode", "--clang-mode"] {
+            for flags in [
+                &["-march=haswell", "-O0"][..],
+                &["-march=haswell", "-O2"],
+                &["-march=haswell", "-O0", "-Xbcc", "--backend=native"],
+                &["-march=haswell", "-O2", "-Xbcc", "--backend=native"],
+                &["-march=native", "-O0"],
+                &["-march=native", "-O2"],
+                &["-march=native", "-O2", "-Xbcc", "--backend=native"],
+            ] {
+                let context = format!("{personality} {flags:?}");
+                let executable = temporary("lent.exe");
+                let built = bcc(&[
+                    &[
+                        personality,
+                        source.as_str(),
+                        "-o",
+                        executable.to_str().unwrap(),
+                    ][..],
+                    flags,
+                ]
+                .concat());
+                assert!(built.status.success(), "{context}: {}", text(&built.stderr));
+                let run = run_native(&mut Command::new(&executable)).unwrap();
+                std::fs::remove_file(&executable).unwrap();
+                assert_eq!(run.status.code(), Some(0), "{context}");
+                assert_lines(&text(&run.stdout), expected, &context);
+            }
+        }
+        let refused = "#include <smmintrin.h>\nstatic inline __attribute__((always_inline)) \
+                       __m128 trunc_lanes(__m128 x)\n{ return _mm_round_ps(x, \
+                       _MM_FROUND_TO_ZERO); }\n__attribute__((target(\"no-sse4.1\"))) __m128 \
+                       f(__m128 x) { return trunc_lanes(x); }\n";
+        let path = temporary("refused.c");
+        std::fs::write(&path, refused).unwrap();
+        for (personality, message) in [
+            (
+                "--gcc-mode",
+                "error: inlining failed in call to 'always_inline' 'trunc_lanes': target specific \
+                 option mismatch",
+            ),
+            (
+                "--clang-mode",
+                "error: always_inline function 'trunc_lanes' requires target feature 'sse4.1', \
+                 but would be inlined into function 'f' that is compiled without support for \
+                 'sse4.1'",
+            ),
+        ] {
+            let object = temporary("refused.o");
+            let output = bcc(&[
+                personality,
+                "-march=haswell",
+                "-O2",
+                "-c",
+                path.to_str().unwrap(),
+                "-o",
+                object.to_str().unwrap(),
+            ]);
+            let stderr = text(&output.stderr);
+            assert_eq!(output.status.code(), Some(1), "{personality}: {stderr}");
+            assert!(stderr.contains(message), "{personality}: {stderr}");
+        }
+        std::fs::remove_file(path).unwrap();
     }
 
     /// Builds `name` with the host GCC and compares every bcc arm's output

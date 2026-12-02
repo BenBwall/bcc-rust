@@ -10,6 +10,7 @@
 
 use super::{
     CodeFeatures,
+    LentFeatures,
     TargetFault as F,
     X86Features,
     target_attribute_faults,
@@ -259,11 +260,11 @@ fn inlining_needs_every_feature_of_the_callee() {
     let avx2 = command_line(&[], true).target_attribute("avx2");
     let both = command_line(&[], true).target_attribute("avx2,bmi2");
     let haswell = command_line(&[], true).target_attribute("arch=haswell");
-    assert_eq!(plain.missing(&avx2), Some("avx2"));
-    assert_eq!(avx2.missing(&both), Some("bmi2"));
-    assert_eq!(both.missing(&avx2), None);
-    assert!(plain.missing(&haswell).is_some());
-    assert!(haswell.missing(&both).is_none());
+    assert_eq!(plain.callee_features(&avx2), Err("avx2"));
+    assert_eq!(avx2.callee_features(&both), Err("bmi2"));
+    assert_eq!(both.callee_features(&avx2), Ok(LentFeatures::NONE));
+    _ = plain.callee_features(&haswell).unwrap_err();
+    assert_eq!(haswell.callee_features(&both), Ok(LentFeatures::NONE));
     assert!(both.code().includes(&avx2.code()));
     assert!(!avx2.code().includes(&both.code()));
 }
@@ -291,4 +292,120 @@ fn ir_text_names_round_trip() {
     assert_eq!(read, code);
     assert!(!read.add_part("+", "foo"));
     assert!(!read.add_part("arch=", "foo"));
+}
+
+/// A `-march=` bcc ignores lends its processor's features up to SSE4.2, as
+/// GCC and Clang would turn them on: a function borrows what it calls for,
+/// and the macros and the command line's code stay baseline.
+#[test]
+fn an_ignored_architecture_lends_its_features_up_to_sse4_2() {
+    let round = "__builtin_ia32_roundps";
+    let shuffle = "__builtin_ia32_pshufb128";
+    let mut buffer = [0; 256];
+    for clang in [false, true] {
+        let haswell = command_line(&["-march=haswell"], clang);
+        assert_eq!(haswell.macros().count(), 0);
+        assert_eq!(haswell.llvm_features(&mut buffer).to_bytes(), b"");
+        let caller = haswell.target_attribute("");
+        let lent = caller.builtin_feature(round).unwrap();
+        assert!(!lent.is_empty());
+        assert!(llvm(&caller.code().with(lent)).contains("+sse4.1"));
+        assert!(!llvm(&caller.code()).contains("sse4.1"));
+        assert!(
+            caller
+                .callee_features(&haswell.target_attribute("sse4.2"))
+                .is_ok_and(|lent| !lent.is_empty())
+        );
+        // Nothing from AVX on: those change how vectors travel.
+        assert_eq!(
+            caller.callee_features(&haswell.target_attribute("avx")),
+            Err("avx")
+        );
+        // Core 2 has SSSE3 and no SSE4.1, as both compilers read it.
+        let core2 = command_line(&["-march=core2"], clang).target_attribute("");
+        _ = core2.builtin_feature(shuffle).unwrap();
+        assert_eq!(core2.builtin_feature(round), Err("sse4.1"));
+        // An explicit option takes a lent feature back, and a later
+        // `-march=` the lending.
+        for options in [
+            &["-march=haswell", "-mno-sse4.1"][..],
+            &["-mno-sse4.1", "-march=haswell"],
+            &["-march=haswell", "-march=x86-64"],
+            &[],
+        ] {
+            let caller = command_line(options, clang).target_attribute("");
+            assert_eq!(caller.builtin_feature(round), Err("sse4.1"), "{options:?}");
+        }
+        // What the command line has needs no lending.
+        let own = command_line(&["-msse4.1"], clang).target_attribute("");
+        assert_eq!(own.builtin_feature(round), Ok(LentFeatures::NONE));
+        // The personalities pass the lent features on by name.
+        let option = haswell.lent_features_option().unwrap().to_string();
+        assert!(option.starts_with("--lent-x86-features="), "{option}");
+        let relayed = command_line(&[&option], clang);
+        assert_eq!(relayed.macros().count(), 0);
+        _ = relayed.target_attribute("").builtin_feature(round).unwrap();
+        let ssse3 = command_line(&["--lent-x86-features=sse3,ssse3"], clang).target_attribute("");
+        _ = ssse3.builtin_feature(shuffle).unwrap();
+        assert_eq!(ssse3.builtin_feature(round), Err("sse4.1"));
+        assert!(command_line(&[], clang).lent_features_option().is_none());
+    }
+}
+
+/// A function that an `always_inline` function is expanded into borrows what
+/// that function's code borrowed, unless its own `target` attribute turned
+/// the feature off: then the first such feature is named.
+#[test]
+fn an_inlined_function_lends_its_borrowed_features_to_the_caller() {
+    let round = "__builtin_ia32_roundps";
+    for clang in [false, true] {
+        assert!(!command_line(&[], clang).lends());
+        let haswell = command_line(&["-march=haswell"], clang);
+        assert!(haswell.lends());
+        let plain = haswell.target_attribute("");
+        let wrapper = plain.code().with(plain.builtin_feature(round).unwrap());
+        assert!(!plain.code().includes(&wrapper));
+        let lent = plain.inlined_code(&wrapper).unwrap();
+        assert!(plain.code().with(lent).includes(&wrapper));
+        assert_eq!(plain.inlined_code(&plain.code()), Ok(LentFeatures::NONE));
+        let targeted = haswell.target_attribute("sse4.1");
+        let lent = targeted.inlined_code(&wrapper).unwrap();
+        assert!(targeted.code().with(lent).includes(&wrapper));
+        assert_eq!(
+            haswell.target_attribute("no-sse4.1").inlined_code(&wrapper),
+            Err("sse4.1")
+        );
+    }
+}
+
+/// `cl` and TCC lend every feature up to SSE4.2, and nothing after it.
+#[test]
+fn cl_and_tcc_lend_every_feature_up_to_sse4_2() {
+    let all = command_line(&[], true).lending_all();
+    let caller = all.target_attribute("");
+    for builtin in [
+        "__builtin_ia32_haddps",
+        "__builtin_ia32_pshufb128",
+        "__builtin_ia32_roundps",
+        "__builtin_ia32_pcmpistri128",
+        "__builtin_ia32_crc32qi",
+    ] {
+        assert!(
+            caller
+                .builtin_feature(builtin)
+                .is_ok_and(|lent| !lent.is_empty()),
+            "{builtin}"
+        );
+    }
+    assert_eq!(
+        caller.builtin_feature("__builtin_ia32_vpermilps"),
+        Err("avx")
+    );
+    assert_eq!(all.macros().count(), 0);
+    // A function's own `target` attribute keeps its features.
+    let own = all.target_attribute("sse4.2");
+    assert_eq!(
+        own.builtin_feature("__builtin_ia32_roundps"),
+        Ok(LentFeatures::NONE)
+    );
 }

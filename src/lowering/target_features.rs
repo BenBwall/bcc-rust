@@ -25,6 +25,19 @@
 //!   command line's AVX: LLVM would give the function's vectors the registers
 //!   its own features allow, and its callers others.
 //!
+//! A feature the command line lends (an ignored `-march=`'s up to SSE4.2, or
+//! any of those under `cl` and TCC; `target/x86_features.rs`) is no reason to
+//! refuse either of the first two calls: the calling function borrows it, and
+//! its code gets it when its body is installed, so that LLVM may select the
+//! instruction there and the inliner may expand the intrinsic's function into
+//! it. An `always_inline` function that borrowed is expanded into its callers
+//! in turn, by bcc's inliner and LLVM's, whatever the bodies' order: once
+//! every body is installed, each function calling one directly borrows what
+//! its code uses, as far as those calls reach, or is refused when its own
+//! `target` attribute turned the feature off (`Unit::lend_through_inlining`).
+//! Under GCC and Clang the whole unit has these features, so such a call
+//! needs nothing of the calling function there.
+//!
 //! GNU extension: GCC manual, "x86 Function Attributes", `target`, and
 //! "Common Function Attributes", `always_inline`. Clang extension: Clang
 //! Attributes Reference, "target".
@@ -44,7 +57,14 @@ use crate::{
         BuiltinFamily,
         BuiltinOperation,
     },
-    target::FunctionTarget,
+    ir::{
+        FuncId,
+        InlineControl,
+    },
+    target::{
+        FunctionTarget,
+        LentFeatures,
+    },
     translation_phases::{
         SourceVectors,
         parsing::syntax::Expression,
@@ -56,6 +76,7 @@ use crate::{
             UnsupportedAttribute,
         },
     },
+    util::bump::ArenaVec,
 };
 
 impl Unit<'_, '_, '_> {
@@ -124,9 +145,9 @@ impl Unit<'_, '_, '_> {
 
 impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
     /// Refuses a call `e` of an x86 builtin that needs a feature this
-    /// function lacks.
+    /// function lacks, or borrows the feature when the command line lends it.
     pub(super) fn check_builtin_features(
-        &self,
+        &mut self,
         e: &'tu Expression<'tu>,
     ) -> Result<(), LoweringError> {
         let unit = &*self.unit;
@@ -160,23 +181,26 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 &command_line
             },
         };
-        match target.lacks_builtin_feature(descriptor.spelling) {
-            | Some(feature) => Err(at(
+        match target.builtin_feature(descriptor.spelling) {
+            | Err(feature) => Err(at(
                 LoweringErrorKind::BuiltinFeature {
                     builtin: descriptor.spelling,
                     feature,
                 },
                 e.source_vectors,
             )),
-            | None => Ok(()),
+            | Ok(lent) => {
+                self.borrowed = self.borrowed.and(lent);
+                Ok(())
+            },
         }
     }
 
     /// Refuses a direct call of `always_inline` function `inlined` whose
     /// features this function lacks, as both compilers do, when either has a
-    /// `target` attribute.
+    /// `target` attribute, or borrows those the command line lends.
     pub(super) fn check_inlined_features(
-        &self,
+        &mut self,
         inlined: usize,
         source: SourceVectors,
     ) -> Result<(), LoweringError> {
@@ -200,11 +224,11 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             .code_options()
             .x86_features
             .target_attribute("");
-        let feature = calling_target
+        let features = calling_target
             .unwrap_or(&command_line)
-            .missing(inlined_target.unwrap_or(&command_line));
-        match (feature, calling) {
-            | (Some(feature), Some(calling)) => Err(at(
+            .callee_features(inlined_target.unwrap_or(&command_line));
+        match (features, calling) {
+            | (Err(feature), Some(calling)) => Err(at(
                 LoweringErrorKind::TargetFeature {
                     inlined: unit.sema.bindings[inlined].name.name,
                     calling: unit.sema.bindings[calling].name.name,
@@ -212,7 +236,126 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 },
                 source,
             )),
-            | _ => Ok(()),
+            | (Ok(lent), _) => {
+                self.borrowed = self.borrowed.and(lent);
+                Ok(())
+            },
+            | (Err(_), None) => Ok(()),
         }
+    }
+}
+
+/// A direct call of an `always_inline` function, which both inliners expand
+/// whatever features its code borrowed.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct InlinedCall {
+    /// The function called and the binding it defines.
+    callee:  FuncId,
+    inlined: usize,
+    source:  SourceVectors,
+}
+
+impl FunctionLowerer<'_, '_, '_, '_, '_> {
+    /// Keeps a direct call of function `func`, which defines `inlined`, for
+    /// [`Unit::lend_through_inlining`] when it is `always_inline` and the
+    /// command line lends features.
+    pub(super) fn note_inlined_call(
+        &mut self,
+        func: FuncId,
+        inlined: usize,
+        source: SourceVectors,
+    ) {
+        if self.unit.module.function(func).inlining == InlineControl::Always
+            && self
+                .unit
+                .context
+                .configuration
+                .code_options()
+                .x86_features
+                .lends()
+        {
+            self.inlined_calls.push(InlinedCall {
+                callee: func,
+                inlined,
+                source,
+            });
+        }
+    }
+}
+
+impl Unit<'_, '_, '_> {
+    /// Gives each function that calls an `always_inline` function directly
+    /// the features that function's code borrowed, until no call adds one,
+    /// so that expanding it keeps its instructions in code allowed them.
+    /// A function whose `target` attribute turned such a feature off is
+    /// refused at the call, as both compilers refuse to inline there.
+    /// GNU extension: GCC manual, "Common Function Attributes",
+    /// `always_inline`.
+    pub(super) fn lend_through_inlining(&mut self, errors: &mut ArenaVec<'_, LoweringError>) {
+        let command_line = self
+            .context
+            .configuration
+            .code_options()
+            .x86_features
+            .target_attribute("");
+        let mut calls = std::mem::replace(&mut self.inlined_calls, ArenaVec::new_in(self.tables));
+        let mut changed = true;
+        while changed {
+            changed = false;
+            let mut index = 0;
+            while let Some(&(caller, calling, call)) = calls.get(index) {
+                let code = |func: FuncId| {
+                    self.module
+                        .function(func)
+                        .target
+                        .unwrap_or(command_line.code())
+                };
+                let (own, expanded) = (code(caller), code(call.callee));
+                if own.includes(&expanded) {
+                    index += 1;
+                    continue;
+                }
+                let target = calling
+                    .and_then(|binding| self.attribute_target(binding))
+                    .unwrap_or(&command_line);
+                match (target.inlined_code(&expanded), calling) {
+                    | (Ok(lent), _) => {
+                        self.module.function_mut(caller).target = Some(own.with(lent));
+                        changed = true;
+                        index += 1;
+                    },
+                    | (Err(feature), Some(calling)) => {
+                        errors.push(at(
+                            LoweringErrorKind::TargetFeature {
+                                inlined: self.sema.bindings[call.inlined].name.name,
+                                calling: self.sema.bindings[calling].name.name,
+                                feature,
+                            },
+                            call.source,
+                        ));
+                        _ = calls.remove(index);
+                    },
+                    | (Err(_), None) => _ = calls.remove(index),
+                }
+            }
+        }
+    }
+
+    /// Gives function `func`, whose body was just installed, the features
+    /// it borrowed for its own code: its `target` attribute's, or the
+    /// command line's, with `lent` on.
+    pub(super) fn lend_features(&mut self, func: FuncId, lent: LentFeatures) {
+        if lent.is_empty() {
+            return;
+        }
+        let command_line = self
+            .context
+            .configuration
+            .code_options()
+            .x86_features
+            .target_attribute("")
+            .code();
+        let function = self.module.function_mut(func);
+        function.target = Some(function.target.unwrap_or(command_line).with(lent));
     }
 }

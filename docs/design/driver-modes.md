@@ -454,11 +454,14 @@ previous `-march=`'s, and an explicit option outranks them wherever it stands:
 Random combinations of these options defined the same feature macros as GCC 13, GCC
 14's cc1 and Clang 23.
 
-Intrinsics compile without them, because bcc's headers compute on any x86-64, except
-those whose header function carries a `target` attribute (AVX, AVX2, AES, POPCNT),
-which need the feature in the calling function, as in both compilers. A function's
-`target` attribute gives its own code its features (`language-standards.md`, "Attribute
-status").
+Intrinsics from SSE3 on need their feature in the calling function, as in both
+compilers: bcc's headers give their functions the feature's `target` attribute (SSE3
+through SSE4.2, CRC32, POPCNT, AVX, AVX2, AES), and their immediate macros evaluate
+builtins that check it. A function's `target` attribute gives its own code its features
+(`language-standards.md`, "Attribute status"). A `-march=` bcc ignores lends its
+processor's features up to SSE4.2 to the functions that call their intrinsics, and to
+the functions their `always_inline` wrappers are expanded into, as `cl` and TCC lend
+all of them (`language-standards.md`, "x86 intrinsic headers").
 
 These options apply only to x86-64. On a WebAssembly target `--clang-mode` refuses
 them as Clang does, with `unsupported option '-mavx2' for target
@@ -567,6 +570,9 @@ to the options TCC itself implements; see [TCC](#tcc).
   bcc's output satisfies less fully but correctly: a processor bcc doesn't name
   (`-march=haswell`, `-march=x86-64-v4`) or a feature outside the list below
   (`-mavx512f`); baseline x86-64 code runs on it, but its macros stay undefined.
+  An ignored `-march=` still lends its processor's features up to SSE4.2 to the
+  functions that call their intrinsics or `always_inline` wrappers of them, whose
+  code alone gets them.
   The build goes on and says what it lacks, unless a vector by value would travel
   differently from how those options pass it (see above).
 - **Refused**, with the compiler's kind of error, for everything else:

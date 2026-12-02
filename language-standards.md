@@ -2414,12 +2414,19 @@ square roots too, though bcc's optimizer still deletes an unused division.
 `_mm256_sqrt_ps` and `_mm256_sqrt_pd` remain
 `__builtin_elementwise_sqrt`, as in Clang's `<avxintrin.h>`; `min` and
 `max` keep the second operand for NaNs; the string comparisons
-(`_mm_cmpistri` and family) follow the SDM's PCMPxSTRx definition. An
-intrinsic with an immediate operand is a macro that also names the GCC/Clang
-builtin inside `sizeof`, which is not evaluated, so semantic analysis still
-checks the immediate as before, and the builtin, spelled in a system
-header's macro, is no `-pedantic` extension of the caller's code: under the
-Clang identity an out-of-range constant is Clang's
+(`_mm_cmpistri` and family) follow the SDM's PCMPxSTRx definition.
+The SSSE3 and SSE4.x intrinsics with an immediate operand are not plain C
+either (`_mm_alignr_epi8`, `_mm_round_*`, `_mm_floor_*`, `_mm_ceil_*`,
+`_mm_blend_*`, `_mm_dp_*`, `_mm_insert_*`, `_mm_extract_epi8`,
+`_mm_mpsadbw_epu8` and the string comparisons `_mm_cmpistr*` and
+`_mm_cmpestr*`): they are macros over the GCC/Clang builtin, as Clang's are,
+and lower to the instruction (`roundps`, `pcmpistri`) or its lanes on every
+back end; `_mm_round_ps` with `_MM_FROUND_NO_EXC` clear raises inexact as
+ROUNDPS does. Any other intrinsic with an immediate operand is a macro that
+also names the builtin inside `sizeof`, which is not evaluated. Either way
+semantic analysis checks the immediate as before, and the builtin, spelled in
+a system header's macro, is no `-pedantic` extension of the caller's code:
+under the Clang identity an out-of-range constant is Clang's
 `-Wargument-outside-range` ("argument value 256 is outside the valid range
 [0, 255]"), an error that `-w`, `-Wno-argument-outside-range` and
 `-Wno-error=argument-outside-range` relax, and under the GCC identity an
@@ -2430,13 +2437,59 @@ GCC identity and Clang's one-`long long` vector under the Clang identity. `tests
 compares two programs covering every intrinsic with the host GCC's builds,
 which run the instructions, under both identities on every native arm.
 
+SSE3, SSSE3, SSE4.1, SSE4.2 and CRC32 intrinsics need their feature in the
+calling function, as in GCC 14 and Clang 23: from `-msse3` through
+`-msse4.2` (each turning on those below it), `-mcrc32`, `-mavx` and up,
+`-march=x86-64-v2` and later, `-march=native` on a processor with it, or the
+function's `target` attribute. A function without it is refused in each
+identity's words, the functions of `<pmmintrin.h>`, `<tmmintrin.h>`,
+`<smmintrin.h>` and `<crc32intrin.h>` carrying the feature's `target`
+attribute ("inlining failed in call to 'always_inline' '_mm_mullo_epi32':
+target specific option mismatch" or "always_inline function
+'_mm_mullo_epi32' requires target feature 'sse4.1' ...") and the macros
+evaluating their builtin ("'__builtin_ia32_roundps' needs isa option
+-msse4.1" or "needs target feature sse4.1"). Where the compilers differ, each
+identity follows its own: Clang takes `_mm_loaddup_pd`, `_mm_alignr_pi8`,
+`_mm_extract_epi32`, `_mm_extract_epi64` and `_mm_extract_ps` anywhere, GCC
+refuses the first two without SSE3 or SSSE3, and refuses the three
+extractions without SSE4.1 only when it optimizes, when they are its
+functions; GCC takes `_mm_extract_epi8` anywhere when it does not optimize.
+`_MM_EXTRACT_FLOAT` needs nothing in either. bcc gives the caret of a
+refused builtin at its spelling in the header's macro, where Clang gives it at
+the call, as for the AVX macros.
+
+A `-march=` bcc ignores (`-march=haswell`, `-march=core2`; see
+`docs/design/driver-modes.md`) still names a processor: its features up to
+SSE4.2 (SSE3, SSSE3, SSE4.1, SSE4.2, POPCNT and CRC32, as GCC 14 or Clang
+23 gives that processor) are lent, so code built with `-march=haswell` that
+calls `_mm_round_ps` unconditionally keeps compiling, while
+`-march=core2`, which has SSSE3 and no SSE4.1, refuses SSE4.1's intrinsics as
+both compilers do. A processor the table does not know lends all six. `cl`
+and TCC lend all six in every function, since `cl` takes every intrinsic
+without `/arch` and TCC has no `target` attribute; clang-cl refuses them as
+Clang does (measured with `clang --driver-mode=cl` 23.1.5). Lending
+leaves the predefined macros and the command line's code alone: a function
+that calls such an intrinsic, or one of its builtins, borrows the feature for
+its own code, so that LLVM may select the instruction there and the inliner
+may expand the intrinsic into it, and every other function stays baseline
+x86-64. A user `always_inline` function that borrowed lends in turn: every
+function that calls it directly borrows the same features, through nested
+wrappers and whatever the definitions' order, so that bcc's inliner and
+LLVM's always-inliner expand it there at every optimization level (an
+`extern inline` `gnu_inline` wrapper has no other definition to call). A
+function whose own `target` attribute turned such a feature off is refused
+at the call, as both compilers refuse to inline it there; Clang names the
+first feature its function lacks, AVX under `-march=haswell`, where bcc,
+which lends nothing from AVX on, names SSE4.1. A wrapper without
+`always_inline` that borrowed is a function of its own: bcc's inliner and
+LLVM's expand it only into callers with its features, so its calls stay
+calls. An explicit `-mno-sse4.1` takes the feature (and what needs it) back.
+
 Differences: `_mm_rcp_ps` and `_mm_rsqrt_ps` return the correctly rounded
 reciprocal (within the instructions' 1.5 * 2^-12 bound, but not a
 processor's table), with the instructions' special cases: a subnormal
 input reads as a zero of its sign (±infinity), and `_mm_rcp_ps` of a
-magnitude of 2^126 or more is a zero; `_mm_cmpistr*` and `_mm_cmpestr*` call
-two out-of-line static helpers rather than inlining the whole string
-comparison at each call; `_mm_undefined_*` return zero; non-temporal stores are
+magnitude of 2^126 or more is a zero; `_mm_undefined_*` return zero; non-temporal stores are
 ordinary stores; `_mm_getcsr`, `_mm_setcsr`, the fences, `_mm_pause`,
 `_mm_clflush`, `_mm_monitor` and `_mm_mwait` are inline assembly, which the
 interpreter cannot run. The AVX, AVX2, AES, PCLMUL, 3DNow!, ADX and CPUID
@@ -2773,9 +2826,11 @@ Clang 23 (`scripts/measure_x86_target_attribute.py` writes
   either has a `target`, is an error in each compiler's words in emitted code, at every
   level: Clang's `always_inline function 'f' requires target feature 'avx2', but would
   be inlined into function 'g' ...` and GCC's `inlining failed in call to
-  'always_inline' 'f': target specific option mismatch`. The intrinsics of bcc's AVX,
-  AVX2, AES and POPCNT headers, whose functions carry `target`, are refused so outside
-  a function with their feature, as both compilers refuse them. Clang names the first
+  'always_inline' 'f': target specific option mismatch`. The intrinsics of bcc's SSE3
+  through SSE4.2, CRC32, AVX, AVX2, AES and POPCNT headers, whose functions carry
+  `target`, are refused so outside a function with their feature, as both compilers
+  refuse them, unless the command line lends the feature ([x86 intrinsic
+  headers](#x86-intrinsic-headers-2026-10-30)). Clang names the first
   feature the callee's attribute names; for one only its `arch=` brings, Clang's
   choice follows its hash table, and bcc names the first missing in name order. GCC
   also refuses such a call in a `static` function nothing emits, which bcc does not

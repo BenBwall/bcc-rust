@@ -76,9 +76,10 @@ pub(super) fn run(
         // A callee may use instructions its x86 `target` allows the caller's
         // code not to; LLVM's inliner keeps such a call too
         // (`areInlineCompatible`), except for `always_inline`, whose calls
-        // lowering has checked. Without a `target`, each has the command
-        // line's features. GNU extension: GCC manual, "x86 Function
-        // Attributes", `target`.
+        // lowering has checked, giving each caller the features the callee
+        // borrowed (`lowering/target_features.rs`). Without a `target`, each
+        // has the command line's features. GNU extension: GCC manual, "x86
+        // Function Attributes", `target`.
         if function.inlining != InlineControl::Always
             && function.target != caller_target
             && !caller_target
