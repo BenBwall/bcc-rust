@@ -127,12 +127,12 @@ impl Machine<'_, '_, '_> {
                 Output::Vector(round_lanes::<8>(&a, &a, immediate, false)),
             | Intrinsic::RoundSs => Output::Vector(round_lanes::<4>(&b, &a, immediate, true)),
             | Intrinsic::RoundSd => Output::Vector(round_lanes::<8>(&b, &a, immediate, true)),
-            | Intrinsic::SqrtPs => Output::Vector(square_roots::<4>(&a, 4)),
-            | Intrinsic::SqrtPd => Output::Vector(square_roots::<8>(&a, 2)),
+            | Intrinsic::SqrtPs | Intrinsic::SqrtPsStrict =>
+                Output::Vector(square_roots::<4>(&a, 4)),
+            | Intrinsic::SqrtPd | Intrinsic::SqrtPdStrict =>
+                Output::Vector(square_roots::<8>(&a, 2)),
             | Intrinsic::SqrtPs256 => Output::Vector(square_roots::<4>(&a, 8)),
             | Intrinsic::SqrtPd256 => Output::Vector(square_roots::<8>(&a, 4)),
-            | Intrinsic::SqrtPsStrict => Output::Vector(square_roots::<4>(&a, 4)),
-            | Intrinsic::SqrtPdStrict => Output::Vector(square_roots::<8>(&a, 2)),
             | Intrinsic::SqrtSsStrict => Output::Vector(low_root::<4>(&a)),
             | Intrinsic::SqrtSdStrict => Output::Vector(low_root::<8>(&a)),
             | Intrinsic::CvtPs2dq => Output::Vector(convert::<4>(&a, 4, false)),

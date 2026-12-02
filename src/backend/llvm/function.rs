@@ -1260,10 +1260,10 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
     ///
     /// LLVM deletes or moves an unused `llvm.sqrt` or conversion, together
     /// with its exceptions, since its default floating-point environment
-    /// makes their flags unobservable (LangRef, "Floating-Point
+    /// makes their flags unobservable (`LangRef`, "Floating-Point
     /// Environment"). Its constrained intrinsics keep them, but only in a
     /// `strictfp` function whose floating operations are all constrained
-    /// (LangRef, "Constrained Floating-Point Intrinsics"), which would cost
+    /// (`LangRef`, "Constrained Floating-Point Intrinsics"), which would cost
     /// the rest of a function that takes a square root its optimization.
     /// The assembly computes the same result, and LLVM neither deletes it
     /// nor moves it past a call that may read the flags.
@@ -1330,7 +1330,7 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
             | IntrinsicOperand::Scalar(ty) => api.ty(ty),
         }));
         let ty = api.signature(result, &parameters, false);
-        let asm = api.inline_asm(ty, &template, constraints, true);
+        let asm = api.inline_asm(ty, template, constraints, true);
         let call = api.call(ty, asm, operands);
         // `memory(inaccessiblemem: readwrite)`: read-write (3) for the
         // inaccessible location, LLVM's second, and no other effect.
