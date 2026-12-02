@@ -695,10 +695,14 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             },
             | S::Expression(slot) => self.flow_slot(flow, slot, live),
             | S::Asm(asm) => {
-                // `CFGBuilder::VisitGCCAsmStmt` holds the operands.
+                // `CFGBuilder::VisitGCCAsmStmt` holds the operands. GCC's
+                // return-flow analysis, which shares this walk, does not
+                // read them here.
                 let mut live = live;
-                for operand in asm.operands {
-                    live = self.flow_expression(flow, operand.expression, live);
+                if self.context.configuration.compiler_identity().rules() == RuleSet::Clang {
+                    for operand in asm.operands {
+                        live = self.flow_expression(flow, operand.expression, live);
+                    }
                 }
                 if live && asm.qualifiers.goto {
                     for name in asm.labels {
