@@ -333,6 +333,7 @@ fn lower_unit<'tu, 'ir>(
         &mut errors,
         &mut function_sources,
     );
+    unit.lend_through_inlining(&mut errors);
     general_regs::check(
         &unit.module,
         target,
@@ -405,10 +406,14 @@ impl<'u, 'a, 'tu, 'ir, 's> FunctionLowerer<'u, 'a, 'tu, 'ir, 's> {
             unit,
             draft,
             borrowed,
+            inlined_calls,
             ..
         } = lowerer;
         emit::emit(draft, &mut unit.module, func, &mut unit.call_diagnostics)?;
         unit.lend_features(func, borrowed);
+        let calling = record.binding;
+        unit.inlined_calls
+            .extend(inlined_calls.iter().map(|&call| (func, calling, call)));
         unit.defines_symbol(crate::ir::Symbol::Function(func));
         if cfg!(debug_assertions) {
             let errors = verify_function(&unit.module, func, Profile::PreAbi, scratch);
@@ -713,6 +718,9 @@ struct FunctionLowerer<'u, 'a, 'tu, 'ir, 's> {
     /// The features the body's intrinsics and builtins borrowed from the
     /// command line (`target_features.rs`).
     borrowed:            crate::target::LentFeatures,
+    /// The body's direct calls of `always_inline` functions, kept when the
+    /// command line lends features (`target_features.rs`).
+    inlined_calls:       ArenaVec<'s, target_features::InlinedCall>,
 }
 
 /// Where a nested function's jump to a label of a function around it

@@ -352,6 +352,32 @@ fn an_ignored_architecture_lends_its_features_up_to_sse4_2() {
     }
 }
 
+/// A function that an `always_inline` function is expanded into borrows what
+/// that function's code borrowed, unless its own `target` attribute turned
+/// the feature off: then the first such feature is named.
+#[test]
+fn an_inlined_function_lends_its_borrowed_features_to_the_caller() {
+    let round = "__builtin_ia32_roundps";
+    for clang in [false, true] {
+        assert!(!command_line(&[], clang).lends());
+        let haswell = command_line(&["-march=haswell"], clang);
+        assert!(haswell.lends());
+        let plain = haswell.target_attribute("");
+        let wrapper = plain.code().with(plain.builtin_feature(round).unwrap());
+        assert!(!plain.code().includes(&wrapper));
+        let lent = plain.inlined_code(&wrapper).unwrap();
+        assert!(plain.code().with(lent).includes(&wrapper));
+        assert_eq!(plain.inlined_code(&plain.code()), Ok(LentFeatures::NONE));
+        let targeted = haswell.target_attribute("sse4.1");
+        let lent = targeted.inlined_code(&wrapper).unwrap();
+        assert!(targeted.code().with(lent).includes(&wrapper));
+        assert_eq!(
+            haswell.target_attribute("no-sse4.1").inlined_code(&wrapper),
+            Err("sse4.1")
+        );
+    }
+}
+
 /// `cl` and TCC lend every feature up to SSE4.2, and nothing after it.
 #[test]
 fn cl_and_tcc_lend_every_feature_up_to_sse4_2() {

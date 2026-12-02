@@ -378,6 +378,12 @@ impl X86Features {
         })
     }
 
+    /// Whether a function may borrow any feature: its code may then differ
+    /// from the command line's.
+    pub(crate) const fn lends(self) -> bool {
+        self.lendable() != 0
+    }
+
     /// The features of [`LENDABLE`] a function may borrow: those lent that no
     /// explicit option turned off.
     const fn lendable(self) -> u128 {
@@ -631,6 +637,18 @@ impl FunctionTarget {
             missing
         };
         self.borrow(used, first)
+    }
+
+    /// What this function lacks of the code of `callee`, an `always_inline`
+    /// function expanded into it, which may have borrowed features of its
+    /// own: `Err` with the first feature it may not use, else what it borrows
+    /// to use the rest.
+    pub(crate) fn inlined_code(&self, callee: &CodeFeatures) -> Result<LentFeatures, &'static str> {
+        let features = self.features;
+        self.borrow(
+            callee.enabled,
+            callee.enabled & !features.enabled() & !features.lendable(),
+        )
     }
 
     /// The features of `used` this function lacks, which it borrows, or

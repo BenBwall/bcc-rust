@@ -2776,6 +2776,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                     .unit
                     .pack_copy(binding, record, types, fixed, result_type, source)
                     .map_err(|kind| at(kind, source))?;
+                self.note_inlined_call(func, binding, source);
                 self.draft.push(Op::Call(func, args), result)
             },
             | (Some(binding), _) => {
@@ -2783,6 +2784,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                     .unit
                     .direct_callee(binding)
                     .map_err(|kind| at(kind, source))?;
+                self.note_inlined_call(func, binding, source);
                 if let Some(chain) = self.chain_for(func, source)? {
                     // A nested function takes its static chain after the
                     // fixed arguments.
