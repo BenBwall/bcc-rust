@@ -43,8 +43,7 @@ pub(super) const CLANG_VERSION: &str = "23.1.1";
 
 /// Translates an `icx` command line.
 pub(super) fn plan(invocation: &Invocation) -> Result<Plan, MainError> {
-    let arguments = without_empty_arguments(&invocation.arguments);
-    let expanded = gnu::expand_response_files(invocation, &arguments, Compiler::Clang)?;
+    let expanded = gnu::expand_response_files(invocation, &invocation.arguments, Compiler::Clang)?;
     let mut translation = Translation::default();
     let mut arguments = expanded.iter().peekable();
     while let Some(argument) = arguments.next() {
@@ -68,18 +67,6 @@ pub(super) fn plan(invocation: &Invocation) -> Result<Plan, MainError> {
     }
     let defaults = translation.defaults();
     gnu::plan_translated(invocation, &translation.out, gnu::Front::Icx(&defaults))
-}
-
-/// The command line as Intel's wrappers, `icx` and `icx-cl`, hand it on:
-/// without its empty arguments, which they drop before any option reads
-/// them, so `-Xlinker ''` takes the argument after the empty one, or none.
-/// An empty argument a response file gives stays.
-pub(super) fn without_empty_arguments(arguments: &[OsString]) -> Vec<OsString> {
-    arguments
-        .iter()
-        .filter(|argument| !argument.is_empty())
-        .cloned()
-        .collect()
 }
 
 /// What Intel's driver gives Clang besides the options it passed on.

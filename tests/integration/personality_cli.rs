@@ -14053,41 +14053,6 @@ int g(void) { switch ((enum e)B) { case A: return 1; } return 0; }
         );
     }
 
-    /// Intel's wrappers drop the empty arguments before Clang's driver reads
-    /// any, so `-Xlinker ''` takes the argument after the empty one, or none
-    /// (icx 2026.2.0).
-    #[test]
-    fn icx_drops_empty_arguments() {
-        let directory = Directory::new();
-        directory.write("a.c", "int a;\n");
-        let output = directory.bcc("--icx-mode", &["-c", "a.c", "-Xlinker", ""]);
-        assert_eq!(output.status.code(), Some(1));
-        assert_eq!(
-            stderr(&output),
-            "icx: error: argument to '-Xlinker' is missing (expected 1 value)\n"
-        );
-        for arguments in [
-            &["-c", "a.c", "-Xlinker", "", "missing.o"][..],
-            &["-c", "a.c", "", "-Xlinker", "missing.o"],
-        ] {
-            let output = directory.bcc("--icx-mode", arguments);
-            succeeds(&output);
-            assert_eq!(
-                stderr(&output),
-                "icx: warning: -Xlinker missing.o: 'linker' input unused \
-                 [-Wunused-command-line-argument]\n",
-                "{arguments:?}"
-            );
-        }
-        // The linker option that takes the source is an input still.
-        let output = directory.bcc("--icx-mode", &["/c", "-Xlinker", "", "a.c"]);
-        assert_eq!(output.status.code(), Some(1));
-        assert_eq!(
-            stderr(&output),
-            "icx: error: no such file or directory: '/c'\n"
-        );
-    }
-
     /// An option that ends the command line without its operand: GCC and
     /// Clang say so in their own words, and only that (GCC 14, Clang 23).
     #[test]
