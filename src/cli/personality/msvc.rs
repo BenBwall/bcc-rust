@@ -2412,8 +2412,11 @@ fn bcc_reading(words: &[&str], step: ClangStep) -> BccReading {
             LinkerInputUnused
         };
     }
-    // `-Xlinker`'s operand goes to a link, as Clang's own does.
-    if text == "-Xlinker" && values.len() == 1 && step != ClangStep::Link {
+    // `-Xlinker`'s operand goes to a link, as Clang's own does. An empty
+    // one goes on to bcc's driver, which reads it as a linker input of its
+    // own: `icx-cl` drops an empty argument, which changes the word
+    // `-Xlinker` takes.
+    if text == "-Xlinker" && values.len() == 1 && !values[0].is_empty() && step != ClangStep::Link {
         return LinkerInputUnused;
     }
     // The options whose value bcc's command line checks.

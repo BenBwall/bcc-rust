@@ -14,7 +14,10 @@ use std::{
 use clap::ArgMatches;
 
 use super::{
-    super::output_file,
+    super::{
+        output_file,
+        personality::Personality,
+    },
     Cli,
     MainError,
 };
@@ -124,7 +127,7 @@ pub(super) fn ordered_inputs<'a>(
     }
     if let Some(text) = &args.input.input {
         let mut inputs = Vec::from([Input::C(Source::Text(text))]);
-        inputs.extend(link_options(&args.driver.link_option));
+        inputs.extend(link_options(args));
         return Ok(inputs);
     }
     let indices = |id: &str| matches.indices_of(id).into_iter().flatten();
@@ -133,7 +136,7 @@ pub(super) fn ordered_inputs<'a>(
         .map(|(index, path)| (index, Item::File(path)))
         .chain(
             indices("link_option")
-                .zip(link_options(&args.driver.link_option))
+                .zip(link_options(args))
                 .map(|(index, option)| (index, Item::Link(option))),
         )
         .chain(
@@ -184,11 +187,18 @@ pub(super) fn ordered_inputs<'a>(
 /// the word after `-Xlinker` is its operand, so `-Xlinker -Xlinker x`
 /// passes `-Xlinker` itself and leaves `x` an input again, as GCC reads it.
 /// A file named `-Xlinker` comes from the input files and takes no operand.
-fn link_options<S: AsRef<OsStr>>(options: &[S]) -> impl Iterator<Item = Input<'_>> {
+///
+/// An empty operand, and every operand under `zig cc`, stays a linker input
+/// of its own: Intel's drivers drop an empty argument, which changes the
+/// word `-Xlinker` takes, and zig refuses an operand outside its linker's
+/// vocabulary even in a step that does not link. bcc models neither yet.
+fn link_options(args: &Cli) -> impl Iterator<Item = Input<'_>> {
+    // The zig personality names the driver after zig itself.
+    let zig = args.driver.driver_name.as_deref() == Some(Personality::ZigCc.name());
     let mut operand = false;
-    options.iter().map(move |option| {
-        let option = option.as_ref();
-        if std::mem::take(&mut operand) {
+    args.driver.link_option.iter().map(move |option| {
+        let option: &OsStr = option.as_ref();
+        if std::mem::take(&mut operand) && !option.is_empty() && !zig {
             Input::LinkerOperand(option)
         } else {
             operand = option == "-Xlinker";
