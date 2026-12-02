@@ -268,9 +268,6 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 steps.push(Step::Expression(c.else_expression));
                 steps.push(Step::Expression(c.condition_expression));
             },
-            | E::Cast {
-                operand_expression, ..
-            } => steps.push(Step::Expression(operand_expression)),
             // `AnalyzeComparison`, `AnalyzeAssignment` and
             // `AnalyzeCompoundAssignment` check the left operand first.
             | E::Binary {
@@ -298,6 +295,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 steps.push(Step::Expression(left_expression));
                 steps.push(Step::Expression(right_expression));
             },
+            | E::Cast {
+                operand_expression, ..
+            }
             | E::Unary {
                 operand_expression, ..
             }
