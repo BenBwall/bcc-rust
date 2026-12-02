@@ -151,9 +151,9 @@ pub(crate) struct X86Features {
     unknown_cpu:  bool,
     /// The features of [`LENDABLE`] the processor of that `-march=` has.
     ignored_cpu:  u128,
-    /// Every feature of [`LENDABLE`] is there to borrow, as `cl` and TCC
-    /// take their intrinsics in any function.
-    lends_all:    bool,
+    /// The features every function may borrow whatever the processor: all of
+    /// [`LENDABLE`] under `cl` and TCC, which take their intrinsics anywhere.
+    lent_always:  u128,
     /// A feature option outside this table turned on AVX, which nothing has
     /// turned off since. Turning off the option's kin leaves AVX on.
     unknown_avx:  bool,
@@ -190,7 +190,7 @@ impl X86Features {
         cpu:          None,
         unknown_cpu:  false,
         ignored_cpu:  0,
-        lends_all:    false,
+        lent_always:  0,
         unknown_avx:  false,
         clang:        false,
     };
@@ -239,7 +239,7 @@ impl X86Features {
     /// `/arch` to code generation.
     pub(crate) const fn lending_all(self) -> Self {
         Self {
-            lends_all: true,
+            lent_always: LENDABLE,
             ..self
         }
     }
@@ -292,7 +292,8 @@ impl X86Features {
         self.architecture = features;
         self.unknown_cpu = !BASELINE_ARCHITECTURES.contains(&architecture) && cpu.is_none();
         // A processor bcc doesn't generate code for keeps the features up to
-        // SSE4.2 it has for intrinsics; one the table doesn't know, all of them.
+        // SSE4.2 it has for intrinsics; one the table doesn't know, all of
+        // them.
         self.ignored_cpu = if self.unknown_cpu {
             processor(architecture, self.clang, false).map_or(LENDABLE, |row| {
                 PROCESSORS[usize::from(row)].features[usize::from(self.clang)] & LENDABLE
@@ -380,12 +381,7 @@ impl X86Features {
     /// The features of [`LENDABLE`] a function may borrow: those lent that no
     /// explicit option turned off.
     const fn lendable(self) -> u128 {
-        let lendable = if self.lends_all {
-            LENDABLE
-        } else {
-            self.ignored_cpu
-        };
-        lendable & !self.decided
+        (self.ignored_cpu | self.lent_always) & !self.decided
     }
 
     /// The features a function's intrinsics and builtins may use: those in
@@ -644,7 +640,11 @@ impl FunctionTarget {
         if lacking & !self.features.lendable() == 0 {
             Ok(LentFeatures(lacking))
         } else {
-            let first = if first & lacking != 0 { first & lacking } else { lacking };
+            let first = if first & lacking != 0 {
+                first & lacking
+            } else {
+                lacking
+            };
             Err(FEATURES[first.trailing_zeros() as usize].name)
         }
     }

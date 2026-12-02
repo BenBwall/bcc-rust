@@ -263,7 +263,7 @@ fn inlining_needs_every_feature_of_the_callee() {
     assert_eq!(plain.callee_features(&avx2), Err("avx2"));
     assert_eq!(avx2.callee_features(&both), Err("bmi2"));
     assert_eq!(both.callee_features(&avx2), Ok(LentFeatures::NONE));
-    assert!(plain.callee_features(&haswell).is_err());
+    _ = plain.callee_features(&haswell).unwrap_err();
     assert_eq!(haswell.callee_features(&both), Ok(LentFeatures::NONE));
     assert!(both.code().includes(&avx2.code()));
     assert!(!avx2.code().includes(&both.code()));
@@ -317,10 +317,13 @@ fn an_ignored_architecture_lends_its_features_up_to_sse4_2() {
                 .is_ok_and(|lent| !lent.is_empty())
         );
         // Nothing from AVX on: those change how vectors travel.
-        assert_eq!(caller.callee_features(&haswell.target_attribute("avx")), Err("avx"));
+        assert_eq!(
+            caller.callee_features(&haswell.target_attribute("avx")),
+            Err("avx")
+        );
         // Core 2 has SSSE3 and no SSE4.1, as both compilers read it.
         let core2 = command_line(&["-march=core2"], clang).target_attribute("");
-        assert!(core2.builtin_feature(shuffle).is_ok());
+        _ = core2.builtin_feature(shuffle).unwrap();
         assert_eq!(core2.builtin_feature(round), Err("sse4.1"));
         // An explicit option takes a lent feature back, and a later
         // `-march=` the lending.
@@ -341,9 +344,9 @@ fn an_ignored_architecture_lends_its_features_up_to_sse4_2() {
         assert!(option.starts_with("--lent-x86-features="), "{option}");
         let relayed = command_line(&[&option], clang);
         assert_eq!(relayed.macros().count(), 0);
-        assert!(relayed.target_attribute("").builtin_feature(round).is_ok());
+        _ = relayed.target_attribute("").builtin_feature(round).unwrap();
         let ssse3 = command_line(&["--lent-x86-features=sse3,ssse3"], clang).target_attribute("");
-        assert!(ssse3.builtin_feature(shuffle).is_ok());
+        _ = ssse3.builtin_feature(shuffle).unwrap();
         assert_eq!(ssse3.builtin_feature(round), Err("sse4.1"));
         assert!(command_line(&[], clang).lent_features_option().is_none());
     }
@@ -361,11 +364,22 @@ fn cl_and_tcc_lend_every_feature_up_to_sse4_2() {
         "__builtin_ia32_pcmpistri128",
         "__builtin_ia32_crc32qi",
     ] {
-        assert!(caller.builtin_feature(builtin).is_ok_and(|lent| !lent.is_empty()), "{builtin}");
+        assert!(
+            caller
+                .builtin_feature(builtin)
+                .is_ok_and(|lent| !lent.is_empty()),
+            "{builtin}"
+        );
     }
-    assert_eq!(caller.builtin_feature("__builtin_ia32_vpermilps"), Err("avx"));
+    assert_eq!(
+        caller.builtin_feature("__builtin_ia32_vpermilps"),
+        Err("avx")
+    );
     assert_eq!(all.macros().count(), 0);
     // A function's own `target` attribute keeps its features.
     let own = all.target_attribute("sse4.2");
-    assert_eq!(own.builtin_feature("__builtin_ia32_roundps"), Ok(LentFeatures::NONE));
+    assert_eq!(
+        own.builtin_feature("__builtin_ia32_roundps"),
+        Ok(LentFeatures::NONE)
+    );
 }
