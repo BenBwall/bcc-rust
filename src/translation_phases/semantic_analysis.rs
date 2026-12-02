@@ -682,6 +682,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 } else {
                     self.inhibited_evaluations -= 1;
                 },
+            | Work::DropCompletedChecks(completion) => self.drop_completed_checks(completion),
             | Work::LeaveExtension => self.extension_declarations -= 1,
             | Work::ConstantContext => self.constant_contexts += 1,
             | Work::ConstantContextEnd(site) => {
@@ -2123,6 +2124,10 @@ enum Work<'tu, 's> {
     /// A declaration's initializer is done, and with it, under Clang's
     /// rules, the checks of its conversions; restores the mark before it.
     FinishInitializerChecks(&'tu Initializer<'tu>, reachability::CompletionMark),
+    /// The operands of an `asm` statement are done: under Clang's rules
+    /// the checks of their conversions are dropped, as no full expression
+    /// finishes them; restores the mark before them.
+    DropCompletedChecks(reachability::CompletionMark),
     InitializeDeclaration(Declarator<'tu>, &'tu Initializer<'tu>),
     /// One init-declarator of a C23 `auto` or GNU `__auto_type`
     /// declaration, by index: its form is checked and its initializer

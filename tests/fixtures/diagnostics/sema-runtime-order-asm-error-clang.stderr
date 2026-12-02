@@ -1,0 +1,4 @@
+sema-runtime-order-asm-error-clang.c:6:15: error: use of undeclared identifier 'missing'
+    6 |     int bad = missing;
+      |               ^~~~~~~
+1 error generated.

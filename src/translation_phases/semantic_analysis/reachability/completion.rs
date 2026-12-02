@@ -97,6 +97,13 @@ pub(in crate::translation_phases::semantic_analysis) enum Nested<'tu> {
     CompoundLiteral,
     /// A declaration's initializer, which finishes them once it is done.
     Initializer(&'tu Initializer<'tu>),
+    /// The operands of an `asm` statement, which are no full expressions:
+    /// Clang parses each with `ParseExpression` (`ParseAsmOperandsOpt`), so
+    /// it never walks their conversions, and their checks are dropped
+    /// ([`Analyzer::drop_completed_checks`]). The full expressions of a
+    /// statement expression inside one still finish their own.
+    /// GNU extension: GCC manual, "Extended Asm".
+    AsmOperands,
 }
 
 /// What finishes the waiting warnings.
@@ -182,7 +189,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     .file_location(Context::last_source_vector(initializer.source_vectors)),
             ),
             | Nested::Initializer(_) => None,
-            | Nested::StatementExpression | Nested::CompoundLiteral =>
+            | Nested::StatementExpression | Nested::CompoundLiteral | Nested::AsmOperands =>
                 self.reachability.completion.file_end,
         };
         std::mem::replace(
@@ -193,6 +200,18 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 file_end,
             },
         )
+    }
+
+    /// Drops the checks waiting since the current mark, which the operands
+    /// of an `asm` statement made ([`Nested::AsmOperands`]), and restores
+    /// `mark`, which [`Self::begin_completed_checks`] returned.
+    pub(in crate::translation_phases::semantic_analysis) fn drop_completed_checks(
+        &mut self,
+        mark: CompletionMark,
+    ) {
+        let start = self.reachability.completion.start as usize;
+        self.reachability.completing.truncate(start);
+        self.restore_completed_checks(mark);
     }
 
     /// Restores the mark [`Self::begin_completed_checks`] returned.

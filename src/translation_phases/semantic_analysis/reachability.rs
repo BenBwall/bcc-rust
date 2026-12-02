@@ -24,7 +24,9 @@
 //! an expression its graph does not hold for reachable, as in an operand a
 //! `_Generic` or `__builtin_choose_expr` drops, and so does this walk, unless
 //! the warning is a check of a full expression's conversions that Clang's
-//! walk of that full expression does not reach either ([`completion`]). Under
+//! walk of that full expression does not reach either ([`completion`]). It
+//! drops the checks of an `asm` operand's conversions, which no full
+//! expression finishes. Under
 //! Clang's rules the warnings come in the order Clang queues them: as it
 //! builds each operator, and as it finishes each full expression. After an
 //! error that is no promoted warning, Clang reports each of them without

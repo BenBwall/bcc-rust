@@ -60,9 +60,11 @@ use super::{
     TypeKind,
     ValueCategory,
     Work,
+    reachability::Nested,
     statements::StatementWork,
 };
 use crate::{
+    configuration::RuleSet,
     translation_phases::{
         SourceVectors,
         parsing::{
@@ -109,6 +111,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             .push(Work::StatementWork(StatementWork::AssemblyDone(
                 statement, asm, jumps,
             )));
+        // Clang finishes no full expression for an operand, so it does not
+        // check its conversions (`Nested::AsmOperands`).
+        if self.context.configuration.compiler_identity().rules() == RuleSet::Clang {
+            let completion = self.begin_completed_checks(Nested::AsmOperands);
+            self.work.push(Work::DropCompletedChecks(completion));
+        }
         for operand in asm.operands.iter().rev() {
             self.work.push(Work::Expression(operand.expression));
         }
