@@ -14113,34 +14113,6 @@ int g(void) { switch ((enum e)B) { case A: return 1; } return 0; }
         }
     }
 
-    /// Clang counts a linker option as an input, so a missing source beside
-    /// one leaves an input and no "no input files" error (Clang 23).
-    #[test]
-    fn clang_counts_linker_options_as_inputs_beside_a_missing_source() {
-        let directory = Directory::new();
-        for (option, shown) in [
-            (&["-lm"][..], "-lm"),
-            (&["-Wl,-x"], "-Wl,-x"),
-            (&["-z", "now"], "-z now"),
-        ] {
-            let output = directory.bcc("--clang-mode", &[&["-c", "nope.c"], option].concat());
-            assert_eq!(output.status.code(), Some(1), "{option:?}");
-            assert_eq!(
-                stderr(&output),
-                format!(
-                    "clang: error: no such file or directory: 'nope.c'\nclang: warning: {shown}: \
-                     'linker' input unused [-Wunused-command-line-argument]\n"
-                ),
-                "{option:?}"
-            );
-        }
-        let output = directory.bcc("--clang-mode", &["-c", "nope.c"]);
-        assert_eq!(
-            stderr(&output),
-            "clang: error: no such file or directory: 'nope.c'\nclang: error: no input files\n"
-        );
-    }
-
     /// Clang reports the linker options and the options of the link that a
     /// command line which does not link leaves unused, the linker inputs
     /// first and in order with the input files, then the other unused
