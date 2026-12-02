@@ -3570,7 +3570,13 @@ writes memory it does not name, and it is never removed.
   lanes go unused, and with it the exceptions GCC keeps, and its constrained
   `llvm.experimental.constrained.sqrt` is allowed only in a `strictfp`
   function whose floating operations are all constrained (LangRef,
-  "Constrained Floating-Point Intrinsics"). Under `-fsignaling-nans` the
+  "Constrained Floating-Point Intrinsics"). Outside `-fsignaling-nans` each
+  is a call of an internal `alwaysinline` helper (`bcc.sqrtps`, `bcc.vsqrtps`
+  and kin, `backend/llvm/square_roots.rs`) that takes `llvm.sqrt` instead
+  where `llvm.is.constant` finds the rooted lanes constant, non-negative and
+  not NaN, so that LLVM folds them as it folded `sqrtf` of such a constant
+  before; it drops an inexact constant root's precision exception, as
+  Clang's `llvm.sqrt` does. Under `-fsignaling-nans` the
   conversions to integers are assembly too, and the square roots of
   `__builtin_elementwise_sqrt` are constrained, like the function's other
   floating operations.

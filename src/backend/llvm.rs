@@ -16,6 +16,7 @@ mod api;
 mod debug_info;
 mod function;
 mod global;
+mod square_roots;
 mod symbols;
 mod target;
 
@@ -205,6 +206,7 @@ fn build_module<'m>(
     for (id, _) in module.functions() {
         labels.push(emitter.function(id)?);
     }
+    square_roots::define(api, arena);
     let emitter = Emitter {
         labels: &labels,
         ..emitter

@@ -320,6 +320,65 @@ mod tests {
         std::fs::remove_file(source).unwrap();
     }
 
+    /// At -O2 outside `-fsignaling-nans`, LLVM folds an SSE square root whose
+    /// rooted lanes are constant, non-negative and not NaN, as it folded
+    /// `sqrtf` of such a constant before the headers took the instruction,
+    /// and keeps the instruction for a negative or NaN lane, a variable
+    /// operand, at -O0 and under `-fsignaling-nans`.
+    #[test]
+    fn llvm_folds_square_roots_of_nonnegative_constants() {
+        let source = temporary("constant-roots.c");
+        std::fs::write(
+            &source,
+            concat!(
+                "#include <emmintrin.h>\n",
+                "__m128 exact(void) { return _mm_sqrt_ps(_mm_set1_ps(4)); }\n",
+                "__m128 inexact(void) { return _mm_sqrt_ps(_mm_set1_ps(2)); }\n",
+                "__m128d pd(void) { return _mm_sqrt_pd(_mm_set_pd(-0.0, 1e300)); }\n",
+                "__m128 ss(__m128 a) { return _mm_sqrt_ss(_mm_move_ss(a, _mm_set_ss(9))); }\n",
+                "__m128d sd(__m128d a) { return _mm_sqrt_sd(a, _mm_set_sd(2)); }\n",
+                "__m128 negative(void) { return _mm_sqrt_ps(_mm_set_ps(4, 4, 4, -1)); }\n",
+                "__m128 not_a_number(void) { return _mm_sqrt_ps(_mm_set_ps(4, 4, 4, \
+                 __builtin_nanf(\"\"))); }\n",
+                "__m128 ss_negative(__m128 a) { return _mm_sqrt_ss(_mm_move_ss(a, \
+                 _mm_set_ss(-9))); }\n",
+                "__m128 variable(__m128 a) { return _mm_sqrt_ps(a); }\n",
+            ),
+        )
+        .unwrap();
+        let source = source.to_str().unwrap();
+        let folded = ["exact", "inexact", "pd", "ss", "sd"];
+        let kept = ["negative", "not_a_number", "ss_negative", "variable"];
+        for flags in [
+            &["-O2"][..],
+            &["-O2", "-mavx"],
+            &["-O0"],
+            &["-O2", "--compiler-identity=gcc", "-fsignaling-nans"],
+        ] {
+            let mut args = vec!["-ffreestanding", "--backend=llvm", "-S", "-o", "-", source];
+            args.extend_from_slice(flags);
+            let output = bcc(&args);
+            assert!(
+                output.status.success(),
+                "{flags:?}: {}",
+                text(&output.stderr)
+            );
+            let assembly = text(&output.stdout);
+            let folds = flags == ["-O2"] || flags == ["-O2", "-mavx"];
+            for function in folded.iter().chain(&kept) {
+                let lines = function_lines(&assembly, function);
+                let expected = usize::from(!folds || kept.contains(function));
+                assert_eq!(
+                    mnemonics(&lines).len(),
+                    expected,
+                    "{flags:?} {function}:\n{assembly}"
+                );
+                assert_eq!(calls(&lines), 0, "{flags:?} {function}:\n{assembly}");
+            }
+        }
+        std::fs::remove_file(source).unwrap();
+    }
+
     /// `__has_builtin` reports GCC's square roots only under the GCC
     /// identity on an x86 target, as GCC 14 and Clang 23 answer, and never
     /// the spellings bcc's headers call them by.

@@ -2390,7 +2390,11 @@ gives the integer indefinite value for NaN and out of range and raises
 `FE_INVALID` and `FE_INEXACT` as the instruction does (the interpreter
 rounds to nearest and records no flags). The SSE square roots raise their
 flags even for a lane the program never reads, as GCC's do: the LLVM back
-end emits them as assembly it can neither delete nor move past a call. bcc
+end emits them as assembly it can neither delete nor move past a call,
+except that outside `-fsignaling-nans` it folds the root of a constant
+operand whose rooted lanes are all non-negative and not NaN, as it folded
+`sqrtf` and Clang folds `llvm.sqrt`, dropping the precision exception of an
+inexact constant root, which GCC keeps. bcc
 accepts `#pragma STDC FENV_ACCESS ON` but does not implement it (C99
 §7.6.1p2): its optimizers assume the default floating-point environment, so
 at `-O2` a conversion, a division or a `__builtin_elementwise_sqrt` whose

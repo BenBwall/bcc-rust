@@ -67,6 +67,7 @@ use llvm_sys::{
         LLVMBuildCall2,
         LLVMBuildCast,
         LLVMBuildCondBr,
+        LLVMBuildExtractElement,
         LLVMBuildExtractValue,
         LLVMBuildFCmp,
         LLVMBuildFNeg,
@@ -76,6 +77,7 @@ use llvm_sys::{
         LLVMBuildICmp,
         LLVMBuildInBoundsGEP2,
         LLVMBuildIndirectBr,
+        LLVMBuildInsertElement,
         LLVMBuildInsertValue,
         LLVMBuildLoad2,
         LLVMBuildPhi,
@@ -488,6 +490,13 @@ impl<'id> Session<'id> {
         // operands have the verified IR types.
         let raw = unsafe { LLVMAddFunction(self.module, name.as_ptr(), ty.0) };
         Val(raw, PhantomData)
+    }
+
+    /// The module's function `name`, if it has one.
+    pub(super) fn named_function(&self, name: &CStr) -> Option<Val<'id>> {
+        // SAFETY: The module is live and `name` is NUL-terminated.
+        let raw = unsafe { LLVMGetNamedFunction(self.module, name.as_ptr()) };
+        (!raw.is_null()).then_some(Val(raw, PhantomData))
     }
 
     /// A call of the runtime library function `name`, declared on first
@@ -979,6 +988,33 @@ impl<'id> Session<'id> {
         // SAFETY: Both handles belong to this session; size has integer type.
         Val(
             unsafe { LLVMBuildArrayAlloca(self.builder, ty.0, size.0, c"".as_ptr()) },
+            PhantomData,
+        )
+    }
+
+    /// Lane `index` of the vector `vector`.
+    pub(super) fn extract_element(&self, vector: Val<'id>, index: Val<'id>) -> Val<'id> {
+        // SAFETY: The type system ties handles to this live session; callers
+        // pass a vector and an integer index.
+        Val(
+            unsafe { LLVMBuildExtractElement(self.builder, vector.0, index.0, c"".as_ptr()) },
+            PhantomData,
+        )
+    }
+
+    /// The vector `vector` with lane `index` replaced by `value`.
+    pub(super) fn insert_element(
+        &self,
+        vector: Val<'id>,
+        value: Val<'id>,
+        index: Val<'id>,
+    ) -> Val<'id> {
+        // SAFETY: The type system ties handles to this live session; callers
+        // pass a vector, a value of its lane type and an integer index.
+        Val(
+            unsafe {
+                LLVMBuildInsertElement(self.builder, vector.0, value.0, index.0, c"".as_ptr())
+            },
             PhantomData,
         )
     }
