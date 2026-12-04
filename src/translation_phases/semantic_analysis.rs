@@ -682,6 +682,13 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 } else {
                     self.inhibited_evaluations -= 1;
                 },
+            | Work::TranslationNans(enter) =>
+                if enter {
+                    self.translation_nans += 1;
+                } else {
+                    self.translation_nans -= 1;
+                },
+            | Work::LeaveRuntimeNans => self.runtime_nans -= 1,
             | Work::DropCompletedChecks(completion) => self.drop_completed_checks(completion),
             | Work::LeaveExtension => self.extension_declarations -= 1,
             | Work::ConstantContext => self.constant_contexts += 1,
@@ -854,11 +861,16 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                             if let Some(designation) = element.designation {
                                 for designator in designation.designators.iter().rev() {
                                     match designator.kind {
-                                        | DesignatorType::Array(e) =>
-                                            self.work.push(Work::Expression(e.expression())),
+                                        | DesignatorType::Array(e) => {
+                                            self.work.push(Work::TranslationNans(false));
+                                            self.work.push(Work::Expression(e.expression()));
+                                            self.work.push(Work::TranslationNans(true));
+                                        },
                                         | DesignatorType::Range(r) => {
+                                            self.work.push(Work::TranslationNans(false));
                                             self.work.push(Work::Expression(r.upper.expression()));
                                             self.work.push(Work::Expression(r.lower.expression()));
+                                            self.work.push(Work::TranslationNans(true));
                                         },
                                         | _ => {},
                                     }
@@ -2105,6 +2117,11 @@ enum Work<'tu, 's> {
     SkippedOperand(&'tu Expression<'tu>, bool, bool),
     /// Enters (`true`) or leaves an unevaluated operand.
     Unevaluated(bool),
+    /// Enters (`true`) or leaves an integer constant expression that is not
+    /// scheduled as a constant context, for [`Analyzer::nan_source`].
+    TranslationNans(bool),
+    /// Leaves the operands of an expression that stores or calls at run time.
+    LeaveRuntimeNans,
     /// Leaves a declaration or function definition marked `__extension__`.
     LeaveExtension,
     /// Enters a context requiring a constant.
@@ -2354,6 +2371,14 @@ struct Analyzer<'a, 'tu, 's> {
     /// How many enclosing contexts require a constant expression: Clang's
     /// `ConstantEvaluated`, which silences its warnings about code.
     constant_contexts:       u32,
+    /// How many enclosing integer constant expressions are folded during
+    /// translation outside [`Self::constant_contexts`]: an array designator
+    /// and a `_BitInt` width.
+    translation_nans:        u32,
+    /// How many enclosing expressions store or call at run time, whose
+    /// operands keep the hardware's NaN in a function even inside a
+    /// context requiring a constant ([`Self::nan_source`]).
+    runtime_nans:            u32,
     /// What requires the constant the next `Work::Eval` evaluates.
     constant_site:           exceptional_constants::ConstantSite,
     /// Expressions being typed around the current one, up to its full

@@ -3015,15 +3015,21 @@ decides the sign afterwards, from `Analyzer::nan_source`:
   and quotients included. A NaN that an invalid operation makes from
   operands that are not NaNs is then positive. The same holds in every scope
   wherever a context requires a constant (C99 §6.6p2): an array bound, an
-  enumerator, case label, static assertion, bit-field width, alignment or
-  attribute argument (`Analyzer::constant_contexts`). GCC 14 and Clang 23
-  fold `__builtin_signbit(0.0 / 0.0)` positive there in a block as at file
-  scope, so one such expression has one value everywhere: an enumerator, an
-  array type in a `_Generic` operand or an `_Alignas` operand. A bound
-  that turns out variable length folds its constant operands the same way,
-  as Clang does, and a parameter's bound too, though it is evaluated on
-  entry to the function (§6.9.1p10). GCC folds `__builtin_signbit(0.0 /
+  enumerator, case label, array designator, static assertion, bit-field or
+  `_BitInt` width, alignment, attribute argument or `__builtin_choose_expr`
+  condition (`Analyzer::constant_contexts` and `translation_nans`). GCC 14
+  and Clang 23 fold `__builtin_signbit(0.0 / 0.0)` positive there in a block
+  as at file scope, so one such expression has one value everywhere: an
+  enumerator, an array type in a `_Generic` operand or an `_Alignas`
+  operand. A bound that turns out variable length folds its constant
+  operands the same way, as Clang does, and a parameter's bound too, though
+  it is evaluated on entry to the function (§6.9.1p10). GCC folds `__builtin_signbit(0.0 /
   0.0)` there as well, but computes `0.0 / 0.0 + v` at run time, negative.
+  In a function, an operand of an assignment, increment, decrement, call of
+  a function other than a builtin, compound literal or statement expression
+  keeps the hardware's NaN even in such a context
+  (`Analyzer::runs_at_run_time`): `char a[(out = 0.0 / 0.0, n)]` stores the
+  negative NaN, as GCC and Clang do under trapping math.
   A complex sum or difference decides each part from that part of its
   operands alone.
 - `NanSource::Runtime` everywhere else in a function body, automatic
@@ -3055,7 +3061,10 @@ GCC's and Clang's code holds the positive NaN in some function bodies where
 bcc's holds the negative one, and `printf` shows `nan` where bcc's program
 shows `-nan`. A compile-time query of such an expression sees the
 hardware's NaN too: in a function, `__builtin_constant_p(__builtin_signbit(0.0
-/ 0.0) ? *p : 7)` is 0 under bcc and 1 under both compilers.
+/ 0.0) ? *p : 7)` is 0 under bcc and 1 under both compilers. A C23
+`constexpr` object in a function is not yet folded as a constant either:
+`constexpr double x = 0.0 / 0.0;` there is negative, where GCC makes it
+positive.
 
 PR #426 first tried to follow each compiler there, and then to fold only
 values it judged final (returned, passed, stored). Six review rounds found

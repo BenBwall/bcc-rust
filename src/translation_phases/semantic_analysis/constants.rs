@@ -63,34 +63,87 @@ pub(super) enum NanSource {
 impl<'tu> Analyzer<'_, 'tu, '_> {
     /// Who computes an invalid operation analyzed now ([`NanSource`]): the
     /// compiler outside a function, in the initializer of a static or
-    /// thread-local object, and wherever a context requires a constant (an
-    /// array bound, whether or not it turns out variable length, an
-    /// enumerator, case label, static assertion, bit-field width, alignment
-    /// or attribute argument), which GCC and Clang fold at translation time,
-    /// so that one such expression has one value in every scope; and the
-    /// hardware in any other expression in a function body. GCC and Clang
-    /// fold some operations there too, but which ones depends on trapping
-    /// math, pragmas, inlining and the operand order of their code, so bcc
-    /// computes every one as the hardware does, and leaves its operand order
-    /// to decide which NaN survives where two meet. The tcc and msvc
-    /// identities keep the hardware's NaN everywhere: TCC folds no operation
-    /// whose result is not finite (its `gen_opif`) and rejects one in a static
-    /// initializer, and there is no `cl` to check against.
-    /// C99: §6.6 paragraph 2, p. 95; PDF p. 107; §6.7.8 paragraph 4, p. 125;
-    /// PDF p. 137; §F.7.4 paragraph 1, p. 449; PDF p. 461.
+    /// thread-local object, and wherever a context requires an integer or
+    /// arithmetic constant (an array bound, whether or not it turns out
+    /// variable length, an enumerator, case label, array designator, static
+    /// assertion, bit-field or `_BitInt` width, alignment or attribute
+    /// argument), which GCC and Clang fold at translation time, so that one
+    /// such expression has one value in every scope; and the hardware in any
+    /// other expression in a function body, and in an operand of what stores
+    /// or calls at run time ([`Self::runs_at_run_time`]) even inside such a
+    /// context, like `(x = 0.0 / 0.0, n)` as a bound. GCC and Clang fold some
+    /// operations there too, but which ones depends on trapping math,
+    /// pragmas, inlining and the operand order of their code, so bcc computes
+    /// every one as the hardware does, and leaves its operand order to decide
+    /// which NaN survives where two meet. The tcc and msvc identities keep
+    /// the hardware's NaN everywhere: TCC folds no operation whose result is
+    /// not finite (its `gen_opif`) and rejects one in a static initializer,
+    /// and there is no `cl` to check against.
+    /// C99: §6.6 paragraph 2, p. 95; PDF p. 107; §6.7.5.2 paragraph 4,
+    /// p. 116; PDF p. 128; §6.7.8 paragraph 4, p. 125; PDF p. 137; §F.7.4
+    /// paragraph 1, p. 449; PDF p. 461.
     pub(super) fn nan_source(&self) -> NanSource {
         use crate::configuration::CompilerIdentity;
         let folds = !matches!(
             self.context.configuration.compiler_identity(),
             CompilerIdentity::Tcc | CompilerIdentity::Msvc
         );
-        let translation_time = self.initializing_static()
-            || self.constant_contexts != 0
-            || self.functions.current.is_none();
+        let constant =
+            (self.constant_contexts != 0 || self.translation_nans != 0) && self.runtime_nans == 0;
+        let translation_time =
+            self.initializing_static() || constant || self.functions.current.is_none();
         if folds && translation_time {
             NanSource::Compiler
         } else {
             NanSource::Runtime
+        }
+    }
+
+    /// Whether `e` stores or calls when it runs: an assignment, increment or
+    /// decrement, call of a function other than a builtin, compound literal
+    /// or statement expression, whose operands a function computes at run
+    /// time, as GCC and Clang do under trapping math, even in an array bound,
+    /// which then has variable length.
+    /// C99: §5.1.2.3 paragraph 2, p. 13; PDF p. 25.
+    pub(super) fn runs_at_run_time(
+        &self,
+        e: &crate::translation_phases::parsing::syntax::Expression<'_>,
+    ) -> bool {
+        use crate::translation_phases::parsing::syntax::{
+            BinaryOperator as B,
+            ExpressionType as E,
+            UnaryOperator as U,
+        };
+        match e.kind {
+            | E::Binary { operator, .. } => matches!(
+                operator,
+                B::Assignment
+                    | B::MultiplicationAssignment
+                    | B::DivisionAssignment
+                    | B::ModuloAssignment
+                    | B::AdditionAssignment
+                    | B::SubtractionAssignment
+                    | B::LeftShiftAssignment
+                    | B::RightShiftAssignment
+                    | B::BitwiseAndAssignment
+                    | B::BitwiseXorAssignment
+                    | B::BitwiseOrAssignment
+            ),
+            | E::Unary { operator, .. } => matches!(
+                operator,
+                U::PreIncrement | U::PreDecrement | U::PostIncrement | U::PostDecrement
+            ),
+            | E::Call {
+                mut function_expression,
+                ..
+            } => {
+                while let E::Parenthesized { expression } = function_expression.kind {
+                    function_expression = expression;
+                }
+                !matches!(function_expression.kind, E::Identifier(name) if self.builtin_name(name))
+            },
+            | E::CompoundLiteral { .. } | E::StatementExpression(_) => true,
+            | _ => false,
         }
     }
 

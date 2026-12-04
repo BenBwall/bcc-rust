@@ -169,9 +169,10 @@ fn a_function_keeps_the_hardware_nan() {
 /// An expression a context requires to be constant is folded during
 /// translation in every scope, so it folds the positive NaN in a function
 /// as at file scope, and one such expression has one value everywhere, as
-/// under GCC and Clang: an enumerator, case label, static assertion,
-/// bit-field width, alignment, and an array bound, in a type name or a
-/// parameter's type too, even one whose array turns out variable length.
+/// under GCC and Clang: an enumerator, case label, array designator, static
+/// assertion, bit-field or `_BitInt` width, alignment, `__builtin_choose_expr`
+/// condition, and an array bound, in a type name or a parameter's type too,
+/// even one whose array turns out variable length.
 #[test]
 fn a_constant_context_folds_the_positive_nan_in_every_scope() {
     const SIGN: &str = "(int)__builtin_signbit(0.0 / 0.0)";
@@ -192,6 +193,9 @@ fn a_constant_context_folds_the_positive_nan_in_every_scope() {
             format!("void f(int n, char (*p)[n + {SIGN}]) {{ (void)p; }}"),
             format!("void f(int n, void (*g)(char (*)[n + {SIGN}]));"),
             format!("void f(int n) {{ char a[n + {SIGN}]; (void)a; }}"),
+            format!("void f(void) {{ int a[2] = {{ [{SIGN}] = 7 }}; (void)a; }}"),
+            format!("void f(void) {{ unsigned _BitInt(2 + {SIGN}) b = 0; (void)b; }}"),
+            format!("int f(void) {{ return __builtin_choose_expr({SIGN}, 11, 22); }}"),
         ] {
             assert_eq!(
                 folded(&source, rules, BinaryOperator::Division),
@@ -212,6 +216,25 @@ fn a_constant_context_folds_the_positive_nan_in_every_scope() {
             [POSITIVE, POSITIVE],
             "{rules:?}"
         );
+    }
+}
+
+/// An operand of what stores or calls at run time keeps the hardware's NaN in
+/// a function even in an array bound, which it makes variable length, as
+/// GCC and Clang compute it under trapping math.
+#[test]
+fn a_bound_storing_at_run_time_keeps_the_hardware_nan() {
+    for rules in ALL_RULES {
+        for source in [
+            "double out; int f(int n) { char a[(out = 0.0 / 0.0, n)]; return sizeof a; }",
+            "void g(double); int f(int n) { char a[(g(0.0 / 0.0), n)]; return sizeof a; }",
+        ] {
+            assert_eq!(
+                folded(source, rules, BinaryOperator::Division),
+                [NEGATIVE],
+                "{rules:?}: {source}"
+            );
+        }
     }
 }
 
