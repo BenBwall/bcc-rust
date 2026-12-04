@@ -194,6 +194,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         };
         let folded = source != NanSource::Runtime;
         let arithmetic = |a: LongDouble, b: LongDouble, operation| {
+            if folded && a.is_nan() && b.is_nan() {
+                // GCC's `real.c` and LLVM's `APFloat` keep the first NaN,
+                // where x87 keeps the one with the greater significand.
+                return a.arithmetic(a, operation, precision);
+            }
             let result = a.arithmetic(b, operation, precision);
             if folded {
                 compiler_nan(result, &[a, b])

@@ -309,6 +309,18 @@ fn a_nan_operand_keeps_its_sign() {
             [POSITIVE, NEGATIVE],
             "{rules:?}"
         );
+        // Of two NaN operands the first passes through, at every precision,
+        // where x87 would keep the one with the greater significand.
+        assert_eq!(
+            folded(
+                "float a = -__builtin_nanf(\"\") + (0.0f / 0.0f); long double b = \
+                 -__builtin_nanl(\"\") + (0.0L / 0.0L), c = (0.0L / 0.0L) + -__builtin_nanl(\"\");",
+                rules,
+                BinaryOperator::Addition
+            ),
+            [NEGATIVE, NEGATIVE, POSITIVE],
+            "{rules:?}"
+        );
     }
 }
 

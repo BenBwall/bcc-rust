@@ -3046,8 +3046,10 @@ initializer ("division by zero in constant"). There is no `cl` to compare
 the msvc identity with.
 
 A NaN operand passes through with its sign, as GCC's `const_binop` and
-LLVM's `APFloat` pass it, and a negation flips it. Binary128 folding follows
-the same rule. A deferred call predicate (`enable_if`, `diagnose_if`) keeps
+LLVM's `APFloat` pass it, and a negation flips it. Of two NaN operands, a
+translation-time fold keeps the first at every precision, as both compilers
+do, where x87 keeps the one with the greater significand. Binary128 folding
+follows the same rule. A deferred call predicate (`enable_if`, `diagnose_if`) keeps
 the hardware's NaN.
 
 ### Known limit: NaNs in a function
@@ -3095,9 +3097,6 @@ here would mean following its register allocation, not a rule.
 Remaining differences in static initializers, each the same before and
 after folded NaNs:
 
-- A NaN + NaN fold picks the wrong operand's NaN for `float`, `long double`,
-  `_Float16` and `__float128` (`-(0/0) + (0/0)`): both compilers take the
-  first operand's, as `double` already does.
 - `compiler_nan` looks only at the operands of the whole complex operation,
   while GCC and `APFloat` make each NaN made inside a complex operand
   positive (`(∞ + ∞i) * 0`, `(0 + 0i) * (∞ + NaN i)`).
