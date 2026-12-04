@@ -397,6 +397,76 @@ fn binary128_folds_the_positive_nan_only_in_a_static_initializer() {
     }
 }
 
+/// The `long double` bits of the real and imaginary parts of the last
+/// folded `operator` expression in `source`.
+fn last_complex(source: &str, rules: Rules, operator: BinaryOperator) -> [u128; 2] {
+    let mut parts = None;
+    with_configuration(source, rules.configuration(), |context, unit| {
+        assert_eq!(context.pending_error_count(), 0, "{source}");
+        let value = unit
+            .expressions
+            .iter()
+            .rfind(|info| {
+                matches!(info.expression.kind, ExpressionType::Binary { operator: o, .. } if o == operator)
+            })
+            .and_then(super::super::expressions::ExpressionInfo::floating)
+            .expect("a folded value");
+        parts = Some(
+            [value.real, value.imag]
+                .map(|part| crate::float_parsing::bits::constant_bits(&part, Type::F80).unwrap()),
+        );
+    });
+    parts.expect("analyzed")
+}
+
+/// Of two NaN operands a translation-time fold keeps the first, as GCC and
+/// Clang do: in each part of a complex sum, in a product of a real and a
+/// complex value, whose operands keep their order, and in binary128.
+#[test]
+fn a_translation_time_fold_keeps_the_first_of_two_nans() {
+    const X87_SIGN: u128 = 1 << 79;
+    for rules in ALL_RULES {
+        let [real, imag] = last_complex(
+            "_Complex long double s = __builtin_complex(-__builtin_nanl(\"\"), \
+             -__builtin_nanl(\"\")) + __builtin_complex(0.0L / 0.0L, 0.0L / 0.0L);",
+            rules,
+            BinaryOperator::Addition,
+        );
+        assert!(real & X87_SIGN != 0 && imag & X87_SIGN != 0, "{rules:?}");
+        let [real, imag] = last_complex(
+            "_Complex long double m = __builtin_nanl(\"0x33\") * __builtin_complex(0.0L, \
+             -__builtin_nanl(\"\"));",
+            rules,
+            BinaryOperator::Multiplication,
+        );
+        assert_eq!(real, imag, "{rules:?}");
+        assert_eq!(real & X87_SIGN, 0, "{rules:?}");
+        for operator in [BinaryOperator::Subtraction, BinaryOperator::Division] {
+            let symbol = if operator == BinaryOperator::Subtraction {
+                '-'
+            } else {
+                '/'
+            };
+            let source = format!("__float128 q = -__builtin_nanf128(\"\") {symbol} (0.0Q / 0.0Q);");
+            with_configuration(&source, rules.configuration(), |context, unit| {
+                assert_eq!(context.pending_error_count(), 0, "{source}");
+                let value = unit
+                    .expressions
+                    .iter()
+                    .rfind(|info| {
+                        matches!(info.expression.kind, ExpressionType::Binary { operator: o, .. } if o == operator)
+                    })
+                    .and_then(super::super::expressions::ExpressionInfo::binary128)
+                    .expect("a folded binary128 value");
+                assert!(
+                    value.real.is_nan() && value.real.is_negative(),
+                    "{rules:?}: {source}"
+                );
+            });
+        }
+    }
+}
+
 /// The tcc and msvc identities accept GCC's `-fno-trapping-math` and
 /// `-fcx-limited-range` but fold no NaN for them: TCC 0.9.27 computes every
 /// invalid operation at run time and rejects one in a static initializer,

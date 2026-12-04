@@ -208,7 +208,6 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         };
         if domains == 1 || domains == 2 {
             let imaginary = if domains == 1 { left.imag } else { right.imag };
-            let real_operand = if domains == 1 { right.real } else { left.real };
             match op {
                 | B::Addition =>
                     return Some(Floating {
@@ -224,10 +223,16 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                             imaginary.negate()
                         },
                     }),
+                // The operands keep their order, which decides which of two
+                // NaNs a product keeps.
                 | B::Multiplication =>
                     return Some(Floating {
                         real: arithmetic(left.real, right.real, 2),
-                        imag: arithmetic(imaginary, real_operand, 2),
+                        imag: if domains == 1 {
+                            arithmetic(left.imag, right.real, 2)
+                        } else {
+                            arithmetic(left.real, right.imag, 2)
+                        },
                     }),
                 | B::Division if domains == 1 =>
                     return Some(Floating {
@@ -236,6 +241,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     }),
                 | _ => {},
             }
+        }
+        // A complex sum or difference computes each part from that part of
+        // its operands alone, as a real one does.
+        if domains == 3 && folded && matches!(op, B::Addition | B::Subtraction) {
+            return Some(Floating {
+                real: arithmetic(left.real, right.real, operation),
+                imag: arithmetic(left.imag, right.imag, operation),
+            });
         }
         if domains != 0 {
             let [real, imag] = LongDouble::complex_arithmetic(
@@ -246,14 +259,6 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             );
             if !folded {
                 return Some(Floating { real, imag });
-            }
-            // A complex sum or difference computes each part from that part
-            // of its operands alone; a product or quotient from all four.
-            if matches!(op, B::Addition | B::Subtraction) {
-                return Some(Floating {
-                    real: compiler_nan(real, &[left.real, right.real]),
-                    imag: compiler_nan(imag, &[left.imag, right.imag]),
-                });
             }
             let operands = [left.real, left.imag, right.real, right.imag];
             Some(Floating {
@@ -819,6 +824,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         };
         // The NaN of `source` for an invalid operation ([`NanSource`]).
         let operation = |a: Binary128, b: Binary128| {
+            if source != NanSource::Runtime && a.is_nan() && b.is_nan() {
+                // The first NaN, as in GCC's `real.c` and LLVM's `APFloat`.
+                return a.quieted();
+            }
             let result = exact(a, b);
             if source != NanSource::Runtime && result.is_nan() && !a.is_nan() && !b.is_nan() {
                 result.with_sign(false)
