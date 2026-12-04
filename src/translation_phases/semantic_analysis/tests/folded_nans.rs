@@ -441,6 +441,14 @@ fn a_translation_time_fold_keeps_the_first_of_two_nans() {
         );
         assert_eq!(real, imag, "{rules:?}");
         assert_eq!(real & X87_SIGN, 0, "{rules:?}");
+        // In a function the hardware's order stays: the complex part first.
+        let [_, imag] = last_complex(
+            "_Complex double f(void) { return __builtin_nan(\"0x33\") * __builtin_complex(0.0, \
+             0.0 / 0.0); }",
+            rules,
+            BinaryOperator::Multiplication,
+        );
+        assert_eq!(imag, 0xFFFF_C000_0000_0000_0000, "{rules:?}");
         for operator in [BinaryOperator::Subtraction, BinaryOperator::Division] {
             let symbol = if operator == BinaryOperator::Subtraction {
                 '-'

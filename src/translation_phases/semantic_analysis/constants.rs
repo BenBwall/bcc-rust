@@ -223,13 +223,19 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                             imaginary.negate()
                         },
                     }),
-                // The operands keep their order, which decides which of two
-                // NaNs a product keeps.
+                // Which of two NaNs a product keeps depends on operand order:
+                // the compilers' folds keep the source order, and the
+                // hardware's the order the generated code computes in, the
+                // complex part first.
                 | B::Multiplication =>
                     return Some(Floating {
                         real: arithmetic(left.real, right.real, 2),
-                        imag: if domains == 1 {
-                            arithmetic(left.imag, right.real, 2)
+                        imag: if domains == 1 || !folded {
+                            arithmetic(
+                                imaginary,
+                                if domains == 1 { right.real } else { left.real },
+                                2,
+                            )
                         } else {
                             arithmetic(left.real, right.imag, 2)
                         },
