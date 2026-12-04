@@ -409,7 +409,7 @@ fn last_complex(source: &str, rules: Rules, operator: BinaryOperator) -> [u128; 
             .rfind(|info| {
                 matches!(info.expression.kind, ExpressionType::Binary { operator: o, .. } if o == operator)
             })
-            .and_then(super::super::expressions::ExpressionInfo::floating)
+            .and_then(ExpressionInfo::floating)
             .expect("a folded value");
         parts = Some(
             [value.real, value.imag]
@@ -456,7 +456,7 @@ fn a_translation_time_fold_keeps_the_first_of_two_nans() {
                     .rfind(|info| {
                         matches!(info.expression.kind, ExpressionType::Binary { operator: o, .. } if o == operator)
                     })
-                    .and_then(super::super::expressions::ExpressionInfo::binary128)
+                    .and_then(ExpressionInfo::binary128)
                     .expect("a folded binary128 value");
                 assert!(
                     value.real.is_nan() && value.real.is_negative(),
