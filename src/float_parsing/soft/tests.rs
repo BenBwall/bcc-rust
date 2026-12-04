@@ -369,21 +369,15 @@ mod differential {
         }
     }
 
-    /// Any NaN, whose payload a complex routine's operand order picks.
-    fn nan_or<T>(nan: bool, value: T) -> Option<T> {
-        (!nan).then_some(value)
-    }
-
+    /// Compares every bit, NaN signs and payloads too: where NaN operands
+    /// meet, the soft routines keep the operand the bridge's compiled code
+    /// keeps.
     #[test]
     fn complex_arithmetic_matches_the_bridge() {
         let mut random = Random(0xDEAD_BEEF_CAFE_F00D);
-        let float = |part: f32| nan_or(part.is_nan(), part.to_bits());
-        let double = |part: f64| nan_or(part.is_nan(), part.to_bits());
-        let x87 = |bytes: [u8; 16]| {
-            let exponent = u16::from_le_bytes([bytes[8], bytes[9]]) & 0x7FFF;
-            let significand = u64::from_le_bytes(bytes[..8].try_into().unwrap());
-            nan_or(exponent == 0x7FFF && significand << 1 != 0, bytes)
-        };
+        let float = f32::to_bits;
+        let double = f64::to_bits;
+        let x87 = |bytes: [u8; 16]| bytes;
         for _ in 0..100_000 {
             let operation = random.below(4) as i32;
             let parts = [(); 4].map(|()| random.f32());

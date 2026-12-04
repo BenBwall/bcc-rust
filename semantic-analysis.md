@@ -747,13 +747,14 @@ return expressions.
   Clang do on this target: overflow and division by zero give infinities or
   NaNs, negation keeps the sign of zero, and a NaN compares unordered. These
   are valid arithmetic constants; only converting a nonfinite value to an
-  integer type is diagnosed. Complex multiplication and division use the native
-  C arithmetic bridge at the common real precision, including its recovery
-  behavior for huge/tiny values and infinities. Mixed real/complex expressions
+  integer type is diagnosed. The software floating library
+  (`float_parsing/soft.rs`) folds every constant on every host, x87 extended
+  precision included. Complex multiplication and division compute as libgcc's
+  `__mul?c3` and `__div?c3` do, at the common real precision, including their
+  recovery of huge/tiny values and infinities, and keep the NaN the compiled
+  routines keep where two NaN operands meet. Mixed real/complex expressions
   preserve their operand domains. Full Annex G conformance and floating
-  exception flags are not modeled. Floating evaluation also depends on the
-  configured native x87 bridge rather than a portable software target-float
-  engine.
+  exception flags are not modeled.
 - Initializer traversal validates and completes types; it does not emit a
   flattened store plan or materialize implicit zero-filled object bytes. Those
   are backend lowering responsibilities, recoverable from syntax and types.
