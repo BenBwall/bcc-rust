@@ -3025,11 +3025,14 @@ decides the sign afterwards, from `Analyzer::nan_source`:
   operands the same way, as Clang does, and a parameter's bound too, though
   it is evaluated on entry to the function (§6.9.1p10). GCC folds `__builtin_signbit(0.0 /
   0.0)` there as well, but computes `0.0 / 0.0 + v` at run time, negative.
-  In a function, an operand of an assignment, increment, decrement, call of
-  a function other than a builtin, compound literal or statement expression
-  keeps the hardware's NaN even in such a context
-  (`Analyzer::runs_at_run_time`): `char a[(out = 0.0 / 0.0, n)]` stores the
-  negative NaN, as GCC and Clang do under trapping math.
+  In a function, an operand of an assignment, increment, decrement,
+  compound literal or statement expression, and an argument of a call whose
+  callee is not a builtin by its binding, keeps the hardware's NaN even in
+  such a context (`Analyzer::runs_at_run_time`, `runtime_floor`):
+  `char a[(out = 0.0 / 0.0, n)]` stores the negative NaN, as GCC and Clang
+  do under trapping math. A context nested deeper inside that operand
+  requires a constant again, like a static assertion in a statement
+  expression.
   A complex sum or difference decides each part from that part of its
   operands alone.
 - `NanSource::Runtime` everywhere else in a function body, automatic

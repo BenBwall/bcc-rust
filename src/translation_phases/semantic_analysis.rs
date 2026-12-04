@@ -688,7 +688,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 } else {
                     self.translation_nans -= 1;
                 },
-            | Work::LeaveRuntimeNans => self.runtime_nans -= 1,
+            | Work::LeaveRuntimeNans(previous) => self.runtime_floor = previous,
             | Work::DropCompletedChecks(completion) => self.drop_completed_checks(completion),
             | Work::LeaveExtension => self.extension_declarations -= 1,
             | Work::ConstantContext => self.constant_contexts += 1,
@@ -2120,8 +2120,9 @@ enum Work<'tu, 's> {
     /// Enters (`true`) or leaves an integer constant expression that is not
     /// scheduled as a constant context, for [`Analyzer::nan_source`].
     TranslationNans(bool),
-    /// Leaves the operands of an expression that stores or calls at run time.
-    LeaveRuntimeNans,
+    /// Leaves the operands of an expression that stores or calls at run time,
+    /// restoring the enclosing [`Analyzer::runtime_floor`].
+    LeaveRuntimeNans(Option<u32>),
     /// Leaves a declaration or function definition marked `__extension__`.
     LeaveExtension,
     /// Enters a context requiring a constant.
@@ -2375,10 +2376,11 @@ struct Analyzer<'a, 'tu, 's> {
     /// translation outside [`Self::constant_contexts`]: an array designator
     /// and a `_BitInt` width.
     translation_nans:        u32,
-    /// How many enclosing expressions store or call at run time, whose
-    /// operands keep the hardware's NaN in a function even inside a
-    /// context requiring a constant ([`Self::nan_source`]).
-    runtime_nans:            u32,
+    /// How many constant contexts enclosed the innermost expression that
+    /// stores or calls at run time, whose operands keep the hardware's NaN
+    /// in a function unless a constant context nested deeper requires a
+    /// constant ([`Self::nan_source`]); `None` outside every such expression.
+    runtime_floor:           Option<u32>,
     /// What requires the constant the next `Work::Eval` evaluates.
     constant_site:           exceptional_constants::ConstantSite,
     /// Expressions being typed around the current one, up to its full

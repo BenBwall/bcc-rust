@@ -91,7 +91,7 @@ impl<'c, 'tu, 's> Analyzer<'c, 'tu, 's> {
             extension_declarations: 0,
             constant_contexts: 0,
             translation_nans: 0,
-            runtime_nans: 0,
+            runtime_floor: None,
             constant_site: super::exceptional_constants::ConstantSite::default(),
             expression_depth: 0,
             full_expression_start: 0,

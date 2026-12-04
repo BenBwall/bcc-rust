@@ -67,9 +67,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         );
         let branch = self.begin_branch_operand(e);
         self.enter_expression(e);
-        if self.runs_at_run_time(e) {
-            self.runtime_nans += 1;
-            self.work.push(Work::LeaveRuntimeNans);
+        if Self::runs_at_run_time(e) {
+            self.enter_runtime_nans();
         }
         self.work.push(Work::ExpressionDone(e));
         match e.kind {

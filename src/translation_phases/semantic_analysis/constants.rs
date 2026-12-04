@@ -71,8 +71,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// such expression has one value in every scope; and the hardware in any
     /// other expression in a function body, and in an operand of what stores
     /// or calls at run time ([`Self::runs_at_run_time`]) even inside such a
-    /// context, like `(x = 0.0 / 0.0, n)` as a bound. GCC and Clang fold some
-    /// operations there too, but which ones depends on trapping math,
+    /// context, like `(x = 0.0 / 0.0, n)` as a bound, unless a context nested
+    /// deeper in that operand requires a constant again. GCC and Clang fold
+    /// some operations there too, but which ones depends on trapping math,
     /// pragmas, inlining and the operand order of their code, so bcc computes
     /// every one as the hardware does, and leaves its operand order to decide
     /// which NaN survives where two meet. The tcc and msvc identities keep
@@ -88,8 +89,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             self.context.configuration.compiler_identity(),
             CompilerIdentity::Tcc | CompilerIdentity::Msvc
         );
-        let constant =
-            (self.constant_contexts != 0 || self.translation_nans != 0) && self.runtime_nans == 0;
+        let depth = self.constant_contexts + self.translation_nans;
+        let constant = depth != 0 && self.runtime_floor.is_none_or(|floor| depth > floor);
         let translation_time =
             self.initializing_static() || constant || self.functions.current.is_none();
         if folds && translation_time {
@@ -99,14 +100,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
     }
 
-    /// Whether `e` stores or calls when it runs: an assignment, increment or
-    /// decrement, call of a function other than a builtin, compound literal
-    /// or statement expression, whose operands a function computes at run
-    /// time, as GCC and Clang do under trapping math, even in an array bound,
-    /// which then has variable length.
+    /// Whether `e` stores when it runs: an assignment, increment or
+    /// decrement, compound literal or statement expression, whose operands a
+    /// function computes at run time, as GCC and Clang do under trapping
+    /// math, even in an array bound, which then has variable length. A call
+    /// of a function other than a builtin does too, which its arguments
+    /// decide once the callee is known (`FunctionWork::CallArguments`).
     /// C99: §5.1.2.3 paragraph 2, p. 13; PDF p. 25.
     pub(super) fn runs_at_run_time(
-        &self,
         e: &crate::translation_phases::parsing::syntax::Expression<'_>,
     ) -> bool {
         use crate::translation_phases::parsing::syntax::{
@@ -133,18 +134,20 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 operator,
                 U::PreIncrement | U::PreDecrement | U::PostIncrement | U::PostDecrement
             ),
-            | E::Call {
-                mut function_expression,
-                ..
-            } => {
-                while let E::Parenthesized { expression } = function_expression.kind {
-                    function_expression = expression;
-                }
-                !matches!(function_expression.kind, E::Identifier(name) if self.builtin_name(name))
-            },
             | E::CompoundLiteral { .. } | E::StatementExpression(_) => true,
             | _ => false,
         }
+    }
+
+    /// Enters the operands of what stores or calls at run time, which keep
+    /// the hardware's NaN unless a constant context nested deeper requires a
+    /// constant: the work scheduled after this call is those operands, and
+    /// the scope ends once they are done.
+    pub(super) fn enter_runtime_nans(&mut self) {
+        let previous = self
+            .runtime_floor
+            .replace(self.constant_contexts + self.translation_nans);
+        self.work.push(super::Work::LeaveRuntimeNans(previous));
     }
 
     /// `left op right` for operands of types `left_type` and `right_type`,

@@ -579,6 +579,15 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                             }));
                     }
                 }
+                // A call of a function other than a builtin runs: its
+                // arguments keep the hardware's NaN (`nan_source`).
+                if !self
+                    .expression_info(callee)
+                    .binding
+                    .is_some_and(|binding| self.bindings[binding].origin.descriptor().is_some())
+                {
+                    self.enter_runtime_nans();
+                }
                 for &argument in arguments.iter().rev() {
                     self.work.push(Work::Expression(argument));
                 }

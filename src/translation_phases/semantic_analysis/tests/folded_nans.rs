@@ -196,6 +196,14 @@ fn a_constant_context_folds_the_positive_nan_in_every_scope() {
             format!("void f(void) {{ int a[2] = {{ [{SIGN}] = 7 }}; (void)a; }}"),
             format!("void f(void) {{ unsigned _BitInt(2 + {SIGN}) b = 0; (void)b; }}"),
             format!("int f(void) {{ return __builtin_choose_expr({SIGN}, 11, 22); }}"),
+            // A constant context nested in what runs at run time still folds.
+            format!("int f(void) {{ return ({{ _Static_assert(!{SIGN}, \"positive\"); 0; }}); }}"),
+            format!("int f(int x) {{ return (int[2]){{ [{SIGN}] = x }}[0]; }}"),
+            // A builtin's arguments fold, however the call names it.
+            format!(
+                "int f(void) {{ char a[1 + !!_Generic(0, int: __builtin_signbit)(0.0 / 0.0)]; \
+                 return sizeof a; }}"
+            ),
         ] {
             assert_eq!(
                 folded(&source, rules, BinaryOperator::Division),
@@ -228,6 +236,9 @@ fn a_bound_storing_at_run_time_keeps_the_hardware_nan() {
         for source in [
             "double out; int f(int n) { char a[(out = 0.0 / 0.0, n)]; return sizeof a; }",
             "void g(double); int f(int n) { char a[(g(0.0 / 0.0), n)]; return sizeof a; }",
+            // A call through a pointer runs, whatever the pointer's name.
+            "void g(double); int f(int n) { void (*__builtin_callback)(double) = g; char \
+             a[(__builtin_callback(0.0 / 0.0), n)]; return sizeof a; }",
         ] {
             assert_eq!(
                 folded(source, rules, BinaryOperator::Division),
