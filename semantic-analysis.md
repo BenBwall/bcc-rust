@@ -3012,7 +3012,12 @@ decides the sign afterwards, from `Analyzer::nan_source`:
   `-ffast-math`, `-fcx-limited-range`) and pragma (`STDC FENV_ACCESS`,
   `clang fp exceptions`, `float_control`, `GCC optimize`), complex products
   and quotients included. A NaN that an invalid operation makes from
-  operands that are not NaNs is then positive.
+  operands that are not NaNs is then positive. The same holds in every scope
+  for an enumerator, case label, static assertion or bit-field width: an
+  integer constant expression only translation uses (C99 §6.6p2), which
+  GCC 14 and Clang 23 fold positive in a block as at file scope, so one
+  enumerator expression has one value everywhere. A complex sum or
+  difference decides each part from that part of its operands alone.
 - `NanSource::Runtime` everywhere else: in a function body, automatic
   initializers included, and in a parameter's array size, which is
   evaluated on entry to the function (C99 §6.9.1p10), every invalid

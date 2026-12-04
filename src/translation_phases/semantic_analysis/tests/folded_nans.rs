@@ -186,6 +186,78 @@ fn a_parameter_array_size_keeps_the_hardware_nan() {
     }
 }
 
+/// An enumerator, case label, static assertion or bit-field width is
+/// evaluated during translation in every scope, so it folds the positive NaN
+/// in a function as at file scope, and one enumerator expression has one
+/// value everywhere, as under GCC and Clang.
+#[test]
+fn an_integer_constant_expression_folds_the_positive_nan_in_every_scope() {
+    const SIGN: &str = "(int)__builtin_signbit(0.0 / 0.0)";
+    for rules in ALL_RULES {
+        for source in [
+            format!("enum {{ e = {SIGN} }};"),
+            format!("void f(void) {{ enum {{ e = {SIGN} }}; }}"),
+            format!("int f(int x) {{ switch (x) {{ case {SIGN}: return 1; }} return 0; }}"),
+            format!("void f(void) {{ _Static_assert(!{SIGN}, \"positive\"); }}"),
+            format!("void f(void) {{ struct {{ int b : 1 + {SIGN}; }} s; (void)s; }}"),
+        ] {
+            assert_eq!(
+                folded(&source, rules, BinaryOperator::Division),
+                [POSITIVE],
+                "{rules:?}: {source}"
+            );
+        }
+        let same_value = format!(
+            "enum {{ file_n = {SIGN} }};
+             int f(void) {{
+                 enum {{ block_n = {SIGN} }};
+                 typedef char same_value[file_n == block_n ? 1 : -1];
+                 return sizeof(same_value);
+             }}"
+        );
+        assert_eq!(
+            folded(&same_value, rules, BinaryOperator::Division),
+            [POSITIVE, POSITIVE],
+            "{rules:?}"
+        );
+    }
+}
+
+/// A complex sum folds each part from that part of its operands: a NaN in
+/// the real part keeps its sign without turning the imaginary part's new
+/// NaN into the hardware's, as under GCC and Clang.
+#[test]
+fn a_complex_sum_folds_each_part_apart() {
+    let source = "_Complex double z = __builtin_complex(-__builtin_nan(\"\"), __builtin_inf()) + \
+                  __builtin_complex(1.0, -__builtin_inf());";
+    for rules in ALL_RULES {
+        let mut parts = Vec::new();
+        with_configuration(source, rules.configuration(), |context, unit| {
+            assert_eq!(context.pending_error_count(), 0, "{source}");
+            parts.extend(
+                unit.expressions
+                    .iter()
+                    .filter(|info| {
+                        matches!(
+                            info.expression.kind,
+                            ExpressionType::Binary {
+                                operator: BinaryOperator::Addition,
+                                ..
+                            }
+                        )
+                    })
+                    .map(|info| {
+                        let value = info.floating().expect("a folded value");
+                        [value.real, value.imag].map(|part| {
+                            crate::float_parsing::bits::constant_bits(&part, Type::F64).unwrap()
+                        })
+                    }),
+            );
+        });
+        assert_eq!(parts, [[NEGATIVE, POSITIVE]], "{rules:?}");
+    }
+}
+
 /// A NaN operand passes through with its sign, as GCC's `const_binop` and
 /// LLVM's `APFloat` return it, and a negation flips the folded NaN.
 #[test]
