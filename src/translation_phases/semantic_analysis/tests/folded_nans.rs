@@ -176,6 +176,7 @@ fn a_function_keeps_the_hardware_nan() {
 #[test]
 fn a_constant_context_folds_the_positive_nan_in_every_scope() {
     const SIGN: &str = "(int)__builtin_signbit(0.0 / 0.0)";
+    const NAN: &str = "0.0 / 0.0";
     for rules in ALL_RULES {
         for source in [
             format!("enum {{ e = {SIGN} }};"),
@@ -201,8 +202,8 @@ fn a_constant_context_folds_the_positive_nan_in_every_scope() {
             format!("int f(int x) {{ return (int[2]){{ [{SIGN}] = x }}[0]; }}"),
             // A builtin's arguments fold, however the call names it.
             format!(
-                "int f(void) {{ char a[1 + !!_Generic(0, int: __builtin_signbit)(0.0 / 0.0)]; \
-                 return sizeof a; }}"
+                "int f(void) {{ char a[1 + !!_Generic(0, int: __builtin_signbit)({NAN})]; return \
+                 sizeof a; }}"
             ),
         ] {
             assert_eq!(
