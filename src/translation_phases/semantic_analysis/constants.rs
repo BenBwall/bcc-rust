@@ -1,8 +1,10 @@
 //! Phase-7 arithmetic constant values, including complex components.
-//! Standard floating constants compute in the host `long double` carrier,
-//! rounded to their type's precision; binary128 constants compute with the
+//! Standard floating constants compute in the x87 `long double` carrier of
+//! the software floating library (`crate::float_parsing`), rounded to their
+//! type's precision; binary128 constants compute with the
 //! software IEEE binary128 arithmetic of `crate::binary128`, so a folded
-//! value is the one libgcc's routines give at run time.
+//! value is the one libgcc's routines give at run time. An invalid
+//! operation's NaN takes the sign of whoever computes it ([`NanSource`]).
 //! C99: §6.6p4-8, pp. 95-96; PDF pp. 107-108; arithmetic conversions
 //! §6.3.1.8, pp. 44-45; PDF pp. 56-57. Integer arithmetic remains in
 //! integer.rs.
@@ -37,15 +39,150 @@ use crate::{
     x87::X87,
 };
 
+/// Who computes the NaN an invalid operation gives (`0/0`, `∞ - ∞`,
+/// `0 × ∞`, `∞/∞`), which decides its sign. IEC 60559 leaves a NaN's sign
+/// unspecified (IEEE 754-2008 §6.3), and the two computers differ: the
+/// x86-64 hardware gives its default NaN, whose sign bit is set, while GCC's
+/// `real.c` and LLVM's `APFloat` give the positive quiet NaN. Only the
+/// initializer of an object with static storage duration and an expression
+/// a context requires to be constant (an array bound, enumerator, case
+/// label and the like) are computed at translation time; any other floating
+/// constant expression is evaluated as if during execution, and there bcc
+/// keeps the hardware's NaN.
+/// C99: §6.6 paragraph 2, p. 95; PDF p. 107; §6.7.8 paragraph 4, p. 125;
+/// PDF p. 137; §F.7.4 paragraph 1,
+/// p. 449; PDF p. 461; §F.7.5 paragraph 1, p. 450; PDF p. 462.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum NanSource {
+    /// The compiler's own arithmetic, as in a static initializer.
+    Compiler,
+    /// The hardware at run time.
+    Runtime,
+}
+
 impl<'tu> Analyzer<'_, 'tu, '_> {
+    /// Who computes an invalid operation analyzed now ([`NanSource`]): the
+    /// compiler outside a function, in the initializer of a static or
+    /// thread-local object, and wherever a context requires an integer or
+    /// arithmetic constant (an array bound, whether or not it turns out
+    /// variable length, an enumerator, case label, array designator, static
+    /// assertion, bit-field or `_BitInt` width, alignment or attribute
+    /// argument), which GCC and Clang fold at translation time, so that one
+    /// such expression has one value in every scope; and the hardware in any
+    /// other expression in a function body, and in an operand of what stores
+    /// or calls at run time ([`Self::runs_at_run_time`]) even inside such a
+    /// context, like `(x = 0.0 / 0.0, n)` as a bound, unless a context nested
+    /// deeper in that operand requires a constant again. GCC and Clang fold
+    /// some operations there too, but which ones depends on trapping math,
+    /// pragmas, inlining and the operand order of their code, so bcc computes
+    /// every one as the hardware does, and leaves its operand order to decide
+    /// which NaN survives where two meet. The tcc and msvc identities keep
+    /// the hardware's NaN everywhere: TCC folds no operation whose result is
+    /// not finite (its `gen_opif`) and rejects one in a static initializer,
+    /// and there is no `cl` to check against.
+    /// C99: §6.6 paragraph 2, p. 95; PDF p. 107; §6.7.5.2 paragraph 4,
+    /// p. 116; PDF p. 128; §6.7.8 paragraph 4, p. 125; PDF p. 137; §F.7.4
+    /// paragraph 1, p. 449; PDF p. 461.
+    pub(super) fn nan_source(&self) -> NanSource {
+        use crate::configuration::CompilerIdentity;
+        let folds = !matches!(
+            self.context.configuration.compiler_identity(),
+            CompilerIdentity::Tcc | CompilerIdentity::Msvc
+        );
+        let depth = self.constant_contexts + self.translation_nans;
+        let constant = depth != 0 && self.runtime_floor.is_none_or(|floor| depth > floor);
+        let translation_time =
+            self.initializing_static() || constant || self.functions.current.is_none();
+        if folds && translation_time {
+            NanSource::Compiler
+        } else {
+            NanSource::Runtime
+        }
+    }
+
+    /// Whether `e` stores when it runs: an assignment, increment or
+    /// decrement, compound literal or statement expression, whose operands a
+    /// function computes at run time, as GCC and Clang do under trapping
+    /// math, even in an array bound, which then has variable length. A call
+    /// of a function other than a builtin does too, which its arguments
+    /// decide once the callee is known (`FunctionWork::CallArguments`).
+    /// C99: §5.1.2.3 paragraph 2, p. 13; PDF p. 25.
+    pub(super) fn runs_at_run_time(
+        e: &crate::translation_phases::parsing::syntax::Expression<'_>,
+    ) -> bool {
+        use crate::translation_phases::parsing::syntax::{
+            BinaryOperator as B,
+            ExpressionType as E,
+            UnaryOperator as U,
+        };
+        match e.kind {
+            | E::Binary { operator, .. } => matches!(
+                operator,
+                B::Assignment
+                    | B::MultiplicationAssignment
+                    | B::DivisionAssignment
+                    | B::ModuloAssignment
+                    | B::AdditionAssignment
+                    | B::SubtractionAssignment
+                    | B::LeftShiftAssignment
+                    | B::RightShiftAssignment
+                    | B::BitwiseAndAssignment
+                    | B::BitwiseXorAssignment
+                    | B::BitwiseOrAssignment
+            ),
+            | E::Unary { operator, .. } => matches!(
+                operator,
+                U::PreIncrement | U::PreDecrement | U::PostIncrement | U::PostDecrement
+            ),
+            | E::CompoundLiteral { .. } | E::StatementExpression(_) => true,
+            | _ => false,
+        }
+    }
+
+    /// Enters the operands of what stores or calls at run time, which keep
+    /// the hardware's NaN unless a constant context nested deeper requires a
+    /// constant: the work scheduled after this call is those operands, and
+    /// the scope ends once they are done.
+    pub(super) fn enter_runtime_nans(&mut self) {
+        let previous = self
+            .runtime_floor
+            .replace(self.constant_contexts + self.translation_nans);
+        self.work.push(super::Work::LeaveRuntimeNans(previous));
+    }
+
+    /// `left op right` for operands of types `left_type` and `right_type`,
+    /// whose values are already converted to the real or complex floating
+    /// type `operand_type`, with the NaN of [`Self::nan_source`]: the value
+    /// [`Self::floating_binary`] gives, not yet rounded to the result type.
+    pub(super) fn floating_operation(
+        &self,
+        op: BinaryOperator,
+        [left, right]: [Floating; 2],
+        [left_type, right_type]: [TypeId; 2],
+        operand_type: TypeId,
+    ) -> Option<Floating> {
+        let TypeKind::Scalar(scalar) = self.types.nodes[operand_type.index] else {
+            unreachable!("floating scalar operation")
+        };
+        let precision = self
+            .floating_precision(scalar)
+            .expect("foldable real precision");
+        let complex =
+            |ty: TypeId| matches!(self.types.nodes[ty.index], TypeKind::Scalar(s) if s.complex());
+        let domains = u8::from(complex(left_type)) | (u8::from(complex(right_type)) << 1);
+        Self::floating_binary(op, left, right, precision, domains, self.nan_source())
+    }
+
     /// IEC 60559 arithmetic: a zero divisor gives an infinity or NaN
-    /// (Annex F.3). C99: §6.5.5-§6.5.6, pp. 82-84; PDF pp. 94-96.
+    /// (Annex F.3), and an invalid operation the NaN of `source`.
+    /// C99: §6.5.5-§6.5.6, pp. 82-84; PDF pp. 94-96.
     pub(super) fn floating_binary(
         op: BinaryOperator,
         left: Floating,
         right: Floating,
         precision: i32,
         domains: u8,
+        source: NanSource,
     ) -> Option<Floating> {
         use BinaryOperator as B;
         let operation = match op {
@@ -55,10 +192,22 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             | B::Division => 3,
             | _ => return None,
         };
-        let arithmetic = |a: LongDouble, b, operation| a.arithmetic(b, operation, precision);
+        let folded = source != NanSource::Runtime;
+        let arithmetic = |a: LongDouble, b: LongDouble, operation| {
+            if folded && a.is_nan() && b.is_nan() {
+                // GCC's `real.c` and LLVM's `APFloat` keep the first NaN,
+                // where x87 keeps the one with the greater significand.
+                return a.arithmetic(a, operation, precision);
+            }
+            let result = a.arithmetic(b, operation, precision);
+            if folded {
+                compiler_nan(result, &[a, b])
+            } else {
+                result
+            }
+        };
         if domains == 1 || domains == 2 {
             let imaginary = if domains == 1 { left.imag } else { right.imag };
-            let real_operand = if domains == 1 { right.real } else { left.real };
             match op {
                 | B::Addition =>
                     return Some(Floating {
@@ -74,10 +223,22 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                             imaginary.negate()
                         },
                     }),
+                // Which of two NaNs a product keeps depends on operand order:
+                // the compilers' folds keep the source order, and the
+                // hardware's the order the generated code computes in, the
+                // complex part first.
                 | B::Multiplication =>
                     return Some(Floating {
                         real: arithmetic(left.real, right.real, 2),
-                        imag: arithmetic(imaginary, real_operand, 2),
+                        imag: if domains == 1 || !folded {
+                            arithmetic(
+                                imaginary,
+                                if domains == 1 { right.real } else { left.real },
+                                2,
+                            )
+                        } else {
+                            arithmetic(left.real, right.imag, 2)
+                        },
                     }),
                 | B::Division if domains == 1 =>
                     return Some(Floating {
@@ -87,6 +248,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 | _ => {},
             }
         }
+        // A complex sum or difference computes each part from that part of
+        // its operands alone, as a real one does.
+        if domains == 3 && folded && matches!(op, B::Addition | B::Subtraction) {
+            return Some(Floating {
+                real: arithmetic(left.real, right.real, operation),
+                imag: arithmetic(left.imag, right.imag, operation),
+            });
+        }
         if domains != 0 {
             let [real, imag] = LongDouble::complex_arithmetic(
                 [left.real, left.imag],
@@ -94,11 +263,16 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 operation,
                 precision,
             );
-            Some(Floating { real, imag })
+            if !folded {
+                return Some(Floating { real, imag });
+            }
+            let operands = [left.real, left.imag, right.real, right.imag];
+            Some(Floating {
+                real: compiler_nan(real, &operands),
+                imag: compiler_nan(imag, &operands),
+            })
         } else {
-            Some(Floating::real(
-                left.real.arithmetic(right.real, operation, precision),
-            ))
+            Some(Floating::real(arithmetic(left.real, right.real, operation)))
         }
     }
 
@@ -601,8 +775,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// A binary128 constant converted to the standard real or complex
     /// floating type `ty`, each component rounded once, as `__trunctfdf2`
     /// and its relatives round it (`__trunctfhf2` and `__trunctfbf2` for
-    /// the 16-bit types, not through binary32). `None` when the host
-    /// carrier cannot hold the x87 result.
+    /// the 16-bit types, not through binary32).
     /// C99: §6.3.1.5 paragraph 2, p. 44; PDF p. 56.
     pub(super) fn floating_from_binary128(
         &self,
@@ -620,7 +793,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             ))),
             | (_, 1) => Some(LongDouble::from_double(f64::from(component.to_f32()))),
             | (_, 2) => Some(LongDouble::from_double(component.to_f64())),
-            | _ => LongDouble::from_x87(component.to_x87()),
+            | _ => Some(LongDouble::from_x87(component.to_x87())),
         };
         Some(Floating {
             real: convert(value.real)?,
@@ -645,14 +818,28 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         left: Binary128Value,
         right: Binary128Value,
         domains: u8,
+        source: NanSource,
     ) -> Option<Binary128Value> {
         use BinaryOperator as B;
-        let operation = match op {
+        let exact = match op {
             | B::Addition => Binary128::add,
             | B::Subtraction => Binary128::sub,
             | B::Multiplication => Binary128::mul,
             | B::Division => Binary128::div,
             | _ => return None,
+        };
+        // The NaN of `source` for an invalid operation ([`NanSource`]).
+        let operation = |a: Binary128, b: Binary128| {
+            if source != NanSource::Runtime && a.is_nan() && b.is_nan() {
+                // The first NaN, as in GCC's `real.c` and LLVM's `APFloat`.
+                return a.quieted();
+            }
+            let result = exact(a, b);
+            if source != NanSource::Runtime && result.is_nan() && !a.is_nan() && !b.is_nan() {
+                result.with_sign(false)
+            } else {
+                result
+            }
         };
         let real = operation(left.real, right.real);
         Some(match (domains, op) {
@@ -731,7 +918,7 @@ impl Analyzer<'_, '_, '_> {
             },
             | Type::F32 => LongDouble::from_double(f64::from(f32::from_bits(narrow(bits)?))),
             | Type::F64 => LongDouble::from_double(f64::from_bits(u64::try_from(bits).ok()?)),
-            | _ => LongDouble::from_x87(X87::from_bits(bits))?,
+            | _ => LongDouble::from_x87(X87::from_bits(bits)),
         })
     }
 }
@@ -859,7 +1046,7 @@ fn quieted_nan(part: LongDouble, gcc: bool) -> LongDouble {
     };
     let bits = u128::from(1 << 63 | 1 << 62 | payload)
         | u128::from(0x7FFF_u16 | if sign { 0x8000 } else { 0 }) << 64;
-    LongDouble::from_x87(X87::from_bits(bits)).unwrap_or(part)
+    LongDouble::from_x87(X87::from_bits(bits))
 }
 
 /// A binary128 signaling NaN about to convert to another format, as
@@ -901,9 +1088,7 @@ pub(super) fn round_half(value: LongDouble, format: HalfFormat) -> LongDouble {
         }
         let bits =
             u128::from(narrowed) | u128::from(0x7FFF_u16 | if sign { 0x8000 } else { 0 }) << 64;
-        if let Some(carrier) = LongDouble::from_x87(X87::from_bits(bits)) {
-            return carrier;
-        }
+        return LongDouble::from_x87(X87::from_bits(bits));
     }
     crate::float_parsing::bits::constant_bits(&value, ty)
         .and_then(|bits| u16::try_from(bits).ok())
@@ -992,5 +1177,18 @@ impl Floating {
             real: value,
             imag: LongDouble::ZERO,
         }
+    }
+}
+
+/// `result` as the compiler's arithmetic gives it: a NaN that an invalid
+/// operation made from `operands`, none of them a NaN, is the positive quiet
+/// NaN GCC's `real.c` and LLVM's `APFloat` give, where the hardware sets
+/// its sign bit ([`NanSource`]). A NaN operand passes through with its sign,
+/// as in both.
+fn compiler_nan(result: LongDouble, operands: &[LongDouble]) -> LongDouble {
+    if result.is_nan() && !operands.iter().any(|operand| operand.is_nan()) {
+        result.with_sign(false)
+    } else {
+        result
     }
 }

@@ -3,7 +3,10 @@
 //! when both parts come out NaN, and always calls `__div?c3`. The x86-64
 //! link resolves those routines to libgcc's (GCC 12 and later): binary32
 //! division computes in binary64, and the wider formats divide by Smith's
-//! method with guards against overflow and underflow.
+//! method with guards against overflow and underflow. Where two NaN operands
+//! meet, x86-64 keeps the first, so each product and sum takes its operands
+//! in the order that compiled code does (`c × b`, `(b / c) × d + a`), not
+//! the order the source writes.
 //!
 //! C99: multiplicative operators, §6.5.5, pp. 82-83; PDF pp. 94-95; complex
 //! arithmetic, Annex G.5.1, pp. 469-472; PDF pp. 481-484.
@@ -60,7 +63,7 @@ fn products(a: Soft, b: Soft, c: Soft, d: Soft, format: Format) -> [Soft; 2] {
     let ac = mul_of(a, c, format);
     let bd = mul_of(b, d, format);
     let ad = mul_of(a, d, format);
-    let bc = mul_of(b, c, format);
+    let bc = mul_of(c, b, format);
     [sub_of(ac, bd, format), add_of(ad, bc, format)]
 }
 
@@ -77,7 +80,7 @@ fn multiply_recovering(
     let ac = mul_of(a, c, format);
     let bd = mul_of(b, d, format);
     let ad = mul_of(a, d, format);
-    let bc = mul_of(b, c, format);
+    let bc = mul_of(c, b, format);
     let product = [sub_of(ac, bd, format), add_of(ad, bc, format)];
     if !(product[0].is_nan() && product[1].is_nan()) {
         return product;
@@ -133,7 +136,7 @@ fn divide_promoted(a: Soft, b: Soft, c: Soft, d: Soft) -> [Soft; 2] {
         F64,
     );
     let imaginary = sub_of(
-        mul_of(wide_b, wide_c, F64),
+        mul_of(wide_c, wide_b, F64),
         mul_of(wide_a, wide_d, F64),
         F64,
     );
@@ -175,8 +178,8 @@ fn divide_smith(a: Soft, b: Soft, c: Soft, d: Soft, format: Format) -> [Soft; 2]
             ]
         } else {
             [
-                add_of(mul_of(c, div_of(a, d, format), format), b, format),
-                sub_of(mul_of(c, div_of(b, d, format), format), a, format),
+                add_of(mul_of(div_of(a, d, format), c, format), b, format),
+                sub_of(mul_of(div_of(b, d, format), c, format), a, format),
             ]
         }
         .map(|part| div_of(part, denominator, format))
@@ -190,8 +193,8 @@ fn divide_smith(a: Soft, b: Soft, c: Soft, d: Soft, format: Format) -> [Soft; 2]
             ]
         } else {
             [
-                add_of(a, mul_of(d, div_of(b, c, format), format), format),
-                sub_of(b, mul_of(d, div_of(a, c, format), format), format),
+                add_of(mul_of(div_of(b, c, format), d, format), a, format),
+                sub_of(b, mul_of(div_of(a, c, format), d, format), format),
             ]
         }
         .map(|part| div_of(part, denominator, format))

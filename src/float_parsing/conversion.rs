@@ -3,10 +3,11 @@
 
 use std::ffi::c_char;
 
+#[cfg(feature = "native")]
+use super::ffi;
 use super::{
     LongDouble,
     ParseFloatError,
-    ffi,
     range::{
         class_of,
         consumed_whole_spelling,
@@ -32,7 +33,8 @@ fn parse_double(s: &str, suffix_bytes: usize) -> Result<f64, ParseFloatError> {
     );
     let mut endptr = std::ptr::null_mut();
     // SAFETY: The string is NUL-terminated and the end pointer is writable.
-    let double = unsafe { ffi::string_to_double(s.as_ptr().cast::<c_char>(), &raw mut endptr) };
+    let double =
+        unsafe { super::soft::string_to_double(s.as_ptr().cast::<c_char>(), &raw mut endptr) };
     if !consumed_whole_spelling(s, endptr, suffix_bytes) {
         return Err(ParseFloatError::Invalid(FloatTokenType::Double(
             Packed::new(0.0),
@@ -58,7 +60,8 @@ pub(crate) fn string_to_float(s: &str) -> Result<f32, ParseFloatError> {
     );
     let mut endptr = std::ptr::null_mut();
     // SAFETY: The string is NUL-terminated and the end pointer is writable.
-    let float = unsafe { ffi::string_to_float(s.as_ptr().cast::<c_char>(), &raw mut endptr) };
+    let float =
+        unsafe { super::soft::string_to_float(s.as_ptr().cast::<c_char>(), &raw mut endptr) };
     if !consumed_whole_spelling(s, endptr, 1) {
         return Err(ParseFloatError::Invalid(FloatTokenType::Float(0.0)));
     }
@@ -120,9 +123,11 @@ pub(crate) fn host_strtof(text: &[u8]) -> (f32, usize) {
     (value, read_length(text, endptr))
 }
 
-/// As [`host_strtod`] for `strtold`, in the host's `long double` carrier.
+/// As [`host_strtod`] for `strtold`: the sign, biased exponent and
+/// significand of the host's `long double` as x87 parts (see
+/// [`LongDouble::decode_x87`]).
 #[cfg(feature = "native")]
-pub(crate) fn host_strtold(text: &[u8]) -> (LongDouble, usize) {
+pub(crate) fn host_strtold(text: &[u8]) -> (Option<(bool, u16, u64)>, usize) {
     assert_eq!(
         text.last(),
         Some(&0),
@@ -132,11 +137,10 @@ pub(crate) fn host_strtold(text: &[u8]) -> (LongDouble, usize) {
     // SAFETY: The text is NUL-terminated and the end pointer is writable.
     let value =
         unsafe { ffi::string_to_long_double(text.as_ptr().cast::<c_char>(), &raw mut endptr) };
-    let value = LongDouble {
-        // SAFETY: The C function initializes every byte of the union.
-        value: unsafe { value.bytes },
-    };
-    (value, read_length(text, endptr))
+    // SAFETY: The C function initializes every byte of the union.
+    let bytes = unsafe { value.bytes };
+    let parts = LongDouble::decode_x87(&bytes[..ffi::LONG_DOUBLE_VALUE_BYTES as usize]);
+    (parts, read_length(text, endptr))
 }
 
 /// How far into `text` the C conversion's end pointer points.

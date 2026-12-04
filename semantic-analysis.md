@@ -747,13 +747,14 @@ return expressions.
   Clang do on this target: overflow and division by zero give infinities or
   NaNs, negation keeps the sign of zero, and a NaN compares unordered. These
   are valid arithmetic constants; only converting a nonfinite value to an
-  integer type is diagnosed. Complex multiplication and division use the native
-  C arithmetic bridge at the common real precision, including its recovery
-  behavior for huge/tiny values and infinities. Mixed real/complex expressions
+  integer type is diagnosed. The software floating library
+  (`float_parsing/soft.rs`) folds every constant on every host, x87 extended
+  precision included. Complex multiplication and division compute as libgcc's
+  `__mul?c3` and `__div?c3` do, at the common real precision, including their
+  recovery of huge/tiny values and infinities, and keep the NaN the compiled
+  routines keep where two NaN operands meet. Mixed real/complex expressions
   preserve their operand domains. Full Annex G conformance and floating
-  exception flags are not modeled. Floating evaluation also depends on the
-  configured native x87 bridge rather than a portable software target-float
-  engine.
+  exception flags are not modeled.
 - Initializer traversal validates and completes types; it does not emit a
   flattened store plan or materialize implicit zero-filled object bytes. Those
   are backend lowering responsibilities, recoverable from syntax and types.
@@ -2990,9 +2991,121 @@ cannot fold later operators with the unconverted integer; `(1 ? N + 1 :
 Lowering emits a folded binary128 value as `fconst.f128` (or converts it to
 the destination format for a static initializer), and static initializers
 read it through `float_parsing::bits::binary128_bits`. A folded invalid
-operation gives the run-time result, the negative default NaN; the pinned
-Clang folds `0.0q/0.0q` through LLVM's `APFloat` to a positive NaN, so the
-sign of such a statically folded NaN differs from Clang's.
+operation gives the NaN of its [`NanSource`](#folded-nans-2026-11-20): the
+positive one GCC and Clang fold in a static initializer, or, in a function,
+the negative default NaN libgcc gives at run time.
+
+## Folded NaNs (2026-11-20)
+
+An invalid operation (`0/0`, `∞ - ∞`, `0 × ∞`, `∞/∞`) gives a NaN whose
+sign IEC 60559 leaves unspecified, and the two computers that may produce it
+differ: x86-64 at run time gives its default NaN, sign bit set
+(`0xFFF8000000000000`), while GCC's `real.c` and LLVM's `APFloat` give the
+positive quiet NaN (`0x7FF8000000000000`). The software floating library
+(`float_parsing/soft.rs`) computes as the hardware does, so `constants.rs`
+decides the sign afterwards, from `Analyzer::nan_source`:
+
+- `NanSource::Compiler` outside a function and in the initializer of an
+  object with static or thread storage duration, at file or block scope. Such
+  an initializer is a constant expression computed at translation time
+  (C99 §6.7.8p4, §F.7.5p1), and GCC 14 and Clang 23 fold it under every
+  floating-point option (`-ftrapping-math`, `-fno-trapping-math`,
+  `-ffast-math`, `-fcx-limited-range`) and pragma (`STDC FENV_ACCESS`,
+  `clang fp exceptions`, `float_control`, `GCC optimize`), complex products
+  and quotients included. A NaN that an invalid operation makes from
+  operands that are not NaNs is then positive. The same holds in every scope
+  wherever a context requires a constant (C99 §6.6p2): an array bound, an
+  enumerator, case label, array designator, static assertion, bit-field or
+  `_BitInt` width, alignment, attribute argument or `__builtin_choose_expr`
+  condition (`Analyzer::constant_contexts` and `translation_nans`). GCC 14
+  and Clang 23 fold `__builtin_signbit(0.0 / 0.0)` positive there in a block
+  as at file scope, so one such expression has one value everywhere: an
+  enumerator, an array type in a `_Generic` operand or an `_Alignas`
+  operand. A bound that turns out variable length folds its constant
+  operands the same way, as Clang does, and a parameter's bound too, though
+  it is evaluated on entry to the function (§6.9.1p10). GCC folds `__builtin_signbit(0.0 /
+  0.0)` there as well, but computes `0.0 / 0.0 + v` at run time, negative.
+  In a function, an operand of an assignment, increment, decrement,
+  compound literal or statement expression, and an argument of a call whose
+  callee is not a builtin by its binding, keeps the hardware's NaN even in
+  such a context (`Analyzer::runs_at_run_time`, `runtime_floor`):
+  `char a[(out = 0.0 / 0.0, n)]` stores the negative NaN, as GCC and Clang
+  do under trapping math. A context nested deeper inside that operand
+  requires a constant again, like a static assertion in a statement
+  expression.
+  A complex sum or difference decides each part from that part of its
+  operands alone.
+- `NanSource::Runtime` everywhere else in a function body, automatic
+  initializers included: every invalid operation keeps the hardware's NaN,
+  exactly as before folded NaNs, and its IR is the same as before.
+
+The tcc and msvc identities take `Runtime` everywhere, static initializers
+included. TCC 0.9.27 folds only finite results (its `gen_opif`), so its code
+computes every invalid operation at run time, and it rejects one in a static
+initializer ("division by zero in constant"). There is no `cl` to compare
+the msvc identity with.
+
+A NaN operand passes through with its sign, as GCC's `const_binop` and
+LLVM's `APFloat` pass it, and a negation flips it. Of two NaN operands, a
+translation-time fold keeps the first at every precision, as both compilers
+do, where x87 keeps the one with the greater significand. Binary128 folding
+follows the same rule. A deferred call predicate (`enable_if`, `diagnose_if`) keeps
+the hardware's NaN.
+
+### Known limit: NaNs in a function
+
+C99 §F.7.4p1 evaluates any other floating constant expression as if during
+execution, and the compilers differ there. GCC leaves an invalid operation
+for run time while math may trap, its default, and folds it under
+`-fno-trapping-math`, except a product or quotient of two complex values,
+which calls `__muldc3` or `__divdc3`. Clang folds it unless exceptions are
+strict (`-ftrapping-math`, `STDC FENV_ACCESS ON` and the other pragmas),
+except for an automatic aggregate whose whole initializer its evaluator
+folds. Either may also propagate a folded constant through inlining. So
+GCC's and Clang's code holds the positive NaN in some function bodies where
+bcc's holds the negative one, and `printf` shows `nan` where bcc's program
+shows `-nan`. A compile-time query of such an expression sees the
+hardware's NaN too: in a function, `__builtin_constant_p(__builtin_signbit(0.0
+/ 0.0) ? *p : 7)` is 0 under bcc and 1 under both compilers. A C23
+`constexpr` object in a function is not yet folded as a constant either:
+`constexpr double x = 0.0 / 0.0;` there is negative, where GCC makes it
+positive.
+
+PR #426 first tried to follow each compiler there, and then to fold only
+values it judged final (returned, passed, stored). Six review rounds found
+that any folded NaN that later meets a NaN computed at run time takes the
+wrong operand's sign: x86 returns the first operand's NaN, and GCC, Clang
+and bcc order operands differently (GCC keeps a constant second at `-O2`,
+both commute some expressions at `-O0`, and LLVM folds `x + NaN` to the
+constant). The value reached such operations through returns, later-defined
+callees, function pointers, globals, `__builtin_assume_aligned`, `memcpy`
+and returned structures, so no local analysis was sound. Main's NaN matches
+every combination of two run-time NaNs, so bcc keeps it in every function.
+
+### Known limit: a static NaN meeting a run-time NaN
+
+When a positive NaN stored in a static object meets a negative one computed
+at run time, x86 returns the NaN of the instruction's first (destination)
+operand, so the result's sign depends on the operand order of the generated
+code. bcc puts the left operand first, as Clang does at `-O0`; GCC often
+computes the run-time operand into the destination whatever the source
+order. For `static const double k = 0.0 / 0.0;` and a run-time `v / v`,
+`k + v / v` is `-nan` under GCC 14 and `nan` under Clang 23 and bcc. Before
+folded NaNs every NaN was negative, so the order never showed. Matching GCC
+here would mean following its register allocation, not a rule.
+
+Remaining differences in static initializers, each the same before and
+after folded NaNs:
+
+- `compiler_nan` looks only at the operands of the whole complex operation,
+  while GCC and `APFloat` make each NaN made inside a complex operand
+  positive (`(∞ + ∞i) * 0`, `(0 + 0i) * (∞ + NaN i)`).
+- `(_Complex T)-NAN` gets the imaginary part `-0`; both compilers give
+  `+0`.
+- GCC canonicalizes the payload of a NaN operand in a complex product it
+  folds through MPC (`-nan(0x123) * 0`).
+- TCC 0.9.27 rejects a static initializer that makes a NaN from an invalid
+  operation, which bcc's TCC identity accepts, with the hardware's NaN.
 
 ## Half-precision folding (2026-10-27)
 

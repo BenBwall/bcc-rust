@@ -141,7 +141,7 @@ impl Binary128 {
     }
 
     /// The NaN with the payload of this one and the quiet bit set.
-    pub(super) const fn quieted(self) -> Self {
+    pub(crate) const fn quieted(self) -> Self {
         Self::from_bits(self.to_bits() | QUIET_BIT)
     }
 

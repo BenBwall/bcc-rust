@@ -521,9 +521,8 @@ impl DefaultHost<'_> {
                 (Some(RuntimeValue::F32(value)), consumed)
             },
             | Some(Type::F80) => {
-                let (value, consumed) = float_parsing::host_strtold(text);
-                let value = value
-                    .x87_parts()
+                let (parts, consumed) = float_parsing::host_strtold(text);
+                let value = parts
                     .and_then(|parts| float_parsing::bits::constant_parts(parts, Type::F80))
                     .map(|bits| RuntimeValue::F80(X87::from_bits(bits)));
                 (value, consumed)

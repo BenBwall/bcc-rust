@@ -371,7 +371,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                             source,
                             self.semantic_errors,
                         ));
+                        self.work.push(Work::TranslationNans(false));
                         self.work.push(Work::Expression(width));
+                        self.work.push(Work::TranslationNans(true));
                     },
                     | _ => {},
                 }

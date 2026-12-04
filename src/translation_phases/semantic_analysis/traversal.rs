@@ -67,6 +67,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         );
         let branch = self.begin_branch_operand(e);
         self.enter_expression(e);
+        if Self::runs_at_run_time(e) {
+            self.enter_runtime_nans();
+        }
         self.work.push(Work::ExpressionDone(e));
         match e.kind {
             | E::Parenthesized { expression }
@@ -306,7 +309,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     self.work.push(Work::Expression(yes));
                     self.dead_arm(condition, true, None);
                     self.begin_condition_references(condition);
+                    // The condition is an integer constant expression
+                    // (GCC manual, "Other Builtins").
+                    self.work.push(Work::TranslationNans(false));
                     self.work.push(Work::Expression(condition));
+                    self.work.push(Work::TranslationNans(true));
                 }
             },
             | E::Builtin(b) => {

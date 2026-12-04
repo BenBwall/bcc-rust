@@ -203,9 +203,15 @@ fn decimal_exactly(subject: &Subject<'_>, format: Format) -> Soft {
         } else {
             &mut denominator
         };
-        for _ in 0..scale.unsigned_abs() {
-            scaled.mul_add(5, 0);
+        // 5^13 is the largest power of five a word multiplier holds, so a
+        // literal near the extended range costs hundreds of passes, not
+        // thousands.
+        let mut fives = scale.unsigned_abs();
+        while fives >= 13 {
+            scaled.mul_add(5_u32.pow(13), 0);
+            fives -= 13;
         }
+        scaled.mul_add(5_u32.pow(fives as u32), 0);
     }
     // floor(log2(N / D)), exactly.
     let difference = numerator.bits() - denominator.bits();
