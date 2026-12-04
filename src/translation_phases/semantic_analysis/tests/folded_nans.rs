@@ -166,32 +166,14 @@ fn a_function_keeps_the_hardware_nan() {
     }
 }
 
-/// A parameter's array size is evaluated each time the function is
-/// entered (C99 §6.9.1p10), so outside a function too it keeps the
-/// hardware's NaN, in a declaration and a definition alike.
+/// An expression a context requires to be constant is folded during
+/// translation in every scope, so it folds the positive NaN in a function
+/// as at file scope, and one such expression has one value everywhere, as
+/// under GCC and Clang: an enumerator, case label, static assertion,
+/// bit-field width, alignment, and an array bound, in a type name or a
+/// parameter's type too, even one whose array turns out variable length.
 #[test]
-fn a_parameter_array_size_keeps_the_hardware_nan() {
-    for rules in ALL_RULES {
-        for source in [
-            "void f(int n, char (*p)[n + (int)__builtin_signbit(0.0 / 0.0)]);",
-            "void f(int n, char (*p)[n + (int)__builtin_signbit(0.0 / 0.0)]) { (void)p; }",
-            "void f(int n, void (*g)(char (*)[n + (int)__builtin_signbit(0.0 / 0.0)]));",
-        ] {
-            assert_eq!(
-                folded(source, rules, BinaryOperator::Division),
-                [NEGATIVE],
-                "{rules:?}: {source}"
-            );
-        }
-    }
-}
-
-/// An enumerator, case label, static assertion or bit-field width is
-/// evaluated during translation in every scope, so it folds the positive NaN
-/// in a function as at file scope, and one enumerator expression has one
-/// value everywhere, as under GCC and Clang.
-#[test]
-fn an_integer_constant_expression_folds_the_positive_nan_in_every_scope() {
+fn a_constant_context_folds_the_positive_nan_in_every_scope() {
     const SIGN: &str = "(int)__builtin_signbit(0.0 / 0.0)";
     for rules in ALL_RULES {
         for source in [
@@ -200,6 +182,16 @@ fn an_integer_constant_expression_folds_the_positive_nan_in_every_scope() {
             format!("int f(int x) {{ switch (x) {{ case {SIGN}: return 1; }} return 0; }}"),
             format!("void f(void) {{ _Static_assert(!{SIGN}, \"positive\"); }}"),
             format!("void f(void) {{ struct {{ int b : 1 + {SIGN}; }} s; (void)s; }}"),
+            format!("void f(void) {{ _Alignas(16 >> {SIGN}) char c; (void)c; }}"),
+            format!("void f(void) {{ char a[1 + {SIGN}]; (void)a; }}"),
+            format!(
+                "int f(void) {{ return _Generic((char (*)[1 + {SIGN}])0, char (*)[1]: 0, default: \
+                 1); }}"
+            ),
+            format!("void f(int n, char (*p)[n + {SIGN}]);"),
+            format!("void f(int n, char (*p)[n + {SIGN}]) {{ (void)p; }}"),
+            format!("void f(int n, void (*g)(char (*)[n + {SIGN}]));"),
+            format!("void f(int n) {{ char a[n + {SIGN}]; (void)a; }}"),
         ] {
             assert_eq!(
                 folded(&source, rules, BinaryOperator::Division),

@@ -3014,19 +3014,21 @@ decides the sign afterwards, from `Analyzer::nan_source`:
   `clang fp exceptions`, `float_control`, `GCC optimize`), complex products
   and quotients included. A NaN that an invalid operation makes from
   operands that are not NaNs is then positive. The same holds in every scope
-  for an enumerator, case label, static assertion or bit-field width: an
-  integer constant expression only translation uses (C99 §6.6p2), which
-  GCC 14 and Clang 23 fold positive in a block as at file scope, so one
-  enumerator expression has one value everywhere. A complex sum or
-  difference decides each part from that part of its operands alone.
-- `NanSource::Runtime` everywhere else: in a function body, automatic
-  initializers included, and in a parameter's array size, which is
-  evaluated on entry to the function (C99 §6.9.1p10), every invalid
-  operation keeps the hardware's NaN, exactly as before folded NaNs. Its IR
-  is the same as before. GCC 14 and Clang 23 treat a parameter's size as
-  they treat a function body: GCC makes `__builtin_signbit(0.0 / 0.0)`
-  positive there but computes `0.0 / 0.0 + v` at run time, and Clang makes
-  both positive.
+  wherever a context requires a constant (C99 §6.6p2): an array bound, an
+  enumerator, case label, static assertion, bit-field width, alignment or
+  attribute argument (`Analyzer::constant_contexts`). GCC 14 and Clang 23
+  fold `__builtin_signbit(0.0 / 0.0)` positive there in a block as at file
+  scope, so one such expression has one value everywhere: an enumerator, an
+  array type in a `_Generic` operand or an `_Alignas` operand. A bound
+  that turns out variable length folds its constant operands the same way,
+  as Clang does, and a parameter's bound too, though it is evaluated on
+  entry to the function (§6.9.1p10). GCC folds `__builtin_signbit(0.0 /
+  0.0)` there as well, but computes `0.0 / 0.0 + v` at run time, negative.
+  A complex sum or difference decides each part from that part of its
+  operands alone.
+- `NanSource::Runtime` everywhere else in a function body, automatic
+  initializers included: every invalid operation keeps the hardware's NaN,
+  exactly as before folded NaNs, and its IR is the same as before.
 
 The tcc and msvc identities take `Runtime` everywhere, static initializers
 included. TCC 0.9.27 folds only finite results (its `gen_opif`), so its code
@@ -3051,7 +3053,9 @@ except for an automatic aggregate whose whole initializer its evaluator
 folds. Either may also propagate a folded constant through inlining. So
 GCC's and Clang's code holds the positive NaN in some function bodies where
 bcc's holds the negative one, and `printf` shows `nan` where bcc's program
-shows `-nan`.
+shows `-nan`. A compile-time query of such an expression sees the
+hardware's NaN too: in a function, `__builtin_constant_p(__builtin_signbit(0.0
+/ 0.0) ? *p : 7)` is 0 under bcc and 1 under both compilers.
 
 PR #426 first tried to follow each compiler there, and then to fold only
 values it judged final (returned, passed, stored). Six review rounds found
@@ -3084,7 +3088,7 @@ after folded NaNs:
   first operand's, as `double` already does.
 - `compiler_nan` looks only at the operands of the whole complex operation,
   while GCC and `APFloat` make each NaN made inside a complex operand
-  positive (`(∞ + ∞i) * 0`).
+  positive (`(∞ + ∞i) * 0`, `(0 + 0i) * (∞ + NaN i)`).
 - `(_Complex T)-NAN` gets the imaginary part `-0`; both compilers give
   `+0`.
 - GCC canonicalizes the payload of a NaN operand in a complex product it

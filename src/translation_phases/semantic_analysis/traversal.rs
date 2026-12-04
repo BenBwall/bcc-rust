@@ -852,7 +852,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     ) {
         self.work.push(Work::ConstantContextEnd(site));
         self.work.push(Work::Expression(expression));
-        self.work.push(Work::ConstantContext(site));
+        self.work.push(Work::ConstantContext);
     }
 
     /// Whether GCC finds the association of type `name` in `generic` no

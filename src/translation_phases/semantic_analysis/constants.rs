@@ -20,7 +20,6 @@ use super::{
         ExpressionInfo,
     },
     integer::Integer,
-    results::ScopeKind,
     types::{
         Scalar,
         TargetLayout,
@@ -45,11 +44,11 @@ use crate::{
 /// unspecified (IEEE 754-2008 §6.3), and the two computers differ: the
 /// x86-64 hardware gives its default NaN, whose sign bit is set, while GCC's
 /// `real.c` and LLVM's `APFloat` give the positive quiet NaN. Only the
-/// initializer of an object with static storage duration and an integer
-/// constant expression only translation uses (an enumerator, case label,
-/// static assertion or bit-field width) are computed at translation time;
-/// any other floating constant expression is evaluated as if during
-/// execution, and there bcc keeps the hardware's NaN.
+/// initializer of an object with static storage duration and an expression
+/// a context requires to be constant (an array bound, enumerator, case
+/// label and the like) are computed at translation time; any other floating
+/// constant expression is evaluated as if during execution, and there bcc
+/// keeps the hardware's NaN.
 /// C99: §6.6 paragraph 2, p. 95; PDF p. 107; §6.7.8 paragraph 4, p. 125;
 /// PDF p. 137; §F.7.4 paragraph 1,
 /// p. 449; PDF p. 461; §F.7.5 paragraph 1, p. 450; PDF p. 462.
@@ -64,21 +63,21 @@ pub(super) enum NanSource {
 impl<'tu> Analyzer<'_, 'tu, '_> {
     /// Who computes an invalid operation analyzed now ([`NanSource`]): the
     /// compiler outside a function, in the initializer of a static or
-    /// thread-local object, and in an enumerator, case label, static
-    /// assertion or bit-field width in any scope, which GCC and Clang fold at
-    /// translation time under every floating-point option and pragma, so that
-    /// an enumerator has one value in every scope; and the hardware in a
-    /// function body and in a parameter's array size, which is evaluated
-    /// each time the function is entered (§6.9.1p10). GCC and Clang fold some
-    /// operations there too, but which ones depends on trapping math, pragmas,
-    /// inlining and the operand order of their code, so bcc computes every one
-    /// as the hardware does, and leaves its operand order to decide which NaN
-    /// survives where two meet. The tcc and msvc identities keep the
-    /// hardware's NaN everywhere: TCC folds no operation whose result is not
-    /// finite (its `gen_opif`) and rejects one in a static initializer, and
-    /// there is no `cl` to check against.
-    /// C99: §6.7.8 paragraph 4, p. 125; PDF p. 137; §6.9.1 paragraph 10,
-    /// p. 142; PDF p. 154; §F.7.4 paragraph 1, p. 449; PDF p. 461.
+    /// thread-local object, and wherever a context requires a constant (an
+    /// array bound, whether or not it turns out variable length, an
+    /// enumerator, case label, static assertion, bit-field width, alignment
+    /// or attribute argument), which GCC and Clang fold at translation time,
+    /// so that one such expression has one value in every scope; and the
+    /// hardware in any other expression in a function body. GCC and Clang
+    /// fold some operations there too, but which ones depends on trapping
+    /// math, pragmas, inlining and the operand order of their code, so bcc
+    /// computes every one as the hardware does, and leaves its operand order
+    /// to decide which NaN survives where two meet. The tcc and msvc
+    /// identities keep the hardware's NaN everywhere: TCC folds no operation
+    /// whose result is not finite (its `gen_opif`) and rejects one in a static
+    /// initializer, and there is no `cl` to check against.
+    /// C99: §6.6 paragraph 2, p. 95; PDF p. 107; §6.7.8 paragraph 4, p. 125;
+    /// PDF p. 137; §F.7.4 paragraph 1, p. 449; PDF p. 461.
     pub(super) fn nan_source(&self) -> NanSource {
         use crate::configuration::CompilerIdentity;
         let folds = !matches!(
@@ -86,9 +85,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             CompilerIdentity::Tcc | CompilerIdentity::Msvc
         );
         let translation_time = self.initializing_static()
-            || self.translation_constants != 0
-            || (self.functions.current.is_none()
-                && self.scopes[self.scope].kind != ScopeKind::Prototype);
+            || self.constant_contexts != 0
+            || self.functions.current.is_none();
         if folds && translation_time {
             NanSource::Compiler
         } else {

@@ -684,13 +684,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 },
             | Work::DropCompletedChecks(completion) => self.drop_completed_checks(completion),
             | Work::LeaveExtension => self.extension_declarations -= 1,
-            | Work::ConstantContext(site) => {
-                self.constant_contexts += 1;
-                self.translation_constants += u32::from(site.translation_time());
-            },
+            | Work::ConstantContext => self.constant_contexts += 1,
             | Work::ConstantContextEnd(site) => {
                 self.constant_contexts -= 1;
-                self.translation_constants -= u32::from(site.translation_time());
                 self.constant_site = site;
             },
             | Work::GenericAssociation(generic, name, enter) =>
@@ -2111,8 +2107,8 @@ enum Work<'tu, 's> {
     Unevaluated(bool),
     /// Leaves a declaration or function definition marked `__extension__`.
     LeaveExtension,
-    /// Enters a context requiring a constant at this site.
-    ConstantContext(exceptional_constants::ConstantSite),
+    /// Enters a context requiring a constant.
+    ConstantContext,
     /// Leaves it, for the evaluation of the constant at this site.
     ConstantContextEnd(exceptional_constants::ConstantSite),
     /// Starts (`true`) or ends an association of a generic selection whose
@@ -2358,9 +2354,6 @@ struct Analyzer<'a, 'tu, 's> {
     /// How many enclosing contexts require a constant expression: Clang's
     /// `ConstantEvaluated`, which silences its warnings about code.
     constant_contexts:       u32,
-    /// How many of them require a constant only translation uses
-    /// ([`exceptional_constants::ConstantSite::translation_time`]).
-    translation_constants:   u32,
     /// What requires the constant the next `Work::Eval` evaluates.
     constant_site:           exceptional_constants::ConstantSite,
     /// Expressions being typed around the current one, up to its full

@@ -81,17 +81,6 @@ pub(super) enum ConstantSite {
     Other,
 }
 
-impl ConstantSite {
-    /// Whether only translation uses the constant: an enumerator, case
-    /// label, static assertion or bit-field width is an integer constant
-    /// expression evaluated once, during translation, in every scope. An
-    /// array bound may instead be variable length and evaluated at run time.
-    /// C99: §6.6 paragraph 2, p. 95; PDF p. 107.
-    pub(super) const fn translation_time(self) -> bool {
-        !matches!(self, Self::Other)
-    }
-}
-
 /// An overflow Clang reports only if the evaluation of its full expression
 /// reaches it: the operator and the warning's text.
 #[derive(Clone, Copy)]

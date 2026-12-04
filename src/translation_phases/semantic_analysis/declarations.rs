@@ -420,9 +420,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     super::exceptional_constants::ConstantSite::default(),
                 ));
                 self.syntax_operand(operand);
-                self.work.push(Work::ConstantContext(
-                    super::exceptional_constants::ConstantSite::default(),
-                ));
+                self.work.push(Work::ConstantContext);
             }
             extension = item.next;
         }
