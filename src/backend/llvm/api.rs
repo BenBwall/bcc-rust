@@ -1766,6 +1766,10 @@ impl<'id> Session<'id> {
         if hardening.keep_frame_pointer || hardening.profile {
             self.string_attribute(function, "frame-pointer", "all");
         }
+        // Clang's attribute for `-fno-jump-tables`.
+        if self.code.no_jump_tables {
+            self.string_attribute(function, "no-jump-tables", "true");
+        }
         if hardening.profile && !no_instrument {
             self.string_attribute(function, "instrument-function-entry-inlined", "mcount");
         }

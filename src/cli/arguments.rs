@@ -533,7 +533,8 @@ impl Cli {
 
     /// The relocation model of the last `-fpic`-family flag, the TLS model,
     /// and the last of `-f[no-]strict-volatile-bitfields`,
-    /// `-f[no-]function-sections` and `-f[no-]data-sections`.
+    /// `-f[no-]function-sections`, `-f[no-]data-sections` and
+    /// `-f[no-]jump-tables`.
     fn code_options(&self) -> CodeOptions {
         // WebAssembly has no such features: `report_x86_options_on_wasm`
         // refuses them.
@@ -570,6 +571,7 @@ impl Cli {
             intel_syntax: self.last_of("-masm=intel", "-masm=att"),
             function_sections: self.last_of("-ffunction-sections", "-fno-function-sections"),
             data_sections: self.last_of("-fdata-sections", "-fno-data-sections"),
+            no_jump_tables: self.last_of("-fno-jump-tables", "-fjump-tables"),
         }
     }
 
@@ -1102,8 +1104,9 @@ enum LanguageFlag {
     Relocation,
     /// `-f[no-]wrapv-pointer`, `-f[no-]delete-null-pointer-checks` or
     /// `-f[no-]common`, which [`Cli::code_assumptions`] reads in order, or
-    /// `-f[no-]strict-volatile-bitfields`, `-f[no-]function-sections` or
-    /// `-f[no-]data-sections`, which [`Cli::code_options`] does.
+    /// `-f[no-]strict-volatile-bitfields`, `-f[no-]function-sections`,
+    /// `-f[no-]data-sections` or `-f[no-]jump-tables`, which
+    /// [`Cli::code_options`] does.
     Code,
     /// An option [`Cli::diagnostic_presentation`] reads.
     Presentation,
@@ -1297,6 +1300,8 @@ impl LanguageFlag {
             | "-fno-function-sections"
             | "-fdata-sections"
             | "-fno-data-sections"
+            | "-fjump-tables"
+            | "-fno-jump-tables"
             | "-masm=intel"
             | "-masm=att"
             | "-fno-omit-frame-pointer"
