@@ -46,40 +46,39 @@ feature matrix, is implemented through the batch pipeline. These limits remain:
   definitions stay outside its scope. Under Clang's rules it leaves reported the
   extensions Clang warns of by default (a label at the end of a block or
   before a declaration, `_Static_assert` without a message, an unnamed
-  parameter in a definition, and a typedef redefinition before C11), since
-  Clang's silences only the extension diagnostics it does not report by
-  default; GCC's silences them too, though under GCC's rules bcc does not yet
-  silence a typedef redefinition. In semantic analysis a declaration or
-  function definition whose specifiers `__extension__` marks silences these
-  reports in its initializers and body, as an `__extension__` operand does
-  around them:
-  - the cast to a union type and the cast to the operand's own structure or
-    union type (`UnionCasts`, `SameTypeCasts`), as in both compilers;
-  - GCC's `-pedantic` reports of `__FUNCTION__` and `__PRETTY_FUNCTION__`,
-    of `__func__` before C99, of pointers to arrays whose elements differ
-    in qualifiers before C23 (converted, compared, subtracted or the arms
-    of a conditional), and of a static
-    initializer folded from an undefined shift (`1 << 40`), as in GCC 14,
-    though an operand around that initializer leaves it reported, as GCC
-    does;
-  - GCC's `-pedantic` reports of enumerators, case labels, bit-field widths
-    and static assertions folded from arithmetic, as in GCC 14, though a
-    marked member declaration or `_Static_assert` does not yet silence its
-    own.
-
-  Every other report stays as it is unmarked, and only an `__extension__`
-  operand around its expression silences it. These include GCC's reports of
-  a folded array bound, of an enumerator or case label folded from an
-  address (`&x != 0`), and of a comma in a static initializer. GCC makes such
-  an array variable length and then accepts or refuses it by its storage and
-  uses (file scope, static storage, a compound literal, an initializer, a
-  jump into its scope, a typedef or structure a static object takes), none of
-  which `__extension__` silences; matching GCC there needs that variable
-  length array modelled, which is follow-up work. For an address, `-Wall`
-  adds GCC's `-Waddress`, which bcc does not model, and GCC refuses the comma
-  in a marked declaration. Other semantic extension reports, such as
-  arithmetic on `void *`, ignore `__extension__` yet, where both compilers
-  silence them.
+  parameter in a definition, a typedef redefinition before C11, plain
+  `_Complex`, a qualified function type, an ordered comparison of function
+  pointers and a structure with a flexible array member nested in a
+  structure), since Clang's silences only the extension diagnostics it does
+  not report by default; GCC's silences them too. In semantic analysis an
+  `__extension__` operand, and a declaration, member declaration,
+  `_Static_assert` or function definition whose specifiers `__extension__`
+  marks, silence what only `-pedantic` reports, as both compilers do; the
+  matrix under [`__extension__`](#__extension__) records each report. What
+  remains:
+  - GCC's report of a folded array bound stays as it is unmarked. GCC makes
+    such an array variable length and then accepts or refuses it by its
+    storage and uses (file scope, static storage, a compound literal, an
+    initializer, a jump into its scope, a typedef or structure a static
+    object takes), none of which `__extension__` silences; matching GCC there
+    needs that variable length array modelled, which is follow-up work. An
+    `__extension__` operand around the bound silences bcc's report, where
+    GCC's stays.
+  - bcc reads `__extension__` before a parameter declaration, which both
+    compilers refuse, and semantic analysis does not treat that mark.
+  - The matrix cells bcc misses for another reason than `__extension__` are
+    not checked (`-` in `tests/fixtures/extension_marks/matrix.tsv`): GCC
+    refuses a flexible array member in a union or as a structure's only
+    member, where bcc warns; bcc refuses `++` on a complex object, a
+    `static` object in a `for` declaration and an array initialized from a
+    compound literal inside an `__extension__` operand; and it lacks GCC's
+    "struct has no named members", "dereferencing 'void *' pointer",
+    overlength-string, non-lvalue-array and non-constant aggregate
+    initializer reports. bcc warns of a qualified function type without
+    `-pedantic` under GCC's rules too, and keeps it a warning under
+    `-pedantic-errors`. In strict ISO modes bcc still refuses the folded
+    constants (`(int)(1.0 + 1)`) that both compilers take with a `-pedantic`
+    report.
 - A preprocessing extension diagnostic raised in a macro expansion may
   underline the replacement in the macro definition. Parser and semantic
   extension diagnostics and warning-group diagnostics point at the outermost
@@ -1158,20 +1157,13 @@ also have inspectable syntax nodes.
 numeric-constant tokens within its expression or declaration, including a
 function body or a parameter, except, under Clang's rules, a label at the end of
 a block or before a declaration, `_Static_assert` without a message, an
-unnamed parameter in a definition and a typedef redefinition before C11, which
-Clang warns of by default
+unnamed parameter in a definition, a typedef redefinition before C11 and plain
+`_Complex`, which Clang warns of by default
 (`DiagnosticIDs::getDiagnosticSeverity` silences only an extension diagnostic
-that is off by default). In semantic analysis a marked declaration or
-function definition silences only casts to a union type and to the operand's
-own type, GCC's `-pedantic` reports of `__FUNCTION__`, `__PRETTY_FUNCTION__`,
-`__func__` before C99, conditionals between pointers to differently qualified
-arrays before C23 and static initializers folded from an undefined shift, and
-its reports of enumerators, case labels, bit-field widths and static
-assertions folded from arithmetic; every other report, such as that of a
-folded array bound, of a value folded from an address or of a comma in a
-static initializer, only an `__extension__` operand silences (see the limits
-above). It does not yet silence other semantic extension reports such as
-arithmetic on `void *`, which both compilers silence. Suppression ends at the
+that is off by default). In semantic analysis an `__extension__` operand, and
+a declaration, member declaration, `_Static_assert` or function definition
+whose specifiers it marks, silence what only `-pedantic` reports; see
+[`__extension__`](#__extension__) for the reports and the matrix. Suppression ends at the
 owning production's boundary; later unsuppressed occurrences, including ones
 from macro expansions, keep their diagnostics. Nested functions isolate
 typedef, label and switch state; under
@@ -1187,6 +1179,69 @@ one an empty macro like the Windows SDK's `DEFINE_ENUM_FLAG_OPERATORS(T);`
 leaves behind in C, declares nothing; GCC and Clang accept it in every mode and
 report it only when pedantic. A translation unit holding only such a `;` is not
 empty, as in Clang.
+
+### `__extension__`
+
+GCC reads the operand of `__extension__`, and the declaration, member
+declaration or function definition it leads, with `pedantic`,
+`warn_pointer_arith`, `warn_long_long`, `warn_overlength_strings` and the
+`-Wc90-c99-compat` family cleared (`disable_extension_diagnostics` in
+`c-parser.cc`), so whatever asks those flags there is silent: the
+`-Wpedantic` and `-Wpointer-arith` reports, and the errors GCC gives only
+while it is pedantic. Clang ignores, inside the same syntax, every extension
+diagnostic that is off by default, whatever option enabled it
+(`DiagnosticIDs::getDiagnosticSeverity`), and keeps the ones it warns of by
+default. Neither compiler silences an ordinary warning (`-Wpointer-sign`,
+`-Wcompare-distinct-pointer-types`, excess initializers, GCC's `-Wmain`).
+
+Semantic analysis keeps one scope for both forms (`Analyzer::under_extension`):
+an operand lasts while its expression is analyzed, and a mark until its
+declaration's work is done, a function's body and a member's declarators and
+bit-field width included. A report made once that syntax has ended is not
+silenced, as in both compilers: the conversion of an operand's value by an
+initialization or a `return`, an enumerator's or case label's value, an array
+bound, and a structure's flexible array forms, which a marked member does not
+silence and a mark on the structure's declaration does.
+
+The matrix was probed on 6 December 2026 with GCC 14.2.0 (Ubuntu
+14.2.0-4ubuntu2~24.04.1, `cc1`) and the bundled Clang 23.1.5, under
+`-pedantic` and `-pedantic-errors`; GCC 13.3 and Clang 18 agree but for
+`_BitInt` (not in GCC 13) and the constructs Clang 18 still refuses. "silent"
+is silenced, "kept" is reported as it is unmarked, and "none" means the
+compiler does not report the construct at all. An operand cell is "kept"
+where the compiler reports after the operand has ended, and empty where the
+construct is no expression.
+`tests/fixtures/extension_marks/matrix.tsv` holds the sources and counts, and
+`scripts/probe_extension_marks.py` reprobes them.
+
+| Report under `-pedantic` | GCC operand | GCC marked | Clang operand | Clang marked |
+| --- | --- | --- | --- | --- |
+| Arithmetic on `void *` or a function pointer, `sizeof` of `void` or a function, `~` on a complex value, a conditional with one `void` arm, an ordered comparison of a pointer with zero | silent | silent | silent | silent |
+| A cast to a union or to the operand's own structure type | silent | silent | silent | silent |
+| A function pointer converted to or compared with `void *`: assignment, argument, `==` | silent | silent | silent | silent |
+| The same conversion by an initialization or a `return` (the conversion follows the operand) | kept | silent | kept | silent |
+| A cast between a function pointer and an object pointer; `__FUNCTION__`, `__func__` before C99, `__builtin_complex` before C99 | silent | silent | none | none |
+| A conditional between `void *` and a function pointer | silent | silent | kept (`-Wpointer-type-mismatch`) | kept |
+| An ordered comparison of function pointers | silent | silent | kept (`-Wordered-compare-function-pointers`) | kept |
+| A variable length array before C99 | silent | silent | silent | silent |
+| `-Wformat` pedantry: `%p` with another pointer type, and GCC's `%m` | silent | silent | silent (`%m`: none) | silent |
+| Clang's arithmetic on a null pointer | none | none | silent | silent |
+| A zero-length array, an enumerator outside `int`, `return` of a `void` expression | kept | silent | kept | silent |
+| An enumerator, case label, bit-field width or static assertion folded from arithmetic or from an address | kept | silent | kept | silent |
+| GCC's "overflow in constant expression" and its report of a static initializer folded from an undefined shift or an out-of-range conversion; pointers to arrays whose elements differ in qualifiers before C23; a compound literal as a static initializer | kept | silent | none | none |
+| A marked member's bit-field width; a marked `_Static_assert` (file scope, block, and under GCC's rules a member, which Clang refuses) | | silent | | silent |
+| A forward reference to an enumeration, `_BitInt` before C23 (GCC's report), a flexible array initializer, an array of structures with a flexible array member, a non-variable declaration in `for`, an internal tentative definition of incomplete type | | silent | | silent |
+| An array initialized from a compound literal | error | error | kept | silent |
+| A typedef redefinition before C11, an unnamed parameter in a definition, plain `_Complex`, a qualified function type, `_Static_assert` without a message | | silent | | kept |
+| A structure with a flexible array member nested in a structure | | silent, kept under a marked member | | kept |
+| A flexible array member in a union or alone in a structure | | error | | silent, kept under a marked member |
+| An empty initializer for an array of unknown size | | accepted (an error only while pedantic) | | silent |
+| A comma in a static initializer | kept | error (accepted only while pedantic) | `-Wunused-value` | `-Wunused-value` |
+| A folded array bound at file scope | kept (see the gaps) | kept | kept | kept |
+
+GCC's two "only while pedantic" rows hold without `__extension__` too: it
+refuses `int x = (1, 2);` unless `-pedantic` is given, and accepts
+`int a[] = {};` silently unless it is.
 
 ## MSVC syntax
 
@@ -4493,10 +4548,10 @@ stands in for says. Measured on GCC 14.2 and Clang 23.1 at `-std=c89`, `c99`,
 | `#elifdef` before C23 | ISO modes: an invalid directive. `gnu` modes: reported only if the group is taken | accepted, reported |
 | `#embed` | refused, until GCC 15 | accepted |
 | `for (int i...)` before C99 | refused | reported |
-| `int a[] = {};` | refused | reported |
+| `int a[] = {};` | refused, only while pedantic: accepted silently without `-pedantic` and in a declaration marked `__extension__` | reported |
 | `_Decimal64` and its kin | reported before C23 | refused |
 | A comma in an enumerator, `case`, `_Static_assert`, bit-field or file-scope bound | refused | folds, reported |
-| `int x = (1,2);`, `(1,2)+1` | reported; from C99 refuses the second | accepted |
+| `int x = (1,2);`, `(1,2)+1` | reported; from C99 refuses the second. Refuses both without `-pedantic` and in a declaration marked `__extension__` | accepted |
 | `__float128` | silent | silent |
 | `__COUNTER__`, an empty macro argument, `, ## __VA_ARGS__` | silent | reported |
 | `$` in an identifier | reported only before C99 | reported |

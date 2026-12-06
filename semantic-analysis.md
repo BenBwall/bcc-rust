@@ -3205,3 +3205,42 @@ own initializer is checked against the stack of pending inferences
 may shadow it; an outer one, or none, is the self-reference C23 forbids,
 which only GCC's `__auto_type` allows. `language-standards.md` ("Type
 inference") lists each identity's constraints.
+
+## `__extension__` scopes (2026-12-06)
+
+GCC and Clang silence what only `-pedantic` reports inside an `__extension__`
+operand and inside a declaration whose specifiers it marks. The analyzer
+keeps both as one scope on two counters (`Analyzer::under_extension`):
+`enter_expression` counts an operand until `leave_expression`, and
+`enter_extension_chain` counts a marked declaration, member declaration,
+`_Static_assert` or function definition until its `Work::LeaveExtension`,
+which the work stack runs after the declaration's own work: a function's
+body, a member's declarators and bit-field width, an assertion's expression.
+Nothing feeds back into the parser, which keeps its own depth for the syntax
+it reports.
+
+Every extension report of the analyzer passes that scope:
+
+- `Analyzer::report_extension` and `report_extension_since` wrap the
+  context's reports of the same names, and the reports with words of their
+  own (`report_pedantic_extension`, the variable length array before C99,
+  GCC's `-Wformat` pedantry) ask `under_extension` themselves.
+- `group_diagnostic` drops a diagnostic whose group only `-pedantic` enables
+  (`DiagnosticGroup::pedantic_only`): the groups that are off by default,
+  and under GCC's rules the ordered comparison of function pointers.
+- Reports that Clang makes by default stay under its rules
+  (`gcc_under_extension`, and `flexible_extension`'s rule set): a typedef
+  redefinition, a qualified function type, a structure with a flexible array
+  member nested in a structure.
+- Two of GCC's refusals depend on the same flag and so on the scope: a comma
+  in a static initializer is taken only while GCC is pedantic
+  (`gcc_refuses_comma_initializer`), and an empty initializer for an array of
+  unknown size is refused only then.
+
+A report made after the scope ends is not silenced, which is how both
+compilers behave: the conversion of an operand's value by an initialization
+or `return`, an enumerator's value, an array bound, and a structure's
+flexible array forms under a marked member. `language-standards.md`
+("`__extension__`") holds the matrix, probed against GCC 14.2 and Clang 23.1,
+and `tests/fixtures/extension_marks/matrix.tsv` the sources, which
+`tests/integration/extension_marks.rs` runs under both identities.
