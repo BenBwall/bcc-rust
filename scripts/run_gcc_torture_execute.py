@@ -9,6 +9,11 @@ No downloads or source rewrites. This is an exploratory single-file survey,
 not DejaGnu: supported unconditional dg-options/dg-additional-options are
 applied; target selectors and additional-source directives remain recorded.
 Run after `cargo build --release`.
+
+--target selects the triple every arm compiles for (default
+x86_64-w64-windows-gnu); the native arms need a host that runs it. Generated
+programs run under the deadline and, on POSIX hosts, under --memory-limit-mb.
+--output-anywhere lifts the rule that output stays beneath target/.
 """
 
 import argparse
@@ -21,6 +26,10 @@ import os
 from pathlib import Path
 import platform
 import re
+try:
+    import resource
+except ImportError:  # Windows
+    resource = None
 import signal
 import shlex
 import subprocess
@@ -159,6 +168,13 @@ def main():
     parser.add_argument("--match", action="append", default=[], help="Repeatable execute-relative glob")
     parser.add_argument("--recursive", action="store_true", help="Also include ieee/ and builtins/")
     parser.add_argument("--arms", help=f"Comma-separated arms (default: all of {','.join(ARMS)})")
+    parser.add_argument("--target", default=TARGET,
+                        help="Target triple for every arm; the host must run its programs (default: %(default)s)")
+    parser.add_argument("--memory-limit-mb", type=int, default=1024,
+                        help="Address-space cap for each generated program on POSIX hosts; 0 disables it "
+                             "(default: %(default)s)")
+    parser.add_argument("--output-anywhere", action="store_true",
+                        help="Allow --output outside this worktree's target/")
     args = parser.parse_args()
     if args.arms:
         unknown = [arm for arm in args.arms.split(",") if arm not in ARMS]
@@ -167,10 +183,12 @@ def main():
         select_arms(args.arms.split(","))
     if args.jobs < 1 or args.timeout <= 0 or (args.limit is not None and args.limit < 1):
         parser.error("jobs, timeout and limit must be positive")
+    if args.memory_limit_mb < 0:
+        parser.error("the memory limit cannot be negative")
     args.bcc = args.bcc.resolve(strict=True)
     args.source = args.source.resolve(strict=True)
     args.output = args.output.resolve()
-    if not args.output.is_relative_to((ROOT / "target").resolve()):
+    if not args.output_anywhere and not args.output.is_relative_to((ROOT / "target").resolve()):
         parser.error("all output must be beneath this worktree's target/")
     if args.output.exists():
         parser.error("choose a fresh --output directory")
@@ -190,7 +208,8 @@ def main():
     metadata = {
         "utc": datetime.now(timezone.utc).isoformat(), "gcc_release": VERSION,
         "source": str(execute), "recursive": args.recursive,
-        "bcc": str(args.bcc), "bcc_sha512": sha512(args.bcc), "target": TARGET,
+        "bcc": str(args.bcc), "bcc_sha512": sha512(args.bcc), "target": args.target,
+        "memory_limit_mb": args.memory_limit_mb if resource else None,
         "arms": ARMS, "jobs": args.jobs, "timeout_seconds": args.timeout,
         "match": args.match, "limit": args.limit, "host": platform.platform(),
         "python_version": platform.python_version(),
@@ -288,7 +307,7 @@ def survey_file(path, execute, args, environment):
         work.mkdir(parents=True)
         env = {**environment, "TMP": str(work), "TEMP": str(work), "TMPDIR": str(work)}
         exe = work / "test.exe"
-        command = [str(args.bcc), str(path), f"--target={TARGET}", *row["applied_options"], *flags]
+        command = [str(args.bcc), str(path), f"--target={args.target}", *row["applied_options"], *flags]
         phase = "interpret" if arm.startswith("interpret") else "compile"
         if phase == "compile":
             command += ["-o", str(exe)]
@@ -299,7 +318,7 @@ def survey_file(path, execute, args, environment):
             if not exe.is_file():
                 run.update(status="compiler-crash", detail="compiler returned success without an executable")
             else:
-                result = invoke([str(exe)], args.timeout, env, work)
+                result = invoke([str(exe)], args.timeout, env, work, args.memory_limit_mb)
                 run.update(classify(result, "execute"))
                 run["execute"] = evidence(result, args.output / "logs" / relative / (arm + ".execute.log"))
         row["arms"][arm] = run
@@ -330,7 +349,7 @@ def summary(rows):
 
 
 def markdown_summary(totals, metadata):
-    lines = [f"GCC {VERSION} execute survey", "", f"{totals['files']} sources; target `{TARGET}`; "
+    lines = [f"GCC {VERSION} execute survey", "", f"{totals['files']} sources; target `{metadata['target']}`; "
              f"{metadata['elapsed_seconds']} seconds. See manifest.json for compiler identity and flags.", "",
              "| Class | " + " | ".join(ARMS) + " |", "| --- | " + " | ".join("---:" for _ in ARMS) + " |"]
     for status in CLASSES:
@@ -352,11 +371,18 @@ def source_directory(source):
     raise ValueError(f"no execute directory at {source}")
 
 
-def invoke(command, timeout, environment, cwd):
-    """Capture evidence and kill descendants too when a compiler deadline expires."""
+def invoke(command, timeout, environment, cwd, memory_limit_mb=0):
+    """Capture evidence and kill descendants too when a deadline expires.
+
+    A positive memory_limit_mb caps the address space of a generated program on
+    POSIX hosts; the compiler is never capped, because its arenas reserve far
+    more address space than they commit.
+    """
     started = time.perf_counter()
     process = subprocess.Popen(command, cwd=cwd, env=environment, stdout=subprocess.PIPE,
-                               stderr=subprocess.PIPE, start_new_session=os.name != "nt")
+                               stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+                               start_new_session=os.name != "nt",
+                               preexec_fn=program_limits(memory_limit_mb))
     close_job = windows_job(process) if os.name == "nt" else None
     timed_out = False
     try:
@@ -377,6 +403,23 @@ def invoke(command, timeout, environment, cwd):
             "seconds": round(time.perf_counter() - started, 4),
             "stdout": stdout.decode("utf-8", errors="replace"),
             "stderr": ANSI.sub("", stderr.decode("utf-8", errors="replace"))}
+
+
+def program_limits(memory_limit_mb):
+    """Return the child-side setup that caps a generated program, or None.
+
+    Torture programs may recurse or allocate without bound: the address-space
+    limit turns that into a failed allocation or a fault in the program, and no
+    core file is written for a program that aborts.
+    """
+    if resource is None or memory_limit_mb <= 0:
+        return None
+    size = memory_limit_mb * 1024 * 1024
+
+    def apply():
+        resource.setrlimit(resource.RLIMIT_AS, (size, size))
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    return apply
 
 
 def windows_job(process):

@@ -9,7 +9,7 @@ import tempfile
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from run_gcc_torture_execute import classify, disagreement, invoke, summary, source_options, supported_options, survey_file, ARMS
+from run_gcc_torture_execute import classify, disagreement, invoke, summary, source_options, supported_options, survey_file, ARMS, TARGET
 
 
 def result(stderr="", exit_code=0, timeout=False, stdout=""):
@@ -54,7 +54,8 @@ class SourceOptionsTests(unittest.TestCase):
             source = root / "test.c"
             source.write_text('/* { dg-options "-fgnu89-inline -fwrapv" } */\nint main(void) { return 0; }',
                               encoding="utf-8")
-            args = SimpleNamespace(output=root / "output", bcc=Path("bcc"), timeout=1)
+            args = SimpleNamespace(output=root / "output", bcc=Path("bcc"), timeout=1, target=TARGET,
+                                   memory_limit_mb=0)
             with patch("run_gcc_torture_execute.ARMS", {"interpret": ["--interpret"]}), \
                     patch("run_gcc_torture_execute.invoke", return_value={**result(), "seconds": 0}) as call:
                 row = survey_file(source, root, args, {})
@@ -64,6 +65,30 @@ class SourceOptionsTests(unittest.TestCase):
             self.assertIn("-fgnu89-inline", command)
             self.assertNotIn("-fwrapv", command)
             self.assertEqual(row["arms"]["interpret"]["command"], command)
+
+    def test_every_arm_compiles_for_the_selected_target_and_caps_the_program(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "test.c"
+            source.write_text("int main(void) { return 0; }", encoding="utf-8")
+            args = SimpleNamespace(output=root / "output", bcc=Path("bcc"), timeout=1,
+                                   target="x86_64-unknown-linux-gnu", memory_limit_mb=64)
+
+            def compiled(command, *rest):
+                if "-o" in command:
+                    Path(command[command.index("-o") + 1]).write_bytes(b"")
+                return {**result(), "seconds": 0}
+
+            with patch("run_gcc_torture_execute.invoke", side_effect=compiled) as call:
+                row = survey_file(source, root, args, {})
+            self.assertEqual(list(row["arms"]), list(ARMS))
+            for run in row["arms"].values():
+                self.assertEqual(run["command"][2], "--target=x86_64-unknown-linux-gnu")
+            compiles = [item.args for item in call.call_args_list if item.args[0][0] == "bcc"]
+            programs = [item.args for item in call.call_args_list if item.args[0][0] != "bcc"]
+            # Only generated programs are capped: the compiler reserves large arenas.
+            self.assertEqual({len(item) for item in compiles}, {4})
+            self.assertEqual([item[4] for item in programs], [64] * 4)
 
 
 class ExecuteClassifierTests(unittest.TestCase):
@@ -132,6 +157,15 @@ class ExecuteClassifierTests(unittest.TestCase):
         self.assertTrue(run["timeout"])
         self.assertIsNone(run["exit"])
         self.assertLess(time.perf_counter() - started, 2.5)
+
+    @unittest.skipIf(os.name == "nt", "address-space limits are POSIX resource limits")
+    def test_memory_limit_stops_a_program_that_allocates_without_bound(self):
+        hog = "data = bytearray(512 * 1024 * 1024); print('allocated')"
+        run = invoke([sys.executable, "-c", hog], 20, os.environ, Path.cwd(), 256)
+        self.assertFalse(run["timeout"])
+        self.assertNotEqual(run["exit"], 0)
+        self.assertNotIn("allocated", run["stdout"])
+        self.assertIn("allocated", invoke([sys.executable, "-c", hog], 20, os.environ, Path.cwd())["stdout"])
 
     def test_link_error_and_invalid_llvm(self):
         for stderr, expected in (("error: cannot build `test.exe`: undefined symbol: foo\n", "link-error"),
