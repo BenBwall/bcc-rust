@@ -739,10 +739,17 @@ return expressions.
 - Stage 3 implements return conversions, labels/gotos, case dispatch,
   function-definition parameter rules, inline-body restrictions and
   tentative-definition completion.
-- Other GNU builtins, statement-expression results, union casts, range initializers,
-  count queries, attribute-derived types and newer-standard
-  special values remain conservative unknowns. Core operator checks do not
-  implement GNU void/function-pointer arithmetic.
+- Later work removed most of this stage's conservative unknowns:
+  statement-expression results ("Retained control and lifetime facts"),
+  union casts and range designators ("2026-10-13: Torture representation
+  types and constant forms"), GNU `void *` arithmetic ("Labels as values
+  (2026-10-14)") and the builtin families ("Retained builtin contracts and
+  checked instances"). A type built from an extension that analysis does not
+  model stays a conservative unknown, which lowering refuses by name
+  (`UnmodeledType` in `semantic_analysis/types.rs`): decimal floating types,
+  enumerations with a fixed underlying type, MSVC pointer modifiers,
+  `ext_vector_type` vectors, and a `_BitInt` whose width could not be
+  checked.
 - Floating constants follow the IEC 60559 arithmetic of Annex F, as GCC and
   Clang do on this target: overflow and division by zero give infinities or
   NaNs, negation keeps the sign of zero, and a NaN compares unordered. These
@@ -755,9 +762,9 @@ return expressions.
   routines keep where two NaN operands meet. Mixed real/complex expressions
   preserve their operand domains. Full Annex G conformance and floating
   exception flags are not modeled.
-- Initializer traversal validates and completes types; it does not emit a
-  flattened store plan or materialize implicit zero-filled object bytes. Those
-  are backend lowering responsibilities, recoverable from syntax and types.
+- Initializer traversal validates and completes types and, since M8, retains
+  the placement it accepts ("Initializer placement plans"). Materializing
+  object bytes, implicit zeros included, is lowering's work.
 
 ### Stage 3: Statements and functions
 
@@ -890,8 +897,11 @@ per query and no recursion. Preorder containment checks are O(1). Forward labels
 resolve before goto diagnostics. Switch diagnostics retain their discovery order;
 their secondary VM labels are finalized to the outermost entered declaration.
 Entering statement expressions or VM scope reads this same graph, preserving text,
-order and secondary labels. GNU nonlocal jumps retain the existing conservative
-semantic handling and remain unsupported by lowering. A computed goto is a
+order and secondary labels. A GNU nonlocal jump, a `goto` from a
+nested function to a label that a function around it declares with
+`__label__` (an ordinary label stays scoped to its own function), is lowered
+on the Linux targets and refused on the Windows and WebAssembly ones (`middle-end.md`,
+"GNU nested functions"). A computed goto is a
 jump to `ControlTarget::IndirectGoto(function)` with an empty transition.
 
 GNU statement-expression tails consume their expression statement's converted
@@ -1448,26 +1458,35 @@ typedef has it too; bcc keeps the attribute only on what declares it.
 
 #### Remaining backend and quality work
 
-- Optional fallthrough/missing-return warnings are
-  intentionally deferred. There is no CFG or claim of reachability analysis;
-  infinite loops, noreturn attributes, exhaustive switches and goto cycles
-  therefore receive no speculative fallthrough warnings.
-- A backend still needs labels and branch targets, switch dispatch lowering,
-  runtime VLA allocation/extent evaluation, automatic lifetime cleanup, return
-  value lowering and a calling convention. The syntax and conversion graph remain
-  available, but statement constraints do not provide an executable control-flow
-  graph; the computed-goto target set is retained per function.
-- GNU statement-expression result types, intrinsic signatures, local-label
-  nonlocal-jump mechanics, other attributes and calling-convention
-  effects remain conservative. The five requested GNU statement forms retain
-  parser-owned extension policy; accepted opaque constructs are not certified.
+- A function that returns a value, or is declared `noreturn`, and whose end
+  control can reach is reported (`-Wreturn-type`, and the `noreturn`
+  reports) by `reachability/return_flow.rs`, which follows control through
+  the analyzed function as `reachability.rs` does for the warnings above. A
+  `void` function is not examined, hosted `main` is exempt under Clang's
+  rules, and the analysis is skipped when the warning options disable its
+  reports. `-Wimplicit-fallthrough` is accepted as an option and not
+  modeled: no warning is given for a `case` that control falls into.
+- Lowering builds the executable control-flow graph from the retained
+  statement and control facts: labels and branch targets, switch dispatch,
+  runtime VLA allocation and extent evaluation, automatic lifetime cleanup,
+  return values and, in ABI lowering, the calling convention
+  ([middle-end.md](middle-end.md)). Semantic analysis itself retains no
+  control-flow graph; the computed-goto target set is retained per function.
+- What lowering still refuses is listed by `Construct` and
+  `LoweringErrorKind` in `src/lowering/errors.rs`. On the semantic side these
+  are the unmodeled extension types under "Boundaries carried forward" in
+  Stage 2, the attributes analysis accepts without a meaning for code
+  generation (`UnsupportedAttribute`), builtins without a contract, and a
+  builtin whose contract lowering cannot meet for one use (a
+  `__builtin_clear_padding` plan beyond its run budget, `UnsupportedBuiltin`).
 - The existing parameter-inspection metadata still uses source provenance;
   definition binding and K&R comparisons use suffix identity. Lowering reaches
   a definition's parameter bindings through its `FunctionRecord`; other
   parameter sites, such as nested prototypes, have no retained index.
-- Initializer materialization, implicit object bytes, relocations and backend
-  emitted-symbol selection remain lowering work. Definition records distinguish
-  inline-only bodies from externally provided definitions.
+- Initializer materialization, implicit object bytes, relocations and
+  emitted-symbol selection are lowering's work, from the retained initializer
+  plans and definition records. Definition records distinguish inline-only
+  bodies from externally provided definitions.
 
 ## Validation
 
