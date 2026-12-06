@@ -18,9 +18,22 @@ def result(stderr="", exit_code=0, timeout=False, stdout=""):
 
 class SourceOptionsTests(unittest.TestCase):
     def test_supported_and_unsupported_options_are_separated(self):
-        options = source_options('/* { dg-options "-fgnu89-inline -std=gnu89 -w -fwrapv" } */')
+        options = source_options('/* { dg-options "-fgnu89-inline -std=gnu89 -w -ftree-vrp" } */')
         self.assertEqual(options["applied_options"], ["-fgnu89-inline", "-std=gnu89", "-w"])
-        self.assertEqual(options["unsupported_options"], ["-fwrapv"])
+        self.assertEqual(options["unsupported_options"], ["-ftree-vrp"])
+
+    def test_code_generation_contracts_are_applied(self):
+        flags = ["-fwrapv", "-fno-strict-overflow", "-fno-trapping-math", "-fno-common",
+                 "-fno-inline", "-fno-builtin", "-fno-builtin-abort"]
+        self.assertEqual(supported_options(flags), (flags, []))
+        self.assertEqual(supported_options(["-fno-builtin-", "-finstrument-functions"]),
+                         ([], ["-fno-builtin-", "-finstrument-functions"]))
+
+    def test_permissive_also_takes_the_default_identitys_spelling(self):
+        applied, unsupported = supported_options(["-fpermissive"])
+        self.assertEqual(applied[:2], ["-fpermissive", "-Wno-error=implicit-int"])
+        self.assertIn("-Wno-error=implicit-function-declaration", applied)
+        self.assertEqual(unsupported, [])
 
     def test_additional_options_and_replacement_preserve_order(self):
         options = source_options('''/* { dg-additional-options "-D X=1" }
@@ -52,18 +65,18 @@ class SourceOptionsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             source = root / "test.c"
-            source.write_text('/* { dg-options "-fgnu89-inline -fwrapv" } */\nint main(void) { return 0; }',
+            source.write_text('/* { dg-options "-fgnu89-inline -fno-dce" } */\nint main(void) { return 0; }',
                               encoding="utf-8")
             args = SimpleNamespace(output=root / "output", bcc=Path("bcc"), timeout=1, target=TARGET,
-                                   memory_limit_mb=0)
+                                   memory_limit_mb=0, bcc_option=[])
             with patch("run_gcc_torture_execute.ARMS", {"interpret": ["--interpret"]}), \
                     patch("run_gcc_torture_execute.invoke", return_value={**result(), "seconds": 0}) as call:
                 row = survey_file(source, root, args, {})
             self.assertEqual(row["applied_options"], ["-fgnu89-inline"])
-            self.assertEqual(row["unsupported_options"], ["-fwrapv"])
+            self.assertEqual(row["unsupported_options"], ["-fno-dce"])
             command = call.call_args.args[0]
             self.assertIn("-fgnu89-inline", command)
-            self.assertNotIn("-fwrapv", command)
+            self.assertNotIn("-fno-dce", command)
             self.assertEqual(row["arms"]["interpret"]["command"], command)
 
     def test_every_arm_compiles_for_the_selected_target_and_caps_the_program(self):
@@ -72,7 +85,8 @@ class SourceOptionsTests(unittest.TestCase):
             source = root / "test.c"
             source.write_text("int main(void) { return 0; }", encoding="utf-8")
             args = SimpleNamespace(output=root / "output", bcc=Path("bcc"), timeout=1,
-                                   target="x86_64-unknown-linux-gnu", memory_limit_mb=64)
+                                   target="x86_64-unknown-linux-gnu", memory_limit_mb=64,
+                                   bcc_option=["--compiler-identity=gcc"])
 
             def compiled(command, *rest):
                 if "-o" in command:
@@ -83,7 +97,8 @@ class SourceOptionsTests(unittest.TestCase):
                 row = survey_file(source, root, args, {})
             self.assertEqual(list(row["arms"]), list(ARMS))
             for run in row["arms"].values():
-                self.assertEqual(run["command"][2], "--target=x86_64-unknown-linux-gnu")
+                self.assertEqual(run["command"][2:4],
+                                 ["--target=x86_64-unknown-linux-gnu", "--compiler-identity=gcc"])
             compiles = [item.args for item in call.call_args_list if item.args[0][0] == "bcc"]
             programs = [item.args for item in call.call_args_list if item.args[0][0] != "bcc"]
             # Only generated programs are capped: the compiler reserves large arenas.

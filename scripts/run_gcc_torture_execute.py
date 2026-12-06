@@ -13,7 +13,8 @@ Run after `cargo build --release`.
 --target selects the triple every arm compiles for (default
 x86_64-w64-windows-gnu); the native arms need a host that runs it. Generated
 programs run under the deadline and, on POSIX hosts, under --memory-limit-mb.
---output-anywhere lifts the rule that output stays beneath target/.
+--bcc-option adds a compiler option to every arm. --output-anywhere lifts the
+rule that output stays beneath target/.
 """
 
 import argparse
@@ -70,7 +71,17 @@ LANGUAGE_FLAGS = {"-fgnu89-inline", "-fno-gnu89-inline", "-w", "--suppress-warni
                   "-pedantic", "-Wpedantic", "-pedantic-errors", "-ffreestanding", "-fhosted",
                   "-nostdinc", "-nostdlibinc", "-nobuiltininc",
                   "--nostdinc", "--nostdlibinc", "--nobuiltininc",
-                  "--no-repeated-specifier-warnings"}
+                  "--no-repeated-specifier-warnings",
+                  # Code-generation contracts a test states: without them the
+                  # test's signed overflow or implicit declarations are errors
+                  # in the program rather than in the compiler.
+                  "-fno-permissive", "-fwrapv", "-fno-strict-overflow",
+                  "-fno-trapping-math", "-fno-common", "-fno-inline", "-fno-builtin"}
+# GCC 14's permerrors. bcc honours -fpermissive under the GCC identity only, as
+# Clang ignores the option, so the default identity gets Clang's spelling too.
+PERMISSIVE = ["-fpermissive"] + [f"-Wno-error={group}" for group in (
+    "implicit-int", "implicit-function-declaration", "int-conversion", "incompatible-pointer-types",
+    "return-mismatch", "declaration-missing-parameter-type")]
 MSVC_GROUPS = "extensions declspec int-types calling-conventions type-qualifiers inline seh asm pragma anonymous-structs va-args".split()
 LANGUAGE_FLAGS.update(f"-{prefix}{group}" for prefix in ("fms-", "fno-ms-") for group in MSVC_GROUPS)
 VALUE_FLAGS = {"-D", "-U", "-I", "-include", "-iquote", "-isystem", "-idirafter", "--sysroot",
@@ -132,6 +143,8 @@ def supported_options(tokens):
         index += 1
         if flag in LANGUAGE_FLAGS:
             applied.append(flag)
+        elif flag == "-fpermissive":
+            applied.extend(PERMISSIVE)
         elif flag in {"-std", "--std"} or flag in VALUE_FLAGS:
             if index == len(tokens):
                 unsupported.append(flag)
@@ -145,6 +158,8 @@ def supported_options(tokens):
         elif flag.startswith(("-std=", "--std=")):
             (applied if flag.split("=", 1)[1] in STANDARDS else unsupported).append(flag)
         elif flag.startswith(("-D", "-U", "-I")) and len(flag) > 2:
+            applied.append(flag)
+        elif flag.startswith("-fno-builtin-") and len(flag) > len("-fno-builtin-"):
             applied.append(flag)
         elif any(flag.startswith(prefix + "=") for prefix in VALUE_FLAGS if prefix.startswith("--")):
             applied.append(flag)
@@ -173,6 +188,9 @@ def main():
     parser.add_argument("--memory-limit-mb", type=int, default=1024,
                         help="Address-space cap for each generated program on POSIX hosts; 0 disables it "
                              "(default: %(default)s)")
+    parser.add_argument("--bcc-option", action="append", default=[], metavar="OPTION",
+                        help="Repeatable extra compiler option for every arm, before the source's own "
+                             "(for example --bcc-option=--compiler-identity=gcc)")
     parser.add_argument("--output-anywhere", action="store_true",
                         help="Allow --output outside this worktree's target/")
     args = parser.parse_args()
@@ -210,7 +228,7 @@ def main():
         "source": str(execute), "recursive": args.recursive,
         "bcc": str(args.bcc), "bcc_sha512": sha512(args.bcc), "target": args.target,
         "memory_limit_mb": args.memory_limit_mb if resource else None,
-        "arms": ARMS, "jobs": args.jobs, "timeout_seconds": args.timeout,
+        "arms": ARMS, "bcc_options": args.bcc_option, "jobs": args.jobs, "timeout_seconds": args.timeout,
         "match": args.match, "limit": args.limit, "host": platform.platform(),
         "python_version": platform.python_version(),
         "git_head": invoke(["git", "rev-parse", "HEAD"], args.timeout, environment, ROOT)["stdout"].strip(),
@@ -307,7 +325,7 @@ def survey_file(path, execute, args, environment):
         work.mkdir(parents=True)
         env = {**environment, "TMP": str(work), "TEMP": str(work), "TMPDIR": str(work)}
         exe = work / "test.exe"
-        command = [str(args.bcc), str(path), f"--target={args.target}", *row["applied_options"], *flags]
+        command = [str(args.bcc), str(path), f"--target={args.target}", *args.bcc_option, *row["applied_options"], *flags]
         phase = "interpret" if arm.startswith("interpret") else "compile"
         if phase == "compile":
             command += ["-o", str(exe)]
