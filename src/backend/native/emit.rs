@@ -23,7 +23,8 @@
 //! it.
 //!
 //! Each function's read-only constants follow it in `.rodata` (`.rdata` on
-//! COFF), 16 bytes each so that `xorps` may read them.
+//! COFF), 16 bytes each so that `xorps` may read them, and then its jump
+//! tables (`Emitter::jump_tables`).
 //!
 //! An IR block label is the local symbol `.LBA<function>_<label>` at the
 //! block its address names; `block_addr` takes it RIP-relative, and global
@@ -410,6 +411,39 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
                     "{}:\n\t.quad\t{low:#x}\n\t.quad\t{high:#x}",
                     ConstantLabel(id, index)
                 )?;
+            }
+        }
+        self.jump_tables(id, func)
+    }
+
+    /// The jump tables of `func`, each entry the distance of its block from
+    /// the table's start (`.long .LBB-.LJTI`), which is how GCC and LLVM
+    /// write position-independent tables: an ELF `R_X86_64_PC32` or a COFF
+    /// `IMAGE_REL_AMD64_REL32` against the code, resolved when the object is
+    /// linked. They go in `.rodata` (`.rdata` on COFF). A table refers to
+    /// its function's code, so it has to be discarded with a COMDAT
+    /// function: on ELF it joins the function's group, as LLVM's does
+    /// (System V gABI, "Section Groups"), and on COFF it follows the code
+    /// in the function's own section, where MSVC puts its tables.
+    fn jump_tables(&mut self, id: FuncId, func: &MFunction<'_>) -> fmt::Result {
+        if func.tables.is_empty() {
+            return Ok(());
+        }
+        let function = self.module.function(id);
+        match (function.linkage.comdat(), self.elf) {
+            | (true, true) =>
+                self.comdat_section(None, ".rodata", "a", false, Name(function.name))?,
+            | (true, false) => {},
+            | (false, true) => writeln!(self.out, "\t.section\t.rodata")?,
+            | (false, false) => writeln!(self.out, "\t.section\t.rdata,\"dr\"")?,
+        }
+        writeln!(self.out, "\t.p2align\t2")?;
+        for (index, table) in func.tables.iter().enumerate() {
+            let label = JumpTableLabel(id, u32::try_from(index).expect("jump tables fit u32"));
+            writeln!(self.out, "{label}:")?;
+            for &entry in &table.entries {
+                let block = table.targets[entry as usize];
+                writeln!(self.out, "\t.long\t{}-{label}", Label(id, block))?;
             }
         }
         Ok(())
@@ -1181,7 +1215,7 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
                     writeln!(out, "\tj{}\t{}", cond.name(), Label(func, taken))?;
                     writeln!(out, "\tjmp\t{}", Label(func, not_taken))
                 },
-            | MInst::JmpIndirect { target, .. } =>
+            | MInst::JmpIndirect { target, .. } | MInst::JmpTable { target, .. } =>
                 writeln!(out, "\tjmpq\t*{}", reg(target, Width::B64)),
             | MInst::ThreadPointer { dst } => {
                 let pointer = if self.elf { "%fs:0" } else { "%gs:88" };
@@ -1804,6 +1838,16 @@ impl fmt::Display for ConstantLabel {
     }
 }
 
+/// A jump table's label.
+#[derive(Clone, Copy)]
+struct JumpTableLabel(FuncId, u32);
+
+impl fmt::Display for JumpTableLabel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, ".LJTI{}_{}", self.0.index(), self.1)
+    }
+}
+
 /// A block's label.
 struct Label(FuncId, MBlock);
 
@@ -2015,6 +2059,13 @@ impl fmt::Display for Op<'_, '_, '_> {
                         write!(f, "{}@GOTTPOFF(%rip)", symbol_name(module, symbol)),
                     | Base::Label(label) => {
                         write!(f, "{}", BlockLabel(self.func, label))?;
+                        if disp != 0 {
+                            write!(f, "{disp:+}")?;
+                        }
+                        write!(f, "(%rip)")
+                    },
+                    | Base::JumpTable(table) => {
+                        write!(f, "{}", JumpTableLabel(self.func, table))?;
                         if disp != 0 {
                             write!(f, "{disp:+}")?;
                         }

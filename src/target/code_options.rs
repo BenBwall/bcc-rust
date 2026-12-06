@@ -59,6 +59,10 @@ pub(crate) struct CodeOptions {
     pub(crate) function_sections:          bool,
     /// Each data object has a section of its own: `-fdata-sections`.
     pub(crate) data_sections:              bool,
+    /// A `switch` never jumps through a table: `-fno-jump-tables`, for code
+    /// that must not make indirect jumps or read its own tables. GCC manual,
+    /// "Code Gen Options"; Clang has the same option.
+    pub(crate) no_jump_tables:             bool,
     /// Objects hold debug information. Only the link of an MSVC target reads
     /// this, because its linker drops the information unless asked to keep
     /// it; no code generation does.
