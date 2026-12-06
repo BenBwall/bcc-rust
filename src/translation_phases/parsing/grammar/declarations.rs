@@ -255,12 +255,23 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
             let ModernValue::Assertion(assertion) = value else {
                 unreachable!("assertion declaration protocol: {value:?}")
             };
+            // GNU extension: `__extension__ _Static_assert(...)` keeps its
+            // mark, which silences `-pedantic` in the assertion for
+            // semantic analysis as it does here.
+            let mut declaration_specifiers = DeclarationSpecifiers::new();
+            if let Some(source_vectors) = leading_extension {
+                declaration_specifiers.extensions = Some(self.alloc_syntax(SpecifierExtension {
+                    kind: SpecifierExtensionKind::ExtensionMarker,
+                    next: None,
+                    source_vectors,
+                }));
+            }
             return Some(self.alloc_syntax(Declaration {
-                assertion:                   Some(assertion),
-                declaration_specifiers:      DeclarationSpecifiers::new(),
-                init_declarators:            ArenaList::empty(),
-                source_vectors:              assertion.source_vectors,
-                recovered:                   assertion.recovered,
+                assertion: Some(assertion),
+                declaration_specifiers,
+                init_declarators: ArenaList::empty(),
+                source_vectors: assertion.source_vectors,
+                recovered: assertion.recovered,
                 is_function_definition_head: false,
             }));
         }

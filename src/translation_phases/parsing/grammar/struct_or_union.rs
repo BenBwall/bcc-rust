@@ -190,23 +190,43 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
     /// Parses member declarations through the body's `}`, which it owns.
     fn parse_record_members(&mut self, record: &mut Record<'tu, 'p>) -> Option<()> {
         loop {
+            let marks = self.member_assertion_marks();
             let token = self.cursor.current();
-            if token.is_some_and(|x| {
-                matches!(x.kind, TokenType::Keyword(KeywordTokenType::StaticAssert))
-            }) {
+            if marks != 0
+                || token.is_some_and(|x| {
+                    matches!(x.kind, TokenType::Keyword(KeywordTokenType::StaticAssert))
+                })
+            {
+                let suppression_entry = self.pedantic_suppression;
+                let mut marker = None;
+                for _ in 0..marks {
+                    let token = self.cursor.current().expect("a counted mark exists");
+                    self.pedantic_suppression += 1;
+                    self.merge_source(&mut marker, token);
+                    record.source_vectors.push(token.source_vectors);
+                    self.consume_token();
+                }
                 let returned =
                     self.parse_modern(ModernKind::Assertion, None, self.hard_error_count)?;
+                self.pedantic_suppression = suppression_entry;
                 let ModernValue::Assertion(assertion) = returned else {
                     unexpected_return!("member assertion protocol: {returned:?}")
                 };
+                let extensions = marker.map(|source_vectors| {
+                    self.alloc_syntax(SpecifierExtension {
+                        kind: SpecifierExtensionKind::ExtensionMarker,
+                        next: None,
+                        source_vectors,
+                    })
+                });
                 record.declarations.push(StructDeclaration {
-                    assertion:              Some(assertion),
-                    extensions:             None,
-                    type_qualifiers:        TypeQualifiers::empty(),
-                    type_specifiers:        TypeSpecifiers::Empty,
-                    type_after_attributes:  false,
+                    assertion: Some(assertion),
+                    extensions,
+                    type_qualifiers: TypeQualifiers::empty(),
+                    type_specifiers: TypeSpecifiers::Empty,
+                    type_after_attributes: false,
                     struct_declarator_list: ArenaList::empty(),
-                    source_vectors:         assertion.source_vectors,
+                    source_vectors: assertion.source_vectors,
                 });
                 record.source_vectors.push(assertion.source_vectors);
                 continue;
@@ -253,7 +273,36 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
         }
     }
 
-    /// Parses the struct-declarator-list after one member's specifiers.
+    /// How many `__extension__` marks lead a member static assertion at the
+    /// cursor, under GCC's rules: GCC reads the mark before any member
+    /// declaration (`c_parser_struct_declaration` in `c-parser.cc`), where
+    /// Clang takes it only before a member's specifiers
+    /// (`Parser::ParseStructDeclaration`) and so refuses the assertion.
+    /// GNU extension: GCC manual, "Alternate Keywords"; C11 §6.7.2.1
+    /// paragraph 1 (static assertions as members).
+    fn member_assertion_marks(&self) -> usize {
+        if self.context.configuration.compiler_identity().rules()
+            != crate::configuration::RuleSet::Gcc
+        {
+            return 0;
+        }
+        let mut marks = 0;
+        let mut token = self.cursor.current();
+        while token
+            .is_some_and(|x| matches!(x.kind, TokenType::Keyword(KeywordTokenType::Extension)))
+        {
+            token = self.cursor.lookahead(marks);
+            marks += 1;
+        }
+        if token
+            .is_some_and(|x| matches!(x.kind, TokenType::Keyword(KeywordTokenType::StaticAssert)))
+        {
+            marks
+        } else {
+            0
+        }
+    }
+
     /// Returns whether the member list continues; false means the body's
     /// `}` is missing and the specifier ends here.
     ///

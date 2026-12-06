@@ -1404,7 +1404,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         if !self.context.configuration.folds_compound_literals()
             && self.constant_place(literal).is_none()
         {
-            self.context.report_extension(
+            self.report_extension(
                 crate::configuration::Feature::ConstantCompoundLiteral,
                 "compound literal as a constant initializer",
                 e.source_vectors,
@@ -1449,7 +1449,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             };
             self.error(kind, e.source_vectors, None, None);
         } else if !gcc {
-            self.context.report_extension(
+            self.report_extension(
                 crate::configuration::Feature::ArrayCompoundLiteral,
                 "array initialized from a compound literal",
                 e.source_vectors,
@@ -1944,9 +1944,19 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     // array, which C forbids (C99 §6.7.5.2p1, p. 116; PDF
                     // p. 128; N3220 §6.7.11p4).
                     // GNU extension: GCC manual, "Arrays of Length Zero".
+                    // GCC refuses it only while it is pedantic
+                    // (`complete_array_type` in `c-common.cc`), so neither
+                    // without `-pedantic` nor in a declaration marked
+                    // `__extension__`.
                     if self.context.configuration.compiler_extensions()
                         && self.context.configuration.compiler_identity().rules()
                             == crate::configuration::RuleSet::Gcc
+                        && self
+                            .context
+                            .configuration_at(initializer.source_vectors)
+                            .extension_policy()
+                            != crate::configuration::ExtensionPolicy::Allow
+                        && !self.under_extension()
                     {
                         // Though GCC 14's words here are its own.
                         self.compiler_refusal(
@@ -1955,7 +1965,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         );
                         return Err((self.types.unknown(), None));
                     }
-                    self.context.report_extension(
+                    self.report_extension(
                         crate::configuration::Feature::ZeroLengthArrays,
                         "zero-length array",
                         initializer.source_vectors,
@@ -2410,7 +2420,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             );
             return;
         }
-        self.context.report_extension(
+        self.report_extension(
             crate::configuration::Feature::FlexibleArrayInitializers,
             "flexible array initialization",
             source,

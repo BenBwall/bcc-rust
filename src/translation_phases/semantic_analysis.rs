@@ -424,6 +424,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 );
                 if let Some(assertion) = d.assertion {
                     self.taint(assertion.recovered);
+                    // `__extension__ _Static_assert(...)` keeps its mark in
+                    // otherwise empty specifiers.
+                    self.enter_extension_declaration(d.declaration_specifiers);
                     self.work.push(Work::RequireConstant(
                         assertion.expression,
                         Some(assertion),
@@ -960,7 +963,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 if matches!(self.types.nodes[ty.index], TypeKind::Function { .. }) && !q.is_empty()
                 {
                     self.validate_qualifiers(ty.qualified(q), source);
-                    self.error(SemanticErrorKind::QualifiedFunction, source, None, None);
+                    // GCC's is a `-Wpedantic` report (`ISO C forbids
+                    // qualified function types`), which `__extension__`
+                    // silences; Clang warns by default.
+                    if !self.gcc_under_extension() {
+                        self.error(SemanticErrorKind::QualifiedFunction, source, None, None);
+                    }
                 } else {
                     ty = ty.qualified(q);
                     // C99 §6.7.3p2,p8: an array typedef qualifies its
@@ -1183,7 +1191,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         if !matches!(literal.kind, ExpressionType::Constant(Constant::Integer(_)))
                             && !self.tainted
                         {
-                            self.context.report_extension(
+                            self.report_extension(
                                 crate::configuration::Feature::ZeroLengthArrays,
                                 "zero-length array",
                                 expression.source_vectors,
@@ -1429,6 +1437,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 if let Some(&member) = list.as_slice().get(index) {
                     self.work
                         .push(Work::RecordMembers(tag, list, index + 1, members));
+                    // A marked member declaration ends before the next
+                    // member and before the record's own checks.
+                    self.enter_extension_chain(member.extensions);
                     if let Some(assertion) = member.assertion {
                         self.taint(assertion.recovered);
                         self.work.push(Work::RequireConstant(
@@ -1828,7 +1839,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 let wide =
                     value.is_some_and(|v| v.to_i128().is_none_or(|n| i32::try_from(n).is_err()));
                 if wide && !self.tainted && !self.types.tags[tag].tainted.get() {
-                    self.context.report_extension(
+                    self.report_extension(
                         crate::configuration::Feature::WideEnumerators,
                         "enumerator value outside the range of int",
                         item.source_vectors,

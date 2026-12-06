@@ -13,6 +13,7 @@ use super::{
     },
 };
 use crate::translation_phases::parsing::{
+    SpecifierExtension,
     declaration_syntax::DeclarationSpecifiers,
     syntax::{
         BinaryOperator,
@@ -801,7 +802,17 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// operand.
     /// GNU extension: GCC manual, "Alternate Keywords".
     pub(super) fn enter_extension_declaration(&mut self, specifiers: DeclarationSpecifiers<'tu>) {
-        if extension_marked(specifiers) {
+        self.enter_extension_chain(specifiers.extensions);
+    }
+
+    /// [`Self::enter_extension_declaration`] for the specifier extensions
+    /// `chain`: a declaration's, or a member declaration's, whose
+    /// declarators, bit-field widths and static assertion a mark silences
+    /// as well (`c_parser_struct_declaration` in GCC's `c-parser.cc`,
+    /// `Parser::ParseStructDeclaration` in Clang).
+    /// GNU extension: GCC manual, "Alternate Keywords".
+    pub(super) fn enter_extension_chain(&mut self, chain: Option<&'tu SpecifierExtension<'tu>>) {
+        if extension_marked(chain) {
             self.extension_declarations += 1;
             self.work.push(Work::LeaveExtension);
         }
@@ -812,6 +823,17 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// GNU extension: GCC manual, "Alternate Keywords".
     pub(super) const fn under_extension(&self) -> bool {
         self.extension_operands != 0 || self.extension_declarations != 0
+    }
+
+    /// [`Self::under_extension`] under GCC's rules, for what GCC reports
+    /// under `-Wpedantic` and Clang warns of by default: Clang's
+    /// `__extension__` silences only the extension diagnostics that are off
+    /// by default (`DiagnosticIDs::getDiagnosticSeverity`).
+    /// GNU extension: GCC manual, "Alternate Keywords".
+    pub(super) fn gcc_under_extension(&self) -> bool {
+        self.under_extension()
+            && self.context.configuration.compiler_identity().rules()
+                == crate::configuration::RuleSet::Gcc
     }
 
     /// Undoes [`Self::enter_expression`], and checks a finished full

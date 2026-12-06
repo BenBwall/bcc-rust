@@ -558,8 +558,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if gcc {
             // GCC reports the type before C23 once its width is valid, as
             // `'_BitInt(8)'`; the keyword reports it for Clang.
-            self.context
-                .report_extension(crate::configuration::Feature::BitInt, "_BitInt", source);
+            self.report_extension(crate::configuration::Feature::BitInt, "_BitInt", source);
         }
         u32::try_from(width).unwrap_or(0)
     }
@@ -608,6 +607,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     self.flexible_extension(
                         "array of structures with a flexible array member",
                         source,
+                        None,
                     );
                 }
                 if let Some(expression) = assignment_expression {
@@ -1508,7 +1508,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 if same_typedef {
                     // Clang warns of it by default, in its own group; GCC
                     // under `-Wpedantic`.
-                    if !self.tainted {
+                    // which its `__extension__` silences in a marked
+                    // declaration, where Clang's leaves its default
+                    // warning reported.
+                    if !self.tainted && !self.gcc_under_extension() {
                         self.context.report_extension_outside_pedantic(
                             crate::configuration::Feature::TypedefRedefinition,
                             "typedef redefinition",
@@ -1716,7 +1719,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     None
                 };
                 if let Some(spelling) = extension {
-                    self.flexible_extension(spelling, source);
+                    // GCC 14 refuses both forms, marked or not; Clang 23
+                    // reports them only under `-pedantic`.
+                    self.flexible_extension(spelling, source, Some(RuleSet::Clang));
                 }
             }
             // Nor may such a structure, or a union containing one, be a
@@ -1725,9 +1730,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 && self.types.tags[nested].contains_flexible.get()
             {
                 if tag.kind == TagKind::Struct {
+                    // Clang warns of it by default
+                    // (`-Wgnu-variable-sized-type-not-at-end`), which its
+                    // `__extension__` leaves reported; GCC's is a
+                    // `-Wpedantic` report.
                     self.flexible_extension(
                         "structure with a flexible array member nested in a structure",
                         source,
+                        Some(RuleSet::Gcc),
                     );
                 } else {
                     tag.contains_flexible.set(true);
@@ -2706,7 +2716,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
         self.underspecified_tag(name, source);
         if kind == TagKind::Enum && !body && !allow_incomplete {
-            self.context.report_extension(
+            self.report_extension(
                 crate::configuration::Feature::ForwardEnumReference,
                 "forward reference to an enum type",
                 source,
@@ -2953,10 +2963,27 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         })
     }
 
-    /// Reports a GNU flexible-array form through the extension policy.
-    /// C99: §4p6, p. 7; PDF p. 19.
-    pub(super) fn flexible_extension(&mut self, spelling: &str, source: SourceVectors) {
-        if !self.tainted {
+    /// Reports a GNU flexible-array form through the extension policy, unless
+    /// `__extension__` silences it under the claimed compiler's rules, which
+    /// `silenced_under` names when only one compiler's does (`None` for
+    /// both). Each compiler reports a structure's forms when the structure
+    /// ends, so a marked member does not silence them, as it does not here:
+    /// the member's mark has ended by then ([`Work::LeaveExtension`]).
+    /// GNU extension: GCC manual, "Zero Length" and "Alternate Keywords";
+    /// C99 §6.7.2.1p2, p. 101; PDF p. 113; §4p6, p. 7; PDF p. 19.
+    ///
+    /// [`Work::LeaveExtension`]: super::Work::LeaveExtension
+    pub(super) fn flexible_extension(
+        &mut self,
+        spelling: &str,
+        source: SourceVectors,
+        silenced_under: Option<RuleSet>,
+    ) {
+        let silenced = self.under_extension()
+            && silenced_under.is_none_or(|rules| {
+                rules == self.context.configuration.compiler_identity().rules()
+            });
+        if !self.tainted && !silenced {
             self.context.report_extension(
                 crate::configuration::Feature::FlexibleArrayExtensions,
                 spelling,

@@ -1842,10 +1842,15 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
     }
 
-    /// Whether GCC is pedantic: `-Wpedantic` or `-pedantic-errors`.
+    /// Whether GCC is pedantic: `-Wpedantic` or `-pedantic-errors`, outside
+    /// `__extension__`, whose operand or marked declaration GCC reads with
+    /// `pedantic` cleared, the flag its format checks ask
+    /// (`disable_extension_diagnostics` in `c-parser.cc`).
+    /// GNU extension: GCC manual, "Alternate Keywords".
     fn gcc_pedantic(&self) -> bool {
-        self.context.configuration.extension_policy()
-            != crate::configuration::ExtensionPolicy::Allow
+        !self.under_extension()
+            && self.context.configuration.extension_policy()
+                != crate::configuration::ExtensionPolicy::Allow
     }
 
     /// The type GCC wants, after the default argument promotions for a

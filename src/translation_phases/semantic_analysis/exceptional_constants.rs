@@ -880,15 +880,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     "bit-field width not an integer constant expression",
                 | ConstantSite::Other => "folded integer constant expression",
             };
-            // A marked declaration silences the report as GCC 14 does, but
-            // for an array bound, which GCC makes variable length and judges
-            // by the array's storage and uses, and a value folded from an
-            // address, for which `-Wall` adds GCC's `-Waddress`; bcc models
-            // neither, so only an `__extension__` operand silences these.
+            // A marked declaration silences the report as GCC 14 does, of a
+            // value folded from an address (`&x != 0`) too, but for an array
+            // bound, which GCC makes variable length and judges by the
+            // array's storage and uses; bcc does not model that, so only an
+            // `__extension__` operand silences it.
             // C99: §6.7.5.2 paragraph 4, p. 116; PDF p. 128.
-            if self.constant_site != ConstantSite::Other
-                && self.expression_info(e).constant == super::ConstantClass::Arithmetic
-            {
+            if self.constant_site != ConstantSite::Other {
                 self.report_pedantic_extension(text, e.source_vectors);
             } else {
                 self.report_pedantic_constant(text, e.source_vectors);
@@ -901,9 +899,16 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         {
             return;
         }
+        // Clang's `ext_expr_not_ice` is off by default, so its
+        // `__extension__` silences it, even where `-Wgnu-folding-constant`
+        // asked for it (`DiagnosticIDs::getDiagnosticSeverity`). It warns
+        // of a folded array bound by default (`ext_vla_folded_to_constant`),
+        // which stays reported.
         let configuration = self.context.configuration_at(e.source_vectors);
-        if configuration.extension_policy() != ExtensionPolicy::Allow
-            || configuration.diagnostic_requested(DiagnosticGroup::GnuFoldingConstant)
+        let silenced = self.constant_site != ConstantSite::Other && self.under_extension();
+        if !silenced
+            && (configuration.extension_policy() != ExtensionPolicy::Allow
+                || configuration.diagnostic_requested(DiagnosticGroup::GnuFoldingConstant))
         {
             self.error(
                 SemanticErrorKind::FoldedIntegerConstant,
@@ -947,8 +952,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
 
     /// Reports `text` as `-pedantic` reports an extension. An `__extension__`
     /// operand silences it; a declaration marked `__extension__` does not,
-    /// since GCC 14 still refuses a comma in a static initializer there, and
-    /// makes a folded array bound variable length.
+    /// since GCC 14 makes a folded array bound variable length there, and
+    /// refuses a comma in a static initializer before this is asked
+    /// ([`Self::gcc_refuses_comma_initializer`]).
     pub(super) fn report_pedantic_constant(&mut self, text: &str, source: SourceVectors) {
         if self.extension_operands == 0 {
             self.pedantic_constant(text, source);
@@ -958,10 +964,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// Reports `text` as `-pedantic` reports an extension, silenced by an
     /// `__extension__` operand or by a marked declaration around it, as GCC 14
     /// silences the reports that call this (checked one by one: a folded
-    /// enumerator, case label, bit-field width or static assertion,
-    /// `__FUNCTION__`, `__func__` before C99, pointers to differently
-    /// qualified arrays, and a static initializer folded from an undefined
-    /// shift).
+    /// enumerator, case label, bit-field width or static assertion, from
+    /// arithmetic or from an address, `__FUNCTION__`, `__func__` before C99,
+    /// pointers to differently qualified arrays, conversions between
+    /// function and object pointers, and a static initializer folded from
+    /// an undefined shift).
     /// GNU extension: GCC manual, "Alternate Keywords".
     pub(super) fn report_pedantic_extension(&mut self, text: &str, source: SourceVectors) {
         if !self.under_extension() {

@@ -1040,10 +1040,18 @@ impl<'tu> SpecifierList<'tu> {
             {
                 self.specifiers.type_specifiers = TypeSpecifiers::ComplexDouble;
             }
-            parser.report(
-                ParserErrorType::IncompleteComplexTypeSpecifier,
-                self.complex_token,
-            );
+            // GCC's is a `-Wpedantic` report (`ISO C does not support plain
+            // 'complex' meaning 'double complex'`), which `__extension__`
+            // silences; Clang warns of it by default.
+            if parser.pedantic_suppression == 0
+                || parser.context.configuration.compiler_identity().rules()
+                    != crate::configuration::RuleSet::Gcc
+            {
+                parser.report(
+                    ParserErrorType::IncompleteComplexTypeSpecifier,
+                    self.complex_token,
+                );
+            }
         }
     }
 

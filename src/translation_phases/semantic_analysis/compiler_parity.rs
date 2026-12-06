@@ -34,6 +34,7 @@ use crate::{
                 ExpressionType,
                 Identifier,
                 StorageClass,
+                UnaryOperator,
             },
         },
     },
@@ -133,10 +134,15 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     }
 
     /// A variable length array before C99, which both report under
-    /// `-pedantic`: Clang under `-Wpedantic`, and GCC under `-Wvla`.
+    /// `-pedantic`: Clang under `-Wpedantic`, and GCC under `-Wvla`. An
+    /// `__extension__` operand or marked declaration silences it in both:
+    /// GCC's clears `warn_c90_c99_compat`, which `pedwarn_c90` asks.
     /// C99: §6.7.5.2 paragraph 4, p. 116; PDF p. 128.
     pub(super) fn report_variable_length_array(&mut self, expression: &'tu Expression<'tu>) {
-        if self.context.configuration.compiler_extensions() && !self.tainted {
+        if self.context.configuration.compiler_extensions()
+            && !self.tainted
+            && !self.under_extension()
+        {
             self.context.report_extension_under_gcc_option(
                 "variable length array",
                 FeatureOrigin::Standard(CStandard::C99),
@@ -299,16 +305,38 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     }
 
     /// GCC takes a static initializer that is a comma expression itself,
-    /// with a report under `-pedantic`, and from C99 on refuses one that has
-    /// it deeper. Whether it refuses `e`.
-    /// C99: §6.6 paragraph 3, p. 95; PDF p. 107.
+    /// with a report, only while it is pedantic, and from C99 on refuses one
+    /// that has it deeper. Without `-pedantic`, and in a declaration marked
+    /// `__extension__`, which GCC reads with `pedantic` cleared, it refuses
+    /// both (`digest_init` in GCC 14's `c-typeck.cc` strips the comma only
+    /// `if (require_constant && pedantic)`). An `__extension__` operand
+    /// around the comma is no node of GCC's, and the report follows it.
+    /// Whether it refuses `e`.
+    /// C99: §6.6 paragraph 3, p. 95; PDF p. 107. GNU extension: GCC manual,
+    /// "Alternate Keywords".
     pub(super) fn gcc_refuses_comma_initializer(&mut self, e: &'tu Expression<'tu>) -> bool {
         if !self.gcc_personality() || !self.evaluates_comma(e) {
             return false;
         }
+        let pedantic = self.extension_declarations == 0
+            && self
+                .context
+                .configuration_at(e.source_vectors)
+                .extension_policy()
+                != crate::configuration::ExtensionPolicy::Allow;
+        if !pedantic {
+            return true;
+        }
         let mut root = e;
-        while let ExpressionType::Parenthesized { expression } = root.kind {
-            root = expression;
+        loop {
+            root = match root.kind {
+                | ExpressionType::Parenthesized { expression } => expression,
+                | ExpressionType::Unary {
+                    operator: UnaryOperator::Extension,
+                    operand_expression,
+                } => operand_expression,
+                | _ => break,
+            };
         }
         let whole = matches!(
             root.kind,
