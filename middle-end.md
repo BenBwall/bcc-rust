@@ -1,10 +1,13 @@
 # Middle end and back end plan
 
-This document plans what comes after semantic analysis: an intermediate
+This document describes what comes after semantic analysis: an intermediate
 representation (the bcc IR), the lowering from the analyzed syntax tree into it,
-an optimizer over it, and back ends that turn it into machine code. It is a plan
-and a specification for the first prototype, not a record of finished work;
-sections marked **Prototype** describe what the first implementation covers.
+an optimizer over it, and back ends that turn it into machine code. It began as
+the plan and specification for the first prototype, and all of its stages are
+now implemented except where a section says otherwise. The sections up to
+"Open questions" keep the plan's shape, with sections marked **Prototype**
+describing what the first implementation covered; the dated sections after
+them record later work and take precedence where the two differ.
 
 The research behind the decisions lives in `docs/research/`:
 
@@ -62,7 +65,7 @@ The research behind the decisions lives in `docs/research/`:
 One IR serves every stage. The analyzed syntax tree is already the C-aware high
 level, so no second IR is introduced. The IR has two *verifier profiles* instead:
 before ABI lowering, calls may pass and return aggregates by value; after it,
-every value is a scalar or a pointer. Both back ends consume the post-ABI form,
+every value is a scalar or a pointer. Every back end consumes the post-ABI form,
 so they see identical calling-convention decisions. The optimizer runs before ABI
 lowering, where aggregate copies and calls are still visible as such; passes that
 need post-ABI form can run after it later.
@@ -1045,14 +1048,24 @@ analysis, and builds IR with a function builder:
 
 ### Prototype
 
-The first lowering covers: integer and pointer arithmetic, comparisons, casts
+The first lowering covered: integer and pointer arithmetic, comparisons, casts
 between integer types, `&& || ?: !`, assignment and compound assignment, `++`
 and `--`, local scalars (SSA and address-taken), arrays and structs in stack
 slots with member access and subscripts, direct and indirect calls, structures
 and unions passed and returned by value, string literals,
 `if`/`while`/`do`/`for`/`break`/`continue`/`return`, and file-scope functions.
-It rejects anything else with a "not yet supported by lowering" diagnostic
+It rejected anything else with a "not yet supported by lowering" diagnostic
 rather than producing wrong code.
+
+Lowering now covers what the rest of this section and the dated sections
+below record: `switch`, `goto` and computed `goto`, floating, complex and
+`_BitInt` values, bit-fields, static initializers, variadic functions,
+variable length arrays, atomics, GNU vectors, nested functions, inline
+assembly and the builtin families. The refusal remains for what is left:
+`Construct` and `LoweringErrorKind` in `src/lowering/errors.rs` list every
+construct lowering names, among them atomic complex objects, MSVC `__asm`
+blocks and structured exception handling, the types semantic analysis does
+not model (decimal floating types, for one), and builtins without a contract.
 
 GNU assembler labels select the IR symbol name of functions and static-duration
 objects, and propagate across linked declarations. Labels must be nonempty,
@@ -1424,13 +1437,14 @@ GNU and under WSL, as a freestanding static executable, for System V.
 
 ### Back-end interface
 
-A back end receives a post-ABI module and the target, and produces an artifact:
-
-```rust
-pub(crate) trait Backend {
-    fn emit(&mut self, module: &Module<'_>, out: &mut dyn Write) -> io::Result<()>;
-}
-```
+A back end receives a post-ABI module and the target, and produces an
+artifact or, in the interpreter's case, runs the module. The plan proposed one
+`Backend` trait; the implementation has none, since the artifacts differ. Each
+back end has its own entry points in `src/backend/`: `llvm::emit_module`
+(LLVM IR text), `llvm::emit_assembly_text` and `llvm::driver::compile_module`
+(assembly and objects), `native::emit_assembly` (assembly, which
+`native/object.rs` encodes as ELF or COFF), `wasm::compile` (a linked
+WebAssembly module) and `interpreter::run`.
 
 ### LLVM back end
 
@@ -1848,8 +1862,15 @@ library is left to the linker to reject.
 - `benches/c` holds seventeen self-checking performance programs; their reduced
   workloads (`-DBENCH_REDUCED`) run in the interpreter, with and without the
   bcc optimizer, in `tests/integration/bench_corpus.rs`.
-- Corpora later: GCC c-torture `execute`, then Csmith/YARPGen differential runs,
-  then Embench and Polybench for performance (see the methodology note).
+- Corpora: `scripts/run_gcc_torture_execute.py` surveys GCC c-torture
+  `execute` through the interpreter and the native arms (README, "External
+  torture corpus";
+  [results](docs/research/gcc-torture-execute-results.md)), and
+  `scripts/random_program_conformance.py` compares bcc's interpreter and
+  native arms with Clang on Csmith and YARPGen programs
+  ([results](docs/research/conformance-testing-2026-10-14.md)). Both are
+  surveys run by hand, not test gates. Embench and Polybench for performance
+  are still to come (see the methodology note).
 
 ## Roadmap
 
@@ -1864,6 +1885,14 @@ library is left to the linker to reject.
 | 6 | Floats, switch, globals with initializers, varargs, ABI lowering for x86-64 SysV and Win64 | GCC torture `execute` subset passes |
 | 7 | SCCP, GVN, LICM, inlining, slot promotion; comparison harness | first optimizer-vs-LLVM report |
 | 8 | Native back end: integer, variadic, dynamic-stack and float code (stages 1-3 of its design) | see [docs/design/native-backend.md](docs/design/native-backend.md), "Staged roadmap", which tracks each stage's status |
+
+Stages 1 to 6 are implemented, and lowering reads the facts described under
+"Retained semantic interfaces" above. Stage 4's back end no longer writes
+LLVM IR as text: it builds the module through LLVM-C ("LLVM back end" above).
+Stage 6's torture survey is recorded in
+[gcc-torture-execute-results.md](docs/research/gcc-torture-execute-results.md).
+Stage 8 is implemented as its design document records, and the WebAssembly
+back end ("WebAssembly back end" below) was added outside this table.
 
 Stage 7 status: promotion, SCCP, GVN, LICM and bottom-up inlining exist
 (the prototype pipeline above). The comparison harness exists:
@@ -1882,7 +1911,7 @@ itself. Windows inliner measurements and validation are recorded in
   one benchmark before introducing typed GEP construction.
 - Multi-result values versus a pair projection for post-ABI calls returning two
   registers: ABI lowering avoids both for now with return areas
-  (`registers(...)`); revisit when a native back end wants the registers as
+  (`registers(...)`); revisit if the native back end wants the registers as
   values.
 - Whether contiguous per-block instruction storage stays cheap once inlining and
   LICM move code; measure before switching to linked lists.

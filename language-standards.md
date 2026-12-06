@@ -3,21 +3,26 @@
 bcc-rust parses C89 through C23, a listed subset of the C2y draft, GNU
 dialects, and independently enabled MSVC extensions. One configuration value,
 CLI selection, predefined macros and a shared extension-diagnostic emitter
-connect the lexer, preprocessor and recursive descent parser. This is a
-front end with an initial declaration semantic pass: selecting a mode is not
-a conformance claim. [semantic-analysis.md](semantic-analysis.md) records the
-C99 semantic subset and conservative extension boundaries; code generation is absent.
+connect the lexer, preprocessor and recursive descent parser. Selecting a
+mode is not a conformance claim. [semantic-analysis.md](semantic-analysis.md)
+records semantic analysis and its conservative extension boundaries, and
+[middle-end.md](middle-end.md) records code generation.
 
 ## Status and known gaps
 
 Every mode, alias, policy flag and MSVC group below, and every row of the
 feature matrix, is implemented through the batch pipeline. These limits remain:
 
-- Type checking, constant evaluation outside preprocessing, attribute meaning,
-  target assembly validation, ABI and calling-convention effects and code
-  generation belong to later phases. Syntax alone cannot settle every GNU
-  zero-length array: the policy diagnostic covers literal zero bounds
-  (parenthesized too), while general constant bounds wait for analysis.
+- Type checking, constant evaluation outside preprocessing and attribute
+  meaning belong to semantic analysis
+  ([semantic-analysis.md](semantic-analysis.md), and
+  [the attribute status](#gnu-entity-attributes-and-attribute-status-2026-10-14)
+  below); inline assembly, ABI and calling-convention effects and code
+  generation belong to the middle end ([middle-end.md](middle-end.md)). Each
+  refuses or ignores, with a diagnostic, the extensions it does not model.
+  Syntax alone cannot settle every GNU zero-length array: the parser's policy
+  diagnostic covers literal zero bounds (parenthesized too), and semantic
+  analysis reports any other bound that folds to zero.
 - Decimal type keywords parse, but the decimal floating suffixes `df`, `dd` and
   `dl` and decimal values are not implemented.
 - Integer constants are limited to 64-bit magnitudes, except `wb` and `uwb`

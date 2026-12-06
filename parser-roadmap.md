@@ -8,8 +8,8 @@ the canonical domain terms.
 
 The roadmap covers syntax parsing only. Semantic analysis has its own record in
 [semantic-analysis.md](semantic-analysis.md), and language modes and extensions
-in [language-standards.md](language-standards.md); backend lowering and code
-generation are not implemented.
+in [language-standards.md](language-standards.md); lowering, optimization and
+code generation in [middle-end.md](middle-end.md).
 
 ## Completed foundations
 
@@ -114,6 +114,8 @@ Exit:
 - no typed future-child seam remains for supported C99 syntax.
 
 ### Phase 06: Recursive descent
+
+Status: complete.
 
 Replace the explicit frame machine with a recursive descent parser. Every
 production family becomes `parse_*` methods on `Parser` in
@@ -227,7 +229,7 @@ policy separate from syntax acceptance and later semantic constraints.
 
 ## Meaning of parser-complete
 
-With Phase 05 complete, the language parser is complete for the project's declared C99
+With Phases 05 and 06 complete, the language parser is complete for the project's declared C99
 syntax target when it can construct source-backed syntax for complete
 translation units and recover predictably from malformed input.
 
@@ -243,8 +245,8 @@ the parser:
 - non-C99 extensions unless separately planned.
 
 Semantic analysis ([semantic-analysis.md](semantic-analysis.md)) owns the first
-four; the backend items are not implemented; extensions are planned in
-[language-standards.md](language-standards.md).
+four; the middle end and back ends ([middle-end.md](middle-end.md)) own the
+fifth; extensions are recorded in [language-standards.md](language-standards.md).
 
 ## Phase rule
 
