@@ -1437,11 +1437,14 @@ GNU and under WSL, as a freestanding static executable, for System V.
 
 ### Back-end interface
 
-A back end receives a post-ABI module and the target, and produces an
-artifact or, in the interpreter's case, runs the module. The plan proposed one
+A back end receives a module and produces an artifact or, in the
+interpreter's case, runs it. The command line hands every back end the
+post-ABI module with the target; the interpreter's own interface accepts
+either verifier profile and takes the entry function, its arguments and a
+host instead of a target. The plan proposed one
 `Backend` trait; the implementation has none, since the artifacts differ. Each
 back end has its own entry points in `src/backend/`: `llvm::emit_module`
-(LLVM IR text), `llvm::emit_assembly_text` and `llvm::driver::compile_module`
+(LLVM IR text), `llvm::emit_assembly_text` and `llvm::compile_module`
 (assembly and objects), `native::emit_assembly` (assembly, which
 `native/object.rs` encodes as ELF or COFF), `wasm::compile` (a linked
 WebAssembly module) and `interpreter::run`.

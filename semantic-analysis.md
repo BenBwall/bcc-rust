@@ -898,8 +898,9 @@ resolve before goto diagnostics. Switch diagnostics retain their discovery order
 their secondary VM labels are finalized to the outermost entered declaration.
 Entering statement expressions or VM scope reads this same graph, preserving text,
 order and secondary labels. A GNU nonlocal jump, a `goto` from a
-nested function to a label of a function around it, is lowered on the Linux
-targets and refused on the Windows and WebAssembly ones (`middle-end.md`,
+nested function to a label that a function around it declares with
+`__label__` (an ordinary label stays scoped to its own function), is lowered
+on the Linux targets and refused on the Windows and WebAssembly ones (`middle-end.md`,
 "GNU nested functions"). A computed goto is a
 jump to `ControlTarget::IndirectGoto(function)` with an empty transition.
 
@@ -1457,10 +1458,13 @@ typedef has it too; bcc keeps the attribute only on what declares it.
 
 #### Remaining backend and quality work
 
-- A function whose end control can reach is reported (`-Wreturn-type`, and
-  the `noreturn` reports) by `reachability/return_flow.rs`, which follows
-  control through the analyzed function as `reachability.rs` does for the
-  warnings above. `-Wimplicit-fallthrough` is accepted as an option and not
+- A function that returns a value, or is declared `noreturn`, and whose end
+  control can reach is reported (`-Wreturn-type`, and the `noreturn`
+  reports) by `reachability/return_flow.rs`, which follows control through
+  the analyzed function as `reachability.rs` does for the warnings above. A
+  `void` function is not examined, hosted `main` is exempt under Clang's
+  rules, and the analysis is skipped when the warning options disable its
+  reports. `-Wimplicit-fallthrough` is accepted as an option and not
   modeled: no warning is given for a `case` that control falls into.
 - Lowering builds the executable control-flow graph from the retained
   statement and control facts: labels and branch targets, switch dispatch,
@@ -1472,7 +1476,9 @@ typedef has it too; bcc keeps the attribute only on what declares it.
   `LoweringErrorKind` in `src/lowering/errors.rs`. On the semantic side these
   are the unmodeled extension types under "Boundaries carried forward" in
   Stage 2, the attributes analysis accepts without a meaning for code
-  generation (`UnsupportedAttribute`), and builtins without a contract.
+  generation (`UnsupportedAttribute`), builtins without a contract, and a
+  builtin whose contract lowering cannot meet for one use (a
+  `__builtin_clear_padding` plan beyond its run budget, `UnsupportedBuiltin`).
 - The existing parameter-inspection metadata still uses source provenance;
   definition binding and K&R comparisons use suffix identity. Lowering reaches
   a definition's parameter bindings through its `FunctionRecord`; other

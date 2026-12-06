@@ -19,10 +19,13 @@ feature matrix, is implemented through the batch pipeline. These limits remain:
   [the attribute status](#gnu-entity-attributes-and-attribute-status-2026-10-14)
   below); inline assembly, ABI and calling-convention effects and code
   generation belong to the middle end ([middle-end.md](middle-end.md)). Each
-  refuses or ignores, with a diagnostic, the extensions it does not model.
+  refuses or ignores, usually with a diagnostic, the extensions it does not
+  model; a few attributes without an effect on the program, such as MSVC's
+  `__declspec(spectre)`, are accepted silently.
   Syntax alone cannot settle every GNU zero-length array: the parser's policy
   diagnostic covers literal zero bounds (parenthesized too), and semantic
-  analysis reports any other bound that folds to zero.
+  analysis reports any other bound that folds to zero under the same
+  extension policy.
 - Decimal type keywords parse, but the decimal floating suffixes `df`, `dd` and
   `dl` and decimal values are not implemented.
 - Integer constants are limited to 64-bit magnitudes, except `wb` and `uwb`
