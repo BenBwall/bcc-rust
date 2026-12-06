@@ -1,6 +1,6 @@
 # Native x86-64 back end
 
-Status: design, with stages 1 and 3, most of stages 2 and 4, and stage 5
+Status: design, with stages 1, 2 and 3, most of stage 4, and stage 5
 ELF/COFF object emission (the default for Windows targets, opt-in for Linux)
 implemented in `src/backend/native/` (2026-10-20); see "Implementation
 status" at the end.
@@ -277,7 +277,7 @@ The selector's per-opcode table for stage 1:
 | `umul_overflow` | `mov %rax, a; mul b; seto` |
 | `copy`/`fill` | up to 64 constant bytes as loads then stores; else `rep movsb`/`rep stosb`, or `memmove` for `may_overlap` |
 | `call`/`call_indirect` | see "Calls" |
-| `jump`/`brif`/`switch` | `jmp`; `test`/`cmp` + `jcc`; a compare chain (a jump table in stage 4) |
+| `jump`/`brif`/`switch` | `jmp`; `test`/`cmp` + `jcc`; a compare chain, and since 2026-12-06 a jump table for each dense run of cases (see "Switches") |
 | `block_addr` | `leaq .LBA<function>_<label>(%rip), d` |
 | `indirect_br` | incoming registers of the listed targets, then `jmpq *addr` (see "Block parameters become parallel copies") |
 | `global_addr` of a thread-local | ELF: `movq %fs:0, t; leaq sym@TPOFF(t), d`, or `movq %fs:0, d; addq sym@GOTTPOFF(%rip), d` for a declaration; Windows: `movl _tls_index(%rip), i; movq %gs:88, t; mov (t + 8i), b; leaq sym@SECREL32(b), d` |
@@ -320,6 +320,9 @@ SSA block parameters are destructed during selection, not by a separate pass:
    wrong; direct edges into the block still assign the parameters. A labeled
    block that no path reaches gets a `ud2` block for its address.
 
+A `switch` edge with arguments gets one block for every case that passes
+those arguments to that block, and a jump table's entries name it.
+
 ```rust
 /// One pending copy of a parallel copy; `dst` are distinct.
 struct PendingCopy { dst: VReg, src: CopySource }
@@ -329,6 +332,98 @@ enum CopySource { Reg(VReg), Imm(i64) }   // rematerialized constants copy as im
 /// Iterative: a ready list and a per-destination pending count.
 fn sequentialize(copies: &mut ArenaVec<PendingCopy>, out: &mut ArenaVec<MInst>, fresh: impl FnMut() -> VReg);
 ```
+
+### Switches
+
+`isel/switch.rs` (2026-12-06). A `switch` was one `cmp`/`je` per case, in
+the order the IR lists them. Dense runs of cases now jump through a table:
+
+1. **Order.** The cases are sorted as unsigned numbers of the scrutinee's
+   width and taken from the one after the widest gap between neighbours,
+   counting the gap from the highest case round to the lowest. Every case
+   is then a growing distance from the first, modulo the width, however the
+   source read the scrutinee: a `signed char` switch over -3 to 3 is the
+   run 253 to 3, an `int` switch around `INT_MAX` and `INT_MIN` one run
+   across `0x80000000`, and no dense run crosses the gap the order starts
+   after. The IR's case constants carry no signedness, and none is needed.
+2. **Runs.** From the first case on, the longest run of at least **4**
+   cases whose table has at most **10 entries per case** gets a table, and
+   the search continues after it. Both are LLVM's defaults
+   (`-min-jump-table-entries=4`, `-jump-table-density=10`, a density of
+   10%, which is also what it uses at `-O0`); GCC's are 5 cases on x86-64
+   (`case-values-threshold`) and 8 entries per case when optimizing for
+   speed (`jump-table-max-growth-ratio-for-speed`), 3 for size. Finding the
+   longest run from each case is a binary search over a suffix minimum, so
+   a switch of `n` cases is partitioned in `n log n` steps however sparse.
+   There is no upper limit on a table beyond the density.
+3. **Dispatch.** Per run, with `LOW` its first case and `N` its entries:
+
+   ```text
+       leal    -LOW(%scrutinee), %index   # sub at the scrutinee's width
+       movl    %index, %index             # movzbl/movzwl for i8/i16; nothing at 64 bits
+       cmpl    $N-1, %index
+       ja      next                       # the next run, the compares, or the default
+       leaq    .LJTI<f>_<n>(%rip), %table
+       movslq  (%table,%index,4), %target
+       addq    %table, %target
+       jmpq    *%target
+   ```
+
+   A scrutinee outside the run wraps to an index above the last, so one
+   unsigned comparison checks both ends. The zero extension is explicit
+   even after a 32-bit `sub`, because the allocator's peephole may turn a
+   copy and that `sub` into a 64-bit `lea`. An `i128` index is the
+   difference of both halves (`sub`, `sbb`), in range when the high half
+   is zero and the low half within the table. A run whose cases all lead
+   to one block with no gap is the comparison alone, branching to that
+   block.
+4. **The rest.** Cases outside every run are compared one by one after the
+   tables, in the IR's order, as before; on an `i128`, low half then high
+   half. There is no binary search over the remaining cases or the runs:
+   a switch of many scattered cases is still a linear chain.
+5. **The table** (`MFunction::tables`, `MInst::JmpTable`,
+   `Base::JumpTable`) holds, per entry, an index into the distinct blocks
+   it reaches; the gaps go where the default goes. It is written after the
+   function as `.long .LBB<f>_<b>-.LJTI<f>_<n>` entries, 4-byte aligned:
+   32-bit distances from the table, the form GCC and LLVM use for
+   position-independent ELF code and LLVM for x86-64 COFF. Nothing in it is
+   relocated at load time, so it sits in `.rodata` (`.rdata` on COFF) in
+   executables, PIEs and `-fPIC` shared objects alike. The assembler and
+   the direct encoders resolve an entry, a label of the code section minus
+   one of the table's own section, to `R_X86_64_PC32` or
+   `IMAGE_REL_AMD64_REL32` against the code section
+   (`object/layout.rs`). A table refers to its function's code, so a
+   COMDAT function's table is discarded with it: on ELF it is in
+   `.rodata.<f>` in the function's group, as LLVM's is; on COFF it follows
+   the code in the function's own section, as MSVC places its tables,
+   since the listing has no associative sections.
+6. **The default stays checked.** When the default block is `unreachable`
+   LLVM drops the bounds check; this back end keeps it, so a scrutinee the
+   program promised not to have reaches that block's `ud2` rather than a
+   jump through whatever follows the table ("Poison and undefined
+   behaviour at the machine level").
+7. **Allocation.** The table's blocks are the successors of the block the
+   jump ends. Unlike a computed `goto`'s targets (`MInst::JmpIndirect`),
+   whose address the program holds, an entry can name any block, so the
+   table's critical edges are split like a conditional branch's and values
+   live across them may be moved or spilled there; nothing is pinned to
+   one location. After allocation the edge blocks that stayed empty are
+   threaded away and the entries name the case blocks again. The symbolic
+   checker follows the same successors, the table's address and the loaded
+   entry are ordinary virtual registers (through the scratch registers
+   when spilled), and the four dispatch instructions are ordinary MIR.
+8. **Nothing else changes.** Unwind tables see no stack change; the
+   dispatch instructions carry the `switch`'s source position for
+   `.debug_line`; loop headers are found over the same successors, so a
+   case block a loop's back edge reaches is aligned as before, and case
+   blocks reached only from the table are not. The back end has no
+   `-fcf-protection` support (the option reaches only the LLVM back end),
+   so there is no `endbr64` or `notrack` to place.
+
+`-fno-jump-tables` (GCC manual, "Code Gen Options"; Clang has the option
+too) keeps every case in the compare chain: `CodeOptions::no_jump_tables`
+reaches the selector as `SelectOptions::jump_tables`, and the LLVM back end
+as Clang's `"no-jump-tables"="true"` function attribute.
 
 ### Machine IR
 
@@ -445,10 +540,11 @@ binpacking), after copy coalescing, with fixed-register ranges, proven by a
 symbolic checker. Every pass is a linear walk, a worklist or a binary heap;
 nothing recurses.
 
-1. **Critical edges.** A conditional branch's edge to a block with several
-   predecessors gets an empty block of its own (placed right after the
-   branch), so every edge has a place for moves. An indirect jump's edges
-   cannot be split; values live across them keep one location.
+1. **Critical edges.** A conditional branch's or a jump table's edge to a
+   block with several predecessors gets an empty block of its own (placed
+   right after the branch), so every edge has a place for moves. A computed
+   `goto`'s indirect jump has edges that cannot be split; values live
+   across them keep one location.
 2. **Numbering.** Machine instructions are numbered in block layout order;
    instruction *i* reads its uses at position `2i` and writes its defs at
    `2i+1`, so a value that dies at an instruction can share a register with
@@ -938,6 +1034,7 @@ Sections and symbols per format:
 | initialized data | `.data` | `.data` |
 | constants | `.section .rodata`; `.data.rel.ro` if they hold addresses, which a PIE relocates at load time | `.section .rdata,"dr"` |
 | address constants | `.quad sym+addend` (`R_X86_64_64`) | `.quad sym+addend` (`IMAGE_REL_AMD64_ADDR64`) |
+| jump tables | `.rodata`, 4-byte aligned: `.long .LBB<f>_<b>-.LJTI<f>_<n>` (`R_X86_64_PC32` against the code); a COMDAT function's in `.rodata.<f>` in its group | `.rdata`: the same (`IMAGE_REL_AMD64_REL32`); a COMDAT function's after its code, in its section |
 | block label addresses | `.quad .LBA<f>_<l>+addend`; a label difference is `.byte`/`.short`/`.long`/`.quad .LBA<f>_<a>-.LBA<f>_<b>+addend`, resolved by the assembler | same |
 | thread-local data | `.section .tdata,"awT",@progbits` or `.tbss,"awT",@nobits` | `.section .tls$,"dw"` |
 | weak definition or declaration | `.weak sym`; a declaration is reached through the GOT | `.weak sym`; a declaration is reached through a `.refptr.sym` stub (`movq .refptr.sym(%rip)`, `callq *.refptr.sym(%rip)`) |
@@ -1019,7 +1116,7 @@ Following [CONTRIBUTING.md](../../CONTRIBUTING.md#source-layout):
 | `native/support.rs` | the up-front support check and `Unsupported` |
 | `native/conv.rs` | `CallConv`: argument and result registers, saved sets, shadow space |
 | `native/mir.rs` | the machine IR: registers, operands, instructions, blocks |
-| `native/isel.rs` | instruction selection, with `isel/calls.rs` (calls, returns, entry, `va_start`), `isel/edges.rs` (terminators and parallel copies), `isel/memory.rs` (addresses, loads, stores, `copy`, `fill`), `isel/float.rs` (SSE), `isel/wide.rs` (`i128` pairs), `isel/x87.rs` (`f80`), `isel/quad.rs` (`f128` and the conversions that call the runtime), `isel/stack.rs` (dynamic allocation) and `isel/vector.rs` (the named x86 instructions) |
+| `native/isel.rs` | instruction selection, with `isel/calls.rs` (calls, returns, entry, `va_start`), `isel/edges.rs` (terminators and parallel copies), `isel/switch.rs` (`switch`: jump tables and compare chains), `isel/memory.rs` (addresses, loads, stores, `copy`, `fill`), `isel/float.rs` (SSE), `isel/wide.rs` (`i128` pairs), `isel/x87.rs` (`f80`), `isel/quad.rs` (`f128` and the conversions that call the runtime), `isel/stack.rs` (dynamic allocation) and `isel/vector.rs` (the named x86 instructions) |
 | `native/regalloc.rs` | the allocator's entry and `Allocation`, with `regalloc/edges.rs` (critical edges, jump threading, loop rotation), `regalloc/liveness.rs` (liveness, dead code, intervals, fixed ranges), `regalloc/intervals.rs`, `regalloc/coalesce.rs`, `regalloc/scan.rs` (the split-interval scan), `regalloc/resolve.rs` (pieces and moves), `regalloc/rewrite.rs` (physical rewrite and parallel moves), `regalloc/checker.rs` (the symbolic checker) and `regalloc/peephole.rs` (`lea` combining) |
 | `native/frame.rs` | frame layout, prologue and epilogue |
 | `native/emit.rs` | AT&T text: instructions, functions, globals, symbols |
@@ -1082,7 +1179,7 @@ Sizes are estimated Rust lines including tests.
 | --- | --- | ---: | --- | --- |
 | 0 | This design | — | reviewed | done |
 | 1 | Integer and pointer code: arithmetic, comparisons, branches, switch chains, block parameters, direct and indirect calls (SysV and Win64, stack arguments, calls to variadic functions), stack slots, loads and stores, globals with relocated initializers, `copy`/`fill` inline or through `rep movsb`/`memmove`, bit operations, `sret`/`byval`/integer `registers`; linear scan with spilling; assembly text through clang; `--backend=native`, `--emit=asm`; arms B0/B1 in the torture survey | 5-6k | e2e programs match the interpreter on Windows and WSL; difftest native oracle clean; torture survey: zero native wrong results where A0 passes, zero crashes | done |
-| 2 | Variadic definitions (`va_start` save areas), `dyn_alloca`/`stack_save`/`stack_restore` with a frame pointer, inline `copy`/`fill` for small constant sizes; over-aligned slots and jump tables for dense switches | 2k | torture: every integer-only source A0 passes also passes B0 | done except jump tables (and stack arguments aligned above 16) |
+| 2 | Variadic definitions (`va_start` save areas), `dyn_alloca`/`stack_save`/`stack_restore` with a frame pointer, inline `copy`/`fill` for small constant sizes; over-aligned slots and jump tables for dense switches | 2k | torture: every integer-only source A0 passes also passes B0 | done: stack arguments aligned above 16 since 2026-10-30 ("Frame layout", over-aligned slots), jump tables since 2026-12-06 ("Switches") |
 | 3 | Floats: an XMM register class in the allocator, SSE selection for `f32`/`f64`, conversions, `fcmp` with parity, SSE `registers` returns and variadic float arguments (`%al` count, Win64 duplication), `i128` register pairs and division libcalls; `f80` through x87 memory sequences and `f128` libcalls | 4-5k | torture: B0 passes ⊇ A0 passes except documented x87 gaps; `benches/c` run in B0/B1 | done |
 | 4 | Quality: split intervals and second-chance binpacking or a greedy allocator, coalescing, memory operands for spills, addressing modes with index and scale, LEA arithmetic, red zone, loop rotation, compare/branch fusion across blocks, symbolic allocation checker | 4k | B1/A1 geometric mean within 1.5× on `benches/c` (native Linux), allocation checker clean on the whole torture corpus | done, with the red zone and loop alignment added after stage 5 (#85); B1/A1 1.05× on native Linux (from 1.42×), 1.03× with those two in a pinned run; checker clean on every test and on the whole torture corpus (1,890 sources, debug builds, no checker failure) |
 | 5 | Direct object emission: encoder with relaxation, ELF and COFF writers, unwind table generation | 4-5k | objects byte-equivalent in disassembly and relocations to clang-assembled text on all tests; compile time measured against stage 1 | done: direct COFF objects are the Windows default and ran in native Windows CI; direct ELF objects stay opt-in (`--native-object`) |
@@ -1790,6 +1887,59 @@ loop's offset within a 64-byte line, which 16- and 32-byte alignment leave
 free. Only 64-byte alignment pins it (0.216-0.237 s over the same shifts,
 apart from one at 0.248 s), at the code size above, so the back end keeps LLVM's
 16 bytes; 64-byte loop alignment for this processor is left open.
+
+### Stage 2 completion: jump tables and over-aligned stack arguments
+
+Done on 2026-12-06; the design is under "Switches".
+
+- **Jump tables.** Dense runs of a `switch`'s cases jump through a table of
+  32-bit distances; the thresholds, the dispatch, the sections and the
+  allocator's treatment are described there. `-fno-jump-tables`, which the
+  driver personalities accepted and ignored, now reaches both back ends.
+- **Stack arguments aligned above 16 bytes** were already passed and
+  received: a System V `byval` copy aligned above 16 realigns `%rsp` in the
+  prologue and at the call ("Frame layout"), the callee reads it where the
+  caller put it, and a Win64 caller's copy is an over-aligned stack object
+  whose pointer is passed. The roadmap still listed them as open. What was
+  missing was a test: `over_aligned_stack_arguments_cross_between_native_code_and_clang`
+  (`abi/tests/conformance/over_aligned_arguments.rs`) links native objects
+  with Clang's in both directions for structures aligned to 32, 64 and 128
+  bytes, among register and stack scalars, after the argument registers
+  are taken and in a variable argument list, each callee checking the
+  address it received, and the native transparent-union exchange now
+  includes its 32-byte-aligned union. Only alignment above a page is still
+  refused (`support.rs`).
+
+Validation of the tables, on Linux (debug builds, which run the allocation
+checker on every function):
+
+- `native/tests/switches.rs`: the run search on its thresholds, wrapping
+  orders, gaps up to `u128::MAX` and 200,000-case switches; the dispatch
+  and table text for `i8`, `i16`, `i32`, `i64` and `i128` scrutinees on
+  the Linux and both Windows targets, each listing also assembled by the
+  pinned Clang and compared with the direct ELF or COFF object, bytes,
+  relocations and symbols; the table's edge blocks; COMDAT placement; the
+  allocation of a table inside a loop, and with every value spilled.
+- End to end against the interpreter (`native/tests/end_to_end.rs`): the C
+  program `switches.c` with `switches_main.c` (every C integer width, runs
+  that wrap or touch a type's limits, 64-bit cases beyond 32-bit
+  immediates, two runs among scattered cases, shared and fall-through
+  blocks, a missing default, an `unreachable` default, a bytecode loop,
+  `__int128`), at B0 and B1, with every value spilled, and with frame
+  pointers; and the IR program `switches.ir` (`i8`/`i16`/`i128` scrutinees
+  whose runs wrap, edges from one switch to one block with different
+  arguments, a loop whose back edge is a table entry that swaps two
+  values).
+- Through the command line (`tests/integration/native_jump_tables.rs`):
+  the same C program printed what the interpreter and the LLVM arms print,
+  from the assembled listing and from the direct object, after either
+  middle end, as a PIE, as a position-dependent executable and with
+  `-fno-jump-tables`; and with its switches in a `-fPIC -shared` library
+  linked under `-z text`, called from an executable.
+- Windows was not run. The COFF objects of the listings above are
+  byte-equivalent to the pinned Clang's assembly of them
+  (`object_coff::equivalent`), and the entries are `IMAGE_REL_AMD64_REL32`
+  relocations against `.text` with Clang's in-place addends.
 
 ## Machine entries
 
