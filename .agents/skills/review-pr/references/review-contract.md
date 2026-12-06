@@ -66,8 +66,8 @@ P1 #1  src/path.rs:42  Preserve the caller-owned closing delimiter
 Specialists: Error recovery, Parsing
 Scenario: A declaration in a for header omits its semicolon before the closing parenthesis.
 Impact: Recovery consumes the loop boundary and reparses the body outside the loop.
-Evidence: The child scanner accepts `)` even though the parent frame owns it.
-Fix direction: Propagate the parent boundary through the deferred child and add the paired regression.
+Evidence: The child production's recovery accepts `)` even though the calling production owns it.
+Fix direction: Add the caller's boundary to the child's synchronization set and add the paired regression.
 ```
 
 Use a tight location and sort by P0, P1, P2, then P3; within a severity, sort by impact and then path. Include every verified finding rather than imposing an arbitrary count limit.
