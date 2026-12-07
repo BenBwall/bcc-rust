@@ -330,6 +330,26 @@ fn declaration_only_specifiers_in_struct_members_make_progress() {
     });
 }
 
+/// A parameter recovered where no token could start one is no unnamed
+/// parameter of the definition to report, which would have no place:
+/// `bounded_token_shaped_input_never_panics_or_leaks_state` found the first
+/// source.
+/// C99: §6.9.1 paragraph 5, p. 141; PDF p. 153.
+#[test]
+fn a_recovered_parameter_is_no_unnamed_parameter_to_report() {
+    for source in ["x ( return ) {", "int x ( return ) { }"] {
+        with_parse(source, |parsed| {
+            assert_eq!(parsed.parser.depth, 0, "{source}");
+            assert!(parsed.parser.failure.is_none(), "{source}");
+            assert!(!parsed.errors.is_empty(), "{source}");
+            for error in &parsed.errors {
+                let vectors = error.source_vectors(parsed.parser.context);
+                assert!(vectors.length() > 0, "{source}: {error:?}");
+            }
+        });
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(96))]
 

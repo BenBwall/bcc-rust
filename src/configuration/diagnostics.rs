@@ -1775,6 +1775,22 @@ impl DiagnosticGroup {
             || matches!(self, Self::C11Extensions | Self::C23Extensions)
     }
 
+    /// Whether only `-pedantic` reports the group under `rules`, so that
+    /// `__extension__` silences it: a group that is off until `-pedantic`
+    /// enables it (Clang ignores an extension diagnostic that is off by
+    /// default inside `__extension__`, whatever option enabled it, in
+    /// `DiagnosticIDs::getDiagnosticSeverity`), and what GCC reports with
+    /// `pedwarn (..., OPT_Wpedantic, ...)` though Clang warns of it by
+    /// default: an ordered comparison of function pointers (`ISO C forbids
+    /// ordered comparisons of pointers to functions` in `build_binary_op`,
+    /// `c-typeck.cc`). GCC's `-Wmain` is not among them: `-Wpedantic` turns
+    /// that option on, and `__extension__` leaves the option alone.
+    /// GNU extension: GCC manual, "Alternate Keywords".
+    pub(crate) fn pedantic_only(self, rules: super::RuleSet) -> bool {
+        self.default() == GroupDefault::Extension
+            || (rules == super::RuleSet::Gcc && self == Self::OrderedCompareFunctionPointers)
+    }
+
     /// Whether the group reports anything before an option enables it.
     pub(crate) fn enabled_by_default(self) -> bool {
         matches!(

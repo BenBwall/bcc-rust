@@ -147,7 +147,7 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
             self.parse_identifier_list(list)?;
             // Both successful and recovered exits close prototype scope
             // before the enclosing declarator resumes.
-            self.pedantic_suppression = list.suppression_entry;
+            self.set_pedantic_suppression(list.suppression_entry);
             self.scopes.restore_depth(list.entry_scope_depth);
             let parameters = self.alloc_syntax_list(&mut list.identifiers);
             return Some(ParameterListResult {
@@ -219,7 +219,7 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
                 self.consume_token();
             }
             loop {
-                self.pedantic_suppression = list.suppression_entry;
+                self.set_pedantic_suppression(list.suppression_entry);
                 let token = self.cursor.current();
                 if is_operator(token, OperatorTokenType::Comma) {
                     let token = token.expect("comma token exists");
@@ -289,7 +289,7 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
         'parameters: loop {
             self.parse_parameter_declaration(list)?;
             loop {
-                self.pedantic_suppression = list.suppression_entry;
+                self.set_pedantic_suppression(list.suppression_entry);
                 let token = self.cursor.current();
                 if is_operator(token, OperatorTokenType::ClosingParenthesis) {
                     let token = token.expect("closing-parenthesis token exists");
@@ -467,7 +467,7 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
         &mut self,
         list: &mut ParameterListParts<'tu, 'p>,
     ) -> ParameterListResult<'tu> {
-        self.pedantic_suppression = list.suppression_entry;
+        self.set_pedantic_suppression(list.suppression_entry);
         let parameter_list = self.alloc_syntax_list(&mut list.parameters);
         if self.scopes.innermost_binding_count() > list.parameter_name_bindings {
             self.scopes

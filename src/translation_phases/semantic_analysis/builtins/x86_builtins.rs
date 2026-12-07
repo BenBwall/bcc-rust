@@ -149,7 +149,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let store = operation == O::NontemporalStore;
         let absolute = operation == O::Abs;
         let min_max = matches!(operation, O::Min | O::Max);
-        self.context.report_extension(
+        self.report_extension(
             crate::configuration::Feature::VectorBuiltins,
             "vector builtin",
             callee.source_vectors,

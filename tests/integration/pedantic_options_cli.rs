@@ -1981,10 +1981,248 @@ mod tests {
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
+    /// GCC reports a variable length array under `-Wvla` and mixed
+    /// declarations and code under `-Wdeclaration-after-statement` in every
+    /// mode once the option is on by name, in the same words: a pedantic
+    /// warning before C99 under `-pedantic`, and from C99 on the plain
+    /// warning `-pedantic-errors` leaves one (`pedwarn_c90` in GCC 14's
+    /// `c-errors.cc`). Recorded from GCC 14.2 on 7 December 2026; GCC also
+    /// names the array, which bcc does not.
+    #[test]
+    fn gcc_reports_its_own_c90_options_in_every_mode() {
+        /// A source, its `-std`, the options, the diagnostics expected
+        /// (`{}` for the words) and the exit status.
+        type Case = (
+            &'static str,
+            &'static str,
+            &'static [&'static str],
+            &'static [&'static str],
+            i32,
+        );
+        let directory: PathBuf =
+            std::env::temp_dir().join(format!("bcc-c90-options-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(
+            directory.join("vla.c"),
+            "void f(int n) { int a[n]; (void)a; }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            directory.join("mixed.c"),
+            "void f(void) { f(); int x; (void)x; }\n",
+        )
+        .unwrap();
+        let vla = "ISO C90 forbids variable length array";
+        let mixed = "ISO C90 forbids mixed declarations and code";
+        let cases: &[Case] = &[
+            ("vla.c", "gnu11", &["-Wvla"], &["warning: {} [-Wvla]"], 0),
+            ("vla.c", "c99", &["-Wvla"], &["warning: {} [-Wvla]"], 0),
+            ("vla.c", "gnu23", &["-Wvla"], &["warning: {} [-Wvla]"], 0),
+            (
+                "vla.c",
+                "gnu11",
+                &["-Wvla", "-pedantic-errors"],
+                &["warning: {} [-Wvla]"],
+                0,
+            ),
+            (
+                "vla.c",
+                "gnu11",
+                &["-Werror=vla"],
+                &["error: {} [-Werror=vla]"],
+                1,
+            ),
+            (
+                "vla.c",
+                "gnu11",
+                &["-Wvla", "-Werror"],
+                &["error: {} [-Werror=vla]"],
+                1,
+            ),
+            ("vla.c", "gnu11", &["-pedantic"], &[], 0),
+            (
+                "vla.c",
+                "gnu89",
+                &["-pedantic"],
+                &["warning: {} [-Wvla]"],
+                0,
+            ),
+            (
+                "vla.c",
+                "gnu89",
+                &["-Wvla", "-pedantic-errors"],
+                &["error: {} [-Wvla]"],
+                1,
+            ),
+            (
+                "mixed.c",
+                "gnu11",
+                &["-Wdeclaration-after-statement"],
+                &["warning: {} [-Wdeclaration-after-statement]"],
+                0,
+            ),
+            (
+                "mixed.c",
+                "gnu23",
+                &["-Werror=declaration-after-statement"],
+                &["error: {} [-Werror=declaration-after-statement]"],
+                1,
+            ),
+            ("mixed.c", "c11", &["-pedantic-errors"], &[], 0),
+            (
+                "mixed.c",
+                "gnu89",
+                &["-pedantic"],
+                &["warning: {} [-Wdeclaration-after-statement]"],
+                0,
+            ),
+        ];
+        let mut failures = Vec::new();
+        for &(source, standard, options, expected, status) in cases {
+            let words = if source == "vla.c" { vla } else { mixed };
+            let output = Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
+                .arg("--gcc-mode")
+                .arg(format!("-std={standard}"))
+                .args(options)
+                .args(["-fsyntax-only", "-fno-diagnostics-show-caret", source])
+                .current_dir(&directory)
+                .env("NO_COLOR", "1")
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let found: Vec<&str> = stderr
+                .lines()
+                .filter(|line| line.starts_with(source))
+                .filter_map(|line| line.splitn(4, ':').nth(3).map(str::trim))
+                .collect();
+            let expected: Vec<String> = expected
+                .iter()
+                .map(|line| line.replace("{}", words))
+                .collect();
+            if found != expected || output.status.code() != Some(status) {
+                failures.push(format!(
+                    "-std={standard} {options:?} {source}: expected {expected:?} and {status}, \
+                     found {found:?} and {:?}:\n{stderr}",
+                    output.status.code()
+                ));
+            }
+        }
+        std::fs::remove_dir_all(&directory).unwrap();
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    /// A diagnostic pragma governs what follows it alone, and GCC's
+    /// `pedantic` flag does not decide a report an option of its own asks
+    /// for: a `-Wpedantic` pragma at the end of the unit, with no
+    /// `__extension__` in it, leaves `-Werror=pointer-arith` and
+    /// `-Werror=long-long` their errors. Inside a marked function a pragma
+    /// that sets the flag again brings back what GCC reports by the flag
+    /// alone, plain `_Complex` and `_Alignof` applied to an expression
+    /// among it, and the end of the mark leaves the options their reports
+    /// after it. Recorded from GCC 14.2 on 7 December 2026.
+    #[test]
+    fn gcc_pragmas_leave_earlier_reports_and_restore_the_flag_in_a_mark() {
+        let directory: PathBuf =
+            std::env::temp_dir().join(format!("bcc-pragma-marks-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(
+            directory.join("options.c"),
+            "void *f(void *p) { return p + 1; }\nlong long x;\n#pragma GCC diagnostic warning \
+             \"-Wpedantic\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            directory.join("complex.c"),
+            "__extension__ void f(void) {\n#pragma GCC diagnostic error \"-Wpedantic\"\n    \
+             _Complex x;\n    (void)x;\n}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            directory.join("after.c"),
+            "__extension__ void g(void) {\n#pragma GCC diagnostic warning \"-Wpedantic\"\n}\nvoid \
+             *f(void *p) { return p + 1; }\nlong long x;\n",
+        )
+        .unwrap();
+        std::fs::write(
+            directory.join("alignof.c"),
+            "__extension__ int f(int x) {\n#pragma GCC diagnostic warning \"-Wpedantic\"\n    \
+             return _Alignof(x);\n}\n",
+        )
+        .unwrap();
+        let run = |source: &str, options: &[&str]| {
+            let output = Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
+                .arg("--gcc-mode")
+                .args(options)
+                .args(["-fsyntax-only", "-fno-diagnostics-show-caret", source])
+                .current_dir(&directory)
+                .env("NO_COLOR", "1")
+                .output()
+                .unwrap();
+            (
+                output.status.code(),
+                String::from_utf8_lossy(&output.stderr).into_owned(),
+            )
+        };
+        let (status, stderr) = run(
+            "options.c",
+            &["-std=c89", "-Werror=pointer-arith", "-Werror=long-long"],
+        );
+        assert!(
+            status == Some(1)
+                && stderr.lines().any(|line| line.starts_with("options.c:1:")
+                    && line.ends_with("[-Werror=pointer-arith]"))
+                && stderr
+                    .lines()
+                    .any(|line| line.starts_with("options.c:2:6: error: ")
+                        && line.ends_with("[-Werror=long-long]")),
+            "{status:?}: {stderr}"
+        );
+        // Without the options the pragma, which follows both, reports
+        // neither.
+        let (status, stderr) = run("options.c", &["-std=c89"]);
+        assert!(
+            status == Some(0) && stderr.is_empty(),
+            "{status:?}: {stderr}"
+        );
+        let (status, stderr) = run("complex.c", &["-std=gnu11"]);
+        assert!(
+            status == Some(1)
+                && stderr
+                    .lines()
+                    .any(|line| line.starts_with("complex.c:3:5: error: ")),
+            "{status:?}: {stderr}"
+        );
+        // Both are reported after the mark; GCC makes them errors, which
+        // bcc leaves warnings under the pragma in force, as it did before
+        // it tracked the marks.
+        let (_, stderr) = run(
+            "after.c",
+            &["-std=c89", "-Werror=pointer-arith", "-Werror=long-long"],
+        );
+        for (line, option) in [(4, "pointer-arith]"), (5, "long-long]")] {
+            assert!(
+                stderr
+                    .lines()
+                    .any(|text| text.starts_with(&format!("after.c:{line}:"))
+                        && text.ends_with(option)),
+                "{stderr}"
+            );
+        }
+        let (status, stderr) = run("alignof.c", &["-std=gnu11"]);
+        assert!(
+            status == Some(0)
+                && stderr
+                    .lines()
+                    .any(|line| line.starts_with("alignof.c:3:") && line.ends_with("[-Wpedantic]")),
+            "{status:?}: {stderr}"
+        );
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
     /// bcc's own command line says which options it applies only in part,
     /// under the rules of its identity: Clang's `-Wgnu`, of which it models
     /// an omitted variadic argument alone, and GCC's `-Wvla`, which also
-    /// warns of variable length arrays in C99 and later. An option it does
+    /// warns of an array whose bound is a `const` object. An option it does
     /// not apply under those rules is unknown, and one whose group it models
     /// whole, as `-Wvariadic-macros`, passes without a word.
     #[test]

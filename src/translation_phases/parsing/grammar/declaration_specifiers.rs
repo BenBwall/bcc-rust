@@ -120,7 +120,7 @@ impl<'tu> Parser<'_, 'tu, '_> {
                     SpecifierMode::Declaration | SpecifierMode::StructMember
                 )
             {
-                self.pedantic_suppression += 1;
+                self.set_pedantic_suppression(self.pedantic_suppression + 1);
                 list.add_extension(
                     self,
                     SpecifierExtensionKind::ExtensionMarker,
@@ -1040,10 +1040,25 @@ impl<'tu> SpecifierList<'tu> {
             {
                 self.specifiers.type_specifiers = TypeSpecifiers::ComplexDouble;
             }
-            parser.report(
-                ParserErrorType::IncompleteComplexTypeSpecifier,
-                self.complex_token,
-            );
+            // GCC's is a `-Wpedantic` report (`ISO C does not support plain
+            // 'complex' meaning 'double complex'`), which `__extension__`
+            // silences, unless a pragma inside the mark set the `pedantic`
+            // flag again; Clang warns of it by default.
+            if parser.pedantic_suppression == 0
+                || parser.context.configuration.compiler_identity().rules()
+                    != crate::configuration::RuleSet::Gcc
+                || self.complex_token.is_some_and(|token| {
+                    parser.context.gcc_pedantic_set_inside_mark(
+                        crate::configuration::FeatureOrigin::Gnu,
+                        token.source_vectors,
+                    )
+                })
+            {
+                parser.report(
+                    ParserErrorType::IncompleteComplexTypeSpecifier,
+                    self.complex_token,
+                );
+            }
         }
     }
 

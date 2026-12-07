@@ -558,8 +558,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if gcc {
             // GCC reports the type before C23 once its width is valid, as
             // `'_BitInt(8)'`; the keyword reports it for Clang.
-            self.context
-                .report_extension(crate::configuration::Feature::BitInt, "_BitInt", source);
+            self.report_extension(crate::configuration::Feature::BitInt, "_BitInt", source);
         }
         u32::try_from(width).unwrap_or(0)
     }
@@ -608,6 +607,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     self.flexible_extension(
                         "array of structures with a flexible array member",
                         source,
+                        None,
                     );
                 }
                 if let Some(expression) = assignment_expression {
@@ -1402,6 +1402,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     ) {
         let visible = self.lookup(Namespace::Ordinary, name.name);
         self.check_shadow(name, ty, kind, linkage, visible);
+        if kind == BindingKind::Typedef && self.declares_stdio_file(name.name) {
+            self.stdio_file = Some(ty);
+        }
         // The built-in typedef names are declared at file scope: an object
         // or function there by the same name redeclares one as a different
         // kind of symbol, as GCC and Clang report it. Clang also refuses an
@@ -1508,7 +1511,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 if same_typedef {
                     // Clang warns of it by default, in its own group; GCC
                     // under `-Wpedantic`.
-                    if !self.tainted {
+                    // which its `__extension__` silences in a marked
+                    // declaration, where Clang's leaves its default
+                    // warning reported.
+                    if !self.tainted && !self.gcc_under_extension() {
                         self.context.report_extension_outside_pedantic(
                             crate::configuration::Feature::TypedefRedefinition,
                             "typedef redefinition",
@@ -1571,6 +1577,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 if Some(index) == composite_prior {
                     ty = old.ty;
                 }
+            } else if kind == BindingKind::Function && self.implicit_builtin(index, name, ty) {
+                // The declaration's own type stands: it replaces the
+                // builtin an earlier call declared implicitly.
             } else {
                 self.error(
                     SemanticErrorKind::IncompatibleDeclaration,
@@ -1607,6 +1616,40 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if linkage != Linkage::None {
             _ = self.external.insert(identity, index);
         }
+    }
+
+    /// Whether a declaration of `name` with the incompatible type `ty`
+    /// replaces binding `index`, the implicit declaration of a library
+    /// builtin. Where that gave an undeclared call the builtin's type
+    /// ([`Self::implicit_library_type`]), the type is the call's alone: a
+    /// later declaration of another type replaces the builtin rather than
+    /// conflicting with it, in GCC with `-Wbuiltin-declaration-mismatch`
+    /// (`diagnose_mismatched_decls` discards a builtin that was never
+    /// declared) and in Clang with `-Wincompatible-library-redeclaration`
+    /// (`MergeFunctionDecl`), so `fputs ("x", p)` before `<stdio.h>`
+    /// leaves the header's `FILE *` declaration valid where GCC's builtin
+    /// takes a `void *`. Where Clang lacked `FILE` for the builtin's type
+    /// and declared `int ()`, only a declaration of the builtin replaces
+    /// it, as `<stdio.h>`'s `fprintf` does; any other conflicts. GCC's
+    /// implicit declaration is always the builtin's, whether it took the
+    /// builtin's type or `int ()`.
+    /// C99: §7.1.4p2, p. 167; PDF p. 179; §6.7p4, p. 97; PDF p. 109.
+    fn implicit_builtin(&mut self, index: usize, name: Identifier, ty: TypeId) -> bool {
+        let old = self.bindings[index];
+        if old.origin != super::BindingOrigin::ImplicitLibrary {
+            return false;
+        }
+        self.context.configuration.compiler_identity() == CompilerIdentity::Gcc
+            || matches!(
+                self.types.nodes[old.ty.index],
+                TypeKind::Function {
+                    prototype: true,
+                    ..
+                }
+            )
+            || self
+                .declared_builtin_type(name)
+                .is_some_and(|builtin| self.types.composite(builtin, ty).is_some())
     }
 
     /// The origin of a function declaration named `name` with type `ty`:
@@ -1716,7 +1759,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     None
                 };
                 if let Some(spelling) = extension {
-                    self.flexible_extension(spelling, source);
+                    // GCC 14 refuses both forms, marked or not; Clang 23
+                    // reports them only under `-pedantic`.
+                    self.flexible_extension(spelling, source, Some(RuleSet::Clang));
                 }
             }
             // Nor may such a structure, or a union containing one, be a
@@ -1725,9 +1770,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 && self.types.tags[nested].contains_flexible.get()
             {
                 if tag.kind == TagKind::Struct {
+                    // Clang warns of it by default
+                    // (`-Wgnu-variable-sized-type-not-at-end`), which its
+                    // `__extension__` leaves reported; GCC's is a
+                    // `-Wpedantic` report.
                     self.flexible_extension(
                         "structure with a flexible array member nested in a structure",
                         source,
+                        Some(RuleSet::Gcc),
                     );
                 } else {
                     tag.contains_flexible.set(true);
@@ -2674,6 +2724,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             let tag = self.types.tags[entry.binding];
             if body || force {
                 self.tag_declarations.push((entry.binding, self.scope));
+                self.declare_file_tag(entry.binding, name);
             }
             if tag.kind != kind {
                 self.error(
@@ -2706,7 +2757,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
         self.underspecified_tag(name, source);
         if kind == TagKind::Enum && !body && !allow_incomplete {
-            self.context.report_extension(
+            self.report_extension(
                 crate::configuration::Feature::ForwardEnumReference,
                 "forward reference to an enum type",
                 source,
@@ -2714,10 +2765,19 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
         let index = self.new_tag(kind, name);
         self.tag_declarations.push((index, self.scope));
+        self.declare_file_tag(index, name);
         if let Some(name) = name {
             self.install(name, Namespace::Tag, index);
         }
         (index, body)
+    }
+
+    /// Records a declaration of the tag `tag` that Clang takes for its
+    /// builtins' `FILE` ([`Self::declares_stdio_file`]).
+    fn declare_file_tag(&mut self, tag: usize, name: Option<Identifier>) {
+        if name.is_some_and(|name| self.declares_stdio_file(name.name)) {
+            self.stdio_file = Some(self.types.intern(TypeKind::Tag(tag)));
+        }
     }
 
     /// Creates a distinct incomplete structure, union or enumeration type.
@@ -2953,10 +3013,32 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         })
     }
 
-    /// Reports a GNU flexible-array form through the extension policy.
-    /// C99: §4p6, p. 7; PDF p. 19.
-    pub(super) fn flexible_extension(&mut self, spelling: &str, source: SourceVectors) {
-        if !self.tainted {
+    /// Reports a GNU flexible-array form through the extension policy, unless
+    /// `__extension__` silences it under the claimed compiler's rules, which
+    /// `silenced_under` names when only one compiler's does (`None` for
+    /// both). Each compiler reports a structure's forms when the structure
+    /// ends, so a marked member does not silence them, as it does not here:
+    /// the member's mark has ended by then ([`Work::LeaveExtension`]).
+    /// GNU extension: GCC manual, "Zero Length" and "Alternate Keywords";
+    /// C99 §6.7.2.1p2, p. 101; PDF p. 113; §4p6, p. 7; PDF p. 19.
+    ///
+    /// [`Work::LeaveExtension`]: super::Work::LeaveExtension
+    pub(super) fn flexible_extension(
+        &mut self,
+        spelling: &str,
+        source: SourceVectors,
+        silenced_under: Option<RuleSet>,
+    ) {
+        // A pragma inside the mark that set GCC's `pedantic` flag again
+        // brings its report back.
+        let silenced = self.under_extension()
+            && silenced_under.is_none_or(|rules| {
+                rules == self.context.configuration.compiler_identity().rules()
+            })
+            && !self
+                .context
+                .gcc_pedantic_set_inside_mark(crate::configuration::FeatureOrigin::Gnu, source);
+        if !self.tainted && !silenced {
             self.context.report_extension(
                 crate::configuration::Feature::FlexibleArrayExtensions,
                 spelling,

@@ -1418,20 +1418,27 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             // library builtin; `abs` does not, unlike `__builtin_abs`.
             | BuiltinId::LibraryStrlen => self.strlen_value(*arguments.first()?, depth),
             | BuiltinId::LibraryAbs
+            | BuiltinId::LibraryLabs
+            | BuiltinId::LibraryLlabs
+            | BuiltinId::LibraryImaxabs
                 if self
                     .context
                     .string_cache
                     .at(self.bindings[binding].name.name)
                     == id.descriptor().spelling =>
             {
-                let (bits, signed) = self.types.target.integer(Scalar::Int)?;
-                let Value::Integer(value) = self.evaluate_value(*arguments.first()?, depth)? else {
-                    return None;
+                let result = self.signature_type(id.descriptor().signature.result);
+                let (bits, signed) = self.integer_type(result)?;
+                let value = match self.evaluate_value(*arguments.first()?, depth)? {
+                    | Value::Integer(value) => value.cast(bits, signed).value,
+                    | Value::Floating(value) =>
+                        floating_integer(&self.wide, value, bits, signed)?.value,
+                    | _ => return None,
                 };
-                let value = value.cast(bits, signed).value;
-                // The minimum overflows, which Clang does not fold.
-                (value != -(1_i128 << (bits - 1)))
-                    .then(|| Value::Integer(Integer::int(value.abs())))
+                // The minimum overflows, which Clang does not fold and GCC
+                // folds to itself (`Analyzer::fold_absolute_value`).
+                (value != -(1_i128 << (bits - 1)) || self.gcc_identity())
+                    .then(|| Value::Integer(Integer::int(value.wrapping_abs()).cast(bits, signed)))
             },
             | _ => match id.descriptor().operation {
                 | BuiltinOperation::Bit(operation, scalar) => {
@@ -1935,6 +1942,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         // lvalue.
         work.push((expression, true));
         while let Some((expression, read)) = work.pop() {
+            #[cfg(test)]
+            self.review_step(4);
             let effect = match expression.kind {
                 | ExpressionType::Call { .. }
                     if folding

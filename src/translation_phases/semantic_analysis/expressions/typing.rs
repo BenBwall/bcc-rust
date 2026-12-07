@@ -243,7 +243,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 TypeKind::Scalar(s) if s.complex()
             );
         if conjugate {
-            self.context.report_extension(
+            self.report_extension(
                 crate::configuration::Feature::RealImag,
                 "`~` for complex conjugation",
                 e.source_vectors,
@@ -367,7 +367,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// C99: §6.5.7 paragraph 4, p. 84; PDF p. 96.
     fn report_sign_bit_shift(&mut self, e: &'tu Expression<'tu>) {
         if !self.tainted {
-            self.context.report_extension(
+            self.report_extension(
                 crate::configuration::Feature::SignBitShifts,
                 "left shift into the sign bit",
                 e.operator_source_vectors.unwrap_or(e.source_vectors),
@@ -572,7 +572,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     return self.invalid_expression(e, SemanticErrorKind::InvalidSubscript);
                 }
                 if self.void_type(target) {
-                    self.context.report_extension(
+                    self.report_extension(
                         crate::configuration::Feature::VoidPointerArithmetic,
                         "subscript of a pointer to void",
                         e.source_vectors,
@@ -879,7 +879,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     if self.context.configuration.folds_exceptional_constants() {
                         self.fold_sign_bit_shift(l, r, value, true, e, &mut info);
                     } else if !self.tainted {
-                        self.context.report_extension(
+                        self.report_extension(
                             crate::configuration::Feature::SignBitShifts,
                             "left shift into the sign bit",
                             e.operator_source_vectors.unwrap_or(e.source_vectors),
@@ -892,7 +892,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     if self.context.configuration.folds_exceptional_constants() {
                         self.fold_sign_bit_shift(l, r, value, false, e, &mut info);
                     } else if !self.tainted {
-                        self.context.report_extension(
+                        self.report_extension(
                             crate::configuration::Feature::SignBitShifts,
                             if negative {
                                 "left shift of a negative value"
@@ -1070,7 +1070,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             // GCC and Clang give a conditional with one void alternative
             // void type, discarding the other alternative's value.
             // GNU extension to C99 §6.5.15p3, p. 90; PDF p. 102.
-            self.context.report_extension(
+            self.report_extension(
                 crate::configuration::Feature::OneVoidConditional,
                 "conditional expression with only one void alternative",
                 e.operator_source_vectors.unwrap_or(e.source_vectors),
@@ -1580,7 +1580,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 )
                 .is_some()
         {
-            self.report_cast_extension(
+            self.report_extension(
                 crate::configuration::Feature::SameTypeCasts,
                 "cast of a structure or union to its own type",
                 e.source_vectors,
@@ -1624,7 +1624,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             _ = self
                 .union_cast_members
                 .insert(std::ptr::from_ref(e).addr(), index);
-            self.report_cast_extension(
+            self.report_extension(
                 crate::configuration::Feature::UnionCasts,
                 "cast to union",
                 e.source_vectors,
@@ -1745,22 +1745,6 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         info
     }
 
-    /// Reports a GNU cast to a union or to the cast's own structure or union
-    /// type, which an `__extension__` operand or declaration silences in
-    /// both compilers.
-    /// GNU extension: GCC manual, "Cast to a Union Type" and "Alternate
-    /// Keywords"; C99 §6.5.4p2, p. 81; PDF p. 93.
-    fn report_cast_extension(
-        &mut self,
-        feature: crate::configuration::Feature,
-        text: &str,
-        source: crate::translation_phases::SourceVectors,
-    ) {
-        if !self.under_extension() {
-            self.context.report_extension(feature, text, source);
-        }
-    }
-
     /// Gives `info`, a value of type `target`, the folded value of
     /// `operand` converted to it: an integer truncated or truth-converted,
     /// a floating value rounded to the target's format, and the arithmetic
@@ -1874,7 +1858,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             );
         if gnu && !align && bit_field.is_none() && self.context.configuration.compiler_extensions()
         {
-            self.context.report_extension(
+            self.report_extension(
                 crate::configuration::Feature::VoidPointerArithmetic,
                 "sizeof of void or a function",
                 e.source_vectors,
@@ -1885,7 +1869,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         // "Pointer Arith".
         let gnu = gnu
             || (bit_field.is_none() && !align && self.void_type(ty) && {
-                self.context.report_extension(
+                self.report_extension(
                     crate::configuration::Feature::VoidPointerArithmetic,
                     "sizeof of void",
                     e.source_vectors,
@@ -2260,7 +2244,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if self.void_type(target)
             || matches!(self.types.nodes[target.index], TypeKind::Function { .. })
         {
-            self.context.report_extension(
+            self.report_extension(
                 crate::configuration::Feature::VoidPointerArithmetic,
                 if self.void_type(target) {
                     "arithmetic on a pointer to void"
@@ -3113,8 +3097,22 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             if !pre_c23 && library.is_none() {
                 return;
             }
-            let ty = library.map_or_else(
-                || {
+            // GCC's implicit declaration of a library builtin whose type is
+            // compatible with `int ()` has that type (`implicitly_declare`),
+            // so a call passes its promoted arguments, of any number, and
+            // GCC only warns where they miss the builtin's
+            // (`-Wbuiltin-declaration-mismatch`); an incompatible builtin,
+            // such as the variadic `fprintf`, keeps its prototype.
+            // C99: §6.5.2.2p6, p. 72; PDF p. 84.
+            let ty = match library {
+                | Some((ty, _))
+                    if !(self.context.configuration.compiler_identity()
+                        == crate::configuration::CompilerIdentity::Gcc
+                        && crate::builtins::ordinary(self.context.string_cache.at(name.name))
+                            .is_some()
+                        && self.matches_implicit_int_function(ty)) =>
+                    ty,
+                | _ => {
                     let result = self.types.scalar(Scalar::Int);
                     self.types.intern(TypeKind::Function {
                         result,
@@ -3123,8 +3121,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                         variadic: false,
                     })
                 },
-                |(ty, _)| ty,
-            );
+            };
             self.bind(
                 name,
                 ty,
@@ -3133,8 +3130,15 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 Duration::None,
                 None,
             );
+            let spelling = self.context.string_cache.at(name.name);
             self.bindings.last_mut().expect("implicit binding").origin =
-                super::super::BindingOrigin::ImplicitOrdinary;
+                if library.is_some() || self.library_builtin_name(spelling) {
+                    // Also a stream function Clang could not type for want
+                    // of `FILE`: its `int ()` is still the builtin's.
+                    super::super::BindingOrigin::ImplicitLibrary
+                } else {
+                    super::super::BindingOrigin::ImplicitOrdinary
+                };
             // GCC's sized atomic routines (`__atomic_load_4` and the like)
             // are built-ins GCC declares itself, so a call to one is no
             // implicit declaration.

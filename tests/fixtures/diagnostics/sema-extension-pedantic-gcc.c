@@ -34,3 +34,35 @@ static int loud_operand_shift = __extension__ (1 << 40);
 union cast_union { int i; float f; };
 __extension__ union cast_union quiet_cast = (union cast_union)1;
 union cast_union loud_cast = (union cast_union)2.5f;
+/* The other `-pedantic` reports of semantic analysis are silent in an
+   operand and in a marked declaration too: arithmetic on `void *`, `sizeof`
+   of `void`, a comparison of function pointers. */
+void *loud_arith(void *p) { return p + 1; }
+void *quiet_arith(void *p) { return __extension__ (p + sizeof(void)); }
+__extension__ void *quiet_arith_definition(void *p) { return p + 1; }
+int loud_order(void (*f)(void), void (*g)(void)) { return f < g; }
+int quiet_order(void (*f)(void), void (*g)(void)) { return __extension__ (f < g); }
+/* A conversion that follows the operand is reported; a mark silences it. */
+void function(void);
+void *loud_conversion = __extension__ function;
+__extension__ void *quiet_conversion = function;
+/* GCC's `__extension__` silences a typedef redefinition, which Clang's
+   leaves reported. The mark on the first declaration does not reach it. */
+typedef int quiet_typedef;
+__extension__ typedef int quiet_typedef;
+__extension__ typedef int loud_typedef;
+typedef int loud_typedef;
+/* A marked member silences its own bit-field width, and a marked assertion
+   its own expression, in a structure too. */
+struct member_widths { __extension__ int quiet : (int)(1.5 * 2); int loud : (int)(1.5 * 2); };
+__extension__ _Static_assert((int)(1.0 + 1), "quiet");
+_Static_assert((int)(1.0 + 1), "loud");
+struct member_assertion { int m; __extension__ _Static_assert((int)(1.0 + 1), "quiet"); };
+/* So is a value folded from an address in a marked declaration. */
+int object;
+__extension__ enum { quiet_address = &object != 0 };
+enum { loud_address = &object != 0 };
+/* GCC takes a comma in a static initializer only while it is pedantic, so a
+   marked declaration refuses it; an operand around it is reported. */
+static int loud_comma = __extension__ (1, 2);
+__extension__ static int refused_comma = (1, 2);

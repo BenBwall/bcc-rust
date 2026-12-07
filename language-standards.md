@@ -54,40 +54,82 @@ feature matrix, is implemented through the batch pipeline. These limits remain:
   definitions stay outside its scope. Under Clang's rules it leaves reported the
   extensions Clang warns of by default (a label at the end of a block or
   before a declaration, `_Static_assert` without a message, an unnamed
-  parameter in a definition, and a typedef redefinition before C11), since
-  Clang's silences only the extension diagnostics it does not report by
-  default; GCC's silences them too, though under GCC's rules bcc does not yet
-  silence a typedef redefinition. In semantic analysis a declaration or
-  function definition whose specifiers `__extension__` marks silences these
-  reports in its initializers and body, as an `__extension__` operand does
-  around them:
-  - the cast to a union type and the cast to the operand's own structure or
-    union type (`UnionCasts`, `SameTypeCasts`), as in both compilers;
-  - GCC's `-pedantic` reports of `__FUNCTION__` and `__PRETTY_FUNCTION__`,
-    of `__func__` before C99, of pointers to arrays whose elements differ
-    in qualifiers before C23 (converted, compared, subtracted or the arms
-    of a conditional), and of a static
-    initializer folded from an undefined shift (`1 << 40`), as in GCC 14,
-    though an operand around that initializer leaves it reported, as GCC
-    does;
-  - GCC's `-pedantic` reports of enumerators, case labels, bit-field widths
-    and static assertions folded from arithmetic, as in GCC 14, though a
-    marked member declaration or `_Static_assert` does not yet silence its
-    own.
-
-  Every other report stays as it is unmarked, and only an `__extension__`
-  operand around its expression silences it. These include GCC's reports of
-  a folded array bound, of an enumerator or case label folded from an
-  address (`&x != 0`), and of a comma in a static initializer. GCC makes such
-  an array variable length and then accepts or refuses it by its storage and
-  uses (file scope, static storage, a compound literal, an initializer, a
-  jump into its scope, a typedef or structure a static object takes), none of
-  which `__extension__` silences; matching GCC there needs that variable
-  length array modelled, which is follow-up work. For an address, `-Wall`
-  adds GCC's `-Waddress`, which bcc does not model, and GCC refuses the comma
-  in a marked declaration. Other semantic extension reports, such as
-  arithmetic on `void *`, ignore `__extension__` yet, where both compilers
-  silence them.
+  parameter in a definition, a typedef redefinition before C11, plain
+  `_Complex`, a qualified function type, an ordered comparison of function
+  pointers and a structure with a flexible array member nested in a
+  structure), since Clang's silences only the extension diagnostics it does
+  not report by default; GCC's silences them too. In semantic analysis an
+  `__extension__` operand, and a declaration, member declaration,
+  `_Static_assert` or function definition whose specifiers `__extension__`
+  marks, silence what only `-pedantic` reports, as both compilers do; the
+  matrix under [`__extension__`](#__extension__) records each report. What
+  remains:
+  - GCC's report of a folded array bound stays as it is unmarked. GCC makes
+    such an array variable length and then accepts or refuses it by its
+    storage and uses (file scope, static storage, a compound literal, an
+    initializer, a jump into its scope, a typedef or structure a static
+    object takes), none of which `__extension__` silences; matching GCC there
+    needs that variable length array modelled, which is follow-up work. An
+    `__extension__` operand around the bound silences bcc's report, where
+    GCC's stays.
+  - bcc reads `__extension__` before a parameter declaration, which both
+    compilers refuse, and semantic analysis does not treat that mark.
+  - The matrix cells bcc misses for another reason than `__extension__` are
+    not checked (`-` in `tests/fixtures/extension_marks/matrix.tsv`): GCC
+    refuses a flexible array member in a union or as a structure's only
+    member, where bcc warns; bcc refuses `++` on a complex object, a
+    `static` object in a `for` declaration and an array initialized from a
+    compound literal inside an `__extension__` operand; and it lacks GCC's
+    "struct has no named members", "dereferencing 'void *' pointer",
+    overlength-string, non-lvalue-array and non-constant aggregate
+    initializer reports. bcc warns of a qualified function type without
+    `-pedantic` under GCC's rules too, and keeps it a warning under
+    `-pedantic-errors`. In strict ISO modes bcc still refuses the folded
+    constants (`(int)(1.0 + 1)`) that both compilers take with a `-pedantic`
+    report.
+  - Of the option and pragma rows, the unchecked cells are these. Under
+    GCC's rules: a pragma naming `-Wpointer-arith`, which bcc does not
+    classify by, and a pragma naming `-Wformat`, which GCC's `-Wformat`
+    pedantry follows and bcc's does not. Under Clang's rules: Clang's own
+    `-Wvla`, `-Wdeclaration-after-statement`, `-Wpointer-arith` and
+    `-Wlong-long` options and pragmas, which bcc models under GCC's rules
+    only, and its refusal of a pointer behind a comma as a static
+    initializer.
+  - Where a pragma inside an `__extension__` sets GCC's `pedantic` flag,
+    bcc brings back the reports that go through its two extension reporters
+    and the parser's, plain `_Complex`, `_Alignof` applied to an
+    expression, a qualified function type (which
+    stays bcc's warning where the pragma says `error`) and a structure with
+    a flexible array member nested in a structure; GCC's folded constants
+    stay silent there, and so do the preprocessor's reports (a binary
+    constant), which GCC makes. The parser asks
+    the flag only for those reports: mixed declarations in a marked function
+    whose option is on by name are the plain warning there even after such
+    a pragma, where GCC makes them a pedantic one before C99.
+  - A comma in a static initializer follows GCC's folder
+    ([`__extension__`](#__extension__)) but for these, found by a generated
+    differential probe of 15,824 initializers against GCC 14.2: GCC takes
+    `char x = !(1, 2) + 0;` and `_Bool x = (1, 2) ? 3 : 4;`, where a
+    narrowing conversion folds an operator over the comma, and
+    `int x = (_Bool)!(1, 2);`, and bcc refuses all three; GCC replaces a
+    comma whose value is a compound literal by the literal
+    (`int x = (1, (int){2});`), which bcc refuses; and GCC refuses
+    `_Bool x = (_Complex double)!(1, 2);`, which bcc takes. The other
+    differences the probe leaves are not about the comma: GCC adds
+    "initializer element is not constant" after a refused conversion
+    (`int x = (1, &y);` gives two errors and bcc one), warns of braces
+    around a scalar initializer, reports "initializer element is not
+    computable at load time" for the elements of an automatic aggregate
+    before C99, and repeats its report of a compound literal used as a
+    static initializer for the literal and for its list, none of which bcc
+    has; and bcc refuses a pointer cast to an integer in a static
+    initializer (`int x[2] = {[1] = (void *)2};`), which GCC takes with its
+    conversion warning.
+  - GCC's `-Wvla` also warns of an array whose bound is a `const` object
+    with static storage or a constant that is no integer constant
+    expression ("array whose size cannot be evaluated"), which bcc folds
+    and does not call variable length; and its wording names the array
+    (`ISO C90 forbids variable length array 'a'`), which bcc's does not.
 - A preprocessing extension diagnostic raised in a macro expansion may
   underline the replacement in the macro definition. Parser and semantic
   extension diagnostics and warning-group diagnostics point at the outermost
@@ -1166,20 +1208,13 @@ also have inspectable syntax nodes.
 numeric-constant tokens within its expression or declaration, including a
 function body or a parameter, except, under Clang's rules, a label at the end of
 a block or before a declaration, `_Static_assert` without a message, an
-unnamed parameter in a definition and a typedef redefinition before C11, which
-Clang warns of by default
+unnamed parameter in a definition, a typedef redefinition before C11 and plain
+`_Complex`, which Clang warns of by default
 (`DiagnosticIDs::getDiagnosticSeverity` silences only an extension diagnostic
-that is off by default). In semantic analysis a marked declaration or
-function definition silences only casts to a union type and to the operand's
-own type, GCC's `-pedantic` reports of `__FUNCTION__`, `__PRETTY_FUNCTION__`,
-`__func__` before C99, conditionals between pointers to differently qualified
-arrays before C23 and static initializers folded from an undefined shift, and
-its reports of enumerators, case labels, bit-field widths and static
-assertions folded from arithmetic; every other report, such as that of a
-folded array bound, of a value folded from an address or of a comma in a
-static initializer, only an `__extension__` operand silences (see the limits
-above). It does not yet silence other semantic extension reports such as
-arithmetic on `void *`, which both compilers silence. Suppression ends at the
+that is off by default). In semantic analysis an `__extension__` operand, and
+a declaration, member declaration, `_Static_assert` or function definition
+whose specifiers it marks, silence what only `-pedantic` reports; see
+[`__extension__`](#__extension__) for the reports and the matrix. Suppression ends at the
 owning production's boundary; later unsuppressed occurrences, including ones
 from macro expansions, keep their diagnostics. Nested functions isolate
 typedef, label and switch state; under
@@ -1195,6 +1230,190 @@ one an empty macro like the Windows SDK's `DEFINE_ENUM_FLAG_OPERATORS(T);`
 leaves behind in C, declares nothing; GCC and Clang accept it in every mode and
 report it only when pedantic. A translation unit holding only such a `;` is not
 empty, as in Clang.
+
+### `__extension__`
+
+GCC reads the operand of `__extension__`, and the declaration, member
+declaration or function definition it leads, with `pedantic`,
+`warn_pointer_arith`, `warn_long_long`, `warn_overlength_strings` and the
+`-Wc90-c99-compat` family cleared (`disable_extension_diagnostics` in
+`c-parser.cc`), so whatever asks those flags there is silent: the
+`-Wpedantic` and `-Wpointer-arith` reports, and the errors GCC gives only
+while it is pedantic. Clang ignores, inside the same syntax, every extension
+diagnostic that is off by default, whatever option enabled it
+(`DiagnosticIDs::getDiagnosticSeverity`), and keeps the ones it warns of by
+default. Neither compiler silences an ordinary warning (`-Wpointer-sign`,
+`-Wcompare-distinct-pointer-types`, excess initializers, GCC's `-Wmain`).
+
+GCC clears the flags themselves, so an option it clears is silent there
+however it was turned on before: `-Werror=pointer-arith`,
+`-Werror=long-long`, `-Werror=pedantic` and `#pragma GCC diagnostic error`
+naming any of them ahead of the `__extension__` change nothing inside it,
+and `-Wformat`'s pedantry asks `pedantic` too. GCC saves the flags as it
+clears them and restores what it saved where the operand or the marked
+construct ends (`restore_extension_diagnostics`). A pragma inside it that
+sets a flag therefore sets it up to that end and no further:
+
+```c
+__extension__ void f(void) {
+#pragma GCC diagnostic warning "-Wpedantic"
+    int inside[] = {};      /* refused: the pragma set the flag */
+}
+int outside[] = {};         /* accepted: the flag is restored clear */
+```
+
+Between such a pragma and the end of its `__extension__`, GCC reports again
+what it reports by the flag alone (a zero-length array, `goto *`, arithmetic
+on `void *`), but not what it reports about an older standard (a trailing
+comma in an enumeration before C99, `long long`), since `__extension__` also
+cleared `-Wc90-c99-compat` and its kin, which no pragma sets. After the end
+it reports nothing under `-Wpedantic`, though the pragma's class is still in
+force, because the flag is clear. A nested `__extension__` saves and
+restores in the same way. bcc records the marks the parser reads in a unit
+where a pragma sets the flag, and decides by the place of each construct
+(`Context::gcc_pedantic_at`).
+
+GCC does not clear `-Wvla` or `-Wdeclaration-after-statement`, which
+`pedwarn_c90` reports in every mode whenever the option itself is on, and
+otherwise only while GCC is pedantic about C90. So a variable length array
+and mixed declarations and code are reported under `-Wvla` or
+`-Wdeclaration-after-statement`, under their `-Werror=` forms, and after a
+`warning` or `error` pragma naming them, from C99 on as before it and inside
+`__extension__` as outside, in GCC's words (`ISO C90 forbids variable length
+array`, `ISO C90 forbids mixed declarations and code`). The report is a
+pedantic warning, which `-pedantic-errors` makes an error, only before C99
+with `pedantic` set; from C99 on and inside `__extension__` it is the plain
+warning `-Werror` alone promotes. Under `-pedantic` alone both are reported
+before C99 and outside `__extension__` only. `-Wno-vla` and an `ignored`
+pragma silence the report everywhere. GCC reports each declaration that
+follows a statement directly, and Clang the first one in each block.
+
+Semantic analysis keeps one scope for both forms (`Analyzer::under_extension`):
+an operand lasts while its expression is analyzed, and a mark until its
+declaration's work is done, a function's body and a member's declarators and
+bit-field width included. A report made once that syntax has ended is not
+silenced, as in both compilers: the conversion of an operand's value by an
+initialization or a `return`, an enumerator's or case label's value, an array
+bound, and a structure's flexible array forms, which a marked member does not
+silence and a mark on the structure's declaration does.
+
+The matrix was probed on 6 December 2026 with GCC 14.2.0 (Ubuntu
+14.2.0-4ubuntu2~24.04.1, `cc1`) and the bundled Clang 23.1.5, under
+`-pedantic` and `-pedantic-errors`; GCC 13.3 and Clang 18 agree but for
+`_BitInt` (not in GCC 13) and the constructs Clang 18 still refuses. "silent"
+is silenced, "kept" is reported as it is unmarked, and "none" means the
+compiler does not report the construct at all. An operand cell is "kept"
+where the compiler reports after the operand has ended, and empty where the
+construct is no expression.
+`tests/fixtures/extension_marks/matrix.tsv` holds the sources and counts, and
+`scripts/probe_extension_marks.py` reprobes them.
+
+| Report under `-pedantic` | GCC operand | GCC marked | Clang operand | Clang marked |
+| --- | --- | --- | --- | --- |
+| Arithmetic on `void *` or a function pointer, `sizeof` of `void` or a function, `~` on a complex value, a conditional with one `void` arm, an ordered comparison of a pointer with zero | silent | silent | silent | silent |
+| A cast to a union or to the operand's own structure type | silent | silent | silent | silent |
+| A function pointer converted to or compared with `void *`: assignment, argument, `==` | silent | silent | silent | silent |
+| The same conversion by an initialization or a `return` (the conversion follows the operand) | kept | silent | kept | silent |
+| A cast between a function pointer and an object pointer; `__FUNCTION__`, `__func__` before C99, `__builtin_complex` before C99 | silent | silent | none | none |
+| A conditional between `void *` and a function pointer | silent | silent | kept (`-Wpointer-type-mismatch`) | kept |
+| An ordered comparison of function pointers | silent | silent | kept (`-Wordered-compare-function-pointers`) | kept |
+| A variable length array, in any mode | silent; reported where `-Wvla` is on by name | silent; reported where `-Wvla` is on by name | silent | silent |
+| Mixed declarations and code, in any mode, in a marked function or an operand's statement expression (a marked declaration after a statement is reported: the mark follows the report) | silent; reported where `-Wdeclaration-after-statement` is on by name | silent; reported where `-Wdeclaration-after-statement` is on by name | silent | silent |
+| `-Wformat` pedantry: `%p` with another pointer type, and GCC's `%m` | silent | silent | silent (`%m`: none) | silent |
+| Clang's arithmetic on a null pointer | none | none | silent | silent |
+| A zero-length array, an enumerator outside `int`, `return` of a `void` expression | kept | silent | kept | silent |
+| An enumerator, case label, bit-field width or static assertion folded from arithmetic or from an address | kept | silent | kept | silent |
+| GCC's "overflow in constant expression" and its report of a static initializer folded from an undefined shift or an out-of-range conversion; pointers to arrays whose elements differ in qualifiers before C23; a compound literal as a static initializer | kept | silent | none | none |
+| A marked member's bit-field width; a marked `_Static_assert` (file scope, block, and under GCC's rules a member, which Clang refuses) | | silent | | silent |
+| A forward reference to an enumeration, `_BitInt` before C23 (GCC's report), a flexible array initializer, an array of structures with a flexible array member, a non-variable declaration in `for`, an internal tentative definition of incomplete type | | silent | | silent |
+| An array initialized from a compound literal | error | error | kept | silent |
+| A typedef redefinition before C11, an unnamed parameter in a definition, plain `_Complex`, a qualified function type, `_Static_assert` without a message | | silent | | kept |
+| A structure with a flexible array member nested in a structure | | silent, kept under a marked member | | kept |
+| A flexible array member in a union or alone in a structure | | error | | silent, kept under a marked member |
+| An empty initializer for an array of unknown size | accepted where the operand encloses the declaration | accepted (an error only while pedantic) | | silent |
+| A comma in a static initializer | kept where the operand is the initializer; error where it encloses the declaration (a statement expression) | error (accepted only while pedantic) | `-Wunused-value` | `-Wunused-value` |
+| A folded array bound at file scope | kept (see the gaps) | kept | kept | kept |
+
+GCC's two "only while pedantic" rows hold without `__extension__` too: it
+refuses `int x = (1, 2);` unless `-pedantic` is given, and accepts
+`int a[] = {};` silently unless it is. Both ask the `pedantic` flag, the
+variable of `-Wpedantic`, not whether its reports are shown:
+
+- The command line sets the flag with `-pedantic`, `-Wpedantic`,
+  `-pedantic-errors` and `-Werror=pedantic` and clears it with
+  `-Wno-pedantic`, the last one winning.
+- `#pragma GCC diagnostic warning` or `error` naming `-Wpedantic` sets it;
+  `ignored` and `pop` change only how the reports are classified. So after
+  `ignored "-Wpedantic"` under `-pedantic` GCC takes the comma silently and
+  still refuses the empty array, and after `push`, `warning "-Wpedantic"`,
+  `pop` without `-pedantic` it does the same. The same holds for `-Wvla` and
+  `-Wdeclaration-after-statement`: a popped `error "-Wvla"` leaves the
+  option on and its report a warning.
+- The command line's `-pedantic-errors` and `-Werror=pedantic` also class
+  the reports as errors, which a later `-Wno-pedantic` does not undo. Once a
+  popped pragma has set the flag again, GCC makes the `-Wpedantic` reports
+  as those errors.
+- `__extension__` saves the flag, clears it while GCC reads its operand or
+  the declaration it marks, and restores it after. The two decisions follow
+  whatever encloses the initializer: a marked declaration, a marked function
+  around it, or an operand that is a statement expression holding the
+  declaration. An operand that is the initializer itself has ended when GCC
+  checks the initializer. A pragma inside the `__extension__` sets the flag
+  up to its end.
+
+Which initializers GCC takes for their comma follows the tree its folder
+leaves (`digest_init` in `c-typeck.cc`). It takes the initializer, with the
+report, where that tree is a comma expression itself, has the object's own
+type (qualifiers aside), holds only constants, and is not an element of a
+braced list:
+
+- A conversion moves into the comma, so a cast over it keeps it at the
+  head: `long x = (long)(1, 2);` is taken like `long x = (1, 2L);`, and
+  `long x = (1, 2);` and `int x = (1, 2L);` are refused, since GCC looks for
+  the comma before it converts. This holds for casts to integer, enumerated,
+  floating, complex and pointer types, for casts that change nothing, and
+  for unary `+`.
+- From C99 on GCC marks a comma of integer constants and then leaves every
+  operator over it unfolded: `int x = (1, 2) + 0;` and
+  `int x = 1 ? (1, 2) : 3;` are refused. Any other comma moves out of the
+  operator, so `double x = (1, 2.0) + 0;`, and before C99
+  `int x = (1, 2) + 0;`, are taken.
+- `!`, a comparison with zero and a cast to `_Bool` ask whether the comma is
+  nonzero, which is no comma: `_Bool x = (_Bool)(1, 2);` and
+  `int x = !(1, 2);` are refused, while `_Bool x = (1, (_Bool)2);` is taken.
+  GCC answers the question once a conversion to another arithmetic type
+  builds the comparison again, so `long x = !(1, 2);`,
+  `int x = (_Bool)(1, 2);` and `double x = (double)!(1, 2);` are taken
+  without `-pedantic` too, with "initializer element is not a constant
+  expression" under it. Over a comma it did not mark, GCC answers at once
+  where the value is a nonzero constant: `int x = !(y, 2);` is taken.
+- A pointer behind the comma is taken like any other constant:
+  `int *p = (1, (int *)0);`, `int *p = (1, &y);`.
+- An element of a braced list is refused whenever a comma is left in it,
+  after the report where GCC would take it unbraced: `int x = {(1, 2)};`
+  gives the warning and then the error, and under `-pedantic-errors` only
+  the error the warning became. GCC folds an element twice and finds the
+  comma unmarked the second time, so `int x = {3 + (1, 2)};` gets the report
+  too.
+- The value of a scalar compound literal in a block was folded when the
+  literal was read, as no constant, so `static int x = (int){(1, 2)};` in a
+  function is taken while pedantic, as `static long x = (long){(1, 2)};` is.
+
+bcc's `semantic_analysis/comma_initializers.rs` follows these rules. A
+generated probe compared it with GCC 14.2 on 15,824 static initializers
+(initializer shapes, destination types, casts, braces, compound literals,
+`__extension__` placements, five `-std` modes, pedantic options and
+pragmas): the two agreed on whether to accept all but 52 of them (916
+before the model), and the gaps above list what the rest are.
+
+The rows for the options and pragmas above were probed on 7 December 2026
+with the same compilers. In the fixture a row's extra options follow
+`-pedantic` or `-pedantic-errors`, so `-Wno-pedantic` there makes a row
+without either, and a pragma is written as `_Pragma` to stay on one line.
+The counts are those of the target `x86_64-unknown-linux-gnu`, which the
+test names to bcc and Clang on every host (`%m` is a conversion of glibc's
+`printf` alone, and Clang's MSVC targets take a typedef redefinition
+silently).
 
 ## MSVC syntax
 
@@ -4598,10 +4817,10 @@ stands in for says. Measured on GCC 14.2 and Clang 23.1 at `-std=c89`, `c99`,
 | `#elifdef` before C23 | ISO modes: an invalid directive. `gnu` modes: reported only if the group is taken | accepted, reported |
 | `#embed` | refused, until GCC 15 | accepted |
 | `for (int i...)` before C99 | refused | reported |
-| `int a[] = {};` | refused | reported |
+| `int a[] = {};` | refused, only while GCC's `pedantic` flag is set: accepted silently without `-pedantic` and inside `__extension__` (a marked declaration or an enclosing operand); a pragma that silences `-Wpedantic` leaves it refused | reported |
 | `_Decimal64` and its kin | reported before C23 | refused |
 | A comma in an enumerator, `case`, `_Static_assert`, bit-field or file-scope bound | refused | folds, reported |
-| `int x = (1,2);`, `(1,2)+1` | reported; from C99 refuses the second | accepted |
+| `int x = (1,2);`, `(1,2)+1` | reported; from C99 refuses the second. Refuses both where the `pedantic` flag is clear (without `-pedantic`, inside `__extension__`), where the initializer's type is not the object's (`long x = (1,2);`), and in a braced list ([`__extension__`](#__extension__) has the rules) | accepted |
 | `__float128` | silent | silent |
 | `__COUNTER__`, an empty macro argument, `, ## __VA_ARGS__` | silent | reported |
 | `$` in an identifier | reported only before C99 | reported |
@@ -4625,3 +4844,76 @@ GCC's and Clang's other words for a constant of more than four characters; GCC's
 `int x = L'ab';`, which bcc refuses as Clang does; `_Decimal64 d = 1.0dd;`, whose
 constant bcc has no type for; Clang's `-Wunused-value` on a comma, which #284
 adds; and its `-Wdeprecated-non-prototype`.
+
+## Stream output builtins (2026-12-07)
+
+GCC 15's torture suite calls library builtins bcc had no descriptor for,
+so lowering refused them as unknown. Probed with GCC 14.2 and 14.4 and
+Clang 23.1.5:
+
+| | GCC 14 | Clang 23 |
+| --- | --- | --- |
+| `__builtin_fprintf`, `__builtin_vprintf`, `__builtin_vfprintf`, `__builtin_vsprintf`, `__builtin_vsnprintf`, `__builtin___printf_chk`, `__builtin___fprintf_chk` | builtins | builtins |
+| `__builtin_fputs`, `__builtin_fputc`, `__builtin_putc`, `__builtin_fwrite`, `__builtin_imaxabs`, and `__builtin_NAME_unlocked` for `printf`, `fprintf`, `puts`, `putchar`, `putc`, `fputc`, `fputs`, `fwrite` | builtins | "use of unknown builtin" |
+| `__builtin_uabs`, `__builtin_ulabs`, `__builtin_ullabs`, `__builtin_uimaxabs` | GCC 15 only: undeclared, and `__has_builtin` is 0 | "use of unknown builtin" |
+| a stream parameter | `void *`: `__builtin_fprintf (0, "x")` needs no header, any object pointer converts | a pointer to the latest `FILE` declared in the translation unit's context (at file scope, in a file-scope prototype or in a member list) when the builtin is first used: a typedef, or a structure, union or enumeration tag, so `struct FILE;` serves; an error before any (`-Wbuiltin-requires-header`) |
+| the address of a `__builtin_` library alias | the library function's | "builtin functions must be directly called", for every alias, and for every builtin the program declares itself (`int __builtin_vprintf (const char *, __builtin_va_list);`); only an unknown `__builtin_` name declares an ordinary function |
+| `__builtin_abs`, `__builtin_labs`, `__builtin_llabs`, `__builtin_imaxabs` of a constant | folded, also in a static initializer and an integer constant expression; the most negative value folds to itself outside one ("overflow in constant expression") | folded (it has no `__builtin_imaxabs`); the most negative value is not |
+| undeclared `fprintf`, `vfprintf`, `fwrite` | implicit declaration with the builtin's type, except `vfprintf`'s `int ()` as in the next row | with `FILE` declared, "call to undeclared library function"; without, an ordinary `int ()` |
+| undeclared `fputs`, `fputc`, `putc` | implicit declaration `int ()`, which the builtin's type is compatible with: a call passes its promoted arguments, of any number, and GCC warns where they miss the builtin's (`-Wbuiltin-declaration-mismatch`); so too `vprintf`, `vfprintf`, `vsprintf`, `vsnprintf` and the `_unlocked` forms of `puts`, `putchar`, `putc`, `fputc` and `fputs` | an ordinary `int ()` |
+| `imaxabs`, `vsnprintf` (and `snprintf`, `llabs`, the C99 math functions) | builtins from `-std=c99` and in every GNU mode; under `-std=c89` and `-std=iso9899:199409` the program's own names (`DEF_C99_BUILTIN`) | builtins in every mode |
+| undeclared `fputs_unlocked` and the other `_unlocked` names | builtins in `gnu` modes (`DEF_EXT_LIB_BUILTIN`) | an ordinary `int ()` |
+| a declaration after a call declared the builtin implicitly | replaces the builtin: silently if only the stream type differs (`<stdio.h>`'s `FILE *`), else `-Wbuiltin-declaration-mismatch` | replaces it, with `-Wincompatible-library-redeclaration` if incompatible |
+| `-fno-builtin`, `-ffreestanding` | the ordinary names are plain identifiers; the `__builtin_` aliases stay | the same |
+| a conflicting or `static` declaration of one of the names | the declaration's own function (`-Wbuiltin-declaration-mismatch`) | the declaration's own function |
+| a retained `static` function of a builtin's library spelling | what the `__builtin_` alias calls: its assembler name is that symbol | the same |
+| `-Wformat` | checks `printf_unlocked` and `fprintf_unlocked` too, where the name is the builtin: a GNU mode and a declaration of the builtin's result and shape | does not know them |
+
+bcc follows each column under that identity. The GCC-only aliases are
+`Feature::GccOnlyBuiltins`; `builtins::gcc_name` keeps the ordinary names
+from being library functions under the other identities, and
+`builtins::strict_revision` holds the revision from which GCC's strict
+modes have each ordinary name (surveyed for every library and math name
+with GCC 14.2: 73 are C90's, `aligned_alloc` C11's, `strdup`, `strndup`
+and `roundeven` C23's, the rest C99's). GCC 15's `__builtin_uabs` family
+is not provided: bcc's GCC identity claims GCC 14, which rejects the names
+and answers `__has_builtin` with 0, so a configure probe takes the path it
+takes under GCC 14; the ordinary names `uabs`, `ulabs`, `ullabs` and
+`uimaxabs` (C2y) stay the program's. Each alias is a call of the library
+function of its name; glibc has no `printf_unlocked`, `fprintf_unlocked`
+or `puts_unlocked`, so a call of those aliases links only where the
+program defines the function, as with GCC. Where the unit keeps an
+internal function of an alias's library spelling and of the builtin's
+type, the alias calls it on every back end (an internal function of
+another type is refused); the memory aliases bcc executes inline
+(`__builtin_memcpy` and its kin) do not, as GCC's do not at `-O2`.
+
+A generated probe (each of the 18 ordinary names, declared not at all, by
+its header before or after the first use, by a compatible or incompatible
+declaration before or after it, by an external or static definition, by
+a definition of seven `int` parameters after a call of seven arguments, and
+under `-fno-builtin`, `-fno-builtin-NAME` and `-ffreestanding`, in
+`-std=c89`, `gnu89`, `c99`, `gnu17` and `c23`: 1710 cases per identity)
+compares acceptance and warning counts with GCC 14.2 and Clang 23.1.5.
+Every case is accepted or rejected as the compiler of its identity does.
+The warning counts differ in 370 GCC and 156 Clang cases, each by the
+reference's extra warnings: the declaration warnings named below, and
+GCC's warning beside its error for an implicit declaration from C99 on.
+
+Not reproduced: GCC's `-Wbuiltin-declaration-mismatch` and Clang's
+`-Wbuiltin-requires-header` and `-Wincompatible-library-redeclaration`
+warnings themselves, GCC's `-Woverflow` on a folded most negative value,
+GCC's folding of `printf_unlocked ("")` and the like to nothing, its
+`-Wnonnull` on a null stream, and format checking of the `__*_chk`
+aliases.
+
+Known differences, which predate these builtins: an unknown or removed
+`__builtin_` name, such as GCC 15's `__builtin_uabs (-1)`, passes
+`-fsyntax-only` and fails only at lowering, since semantic analysis binds
+every unknown `__builtin_` name as an opaque builtin. Under the GCC
+identity a `static` definition after a call that declared the builtin
+implicitly (`fputs` called, then `static int fputs (...)`) is rejected for
+giving the name both internal and external linkage, where GCC accepts it.
+Under the Clang identities a declaration of a builtin's reserved name with
+an incompatible type (`int __builtin_vprintf (const char *, int);`) is
+accepted, where Clang reports conflicting types.
