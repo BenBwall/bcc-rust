@@ -355,7 +355,11 @@ the order the IR lists them. Dense runs of cases now jump through a table:
    speed (`jump-table-max-growth-ratio-for-speed`), 3 for size. Finding the
    longest run from each case is a binary search over a suffix minimum, so
    a switch of `n` cases is partitioned in `n log n` steps however sparse.
-   There is no upper limit on a table beyond the density.
+   There is no upper limit on a table beyond the density. Building the
+   table is one pass too: the selector keeps, per machine block, its index
+   among the table's blocks, and per IR block the edge block the switch
+   made for it, so a table whose cases each lead to a block of their own
+   costs as much per case as one whose cases share a block.
 3. **Dispatch.** Per run, with `LOW` its first case and `N` its entries:
 
    ```text
@@ -393,10 +397,23 @@ the order the IR lists them. Dense runs of cases now jump through a table:
    one of the table's own section, to `R_X86_64_PC32` or
    `IMAGE_REL_AMD64_REL32` against the code section
    (`object/layout.rs`). A table refers to its function's code, so a
-   COMDAT function's table is discarded with it: on ELF it is in
-   `.rodata.<f>` in the function's group, as LLVM's is; on COFF it follows
-   the code in the function's own section, as MSVC places its tables,
-   since the listing has no associative sections.
+   COMDAT function's table has to be discarded with it; a table the
+   linker keeps while it drops the function's section is a reference into
+   nothing (`lld-link` stops with "relocation against symbol in discarded
+   section"; an ELF linker refuses the same from outside the group). On
+   ELF the table is in `.rodata.<f>` in the function's group, as LLVM's
+   is. On COFF it follows the code in the function's own section, as MSVC
+   places its tables, since the listing has no associative sections
+   (Clang's are in an associative `.rdata`), and it is written before the
+   function's constants, which switch to the shared `.rdata` (2026-12-07;
+   written after them, a function with a floating-point constant left its
+   table there). The entries are then label differences inside one
+   section, without relocations. The constants are referred to by the
+   function and refer to nothing, so every object keeps its copy. The
+   back end has no `-ffunction-sections` of its own (the option reaches
+   only the LLVM back end), so no other function has a section a linker
+   may drop apart from its `.rodata`; `--gc-sections` only follows the
+   table's references and keeps the code.
 6. **The default stays checked.** When the default block is `unreachable`
    LLVM drops the bounds check; this back end keeps it, so a scrutinee the
    program promised not to have reaches that block's `ud2` rather than a
@@ -422,8 +439,11 @@ the order the IR lists them. Dense runs of cases now jump through a table:
 
 `-fno-jump-tables` (GCC manual, "Code Gen Options"; Clang has the option
 too) keeps every case in the compare chain: `CodeOptions::no_jump_tables`
-reaches the selector as `SelectOptions::jump_tables`, and the LLVM back end
-as Clang's `"no-jump-tables"="true"` function attribute.
+reaches the selector as `SelectOptions::jump_tables`, the LLVM back end
+as Clang's `"no-jump-tables"="true"` function attribute, and the
+WebAssembly back end's `switch`, which then compares instead of writing a
+`br_table` (`middle-end.md`, "WebAssembly back end"). The IR is the same
+either way, so `--emit=ir` and the interpreter have nothing to honor.
 
 ### Machine IR
 
@@ -1918,8 +1938,13 @@ checker on every function):
   and table text for `i8`, `i16`, `i32`, `i64` and `i128` scrutinees on
   the Linux and both Windows targets, each listing also assembled by the
   pinned Clang and compared with the direct ELF or COFF object, bytes,
-  relocations and symbols; the table's edge blocks; COMDAT placement; the
-  allocation of a table inside a loop, and with every value spilled.
+  relocations and symbols; the table's edge blocks; COMDAT placement, and
+  two objects that define one COMDAT function with a table and
+  floating-point constants linked by the bundled LLD for ELF (with
+  `--gc-sections`), MinGW and MSVC, from the direct objects and from the
+  assembled listings; a 200,000-case table whose cases each have a block,
+  with and without edge arguments; the allocation of a table inside a
+  loop, and with every value spilled.
 - End to end against the interpreter (`native/tests/end_to_end.rs`): the C
   program `switches.c` with `switches_main.c` (every C integer width, runs
   that wrap or touch a type's limits, 64-bit cases beyond 32-bit
@@ -1942,8 +1967,9 @@ checker on every function):
   `switchvm`, whose eleven opcodes are one run.
 - Windows was not run. The COFF objects of the listings above are
   byte-equivalent to the pinned Clang's assembly of them
-  (`object_coff::equivalent`), and the entries are `IMAGE_REL_AMD64_REL32`
-  relocations against `.text` with Clang's in-place addends.
+  (`object_coff::equivalent`), the entries are `IMAGE_REL_AMD64_REL32`
+  relocations against `.text` with Clang's in-place addends, and the
+  COMDAT objects link with LLD's COFF drivers on Linux.
 
 Measured on 2026-12-06 on the development VM (8 virtual CPUs shared with
 other builds, no pinning; a debug build of the compiler, which does not
