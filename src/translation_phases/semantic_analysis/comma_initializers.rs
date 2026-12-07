@@ -60,6 +60,7 @@ use crate::{
         ExpressionType,
         UnaryOperator,
     },
+    util::bump::ArenaVec,
 };
 
 impl<'tu> Analyzer<'_, 'tu, '_> {
@@ -306,39 +307,78 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     }
 
     /// The tree of the comma expression `left, right`.
+    ///
+    /// A chain `a, b, c` nests in its left operand as deep as it is long,
+    /// and no nesting limit counts it, so the chain is read in a loop from
+    /// its first operand out, which also asks each operand once whether it
+    /// has a side effect.
     fn gcc_comma(
         &self,
         left: &'tu Expression<'tu>,
         right: &'tu Expression<'tu>,
         marks: bool,
     ) -> Shape<'tu> {
-        let left_shape = self.gcc_comma_shape(left, marks);
-        let right_shape = self.gcc_comma_shape(right, marks);
+        // The right operands of the chain, the outermost first.
+        let mut rights = ArenaVec::new_in(self.scratch);
+        rights.push(right);
+        let mut first = left;
+        while let Some((left, right)) = Self::comma_operands(first) {
+            rights.push(right);
+            first = left;
+        }
         let c99 = self.context.configuration.standard() >= CStandard::C99;
-        let marked = marks
-            && c99
-            && self.gcc_integer_operand(left, left_shape)
-            && self.gcc_integer_operand(right, right_shape);
-        let left_constant = match left_shape {
-            | Shape::Plain => self.gcc_constant_operand(left),
+        // The left operand of the comma being read: whether it is an
+        // integer constant operand, a constant, and free of side effects.
+        let shape = self.gcc_comma_shape(first, marks);
+        let mut integer = self.gcc_integer_operand(first, shape);
+        let mut left_constant = match shape {
+            | Shape::Plain => self.gcc_constant_operand(first),
             | Shape::Head(head) => head.constant,
             | Shape::Folded => true,
             | Shape::Truth { .. } | Shape::Buried => false,
         };
-        let pure = !self.has_side_effects(left);
-        let (value, constant, right_pure) = match right_shape {
-            // The caller still checks a constant value against the object.
-            | Shape::Plain => (Some(right), self.gcc_constant_operand(right), true),
-            | Shape::Head(head) => (head.value, head.constant, head.pure),
-            | Shape::Folded => (None, true, true),
-            | Shape::Truth { .. } | Shape::Buried => (None, false, true),
-        };
-        Shape::Head(Head {
-            value,
-            marked,
-            constant: left_constant && constant,
-            pure: pure && right_pure,
-        })
+        let mut pure = !self.has_side_effects(first);
+        loop {
+            let right = rights.pop().expect("a comma has a right operand");
+            let right_shape = self.gcc_comma_shape(right, marks);
+            let marked = marks && c99 && integer && self.gcc_integer_operand(right, right_shape);
+            let (value, constant, right_pure) = match right_shape {
+                // The caller still checks a constant value against the object.
+                | Shape::Plain => (Some(right), self.gcc_constant_operand(right), true),
+                | Shape::Head(head) => (head.value, head.constant, head.pure),
+                | Shape::Folded => (None, true, true),
+                | Shape::Truth { .. } | Shape::Buried => (None, false, true),
+            };
+            let head = Head {
+                value,
+                marked,
+                constant: left_constant && constant,
+                pure: pure && right_pure,
+            };
+            if rights.is_empty() {
+                return Shape::Head(head);
+            }
+            integer = head.marked;
+            left_constant = head.constant;
+            pure = pure && !self.has_side_effects(right);
+        }
+    }
+
+    /// The operands of the comma expression `e` is, in parentheses or not.
+    fn comma_operands(
+        mut e: &'tu Expression<'tu>,
+    ) -> Option<(&'tu Expression<'tu>, &'tu Expression<'tu>)> {
+        while let ExpressionType::Parenthesized { expression } = e.kind {
+            e = expression;
+        }
+        match e.kind {
+            | ExpressionType::Binary {
+                operator: BinaryOperator::Comma,
+                left_expression,
+                right_expression,
+            } => Some((left_expression, right_expression)),
+            | _ => None,
+        }
     }
 
     /// The tree of a conversion from the type `from` to `to` of an

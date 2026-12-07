@@ -802,6 +802,61 @@ fn gcc_refuses_a_comma_initializer_unless_pedantic() {
     }
 }
 
+/// GCC's reading of a comma chain in a static initializer asks each operand
+/// once whether it has a side effect, though every comma of the chain holds
+/// the commas before it in its left operand, in parentheses or not; and it
+/// reads the chain in a loop, so a chain no nesting limit counts needs no
+/// native stack of its length.
+/// C99: §6.6 paragraph 3, p. 95; PDF p. 107.
+#[test]
+fn gcc_comma_chain_initializers_have_linear_work() {
+    use crate::configuration::CompilerIdentity;
+    let configuration = CompilerConfiguration::new(CStandard::C11, ExtensionPolicy::Warn)
+        .with_gnu_extensions(true)
+        .with_compiler_extensions(true)
+        .with_compiler_identity(CompilerIdentity::Gcc)
+        .with_warning_option(
+            crate::configuration::DiagnosticGroup::UnusedValue,
+            crate::configuration::WarningOption::Enable(false),
+        );
+    let scans = |source: &str| {
+        let tu = Bump::new();
+        let scratch = Bump::new();
+        let mut context = Context::with_configuration(&tu, configuration);
+        let unit = crate::pipeline::parse_translation_unit(
+            &mut context,
+            Path::new("<input>"),
+            tu.alloc_str(source),
+            crate::headers::HeaderSearch::default(),
+        );
+        let mut analyzer = Analyzer::new(&mut context, &scratch);
+        for &root in unit.external_declarations().iter().rev() {
+            analyzer.work.push(Work::Root(root));
+        }
+        while let Some(work) = analyzer.work.pop() {
+            analyzer.step(work);
+        }
+        analyzer.finish_translation_unit();
+        // GCC takes the chain with its `-Wpedantic` report.
+        let errors = analyzer.context.take_pending_errors();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        analyzer.review_steps.get()[4]
+    };
+    // On the test thread's own stack, which a walk as deep as the chain
+    // would overflow.
+    for n in [128, 512, 100_000] {
+        let scans = scans(&format!("int x = ({}2);", "1, ".repeat(n)));
+        assert!(scans <= 4 * n, "{scans} scans for {n} commas");
+    }
+    crate::test_support::on_compilation_stack(|| {
+        for n in [128, 512] {
+            let source = format!("int x = {}1{};", "(".repeat(n), ", 1)".repeat(n));
+            let scans = scans(&source);
+            assert!(scans <= 4 * n, "{scans} scans for {n} nested commas");
+        }
+    });
+}
+
 /// A cast to a union type initializes a static object as if the member its
 /// operand fills were initialized in braces, when the operand is a constant
 /// that member accepts, under GCC's rules and Clang's. GCC folds the operand
