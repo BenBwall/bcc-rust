@@ -1393,8 +1393,8 @@ bcc's `semantic_analysis/comma_initializers.rs` follows these rules. A
 generated probe compared it with GCC 14.2 on 15,824 static initializers
 (initializer shapes, destination types, casts, braces, compound literals,
 `__extension__` placements, five `-std` modes, pedantic options and
-pragmas): the two agreed on whether to accept all but 63 of them, and the
-gaps above list what the rest are.
+pragmas): the two agreed on whether to accept all but 52 of them (916
+before the model), and the gaps above list what the rest are.
 
 The rows for the options and pragmas above were probed on 7 December 2026
 with the same compilers. In the fixture a row's extra options follow
