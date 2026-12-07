@@ -340,8 +340,8 @@ const MSVC_COMMON_ALIGNMENT: u64 = 32;
 
 /// The IR's inline control for a function's GNU `noinline`, `noipa` or
 /// `always_inline`, ordinary or nested alike.
-/// GNU extension: GCC manual, "Common Function Attributes", noinline, noipa,
-/// always_inline.
+/// GNU extension: GCC manual, "Common Function Attributes", `noinline`,
+/// `noipa`, `always_inline`.
 pub(super) fn inline_control(inlining: Inlining) -> InlineControl {
     match inlining {
         | Inlining::Default => InlineControl::Default,

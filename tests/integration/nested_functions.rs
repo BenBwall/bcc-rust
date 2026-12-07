@@ -180,7 +180,7 @@ mod tests {
     /// they bind any other: bcc's inliner keeps the calls of the first two,
     /// which once lost the attribute and expanded both calls, and the third
     /// is marked for LLVM's always-inliner. GNU extension: GCC manual,
-    /// "Common Function Attributes", noinline, noipa, always_inline.
+    /// "Common Function Attributes", `noinline`, `noipa`, `always_inline`.
     #[test]
     fn inline_attributes_bind_nested_functions() {
         for (attribute, calls, marker) in [
