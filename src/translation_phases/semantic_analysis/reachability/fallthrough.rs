@@ -118,7 +118,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 // anything to be said about.
                 let begin = Context::first_token_vector(function.syntax.source_vectors);
                 let wanted = marks.annotated()
-                    || self.context.has_diagnostic_pragmas()
+                    || self.context.pragmas_named(G::ImplicitFallthrough)
                     || self
                         .context
                         .group_severity_read_at(G::ImplicitFallthrough, begin, begin)

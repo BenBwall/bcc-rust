@@ -76,6 +76,9 @@ pub(crate) struct DiagnosticPragmas<'tu> {
     /// The value GCC's pragmas left `-Wimplicit-fallthrough=` for the whole
     /// unit ([`Context::gcc_fallthrough_off_in_unit`]).
     fallthrough:  GccFallthroughValue,
+    /// The groups any diagnostic pragma has named, whatever it made of
+    /// them ([`Context::pragmas_named`]).
+    named:        crate::configuration::GroupMask,
 }
 
 /// What GCC's pragmas made of the value of `-Wimplicit-fallthrough=`: a
@@ -203,6 +206,7 @@ impl<'tu> DiagnosticPragmas<'tu> {
             held:         ArenaVec::new_in(tu),
             retained:     ArenaVec::new_in(tu),
             fallthrough:  GccFallthroughValue::default(),
+            named:        crate::configuration::GroupMask::EMPTY,
         }
     }
 }
@@ -223,6 +227,13 @@ impl<'tu> Context<'tu> {
     #[inline]
     pub(crate) fn has_diagnostic_pragmas(&self) -> bool {
         !self.diagnostic_pragmas.changes.is_empty()
+    }
+
+    /// Whether a diagnostic pragma has named `group`, or an option that
+    /// sets it, so that the pragmas may turn it on somewhere though the
+    /// command line leaves it off.
+    pub(crate) fn pragmas_named(&self, group: DiagnosticGroup) -> bool {
+        self.diagnostic_pragmas.named.contains(group)
     }
 
     /// The warning settings in force at the end of the unit, as far as the
@@ -476,6 +487,7 @@ impl<'tu> Context<'tu> {
         let mut state = self.current_pragma_state();
         state.configuration = state.configuration.with_pragma_class(name, class);
         let mask = self.configuration.pragma_group_mask(name);
+        self.diagnostic_pragmas.named = self.diagnostic_pragmas.named.union(mask);
         state.fatal = if fatal {
             state.fatal.union(mask)
         } else {
