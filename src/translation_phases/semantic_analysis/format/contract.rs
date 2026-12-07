@@ -25,6 +25,7 @@ use super::{
 };
 use crate::{
     configuration::{
+        CStandard,
         CompilerIdentity,
         LibraryBuiltins,
     },
@@ -167,8 +168,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 return None;
             }
             let library = self.library_format(name)?;
-            return self
-                .library_shape(data.ty, library)
+            return (self.format_name_in_mode(library) && self.library_shape(data.ty, library))
                 .then(|| library_contract(library));
         }
         // `__builtin_printf` and its kin, whatever else the options say.
@@ -191,6 +191,30 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         LIBRARY
             .iter()
             .find(|library| library.name == name && (gcc || !library.gcc))
+    }
+
+    /// Whether the language mode takes the ordinary name of `library` for
+    /// the builtin whose format the compiler checks. GCC gives the format
+    /// to its builtin, so a name that is none in the mode is unchecked:
+    /// `printf_unlocked` outside the GNU modes, and `snprintf`, `vsnprintf`
+    /// and the `v*scanf` functions under `-std=c89`
+    /// ([`crate::builtins::strict_revision`]; `scanf`, `fscanf`, `sscanf`
+    /// and `strftime` are C90's). Clang knows its format functions in
+    /// every mode.
+    /// C99: §7.1.3p1, p. 166; PDF p. 178.
+    fn format_name_in_mode(&self, library: &Library) -> bool {
+        let configuration = self.context.configuration;
+        if configuration.compiler_identity() != CompilerIdentity::Gcc
+            || configuration.gnu_extensions()
+        {
+            return true;
+        }
+        let revision = match library.name {
+            | "scanf" | "fscanf" | "sscanf" | "strftime" => Some(CStandard::C89),
+            | "vscanf" | "vfscanf" | "vsscanf" => Some(CStandard::C99),
+            | name => crate::builtins::strict_revision(name),
+        };
+        revision.is_some_and(|revision| configuration.standard() >= revision)
     }
 
     /// The `format` attribute of the function pointer a call's callee
@@ -247,11 +271,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     }
 
     /// Whether the declared type `ty` has the shape of `library`'s, so that
-    /// the compilers take the declaration for their builtin: as many
-    /// parameters, a character pointer for the format and `...` or a
+    /// the compilers take the declaration for their builtin: its result, as
+    /// many parameters, a character pointer for the format and `...` or a
     /// `va_list` after it. Clang wants a structure behind the stream.
     fn library_shape(&self, ty: TypeId, library: &Library) -> bool {
         let TypeKind::Function {
+            result,
             parameters,
             prototype: true,
             variadic,
@@ -262,6 +287,24 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         };
         let count = library.format + 1 + usize::from(!library.variadic);
         if variadic != library.variadic || parameters.len() != count {
+            return false;
+        }
+        // The result is `int`, or for GCC a type of its mode
+        // (`match_builtin_function_types`); `strftime` returns a `size_t`.
+        // A `double printf_unlocked (const char *, ...)` is the program's
+        // own function. C99: §7.19.6.3p1, p. 290; PDF p. 302.
+        let gcc = self.context.configuration.compiler_identity() == CompilerIdentity::Gcc;
+        if library.name != "strftime"
+            && !matches!(
+                self.types.nodes[result.unqualified().index],
+                TypeKind::Scalar(super::super::Scalar::Int)
+            )
+            && !(gcc
+                && matches!(
+                    self.types.nodes[result.unqualified().index],
+                    TypeKind::Scalar(super::super::Scalar::UnsignedInt)
+                ))
+        {
             return false;
         }
         let character = |analyzer: &Self, ty: TypeId| {
@@ -283,7 +326,6 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         {
             return false;
         }
-        let gcc = self.context.configuration.compiler_identity() == CompilerIdentity::Gcc;
         if library.stream
             && !self.pointer_target(parameters[0]).is_some_and(|target| {
                 gcc || matches!(self.types.nodes[target.index], TypeKind::Tag(_))

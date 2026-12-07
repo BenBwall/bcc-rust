@@ -1317,7 +1317,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             .is_some_and(|binding| {
                 !matches!(
                     self.bindings[binding].origin,
-                    super::BindingOrigin::User | super::BindingOrigin::ImplicitOrdinary
+                    super::BindingOrigin::User
+                        | super::BindingOrigin::ImplicitOrdinary
+                        | super::BindingOrigin::ImplicitLibrary
                 )
             });
         if !intrinsic {
@@ -1366,7 +1368,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             .is_some_and(|binding| {
                 !matches!(
                     self.bindings[binding].origin,
-                    super::BindingOrigin::User | super::BindingOrigin::ImplicitOrdinary
+                    super::BindingOrigin::User
+                        | super::BindingOrigin::ImplicitOrdinary
+                        | super::BindingOrigin::ImplicitLibrary
                 )
             });
         if !intrinsic {

@@ -179,9 +179,9 @@ fn stream_library_functions_are_declared_as_each_compiler_declares_them() {
 
 /// The reserved aliases: both compilers have `__builtin_fprintf` and the
 /// `v*printf` family; `__builtin_fputs`, `__builtin_fputc`,
-/// `__builtin_putc`, `__builtin_fwrite`, `__builtin_imaxabs`, the
-/// `_unlocked` forms and GCC 15's `__builtin_uabs` family are GCC's alone,
-/// which Clang rejects as unknown builtins. Clang needs `FILE` for a stream
+/// `__builtin_putc`, `__builtin_fwrite`, `__builtin_imaxabs` and the
+/// `_unlocked` forms are GCC's alone, which Clang rejects as unknown
+/// builtins. Clang needs `FILE` for a stream
 /// parameter; GCC's is a `void *`, so any object pointer converts and an
 /// integer does not.
 #[test]
@@ -196,8 +196,7 @@ fn stream_builtin_aliases_follow_each_compilers_tables() {
                        __builtin_putc_unlocked(1, s); __builtin_fwrite_unlocked(\"x\", 1, 1, s); \
                        __builtin_putchar_unlocked(1); __builtin_puts_unlocked(\"x\"); \
                        __builtin_printf_unlocked(\"x\"); __builtin_fprintf_unlocked(s, \"x\"); \
-                       (void)(__builtin_imaxabs(-1) + __builtin_uabs(-1) + __builtin_ulabs(-1) + \
-                       __builtin_ullabs(-1) + __builtin_uimaxabs(-1)); }";
+                       (void)__builtin_imaxabs(-1); }";
     let errors = |source: &str, compiler: CompilerIdentity, hosted: bool| {
         let (types, plain, others) = implicit_declarations(
             source,
@@ -224,17 +223,28 @@ fn stream_builtin_aliases_follow_each_compilers_tables() {
         assert_eq!(errors(&typed, CompilerIdentity::Clang, hosted), []);
         assert_eq!(
             errors(GCC, CompilerIdentity::Clang, hosted),
-            [SemanticErrorKind::UndeclaredIdentifier; 17]
+            [SemanticErrorKind::UndeclaredIdentifier; 13]
         );
     }
     // GCC: `int *` converts to the stream's `void *`; an integer does not.
     assert_eq!(
         errors(
-            "void f(int *p) { __builtin_fprintf(p, \"x\"); __builtin___fprintf_chk(p, 1, \"x\"); }",
+            "void f(int *p, __builtin_va_list l) { __builtin_fprintf(p, \"x\"); \
+             __builtin___vfprintf_chk(p, 1, \"x\", l); __builtin___fprintf_chk(p, 1, \"x\"); }",
             CompilerIdentity::Gcc,
             true
         ),
         []
+    );
+    assert_eq!(
+        errors(
+            "void f(__builtin_va_list l) { __builtin___vfprintf_chk(1, 1, \"x\", l); \
+             __builtin___fprintf_chk(1, 1, \"x\"); __builtin___printf_chk(1, 1); }",
+            CompilerIdentity::Gcc,
+            true
+        ),
+        [SemanticErrorKind::PointerConstraint(crate::configuration::DiagnosticGroup::IntConversion);
+            3]
     );
     assert_eq!(
         errors(
@@ -248,43 +258,219 @@ fn stream_builtin_aliases_follow_each_compilers_tables() {
     );
 }
 
-/// GCC 15's `__builtin_uabs`, `__builtin_ulabs`, `__builtin_ullabs` and
-/// `__builtin_uimaxabs` give the magnitude in the unsigned type, the most
-/// negative value's too, and fold a constant operand.
+/// How many errors, warnings excluded, `source` has.
+fn error_count(source: &str, configuration: CompilerConfiguration) -> usize {
+    let mut count = 0;
+    with_configuration(source, configuration, |context, unit| {
+        _ = context.take_pending_errors();
+        count = unit.errors;
+    });
+    count
+}
+
+/// A declaration after a call that declared a library builtin implicitly
+/// replaces the builtin: GCC 14 accepts `<stdio.h>`'s `FILE *` after its
+/// own `void *` silently and a declaration of another type with
+/// `-Wbuiltin-declaration-mismatch`; Clang 23 the latter with
+/// `-Wincompatible-library-redeclaration`. An implicit `int ()` still
+/// conflicts with a later incompatible declaration.
 #[test]
-fn unsigned_absolute_value_builtins_fold_in_the_unsigned_type() {
-    let source = "_Static_assert(__builtin_uabs(-2147483647 - 1) == 2147483648u, \"int\");
-        _Static_assert(__builtin_uabs(3) == 3 && __builtin_uabs(-3) == 3, \"small\");
-        _Static_assert(__builtin_ullabs(-9223372036854775807LL - 1) == 9223372036854775808ULL, \
-                  \"long long\");
-        _Static_assert(__builtin_uimaxabs(-9223372036854775807LL - 1) == 9223372036854775808ULL, \
-                  \"intmax_t\");
-        _Static_assert(__builtin_ulabs(-5L) == 5 && __builtin_uabs(-1) > 0, \"unsigned\");
-        _Static_assert(__builtin_types_compatible_p(__typeof__(__builtin_uabs(0)), unsigned), \
-                  \"unsigned int\");
-        _Static_assert(__builtin_types_compatible_p(__typeof__(__builtin_ulabs(0)), unsigned \
-                  long), \"unsigned long\");
-        _Static_assert(__builtin_types_compatible_p(__typeof__(__builtin_ullabs(0)), unsigned long \
-                  long), \"unsigned long long\");
-        _Static_assert(__builtin_types_compatible_p(__typeof__(__builtin_uimaxabs(0)), \
-                  __UINTMAX_TYPE__), \"uintmax_t\");
-        static unsigned stored = __builtin_uabs(-7);";
-    for target in [
-        crate::target::Target::LinuxGnu,
-        crate::target::Target::WindowsGnu,
-        crate::target::Target::WindowsMsvc,
+fn a_later_declaration_replaces_an_implicitly_declared_builtin() {
+    const HEADER: &str = "int print(void *p) { return fputs(\"x\", p) + fputc('x', p) + \
+                          fprintf(p, \"x\") + (int)fwrite(\"x\", 1, 1, p); } typedef struct \
+                          _IO_FILE FILE; extern int fputs(const char *, FILE *); extern int \
+                          fputc(int, FILE *); extern int fprintf(FILE *, const char *, ...); \
+                          extern __SIZE_TYPE__ fwrite(const void *, __SIZE_TYPE__, __SIZE_TYPE__, \
+                          FILE *); int again(FILE *f) { return fputs(\"x\", f); }";
+    const OTHER: &str = "int f(void) { return (int)strlen(\"x\"); } int strlen(int); int g(void) \
+                         { return strlen(1); }";
+    const STREAM: &str = "typedef struct X FILE; int f(FILE *p) { return fprintf(p, \"x\"); } \
+                          struct Y; int fprintf(struct Y *, const char *, ...);";
+    for compiler in [CompilerIdentity::Gcc, CompilerIdentity::Clang] {
+        // An implicit declaration is an error from C99 on.
+        for gnu in [false, true] {
+            let configuration = identity(compiler, CStandard::C89, gnu);
+            for source in [HEADER, OTHER, STREAM] {
+                assert_eq!(
+                    error_count(source, configuration),
+                    0,
+                    "{compiler:?} {gnu}: {source}"
+                );
+            }
+        }
+        assert_eq!(
+            error_count(
+                "int f(void) { return mine(1); } double mine(int);",
+                identity(compiler, CStandard::C89, true)
+            ),
+            1,
+            "{compiler:?}"
+        );
+    }
+}
+
+/// GCC 14 takes an ordinary name for a library builtin in a strict ISO mode
+/// only from the revision that has the function (`DEF_C99_BUILTIN` and its
+/// kin in `builtins.def`): under `-std=c89`, `imaxabs`, `vsnprintf`,
+/// `snprintf`, `llabs` and `sinf` are the program's own, as
+/// `aligned_alloc` is in every strict mode before C11 and `strdup` before
+/// C23. A GNU mode has them all, and Clang 23 has them in every mode.
+/// The `__builtin_` aliases do not depend on the mode.
+#[test]
+fn strict_modes_leave_later_library_names_to_the_program() {
+    const OWN: &str = "int f(void) { return imaxabs(1, 2) + vsnprintf(3) + snprintf(4) + llabs(5, \
+                       6) + sinf(7, 8); } int imaxabs(int x, int y) { return x + y; } int \
+                       vsnprintf(int x) { return x; } int snprintf(int x) { return x; } int \
+                       llabs(int x, int y) { return x + y; } int sinf(int x, int y) { return x + \
+                       y; }";
+    const ALIASES: &str = "long f(char *b, __builtin_va_list l) { return __builtin_imaxabs(-1) + \
+                           __builtin_vsnprintf(b, 2, \"x\", l) + __builtin_llabs(-1); }";
+    let gcc = |standard, gnu| identity(CompilerIdentity::Gcc, standard, gnu);
+    assert_eq!(error_count(OWN, gcc(CStandard::C89, false)), 0);
+    assert_eq!(error_count(OWN, gcc(CStandard::C95, false)), 0);
+    assert_ne!(error_count(OWN, gcc(CStandard::C99, false)), 0);
+    assert_ne!(error_count(OWN, gcc(CStandard::C89, true)), 0);
+    assert_ne!(
+        error_count(
+            OWN,
+            identity(CompilerIdentity::Clang, CStandard::C89, false)
+        ),
+        0
+    );
+    for standard in [CStandard::C89, CStandard::C17] {
+        assert_eq!(error_count(ALIASES, gcc(standard, false)), 0);
+    }
+    // An implicit declaration is an error from C99 on, so the later
+    // revisions show in the table alone.
+    for (name, revision) in [
+        ("fputs", Some(CStandard::C89)),
+        ("vsprintf", Some(CStandard::C89)),
+        ("imaxabs", Some(CStandard::C99)),
+        ("vsnprintf", Some(CStandard::C99)),
+        ("sinf", Some(CStandard::C99)),
+        ("aligned_alloc", Some(CStandard::C11)),
+        ("strdup", Some(CStandard::C23)),
+        ("roundeven", Some(CStandard::C23)),
+        ("fputs_unlocked", None),
+        ("stpcpy", None),
+        ("nanf32", None),
     ] {
+        assert_eq!(crate::builtins::strict_revision(name), revision, "{name}");
+    }
+}
+
+/// GCC checks the format of `printf_unlocked` and `fprintf_unlocked` only
+/// where the name is its builtin: in a GNU mode, through a declaration
+/// whose type the builtin's matches. `-std=c17` and a `double` result
+/// leave the program's own function unchecked, as GCC 14 does.
+#[test]
+fn unlocked_formats_are_checked_only_where_the_name_is_a_builtin() {
+    let formats = |source: &str, gnu: bool| {
+        let mut count = 0;
         with_configuration(
             source,
-            identity(CompilerIdentity::Gcc, CStandard::C17, true).with_target(target),
-            |context, unit| {
-                assert_eq!(
-                    unit.errors,
-                    0,
-                    "{target:?}: {:?}",
-                    context.take_pending_errors()
-                );
+            // GCC checks formats under `-Wformat`, which `-Wall` holds.
+            identity(CompilerIdentity::Gcc, CStandard::C17, gnu).with_warning_option(
+                crate::configuration::DiagnosticGroup::Format,
+                crate::configuration::WarningOption::Enable(true),
+            ),
+            |context, _| {
+                count = context
+                    .take_pending_errors()
+                    .iter()
+                    .filter(|error| {
+                        matches!(
+                            error,
+                            TranslationError::Semantic(SemanticError {
+                                kind: SemanticErrorKind::Format(..),
+                                ..
+                            })
+                        )
+                    })
+                    .count();
             },
         );
+        count
+    };
+    const OWN: &str = "int printf_unlocked(const char *s, ...) { return s[0]; } int g(void) { \
+                       return printf_unlocked(\"%d\", \"x\"); }";
+    const DOUBLE: &str = "double printf_unlocked(const char *s, ...) { return s[0]; } int g(void) \
+                          { return printf_unlocked(\"%d\", \"x\"); }";
+    const STREAM: &str = "int fprintf_unlocked(void *f, const char *s, ...); int g(void *f) { \
+                          return fprintf_unlocked(f, \"%d\", \"x\"); }";
+    assert_eq!(formats(OWN, true), 1);
+    assert_eq!(formats(STREAM, true), 1);
+    assert_eq!(formats(OWN, false), 0);
+    assert_eq!(formats(STREAM, false), 0);
+    assert_eq!(formats(DOUBLE, true), 0);
+    assert_eq!(
+        formats(
+            "double printf(const char *s, ...); int g(void) { return printf(\"%d\", \"x\"); }",
+            true
+        ),
+        0
+    );
+}
+
+/// `__builtin_abs`, `__builtin_labs`, `__builtin_llabs` and
+/// `__builtin_imaxabs` of a constant fold, as in GCC 14 and Clang 23, so
+/// the call initializes a static object and is an integer constant
+/// expression. The most negative value overflows: GCC folds it to itself
+/// outside integer constant expressions and Clang does not fold it.
+#[test]
+fn absolute_value_builtins_fold_constants() {
+    const FOLDS: &str =
+        "static int a = __builtin_abs(-7); static long b = __builtin_labs(-7); static long long c \
+         = __builtin_llabs(-7); _Static_assert(__builtin_abs(-7) == 7 && __builtin_labs(-8L) == 8 \
+         && __builtin_llabs(9) == 9, \"folds\"); enum { E = __builtin_labs(-3) }; int \
+         array[__builtin_llabs(-3)]; static long from_floating = __builtin_labs(-7.5);";
+    const INTMAX: &str =
+        "static __INTMAX_TYPE__ x = __builtin_imaxabs(-7); _Static_assert(__builtin_imaxabs(-7) \
+         == 7, \"folds\"); \
+         _Static_assert(__builtin_types_compatible_p(__typeof__(__builtin_imaxabs(0)), \
+         __INTMAX_TYPE__), \"intmax_t\");";
+    const MINIMUM: &str = "static int m = __builtin_abs(-__INT_MAX__ - 1);";
+    const RUNTIME: &str = "int f(int x) { static int s = __builtin_abs(x); return s; }";
+    for target in [
+        crate::target::Target::LinuxGnu,
+        crate::target::Target::WindowsMsvc,
+    ] {
+        for compiler in [CompilerIdentity::Gcc, CompilerIdentity::Clang] {
+            let configuration = identity(compiler, CStandard::C17, true).with_target(target);
+            assert_eq!(error_count(FOLDS, configuration), 0, "{compiler:?}");
+            assert_eq!(
+                error_count(MINIMUM, configuration) == 0,
+                compiler == CompilerIdentity::Gcc
+            );
+            assert_ne!(error_count(RUNTIME, configuration), 0);
+        }
+        let gcc = identity(CompilerIdentity::Gcc, CStandard::C17, true).with_target(target);
+        assert_eq!(error_count(INTMAX, gcc), 0);
+    }
+}
+
+/// Clang gives a `__builtin_` library alias its builtin function type,
+/// which only a call takes ("builtin functions must be directly called");
+/// GCC's alias designates the library function and has its address.
+#[test]
+fn clang_library_aliases_must_be_called_directly() {
+    const ADDRESSES: &str =
+        "int (*a)(const char *, __builtin_va_list) = __builtin_vprintf; int (*b)(char *, const \
+         char *, __builtin_va_list) = __builtin_vsprintf; int (*c)(char *, __SIZE_TYPE__, const \
+         char *, __builtin_va_list) = &__builtin_vsnprintf; int (*d)(const char *, ...) = \
+         __builtin_printf; void *(*e)(void *, const void *, __SIZE_TYPE__) = __builtin_memcpy;";
+    const STREAMS: &str = "typedef struct _IO_FILE FILE; int (*a)(FILE *, const char *, ...) = \
+                           __builtin_fprintf; int (*b)(FILE *, const char *, __builtin_va_list) = \
+                           __builtin_vfprintf;";
+    const CALLS: &str = "int f(const char *s, __builtin_va_list l) { return \
+                         (__builtin_vprintf)(s, l) + __builtin_printf(s); }";
+    let gcc = identity(CompilerIdentity::Gcc, CStandard::C17, true);
+    assert_eq!(error_count(ADDRESSES, gcc), 0);
+    assert_eq!(error_count(&STREAMS.replace("FILE *", "void *"), gcc), 0);
+    for compiler in [CompilerIdentity::Clang, CompilerIdentity::ClangCl] {
+        let clang = identity(compiler, CStandard::C17, true);
+        assert_eq!(error_count(ADDRESSES, clang), 5, "{compiler:?}");
+        assert_eq!(error_count(STREAMS, clang), 2);
+        assert_eq!(error_count(CALLS, clang), 0);
     }
 }

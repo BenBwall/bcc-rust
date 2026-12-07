@@ -568,6 +568,11 @@ pub(crate) enum BindingOrigin {
     User,
     Intrinsic(crate::builtins::BuiltinId),
     ImplicitOrdinary,
+    /// The implicit declaration of a library builtin's ordinary name, such
+    /// as an undeclared `strlen`. The compilers declare the builtin, not
+    /// the program: a later declaration of another type replaces it.
+    /// C99: §7.1.4p2, p. 167; PDF p. 179.
+    ImplicitLibrary,
     /// Unknown reserved names retain opaque signatures and bounded refusals.
     OpaqueIntrinsic,
 }

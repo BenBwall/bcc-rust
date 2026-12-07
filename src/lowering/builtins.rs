@@ -884,16 +884,6 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 );
                 Operand::Value(self.plain(Opcode::Or, first, second))
             },
-            // The operand, negated without overflow where it is negative:
-            // the result's unsigned type holds every magnitude.
-            | CommonBuiltin::UnsignedAbs => {
-                let arg = self.value(items[0], source)?;
-                let ty = self.draft.value_type(arg);
-                let zero = self.iconst(ty, 0);
-                let negative = self.icmp(IntCC::Slt, arg, zero);
-                let negated = self.plain(Opcode::Isub, zero, arg);
-                Operand::Value(self.choose(negative, negated, arg))
-            },
             | CommonBuiltin::Bswap(_) => {
                 let arg = self.value(items[0], source)?;
                 let ty = self.draft.value_type(arg);

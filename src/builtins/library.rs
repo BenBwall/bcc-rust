@@ -19,7 +19,10 @@ use super::{
     TypeRule,
 };
 use crate::{
-    configuration::Feature,
+    configuration::{
+        CStandard,
+        Feature,
+    },
     target::Scalar as S,
 };
 
@@ -336,12 +339,12 @@ pub(super) const BUILTINS: &[BuiltinDescriptor] = &[
         "__builtin_imaxabs",
         "imaxabs",
         Signature {
-            result:     T::IntMax(false),
-            parameters: &[T::IntMax(false)],
+            result:     T::IntMax,
+            parameters: &[T::IntMax],
             prototype:  true,
             variadic:   false,
         },
-        &[A::value(C::Parameter(T::IntMax(false)))],
+        &[A::value(C::Parameter(T::IntMax))],
     ),
     descriptor(
         Id::LibraryIndex,
@@ -1273,6 +1276,41 @@ pub(crate) fn extension_name(name: &str) -> bool {
             | "strndup"
             | "strnlen"
     )
+}
+
+/// The ISO C revision from which GCC 14 takes the ordinary name `name` of
+/// a library builtin as one in a strict ISO mode, such as `-std=c89`; in a
+/// GNU mode it takes every name. `None` is a name no revision has, a
+/// builtin in the GNU modes alone ([`extension_name`], and the `nan`
+/// functions of the interchange types). `builtins.def` sorts the names so:
+/// `DEF_LIB_BUILTIN` is C90's, and `DEF_C99_BUILTIN`, `DEF_C11_BUILTIN` and
+/// `DEF_C23_BUILTIN` are not builtins before that revision
+/// (`flag_no_nonansi_builtin`), which leaves `imaxabs`, `vsnprintf`,
+/// `llabs` and `sinf` the program's own under `-std=c89`. Clang 23 has no
+/// such classes: each library function it knows is one in every mode.
+/// C99: §7.1.3p1, p. 166; PDF p. 178 (reserved identifiers).
+pub(crate) fn strict_revision(name: &str) -> Option<CStandard> {
+    if matches!(name, "strdup" | "strndup") {
+        return Some(CStandard::C23);
+    }
+    if extension_name(name) || name.starts_with("nanf") && name != "nanf" {
+        return None;
+    }
+    Some(match name {
+        | "abort" | "abs" | "acos" | "asin" | "atan" | "atan2" | "calloc" | "ceil" | "cos"
+        | "cosh" | "exit" | "exp" | "fabs" | "floor" | "fmod" | "fprintf" | "fputc" | "fputs"
+        | "free" | "frexp" | "fwrite" | "isalnum" | "isalpha" | "iscntrl" | "isdigit"
+        | "isgraph" | "islower" | "isprint" | "ispunct" | "isspace" | "isupper" | "isxdigit"
+        | "labs" | "ldexp" | "log" | "log10" | "malloc" | "memchr" | "memcmp" | "memcpy"
+        | "memmove" | "memset" | "modf" | "pow" | "printf" | "putc" | "putchar" | "puts"
+        | "realloc" | "sin" | "sinh" | "sprintf" | "sqrt" | "strcat" | "strchr" | "strcmp"
+        | "strcpy" | "strcspn" | "strlen" | "strncat" | "strncmp" | "strncpy" | "strpbrk"
+        | "strrchr" | "strspn" | "strstr" | "tan" | "tanh" | "tolower" | "toupper"
+        | "vfprintf" | "vprintf" | "vsprintf" => CStandard::C89,
+        | "aligned_alloc" => CStandard::C11,
+        | "roundeven" | "roundevenf" | "roundevenl" => CStandard::C23,
+        | _ => CStandard::C99,
+    })
 }
 
 /// Whether the ordinary name `name` is a library builtin of GCC alone:

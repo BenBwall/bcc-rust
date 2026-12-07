@@ -1,5 +1,6 @@
 //! Intrinsic-only designators must reach a call through transparent syntax.
-//! Library aliases retain their ordinary function-address contract.
+//! GCC's library aliases retain their ordinary function-address contract;
+//! Clang's must be called directly too.
 //! GNU extension: GCC "Built-in Functions Provided by GCC" and "Other
 //! Builtins". <https://gcc.gnu.org/onlinedocs/gcc/Library-Builtins.html>
 //! <https://gcc.gnu.org/onlinedocs/gcc/Other-Builtins.html>
@@ -29,7 +30,8 @@ impl Analyzer<'_, '_, '_> {
     /// A linear pass over retained expressions marks immediate transparent
     /// children and callees. Only the outermost non-call use is diagnosed;
     /// both operands of a compile-time selection remain legal designators.
-    /// GNU extension: GCC manuals linked above; library aliases have addresses.
+    /// GNU extension: GCC manuals linked above; its library aliases have
+    /// addresses.
     pub(in crate::translation_phases::semantic_analysis) fn check_builtin_designators(&mut self) {
         let mut permitted = ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, self.scratch);
         for info in &self.expressions {
@@ -62,6 +64,16 @@ impl Analyzer<'_, '_, '_> {
                 | _ => {},
             }
         }
+        // Clang gives every `__builtin_` name its builtin function type,
+        // which only a call takes: `__builtin_vprintf` and `__builtin_memcpy`
+        // have no address there, though the library functions do
+        // (`Builtin::Context::isDirectlyAddressable` holds for the ordinary
+        // names alone). GCC's aliases designate the library function.
+        let clang = matches!(
+            self.context.configuration.compiler_identity(),
+            crate::configuration::CompilerIdentity::Clang
+                | crate::configuration::CompilerIdentity::ClangCl
+        );
         for index in 0..self.expressions.len() {
             let info = self.expressions[index];
             if info.category != ValueCategory::FunctionDesignator
@@ -75,6 +87,8 @@ impl Analyzer<'_, '_, '_> {
             if binding.origin.is_intrinsic()
                 && binding.origin.descriptor().is_none_or(|d| {
                     d.designator == crate::builtins::DesignatorPolicy::DirectCallOnly
+                        || (clang
+                            && d.availability.naming == crate::builtins::NamingPolicy::Reserved)
                 })
             {
                 self.error(

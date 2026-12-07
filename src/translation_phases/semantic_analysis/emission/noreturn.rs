@@ -123,7 +123,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                         BuiltinId::Unreachable | BuiltinId::LibraryAbort | BuiltinId::Longjmp
                     ),
                 | BindingOrigin::OpaqueIntrinsic => return false,
-                | BindingOrigin::User | BindingOrigin::ImplicitOrdinary =>
+                | BindingOrigin::User
+                | BindingOrigin::ImplicitOrdinary
+                | BindingOrigin::ImplicitLibrary =>
                     if data.kind == BindingKind::Function
                         && (self.functions.emission.noreturn.contains_key(&binding)
                             || self.library_does_not_return(binding))

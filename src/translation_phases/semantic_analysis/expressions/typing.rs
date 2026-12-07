@@ -3125,8 +3125,15 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 Duration::None,
                 None,
             );
+            let spelling = self.context.string_cache.at(name.name);
             self.bindings.last_mut().expect("implicit binding").origin =
-                super::super::BindingOrigin::ImplicitOrdinary;
+                if library.is_some() || self.library_builtin_name(spelling) {
+                    // Also a stream function Clang could not type for want
+                    // of `FILE`: its `int ()` is still the builtin's.
+                    super::super::BindingOrigin::ImplicitLibrary
+                } else {
+                    super::super::BindingOrigin::ImplicitOrdinary
+                };
             // GCC's sized atomic routines (`__atomic_load_4` and the like)
             // are built-ins GCC declares itself, so a call to one is no
             // implicit declaration.

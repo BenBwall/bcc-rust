@@ -91,16 +91,28 @@ impl Analyzer<'_, '_, '_> {
     /// Whether a function declaration of the ordinary name `spelling` can
     /// declare a library builtin, as an implicit declaration of it would
     /// ([`Self::implicit_library_type`]): a hosted library name that the
-    /// options leave a builtin, in a GNU mode if it is a POSIX or BSD one,
-    /// and under GCC's identity if only GCC knows it
-    /// ([`crate::builtins::gcc_name`]).
+    /// options leave a builtin, under GCC's identity if only GCC knows it
+    /// ([`crate::builtins::gcc_name`]), and one the language mode has. A
+    /// GNU mode has every name; a strict ISO mode has none of the POSIX
+    /// and BSD ones, and under GCC's identity only those of its own
+    /// revision ([`crate::builtins::strict_revision`]), so that `imaxabs`
+    /// and `vsnprintf` are a C89 program's own names.
+    /// C99: §7.1.3p1, p. 166; PDF p. 178.
     pub(in crate::translation_phases::semantic_analysis) fn library_builtin_name(
         &self,
         spelling: &str,
     ) -> bool {
         let configuration = self.context.configuration;
+        let gcc = configuration.compiler_identity() == crate::configuration::CompilerIdentity::Gcc;
+        let in_mode = configuration.gnu_extensions()
+            || if gcc {
+                crate::builtins::strict_revision(spelling)
+                    .is_some_and(|revision| configuration.standard() >= revision)
+            } else {
+                !crate::builtins::extension_name(spelling)
+            };
         self.library_name(spelling)
-            && (!crate::builtins::extension_name(spelling) || configuration.gnu_extensions())
+            && in_mode
             && (!crate::builtins::gcc_name(spelling)
                 || configuration.accepts(crate::configuration::Feature::GccOnlyBuiltins))
             && crate::builtins::ordinary(spelling).is_some()
@@ -173,8 +185,7 @@ impl Analyzer<'_, '_, '_> {
         match pattern {
             | T::Scalar(scalar) => scalar.spelling(),
             | T::Size => self.types.target.size_t.spelling(),
-            | T::IntMax(false) => self.types.target.intmax_t.spelling(),
-            | T::IntMax(true) => self.types.target.uintmax_t.spelling(),
+            | T::IntMax => self.types.target.intmax_t.spelling(),
             | T::Pointer(Scalar::Char, false) => "char *",
             | T::Pointer(Scalar::Char, true) => "const char *",
             | T::Pointer(_, false) => "void *",

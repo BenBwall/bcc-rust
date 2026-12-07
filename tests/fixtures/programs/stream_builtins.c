@@ -50,6 +50,10 @@ int main(void) {
     printf("fwrite_unlocked: %d\n", (int)__builtin_fwrite_unlocked("\nfw\n", 2, 2, out()));
     printf("imaxabs: %jd %jd %d\n", __builtin_imaxabs(most), __builtin_imaxabs(small),
            __builtin_imaxabs(-3) == 3);
+    /* A constant operand folds, so the call initializes a static object. */
+    static intmax_t folded = __builtin_imaxabs(-7);
+    static char sized[__builtin_imaxabs(-3)];
+    printf("folded: %jd %d\n", folded, (int)sizeof sized);
     /* The aliases are functions; GCC's stream parameter is a `void *`, so
        GCC 14 refuses `int (*)(const char *, FILE *)` here. */
     int (*put)(const char *, void *) = __builtin_fputs;

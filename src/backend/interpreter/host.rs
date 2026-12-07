@@ -1085,7 +1085,7 @@ fn external_type(
         | T::Scalar(S::Long | S::UnsignedLong) if long_width == 32 => Type::I32,
         | T::Scalar(S::Long | S::UnsignedLong | S::LongLong | S::UnsignedLongLong)
         | T::Size
-        | T::IntMax(_) => Type::I64,
+        | T::IntMax => Type::I64,
         | T::Scalar(S::Int128 | S::UnsignedInt128) => Type::I128,
         | T::Scalar(S::Float) => Type::F32,
         | T::Scalar(S::Double) => Type::F64,

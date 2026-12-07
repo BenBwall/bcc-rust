@@ -46,14 +46,7 @@ impl Analyzer<'_, '_, '_> {
         match pattern {
             | SignatureType::Scalar(scalar) => self.types.scalar(scalar),
             | SignatureType::Size => self.types.scalar(self.types.target.size_t),
-            | SignatureType::IntMax(unsigned) => {
-                let target = self.types.target;
-                self.types.scalar(if unsigned {
-                    target.uintmax_t
-                } else {
-                    target.intmax_t
-                })
-            },
+            | SignatureType::IntMax => self.types.scalar(self.types.target.intmax_t),
             | SignatureType::Unsigned(bits) => {
                 let scalar = match bits {
                     | 16 => Scalar::UnsignedShort,

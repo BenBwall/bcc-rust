@@ -65,6 +65,7 @@ pub(crate) use library::{
     extension_name,
     gcc_name,
     ordinary,
+    strict_revision,
 };
 pub(crate) use math::computes_without_errno;
 #[cfg(test)]
