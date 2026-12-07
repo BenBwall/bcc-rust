@@ -1,0 +1,34 @@
+sema-fallthrough-placement-gcc.c: In function 'f':
+sema-fallthrough-placement-gcc.c:8:5: warning: this statement may fall through [-Wimplicit-fallthrough=]
+    8 |     g(2);
+      |     ^~~~
+sema-fallthrough-placement-gcc.c:9:3: note: here
+    9 |   case 2:
+      |   ^~~~
+sema-fallthrough-placement-gcc.c:7:5: warning: attribute 'fallthrough' not preceding a case label or default label
+    7 |     __attribute__((fallthrough));
+      |     ^~~~~~~~~~~~~
+sema-fallthrough-placement-gcc.c:11:5: warning: attribute 'fallthrough' not preceding a case label or default label
+   11 |     __attribute__((fallthrough));
+      |     ^~~~~~~~~~~~~
+sema-fallthrough-placement-gcc.c:25:5: warning: this statement may fall through [-Wimplicit-fallthrough=]
+   25 |     g(4);
+      |     ^~~~
+sema-fallthrough-placement-gcc.c:26:3: note: here
+   26 |   case 4:
+      |   ^~~~
+sema-fallthrough-placement-gcc.c:19:17: warning: attribute 'fallthrough' not preceding a case label or default label
+   19 |     while (x) { __attribute__((fallthrough)); }
+      |                 ^~~~~~~~~~~~~
+sema-fallthrough-placement-gcc.c:23:5: warning: attribute 'fallthrough' not preceding a case label or default label
+   23 |     __attribute__((fallthrough));
+      |     ^~~~~~~~~~~~~
+sema-fallthrough-placement-gcc.c:27:7: warning: attribute 'fallthrough' not preceding a case label or default label
+   27 |     { __attribute__((fallthrough)); }
+      |       ^~~~~~~~~~~~~
+sema-fallthrough-placement-gcc.c:3:3: error: invalid use of attribute 'fallthrough'
+    3 |   __attribute__((fallthrough));
+      |   ^~~~~~~~~~~~~
+sema-fallthrough-placement-gcc.c:30:14: error: invalid use of attribute 'fallthrough'
+   30 |   for (;;) { __attribute__((fallthrough)); }
+      |              ^~~~~~~~~~~~~

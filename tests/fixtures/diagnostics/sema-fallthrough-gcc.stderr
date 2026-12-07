@@ -1,0 +1,91 @@
+sema-fallthrough-gcc.c: In function 'f':
+sema-fallthrough-gcc.c:7:8: warning: this statement may fall through [-Wimplicit-fallthrough=]
+    7 |     if (c) g(1);
+      |        ^
+sema-fallthrough-gcc.c:8:3: note: here
+    8 |   case 2:
+      |   ^~~~
+sema-fallthrough-gcc.c:9:8: warning: this statement may fall through [-Wimplicit-fallthrough=]
+    9 |     if (c) g(1); else g(2);
+      |        ^
+sema-fallthrough-gcc.c:10:3: note: here
+   10 |   case 3:
+      |   ^~~~
+sema-fallthrough-gcc.c:11:8: warning: this statement may fall through [-Wimplicit-fallthrough=]
+   11 |     if (c && d) g(1);
+      |        ^
+sema-fallthrough-gcc.c:12:3: note: here
+   12 |   case 4:
+      |   ^~~~
+sema-fallthrough-gcc.c:13:8: warning: this statement may fall through [-Wimplicit-fallthrough=]
+   13 |     if (c) ; else g(2);
+      |        ^
+sema-fallthrough-gcc.c:14:3: note: here
+   14 |   case 5:
+      |   ^~~~
+sema-fallthrough-gcc.c:15:8: warning: this statement may fall through [-Wimplicit-fallthrough=]
+   15 |     if (c) {}
+      |        ^
+sema-fallthrough-gcc.c:16:3: note: here
+   16 |   case 6:
+      |   ^~~~
+sema-fallthrough-gcc.c:19:8: warning: this statement may fall through [-Wimplicit-fallthrough=]
+   19 |     if (c) break;
+      |        ^
+sema-fallthrough-gcc.c:20:3: note: here
+   20 |   case 8:
+      |   ^~~~
+sema-fallthrough-gcc.c:21:8: warning: this statement may fall through [-Wimplicit-fallthrough=]
+   21 |     if (c) g(1); else break;
+      |        ^
+sema-fallthrough-gcc.c:22:3: note: here
+   22 |   case 9:
+      |   ^~~~
+sema-fallthrough-gcc.c:23:8: warning: this statement may fall through [-Wimplicit-fallthrough=]
+   23 |     if (c) goto out;
+      |        ^
+sema-fallthrough-gcc.c:24:3: note: here
+   24 |   case 10:
+      |   ^~~~
+sema-fallthrough-gcc.c:25:8: warning: this statement may fall through [-Wimplicit-fallthrough=]
+   25 |     if (0) g(1);
+      |        ^
+sema-fallthrough-gcc.c:26:3: note: here
+   26 |   case 11:
+      |   ^~~~
+sema-fallthrough-gcc.c:27:12: warning: this statement may fall through [-Wimplicit-fallthrough=]
+   27 |     if (1) g(1);
+      |            ^~~~
+sema-fallthrough-gcc.c:28:3: note: here
+   28 |   case 12:
+      |   ^~~~
+sema-fallthrough-gcc.c:29:8: warning: this statement may fall through [-Wimplicit-fallthrough=]
+   29 |     if (0) g(1); else g(2);
+      |        ^
+sema-fallthrough-gcc.c:30:3: note: here
+   30 |   case 13:
+      |   ^~~~
+sema-fallthrough-gcc.c:31:8: warning: this statement may fall through [-Wimplicit-fallthrough=]
+   31 |     if (1) g(1); else g(2);
+      |        ^
+sema-fallthrough-gcc.c:32:3: note: here
+   32 |   case 14:
+      |   ^~~~
+sema-fallthrough-gcc.c:35:8: warning: this statement may fall through [-Wimplicit-fallthrough=]
+   35 |     if (c) die();
+      |        ^
+sema-fallthrough-gcc.c:36:3: note: here
+   36 |   case 16:
+      |   ^~~~
+sema-fallthrough-gcc.c:39:14: warning: this statement may fall through [-Wimplicit-fallthrough=]
+   39 |     c ? g(1) : g(2);
+      |     ~~~~~~~~~^~~~~~
+sema-fallthrough-gcc.c:40:3: note: here
+   40 |   case 18:
+      |   ^~~~
+sema-fallthrough-gcc.c:41:7: warning: this statement may fall through [-Wimplicit-fallthrough=]
+   41 |     c && (g(1), 1);
+      |     ~~^~~~~~~~~~~~
+sema-fallthrough-gcc.c:42:3: note: here
+   42 |   case 19:
+      |   ^~~~

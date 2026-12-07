@@ -1,0 +1,43 @@
+sema-fallthrough-loops-gcc.c: In function 'f':
+sema-fallthrough-loops-gcc.c:6:15: warning: this statement may fall through [-Wimplicit-fallthrough=]
+    6 |     while (0) g(1);
+      |               ^~~~
+sema-fallthrough-loops-gcc.c:7:3: note: here
+    7 |   case 2:
+      |   ^~~~
+sema-fallthrough-loops-gcc.c:10:19: warning: this statement may fall through [-Wimplicit-fallthrough=]
+   10 |     for (c = 0; c < 3; c++) { if (d) continue; g(3); }
+      |                 ~~^~~
+sema-fallthrough-loops-gcc.c:11:3: note: here
+   11 |   case 4:
+      |   ^~~~
+sema-fallthrough-loops-gcc.c:12:42: warning: this statement may fall through [-Wimplicit-fallthrough=]
+   12 |     do { if (d) continue; g(4); } while (c);
+      |                                          ^
+sema-fallthrough-loops-gcc.c:13:3: note: here
+   13 |   case 5:
+      |   ^~~~
+sema-fallthrough-loops-gcc.c:14:10: warning: this statement may fall through [-Wimplicit-fallthrough=]
+   14 |     do { g(5); } while (0);
+      |          ^~~~
+sema-fallthrough-loops-gcc.c:15:3: note: here
+   15 |   case 6:
+      |   ^~~~
+sema-fallthrough-loops-gcc.c:20:32: warning: this statement may fall through [-Wimplicit-fallthrough=]
+   20 |     if (c && d) return 1; else g(8);
+      |                                ^~~~
+sema-fallthrough-loops-gcc.c:21:3: note: here
+   21 |   case 9:
+      |   ^~~~
+sema-fallthrough-loops-gcc.c:22:11: warning: this statement may fall through [-Wimplicit-fallthrough=]
+   22 |     if (c || d) return 9;
+      |         ~~^~~~
+sema-fallthrough-loops-gcc.c:23:3: note: here
+   23 |   case 10:
+      |   ^~~~
+sema-fallthrough-loops-gcc.c:26:15: warning: this statement may fall through [-Wimplicit-fallthrough=]
+   26 |     for (;0;) g(11);
+      |               ^~~~~
+sema-fallthrough-loops-gcc.c:27:3: note: here
+   27 |   case 12:
+      |   ^~~~

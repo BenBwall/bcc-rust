@@ -1,0 +1,55 @@
+sema-fallthrough-comments-gcc.c: In function 'f':
+sema-fallthrough-comments-gcc.c:17:5: warning: this statement may fall through [-Wimplicit-fallthrough=]
+   17 |     g(1);
+      |     ^~~~
+sema-fallthrough-comments-gcc.c:19:3: note: here
+   19 |   case 6:
+      |   ^~~~
+sema-fallthrough-comments-gcc.c:20:5: warning: this statement may fall through [-Wimplicit-fallthrough=]
+   20 |     g(1);
+      |     ^~~~
+sema-fallthrough-comments-gcc.c:22:3: note: here
+   22 |   case 7:
+      |   ^~~~
+sema-fallthrough-comments-gcc.c:26:5: warning: this statement may fall through [-Wimplicit-fallthrough=]
+   26 |     g(1);
+      |     ^~~~
+sema-fallthrough-comments-gcc.c:28:3: note: here
+   28 |   case 9:
+      |   ^~~~
+sema-fallthrough-comments-gcc.c:40:20: warning: this statement may fall through [-Wimplicit-fallthrough=]
+   40 |     /* FALLTHRU */ g(2);
+      |                    ^~~~
+sema-fallthrough-comments-gcc.c:41:3: note: here
+   41 |   case 13:
+      |   ^~~~
+sema-fallthrough-comments-gcc.c:50:5: warning: this statement may fall through [-Wimplicit-fallthrough=]
+   50 |     g(1);
+      |     ^~~~
+sema-fallthrough-comments-gcc.c:52:3: note: here
+   52 |   case 17:
+      |   ^~~~
+sema-fallthrough-comments-gcc.c:53:5: warning: this statement may fall through [-Wimplicit-fallthrough=]
+   53 |     g(1);
+      |     ^~~~
+sema-fallthrough-comments-gcc.c:55:3: note: here
+   55 |   case 18:
+      |   ^~~~
+sema-fallthrough-comments-gcc.c:62:7: warning: this statement may fall through [-Wimplicit-fallthrough=]
+   62 |     { g(1); /* FALLTHRU */ }
+      |       ^~~~
+sema-fallthrough-comments-gcc.c:63:3: note: here
+   63 |   case 21:
+      |   ^~~~
+sema-fallthrough-comments-gcc.c:66:8: warning: this statement may fall through [-Wimplicit-fallthrough=]
+   66 |     if (x) { g(1); /* fallthrough */ } else { g(2); }
+      |        ^
+sema-fallthrough-comments-gcc.c:67:3: note: here
+   67 |   case 23:
+      |   ^~~~
+sema-fallthrough-comments-gcc.c:68:5: warning: this statement may fall through [-Wimplicit-fallthrough=]
+   68 |     g(1);
+      |     ^~~~
+sema-fallthrough-comments-gcc.c:71:3: note: here
+   71 |   case 24:
+      |   ^~~~

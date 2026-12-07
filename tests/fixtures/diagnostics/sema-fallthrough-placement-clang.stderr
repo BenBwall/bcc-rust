@@ -1,0 +1,18 @@
+sema-fallthrough-placement-clang.c:18:14: warning: unknown attribute ignored: `clang::fallthrough` [-Wunknown-attributes]
+   18 |     [[clang::fallthrough]];
+      |              ^~~~~~~~~~~
+sema-fallthrough-placement-clang.c:19:3: warning: unannotated fall-through between switch labels [-Wimplicit-fallthrough]
+   19 |   case 6:
+      |   ^
+sema-fallthrough-placement-clang.c:19:3: note: insert '__attribute__((fallthrough));' to silence this warning
+   19 |   case 6:
+      |   ^
+      |   __attribute__((fallthrough)); 
+sema-fallthrough-placement-clang.c:19:3: note: insert 'break;' to avoid fall-through
+   19 |   case 6:
+      |   ^
+      |   break; 
+sema-fallthrough-placement-clang.c:30:5: error: fallthrough annotation does not directly precede switch label
+   30 |     __attribute__((fallthrough));
+      |     ^
+2 warnings and 1 error generated.

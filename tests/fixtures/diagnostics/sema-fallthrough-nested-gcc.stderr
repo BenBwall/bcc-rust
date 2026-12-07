@@ -1,0 +1,73 @@
+sema-fallthrough-nested-gcc.c: In function 'f':
+sema-fallthrough-nested-gcc.c:29:26: warning: this statement may fall through [-Wimplicit-fallthrough=]
+   29 |     switch (n) { case 1: g(1); case 2: g(2); }
+      |                          ^~~~
+sema-fallthrough-nested-gcc.c:29:32: note: here
+   29 |     switch (n) { case 1: g(1); case 2: g(2); }
+      |                                ^~~~
+sema-fallthrough-nested-gcc.c:5:10: warning: this statement may fall through [-Wimplicit-fallthrough=]
+    5 |     do { g(0);
+      |          ^~~~
+sema-fallthrough-nested-gcc.c:6:3: note: here
+    6 |   case 1: g(1);
+      |   ^~~~
+sema-fallthrough-nested-gcc.c:6:11: warning: this statement may fall through [-Wimplicit-fallthrough=]
+    6 |   case 1: g(1);
+      |           ^~~~
+sema-fallthrough-nested-gcc.c:7:3: note: here
+    7 |   case 2: g(2);
+      |   ^~~~
+sema-fallthrough-nested-gcc.c:8:14: warning: this statement may fall through [-Wimplicit-fallthrough=]
+    8 |     } while (--n);
+      |              ^~
+sema-fallthrough-nested-gcc.c:9:3: note: here
+    9 |   case 3:
+      |   ^~~~
+sema-fallthrough-nested-gcc.c:13:7: warning: this statement may fall through [-Wimplicit-fallthrough=]
+   13 |       g(2);
+      |       ^~~~
+sema-fallthrough-nested-gcc.c:14:3: note: here
+   14 |   case 5: g(3);
+      |   ^~~~
+sema-fallthrough-nested-gcc.c:14:11: warning: this statement may fall through [-Wimplicit-fallthrough=]
+   14 |   case 5: g(3);
+      |           ^~~~
+sema-fallthrough-nested-gcc.c:16:3: note: here
+   16 |   case 6:
+      |   ^~~~
+sema-fallthrough-nested-gcc.c:17:7: warning: this statement may fall through [-Wimplicit-fallthrough=]
+   17 |     { g(1);
+      |       ^~~~
+sema-fallthrough-nested-gcc.c:18:9: note: here
+   18 |       { case 7: g(2); }
+      |         ^~~~
+sema-fallthrough-nested-gcc.c:18:17: warning: this statement may fall through [-Wimplicit-fallthrough=]
+   18 |       { case 7: g(2); }
+      |                 ^~~~
+sema-fallthrough-nested-gcc.c:19:7: note: here
+   19 |       case 8: g(3);
+      |       ^~~~
+sema-fallthrough-nested-gcc.c:19:15: warning: this statement may fall through [-Wimplicit-fallthrough=]
+   19 |       case 8: g(3);
+      |               ^~~~
+sema-fallthrough-nested-gcc.c:21:3: note: here
+   21 |   case 9:
+      |   ^~~~
+sema-fallthrough-nested-gcc.c:22:5: warning: this statement may fall through [-Wimplicit-fallthrough=]
+   22 |     g(1);
+      |     ^~~~
+sema-fallthrough-nested-gcc.c:24:3: note: here
+   24 |   case 10: g(2);
+      |   ^~~~
+sema-fallthrough-nested-gcc.c:27:12: warning: this statement may fall through [-Wimplicit-fallthrough=]
+   27 |     while (n) { g(1); break; case 12: g(2); }
+      |            ^
+sema-fallthrough-nested-gcc.c:28:3: note: here
+   28 |   case 13:
+      |   ^~~~
+sema-fallthrough-nested-gcc.c:29:5: warning: this statement may fall through [-Wimplicit-fallthrough=]
+   29 |     switch (n) { case 1: g(1); case 2: g(2); }
+      |     ^~~~~~
+sema-fallthrough-nested-gcc.c:30:3: note: here
+   30 |   default:
+      |   ^~~~~~~
