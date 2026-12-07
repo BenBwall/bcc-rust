@@ -22,7 +22,7 @@ before a user's label. The `-pragma-` pair pins `ignored`, `error` and
 for byte in C's locale. The Clang ones match Clang 23.1.5 byte for byte but
 for the ranges of a `-Wunused-value` warning in `sema-fallthrough-clang` and
 the words and place of the unknown attribute warning in the placement one.
-`tests/integration/implicit_fallthrough.rs` compares some 170 single forms,
+`tests/integration/implicit_fallthrough.rs` compares 163 single forms,
 the options that enable and promote the warning, and GCC's comments at each
 level from 0 to 5, with the bundled Clang and, where the host has it, GCC 13.
 
