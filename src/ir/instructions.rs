@@ -85,6 +85,17 @@ pub(crate) enum InstData {
         query: ObjectSizeQuery,
         ptr:   Value,
     },
+    /// `is_constant value`, an `i1`: whether the optimizer found `value`,
+    /// an integer or a float, to be a constant. `false` is always a valid
+    /// answer, and the only one outside the optimizer: `fold` answers
+    /// `true` once the operand is a constant, after inlining and constant
+    /// propagation, and every query still open when the pipeline ends
+    /// becomes `false` (`optimizer::resolve_constant_queries`). Lowering
+    /// emits it only for a module the optimizer will run on.
+    /// GNU extension: GCC manual, "Other Builtins", `__builtin_constant_p`.
+    IsConstant {
+        arg: Value,
+    },
     /// `select cond, a, b`.
     Select {
         ty:   Type,
@@ -222,6 +233,7 @@ impl InstData {
             | Self::VaArgAggregate { .. } => Opcode::VaArgAggregate,
             | Self::IntCompare { .. } => Opcode::Icmp,
             | Self::ObjectSize { .. } => Opcode::ObjectSize,
+            | Self::IsConstant { .. } => Opcode::IsConstant,
             | Self::FloatCompare { .. } => Opcode::Fcmp,
             | Self::Select { .. } => Opcode::Select,
             | Self::StackAddr { .. } => Opcode::StackAddr,
@@ -415,6 +427,8 @@ named! {
         Subobject = "subobject",
         /// See [`InstData::ObjectSize`].
         ObjectSize = "object_size",
+        /// See [`InstData::IsConstant`].
+        IsConstant = "is_constant",
         Atomic = "atomic",
         Load = "load",
         Store = "store",
@@ -546,6 +560,7 @@ impl Opcode {
                 | Self::BlockAddr
                 | Self::PtrAdd
                 | Self::Subobject
+                | Self::IsConstant
                 | Self::Copy
                 | Self::Fill
                 | Self::Trampoline

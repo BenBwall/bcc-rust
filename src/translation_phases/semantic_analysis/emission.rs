@@ -31,7 +31,8 @@
 //! is not.
 //!
 //! Read [`State`], then `switches.rs`, `insertion.rs`, `noreturn.rs`,
-//! `folding.rs`, `gcc_folding.rs` and `labels.rs`.
+//! `folding.rs`, `gcc_folding.rs` and `labels.rs`. `late_query.rs` holds the
+//! form of a `__builtin_constant_p` operand the optimizer may be asked about.
 //!
 //! C99: §6.8.4.2 paragraphs 4-5, p. 134; PDF p. 146 (switch selection);
 //! §6.8.6.3 paragraph 2, p. 138; PDF p. 150 (break); §6.8.3 paragraph 2,
@@ -47,6 +48,7 @@ mod folding;
 mod gcc_folding;
 mod initializers;
 mod insertion;
+mod late_query;
 mod noreturn;
 mod switches;
 

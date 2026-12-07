@@ -406,6 +406,11 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
                                 == CompilerIdentity::Gcc
                                 && self.pragma_names()[0] != Some("FLOAT_CONST_DECIMAL64") =>
                         {
+                            // GCC ignores `FENV_ACCESS` and warns; the program
+                            // that asks for the flags still gets code that
+                            // keeps them.
+                            self.context.fenv_access |=
+                                self.pragma_names() == [Some("FENV_ACCESS"), Some("ON")];
                             let second = self.pragma_names()[0]
                                 .map(|name| self.context.diagnostic_text(name));
                             self.gcc_ignored_pragma(token, second);
@@ -416,6 +421,7 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
                             break 'base;
                         },
                         | "STDC" => {
+                            let fenv_access;
                             match Self::next_ignore_whitespace(&mut self.tokenizer, self.context) {
                                 | Some(token) if token.kind == PreprocessorTokenType::Newline => {
                                     consumed_newline = true;
@@ -428,6 +434,7 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
                                 },
                                 | Some(token) => {
                                     let s = self.context.string_cache.at(token.contents);
+                                    fenv_access = token.kind.is_identifier() && s == "FENV_ACCESS";
                                     if !token.kind.is_identifier()
                                         || !matches!(
                                             s,
@@ -487,6 +494,7 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
                                             );
                                         break 'base;
                                     }
+                                    self.context.fenv_access |= fenv_access && s == "ON";
                                 },
                                 | None => {
                                     let source_vectors = self.current_location();

@@ -278,3 +278,75 @@ block0(v0: i8):
         &text.replace("udiv", "sdiv").replace("urem", "srem"),
     );
 }
+
+/// Each arm of `brif v0` branches on `v0` again and knows the answer.
+#[test]
+fn a_branch_below_an_edge_of_its_condition_is_decided() {
+    let input = "\
+function @f(i1, i32) -> i32 external {
+block0(v0: i1, v1: i32):
+    brif v0, block1, block2
+block1:
+    brif v0, block3, block4
+block2:
+    brif v0, block3, block4
+block3:
+    return v1
+block4:
+    v2 = iconst.i32 0
+    return v2
+}
+";
+    let expected = "\
+function @f(i1, i32) -> i32 external {
+block0(v0: i1, v1: i32):
+    brif v0, block1, block2
+block1:
+    jump block3
+block2:
+    jump block4
+block3:
+    return v1
+block4:
+    v2 = iconst.i32 0
+    return v2
+}
+";
+    assert_passes(&[Pass::KnownBits], input, expected);
+}
+
+/// `block2` is reached with `v0` false and with `v0` true.
+#[test]
+fn a_branch_at_a_join_is_not_decided() {
+    let input = "\
+function @f(i1, i1, i32) -> i32 external {
+block0(v0: i1, v1: i1, v2: i32):
+    brif v0, block1, block2
+block1:
+    brif v1, block2, block3
+block2:
+    brif v0, block3, block4
+block3:
+    return v2
+block4:
+    v3 = iconst.i32 0
+    return v3
+}
+";
+    let expected = "\
+function @f(i1, i1, i32) -> i32 external {
+block0(v0: i1, v1: i1, v2: i32):
+    brif v0, block1, block2
+block1:
+    brif v1, block2, block3
+block2:
+    brif v0, block3, block4
+block3:
+    return v2
+block4:
+    v3 = iconst.i32 0
+    return v3
+}
+";
+    assert_passes(&[Pass::KnownBits], input, expected);
+}

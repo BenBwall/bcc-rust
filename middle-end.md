@@ -208,6 +208,7 @@ icmp <eq|ne|slt|sle|sgt|sge|ult|ule|ugt|uge>  → i1
 fcmp <oeq|one|olt|ole|ogt|oge|ord|ueq|une|ult|ule|ugt|uge|uno>  → i1
 select cond, a, b
 freeze v
+is_constant v                                 → i1   (GCC constant query)
 ```
 
 Conversions: `zext sext trunc fpext fptrunc fptosi fptoui sitofp uitofp ptrtoint
@@ -321,6 +322,96 @@ subobject at the call, so glibc's mode 1 checks (`strcpy`, `snprintf` at
 (`read`) are answered by semantic analysis at the call, which sees no
 allocation.
 GNU extension: [GCC Object Size Checking](https://gcc.gnu.org/onlinedocs/gcc/Object-Size-Checking.html).
+
+**Constant queries.** `is_constant v` is GCC's `__builtin_constant_p` asked
+of an integer or floating IR value, for the optimizer to answer after
+inlining and constant propagation: GCC folds the builtin that late when it
+optimizes, and Clang emits `llvm.is.constant`, which LLVM folds as late.
+Its result is not a function of the operand's value: `false` is always a
+correct answer, and `true` is one only where the compiler has made the
+operand a constant. `fold` answers `true` once the operand is an `iconst`,
+an `fconst` or an instruction folded to one; nothing else answers, so a
+query copied by inlining stays open in each copy.
+`optimizer::resolve_constant_queries` (`optimizer/constant_query.rs`) closes
+the rest before ABI lowering, after the always-inline expansion and before
+the object-size answers. Closing is mandatory lowering, as LLVM's
+`LowerConstantIntrinsics` is, not an optimization: it runs under every
+`--passes` list and `--opt-bisect-limit`, is counted neither as a rewrite nor
+in `--time-passes`, and does only what an answer decides. Each query is
+`true` if its operand is a constant as the IR stands, else `false`; the
+instructions and branches that use an answer fold, and those that use what
+that folded; a block parameter that receives one constant on every edge
+left into it, where an answer removed one of its edges or passes it a value,
+becomes that constant and its uses fold too (`__builtin_constant_p (x) ? f
+() : 0` is 0 below the join, so a call it guards goes, and so is a join
+further down that receives that 0 on every edge left); the blocks this cuts
+off go, and no other: a block nothing reached before stays for
+`simplify-cfg`, with every block it still branches to, and where such a
+block uses a value defined in a block that goes, the use becomes poison,
+since it never runs; and the instructions this leaves unused go, starting
+from the operands of what was folded or removed (the query's operand
+first). A query in a block nothing reaches is answered too, and nothing
+there folds. Nothing else changes: in
+`__builtin_constant_p (x) + x * 0` under `--opt-bisect-limit=0` the query
+becomes zero and the sum becomes the product, which stays, because folding
+`x * 0` is `fold`'s rewrite. The interpreter and every back end give `false`
+for one left in hand-written text.
+
+Lowering emits the instruction only for a module the bcc optimizer will run
+on (`--opt=bcc`, without `-fsanitize` checks), and only for a query that
+semantic analysis marks as answered late (`ExpressionInfo::late_query`): in
+function code, of a real arithmetic operand that is no constant to the front
+end and whose value lowering can compute where the source evaluates nothing.
+The builtin never evaluates its operand, but an `is_constant` needs the
+operand as an IR value, so lowering computes it into the query's block; that
+is the source's meaning only if the computation can be neither observed nor
+fail, whether it is later removed or stays. One predicate decides
+(`Analyzer::speculatable_query_operand`,
+`semantic_analysis/emission/late_query.rs`), by the operand's form:
+
+```text
+late (is_constant)                         early (the front end's answer)
+  integer constant expressions               a call, `pure` and `const` ones and builtins included
+  floating constants                         `&&`, `||`, `?:`, a statement expression
+  parameters, automatic objects, statics     `*p`, `p->m`, `a[i]`, an object with external
+    without external linkage, members          linkage, a thread-local, volatile, atomic or
+    of such structures, `"hi"[0]`              register object
+  + - ~ !  casts                             `/` and `%` by anything but such a constant
+  * + - << >> < > <= >= == != & ^ |          a variably modified type (`sizeof (int[n])`)
+  / % by a constant not 0 (nor -1 where      a pointer, complex, 16-bit floating, `_Float128` or
+    the division is signed),                   wider-than-128-bit operand
+    or of floating operands                  a `weakref` object, whose address may be null
+  a comma of two such operands               any floating type where the floating environment is
+                                               observable; everything under `-ftrapv`
+```
+
+Semantic analysis marks the query by that predicate and lowering emits the
+instruction for exactly the marked queries; in debug builds lowering asserts
+that the operand added only constants, stack addresses, non-volatile loads,
+comparisons, conversions and non-trapping arithmetic, all to the current
+block. Every other operand keeps the answer it had before queries were
+answered late. That is zero where GCC and Clang may say one: for a function
+inlined with a constant argument, GCC 13.3 and Clang 23 at `-O1` answer one
+for `x ? 3 : 4`, `x && 1`, `100 / x`, `({ x + 1; })`, `__builtin_expect (x,
+1)`, a `const` inline function's call, `*p` and `a[0]`, and Clang also for a
+`pure` call and `sizeof (int[x])` (GCC: zero); bcc answers zero for each, which is always a valid
+answer. In return `__builtin_constant_p (({ while (*p) {} 1; }))` does not run
+its loop, `__builtin_constant_p (f (123))` leaves no call of `f` to link, and
+`__builtin_constant_p (sizeof *(int (*)[++a]) 0)` does not increment `a`, at
+any optimization setting. Under GCC's rules the queries
+GCC answers zero even when optimizing stay zero: a compound literal read and
+an overflowed floating conversion. Everywhere else the builtin is
+the front end's constant: without the optimizer (as `gcc -O0` and
+`clang -O0` answer zero), in a constant expression (an array bound, a case
+label, a static initializer), and for LLVM's own optimizer arms
+(`--llvm-opt` without `--opt=bcc`), which therefore still see zero where
+Clang's pipeline would fold `llvm.is.constant`. An operator around such a
+query (`!__builtin_constant_p (x)`) is evaluated as written rather than
+folded with zero. What is not answered: a query in a callee the inliner
+refuses (its size is counted with both arms still present, a recursive or
+variadic callee), and a constant that only a pass after the last one would
+reach, since closing folds nothing of its own.
+GNU extension: [GCC Other Builtins](https://gcc.gnu.org/onlinedocs/gcc/Other-Builtins.html), `__builtin_constant_p`.
 
 Atomic memory operations carry their operation, success and failure orders,
 alignment and volatile flag in one 16-byte instruction record. Operands live in
@@ -587,6 +678,26 @@ same kind, not itself an alias; the alias has no body or initializer), a
 section, `used` retention and `hidden`/`protected` visibility. Constructors
 and destructors are parameterless defined functions with a 16-bit priority,
 kept in registration order. See [GNU entity attributes](#gnu-entity-attributes-2026-10-14).
+
+A symbol is interposable when the linker or the loader may bind it to another
+definition than this module's, or to none (`Module::is_interposable`): a weak,
+select-any, link-once or common symbol, a declaration, and, in a module whose
+definitions are preemptible, an external definition of default visibility.
+Lowering calls `Module::set_preemptible_definitions` for ELF code a shared
+library can contain (`-fpic`, `-fPIC`) or that bcc links into one (`-shared`,
+whatever model compiled it; `CodeOptions::interposable_definitions`): the
+executable, or a library loaded earlier, may define the same name, and every
+reference then binds to that definition. The LLVM back end cannot mark a
+definition `dso_local` and always reaches it through the GOT; the native back
+end does only for `-fpic` and `-fPIC`, so its executable code that refers to
+such a definition does not link into a library, as GCC's and Clang's does not.
+An ELF executable (`-fpie`, `-fno-pic`), COFF and WebAssembly bind a module's
+references to its own definitions. An alias is judged by its own linkage and
+visibility: it is one more symbol at its target's address. What the optimizer
+reads from a definition (a constant initializer, an object's size) it reads
+only through a symbol that is not interposable; the textual form does not carry
+the flag, which tests set on the parsed module. Relocations of an initializer
+are held in order of offset.
 
 File-scope GNU basic assembly (`__asm__("...")` outside a function) is kept as
 module assembly: one text block per `asm`, in source order. It prints as
@@ -1284,11 +1395,71 @@ its memory and every write, so the copy out still moves exact bytes, and its
 loads read promoted shadow fields. Bytes of a slot that reaches a copy out but
 that no access covers become integer fields, so fills and copies carry them.
 
-`combine` rewrites short integer chains: booleans and their zero extensions
+`fold` computes integer operations on constants with the IR's poison rules
+and applies the identities of one operand. Besides `x + 0` and the like, a
+shift of zero (`0 << x`, `0 >> x`) is zero and an arithmetic right shift of
+all ones is all ones: a count of the width or more makes the shift poison,
+as a violated `nsw`, `nuw` or `exact` does, and the constant refines poison.
+`is_constant` of a constant is `true`. Floating arithmetic is not folded.
+
+`combine` rewrites short chains: booleans and their zero extensions
 compared with 0 or 1, negated comparisons, branch conditions and select
 conditions, boolean selects of constants, two constant bounds of one value
 joined by `and`, `or` or the lowered `&&`/`||` selects (one unsigned
-comparison of `x - lo`), and nested additions of constants.
+comparison of `x - lo`), and nested additions of constants. Its comparison
+rules (`combine/compare.rs`) read a condition as the set of relations it
+accepts between its operands: less, equal, greater, and for floating
+operands unordered. Two comparisons of one operand pair joined by `and`,
+`or` or the `&&`/`||` selects are then the comparison accepting the
+intersection or union, or a constant: `x < y && x > y` is `false`,
+`x <= y || y < x` is `true`, `x <= y && x != y` is `x < y`. A NaN is the
+unordered relation, which the ordered conditions reject and the unordered
+ones accept, so `x == y && x != y` is `false` for floats (`oeq` and `une`
+share nothing) while `x < y || x >= y` is `fcmp ord`, not `true`; signed
+zeros need no case, since both comparisons see the same operands. A
+comparison is poison exactly when an operand is, so the pair and its
+replacement are poison together. With a constant: a zero extension compares
+as its operand or is decided when the constant is outside the operand's
+range, `x + c1 == c2` is `x == c2 - c1` (addition of a constant is a
+bijection in wrapping arithmetic, and with `nsw` the sum is poison where it
+wraps) where the comparison is the sum's one use, as in LLVM, since
+otherwise both `x` and the sum stay live, and an ordering bound at the
+end of the type's range is decided or an equality (`x <u 0` is `false`,
+`x >u 0` is `x != 0`). A floating
+comparison with a NaN constant is decided, two `f32` or `f64` constants
+compare exactly, the negation of an `fcmp` is its inverse condition
+(`!(x < y)` is `uge`), and the result of the C library's `fabs`, `fabsf` or
+`fabsl` is never less than zero, so `fabs (x) < 0` is `false` and
+its inverse, `fcmp uge`, `true`: the callee must be an external function
+of that name and type that the module does not define and that
+`-fno-builtin` or `-ffreestanding` does not hand to the program (C99
+§7.12.7.2; `fabs (-0)` is +0 and `fabs (NaN)` a NaN, annex F.9.4.2). The
+floating rules remove comparisons and with them the invalid exception of an
+ordered comparison of a NaN, which the IR does not model; they do not apply
+in a module whose floating environment is observable (below).
+
+**The floating environment.** `Module::floating_environment_access` says
+that the program may read the floating exception flags or run under another
+rounding mode: `-fsignaling-nans`, `-ftrapping-math` given on the command
+line (Clang's strict exception behavior; the default, where GCC assumes
+trapping math and Clang does not, is not it), or a
+`#pragma STDC FENV_ACCESS ON` anywhere in the unit, under either identity
+(GCC ignores the pragma and warns; bcc still keeps the flags). The module
+records it as a whole: the IR has no per-function or per-region record, so
+one pragma covers the unit. `-frounding-math` and `-ffp-exception-behavior=`
+are not accepted options. In such a module `Draft::keeps_floating_environment`
+pins every floating comparison, floating arithmetic instruction and
+conversion from or to a floating type where and as often as the program runs
+it: `combine` applies no floating rule, `simplify-cfg` does not evaluate a
+skipped comparison, `licm` does not hoist one out of a loop that may not
+run, `gvn` does not merge two equal ones (the rounding mode may change
+between them), `dce` does not remove an unused one, and no query operand of
+floating type is answered late. `fneg`, `bitcast`, loads, stores and selects
+only move bits and are free. The IR's `fcmp` does not say whether the source
+wrote `<` (invalid for a quiet NaN too, C99 §7.12.14) or `isless` (only for a
+signaling one), so no rule is kept for the quiet form. Only the bcc
+optimizer honors the record: LLVM's own optimizer (`--llvm-opt`) is told
+only about `-fsignaling-nans`, by `strictfp` and constrained intrinsics.
 
 `simplify-cfg` threads an edge that passes a constant to an empty block
 branching on that parameter straight to the chosen successor, unless the block
@@ -1298,7 +1469,10 @@ branch's destinations into one branch on a `select` (LLVM's
 `FoldBranchToCommonDest`). It also forms selects for diamond and triangle joins whose arm blocks
 have a single incoming edge and at most four cheap computation units per arm.
 Constants and addresses cost zero. It refuses loads, stores, calls, division,
-remainder and other potentially trapping or expensive instructions. Moved
+remainder and other potentially trapping or expensive instructions. A
+floating comparison counts as cheap, except in a module whose floating
+environment is observable, where evaluating it on a path that did not would
+raise the invalid exception for a NaN. Moved
 instructions lose `nsw`, `nuw`, `exact` and `inbounds`, because the original
 path's facts no longer guard them. Each differing join argument consumes one
 rewrite; a partial bisect run retains the branch and the unconverted arguments.
@@ -1316,12 +1490,49 @@ extension, truncation, logical shifts and selects. An ordered `nsw` subtraction
 is nonnegative. Positive power-of-two signed division becomes `ashr exact` when
 the low bits are zero, or `lshr` when the dividend is nonnegative; nonnegative
 signed remainder becomes a mask. Unsigned power-of-two division and remainder
-become a logical shift and a mask for any dividend. Each rewrite consumes one
-`allow()` call. Later pipeline rounds let these cheap shifts enable select
+become a logical shift and a mask for any dividend. The same edges decide the
+branch condition itself: below the true edge of `brif c` the value `c` is
+true, and below the false edge false, so a `brif` on `c` in a block that edge
+dominates becomes a `jump` (branching on poison is undefined, so `c` is
+defined there); the 64 innermost decided conditions are searched. Each
+rewrite consumes one `allow()` call. Later pipeline rounds let these cheap shifts enable select
 formation, including the Collatz parity diamond.
 
 `gvn` also eliminates redundant non-volatile loads and forwards non-volatile
-stores to loads with the same resolved address and exact type. `memory.rs`
+stores to loads with the same resolved address and exact type. A non-volatile
+load of an integer of whole bytes, an `f32` or an `f64` at a constant offset
+in a `constant` global is the little-endian bytes of the initializer, when
+the module has that initializer for certain: such a global is never written
+(C99 §6.7.3p5), but the symbol the load names may be bound to another
+module's object. `Module::definitive_initializer` decides by that symbol,
+before any alias is followed (LLVM's `hasDefinitiveInitializer` with
+`isInterposable`):
+
+```text
+symbol the load names                          executable, COFF, wasm   ELF -fpic/-fPIC
+internal definition                            folds                    folds
+external definition, default visibility        folds                    stays (preemptible)
+external definition, hidden or protected       folds                    folds
+weak, select-any, link-once, common            stays                    stays
+declaration, dllimport, thread-local           stays                    stays
+alias: judged by the alias's own linkage and visibility as above, then
+       reads its target's initializer (the alias names this module's storage)
+```
+
+`Module::set_preemptible_definitions` marks ELF code that a shared library
+can contain, the rule by which the native back end reaches a symbol through
+the GOT (`backend::native::binds_locally`): bcc behaves as GCC's default
+`-fsemantic-interposition` says. GCC 13.3 and Clang 23 nevertheless fold a
+read of a default-visibility `const` array in `-fPIC` code at `-O2` (Clang
+without `-fsemantic-interposition`, GCC even at `-O0`); bcc does not, so the
+program sees the definition the loader chose. `object_size` uses the same
+`Module::is_interposable` for the size of a global. The inliner does not: it
+refuses only weak definitions, and still copies a default-visibility
+function in `-fPIC` code, as Clang does and GCC does not. Bytes that a
+relocation patches are never read; the relocations of an initializer are
+kept in order of offset (`Module::define_global`), so the ones near a load
+are found by a search (`GlobalInit::relocated`) rather than by scanning a
+table's every pointer for each load. `memory.rs`
 keeps a scoped table of available values and an EarlyCSE-style memory
 generation, the length of a write log on the current dominator path. A fact
 from an earlier generation survives only when the alias check proves every

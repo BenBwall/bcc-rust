@@ -1204,6 +1204,7 @@ impl CompilerConfiguration {
                 function_sections:          false,
                 data_sections:              false,
                 no_jump_tables:             false,
+                shared_library:             false,
             },
             standard,
             gnu: false,

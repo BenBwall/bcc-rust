@@ -913,6 +913,7 @@ impl<'t, 's> BodyParser<'_, '_, 't, '_, '_, 's> {
                 };
                 InstData::DynAlloca { ty, size, align }
             },
+            | Opcode::IsConstant => InstData::IsConstant { arg: self.value()? },
             | Opcode::ObjectSize => {
                 let dynamic = self.cursor.eat(TokenKind::Ident("dynamic"));
                 let ptr = self.value()?;

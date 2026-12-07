@@ -149,6 +149,7 @@ fn resolve_function(module: &mut Module<'_>, func: FuncId, library: bool, scratc
     };
     let signature = module.function_signature(func);
     let mut draft = Draft::lift(&body, scratch);
+    draft.keep_floating_environment(module.floating_environment_access());
     let mut report = OptimizationReport::new(None);
     let objects = Objects { module, library };
     for _ in 0..MAX_ROUNDS {
@@ -457,12 +458,14 @@ fn allocation(draft: &Draft<'_, '_>, objects: Objects<'_, '_>, inst: Inst) -> Ob
     match *draft.inst(inst) {
         | InstData::StackAddr { slot } => Object::Bytes(u64::from(draft.stack_slot(slot).size)),
         | InstData::GlobalAddr { global } => {
+            let symbol = crate::ir::Symbol::Global(global);
             let global = module.global(global);
             if global.init.is_some()
                 && global.attributes.alias.is_none()
                 // The linker may keep another unit's larger definition of a
-                // weak or common object.
-                && !matches!(global.linkage, Linkage::Weak | Linkage::Common)
+                // weak or common object, and in a shared library another
+                // module's of a default-visibility one.
+                && !module.is_interposable(symbol)
             {
                 Object::Bytes(global.size)
             } else {

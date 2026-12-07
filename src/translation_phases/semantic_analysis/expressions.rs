@@ -889,6 +889,14 @@ pub(crate) struct ExpressionInfo<'tu> {
     /// constant context reads zero. Lowering evaluates it structurally.
     /// GNU extension: GCC manual, "Other Builtins".
     pub(crate) runtime_query: bool,
+    /// The operand holds a `__builtin_constant_p` that an optimizing
+    /// compilation answers late, after inlining and constant propagation
+    /// (`Analyzer::constant_query_answered_late`). `integer` holds the
+    /// answer of a compilation that does not optimize, zero, and stays the
+    /// value wherever a constant is required; lowering evaluates the
+    /// operand structurally when the optimizer will run.
+    /// GNU extension: GCC manual, "Other Builtins".
+    pub(crate) late_query: bool,
     /// The value reads a folded `__builtin_assoc_barrier`, which GCC folds
     /// wherever a constant is required but never in an array bound: the
     /// array is variable length.

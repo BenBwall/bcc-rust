@@ -36,6 +36,7 @@ use crate::{
     optimizer::{
         OptimizerOptions,
         optimize,
+        resolve_constant_queries,
         resolve_inline_copies,
         resolve_object_sizes,
     },
@@ -170,6 +171,7 @@ fn lower_diagnosed<'tu, 'ir>(
     let mut options =
         crate::lowering::LoweringOptions::default_for_build(copies == InlineCopies::Keep);
     options.retain_locals = control.retain_locals;
+    options.late_constant_queries = optimizer.is_some();
     #[cfg(feature = "recursive-lowering-study")]
     {
         options.recursive = control.recursive;
@@ -210,6 +212,9 @@ fn lower_diagnosed<'tu, 'ir>(
         scratch.reset();
         resolve_inline_copies(&mut module, &scratch);
     }
+    // A constant query can guard an object-size check, so it closes first.
+    scratch.reset();
+    resolve_constant_queries(&mut module, &scratch);
     scratch.reset();
     resolve_object_sizes(&mut module, context.configuration.hosted(), &scratch);
     scratch.reset();

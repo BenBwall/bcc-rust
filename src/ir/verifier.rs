@@ -804,6 +804,11 @@ impl Verifier<'_, '_, '_, '_> {
                 checker.require(matches!(ty, Type::I32 | Type::I64), ty);
                 checker.operand(0, ptr, Type::Ptr);
             },
+            // Only numbers are constants to the query; an address never is.
+            | InstData::IsConstant { arg } =>
+                if let Some(ty) = checker.value_type(arg) {
+                    checker.require(ty.is_int() || ty.is_float(), ty);
+                },
             | InstData::DynAlloca { ty, size, .. } => {
                 checker.require(ty == Type::I64, ty);
                 checker.operand(0, size, Type::I64);

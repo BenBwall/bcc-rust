@@ -147,8 +147,10 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 != crate::translation_phases::semantic_analysis::ConstantFolding::Wrapped
             && self.unit.context.configuration.compiler_identity().rules()
                 == crate::configuration::RuleSet::Clang;
+        // A query the optimizer answers is evaluated as written, too.
+        let structural = info.runtime_query || (info.late_query && self.unit.late_constant_queries);
         if poison
-            && !info.runtime_query
+            && !structural
             && !lvalue
             && let Ok(representation @ (Repr::Int { .. } | Repr::Bool)) =
                 repr(&self.unit.sema.types, info.ty)
@@ -159,7 +161,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             return Ok(());
         }
         if (info.ice || saturated || exceptional)
-            && !info.runtime_query
+            && !structural
             && !lvalue
             && let Some(value) = info.integer
             && let Ok(representation @ (Repr::Int { .. } | Repr::Bool)) =
@@ -177,7 +179,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         }
         // A wide one is a constant object of its limbs.
         if (info.ice || exceptional)
-            && !info.runtime_query
+            && !structural
             && !lvalue
             && let Some(value) = info.integer
             && self.wide_bit_int(info.ty).is_some()
@@ -189,7 +191,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         // A folded floating value replaces a value's evaluation, never an
         // lvalue's: a compound literal Clang reads (§6.6p10) is still an
         // object whose address may be taken or that may be assigned.
-        let folded_value = !info.runtime_query
+        let folded_value = !structural
             && !matches!(
                 info.category,
                 ValueCategory::Lvalue | ValueCategory::ModifiableLvalue

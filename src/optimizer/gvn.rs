@@ -323,7 +323,9 @@ fn key(draft: &Draft<'_, '_>, inst: Inst) -> Option<Key> {
         });
     }
     let data = *draft.inst(inst);
-    if !is_pure(&data) {
+    // Two equal floating operations are not one where the rounding mode
+    // may change or the flags be cleared between them.
+    if !is_pure(&data) || draft.keeps_floating_environment(&data) {
         return None;
     }
     let resolve = |value| draft.resolve(value);

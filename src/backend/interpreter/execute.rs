@@ -185,6 +185,10 @@ impl Machine<'_, '_, '_> {
             // (`optimizer::resolve_object_sizes`); one left in text gets the
             // answer for an unknown object, as the other back ends give it.
             | InstData::ObjectSize { ty, query, .. } => RuntimeValue::int(ty, query.unknown(ty)),
+            // Only the optimizer finds a constant
+            // (`optimizer::resolve_constant_queries`); one left in text gets
+            // the answer that is always valid, as the other back ends give.
+            | InstData::IsConstant { .. } => RuntimeValue::int(Type::I1, 0),
             | InstData::DynAlloca { size, align, .. } => {
                 let RuntimeValue::Int(size) = self.value(size) else {
                     return Err(Fault::Ub(UbKind::PoisonAddress));

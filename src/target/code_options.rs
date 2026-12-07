@@ -67,6 +67,10 @@ pub(crate) struct CodeOptions {
     /// this, because its linker drops the information unless asked to keep
     /// it; no code generation does.
     pub(crate) debug_info:                 bool,
+    /// The compiler links the code into a shared library itself (`-shared`
+    /// with `-o`), whichever `-fpic`-family flag compiled it; see
+    /// [`CodeOptions::interposable_definitions`].
+    pub(crate) shared_library:             bool,
 }
 
 /// Which functions check a canary before they return: `-fstack-protector`
@@ -186,6 +190,24 @@ pub(crate) struct CodeAssumptions {
 }
 
 impl CodeOptions {
+    /// Whether another module may define (interpose) a default-visibility
+    /// symbol the code defines, so that a reference must bind to whichever
+    /// definition comes first in symbol lookup: ELF code for a shared
+    /// library, by `-fpic` or `-fPIC` or because the compiler links one
+    /// (`-shared`). The optimizer then reads no such definition's
+    /// initializer. LLVM-C cannot mark a definition `dso_local`, so the LLVM
+    /// back end reaches it through the GOT in either case, which the static
+    /// linker relaxes in an executable; the native back end does so only for
+    /// `-fpic` and `-fPIC`, and like GCC's and Clang's, its executable code
+    /// that refers to such a definition does not link into a library.
+    /// Windows has no interposition.
+    /// System V gABI, "Symbol Table", symbol visibility; "Shared Object
+    /// Dependencies", symbol lookup order.
+    pub(crate) fn interposable_definitions(self, target: Target) -> bool {
+        matches!(target, Target::LinuxGnu | Target::LinuxMusl)
+            && (self.shared_library || matches!(self.relocation(target), Relocation::Pic(_)))
+    }
+
     /// The relocation model code for `target` uses: the selected one on
     /// Linux, position-independent executables by default as in Clang and
     /// GCC; always `Pic(Big)` on Windows, as Clang forces it there.

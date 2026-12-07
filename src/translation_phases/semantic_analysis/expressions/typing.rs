@@ -1953,6 +1953,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             super::super::emission::expression_children(self.scratch, info.expression, |child| {
                 let child = record(child);
                 info.runtime_query |= child.is_some_and(|child| child.runtime_query);
+                info.late_query |= child.is_some_and(|child| child.late_query);
                 info.assoc_barrier |= child.is_some_and(|child| child.assoc_barrier);
             });
             // A constant condition evaluates only its selected arm (C99
@@ -2041,6 +2042,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             selected_expression: None,
             elided: false,
             runtime_query: false,
+            late_query: false,
             assoc_barrier: false,
             place_alignment: None,
             ty,

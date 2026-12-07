@@ -4,6 +4,12 @@
 //! facts for that subtree. Enter/leave frames restore both known-zero bits
 //! and ordered value pairs, so siblings and loop backedges gain no facts
 //! from paths that do not dominate them. Local instructions propagate masks.
+//!
+//! The same edges decide the condition itself: below the true edge of
+//! `brif c` the value `c` is true, and below the false edge false, so a
+//! `brif` on `c` there becomes a `jump` ([`decide_branch`]). Branching on
+//! poison is undefined behaviour, so `c` is not poison wherever the edge was
+//! taken.
 
 use super::{
     draft::{
@@ -45,6 +51,8 @@ pub(super) fn run(draft: &mut Draft<'_, '_>, report: &mut OptimizationReport) ->
     zeros.resize(draft.value_count(), 0_u128);
     let mut undo = ArenaVec::new_in(scratch);
     let mut ordered = ArenaVec::new_in(scratch);
+    // The branch conditions decided on the current dominator path.
+    let mut decided: ArenaVec<'_, (Value, bool)> = ArenaVec::new_in(scratch);
     let mut stack = ArenaVec::new_in(scratch);
     stack.push(Visit::Enter {
         block: Draft::entry(),
@@ -53,7 +61,7 @@ pub(super) fn run(draft: &mut Draft<'_, '_>, report: &mut OptimizationReport) ->
     while let Some(visit) = stack.pop() {
         match visit {
             | Visit::Enter { block } => {
-                stack.push(Visit::Leave(undo.len(), ordered.len()));
+                stack.push(Visit::Leave(undo.len(), ordered.len(), decided.len()));
                 for &child in children[block.index()].iter().rev() {
                     stack.push(Visit::Enter { block: child });
                 }
@@ -66,6 +74,7 @@ pub(super) fn run(draft: &mut Draft<'_, '_>, report: &mut OptimizationReport) ->
                     } = &draft.block(parent).term
                     && then.target != otherwise.target
                 {
+                    decided.push((draft.resolve(*cond), then.target == block));
                     condition(
                         draft,
                         *cond,
@@ -109,13 +118,15 @@ pub(super) fn run(draft: &mut Draft<'_, '_>, report: &mut OptimizationReport) ->
                         remember(value, bits, &mut zeros, &mut undo);
                     }
                 }
+                changed |= decide_branch(draft, block, &decided, report);
             },
-            | Visit::Leave(mark, relations) => {
+            | Visit::Leave(mark, relations, conditions) => {
                 while undo.len() > mark {
                     let (value, old) = undo.pop().expect("a saved fact remains");
                     zeros[value.index()] = old;
                 }
                 ordered.truncate(relations);
+                decided.truncate(conditions);
             },
         }
     }
@@ -127,12 +138,47 @@ pub(super) fn run(draft: &mut Draft<'_, '_>, report: &mut OptimizationReport) ->
     target_pointer_width = "64",
     expect(
         variant_size_differences,
-        reason = "Leave saves two arena scope marks on the explicit stack."
+        reason = "Leave saves three scope marks on the explicit stack."
     )
 )]
 enum Visit {
     Enter { block: Block },
-    Leave(usize, usize),
+    Leave(usize, usize, usize),
+}
+
+/// How many of the innermost decided conditions a branch is looked up in,
+/// which bounds the walk's work in a deep dominator tree.
+const DECIDED_WINDOW: usize = 64;
+
+/// Turns the `brif` ending `block` into a `jump` when a dominating branch
+/// on the same condition value already took one of its edges to get here.
+/// The edge it drops only removes paths, so the facts of the walk, computed
+/// for the graph before, still hold on every path that remains.
+fn decide_branch(
+    draft: &mut Draft<'_, '_>,
+    block: Block,
+    decided: &[(Value, bool)],
+    report: &mut OptimizationReport,
+) -> bool {
+    let Term::Brif {
+        cond,
+        then,
+        otherwise,
+    } = &draft.block(block).term
+    else {
+        return false;
+    };
+    let cond = draft.resolve(*cond);
+    let window = &decided[decided.len().saturating_sub(DECIDED_WINDOW)..];
+    let Some(&(_, truth)) = window.iter().rev().find(|&&(value, _)| value == cond) else {
+        return false;
+    };
+    let edge = if truth { then } else { otherwise }.clone();
+    if !report.allow() {
+        return false;
+    }
+    draft.block_mut(block).term = Term::Jump(edge);
+    true
 }
 
 /// Every fact is conditional on its value being defined, as with LLVM known

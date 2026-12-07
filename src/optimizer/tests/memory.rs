@@ -418,3 +418,389 @@ block0(v0: ptr, v1: i32):
 ";
     assert_pass_leaves(Pass::Gvn, text);
 }
+
+/// Integers at offsets 0 and 4, a NaN `f64` at 8, and a zero-initialized
+/// global.
+#[test]
+fn a_load_from_a_constant_global_is_its_initializer() {
+    let input = "\
+global @table external constant size 16, align 8 = bytes \"0100000002000000000000000000f87f\"
+global @zero internal constant size 8, align 8 = zero
+
+function @f() -> f64 external {
+block0:
+    v0 = global_addr @table
+    v1 = load.i32 v0, align 4
+    v2 = iconst.i64 4
+    v3 = ptr_add v0, v2
+    v4 = load.i32 v3, align 4
+    v5 = iconst.i64 8
+    v6 = ptr_add v0, v5
+    v7 = load.f64 v6, align 8
+    v8 = global_addr @zero
+    v9 = load.i64 v8, align 8
+    v10 = iadd.i32 v1, v4
+    v11 = sitofp.f64 v10
+    v12 = sitofp.f64 v9
+    v13 = fadd.f64 v11, v12
+    v14 = fadd.f64 v13, v7
+    return v14
+}
+";
+    let expected = "\
+global @table external constant size 16, align 8 = bytes \"0100000002000000000000000000f87f\"
+global @zero internal constant size 8, align 8 = zero
+
+function @f() -> f64 external {
+block0:
+    v0 = global_addr @table
+    v1 = iconst.i32 1
+    v2 = iconst.i64 4
+    v3 = ptr_add v0, v2
+    v4 = iconst.i32 2
+    v5 = iconst.i64 8
+    v6 = ptr_add v0, v5
+    v7 = fconst.f64 0x7FF8000000000000
+    v8 = global_addr @zero
+    v9 = iconst.i64 0
+    v10 = iadd.i32 v1, v4
+    v11 = sitofp.f64 v10
+    v12 = sitofp.f64 v9
+    v13 = fadd.f64 v11, v12
+    v14 = fadd.f64 v13, v7
+    return v14
+}
+";
+    assert_passes(&[Pass::Gvn], input, expected);
+}
+
+/// Not a writable global, a weak one, a declaration, bytes a relocation
+/// patches, a thread-local one, a volatile load, or a load past the end.
+#[test]
+fn only_a_definitive_constant_initializer_is_read() {
+    let input = "\
+global @writable external size 4, align 4 = bytes \"01000000\"
+global @weak weak constant size 4, align 4 = bytes \"01000000\"
+global @declared external constant size 4, align 4
+global @pointer internal constant size 8, align 8 = bytes \"0000000000000000\" relocs [0: \
+                 @writable]
+global @thread internal thread_local constant size 4, align 4 = bytes \"07000000\"
+global @short internal constant size 4, align 4 = bytes \"01000000\"
+
+function @f() -> i64 external {
+block0:
+    v0 = global_addr @writable
+    v1 = load.i32 v0, align 4
+    v2 = global_addr @weak
+    v3 = load.i32 v2, align 4
+    v4 = global_addr @declared
+    v5 = load.i32 v4, align 4
+    v6 = global_addr @pointer
+    v7 = load.i64 v6, align 8
+    v8 = global_addr @thread
+    v9 = load.i32 v8, align 4
+    v10 = global_addr @short
+    v11 = load.i32 volatile v10, align 4
+    v12 = iconst.i64 2
+    v13 = ptr_add v10, v12
+    v14 = load.i32 v13, align 1
+    v15 = iadd.i32 v1, v3
+    v16 = iadd.i32 v5, v9
+    v17 = iadd.i32 v11, v14
+    v18 = iadd.i32 v15, v16
+    v19 = iadd.i32 v18, v17
+    v20 = zext.i64 v19
+    v21 = iadd.i64 v20, v7
+    return v21
+}
+";
+    let expected = "\
+global @writable external size 4, align 4 = bytes \"01000000\"
+global @weak weak constant size 4, align 4 = bytes \"01000000\"
+global @declared external constant size 4, align 4
+global @pointer internal constant size 8, align 8 = bytes \"0000000000000000\" relocs [0: \
+                    @writable]
+global @thread internal thread_local constant size 4, align 4 = bytes \"07000000\"
+global @short internal constant size 4, align 4 = bytes \"01000000\"
+
+function @f() -> i64 external {
+block0:
+    v0 = global_addr @writable
+    v1 = load.i32 v0, align 4
+    v2 = global_addr @weak
+    v3 = load.i32 v2, align 4
+    v4 = global_addr @declared
+    v5 = load.i32 v4, align 4
+    v6 = global_addr @pointer
+    v7 = load.i64 v6, align 8
+    v8 = global_addr @thread
+    v9 = load.i32 v8, align 4
+    v10 = global_addr @short
+    v11 = load.i32 volatile v10, align 4
+    v12 = iconst.i64 2
+    v13 = ptr_add v10, v12
+    v14 = load.i32 v13, align 1
+    v15 = iadd.i32 v1, v3
+    v16 = iadd.i32 v5, v9
+    v17 = iadd.i32 v11, v14
+    v18 = iadd.i32 v15, v16
+    v19 = iadd.i32 v18, v17
+    v20 = zext.i64 v19
+    v21 = iadd.i64 v20, v7
+    return v21
+}
+";
+    assert_passes(&[Pass::Gvn], input, expected);
+}
+
+/// Whether `gvn` folds a load of `i32` through `@named` in a module with
+/// the globals `globals`, whose default-visibility definitions another
+/// module may preempt if `preemptible` (code for an ELF shared library).
+fn folds_load(globals: &str, named: &str, preemptible: bool) -> bool {
+    let text = format!(
+        "{globals}\nfunction @f() -> i32 external {{\nblock0:\n    v0 = global_addr @{named}\n    \
+         v1 = load.i32 v0, align 4\n    return v1\n}}\n"
+    );
+    let arena = Bump::new();
+    let scratch = Bump::new();
+    let mut module = parse(&arena, &text);
+    assert_verifies(&module, "the input");
+    module.set_preemptible_definitions(preemptible);
+    _ = optimize(&mut module, &only(&[Pass::Gvn]), &scratch);
+    assert_verifies(&module, "the output");
+    !module.to_string().contains("load.i32")
+}
+
+/// The symbol a load names decides whether its initializer is the value:
+/// every linkage and visibility, in an executable and in a shared library.
+/// Only a definition that neither the linker nor the loader can replace is
+/// read.
+#[test]
+fn a_load_folds_only_through_a_symbol_nothing_can_replace() {
+    let seven = "constant size 4, align 4";
+    let bytes = "= bytes \"07000000\"";
+    // (linkage and attributes, folds in an executable, folds in a shared
+    // library)
+    let definitions = [
+        ("internal", "", true, true),
+        ("external", "", true, false),
+        ("external", " hidden", true, true),
+        ("external", " protected", true, true),
+        ("weak", "", false, false),
+        ("weak", " hidden", false, false),
+        ("selectany", "", false, false),
+        ("linkonce", "", false, false),
+    ];
+    for (linkage, attributes, executable, library) in definitions {
+        let globals = format!("global @g {linkage} {seven}{attributes} {bytes}\n");
+        assert_eq!(
+            folds_load(&globals, "g", false),
+            executable,
+            "{linkage}{attributes} in an executable"
+        );
+        assert_eq!(
+            folds_load(&globals, "g", true),
+            library,
+            "{linkage}{attributes} in a shared library"
+        );
+    }
+    // A common object is merged with the other units' definitions, and a
+    // declaration has no initializer here, imported or not.
+    for global in [
+        "global @g common size 4, align 4 = zero\n",
+        "global @g external constant size 4, align 4\n",
+        "global @g weak constant size 4, align 4\n",
+        "global @g external constant size 4, align 4 dllimport\n",
+    ] {
+        for preemptible in [false, true] {
+            assert!(!folds_load(global, "g", preemptible), "{global}");
+        }
+    }
+}
+
+/// An alias is a symbol of its own at its target's address: a load through
+/// it reads the target's initializer only if the alias itself cannot be
+/// bound elsewhere, whatever the target's linkage is.
+#[test]
+fn a_load_through_an_alias_folds_by_the_alias_not_its_target() {
+    let seven = "constant size 4, align 4";
+    let backing = |linkage: &str| format!("global @backing {linkage} {seven} = bytes \"07000000\"");
+    // (the target's linkage, the alias's linkage and attributes, folds in
+    // an executable, folds in a shared library)
+    let aliases = [
+        // `static const int backing = 7; extern const int exposed
+        // __attribute__((weak, alias("backing")));`: another unit's
+        // `exposed` replaces it.
+        ("internal", "weak", "", false, false),
+        ("internal", "weak", " hidden", false, false),
+        ("internal", "external", "", true, false),
+        ("internal", "external", " hidden", true, true),
+        ("internal", "external", " protected", true, true),
+        ("internal", "internal", "", true, true),
+        // The alias names this module's storage even where the target's
+        // own name is preempted.
+        ("external", "external", " hidden", true, true),
+        ("external", "internal", "", true, true),
+        ("external", "external", "", true, false),
+    ];
+    for (target, linkage, attributes, executable, library) in aliases {
+        let globals = format!(
+            "{}\nglobal @exposed {linkage} {seven}{attributes} alias @backing\n",
+            backing(target)
+        );
+        let case = format!("a {linkage}{attributes} alias of a {target} definition");
+        assert_eq!(folds_load(&globals, "exposed", false), executable, "{case}");
+        assert_eq!(
+            folds_load(&globals, "exposed", true),
+            library,
+            "{case}, shared"
+        );
+    }
+    // The target itself, loaded by its own name, follows its own linkage.
+    let globals = format!(
+        "{}\nglobal @exposed weak {seven} alias @backing\n",
+        backing("internal")
+    );
+    assert!(folds_load(&globals, "backing", true));
+}
+
+/// What `gvn` and `object_size` ask about a symbol: whether the linker or
+/// the loader may bind it to another definition, or to none.
+#[test]
+fn interposable_symbols_are_those_the_linker_or_loader_may_rebind() {
+    fn interposable<'ir>(module: &Module<'ir>) -> Vec<&'ir str> {
+        module
+            .globals()
+            .filter(|&(global, _)| module.is_interposable(crate::ir::Symbol::Global(global)))
+            .map(|(_, global)| global.name)
+            .collect()
+    }
+    let text = "\
+global @own internal size 4, align 4 = zero
+global @shared external size 4, align 4 = zero
+global @hidden external size 4, align 4 hidden = zero
+global @weak weak size 4, align 4 = zero
+global @declared external size 4, align 4
+global @alias external size 4, align 4 alias @own
+global @weak_alias weak size 4, align 4 alias @own
+";
+    let arena = Bump::new();
+    let mut module = parse(&arena, text);
+    assert_eq!(interposable(&module), ["weak", "declared", "weak_alias"]);
+    module.set_preemptible_definitions(true);
+    assert_eq!(
+        interposable(&module),
+        ["shared", "weak", "declared", "alias", "weak_alias"]
+    );
+}
+
+/// The relocations of an initializer are kept in order of offset, and the
+/// ones patching a byte range are found by a search: the bytes beside a
+/// pointer fold, the pointer's do not.
+#[test]
+fn relocated_bytes_are_found_among_sorted_relocations() {
+    let text = "\
+global @target internal size 4, align 4 = zero
+global @table internal constant size 32, align 8 = bytes \
+                \"0000000000000000050000000000000000000000000000000600000000000000\" relocs [16: \
+                @target, 0: @target]
+";
+    let arena = Bump::new();
+    let module = parse(&arena, text);
+    let (_, table) = module
+        .globals()
+        .find(|(_, global)| global.name == "table")
+        .unwrap();
+    let init = table.init.unwrap();
+    let crate::ir::GlobalInit::Bytes { relocations, .. } = init else {
+        panic!("the table has bytes");
+    };
+    assert_eq!(
+        relocations.iter().map(|r| r.offset).collect::<Vec<_>>(),
+        [0, 16]
+    );
+    for (start, end, patched) in [
+        (0, 8, true),
+        (7, 8, true),
+        (7, 9, true),
+        (8, 16, false),
+        (8, 12, false),
+        (12, 17, true),
+        (16, 24, true),
+        (23, 24, true),
+        (24, 32, false),
+        (0, 32, true),
+    ] {
+        assert_eq!(init.relocated(start, end, 8), patched, "{start}..{end}");
+    }
+}
+
+/// Folding one load from a table of pointer and count pairs looks at the
+/// relocations near the load, not at all of them: a table with a pointer in
+/// every entry costs about what one without pointers does. A scan of every
+/// relocation for every load took 40 times as long at this size.
+#[test]
+fn folding_loads_from_a_table_of_pointers_is_linear() {
+    const ENTRIES: usize = 24_000;
+    let time = |pointers: bool| {
+        let mut text = String::from("global @g internal size 4, align 4 = zero\n");
+        write!(
+            text,
+            "global @table internal constant size {}, align 8 = bytes \"",
+            16 * ENTRIES
+        )
+        .unwrap();
+        for index in 0..ENTRIES {
+            write!(text, "0000000000000000{:02x}00000000000000", index % 251).unwrap();
+        }
+        text.push('"');
+        if pointers {
+            text.push_str(" relocs [");
+            for index in 0..ENTRIES {
+                let separator = if index == 0 { "" } else { ", " };
+                write!(text, "{separator}{}: @g", 16 * index).unwrap();
+            }
+            text.push(']');
+        }
+        text.push_str("\nfunction @f() -> i32 external {\nblock0:\n    v0 = global_addr @table\n");
+        text.push_str("    v1 = iconst.i32 0\n");
+        for index in 0..ENTRIES {
+            let base = 2 + 4 * index;
+            let sum = if index == 0 { 1 } else { base - 1 };
+            writeln!(
+                text,
+                "    v{base} = iconst.i64 {}\n    v{} = ptr_add v0, v{base}\n    v{} = load.i32 \
+                 v{}, align 4\n    v{} = iadd.i32 v{sum}, v{}",
+                16 * index + 8,
+                base + 1,
+                base + 2,
+                base + 1,
+                base + 3,
+                base + 2
+            )
+            .unwrap();
+        }
+        writeln!(text, "    return v{}\n}}", 2 + 4 * ENTRIES - 1).unwrap();
+        let arena = Bump::new();
+        let scratch = Bump::new();
+        let mut module = parse(&arena, &text);
+        let options = OptimizerOptions {
+            verify_each: false,
+            ..only(&[Pass::Gvn])
+        };
+        let start = Instant::now();
+        let report = optimize(&mut module, &options, &scratch);
+        let elapsed = start.elapsed();
+        // Each load is folded; equal constants and offsets merge too.
+        assert!(report.transformations() >= ENTRIES as u64);
+        assert!(!module.to_string().contains("load.i32"));
+        elapsed
+    };
+    let plain = time(false);
+    let pointers = time(true);
+    eprintln!("{ENTRIES} entries: {plain:?} without pointers, {pointers:?} with");
+    assert!(
+        pointers < 4 * plain + std::time::Duration::from_millis(250),
+        "{ENTRIES} loads took {pointers:?} with a pointer in every entry and {plain:?} without"
+    );
+}

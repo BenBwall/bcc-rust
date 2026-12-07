@@ -138,6 +138,9 @@ pub(super) struct Draft<'b, 's> {
     /// Whether a label names each block, by block index; added blocks have
     /// none.
     labeled:            ArenaVec<'s, bool>,
+    /// Whether the floating environment is observable; see
+    /// [`Draft::keeps_floating_environment`].
+    strict_floats:      bool,
 }
 
 /// A block of a draft.
@@ -284,7 +287,36 @@ impl<'b, 's> Draft<'b, 's> {
             },
             labels,
             labeled,
+            strict_floats: true,
         }
+    }
+
+    /// Says whether the function's floating environment is observable
+    /// (`Module::floating_environment_access`). A new draft takes it to be,
+    /// and the pipeline says otherwise for a module where it is not.
+    pub(super) const fn keep_floating_environment(&mut self, keep: bool) {
+        self.strict_floats = keep;
+    }
+
+    /// Whether the passes must leave `data` where and as often as the
+    /// program runs it, because the floating environment is observable and
+    /// the instruction raises floating exceptions or rounds by the dynamic
+    /// rounding mode: a floating comparison (invalid, for a NaN), floating
+    /// arithmetic, and a conversion from or to a floating type. Removing
+    /// one loses its flags, running one on another path adds them, and two
+    /// equal ones around a change of rounding mode differ. Negation and
+    /// `bitcast` only move bits.
+    /// C99: §7.6 paragraph 5, p. 187; PDF p. 199; §F.8.1, p. 461; PDF p. 473.
+    pub(super) fn keeps_floating_environment(&self, data: &InstData) -> bool {
+        self.strict_floats
+            && match *data {
+                | InstData::FloatCompare { .. } => true,
+                | InstData::Binary { ty, .. } => ty.is_float(),
+                | InstData::Unary { opcode, ty, arg } =>
+                    !matches!(opcode, Opcode::Fneg | Opcode::Bitcast)
+                        && (ty.is_float() || self.value_type(arg).is_float()),
+                | _ => false,
+            }
     }
 
     // Values
@@ -662,7 +694,8 @@ impl<'b, 's> Draft<'b, 's> {
                 | InstData::Unary { arg, .. }
                 | InstData::VaArgAggregate { list: arg, .. }
                 | InstData::DynAlloca { size: arg, .. }
-                | InstData::ObjectSize { ptr: arg, .. } => operand(arg),
+                | InstData::ObjectSize { ptr: arg, .. }
+                | InstData::IsConstant { arg } => operand(arg),
                 | InstData::Load { addr, .. } => operand(addr),
                 | InstData::Atomic { args, .. }
                 | InstData::Call { args, .. }
