@@ -104,7 +104,15 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             .context
             .gcc_pedantic_at(e.source_vectors, self.under_extension());
         if site == CommaSite::BlockLiteral {
-            return match self.gcc_comma_shape(e, false) {
+            // The literal converted its value to its own type as it was
+            // read, and one to `_Bool` asked whether the value is nonzero.
+            let shape = self.gcc_comma_shape(e, false);
+            let shape = if self.boolean_type(target) && !self.boolean_type(info.ty) {
+                shape.asked_nonzero(self)
+            } else {
+                shape
+            };
+            return match shape {
                 | Shape::Plain => GccComma::Absent,
                 | Shape::Folded => GccComma::Folded,
                 | Shape::Head(head) if pedantic && head.constant => GccComma::Taken(head.value),
