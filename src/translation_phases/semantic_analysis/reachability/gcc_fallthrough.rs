@@ -77,6 +77,7 @@ use crate::{
     translation_phases::{
         SourceVectors,
         parsing::syntax::Statement,
+        semantic_analysis::unused::GccLocation,
     },
     util::bump::{
         ArenaMap,
@@ -115,6 +116,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             declared:              lowering::Declared::default(),
             statement_expressions: marks.statement_expression(),
             folded:                ArenaMap::with_hasher_in(FxBuildHasher, self.scratch),
+            generic_falls:         ArenaMap::with_hasher_in(FxBuildHasher, self.scratch),
+            scope_ends:            ArenaMap::with_hasher_in(FxBuildHasher, self.scratch),
         };
         self.gcc_lower(&mut lowering, body);
         // What is left outside every `switch` reaches GCC's expansion,
@@ -173,4 +176,9 @@ struct Lowering<'s> {
     /// What folding made of each `&&` and `||` it was asked about, by the
     /// expression's address.
     folded:                ArenaMap<'s, usize, expressions::Folded>,
+    /// Whether each block lowered so far may fall through as GCC's front
+    /// end asks it (`block_may_fallthru`), by the block's address.
+    generic_falls:         ArenaMap<'s, usize, bool>,
+    /// What ends each closed scope, by its index ([`Lowering::close`]).
+    scope_ends:            ArenaMap<'s, usize, Option<(sequence::Previous, Option<GccLocation>)>>,
 }

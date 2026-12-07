@@ -77,7 +77,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 // `cleanup` function, innermost last.
                 let mut cleanups: ArenaVec<'s, usize> = ArenaVec::new_in(self.scratch);
                 // Whether the statements so far may fall through, as GCC's
-                // front end asks before it adds a `break` or a `continue`.
+                // front end asks before it adds a `break` or a `continue`;
+                // a block asks it of its own statements as it lowers them,
+                // so that the answer for one inside it is at hand.
                 let mut falls = true;
                 for item in items {
                     let declared = match *item {
@@ -88,11 +90,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                             Declared::default(),
                         // A label may stand before a declaration.
                         | BlockItem::Statement(child) => {
+                            l.declared = Declared::default();
+                            self.gcc_lower(l, child);
                             if !matches!(child.kind, S::Null) {
                                 falls = self.gcc_generic_falls(l, child);
                             }
-                            l.declared = Declared::default();
-                            self.gcc_lower(l, child);
                             std::mem::take(&mut l.declared)
                         },
                         | BlockItem::Declaration(declaration) => {
@@ -116,6 +118,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     }
                     l.close(bind);
                 }
+                _ = l
+                    .generic_falls
+                    .insert(std::ptr::from_ref(statement).addr(), falls);
             },
             | S::Declaration(declaration) => {
                 let declared = self.gcc_lower_declaration(l, declaration);
@@ -287,6 +292,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         match statement.kind {
             | S::Goto(_) | S::ComputedGoto(_) | S::Return(_) | S::Break | S::Continue => false,
             | S::Compound { items } => {
+                // A block lowered already knows; asking again at each level
+                // of nested blocks would take time quadratic in their depth.
+                if let Some(&falls) = l.generic_falls.get(&std::ptr::from_ref(statement).addr()) {
+                    return falls;
+                }
                 let last = items.iter().rev().find(|item| match **item {
                     | BlockItem::Statement(child) => !matches!(child.kind, S::Null),
                     | BlockItem::Declaration(_) => true,

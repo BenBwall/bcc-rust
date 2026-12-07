@@ -124,6 +124,12 @@ impl Lowering<'_> {
             *length = u32::try_from(inner).unwrap_or(u32::MAX);
             *breaks = ends_in_break;
         }
+        // A closed scope's statements change no more but for a
+        // `fallthrough` statement taken out, which ends it as the
+        // statement did; so its end is found once, and a scope around it
+        // finds its own without walking into it again.
+        let end = self.last_in_scope(bind + 1, self.sequence.len());
+        _ = self.scope_ends.insert(bind, end);
     }
 
     /// Ends the `try` whose statements are those of the scope at `bind`
@@ -189,10 +195,8 @@ impl Lowering<'_> {
             | Gimple::BreakLabel => (Some(Previous::Falls), None),
             // A scope falls through if its last statement does, and its
             // place is its own.
-            | Gimple::Bind {
-                length, at: place, ..
-            } => {
-                let last = self.last_in_scope(at + 1, at + 1 + length as usize);
+            | Gimple::Bind { at: place, .. } => {
+                let last = self.scope_end(at);
                 (
                     Some(last.map_or(Previous::Falls, |(kind, _)| match kind {
                         | Previous::Entry(_) => Previous::Falls,
@@ -213,34 +217,54 @@ impl Lowering<'_> {
         start: usize,
         end: usize,
     ) -> Option<(Previous, Option<GccLocation>)> {
-        // Find the last statement at this scope's own depth; a label no
-        // branch reaches is not there for GCC.
-        let mut at = start;
-        let mut last = None;
-        while at < end {
-            if !matches!(self.sequence[at], Gimple::Label { unused: true, .. }) {
-                last = Some(at);
+        let (mut start, mut end) = (start, end);
+        loop {
+            // Find the last statement at this scope's own depth; a label no
+            // branch reaches is not there for GCC.
+            let mut at = start;
+            let mut last = None;
+            while at < end {
+                if !matches!(self.sequence[at], Gimple::Label { unused: true, .. }) {
+                    last = Some(at);
+                }
+                at += self.step(at);
             }
-            at += self.step(at);
+            let last = last?;
+            return match self.sequence[last] {
+                | Gimple::Bind { length, .. } => {
+                    if let Some(&end) = self.scope_ends.get(&last) {
+                        return end;
+                    }
+                    (start, end) = (last + 1, last + 1 + length as usize);
+                    continue;
+                },
+                // A label the user wrote is where it is; one GCC made has
+                // no place.
+                | Gimple::Label {
+                    kind: LabelKind::Case | LabelKind::User,
+                    at,
+                    ..
+                } => Some((Previous::Falls, Some(GccLocation::point(at)))),
+                | Gimple::Label { .. } | Gimple::BreakLabel => Some((Previous::Falls, None)),
+                | Gimple::Removed => Some((Previous::Stops, None)),
+                | _ => {
+                    let (kind, at) = self.classify(last);
+                    kind.map(|kind| (kind, at))
+                },
+            };
         }
-        let last = last?;
-        match self.sequence[last] {
-            | Gimple::Bind { length, .. } =>
-                self.last_in_scope(last + 1, last + 1 + length as usize),
-            // A label the user wrote is where it is; one GCC made has no
-            // place.
-            | Gimple::Label {
-                kind: LabelKind::Case | LabelKind::User,
-                at,
-                ..
-            } => Some((Previous::Falls, Some(GccLocation::point(at)))),
-            | Gimple::Label { .. } | Gimple::BreakLabel => Some((Previous::Falls, None)),
-            | Gimple::Removed => Some((Previous::Stops, None)),
-            | _ => {
-                let (kind, at) = self.classify(last);
-                kind.map(|kind| (kind, at))
-            },
+    }
+
+    /// [`Self::last_in_scope`] of the scope at `bind`.
+    fn scope_end(&self, bind: usize) -> Option<(Previous, Option<GccLocation>)> {
+        if let Some(&end) = self.scope_ends.get(&bind) {
+            return end;
         }
+        let length = match self.sequence[bind] {
+            | Gimple::Bind { length, .. } => length as usize,
+            | _ => 0,
+        };
+        self.last_in_scope(bind + 1, bind + 1 + length)
     }
 }
 

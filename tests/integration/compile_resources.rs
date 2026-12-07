@@ -300,6 +300,38 @@ mod tests {
         );
     }
 
+    /// Each block asked whether the blocks nested in it may fall through,
+    /// and each scope that ends in a `finally` walked into the scopes in it
+    /// for its last statement, so nested blocks cost the square of their
+    /// depth: 15 s for 32,000 blocks under `-Wextra`, against 0.8 s for
+    /// 100,000 with the warning off. Each block here declares an array, so
+    /// that its scope ends in a `finally`.
+    #[test]
+    fn nested_blocks_stay_linear() {
+        let depth = 100_000;
+        for block in ["{ ", "{ int a[2]; (void)a; "] {
+            let source = format!(
+                "void f(int x) {{ switch (x) {{ case 0: {}return;{} case 1: break; }} }}\n",
+                block.repeat(depth),
+                "}".repeat(depth)
+            );
+            run_within(
+                &source,
+                &[
+                    "--compiler-identity=gcc",
+                    "-Wextra",
+                    "-Werror",
+                    "--semantic-types",
+                ],
+                false,
+                Budget {
+                    megabytes: 2500,
+                    seconds:   60,
+                },
+            );
+        }
+    }
+
     /// GCC's condition folding asked each `&&` of a chain about the whole
     /// chain on its left, and an unrelated diagnostic pragma turned the
     /// check on: 9 s for 10,000 operands under `-Wall`. The semantic view
