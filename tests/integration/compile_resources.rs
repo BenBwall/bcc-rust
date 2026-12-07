@@ -212,4 +212,52 @@ mod tests {
             );
         }
     }
+
+    /// GCC's check of each `fallthrough` statement looked for the end of
+    /// the scope around it from the start of the `switch` body, so a
+    /// `switch` of annotated cases cost the square of their number: 8 s for
+    /// 30,000 cases, and no end in sight for 100,000.
+    #[test]
+    fn annotated_cases_stay_linear() {
+        let count = 100_000;
+        let mut source = String::from("void g(void);\nvoid f(int n) {\n switch (n) {\n");
+        for index in 0..count {
+            writeln!(source, " case {index}: g(); __attribute__((fallthrough));").unwrap();
+        }
+        source.push_str(" default: g();\n }\n}\n");
+        compile_within(
+            &source,
+            &["--compiler-identity=gcc", "-Wextra"],
+            Budget {
+                megabytes: 1500,
+                seconds:   60,
+            },
+        );
+    }
+
+    /// Each function with a `switch` was looked up among all the earlier
+    /// ones, whether or not the fallthrough warning was on: 7 s for 30,000
+    /// functions with the default options.
+    #[test]
+    fn functions_with_a_switch_stay_linear() {
+        let count = 100_000;
+        let mut source = String::new();
+        for index in 0..count {
+            writeln!(
+                source,
+                "void f{index}(int n) {{ switch (n) {{ case 0: break; }} }}"
+            )
+            .unwrap();
+        }
+        for identity in ["--compiler-identity=gcc", "--compiler-identity=clang"] {
+            compile_within(
+                &source,
+                &[identity],
+                Budget {
+                    megabytes: 1500,
+                    seconds:   60,
+                },
+            );
+        }
+    }
 }

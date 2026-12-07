@@ -1,7 +1,10 @@
 //! `-Wimplicit-fallthrough` against the compilers bcc mimics: the bundled
-//! Clang, and the host's GCC when it is the version the lowering was
-//! measured on. Each case is the code between `case 1:` and `case 2:` of a
-//! `switch`, so that only it decides what the second label says.
+//! Clang, and GCC 14 where the host has it (`gcc-14`, or a `gcc` of that
+//! version). Each case is the code between `case 1:` and `case 2:` of a
+//! `switch`, so that only it decides what the second label says. What GCC
+//! 14.2 says of the GCC cases is also pinned in
+//! `tests/fixtures/fallthrough/gcc-14.expected`, which bcc is held to on every
+//! host and GCC 14 wherever it runs (`BLESS=1` rewrites it from GCC 14).
 
 #[cfg(test)]
 #[expect(
@@ -12,17 +15,25 @@
 )]
 mod tests {
     use std::{
+        collections::HashMap,
+        fmt::Write as _,
+        fs,
         io::Write,
         path::PathBuf,
         process::{
             Command,
             Stdio,
         },
+        sync::atomic::{
+            AtomicUsize,
+            Ordering,
+        },
     };
 
     const DECLARATIONS: &str = "void g(int); int h(void); extern int c, d, *p, a[4]; extern \
                                 struct { int m; } s; _Noreturn void die(void); void ab(void) \
-                                __attribute__((noreturn)); void abort(void); void exit(int);\n";
+                                __attribute__((noreturn)); void abort(void); void exit(int); void \
+                                cleanup(int *); enum { E0, E1 };\n";
 
     /// Cases neither compiler rejects, which one unit can hold together.
     const CASES: &[&str] = &[
@@ -190,6 +201,95 @@ mod tests {
         "if (c) { case 3: g(3); } else { g(4); case 4: g(5); }",
         "{ g(1); { case 3: g(3); } case 4: g(4); }",
         "while (c) { g(1); break; case 3: g(3); }",
+        "g(1); case 3: do { ; } while (0); break;",
+        "g(1); case 3: ;",
+        "c = ({ switch (d) { case 0: g(0); case 1: g(1); } 0; });",
+        "g(({ switch (d) { case 0: g(0); case 1: g(1); } 0; }));",
+        "c = ({ switch (d) { case 0: g(0); __attribute__((fallthrough)); case 1: g(1); } 0; });",
+    ];
+
+    /// Cases about what GCC's front end folds and what its scopes end in,
+    /// which Clang's graph answers its own way.
+    const GCC_CASES: &[&str] = &[
+        "1 ? die() : g(2);",
+        "0 ? die() : g(2);",
+        "1 ? g(1) : die();",
+        "0 ? g(1) : die();",
+        "1 && (die(), 1);",
+        "0 && (die(), 1);",
+        "1 || (die(), 1);",
+        "0 || (die(), 1);",
+        "(1 ? die() : g(2));",
+        "E1 ? die() : g(2);",
+        "E0 ? die() : g(2);",
+        "sizeof(int) ? die() : g(2);",
+        "(1 == 1) ? die() : g(2);",
+        "!1 ? die() : g(2);",
+        "1.0 ? die() : g(2);",
+        "\"s\" ? die() : g(2);",
+        "&c ? die() : g(2);",
+        "__builtin_expect(1, 1) ? die() : g(2);",
+        "__builtin_constant_p(1) ? die() : g(2);",
+        "__builtin_constant_p(c) ? die() : g(2);",
+        "(1 || c) ? die() : g(2);",
+        "(c || 1) ? die() : g(2);",
+        "(1 && c) ? die() : g(2);",
+        "(c && 0) ? die() : g(2);",
+        "c ? 1 ? die() : g(1) : die();",
+        "1 ? c ? die() : g(1) : g(2);",
+        "1 ? c++ : d;",
+        "0 ? c++ : d;",
+        "1 && c++;",
+        "0 || h();",
+        "h() || 1;",
+        "c && 0;",
+        "if (E1) die();",
+        "if (sizeof(int)) die();",
+        "if (1 || c) die();",
+        "if (c || 1) die();",
+        "if (1 && c) die();",
+        "if (0 && c) g(1); else die();",
+        "if (!0) die();",
+        "if (1.0) die();",
+        "while (E1) g(1);",
+        "while (1 == 0) g(1);",
+        "while (1 || c) g(1);",
+        "do { g(1); } while (E0);",
+        "do { g(1); } while (1 == 1);",
+        "for (;E1;) g(1);",
+        "for (;E0;) g(1);",
+        "(1 ? die : ab)();",
+        "(c ? die : ab)();",
+        "__builtin_exit(1);",
+        "{ int z[2]; }",
+        "{ int z[c]; }",
+        "{ int z[c]; g(1); }",
+        "{ int z[c]; return; }",
+        "{ int z[3] = { 1 }; }",
+        "{ struct { int m; } z; }",
+        "{ typedef int Z[c]; }",
+        "{ typedef int Z[c]; g(1); }",
+        "{ int (*z)[c]; }",
+        "{ int z __attribute__((cleanup(cleanup))); }",
+        "{ int z __attribute__((cleanup(cleanup))); g(1); }",
+        "{ int z __attribute__((cleanup(cleanup))) = 0; g(z); }",
+        "{ int z __attribute__((cleanup(cleanup))); return; }",
+        "{ int z __attribute__((cleanup(cleanup))); __attribute__((fallthrough)); }",
+        "{ g(0); int z __attribute__((cleanup(cleanup))); g(1); }",
+        "{ { int z __attribute__((cleanup(cleanup))); g(1); } g(2); }",
+        "int z __attribute__((cleanup(cleanup))); g(1);",
+        "for (int i = 0, n[2]; i < 1; i++) g(1);",
+        "({ int z[2]; });",
+        "g(({ g(1); __attribute__((fallthrough)); 0; }));",
+        "c = ({ __attribute__((fallthrough)); 0; });",
+        "({ g(1); __attribute__((fallthrough)); });",
+        "g(1); __attribute__((fallthrough)); __attribute__((fallthrough));",
+        "g(1); __attribute__((fallthrough)); __attribute__((fallthrough)); \
+         __attribute__((fallthrough));",
+        "g(1); __attribute__((fallthrough)); __attribute__((fallthrough)); \
+         __attribute__((fallthrough)); __attribute__((fallthrough));",
+        "g(1); __attribute__((fallthrough(1)));",
+        "g(1); __attribute__((fallthrough()));",
     ];
 
     /// Cases about a `fallthrough` statement in the wrong place, which
@@ -206,6 +306,17 @@ mod tests {
         "for (;c;) { __attribute__((fallthrough)); }",
         "switch (c) { case 1: __attribute__((fallthrough)); }",
         "switch (c) { case 1: g(1); break; default: __attribute__((fallthrough)); }",
+        "({ g(1); __attribute__((fallthrough)); });",
+        "g(({ g(1); __attribute__((fallthrough)); 0; }));",
+        "c = ({ __attribute__((fallthrough)); 0; });",
+        "g(1); __attribute__((fallthrough(1)));",
+    ];
+
+    /// Forms GCC's parser rejects or warns about in words of its own.
+    const CLANG_PLACEMENT_CASES: &[&str] = &[
+        "g(1); __attribute__((fallthrough)) int y = 0; g(y);",
+        "g(1); int y __attribute__((fallthrough)) = 0; g(y);",
+        "g(1); [[gnu::fallthrough(1)]];",
     ];
 
     /// The comments GCC reads at each level, which Clang ignores.
@@ -271,10 +382,120 @@ mod tests {
         "// not this\n",
         "/* FALLTHRU */\n#define UNRELATED 1\n",
         "/* FALLTHRU */\n\n\n",
+        "/* FALLT\\\nHRU */",
+        "/\\\n* FALLTHRU */",
+        "/* FALLTHRU *\\\n/",
+        "// FALLT\\\nHRU\n",
+        "// FALLTHRU\\\n\n",
+        "/* FALLTHRU */\n#\n",
+        "/* FALLTHRU */\n#pragma GCC diagnostic push\n",
+        "\n#define UNRELATED 1 /* FALLTHRU */\n",
+        "\n#if 1\n/* FALLTHRU */\n#endif\n",
+        "\n#if 0\n/* FALLTHRU */\nskipped\n#endif\n",
+    ];
+
+    /// Units about a comment and the token it marks, which macro
+    /// replacement carries: each is a whole file after the declarations,
+    /// with `inc.h` holding a comment and a label.
+    const COMMENT_UNITS: &[&str] = &[
+        "#define CALL g(1);\nvoid t(int x) { switch (x) { case 1: CALL /* FALLTHRU */\n case 2: \
+         g(2); } }",
+        "#define EMPTY\nvoid t(int x) { switch (x) { case 1: g(1); EMPTY /* FALLTHRU */\n case 2: \
+         g(2); } }",
+        "#define EMPTY\nvoid t(int x) { switch (x) { case 1: g(1); /* FALLTHRU */ EMPTY\n case 2: \
+         g(2); } }",
+        "#define WRAP(x) x\nvoid t(int x) { switch (x) { case 1: g(1); WRAP(/* FALLTHRU */ case \
+         2:) g(2); } }",
+        "#define INNER(x) x\n#define WRAP(x) INNER(x)\nvoid t(int x) { switch (x) { case 1: g(1); \
+         WRAP(/* FALLTHRU */ case 2:) g(2); } }",
+        "#define LABEL /* FALLTHRU */ case 2:\nvoid t(int x) { switch (x) { case 1: g(1);\n LABEL \
+         g(2); } }",
+        "#define LABEL case 2:\nvoid t(int x) { switch (x) { case 1: g(1); /* FALLTHRU */\n LABEL \
+         g(2); } }",
+        "#define LABEL() case 2:\nvoid t(int x) { switch (x) { case 1: g(1); /* FALLTHRU */\n \
+         LABEL() g(2); } }",
+        "#define C case\n#define WRAP(x) x\nvoid t(int x) { switch (x) { case 1: g(1); WRAP(/* \
+         FALLTHRU */ C 2:) g(2); } }",
+        "#define PASTE(a, b) a##b\nvoid t(int x) { switch (x) { case 1: g(1); PASTE(/* FALLTHRU \
+         */ ca, se) 2: g(2); } }",
+        "void t(int x) { switch (x) { case 1: g(1);\n#include \"inc.h\"\n g(2); } }",
+        "void t(int x) { switch (x) { case 1: g(1); /* FALLTHRU */\n#include \"label.h\"\n g(2); \
+         } }",
+        "void t(int x) { switch (x) { case 1: g(1);\n#include \"comment.h\"\n case 2: g(2); } }",
+        "void t(int x) { switch (x) { case 1: g(1); /* FALLTHRU */\n lab: case 2: g(2); } }",
+        "void t(int x) { switch (x) { case 1: g(1); /* FALLTHRU */\n default: g(2); } }",
+        "void t(int x) { switch (x) { case 1: g(1); /* FALLT??/\nHRU */\n case 2: g(2); } }",
+    ];
+
+    /// The option sets GCC's level algebra is compared under, each for a
+    /// label after a level 3 comment, after any comment, and after none.
+    const GCC_OPTION_SETS: &[&[&str]] = &[
+        &[],
+        &["-Wimplicit-fallthrough"],
+        &["-Wextra"],
+        &["-Wimplicit-fallthrough=1"],
+        &["-Wimplicit-fallthrough=2"],
+        &["-Wimplicit-fallthrough=4"],
+        &["-Wimplicit-fallthrough=5"],
+        &["-Werror=implicit-fallthrough"],
+        &["-Werror=implicit-fallthrough=0"],
+        &["-Werror=implicit-fallthrough=1"],
+        &["-Werror=implicit-fallthrough=5"],
+        &["-Wno-error=implicit-fallthrough=5"],
+        &["-Wimplicit-fallthrough=5", "-Wimplicit-fallthrough"],
+        &["-Wimplicit-fallthrough", "-Wimplicit-fallthrough=5"],
+        &["-Wimplicit-fallthrough=5", "-Wextra"],
+        &["-Wextra", "-Wimplicit-fallthrough=1"],
+        &["-Wimplicit-fallthrough=0", "-Wextra"],
+        &["-Wextra", "-Wno-implicit-fallthrough"],
+        &["-Werror=implicit-fallthrough=0", "-Wimplicit-fallthrough"],
+        &[
+            "-Werror=implicit-fallthrough=5",
+            "-Wno-error=implicit-fallthrough",
+        ],
+        &[
+            "-Wimplicit-fallthrough=5",
+            "-Werror",
+            "-Wno-error=implicit-fallthrough=5",
+        ],
+        &["-Wimplicit-fallthrough=1", "-Werror=extra"],
+        &["-Werror=extra", "-Wno-extra"],
+        &["-Wimplicit-fallthrough=2", "-Wno-extra"],
+        &["-Wextra", "-w"],
+    ];
+
+    /// How GCC lowers a function decides whether it says anything of it:
+    /// each is the declarations around a function `f` whose body falls
+    /// through, with `%` for that body.
+    const GCC_EMISSION_UNITS: &[&str] = &[
+        "void f(int x) %",
+        "static void f(int x) %",
+        "static inline void f(int x) %",
+        "static inline void f(int x) %\nvoid call(int x) { f(x); }",
+        "static inline void f(int x);\nvoid call(int x) { f(x); }\nstatic inline void f(int x) %",
+        "static inline void f(int x) %\nstatic void call(int x) { f(x); }",
+        "static inline void f(int x) %\nstatic inline void call(int x) { f(x); }",
+        "static inline void f(int x) %\nstatic inline void call(int x) { f(x); }\nvoid top(int x) \
+         { call(x); }",
+        "static inline void f(int x) %\nvoid (*fp)(int) = f;",
+        "static inline void f(int x) %\nint n = sizeof(f(0), 1);",
+        "static inline void f(int x) %\nvoid call(int x) { if (0) f(x); }",
+        "inline void f(int x) %",
+        "inline void f(int x) %\nvoid call(int x) { f(x); }",
+        "extern inline void f(int x) %",
+        "inline void f(int x) %\nextern void f(int x);",
+        "__attribute__((gnu_inline)) inline void f(int x) %",
+        "__attribute__((gnu_inline)) extern inline void f(int x) %",
+        "__attribute__((always_inline)) static inline void f(int x) %",
+        "__attribute__((always_inline)) static inline void f(int x) %\nvoid call(int x) { f(x); }",
+        "void outer(int x) { void f(int x) % f(x); }",
+        "static inline void a(int x) %\nstatic void s(int x) %\nstatic inline void b(int x) \
+         %\nvoid e(int x) { b(x); switch (x) { case 3: g(3); case 4: g(4); } }\nstatic inline \
+         void f(int x) { a(x); switch (x) { case 5: g(5); case 6: g(6); } }\nvoid e2(int x) { \
+         f(x); }",
     ];
 
     fn unit(cases: &[&str]) -> String {
-        use std::fmt::Write as _;
         let mut source = String::from(DECLARATIONS);
         for (index, case) in cases.iter().enumerate() {
             writeln!(
@@ -331,21 +552,172 @@ mod tests {
         reference(command, source, flags)
     }
 
-    /// GCC 13, which the lowering bcc reproduces was read from; `None`
-    /// where the host has another compiler or none.
+    /// GCC 14, whose lowering bcc reproduces: `gcc-14` where the host has
+    /// it, or a `gcc` of that version; `None` elsewhere, as where `gcc` is
+    /// GCC 13, which reads repeated `fallthrough` statements another way.
     fn gcc() -> Option<Command> {
-        let version = Command::new("gcc").arg("-dumpversion").output().ok()?;
-        let major = String::from_utf8_lossy(&version.stdout)
-            .trim()
-            .split('.')
-            .next()?
-            .parse::<u32>()
-            .ok()?;
-        (major == 13).then(|| {
-            let mut command = Command::new("gcc");
-            _ = command.args(["-S", "-o", "/dev/null"]);
-            command
+        ["gcc-14", "gcc"].into_iter().find_map(|name| {
+            let version = Command::new(name).arg("-dumpversion").output().ok()?;
+            let major = String::from_utf8_lossy(&version.stdout)
+                .trim()
+                .split('.')
+                .next()?
+                .parse::<u32>()
+                .ok()?;
+            (major == 14).then(|| {
+                let mut command = Command::new(name);
+                _ = command.args(["-S", "-o", "/dev/null"]);
+                command
+            })
         })
+    }
+
+    /// A directory of its own for one unit, removed with its files.
+    struct Scratch(PathBuf);
+
+    /// The files beside a unit: a header that begins with a comment and a
+    /// label, one that holds the label alone, and one the comment alone.
+    const HEADERS: [(&str, &str); 3] = [
+        ("inc.h", "/* FALLTHRU */\ncase 2:\n"),
+        ("label.h", "case 2:\n"),
+        ("comment.h", "/* FALLTHRU */\n"),
+    ];
+
+    impl Scratch {
+        fn new() -> Self {
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            let path = std::env::temp_dir().join(format!(
+                "bcc-implicit-fallthrough-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            for name in ["main.c"].into_iter().chain(HEADERS.map(|(name, _)| name)) {
+                drop(fs::remove_file(self.0.join(name)));
+            }
+            drop(fs::remove_dir(&self.0));
+        }
+    }
+
+    /// What `command` says of `source` as `main.c` in a directory of its
+    /// own, beside [`HEADERS`].
+    fn in_directory(mut command: Command, source: &str, flags: &[&str]) -> String {
+        let scratch = Scratch::new();
+        fs::write(scratch.0.join("main.c"), source).unwrap();
+        for (name, text) in HEADERS {
+            fs::write(scratch.0.join(name), text).unwrap();
+        }
+        let output = command
+            .args(flags)
+            .arg("main.c")
+            .current_dir(&scratch.0)
+            .env("LC_ALL", "C")
+            .env("NO_COLOR", "1")
+            .env_remove("CPATH")
+            .env_remove("C_INCLUDE_PATH")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        normalized(&String::from_utf8_lossy(&output.stderr), "main.c")
+    }
+
+    fn bcc_command(identity: &str) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_bcc-rust"));
+        _ = command
+            .arg(format!("--compiler-identity={identity}"))
+            .arg(format!("--diagnostic-format={identity}"));
+        command
+    }
+
+    /// The GCC cases: a name for each, its flags and its unit.
+    fn gcc_cases() -> Vec<(String, Vec<&'static str>, String)> {
+        let body = "{ switch (x) { case 1: g(1); case 2: g(2); } }";
+        let mut cases = Vec::new();
+        for case in GCC_CASES {
+            cases.push((
+                format!("case: {case}"),
+                vec!["-Wimplicit-fallthrough"],
+                unit(&[case]),
+            ));
+        }
+        for unit in COMMENT_UNITS {
+            cases.push((
+                format!("comment: {}", unit.escape_default()),
+                vec!["-Wextra", "-trigraphs"],
+                format!("{DECLARATIONS}{unit}\n"),
+            ));
+        }
+        for flags in GCC_OPTION_SETS {
+            for (name, comment) in [
+                ("a level 3 comment", "/* fall through */"),
+                ("any comment", "/* whatever */"),
+                ("no comment", ""),
+            ] {
+                cases.push((
+                    format!("options: {} | {name}", flags.join(" ")),
+                    flags.to_vec(),
+                    unit(&[&format!("g(1); {comment}")]),
+                ));
+            }
+        }
+        for unit in GCC_EMISSION_UNITS {
+            cases.push((
+                format!("emission: {}", unit.escape_default()),
+                vec!["-Wimplicit-fallthrough"],
+                format!("{DECLARATIONS}{}\n", unit.replace('%', body)),
+            ));
+        }
+        let header = format!("# 1 \"sys.h\" 1 3\nvoid g(int);\nvoid f(int x) {body}\n");
+        for flags in [
+            vec!["-Wimplicit-fallthrough"],
+            vec!["-Wimplicit-fallthrough", "-Wsystem-headers"],
+        ] {
+            cases.push((
+                format!("system header: {}", flags.join(" ")),
+                flags,
+                header.clone(),
+            ));
+        }
+        let mut pragmas = String::from("void g(int);\n");
+        for (index, pragma) in [
+            "warning \"-Wimplicit-fallthrough=1\"",
+            "warning \"-Wimplicit-fallthrough=5\"",
+            "warning \"-Wimplicit-fallthrough\"",
+            "ignored \"-Wimplicit-fallthrough=2\"",
+            "error \"-Wimplicit-fallthrough=0\"",
+        ]
+        .iter()
+        .enumerate()
+        {
+            writeln!(
+                pragmas,
+                "#pragma GCC diagnostic {pragma}\nvoid p{index}(int x) {{ switch (x) {{ case 1: \
+                 g(1); /* FALLTHRU */\n case 2: g(2); }} }}"
+            )
+            .unwrap();
+        }
+        for flags in [vec![], vec!["-Wextra"], vec!["-Wimplicit-fallthrough=1"]] {
+            cases.push((
+                format!("pragmas: {}", flags.join(" ")),
+                flags,
+                pragmas.clone(),
+            ));
+        }
+        cases.push((
+            "a label that ends its switch".to_owned(),
+            vec!["-Wimplicit-fallthrough"],
+            format!(
+                "{DECLARATIONS}void t(int x) {{ switch (x) {{ case 1: g(1); case 2: ; }} while \
+                 (c) {{ switch (x) {{ default: c = 0; case 2: c = 1; case 0: ; }} }} }}\n"
+            ),
+        ));
+        cases
     }
 
     /// The diagnostics about falling through, one per line, as
@@ -380,7 +752,7 @@ mod tests {
 
     #[test]
     fn misplaced_statements_match_clang() {
-        for case in PLACEMENT_CASES {
+        for case in PLACEMENT_CASES.iter().chain(CLANG_PLACEMENT_CASES) {
             let source = unit(&[case]);
             for flags in [&["-Wimplicit-fallthrough"][..], &[]] {
                 assert_eq!(
@@ -409,12 +781,11 @@ mod tests {
         let cases: Vec<&str> = CASES
             .iter()
             .chain(PLACEMENT_CASES)
+            .chain(GCC_CASES)
             .copied()
-            // GCC rejects a second statement left in place as it expands
-            // the function, which the batch would stop at.
-            .filter(|case| {
-                !case.ends_with("__attribute__((fallthrough)); __attribute__((fallthrough));")
-            })
+            // A declaration with a `cleanup` function right in the outer
+            // `switch` would hold the cases after it.
+            .filter(|case| !case.starts_with("int z __attribute__((cleanup"))
             .collect();
         let source = unit(&cases);
         for flags in [
@@ -483,5 +854,88 @@ mod tests {
         // GCC keeps the lines after this marker in the system header, so
         // only the header's own silence is compared.
         assert!(!bcc("gcc", header, &flags).contains("sys.h"));
+    }
+
+    /// bcc says of each GCC case what GCC 14.2 says, which the fixture
+    /// pins for the hosts without it; where GCC 14 runs, it is held to the
+    /// fixture too.
+    #[test]
+    fn gcc_cases_match_the_pinned_gcc_14() {
+        let path =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fallthrough/gcc-14.expected");
+        let bless = std::env::var_os("BLESS").is_some_and(|value| value == "1");
+        let text = fs::read_to_string(&path).unwrap_or_default();
+        // Each entry is a line `== name` and then what GCC said.
+        let mut pinned: HashMap<&str, String> = HashMap::new();
+        let mut name = "";
+        for line in text.lines() {
+            if let Some(next) = line.strip_prefix("== ") {
+                name = next;
+                drop(pinned.insert(name, String::new()));
+            } else if let Some(said) = pinned.get_mut(name) {
+                if !said.is_empty() {
+                    said.push('\n');
+                }
+                said.push_str(line);
+            }
+        }
+        let mut blessed = String::new();
+        let mut differences = String::new();
+        for (name, flags, source) in gcc_cases() {
+            let theirs = gcc().map(|command| in_directory(command, &source, &flags));
+            if bless {
+                let theirs = theirs.expect("BLESS=1 pins what GCC 14 says: it must be installed");
+                writeln!(blessed, "== {name}\n{theirs}").unwrap();
+                continue;
+            }
+            let expected = pinned.get(name.as_str()).unwrap_or_else(|| {
+                panic!("{name} is not pinned; run with BLESS=1 where GCC 14 is installed")
+            });
+            if let Some(theirs) = theirs {
+                assert_eq!(&theirs, expected, "GCC 14 no longer says this: {name}");
+            }
+            let ours = in_directory(bcc_command("gcc"), &source, &flags);
+            if &ours != expected {
+                writeln!(
+                    differences,
+                    "{name}\n  GCC 14: {expected:?}\n  bcc:    {ours:?}"
+                )
+                .unwrap();
+            }
+        }
+        if bless {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, blessed).unwrap();
+        }
+        assert!(differences.is_empty(), "{differences}");
+    }
+
+    #[test]
+    fn system_headers_report_under_wsystem_headers() {
+        let header = "# 1 \"sys.h\" 1 3\nvoid g(int);\nvoid f(int x) { switch (x) { case 1: \
+                      g(1);\n case 2: g(2); } }\n";
+        for flags in [
+            &["-Wimplicit-fallthrough"][..],
+            &["-Wimplicit-fallthrough", "-Wsystem-headers"],
+            &[
+                "-Wimplicit-fallthrough",
+                "-Wsystem-headers",
+                "-Wno-system-headers",
+            ],
+        ] {
+            assert_eq!(
+                bcc("clang", header, flags),
+                clang(header, flags),
+                "{flags:?}"
+            );
+        }
+        assert!(
+            bcc(
+                "clang",
+                header,
+                &["-Wimplicit-fallthrough", "-Wsystem-headers"]
+            )
+            .contains("sys.h")
+        );
     }
 }
