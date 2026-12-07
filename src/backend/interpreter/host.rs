@@ -48,6 +48,7 @@ use arguments::{
 pub(crate) use signals::{
     Delivery,
     Raised,
+    Sent,
 };
 
 use super::{
@@ -108,23 +109,36 @@ pub(crate) trait Host {
         None
     }
 
-    /// What the host's C library does with the signal the program raises
-    /// with `raise` or `abort`, as the dispositions `signal` set say; a
-    /// handler is the machine's to call. A host that does not say keeps no
-    /// dispositions.
+    /// Raises a signal for `raise` or `abort`: the host's C library makes
+    /// it pending, or refuses the number and sets `errno`. A host that
+    /// does not say keeps no dispositions.
     /// C99: §7.14.2.1, p. 248; PDF p. 260.
-    fn raise_signal(
-        &mut self,
-        _raised: Raised,
-        _memory: &mut Memory<'_>,
-    ) -> Result<Delivery, Fault> {
-        Ok(Delivery::Unprovided)
+    fn raise_signal(&mut self, _raised: Raised, _memory: &mut Memory<'_>) -> Result<Sent, Fault> {
+        Ok(Sent::Unprovided)
     }
 
-    /// The handler [`Self::raise_signal`] gave for `signal` returned. Whether
-    /// an instance of the signal raised while it ran is now to be
-    /// delivered.
-    fn handler_returned(&mut self, _signal: i32) -> bool {
+    /// Takes the next pending signal that is not blocked and does
+    /// something, as the dispositions `signal` set say; a handler is the
+    /// machine's to call. `None` when none is left.
+    fn take_signal(&mut self) -> Option<Delivery> {
+        None
+    }
+
+    /// The signal mask, for a `sigsetjmp` that saves it; `None` in a C
+    /// library that has none.
+    fn signal_mask(&self) -> Option<u64> {
+        None
+    }
+
+    /// Replaces the signal mask: a handler returned, or `siglongjmp`
+    /// restores a saved one. The machine then takes the signals this
+    /// unblocks.
+    fn set_signal_mask(&mut self, _mask: u64) {}
+
+    /// Whether the function `setjmp` saves the signal mask, as BSD's does:
+    /// glibc's does, though its `<setjmp.h>` defines `setjmp` as `_setjmp`,
+    /// which saves none.
+    fn setjmp_saves_signal_mask(&self) -> bool {
         false
     }
 
@@ -280,17 +294,29 @@ impl Host for DefaultHost<'_> {
         (name == "signgam").then_some(LibraryObject::Signgam)
     }
 
-    fn raise_signal(&mut self, raised: Raised, memory: &mut Memory<'_>) -> Result<Delivery, Fault> {
-        let delivery = self.signals.deliver(raised, self.target);
+    fn raise_signal(&mut self, raised: Raised, memory: &mut Memory<'_>) -> Result<Sent, Fault> {
+        let sent = self.signals.send(raised, self.target);
         // POSIX: `raise` fails with `EINVAL` for an invalid signal number.
-        if delivery == Delivery::Invalid {
+        if sent == Sent::Invalid {
             self.set_errno(memory, errno::EINVAL)?;
         }
-        Ok(delivery)
+        Ok(sent)
     }
 
-    fn handler_returned(&mut self, signal: i32) -> bool {
-        self.signals.returned(signal)
+    fn take_signal(&mut self) -> Option<Delivery> {
+        self.signals.take(self.target)
+    }
+
+    fn signal_mask(&self) -> Option<u64> {
+        self.signals.mask(self.target)
+    }
+
+    fn set_signal_mask(&mut self, mask: u64) {
+        self.signals.set_mask(mask);
+    }
+
+    fn setjmp_saves_signal_mask(&self) -> bool {
+        self.target == Target::LinuxGnu
     }
 
     fn call(&mut self, call: HostCall<'_>, memory: &mut Memory<'_>) -> Result<HostReturn, Fault> {

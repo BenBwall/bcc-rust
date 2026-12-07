@@ -1459,7 +1459,16 @@ int main(void) { char name[20]; tmpnam(name); FILE *w = fopen(name, \"w\"); fput
             return;
         }
         let source = fixture_program("signal_handlers.c");
-        for (mode, status) in [(0, 0), (1, 134), (2, 143), (3, 134), (4, 5), (5, 134)] {
+        for (mode, status) in [
+            (0, 0),
+            (1, 134),
+            (2, 143),
+            (3, 134),
+            (4, 5),
+            (5, 134),
+            (6, 0),
+            (7, 138),
+        ] {
             let define = format!("-DMODE={mode}");
             let reference = temporary("signal-reference.exe");
             let built = Command::new("target/llvm/bin/clang")
@@ -2333,8 +2342,10 @@ int main(void) {
     /// The startup code and the C library return to code of their own, so
     /// `__builtin_return_address (0)` differs between `main`, a constructor,
     /// a destructor, the handlers `exit` and `quick_exit` call, the
-    /// comparison functions of `qsort` and `bsearch`, and a function the
-    /// program calls, while two calls from one of them agree. An `atexit`
+    /// comparison functions of `qsort` and `bsearch`, a signal handler
+    /// (whose caller is the C library's trampoline, the same for every
+    /// `raise`), and a function the program calls, while two calls from one
+    /// of them agree. An `atexit`
     /// handler runs after `main`'s frame is gone and once compared equal to
     /// `main`. GNU extension: GCC manual, "Getting the Return or Frame
     /// Address of a Function".
@@ -2348,11 +2359,13 @@ void quick_exit(int);
 void _Exit(int);
 void qsort(void *, size_t, size_t, int (*)(const void *, const void *));
 void *bsearch(const void *, const void *, size_t, size_t, int (*)(const void *, const void *));
+void (*signal(int, void (*)(int)))(int);
+int raise(int);
 #ifdef __linux__
 int on_exit(void (*)(int, void *), void *);
 #endif
 #define RA __builtin_return_address(0)
-enum { MAIN, CONSTRUCTOR, DESTRUCTOR, ATEXIT, ONEXIT, QSORT, BSEARCH, CALL, COUNT };
+enum { MAIN, CONSTRUCTOR, DESTRUCTOR, ATEXIT, ONEXIT, QSORT, BSEARCH, SIGNAL, CALL, COUNT };
 static void *seen[COUNT];
 static int same = 1;
 static void see(int who, void *address) {
@@ -2361,6 +2374,8 @@ static void see(int who, void *address) {
 }
 static int order(const void *a, const void *b) { see(QSORT, RA); return *(const int *)a - *(const int *)b; }
 static int find(const void *a, const void *b) { see(BSEARCH, RA); return *(const int *)a - *(const int *)b; }
+static void on_signal(int number) { see(SIGNAL, RA); }
+__attribute__((noinline)) static void raise_elsewhere(void) { raise(15); }
 __attribute__((noinline)) static void *called(void) { return RA; }
 __attribute__((constructor)) static void first(void) { see(CONSTRUCTOR, RA); }
 static void handler(void) { see(ATEXIT, RA); }
@@ -2383,6 +2398,10 @@ int main(void) {
   int values[] = {3, 1, 2, 5, 4}, key = 2;
   see(MAIN, RA);
   see(CALL, called());
+  signal(15, on_signal);
+  raise(15);
+  signal(15, on_signal);
+  raise_elsewhere();
 #ifdef QUICK
   at_quick_exit(quick_handler);
   quick_exit(8);

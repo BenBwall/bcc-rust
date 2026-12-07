@@ -1,16 +1,26 @@
 //! `raise` and `abort`: delivering a signal the program raises itself.
 //!
-//! The host's C library keeps the dispositions `signal` sets and says what
-//! a raised signal does (`host/signals.rs`); the machine runs these two
-//! functions because a handler is an ordinary interpreted function, as it
-//! runs `qsort`'s comparisons and the exit handlers. `raise` calls the
-//! handler on top of the frames still live and returns zero when the
-//! handler returns; a signal at its default disposition ends the program
+//! The host's C library keeps the dispositions `signal` sets, the signal
+//! mask and the pending signals (`host/signals.rs`); the machine runs these
+//! two functions because a handler is an ordinary interpreted function.
+//! `raise` makes the signal pending, stores its result, and then delivers
+//! every pending signal that is not blocked ([`Machine::deliver_signals`]):
+//! a signal at its default disposition ends the program
 //! ([`Termination::Signaled`]) or is ignored, as Linux and the Universal
-//! CRT define. `abort` calls a `SIGABRT` handler first and ends the program
-//! when it returns. A handler may leave by `longjmp` to a frame below it:
-//! the call that raised the signal then never returns. Nothing is delivered
-//! asynchronously, and no computational exception raises a signal.
+//! CRT define, and a handler gets a frame on top of the frames still live,
+//! as the kernel builds a handler's frame on the interrupted stack. The
+//! machine's loop then simply runs that frame, so handlers nest without
+//! native recursion, as deep as the frame limit allows. When a handler's
+//! frame returns, the signal mask of its entry is restored and whatever
+//! that unblocks is delivered ([`Machine::signal_handler_returned`]);
+//! execution then continues after the `raise`. A handler may instead leave
+//! by `longjmp` to a frame below it, which discards its frame as any
+//! other.
+//!
+//! `abort` raises `SIGABRT` and ends the program when that returns: a call
+//! that entered handlers runs again once they have returned, and ends the
+//! program then. Nothing is delivered asynchronously, and no
+//! computational exception raises a signal.
 //!
 //! C99: §7.14.1.1 paragraphs 3-5, pp. 247-248; PDF pp. 259-260 (handlers);
 //! §7.14.2.1, p. 248; PDF p. 260 (`raise`); §7.20.4.1, p. 315; PDF p. 327
@@ -18,12 +28,13 @@
 
 use super::{
     Machine,
-    callbacks::Callback,
     host::{
         Delivery,
         Host,
         Raised,
+        Sent,
     },
+    machine::HostCaller,
     outcome::Termination,
     trap::{
         Fault,
@@ -32,102 +43,147 @@ use super::{
     },
     value::RuntimeValue,
 };
-use crate::ir::Type;
+use crate::ir::{
+    Type,
+    Value,
+};
 
 /// The functions this module runs.
 pub(crate) const FUNCTIONS: [&str; 2] = ["raise", "abort"];
 
 /// How a call of `raise` or `abort` went on.
 pub(super) enum Raise {
-    /// `raise` returns this value; `abort` goes on to end the program.
-    Returned(i32),
-    /// The program ended: a default action, or the handler ended it.
+    /// Execution continues: `raise` returned, or handlers run first.
+    Continues,
+    /// The program ended: a signal's default action.
     Ended(Termination),
-    /// The handler left by `longjmp`: the call does not return.
-    Escaped,
-}
-
-/// How a handler's call ended.
-enum Handled {
-    Returned,
-    Ended(Termination),
-    Escaped,
+    /// `abort` goes on to end the program.
+    Aborts,
 }
 
 impl Machine<'_, '_, '_> {
-    /// Runs `raise` or `abort`, declared with the result type `result`,
-    /// with the call's arguments. A call through an incompatible
-    /// declaration is undefined.
+    /// Runs `raise` or `abort`, declared with the result type `declared`,
+    /// with the call's arguments, putting the value `raise` returns into
+    /// `result`. A call through an incompatible declaration is undefined.
     pub(super) fn raise_function(
         &mut self,
         name: &str,
-        result: Option<Type>,
+        declared: Option<Type>,
+        result: Option<Value>,
         host: &mut dyn Host,
     ) -> Result<Raise, Fault> {
         let types: &[Type] = &self.argument_types;
-        let raised = if name == "abort" {
-            if !types.is_empty() || result.is_some() {
+        if name == "abort" {
+            if !types.is_empty() || declared.is_some() {
                 return Err(UbKind::SignatureMismatch.into());
             }
-            Raised::Abort
-        } else {
-            if types != [Type::I32] || result != Some(Type::I32) {
-                return Err(UbKind::SignatureMismatch.into());
-            }
-            let signal = self.arguments[0]
-                .as_int()
-                .ok_or(Fault::Ub(UbKind::PoisonInHostCall))?;
-            #[expect(clippy::cast_possible_truncation, reason = "The signal is an int.")]
-            Raised::Signal(signal as u32 as i32)
-        };
-        loop {
-            match host.raise_signal(raised, &mut self.memory)? {
-                | Delivery::Handler { function, signal } => {
-                    match self.call_signal_handler(function, signal, host)? {
-                        | Handled::Returned => {},
-                        | Handled::Ended(termination) => return Ok(Raise::Ended(termination)),
-                        | Handled::Escaped => return Ok(Raise::Escaped),
-                    }
-                    // An instance raised while the handler ran is delivered
-                    // before `raise` returns; `abort` ends the program.
-                    if !host.handler_returned(signal) || raised == Raised::Abort {
-                        return Ok(Raise::Returned(0));
-                    }
-                },
-                | Delivery::Ignored | Delivery::Unprovided => return Ok(Raise::Returned(0)),
-                // `abort` ends the program whatever `SIGABRT`'s disposition.
-                | Delivery::Terminate { .. }
-                | Delivery::Exit(_)
-                | Delivery::Stop
-                | Delivery::Invalid
-                    if raised == Raised::Abort =>
-                    return Ok(Raise::Returned(0)),
-                | Delivery::Exit(status) => {
-                    self.end_immediately();
-                    return Ok(Raise::Ended(Termination::Exited(status)));
-                },
-                | Delivery::Terminate { abort: true, .. } =>
-                    return Ok(Raise::Ended(Termination::Aborted)),
-                | Delivery::Terminate { signal, .. } =>
-                    return Ok(Raise::Ended(Termination::Signaled(signal))),
-                | Delivery::Stop => return Err(Fault::Unsupported(Unsupported::StopSignal)),
-                | Delivery::Invalid => return Ok(Raise::Returned(-1)),
-            }
+            return self.abort(host);
         }
+        if types != [Type::I32] || declared != Some(Type::I32) {
+            return Err(UbKind::SignatureMismatch.into());
+        }
+        let signal = self.arguments[0]
+            .as_int()
+            .ok_or(Fault::Ub(UbKind::PoisonInHostCall))?;
+        #[expect(clippy::cast_possible_truncation, reason = "The signal is an int.")]
+        let raised = Raised::Signal(signal as u32 as i32);
+        let status: i32 = match host.raise_signal(raised, &mut self.memory)? {
+            | Sent::Accepted | Sent::Again | Sent::Unprovided => 0,
+            | Sent::Invalid => -1,
+        };
+        // The handlers' frames go on top of this one, which then already
+        // holds what `raise` returns.
+        if let Some(result) = result {
+            let status = u128::from(status.cast_unsigned());
+            self.set(result, RuntimeValue::int(Type::I32, status));
+        }
+        Ok(match self.deliver_signals(host)? {
+            | Some(termination) => Raise::Ended(termination),
+            | None => Raise::Continues,
+        })
     }
 
-    /// Calls the handler `function` with `signal` on top of the frames
-    /// still live, and runs it to its return, the program's end or its
-    /// `longjmp` to a frame below it. The handler must be a function the
-    /// program defines, of type `void (int)`.
+    /// Runs `abort`: raises `SIGABRT`, and ends the program unless that
+    /// entered a handler. The call then runs again when the handlers have
+    /// returned, as the instruction after `raise` in the C library's
+    /// `abort` does, and ends the program: glibc and musl set `SIG_DFL`
+    /// and raise the signal again there, and the Universal CRT exits.
+    /// C99: §7.20.4.1, p. 315; PDF p. 327.
+    fn abort(&mut self, host: &mut dyn Host) -> Result<Raise, Fault> {
+        let caller = self.frames.len() - 1;
+        while !self.frames[caller].abort_raised {
+            let sent = host.raise_signal(Raised::Abort, &mut self.memory)?;
+            if let Some(termination) = self.deliver_signals(host)? {
+                return Ok(Raise::Ended(termination));
+            }
+            // `Sent::Again`: only a `SIGABRT` that was pending is
+            // delivered so far, and `abort` has yet to raise its own.
+            let raised = sent != Sent::Again;
+            if self.frames.len() > caller + 1 {
+                let frame = &mut self.frames[caller];
+                frame.next -= 1;
+                frame.abort_raised = raised;
+                return Ok(Raise::Continues);
+            }
+            if raised {
+                break;
+            }
+        }
+        Ok(Raise::Aborts)
+    }
+
+    /// Delivers every pending signal that is not blocked, as the kernel
+    /// does before the program continues: after a `raise`, and after a
+    /// handler's return or a `siglongjmp` restored the signal mask. A
+    /// default action may end the program; each handler gets a frame, and
+    /// the one entered last runs first, as on Linux, which builds the
+    /// frame of every signal it can deliver before the program continues.
+    pub(super) fn deliver_signals(
+        &mut self,
+        host: &mut dyn Host,
+    ) -> Result<Option<Termination>, Fault> {
+        while let Some(delivery) = host.take_signal() {
+            match delivery {
+                | Delivery::Handler {
+                    function,
+                    signal,
+                    mask,
+                } => self.enter_signal_handler(function, signal, mask)?,
+                | Delivery::Exit(status) => {
+                    self.end_immediately();
+                    return Ok(Some(Termination::Exited(status)));
+                },
+                | Delivery::Terminate { abort: true, .. } => return Ok(Some(Termination::Aborted)),
+                | Delivery::Terminate { signal, .. } =>
+                    return Ok(Some(Termination::Signaled(signal))),
+                | Delivery::Stop => return Err(Fault::Unsupported(Unsupported::StopSignal)),
+            }
+        }
+        Ok(None)
+    }
+
+    /// A signal handler's frame returned: restores the signal mask `mask`
+    /// of its entry and delivers the pending signals that unblocks.
+    pub(super) fn signal_handler_returned(
+        &mut self,
+        mask: u64,
+        host: &mut dyn Host,
+    ) -> Result<Option<Termination>, Fault> {
+        host.set_signal_mask(mask);
+        self.deliver_signals(host)
+    }
+
+    /// Enters the handler `function` with `signal` on top of the frames
+    /// still live; its return restores the signal mask `mask`. The handler
+    /// must be a function the program defines, of type `void (int)`.
     /// C99: §7.14.1.1 paragraph 2, p. 247; PDF p. 259; §6.5.2.2p9, p. 72;
     /// PDF p. 84.
-    fn call_signal_handler(
+    fn enter_signal_handler(
         &mut self,
         function: RuntimeValue,
         signal: i32,
-        host: &mut dyn Host,
-    ) -> Result<Handled, Fault> {
+        mask: u64,
+    ) -> Result<(), Fault> {
         let (func, chain) = self.callee(function)?;
         let signature = self.module.function_signature(func);
         if self.module.function(func).body.is_none() {
@@ -151,27 +207,12 @@ impl Machine<'_, '_, '_> {
             self.argument_types.push(Type::Ptr);
             self.argument_abis.push(None);
         }
-        let floor = self.frames.len();
-        let outer = self.callback.replace(Callback::Waiting(floor));
-        let entered = self
-            .check_arguments(signature)
-            .and_then(|()| self.push_frame(func, None));
-        let result = entered.and_then(|()| {
-            loop {
-                if let Some(Callback::Returned(_)) = self.callback {
-                    break Ok(Handled::Returned);
-                }
-                if self.frames.len() <= floor {
-                    break Ok(Handled::Escaped);
-                }
-                match self.step(host) {
-                    | Ok(None) => {},
-                    | Ok(Some(termination)) => break Ok(Handled::Ended(termination)),
-                    | Err(trap) => break Err(Fault::Nested(trap)),
-                }
-            }
-        });
-        self.callback = outer;
-        result
+        self.check_arguments(signature)?;
+        self.push_frame(func, None, Some(HostCaller::Signal))?;
+        self.frames
+            .last_mut()
+            .expect("the handler's frame")
+            .signal_mask = mask;
+        Ok(())
     }
 }

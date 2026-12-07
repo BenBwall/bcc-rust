@@ -36,7 +36,7 @@
 //!   computes the named x86 instructions; `varargs.rs` implements `va_start`,
 //!   `va_arg`, `va_copy` and `va_end`; `nonlocal.rs` `setjmp` and `longjmp`;
 //!   `callbacks.rs` `qsort` and `bsearch`, which call back into the program;
-//!   `signals.rs` `raise` and `abort`, which call the program's handlers.
+//!   `signals.rs` `raise` and `abort`, which enter the program's handlers.
 //!   `main.rs` supplies writable arguments for hosted C entry; `startup.rs`
 //!   orders and runs constructors and destructors around it, and `exit.rs` the
 //!   exit functions and the handlers they run.

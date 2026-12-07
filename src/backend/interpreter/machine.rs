@@ -89,6 +89,13 @@ pub(super) struct Frame {
     pub(super) host_caller:     Option<HostCaller>,
     /// Caller destination and private callee area for a register result.
     pub(super) register_result: Option<(RuntimeValue, Pointer)>,
+    /// In a signal handler's frame ([`HostCaller::Signal`]): the signal
+    /// mask its return restores.
+    pub(super) signal_mask:     u64,
+    /// The frame's `abort` call raised `SIGABRT` and runs again when the
+    /// handlers above the frame have returned, to end the program
+    /// (`signals.rs`).
+    pub(super) abort_raised:    bool,
 }
 
 /// The places outside the program that call its functions: the startup code
@@ -113,11 +120,14 @@ pub(super) enum HostCaller {
     Qsort,
     /// `bsearch`, calling its comparison function.
     Bsearch,
+    /// The C library's signal trampoline, calling a handler: the same for
+    /// every `raise` and `abort` that delivers a signal.
+    Signal,
 }
 
 impl HostCaller {
     /// How many there are: the first numbers of the return sites.
-    const COUNT: u64 = Self::Bsearch as u64 + 1;
+    const COUNT: u64 = Self::Signal as u64 + 1;
 }
 
 /// The first return address, above every address memory hands out. The gap
@@ -254,9 +264,7 @@ impl<'m, 'ir> Machine<'m, 'ir, '_> {
         }
         if let Some(contract) = crate::builtins::external_contract(callee.name) {
             let call_result = self.module.function_signature(func).result;
-            return self
-                .environment_call(contract, call_result, result)
-                .map(|()| None);
+            return self.environment_call(contract, callee.name, call_result, result, host);
         }
         if returns_twice {
             return Err(Fault::Unsupported(Unsupported::ReturnsTwice));
@@ -275,23 +283,16 @@ impl<'m, 'ir> Machine<'m, 'ir, '_> {
         }
         if super::signals::FUNCTIONS.contains(&callee.name) && host.provides(callee.name) {
             let declared = self.module.function_signature(func).result;
-            match self.raise_function(callee.name, declared, host)? {
+            match self.raise_function(callee.name, declared, result, host)? {
                 // `abort` goes on to the host, which ends the program; a
                 // handler's call replaced its (empty) argument list.
-                | super::signals::Raise::Returned(_) if callee.name == "abort" => {
+                | super::signals::Raise::Aborts => {
                     self.arguments.clear();
                     self.argument_types.clear();
                     self.argument_abis.clear();
                 },
-                | super::signals::Raise::Returned(value) => {
-                    if let Some(result) = result {
-                        let value = u128::from(value.cast_unsigned());
-                        self.set(result, RuntimeValue::int(Type::I32, value));
-                    }
-                    return Ok(None);
-                },
+                | super::signals::Raise::Continues => return Ok(None),
                 | super::signals::Raise::Ended(termination) => return Ok(Some(termination)),
-                | super::signals::Raise::Escaped => return Ok(None),
             }
         }
         if super::callbacks::FUNCTIONS.contains(&callee.name) && host.provides(callee.name) {
@@ -501,6 +502,8 @@ impl<'m, 'ir> Machine<'m, 'ir, '_> {
             caller_value,
             host_caller,
             register_result,
+            signal_mask: 0,
+            abort_raised: false,
         });
         self.activations += 1;
         Ok(())

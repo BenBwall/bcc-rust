@@ -1585,30 +1585,75 @@ its frame first. `quick_exit` runs the
 streams hold, `stdout` included, as glibc does. A handler must be a function
 the program defines, of its registration's type, checked when it is
 registered. `abort` is unchanged: no handlers, no write-out, and the command
-line still shows all of `stdout`.
+line still shows all of `stdout`, as it does for a program any fatal signal
+ends (`raise` at a default action that terminates): glibc loses what the
+streams hold then, and the interpreter keeps this one deviation so that a
+failing test's last output stays visible.
 
 `signal` sets a signal's disposition and returns the previous one
-(`host/signals.rs`), and `raise` and `abort` deliver by it (`signals.rs`):
-the machine calls the handler on top of the frames still live, as it calls
-an exit handler, and `raise` returns zero when the handler returns. A
-handler may instead end the program or leave by `longjmp` to a frame below
-it. GNU/Linux follows glibc and musl: signals 1 to 64, a handler stays
-installed, its signal is blocked while it runs (an instance raised
-meanwhile is delivered when it returns, and a handler left by `longjmp`
-leaves it blocked, since `setjmp` saves no mask), `SIGKILL`, `SIGSTOP` and
-glibc's two internal real-time signals refuse a disposition (`SIG_ERR`,
-`EINVAL`), and a signal at `SIG_DFL` ends the program (`--interpret` exits
-with 128 plus the signal, as a shell reports it), is ignored (`SIGCHLD`,
-`SIGCONT`, `SIGURG`, `SIGWINCH`) or would stop the process, which traps as
-unsupported. Windows follows the Universal CRT: `SIGINT`, `SIGILL`,
-`SIGFPE`, `SIGSEGV`, `SIGTERM`, `SIGBREAK` and both `SIGABRT` numbers, a
-handler reset to `SIG_DFL` before its call, and a default action that
-exits with status 3. `abort` calls a `SIGABRT` handler first and ends the
-program when it returns. Only the program raises signals: nothing is
-delivered asynchronously, and a computational exception (a division by
-zero, an invalid access) stays the undefined behaviour the interpreter
-reports rather than a `SIGFPE` or `SIGSEGV` handler's call. `sigaction`,
-signal masks and `kill` are not provided.
+(`host/signals.rs`), and `raise` and `abort` deliver by it (`signals.rs`).
+The model is synchronous and deterministic: the interpreter installs and
+raises no signal of its own process, only the program raises signals, and a
+computational exception (a division by zero, an invalid access) stays the
+undefined behaviour the interpreter reports rather than a `SIGFPE` or
+`SIGSEGV` handler's call. `sigaction`, `sigprocmask` and `kill` are not
+provided.
+
+`raise` makes the signal pending, and the machine then delivers every
+pending signal that is not blocked, as the kernel does when a system call
+returns. A handler gets a frame on top of the frames still live, as the
+kernel builds a handler's frame on the interrupted stack, with the return
+address of the C library's trampoline (one for every `raise`), and the
+machine's ordinary loop runs it: handlers nest as frames, without native
+recursion, up to the frame limit. `raise` has stored its zero by then, and
+execution continues after it when the handlers have returned. A handler
+may instead end the program or leave by `longjmp` to a frame below it,
+which discards its frame as any other.
+
+GNU/Linux follows glibc and musl, and Linux's `signal(7)`:
+
+- Signals 1 to 64 exist. `SIGKILL`, `SIGSTOP` and the real-time signals the
+  C library keeps (32 and 33 in glibc, 32 to 34 in musl) refuse a
+  disposition (`SIG_ERR`, `EINVAL`). `raise (0)` returns zero; glibc's
+  `raise` refuses 32 and 33 (`-1`, `EINVAL`).
+- A handler stays installed, and its signal is blocked while it runs. The
+  host keeps the signal mask as a value: a handler's call saves it and its
+  return restores it whole, so the return also unblocks the signal of a
+  handler that jumped back into this one.
+- A signal raised while blocked stays pending whatever its disposition
+  (`SIG_DFL` and `SIG_IGN` included; setting `SIG_IGN` discards it): once
+  for a standard signal, once per `raise` for a real-time one. When a mask
+  that no longer blocks it is restored it is delivered by the disposition
+  it then has. Of several signals unblocked at once the lowest is taken
+  first and the handler taken last runs first, with the others' signals
+  blocked, since the kernel builds every handler's frame before the program
+  continues.
+- `_setjmp` and `__sigsetjmp (env, 0)` save no mask, so a handler left by
+  their `longjmp` leaves its signal blocked. `__sigsetjmp (env, 1)` and
+  glibc's function `setjmp` (BSD's; `<setjmp.h>` defines `setjmp` as
+  `_setjmp`, and musl's `setjmp` saves none) save the mask in the
+  environment, at glibc's and musl's own offset, and every `longjmp`
+  restores a saved one once the saving frame executes again and delivers
+  what that unblocks on top of it (musl's order; glibc restores the mask
+  before it unwinds, so such a handler there still sees the frames the
+  jump discards).
+- A signal at `SIG_DFL` ends the program (`--interpret` exits with 128
+  plus the signal, as a shell reports it), is ignored (`SIGCHLD`,
+  `SIGCONT`, `SIGURG`, `SIGWINCH`) or would stop the process, which traps
+  as unsupported.
+- `abort` raises `SIGABRT`, so a handler runs first, and an instance that
+  handler raised is delivered when it returns; the `abort` call runs again
+  when the handlers have returned and ends the program, as its `SIG_DFL`
+  and second `raise` do. On the glibc target `abort` unblocks `SIGABRT`
+  before raising it (delivering one that was pending first), which glibc
+  did up to 2.40; musl and glibc 2.41 or later raise it blocked, where it
+  stays pending and no handler runs.
+
+Windows follows the Universal CRT: `SIGINT`, `SIGILL`, `SIGFPE`, `SIGSEGV`,
+`SIGTERM`, `SIGBREAK` and both `SIGABRT` numbers (6 and 22, which share one
+disposition; the handler receives the number raised), no mask, a handler
+reset to `SIG_DFL` before its call, and a default action that exits with
+status 3. Its `abort` raises `SIGABRT` unless it is at `SIG_DFL`.
 
 The host's C library also covers streams and files: `stdin`, `stdout` and
 `stderr` are objects holding pointers to stream objects the program cannot
@@ -2360,7 +2405,10 @@ other phase matches these spellings.
   A corrupted record traps the same way. `setjmp` accepts the three x86-64
   shapes of the family, `(env)`, `(env, int savemask)` and MinGW-w64's
   `(env, frame)`, since one spelling (`_setjmp`) has different arities
-  across C libraries; others are a signature mismatch.
+  across C libraries; others are a signature mismatch. On Linux a call
+  that saves the signal mask (`savemask` nonzero, or glibc's function
+  `setjmp`) also stores it in bytes 72 to 79, and `longjmp` restores it
+  (see the interpreter's signals).
   `mingw_getsp` returns the frame address. `vfork`, `getcontext`, `savectx`
   and attributed functions outside the catalog trap as unsupported.
 
