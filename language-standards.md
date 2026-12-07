@@ -4167,9 +4167,10 @@ differences:
 
 The bytes and `sizeof` are otherwise GCC's: a differential probe of 13,520
 generated initializers (nesting to three levels, anonymous members, arrays,
-trailing members, unions of several such members; braced, brace-elided, designated, repeated and overriding
-designators, optional braces, empty, wide and concatenated strings; file
-scope, `static` locals, `const` and thread-local objects) found no other
+trailing members, unions of several such members; braced, brace-elided,
+designated, repeated and overriding designators, optional braces, empty, wide
+and concatenated strings; file scope, `static` locals, `const` and
+thread-local objects) found no other
 difference in what is accepted, in the emitted bytes, or in program output
 on the interpreter, LLVM and native arms. Under the other identities every
 row but the last stays an error. A flexible array member directly in a union
