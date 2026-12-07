@@ -453,8 +453,9 @@ fn extension_marker_suppresses_only_its_operand_or_declaration() {
 /// paragraph 1, p. 75; PDF p. 87.
 #[test]
 fn extension_marker_starts_a_compound_literal_initializer() {
-    let source = "int x = (int){__extension__ 1}; struct s { int m; }; void f(void) { struct s v = \
-                  (struct s){__extension__ (2)}; (void)v; (void)sizeof (int){__extension__ 3}; }\n";
+    let source = "int x = (int){__extension__ 1}; struct s { int m; }; void f(void) { struct s v \
+                  = (struct s){__extension__ (2)}; (void)v; (void)sizeof (int){__extension__ 3}; \
+                  }\n";
     with_parse_configuration(
         source,
         CompilerConfiguration::new(CStandard::C99, ExtensionPolicy::Deny)
