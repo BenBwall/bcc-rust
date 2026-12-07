@@ -176,7 +176,12 @@ impl Hoisting<'_> {
         if draft.is_removed(inst) || draft.inst_result(inst).is_none() {
             return false;
         }
-        if draft.inst_constant(inst).is_none() && !is_speculatable(draft, draft.inst(inst)) {
+        // A floating operation hoisted out of a loop that does not run
+        // raises exceptions the program did not.
+        if draft.inst_constant(inst).is_none()
+            && (!is_speculatable(draft, draft.inst(inst))
+                || draft.keeps_floating_environment(draft.inst(inst)))
+        {
             return false;
         }
         let mut invariant = true;

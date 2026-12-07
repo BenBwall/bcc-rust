@@ -149,6 +149,7 @@ fn resolve_function(module: &mut Module<'_>, func: FuncId, library: bool, scratc
     };
     let signature = module.function_signature(func);
     let mut draft = Draft::lift(&body, scratch);
+    draft.keep_floating_environment(module.floating_environment_access());
     let mut report = OptimizationReport::new(None);
     let objects = Objects { module, library };
     for _ in 0..MAX_ROUNDS {

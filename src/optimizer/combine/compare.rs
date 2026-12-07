@@ -80,10 +80,17 @@ pub(super) struct Facts<'m, 'ir> {
 }
 
 impl Facts<'_, '_> {
-    /// Whether the floating rules apply: not where the module keeps the
-    /// floating exceptions.
+    /// Whether the floating rules apply: not where the floating
+    /// environment is observable (`Module::floating_environment_access`),
+    /// since each rule removes or replaces a comparison and with it the
+    /// invalid exception it raises for a NaN. An ordered comparison raises
+    /// it for a quiet NaN too and `isless` and its kin only for a signaling
+    /// one, but the IR's `fcmp` does not say which the source wrote, so no
+    /// rule is kept for the quiet ones.
+    /// C99: §7.12.14 paragraph 1, p. 240; PDF p. 252; §F.8.3, p. 464;
+    /// PDF p. 476.
     pub(super) const fn floats(&self) -> bool {
-        !self.module.signaling_nans()
+        !self.module.floating_environment_access()
     }
 }
 

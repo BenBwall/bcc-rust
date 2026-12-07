@@ -861,12 +861,89 @@ block2(v12: i1):
     return v13
 }
 ";
-    let arena = Bump::new();
-    let scratch = Bump::new();
-    let mut module = parse(&arena, input);
-    module.set_signaling_nans(true);
-    let options = only(&[Pass::Combine, Pass::Fold, Pass::SimplifyCfg, Pass::Dce]);
-    _ = optimize(&mut module, &options, &scratch);
-    assert_verifies(&module, "the output");
-    pretty_assertions::assert_eq!(module.to_string(), expected);
+    // `-fsignaling-nans`, and `#pragma STDC FENV_ACCESS ON` or
+    // `-ftrapping-math`.
+    for signaling in [true, false] {
+        let arena = Bump::new();
+        let scratch = Bump::new();
+        let mut module = parse(&arena, input);
+        module.set_signaling_nans(signaling);
+        module.set_floating_environment_access(!signaling);
+        assert!(module.floating_environment_access());
+        let options = only(&[Pass::Combine, Pass::Fold, Pass::SimplifyCfg, Pass::Dce]);
+        _ = optimize(&mut module, &options, &scratch);
+        assert_verifies(&module, "the output");
+        pretty_assertions::assert_eq!(module.to_string(), expected);
+    }
+}
+
+/// Where the floating environment is observable, the whole pipeline leaves
+/// each floating operation where and as often as the program runs it: an
+/// unused division still raises its flags (`dce`), two equal sums may round
+/// differently around a change of rounding mode (`gvn`), an operation in a
+/// loop that may not run is not hoisted (`licm`), and a skipped comparison
+/// is not evaluated (`simplify-cfg`). The same module without the
+/// environment loses all four.
+#[test]
+fn an_observable_floating_environment_pins_floating_operations() {
+    let input = "function @fesetround(i32) -> i32 external
+
+function @f(f64, f64, i32) -> f64 external {
+block0(v0: f64, v1: f64, v2: i32):
+    v3 = fdiv.f64 v0, v1
+    v4 = fadd.f64 v0, v1
+    v5 = call @fesetround(v2)
+    v6 = fadd.f64 v0, v1
+    v7 = fsub.f64 v4, v6
+    v8 = iconst.i32 0
+    jump block1(v8, v7)
+block1(v9: i32, v10: f64):
+    v11 = icmp.i32 slt v9, v2
+    brif v11, block2, block3
+block2:
+    v12 = fmul.f64 v0, v1
+    v13 = fadd.f64 v10, v12
+    v14 = iconst.i32 1
+    v15 = iadd.i32 v9, v14
+    jump block1(v15, v13)
+block3:
+    v16 = iconst.i1 0
+    v17 = icmp.i32 ne v2, v8
+    brif v17, block4, block5(v16)
+block4:
+    v18 = fcmp.f64 olt v0, v1
+    jump block5(v18)
+block5(v19: i1):
+    v20 = uitofp.f64 v19
+    v21 = fadd.f64 v10, v20
+    return v21
+}
+";
+    let run = |access: bool| {
+        let arena = Bump::new();
+        let scratch = Bump::new();
+        let mut module = parse(&arena, input);
+        module.set_floating_environment_access(access);
+        let options = OptimizerOptions {
+            verify_each: true,
+            ..OptimizerOptions::default()
+        };
+        _ = optimize(&mut module, &options, &scratch);
+        assert_verifies(&module, "the output");
+        module.to_string()
+    };
+    let count = |text: &str, opcode: &str| text.matches(opcode).count();
+    let kept = run(true);
+    assert_eq!(count(&kept, "fdiv.f64"), 1, "{kept}");
+    assert_eq!(count(&kept, "fadd.f64 v0, v1"), 2, "{kept}");
+    assert_eq!(count(&kept, "select"), 0, "{kept}");
+    let (header, rest) = kept.split_once("block1(").expect("the loop is kept");
+    assert_eq!(count(header, "fmul.f64"), 0, "{kept}");
+    assert_eq!(count(rest, "fmul.f64"), 1, "{kept}");
+    let free = run(false);
+    assert_eq!(count(&free, "fdiv.f64"), 0, "{free}");
+    assert_eq!(count(&free, "fadd.f64 v0, v1"), 1, "{free}");
+    let (header, _) = free.split_once("block1(").expect("the loop is kept");
+    assert_eq!(count(header, "fmul.f64"), 1, "{free}");
+    assert_eq!(count(&free, "select"), 1, "{free}");
 }

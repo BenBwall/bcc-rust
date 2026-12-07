@@ -110,7 +110,13 @@ fn remove_inst<'s>(
         return None;
     }
     let result = draft.inst_result(inst)?;
-    if counts[result.index()] != 0 || has_side_effects(draft.inst(inst)) || !report.allow() {
+    // An unused floating operation still raises its exceptions where the
+    // floating environment is observable.
+    if counts[result.index()] != 0
+        || has_side_effects(draft.inst(inst))
+        || draft.keeps_floating_environment(draft.inst(inst))
+        || !report.allow()
+    {
         return None;
     }
     draft.remove_inst(inst);
@@ -163,7 +169,7 @@ fn remove_param<'s>(
 
 /// Whether removing the instruction would change what the program does besides
 /// defining a value.
-fn has_side_effects(data: &InstData) -> bool {
+pub(super) fn has_side_effects(data: &InstData) -> bool {
     match *data {
         | InstData::Nullary {
             opcode: Opcode::StackSave | Opcode::DebugTrap | Opcode::ReadTimestamp,

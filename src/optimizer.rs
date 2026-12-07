@@ -75,9 +75,9 @@
 //!   always-inliner choices between inline definitions and external ones for
 //!   the interpreter and the native back end, after the pipeline if it runs.
 //!   `constant_query.rs` ([`resolve_constant_queries`]) then closes the
-//!   `is_constant` queries no pass answered, and `object_size.rs`
-//!   ([`resolve_object_sizes`]) answers the `object_size` queries that
-//!   expansion reveals, both for every back end.
+//!   `is_constant` queries no pass answered, folding only what an answer
+//!   decides, and `object_size.rs` ([`resolve_object_sizes`]) answers the
+//!   `object_size` queries that expansion reveals, both for every back end.
 //! - `tests.rs` and `tests/` exercise each pass on textual IR, the pipeline as
 //!   a whole, and run programs in the interpreter before and after
 //!   optimization.
@@ -227,6 +227,7 @@ pub(crate) fn fold_constant_branches(module: &mut Module<'_>, func: FuncId, scra
         return;
     };
     let mut draft = Draft::lift(&body, scratch);
+    draft.keep_floating_environment(module.floating_environment_access());
     let mut report = OptimizationReport::new(None);
     let mut changed = false;
     for _ in 0..MAX_ROUNDS {
@@ -272,7 +273,7 @@ fn optimize_function(
         return;
     };
     let mut draft = Draft::lift(&body, scratch);
-    draft.allow_float_compare_speculation(!module.signaling_nans());
+    draft.keep_floating_environment(module.floating_environment_access());
     let mut state = Materialized {
         installed: false,
         stale:     options.drop_assumptions && drop_assumptions(&mut draft),
