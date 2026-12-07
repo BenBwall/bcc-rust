@@ -524,25 +524,31 @@ int main(void) {
     /// `-O1` prints the same line under either.
     #[test]
     fn floating_exceptions_are_kept_where_the_program_may_read_them() {
-        const SOURCE: &str = "#include <fenv.h>
-#include <stdio.h>
-volatile double q = __builtin_nans(\"\");
+        // The functions alone, for the IR checks below, which read no
+        // header: the test compiles for Linux on every host, and a Windows
+        // host has no Linux `<fenv.h>` or `<stdio.h>` to read.
+        const FUNCTIONS: &str = "volatile double q = __builtin_nans(\"\");
 __attribute__((noinline)) int spec(int b, double x) { return b && x < 1.; }
 __attribute__((noinline)) int pair(double x, double y) { return x < y && x > y; }
-int main(void) {
+";
+        let program = format!(
+            "#include <fenv.h>
+#include <stdio.h>
+{FUNCTIONS}int main(void) {{
     feclearexcept(FE_INVALID);
     int a = spec(0, q), ea = !!fetestexcept(FE_INVALID);
     feclearexcept(FE_INVALID);
     int b = pair(q, 0), eb = !!fetestexcept(FE_INVALID);
     printf(\"%d %d %d %d\\n\", a, ea, b, eb);
     return 0;
-}
-";
-        let pragma = format!("#pragma STDC FENV_ACCESS ON\n{SOURCE}");
+}}
+"
+        );
+        let pragma = format!("#pragma STDC FENV_ACCESS ON\n{program}");
         for (source, mode) in [
             (pragma.as_str(), &[][..]),
-            (SOURCE, &["-ftrapping-math"]),
-            (SOURCE, &["-fsignaling-nans"]),
+            (program.as_str(), &["-ftrapping-math"]),
+            (program.as_str(), &["-fsignaling-nans"]),
             (pragma.as_str(), &["--compiler-identity=gcc"]),
         ] {
             for opt in ["--opt=none", "--opt=bcc"] {
@@ -555,10 +561,13 @@ int main(void) {
         }
         // Without either, the flags are not observable and both rewrites
         // happen: no comparison is left in `pair`.
-        let ir = bcc(&["--opt=bcc", "--emit=ir"], SOURCE);
+        let ir = bcc(&["--opt=bcc", "--emit=ir"], FUNCTIONS);
+        assert!(ir.status.success(), "{ir:?}");
         let text = String::from_utf8_lossy(&ir.stdout);
         assert_eq!(text.matches("fcmp.f64").count(), 1, "{text}");
+        let pragma = format!("#pragma STDC FENV_ACCESS ON\n{FUNCTIONS}");
         let ir = bcc(&["--opt=bcc", "--emit=ir"], &pragma);
+        assert!(ir.status.success(), "{ir:?}");
         let text = String::from_utf8_lossy(&ir.stdout);
         assert_eq!(text.matches("fcmp.f64").count(), 3, "{text}");
     }
