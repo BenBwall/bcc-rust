@@ -9,7 +9,6 @@
 use super::{
     Analyzer,
     SemanticErrorKind,
-    TypeId,
     expressions::ExpressionInfo,
 };
 use crate::{
@@ -35,7 +34,6 @@ use crate::{
                 ExpressionType,
                 Identifier,
                 StorageClass,
-                UnaryOperator,
             },
         },
     },
@@ -49,7 +47,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         self.error(SemanticErrorKind::CompilerRefusal(text), source, None, None);
     }
 
-    fn gcc_personality(&self) -> bool {
+    pub(super) fn gcc_personality(&self) -> bool {
         self.context.configuration.compiler_extensions()
             && self.context.configuration.compiler_identity().rules() == RuleSet::Gcc
     }
@@ -306,78 +304,5 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// bound with an address in it.
     pub(super) fn clang_folds_comma(&self, e: &'tu Expression<'tu>) -> bool {
         self.clang_personality() && self.evaluates_comma(e)
-    }
-
-    /// GCC takes a static initializer that is a comma expression itself,
-    /// with a report, only while its `pedantic` flag is set, and from C99
-    /// on refuses one that has it deeper (`digest_init` in GCC 14's
-    /// `c-typeck.cc` strips the comma only `if (require_constant &&
-    /// pedantic)`). The flag is the command line's or a pragma's, whatever
-    /// the pragmas made of the `-Wpedantic` reports
-    /// ([`Context::gcc_pedantic_at`]): after
-    /// `#pragma GCC diagnostic ignored "-Wpedantic"` GCC takes the comma
-    /// silently. `__extension__` clears the flag while GCC reads its operand
-    /// or the declaration it marks, so GCC refuses the comma in an
-    /// initializer that either encloses: in a marked declaration, and in a
-    /// statement expression that is such an operand. An `__extension__`
-    /// operand that is the initializer has ended by then; it is no node of
-    /// GCC's, and the report follows it.
-    ///
-    /// GCC strips the comma in the branch that initializes an object from
-    /// an expression of its own type, before any conversion, so it also
-    /// refuses an initializer whose type is not compatible with the
-    /// unqualified `target`: `long x = (1, 2);`, though not
-    /// `long x = (1, 2L);`. A cast or a unary `+` over the comma converts
-    /// its right operand (`convert_to_integer_1` in `convert.cc`), so the
-    /// comma still heads `long x = (long)(1, 2);`.
-    /// Whether it refuses `e`, whose value is `info`.
-    /// C99: §6.6 paragraph 3, p. 95; PDF p. 107. GNU extension: GCC manual,
-    /// "Alternate Keywords".
-    ///
-    /// [`Context::gcc_pedantic_at`]: crate::translation_phases::Context::gcc_pedantic_at
-    pub(super) fn gcc_refuses_comma_initializer(
-        &mut self,
-        target: TypeId,
-        info: ExpressionInfo<'tu>,
-        e: &'tu Expression<'tu>,
-    ) -> bool {
-        if !self.gcc_personality() || !self.evaluates_comma(e) {
-            return false;
-        }
-        if !self
-            .context
-            .gcc_pedantic_at(e.source_vectors, self.under_extension())
-        {
-            return true;
-        }
-        let mut root = e;
-        loop {
-            root = match root.kind {
-                | ExpressionType::Parenthesized { expression } => expression,
-                | ExpressionType::Unary {
-                    operator: UnaryOperator::Extension | UnaryOperator::Plus,
-                    operand_expression,
-                }
-                | ExpressionType::Cast {
-                    operand_expression, ..
-                } => operand_expression,
-                | _ => break,
-            };
-        }
-        let whole = matches!(
-            root.kind,
-            ExpressionType::Binary {
-                operator: BinaryOperator::Comma,
-                ..
-            }
-        );
-        if !whole && self.context.configuration.standard() >= CStandard::C99 {
-            return true;
-        }
-        if !self.compatible_value(target, info.ty) {
-            return true;
-        }
-        self.report_pedantic_constant("initializer element is not constant", e.source_vectors);
-        false
     }
 }

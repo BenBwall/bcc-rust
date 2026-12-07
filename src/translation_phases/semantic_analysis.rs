@@ -99,6 +99,7 @@ mod value_warnings;
 // Types and constant values
 mod address_truth;
 mod bool_operation;
+mod comma_initializers;
 mod compiler_parity;
 mod constants;
 mod exceptional_constants;

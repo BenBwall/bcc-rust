@@ -954,7 +954,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// operand silences it; a declaration marked `__extension__` does not,
     /// since GCC 14 makes a folded array bound variable length there. A
     /// comma in a static initializer is never asked inside either: GCC
-    /// refuses it there ([`Self::gcc_refuses_comma_initializer`]).
+    /// refuses it there ([`Self::gcc_comma_initializer`]).
     pub(super) fn report_pedantic_constant(&mut self, text: &str, source: SourceVectors) {
         if self.extension_operands == 0 {
             self.pedantic_constant(text, source);
@@ -977,7 +977,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     }
 
     /// Reports `text` under `-pedantic`, whatever silences it elsewhere.
-    fn pedantic_constant(&mut self, text: &str, source: SourceVectors) {
+    pub(super) fn pedantic_constant(&mut self, text: &str, source: SourceVectors) {
         let text = self.context.string_cache.intern(text);
         self.extension_error(
             crate::configuration::Feature::ConstantFolding,
