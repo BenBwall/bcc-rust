@@ -1178,6 +1178,16 @@ int main(void) { char *p = malloc(16); return __builtin_object_size(p, 0) & 0xff
         interpreter_matches_glibc("long_double_math.c", &[]);
     }
 
+    /// `tests/fixtures/programs/long_double_complex.c` multiplies and
+    /// divides `long double _Complex` values of every class at run time
+    /// and takes their `cabsl` and `cargl`: the interpreter, which runs
+    /// libgcc's `__mulxc3` and `__divxc3` on the software x87 model, must
+    /// print what the program built against libgcc and glibc prints.
+    #[test]
+    fn long_double_complex_arithmetic_matches_libgcc_bit_for_bit() {
+        interpreter_matches_glibc("long_double_complex.c", &[]);
+    }
+
     /// `%Lf` reads the target's `long double` from a `va_list` after ABI
     /// lowering: an x87 value in the System V overflow area, a reference to
     /// one in a MinGW slot, and an inline binary64 in an MSVC slot.
@@ -1433,6 +1443,69 @@ int main(void) { char name[20]; tmpnam(name); FILE *w = fopen(name, \"w\"); fput
     fn exit_functions_end_programs_as_glibc_does() {
         for mode in 0..=7 {
             merged_mode_matches_glibc("exit_handlers.c", mode);
+        }
+    }
+
+    /// `tests/fixtures/programs/signal_handlers.c` sets dispositions with
+    /// `signal` and raises signals with `raise` and `abort` in each way
+    /// its modes list: the interpreter must write what the program built
+    /// against glibc writes, and end with the status a shell reports for
+    /// it, 128 plus the signal for a program a signal killed.
+    #[cfg(unix)]
+    #[test]
+    fn raised_signals_are_delivered_as_glibc_delivers_them() {
+        use std::os::unix::process::ExitStatusExt as _;
+        if host() != Some("x86_64-unknown-linux-gnu") {
+            return;
+        }
+        let source = fixture_program("signal_handlers.c");
+        for (mode, status) in [
+            (0, 0),
+            (1, 134),
+            (2, 143),
+            (3, 134),
+            (4, 5),
+            (5, 134),
+            (6, 0),
+            (7, 138),
+            (8, 0),
+        ] {
+            let define = format!("-DMODE={mode}");
+            let reference = temporary("signal-reference.exe");
+            let built = Command::new("target/llvm/bin/clang")
+                .arg(&source)
+                .args(["-std=c99", "-O0", "-fno-builtin", "-w", "-o"])
+                .arg(&reference)
+                .arg(&define)
+                .output()
+                .unwrap();
+            assert!(built.status.success(), "{}", text(&built.stderr));
+            let expected = run_native(&mut Command::new(&reference)).unwrap();
+            std::fs::remove_file(reference).unwrap();
+            let ended = expected
+                .status
+                .code()
+                .or_else(|| expected.status.signal().map(|signal| 128 + signal));
+            assert_eq!(ended, Some(status), "glibc MODE={mode}");
+            for optimize in ["--opt=none", "--opt=bcc"] {
+                let mut command = Command::new(env!("CARGO_BIN_EXE_bcc-rust"));
+                _ = command
+                    .arg(&source)
+                    .args(["--interpret", optimize, "-w"])
+                    .arg(&define);
+                let output = run_native(&mut command).unwrap();
+                assert_eq!(
+                    output.status.code(),
+                    Some(status),
+                    "MODE={mode} {optimize}: {}",
+                    text(&output.stderr)
+                );
+                assert_eq!(
+                    text(&output.stdout),
+                    text(&expected.stdout),
+                    "MODE={mode} {optimize}"
+                );
+            }
         }
     }
 
@@ -2021,9 +2094,9 @@ int main(void) { wchar_t a[2] = {1, 2}, b[2]; wmemcpy(b, a, 1ULL << 62); return 
 
     /// The interpreter computes the x87 `long double` functions, including
     /// the transcendental ones (and `tgammal`, built on them) on an x86-64
-    /// host, and refuses those it does not implement, such as `cabsl`.
+    /// host, and `cabsl` and `cargl` as `hypotl` and `atan2l`.
     #[test]
-    fn host_math_runs_x87_functions_and_refuses_the_rest() {
+    fn host_math_runs_x87_functions() {
         for target in [
             "--target=x86_64-w64-windows-gnu",
             "--target=x86_64-unknown-linux-gnu",
@@ -2049,16 +2122,12 @@ int main(void) { wchar_t a[2] = {1, 2}, b[2]; wmemcpy(b, a, 1ULL << 62); return 
                 assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
             }
             let output = bcc(
-                "long double cabsl(long double _Complex); int main(void) { long double _Complex z \
-                 = 3.0L; return cabsl(z) > 0; }",
+                "long double cabsl(long double _Complex); long double cargl(long double \
+                 _Complex); int main(void) { long double _Complex z = 3.0L; __imag__ z = 4.0L; \
+                 return cabsl(z) != 5.0L || cargl(z) <= 0.92L || cargl(z) >= 0.93L; }",
                 &["--interpret", target],
             );
-            assert_eq!(output.status.code(), Some(70), "{}", text(&output.stderr));
-            assert!(
-                text(&output.stderr).contains("f80 or f128 library function"),
-                "{}",
-                text(&output.stderr)
-            );
+            assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
         }
     }
 
@@ -2274,8 +2343,10 @@ int main(void) {
     /// The startup code and the C library return to code of their own, so
     /// `__builtin_return_address (0)` differs between `main`, a constructor,
     /// a destructor, the handlers `exit` and `quick_exit` call, the
-    /// comparison functions of `qsort` and `bsearch`, and a function the
-    /// program calls, while two calls from one of them agree. An `atexit`
+    /// comparison functions of `qsort` and `bsearch`, a signal handler
+    /// (whose caller is the C library's trampoline, the same for every
+    /// `raise`), and a function the program calls, while two calls from one
+    /// of them agree. An `atexit`
     /// handler runs after `main`'s frame is gone and once compared equal to
     /// `main`. GNU extension: GCC manual, "Getting the Return or Frame
     /// Address of a Function".
@@ -2289,11 +2360,13 @@ void quick_exit(int);
 void _Exit(int);
 void qsort(void *, size_t, size_t, int (*)(const void *, const void *));
 void *bsearch(const void *, const void *, size_t, size_t, int (*)(const void *, const void *));
+void (*signal(int, void (*)(int)))(int);
+int raise(int);
 #ifdef __linux__
 int on_exit(void (*)(int, void *), void *);
 #endif
 #define RA __builtin_return_address(0)
-enum { MAIN, CONSTRUCTOR, DESTRUCTOR, ATEXIT, ONEXIT, QSORT, BSEARCH, CALL, COUNT };
+enum { MAIN, CONSTRUCTOR, DESTRUCTOR, ATEXIT, ONEXIT, QSORT, BSEARCH, SIGNAL, CALL, COUNT };
 static void *seen[COUNT];
 static int same = 1;
 static void see(int who, void *address) {
@@ -2302,6 +2375,8 @@ static void see(int who, void *address) {
 }
 static int order(const void *a, const void *b) { see(QSORT, RA); return *(const int *)a - *(const int *)b; }
 static int find(const void *a, const void *b) { see(BSEARCH, RA); return *(const int *)a - *(const int *)b; }
+static void on_signal(int number) { see(SIGNAL, RA); }
+__attribute__((noinline)) static void raise_elsewhere(void) { raise(15); }
 __attribute__((noinline)) static void *called(void) { return RA; }
 __attribute__((constructor)) static void first(void) { see(CONSTRUCTOR, RA); }
 static void handler(void) { see(ATEXIT, RA); }
@@ -2324,6 +2399,10 @@ int main(void) {
   int values[] = {3, 1, 2, 5, 4}, key = 2;
   see(MAIN, RA);
   see(CALL, called());
+  signal(15, on_signal);
+  raise(15);
+  signal(15, on_signal);
+  raise_elsewhere();
 #ifdef QUICK
   at_quick_exit(quick_handler);
   quick_exit(8);

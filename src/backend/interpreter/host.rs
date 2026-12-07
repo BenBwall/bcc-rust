@@ -9,7 +9,8 @@
 //! `posix.rs` the POSIX file descriptors (`open`, `read`, `write`, `pipe`,
 //! `stat`, …), `printf.rs` and `scanf.rs` formatted input and output,
 //! `strings.rs` the
-//! string, wide-string, character and conversion functions, `math.rs`,
+//! string, wide-string, character and conversion functions, `signals.rs`
+//! `signal` and the dispositions `raise` and `abort` deliver by, `math.rs`,
 //! `quad.rs` (glibc's `_Float128` functions) and `complex.rs` the numeric
 //! library, `bits.rs` the functions of `<stdbit.h>`, and `checked.rs` the
 //! object-size-checking `__*_chk` entry points of fortified C libraries;
@@ -35,6 +36,7 @@ mod math;
 mod posix;
 mod powi;
 mod quad;
+mod signals;
 mod stdio;
 mod strings;
 
@@ -42,6 +44,11 @@ pub(crate) use arguments::HostVaList;
 use arguments::{
     ArgumentClass,
     FormatArguments,
+};
+pub(crate) use signals::{
+    Delivery,
+    Raised,
+    Sent,
 };
 
 use super::{
@@ -100,6 +107,47 @@ pub(crate) trait Host {
     /// that does not say defines none.
     fn library_object(&self, _name: &str) -> Option<LibraryObject> {
         None
+    }
+
+    /// Raises a signal for `raise` or `abort`: the host's C library makes
+    /// it pending, or refuses the number and sets `errno`. A host that
+    /// does not say keeps no dispositions.
+    /// C99: §7.14.2.1, p. 248; PDF p. 260.
+    fn raise_signal(&mut self, _raised: Raised, _memory: &mut Memory<'_>) -> Result<Sent, Fault> {
+        Ok(Sent::Unprovided)
+    }
+
+    /// Takes the next pending signal that is not blocked and does
+    /// something, as the dispositions `signal` set say; a handler is the
+    /// machine's to call. `None` when none is left.
+    fn take_signal(&mut self) -> Option<Delivery> {
+        None
+    }
+
+    /// The signal mask, for a `sigsetjmp` that saves it; `None` in a C
+    /// library that has none.
+    fn signal_mask(&self) -> Option<u64> {
+        None
+    }
+
+    /// Replaces the signal mask: a handler returned, or `siglongjmp`
+    /// restores a saved one. The machine then takes the signals this
+    /// unblocks.
+    fn set_signal_mask(&mut self, _mask: u64) {}
+
+    /// Whether the function `setjmp` saves the signal mask, as BSD's does:
+    /// glibc's does, though its `<setjmp.h>` defines `setjmp` as `_setjmp`,
+    /// which saves none.
+    fn setjmp_saves_signal_mask(&self) -> bool {
+        false
+    }
+
+    /// Whether `siglongjmp` restores a saved signal mask before it jumps,
+    /// as glibc's does, so that the handlers of the signals it unblocks
+    /// run on top of the frames the jump then discards; musl's restores
+    /// it once the saving frame executes again.
+    fn restores_signal_mask_before_jump(&self) -> bool {
+        false
     }
 
     /// Ends the program normally, after `main` returns or the program calls
@@ -208,6 +256,8 @@ pub(crate) struct DefaultHost<'a> {
     tmpnam_buffer:   Option<Pointer>,
     /// The program's `errno` object, once made.
     errno:           Option<Pointer>,
+    /// The signals' dispositions.
+    signals:         signals::Signals,
     /// `strerror`'s message strings, by code, once made, and its buffer
     /// for an unknown code.
     messages:        [Option<Pointer>; errno::MESSAGE_COUNT],
@@ -251,6 +301,35 @@ impl Host for DefaultHost<'_> {
 
     fn library_object(&self, name: &str) -> Option<LibraryObject> {
         (name == "signgam").then_some(LibraryObject::Signgam)
+    }
+
+    fn raise_signal(&mut self, raised: Raised, memory: &mut Memory<'_>) -> Result<Sent, Fault> {
+        let sent = self.signals.send(raised, self.target);
+        // POSIX: `raise` fails with `EINVAL` for an invalid signal number.
+        if sent == Sent::Invalid {
+            self.set_errno(memory, errno::EINVAL)?;
+        }
+        Ok(sent)
+    }
+
+    fn take_signal(&mut self) -> Option<Delivery> {
+        self.signals.take(self.target)
+    }
+
+    fn signal_mask(&self) -> Option<u64> {
+        self.signals.mask(self.target)
+    }
+
+    fn set_signal_mask(&mut self, mask: u64) {
+        self.signals.set_mask(mask);
+    }
+
+    fn setjmp_saves_signal_mask(&self) -> bool {
+        self.target == Target::LinuxGnu
+    }
+
+    fn restores_signal_mask_before_jump(&self) -> bool {
+        self.target == Target::LinuxGnu
     }
 
     fn call(&mut self, call: HostCall<'_>, memory: &mut Memory<'_>) -> Result<HostReturn, Fault> {
@@ -383,7 +462,11 @@ impl DefaultHost<'_> {
             return Err(UbKind::StreamOrientation.into());
         }
         if let Some(result) = complex::call(call, memory, self.target, self.long_double) {
-            return result;
+            let (returned, errno) = result?;
+            if errno != 0 {
+                self.set_errno(memory, errno)?;
+            }
+            return Ok(returned);
         }
         if let Some(result) = powi::call(call) {
             return result;
@@ -416,6 +499,9 @@ impl DefaultHost<'_> {
             return result;
         }
         if let Some(result) = self.errno_functions(call, memory) {
+            return result;
+        }
+        if let Some(result) = self.signal_functions(call, memory) {
             return result;
         }
         if let Some(result) = self.locale_functions(call, memory) {
@@ -1027,6 +1113,7 @@ impl<'a> DefaultHost<'a> {
             path:            ArenaVec::new_in(arena),
             tmpnam_buffer:   None,
             errno:           None,
+            signals:         signals::Signals::new(),
             messages:        [None; errno::MESSAGE_COUNT],
             unknown_message: None,
             locale:          locale::Locale::new(),

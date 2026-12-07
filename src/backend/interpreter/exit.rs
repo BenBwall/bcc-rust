@@ -183,6 +183,12 @@ impl Machine<'_, '_, '_> {
         self.exit.ending
     }
 
+    /// The program ends as `_Exit` ends it: no handlers, nothing written
+    /// out.
+    pub(super) const fn end_immediately(&mut self) {
+        self.exit.ending = Ending::Immediate;
+    }
+
     /// Ends a program that returned from `main` or called an exit
     /// function: runs the handlers its ending calls, and the destructors on
     /// a normal end, keeping its termination unless a handler exits again
@@ -228,8 +234,8 @@ impl Machine<'_, '_, '_> {
                 // glibc resumes the list after the handler, with the new
                 // status, or switches to the quick list or stops.
                 | Some(exited @ Termination::Exited(_)) => termination = exited,
-                | Some(Termination::Aborted) => {
-                    termination = Termination::Aborted;
+                | Some(ended @ (Termination::Aborted | Termination::Signaled(_))) => {
+                    termination = ended;
                     break;
                 },
                 | None | Some(Termination::Returned(_)) => {},
