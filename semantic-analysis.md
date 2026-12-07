@@ -2486,7 +2486,9 @@ function (`builtins::strict_revision`), so `imaxabs` and `vsnprintf` are a
 `-std=c89` program's own names; Clang has every name in every mode. The
 library type an undeclared call takes is the call's alone: a later
 declaration of another type replaces the builtin instead of conflicting
-with it (`Analyzer::implicit_builtin`). `__builtin_abs`, `__builtin_labs`,
+with it (`Analyzer::implicit_builtin`). GCC's implicit declaration of a
+builtin whose type is compatible with `int ()` has that type, so a call
+passes its promoted arguments, of any number. `__builtin_abs`, `__builtin_labs`,
 `__builtin_llabs` and `__builtin_imaxabs` fold a constant operand
 (`Analyzer::fold_absolute_value`). Clang's `__builtin_` library aliases
 must be called directly; GCC's have the library function's address. The fabs/fabsf/fabsl aliases share the

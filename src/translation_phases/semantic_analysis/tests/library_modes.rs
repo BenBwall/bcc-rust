@@ -309,6 +309,27 @@ fn a_later_declaration_replaces_an_implicitly_declared_builtin() {
     }
 }
 
+/// GCC 14 declares an undeclared library builtin whose type is compatible
+/// with `int ()` as `int ()` (`implicitly_declare`), so a call of any
+/// arguments passes them promoted and only warns where they miss the
+/// builtin's (`-Wbuiltin-declaration-mismatch`), and a later definition of
+/// another type is the program's function. Clang 23 declares the builtin's
+/// prototype and rejects the call; GCC keeps the prototype of a builtin
+/// that is not compatible, such as the variadic `fprintf`.
+#[test]
+fn gcc_calls_a_compatible_implicit_builtin_without_its_prototype() {
+    const ARITY: &str = "int odd(void) { return fputs(1, 2, 3) + putc(1.5) + abs(); } int \
+                         fputs(int a, int b, int c) { return a + b + c; }";
+    const VARIADIC: &str = "int odd(void) { return fprintf(); }";
+    for gnu in [false, true] {
+        let gcc = identity(CompilerIdentity::Gcc, CStandard::C89, gnu);
+        let clang = identity(CompilerIdentity::Clang, CStandard::C89, gnu);
+        assert_eq!(error_count(ARITY, gcc), 0, "{gnu}");
+        assert!(error_count(ARITY, clang) > 0, "{gnu}");
+        assert_eq!(error_count(VARIADIC, gcc), 1, "{gnu}");
+    }
+}
+
 /// GCC 14 takes an ordinary name for a library builtin in a strict ISO mode
 /// only from the revision that has the function (`DEF_C99_BUILTIN` and its
 /// kin in `builtins.def`): under `-std=c89`, `imaxabs`, `vsnprintf`,

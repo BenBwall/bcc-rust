@@ -4544,7 +4544,7 @@ Clang 23.1.5:
 | the address of a `__builtin_` library alias | the library function's | "builtin functions must be directly called", for every alias |
 | `__builtin_abs`, `__builtin_labs`, `__builtin_llabs`, `__builtin_imaxabs` of a constant | folded, also in a static initializer and an integer constant expression; the most negative value folds to itself outside one ("overflow in constant expression") | folded (it has no `__builtin_imaxabs`); the most negative value is not |
 | undeclared `fprintf`, `vfprintf`, `fwrite` | implicit declaration with the builtin's type | with `FILE` declared, "call to undeclared library function"; without, an ordinary `int ()` |
-| undeclared `fputs`, `fputc`, `putc` | implicit declaration with the builtin's type | an ordinary `int ()` |
+| undeclared `fputs`, `fputc`, `putc` | implicit declaration `int ()`, which the builtin's type is compatible with: a call passes its promoted arguments, of any number, and GCC warns where they miss the builtin's (`-Wbuiltin-declaration-mismatch`) | an ordinary `int ()` |
 | `imaxabs`, `vsnprintf` (and `snprintf`, `llabs`, the C99 math functions) | builtins from `-std=c99` and in every GNU mode; under `-std=c89` and `-std=iso9899:199409` the program's own names (`DEF_C99_BUILTIN`) | builtins in every mode |
 | undeclared `fputs_unlocked` and the other `_unlocked` names | builtins in `gnu` modes (`DEF_EXT_LIB_BUILTIN`) | an ordinary `int ()` |
 | a declaration after a call declared the builtin implicitly | replaces the builtin: silently if only the stream type differs (`<stdio.h>`'s `FILE *`), else `-Wbuiltin-declaration-mismatch` | replaces it, with `-Wincompatible-library-redeclaration` if incompatible |
@@ -4574,18 +4574,15 @@ another type is refused); the memory aliases bcc executes inline
 
 A generated probe (each of the 18 ordinary names, declared not at all, by
 its header before or after the first use, by a compatible or incompatible
-declaration before or after it, by an external or static definition, and
+declaration before or after it, by an external or static definition, by
+a definition of seven `int` parameters after a call of seven arguments, and
 under `-fno-builtin`, `-fno-builtin-NAME` and `-ffreestanding`, in
 `-std=c89`, `gnu89`, `c99`, `gnu17` and `c23`: 1710 cases per identity)
 compares acceptance and warning counts with GCC 14.2 and Clang 23.1.5.
-Under the Clang identity every case is accepted or rejected as Clang
-does. Under the GCC identity 18 differ, one class: in `-std=c89` and
-`gnu89` GCC only warns of a wrong argument count in a call of an
-undeclared builtin whose type `int ()` is compatible with (`fputs (1, 2,
-3)`: "too many arguments to built-in function"), then passes every
-argument, which bcc's prototyped call cannot, so bcc rejects the call. The
-warning counts differ in 352 GCC and 156 Clang cases, nearly all by the
-declaration warnings named below.
+Every case is accepted or rejected as the compiler of its identity does.
+The warning counts differ in 370 GCC and 156 Clang cases, each by the
+reference's extra warnings: the declaration warnings named below, and
+GCC's warning beside its error for an implicit declaration from C99 on.
 
 Not reproduced: GCC's `-Wbuiltin-declaration-mismatch` and Clang's
 `-Wbuiltin-requires-header` and `-Wincompatible-library-redeclaration`

@@ -1624,22 +1624,26 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// leaves the header's `FILE *` declaration valid where GCC's builtin
     /// takes a `void *`. Where Clang lacked `FILE` for the builtin's type
     /// and declared `int ()`, only a declaration of the builtin replaces
-    /// it, as `<stdio.h>`'s `fprintf` does; any other conflicts.
+    /// it, as `<stdio.h>`'s `fprintf` does; any other conflicts. GCC's
+    /// implicit declaration is always the builtin's, whether it took the
+    /// builtin's type or `int ()`.
     /// C99: §7.1.4p2, p. 167; PDF p. 179; §6.7p4, p. 97; PDF p. 109.
     fn implicit_builtin(&mut self, index: usize, name: Identifier, ty: TypeId) -> bool {
         let old = self.bindings[index];
         if old.origin != super::BindingOrigin::ImplicitLibrary {
             return false;
         }
-        matches!(
-            self.types.nodes[old.ty.index],
-            TypeKind::Function {
-                prototype: true,
-                ..
-            }
-        ) || self
-            .declared_builtin_type(name)
-            .is_some_and(|builtin| self.types.composite(builtin, ty).is_some())
+        self.context.configuration.compiler_identity() == CompilerIdentity::Gcc
+            || matches!(
+                self.types.nodes[old.ty.index],
+                TypeKind::Function {
+                    prototype: true,
+                    ..
+                }
+            )
+            || self
+                .declared_builtin_type(name)
+                .is_some_and(|builtin| self.types.composite(builtin, ty).is_some())
     }
 
     /// The origin of a function declaration named `name` with type `ty`:
