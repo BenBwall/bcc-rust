@@ -172,6 +172,7 @@ impl<'s> Draft<'_, 's> {
                     query,
                     ptr: map(ptr),
                 },
+                | InstData::IsConstant { arg } => InstData::IsConstant { arg: map(arg) },
                 | InstData::Unary { opcode, ty, arg } => InstData::Unary {
                     opcode,
                     ty,

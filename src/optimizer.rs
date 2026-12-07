@@ -74,8 +74,10 @@
 //! - Not a pass: `always_inline.rs` ([`resolve_inline_copies`]) makes LLVM's
 //!   always-inliner choices between inline definitions and external ones for
 //!   the interpreter and the native back end, after the pipeline if it runs.
-//!   `object_size.rs` ([`resolve_object_sizes`]) then answers the `object_size`
-//!   queries that expansion reveals, for every back end.
+//!   `constant_query.rs` ([`resolve_constant_queries`]) then closes the
+//!   `is_constant` queries no pass answered, folding only what an answer
+//!   decides, and `object_size.rs` ([`resolve_object_sizes`]) answers the
+//!   `object_size` queries that expansion reveals, both for every back end.
 //! - `tests.rs` and `tests/` exercise each pass on textual IR, the pipeline as
 //!   a whole, and run programs in the interpreter before and after
 //!   optimization.
@@ -104,6 +106,7 @@ mod memory;
 // Passes
 mod always_inline;
 mod combine;
+mod constant_query;
 mod dce;
 mod fold;
 mod gvn;
@@ -132,6 +135,7 @@ use std::fmt;
 use std::time::Instant;
 
 pub(crate) use always_inline::resolve_inline_copies;
+pub(crate) use constant_query::resolve_constant_queries;
 use draft::Draft;
 pub(crate) use object_size::resolve_object_sizes;
 pub(crate) use options::{
@@ -223,6 +227,7 @@ pub(crate) fn fold_constant_branches(module: &mut Module<'_>, func: FuncId, scra
         return;
     };
     let mut draft = Draft::lift(&body, scratch);
+    draft.keep_floating_environment(module.floating_environment_access());
     let mut report = OptimizationReport::new(None);
     let mut changed = false;
     for _ in 0..MAX_ROUNDS {
@@ -268,6 +273,7 @@ fn optimize_function(
         return;
     };
     let mut draft = Draft::lift(&body, scratch);
+    draft.keep_floating_environment(module.floating_environment_access());
     let mut state = Materialized {
         installed: false,
         stale:     options.drop_assumptions && drop_assumptions(&mut draft),
@@ -349,7 +355,7 @@ fn run_pass(
     let changed = match pass {
         | Pass::Inline => inline::run(draft, module, func, graph, report),
         | Pass::Fold => fold::run(draft, module.function_signature(func), report),
-        | Pass::Combine => combine::run(draft, report),
+        | Pass::Combine => combine::run(draft, module, func, report),
         | Pass::Dce => dce::run(draft, report),
         | Pass::SimplifyCfg => simplify_cfg::run(draft, report),
         | Pass::Gvn => gvn::run(draft, module, report),

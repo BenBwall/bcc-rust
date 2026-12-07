@@ -222,8 +222,11 @@ pub(crate) enum ObjectSize<'tu> {
         offset: u64,
     },
     Remainder {
-        base: &'tu Expression<'tu>,
-        ty:   TypeId,
+        base:     &'tu Expression<'tu>,
+        ty:       TypeId,
+        /// The bytes of `base` when its storage extends past `ty` through
+        /// the flexible array member of its own structure (GNU).
+        extended: Option<u64>,
     },
     Incoming {
         binding: usize,

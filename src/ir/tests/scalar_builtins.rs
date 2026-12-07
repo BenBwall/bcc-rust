@@ -224,3 +224,22 @@ fn gcc_scalar_ir_rejects_invalid_controlling_and_operand_types() {
             .any(|e| e.contains("operand 1 is i64, expected i32"))
     );
 }
+
+/// `is_constant` takes one integer or floating value of any width and
+/// defines an `i1`; an address is no operand, since only a number is a
+/// constant to the query.
+#[test]
+fn constant_queries_round_trip_and_reject_addresses() {
+    assert_round_trip(
+        "function @f(i32, f80, i128) -> i1 external {\nblock0(v0: i32, v1: f80, v2: i128):\n    \
+         v3 = is_constant v0\n    v4 = is_constant v1\n    v5 = is_constant v2\n    v6 = and.i1 \
+         v3, v4\n    v7 = and.i1 v6, v5\n    return v7\n}\n",
+    );
+    let text = "function @f(ptr) -> i1 external {\nblock0(v0: ptr):\n    v1 = is_constant v0\n    \
+                return v1\n}\n";
+    assert!(!verify_text(text).is_empty(), "an address operand verified");
+    let text =
+        "function @f(i32) -> i32 external {\nblock0(v0: i32):\n    v1 = is_constant v0\n    \
+         return v1\n}\n";
+    assert!(!verify_text(text).is_empty(), "the result is an i1");
+}

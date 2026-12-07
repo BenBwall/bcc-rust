@@ -2697,8 +2697,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     fn generated_condition(&self, condition: &'tu Expression<'tu>) -> Option<bool> {
         let info = self.expression_info(condition);
         // Function code computes a runtime constant query itself, which IR
-        // emission does not fold for a discarded comma.
-        (info.constant == super::ConstantClass::Arithmetic && !info.runtime_query)
+        // emission does not fold for a discarded comma. A query answered
+        // late is an instruction too when the optimizer runs, and in Clang
+        // (`llvm.is.constant`) at every level: the loop keeps its exit.
+        (info.constant == super::ConstantClass::Arithmetic
+            && !info.runtime_query
+            && !info.late_query)
             .then(|| Self::constant_truth(info))
             .flatten()
     }

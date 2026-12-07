@@ -296,6 +296,132 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         Ok(())
     }
 
+    /// Whether `e` is a `__builtin_constant_p` that the optimizer answers:
+    /// semantic analysis found its operand no constant yet and of the form
+    /// whose value may be computed where the source evaluates nothing
+    /// (`Analyzer::speculatable_query_operand`, the one predicate; this
+    /// reads its mark), and the optimizer will run on this module.
+    /// GNU extension: GCC manual, "Other Builtins", `__builtin_constant_p`.
+    fn late_constant_query(
+        &self,
+        e: &'tu Expression<'tu>,
+        instance: &'tu BuiltinCallFacts<'tu>,
+    ) -> Result<bool, LoweringError> {
+        Ok(instance.operation == CommonBuiltin::Constant
+            && self.unit.late_constant_queries
+            && instance.operands.len() == 1
+            && matches!(instance.integer, Some(value) if value.is_zero())
+            && self.info(e)?.late_query)
+    }
+
+    /// Emits `is_constant` on the operand's value, widened to the `int`
+    /// the builtin returns. An operand that is not one integer or floating
+    /// value (a `_BitInt` wider than 128 bits) is no constant: zero.
+    fn finish_constant_query(
+        &mut self,
+        e: &'tu Expression<'tu>,
+        instance: &'tu BuiltinCallFacts<'tu>,
+    ) -> Result<(), LoweringError> {
+        let mut item = self
+            .operands
+            .pop()
+            .ok_or_else(|| LoweringError::missing("a query operand", e.source_vectors))?;
+        let start = self
+            .query_starts
+            .pop()
+            .ok_or_else(|| LoweringError::missing("a query's start", e.source_vectors))?;
+        // The operand was typed unevaluated, so an lvalue has no recorded
+        // conversion: read it here. An atomic object's read is an
+        // operation of its own, which the query does not perform.
+        if let Operand::Place(place) = item.operand {
+            item = if matches!(self.unit.sema.types.kind(item.ty), TypeKind::Atomic(_)) {
+                Item {
+                    operand: Operand::Void,
+                    ty:      item.ty,
+                }
+            } else {
+                self.read(place, item.ty, item.ty, e.source_vectors)?
+            };
+        }
+        let item = self.settle(item);
+        let answer = match item.operand {
+            | Operand::Value(_) | Operand::Truth(_) => {
+                let arg = self.value(item, e.source_vectors)?;
+                debug_assert!(
+                    self.speculatable_since(start),
+                    "the operand of a late constant query lowered code that the source does not \
+                     evaluate"
+                );
+                let ty = self.draft.value_type(arg);
+                if ty.is_int() || ty.is_float() {
+                    let query = self.inst(InstData::IsConstant { arg }, Type::I1);
+                    self.extend(query, false, Type::I32)
+                } else {
+                    self.iconst(Type::I32, 0)
+                }
+            },
+            | _ => self.iconst(Type::I32, 0),
+        };
+        self.push_item(Operand::Value(answer), instance.result_type);
+        Ok(())
+    }
+
+    /// Whether everything lowered since `start` (a block and its
+    /// instruction count) went into that block, which is still the current
+    /// one, and may run where the program runs nothing: constants,
+    /// addresses of stack slots and of string literals, non-volatile loads,
+    /// comparisons,
+    /// conversions and arithmetic, a division only by a constant that is
+    /// not 0 and, if the division is signed, not -1. The operand of a late
+    /// `__builtin_constant_p` is such code by
+    /// `Analyzer::speculatable_query_operand`.
+    fn speculatable_since(&self, (block, count): (crate::ir::Block, usize)) -> bool {
+        use crate::ir::Entity as _;
+        if self.draft.current() != block {
+            return false;
+        }
+        self.draft.blocks[block.index()].insts[count..]
+            .iter()
+            .all(|entry| match &entry.0 {
+                | Op::Iconst(..) | Op::Fconst(..) => true,
+                | Op::Inst(data) => self.speculatable_inst(data),
+                | _ => false,
+            })
+    }
+
+    /// Whether `data` may run where the program runs nothing
+    /// ([`Self::speculatable_since`]).
+    fn speculatable_inst(&self, data: &InstData) -> bool {
+        match *data {
+            // `INT_MIN / -1` overflows; an unsigned division by a nonzero
+            // constant never traps (`safe_divisor` in semantic analysis).
+            | InstData::Binary {
+                opcode: opcode @ (Opcode::Sdiv | Opcode::Srem | Opcode::Udiv | Opcode::Urem),
+                ty,
+                args: [_, divisor],
+                ..
+            } => self.draft.constant(divisor).is_some_and(|divisor| {
+                let bits = divisor.cast_unsigned() & ty.mask();
+                bits != 0 && (matches!(opcode, Opcode::Udiv | Opcode::Urem) || bits != ty.mask())
+            }),
+            | InstData::Binary { opcode, .. } => opcode != Opcode::VaCopy,
+            | InstData::Unary { opcode, .. } =>
+                opcode == Opcode::Fneg
+                    || opcode == Opcode::Freeze
+                    || opcode.is_conversion()
+                    || opcode.is_bit_unary(),
+            | InstData::Load { flags, .. } => !flags.contains(InstFlags::VOLATILE),
+            | InstData::IntCompare { .. }
+            | InstData::FloatCompare { .. }
+            | InstData::Select { .. }
+            | InstData::Const { .. }
+            | InstData::WideConst { .. }
+            | InstData::StackAddr { .. }
+            | InstData::GlobalAddr { .. } => true,
+            | _ => false,
+        }
+    }
+
     /// An array parameter has already decayed to the caller's list address.
     /// Win64's pointer list instead requires the address of its cursor.
     /// C99: §7.15.1p1, p. 249; PDF p. 261.
@@ -467,6 +593,20 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             ));
         }
         self.tasks.push(Task::FinishBuiltin(e, instance));
+        // A query the optimizer answers needs its operand's value, which
+        // has no side effects.
+        if self.late_constant_query(e, instance)?
+            && let Some(operand) = instance.operands[0].expression
+        {
+            let block = self.draft.current();
+            let count = {
+                use crate::ir::Entity as _;
+                self.draft.blocks[block.index()].insts.len()
+            };
+            self.query_starts.push((block, count));
+            self.tasks.push(Task::Evaluate(operand));
+            return Ok(());
+        }
         for operand in instance.operands.iter().rev() {
             let Some(expression) = operand.expression else {
                 if operand.evaluation != ArgumentEvaluation::Type {
@@ -501,6 +641,9 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         let builtin = instance.operation;
         if matches!(builtin, CommonBuiltin::Varargs(_)) {
             return self.finish_varargs(e, instance);
+        }
+        if self.late_constant_query(e, instance)? {
+            return self.finish_constant_query(e, instance);
         }
         if builtin == CommonBuiltin::Offsetof {
             return self.finish_offsetof(e, instance);
@@ -1210,7 +1353,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         let (size, offset) = match size {
             | ObjectSize::Constant(value) => return Ok(self.iconst(Type::I64, i128::from(value))),
             | ObjectSize::Dynamic { ty, offset, .. } => (self.runtime_size(ty, source)?, offset),
-            | ObjectSize::Remainder { base, ty } => {
+            | ObjectSize::Remainder { base, ty, extended } => {
                 let info = *self.info(base)?;
                 let item = if matches!(base.kind, ExpressionType::StringLiteral(_)) {
                     let global = self.unit.string(base)?;
@@ -1234,7 +1377,10 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 let pointer = self.convert(Opcode::Ptrtoint, Type::I64, pointer);
                 let base = self.convert(Opcode::Ptrtoint, Type::I64, base);
                 let offset = self.binary_inst(Opcode::Isub, InstFlags::empty(), pointer, base);
-                let size = self.runtime_size(ty, source)?;
+                let size = match extended {
+                    | Some(size) => self.iconst(Type::I64, i128::from(size)),
+                    | None => self.runtime_size(ty, source)?,
+                };
                 let remainder = self.binary_inst(Opcode::Isub, InstFlags::empty(), size, offset);
                 let within = self.icmp(IntCC::Ule, offset, size);
                 let zero = self.iconst(Type::I64, 0);

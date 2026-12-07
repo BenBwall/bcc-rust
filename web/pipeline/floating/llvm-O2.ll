@@ -16,27 +16,25 @@ block0:
   %v3 = call i32 (ptr, ...) @printf(ptr noundef @.str, double noundef %v1)
   %v6 = fdiv double 7.000000e+00, 2.000000e+00
   %v8 = call i32 (ptr, ...) @printf(ptr noundef @.str.1, double noundef %v6)
-  %v12 = fcmp oeq double f0x3FD3333333333334, 3.000000e-01
-  %v13 = zext i1 %v12 to i32
-  %v14 = call i32 (ptr, ...) @printf(ptr noundef @.str.2, i32 noundef %v13)
-  %v16 = call i32 (ptr, ...) @printf(ptr noundef @.str.3, double noundef f0x3FD3333333333334)
+  %v12 = call i32 (ptr, ...) @printf(ptr noundef @.str.2, i32 noundef 0)
+  %v14 = call i32 (ptr, ...) @printf(ptr noundef @.str.3, double noundef f0x3FD3333333333334)
   br label %block1
 
 block1:                                           ; preds = %block2, %block0
-  %v22 = phi i32 [ 0, %block0 ], [ %v26, %block2 ]
-  %v23 = phi double [ 0.000000e+00, %block0 ], [ %v25, %block2 ]
-  %v24 = icmp slt i32 %v22, 10
-  br i1 %v24, label %block2, label %block3
+  %v19 = phi i32 [ 0, %block0 ], [ %v23, %block2 ]
+  %v20 = phi double [ 0.000000e+00, %block0 ], [ %v22, %block2 ]
+  %v21 = icmp slt i32 %v19, 10
+  br i1 %v21, label %block2, label %block3
 
 block2:                                           ; preds = %block1
-  %v25 = fadd double %v23, 1.000000e-01
-  %v26 = add nsw i32 %v22, 1
+  %v22 = fadd double %v20, 1.000000e-01
+  %v23 = add nsw i32 %v19, 1
   br label %block1
 
 block3:                                           ; preds = %block1
-  %v28 = call i32 (ptr, ...) @printf(ptr noundef @.str.4, double noundef %v23)
-  %v30 = fptosi double 2.990000e+00 to i32
-  %v32 = call i32 (ptr, ...) @printf(ptr noundef @.str.5, double noundef 2.990000e+00, i32 noundef %v30)
+  %v25 = call i32 (ptr, ...) @printf(ptr noundef @.str.4, double noundef %v20)
+  %v27 = fptosi double 2.990000e+00 to i32
+  %v29 = call i32 (ptr, ...) @printf(ptr noundef @.str.5, double noundef 2.990000e+00, i32 noundef %v27)
   ret i32 0
 }
 

@@ -115,6 +115,14 @@ mod tests {
         }
     }
 
+    /// A string that initializes the flexible array member of a structure
+    /// nested in a static object, which only GCC accepts
+    /// (gcc.c-torture/execute/pr28865.c).
+    #[test]
+    fn nested_flexible_strings_match_the_claimed_compiler() {
+        matches_the_claimed_compiler("nested_flexible_strings.c");
+    }
+
     /// The C99 §7.12.14 comparison builtins glibc's `<math.h>` uses, with
     /// `__builtin_issignaling` and `__builtin_roundeven`.
     #[test]

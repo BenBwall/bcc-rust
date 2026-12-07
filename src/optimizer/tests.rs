@@ -7,6 +7,7 @@
 
 mod always_inline;
 mod combine;
+mod compare;
 mod dce;
 mod debug_info;
 mod draft;
@@ -76,6 +77,13 @@ fn only<'a>(passes: &[Pass]) -> OptimizerOptions<'a> {
 /// Runs `pass` once over `input` and checks the printed result.
 fn assert_pass(pass: Pass, input: &str, expected: &str) {
     let (actual, _) = optimize_text(input, &only(&[pass]));
+    pretty_assertions::assert_eq!(actual, expected);
+}
+
+/// Runs `passes` once each, in order, over `input` and checks the printed
+/// result.
+fn assert_passes(passes: &[Pass], input: &str, expected: &str) {
+    let (actual, _) = optimize_text(input, &only(passes));
     pretty_assertions::assert_eq!(actual, expected);
 }
 

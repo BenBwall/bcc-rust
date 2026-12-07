@@ -265,6 +265,10 @@ fn lower_unit<'tu, 'ir>(
         },
     };
     unit.retain_local_statics = options.retain_locals;
+    // Checked arithmetic (`-fsanitize`) calls its handlers, which a
+    // query's unevaluated operand must not.
+    unit.late_constant_queries =
+        options.late_constant_queries && unit.sanitizer.options.checks.is_empty();
     unit.stack_locals = context.configuration.stack_locals();
     unit.begin_debug_info(syntax);
     // A freestanding program supplies its own library, so no library
@@ -280,6 +284,21 @@ fn lower_unit<'tu, 'ir>(
         .set_null_pointer_is_valid(context.code_assumptions.null_pointer_is_valid);
     unit.module
         .set_signaling_nans(context.configuration.signaling_nans());
+    // Clang's `-ftrapping-math` is strict exception behavior, and GCC
+    // documents the option as keeping user-visible traps and flags.
+    let trapping_math = {
+        use crate::configuration::RelaxedFloatingPoint::NoTrappingMath;
+        context.configuration.gives_floating_point(NoTrappingMath)
+            && !context.configuration.relaxes_floating_point(NoTrappingMath)
+    };
+    unit.module
+        .set_floating_environment_access(context.fenv_access || trapping_math);
+    unit.module.set_preemptible_definitions(
+        context
+            .configuration
+            .code_options()
+            .interposable_definitions(context.configuration.target()),
+    );
     unit.module
         .set_fast_math(context.configuration.fast_math_flags());
     unit.module
@@ -661,6 +680,10 @@ struct FunctionLowerer<'u, 'a, 'tu, 'ir, 's> {
     /// Folded half constants GCC does not fold as it parses, which it
     /// converts as run-time values.
     runtime_constants:   ArenaVec<'s, crate::ir::Value>,
+    /// Where each late constant query whose operand is being lowered
+    /// began: the block and its instruction count, which
+    /// `finish_constant_query` checks the operand's code against.
+    query_starts:        ArenaVec<'s, (Block, usize)>,
     /// The arms of GCC's conditionals, by address, and whether either arm
     /// of each is evaluated with excess precision (`half.rs`).
     conditional_arms:    ArenaVec<'s, (usize, bool)>,
@@ -742,15 +765,20 @@ struct Receiver {
     )
 )]
 pub(crate) struct LoweringOptions {
-    pub(crate) plain_inline:  bool,
+    pub(crate) plain_inline:          bool,
     /// Optional O0 local static storage; see [`lower_with_options`].
-    pub(crate) retain_locals: bool,
+    pub(crate) retain_locals:         bool,
+    /// The optimizer will run on the module: `__builtin_constant_p` of an
+    /// operand that is no constant yet becomes an `is_constant` for it to
+    /// answer. Without it the answer is zero, as GCC's and Clang's are
+    /// without optimization.
+    pub(crate) late_constant_queries: bool,
     #[cfg(feature = "recursive-lowering-study")]
-    pub(crate) recursive:     bool,
+    pub(crate) recursive:             bool,
     #[cfg(feature = "recursive-lowering-study")]
-    pub(crate) sample_stack:  bool,
+    pub(crate) sample_stack:          bool,
     #[cfg(feature = "recursive-lowering-study")]
-    pub(crate) stats:         recursive::Stats,
+    pub(crate) stats:                 recursive::Stats,
 }
 
 impl LoweringOptions {
@@ -758,6 +786,7 @@ impl LoweringOptions {
         Self {
             plain_inline,
             retain_locals: true,
+            late_constant_queries: false,
             #[cfg(feature = "recursive-lowering-study")]
             recursive: false,
             #[cfg(feature = "recursive-lowering-study")]

@@ -297,3 +297,35 @@ pub(super) fn compare(before: &str, after: &str, entry: &str, types: &[Type], in
         assert_eq!(a.output, b.output);
     }
 }
+
+/// The lowered `x == y && x != y` of two floats: the second comparison moves
+/// up.
+#[test]
+fn a_floating_comparison_is_speculated_into_a_select() {
+    let input = "\
+function @f(f32, f32) -> i32 external {
+block0(v0: f32, v1: f32):
+    v2 = fcmp.f32 oeq v0, v1
+    v3 = iconst.i1 0
+    brif v2, block1, block2(v3)
+block1:
+    v4 = fcmp.f32 une v0, v1
+    jump block2(v4)
+block2(v5: i1):
+    v6 = zext.i32 v5
+    return v6
+}
+";
+    let expected = "\
+function @f(f32, f32) -> i32 external {
+block0(v0: f32, v1: f32):
+    v2 = fcmp.f32 oeq v0, v1
+    v3 = iconst.i1 0
+    v4 = fcmp.f32 une v0, v1
+    v5 = select.i1 v2, v4, v3
+    v6 = zext.i32 v5
+    return v6
+}
+";
+    assert_passes(&[Pass::SimplifyCfg], input, expected);
+}

@@ -573,6 +573,7 @@ impl Cli {
             function_sections: self.last_of("-ffunction-sections", "-fno-function-sections"),
             data_sections: self.last_of("-fdata-sections", "-fno-data-sections"),
             no_jump_tables: self.last_of("-fno-jump-tables", "-fjump-tables"),
+            shared_library: self.code_generation.shared,
         }
     }
 

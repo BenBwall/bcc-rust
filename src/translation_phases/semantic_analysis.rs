@@ -370,6 +370,7 @@ pub(crate) fn analyze<'tu>(
         tag_declarations: analyzer.tag_declarations.leak(),
         wide_integers: analyzer.wide.into_values(),
         named_constants: analyzer.named_constants,
+        union_cast_members: analyzer.union_cast_members,
         errors: analyzer.error_diagnostics,
     };
     result.entities = EntityFacts::retain(context, &result, &scratch, unit_arena, &symbol_requests);
@@ -2526,6 +2527,9 @@ struct Analyzer<'a, 'tu, 's> {
     /// The named constant subobject an expression designates, by the
     /// expression's identity.
     named_constants:         ArenaMap<'tu, usize, ConstantPlace<'tu>>,
+    /// The member a cast to a union type initializes, by the cast's
+    /// identity.
+    union_cast_members:      ArenaMap<'tu, usize, u32>,
     /// The `constexpr` declarations and compound literals being analyzed,
     /// inside which GCC rejects declaring a tag.
     underspecified:          u32,

@@ -321,7 +321,10 @@ fn fold_identical_branches(draft: &mut Draft<'_, '_>, report: &mut OptimizationR
 /// Step 6: drops every block the entry cannot reach, as one rewrite. A
 /// labeled block becomes an `unreachable` stub instead; one that already is
 /// one is not a change.
-fn remove_unreachable_blocks(draft: &mut Draft<'_, '_>, report: &mut OptimizationReport) -> bool {
+pub(super) fn remove_unreachable_blocks(
+    draft: &mut Draft<'_, '_>,
+    report: &mut OptimizationReport,
+) -> bool {
     let reachable = draft.reachable();
     let unreachable = |draft: &Draft<'_, '_>, index: usize| {
         let data = &draft.blocks[index];

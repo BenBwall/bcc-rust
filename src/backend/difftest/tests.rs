@@ -20,6 +20,10 @@ use super::{
         observe_text,
         optimized,
     },
+    queries::{
+        QueryRuns,
+        check_queries,
+    },
     sweep,
 };
 use crate::{
@@ -113,6 +117,80 @@ fn check_optimizer_sweep(first: u64, cases: u64) {
         "{} of {kept} kept cases return poison",
         summary.poison_results
     );
+}
+
+/// The constant-query programs a default run checks, each under every
+/// bisect limit and short pass list (a few hundred optimizations each).
+const DEFAULT_QUERY_CASES: u64 = 48;
+
+/// Closing the constant queries keeps every generated program valid and
+/// its behaviour unchanged, whatever pass list or bisect limit came first.
+#[test]
+fn closing_queries_preserves_generated_programs() {
+    check_query_sweep(
+        first_seed(),
+        setting("BCC_DIFFTEST_QUERY_CASES", DEFAULT_QUERY_CASES),
+    );
+}
+
+/// A long constant-query sweep for occasional runs.
+#[test]
+#[ignore = "takes minutes; run explicitly"]
+fn closing_queries_preserves_many_generated_programs() {
+    check_query_sweep(first_seed().wrapping_add(1 << 35), 2_000);
+}
+
+/// Checks the query programs of the seeds `first..first + cases`, several
+/// threads at a time.
+fn check_query_sweep(first: u64, cases: u64) {
+    let parallelism = std::thread::available_parallelism().map_or(4, usize::from) as u64;
+    let results: Vec<Result<QueryRuns, String>> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..parallelism)
+            .map(|worker| {
+                scope.spawn(move || {
+                    (worker..cases)
+                        .step_by(usize::try_from(parallelism).expect("a thread count fits"))
+                        .map(|index| check_queries(first.wrapping_add(index)))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|worker| worker.join().expect("a query worker does not panic"))
+            .collect()
+    });
+    let failures: Vec<&String> = results
+        .iter()
+        .filter_map(|result| result.as_ref().err())
+        .collect();
+    assert!(
+        failures.is_empty(),
+        "{} of {cases} query cases failed; the first:\n{}",
+        failures.len(),
+        failures[0]
+    );
+    let mut total = QueryRuns::default();
+    for runs in results.iter().flatten() {
+        total.runs += runs.runs;
+        total.rewrites += runs.rewrites;
+        total.closed_true += runs.closed_true;
+        total.closed_false += runs.closed_false;
+        total.guards_removed += runs.guards_removed;
+    }
+    eprintln!(
+        "{cases} query cases, {} optimized runs, {} default-pipeline rewrites, queries closed {} \
+         true and {} false, {} guarded calls removed",
+        total.runs, total.rewrites, total.closed_true, total.closed_false, total.guards_removed
+    );
+    // Both answers and the guards must reach the closing, or part of it goes
+    // untested.
+    if cases >= 8 {
+        assert!(
+            total.closed_true > 0 && total.closed_false > 0 && total.guards_removed > 0,
+            "{total:?}"
+        );
+    }
 }
 
 #[test]

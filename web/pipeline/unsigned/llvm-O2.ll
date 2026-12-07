@@ -10,32 +10,32 @@ target triple = "x86_64-unknown-linux-gnu"
 define i32 @main() {
 block0:
   %slot0 = alloca [12 x i8], align 4
-  %v4 = call i32 (ptr, ...) @printf(ptr noundef @.str, i32 noundef -1)
+  %v5 = call i32 (ptr, ...) @printf(ptr noundef @.str, i32 noundef -1)
   br label %block1
 
 block1:                                           ; preds = %block2, %block0
-  %v6 = phi i32 [ 2, %block0 ], [ %v8, %block2 ]
-  %v7 = icmp ult i32 %v6, 3
-  br i1 %v7, label %block2, label %block3
+  %v7 = phi i32 [ 2, %block0 ], [ %v9, %block2 ]
+  %v8 = icmp ult i32 %v7, 3
+  br i1 %v8, label %block2, label %block3
 
 block2:                                           ; preds = %block1
-  %v8 = sub i32 %v6, 1
+  %v9 = sub i32 %v7, 1
   br label %block1
 
 block3:                                           ; preds = %block1
-  %v10 = call i32 (ptr, ...) @printf(ptr noundef @.str.1, i32 noundef %v6)
+  %v11 = call i32 (ptr, ...) @printf(ptr noundef @.str.1, i32 noundef %v7)
   store i32 4, ptr %slot0, align 4
-  %v15 = getelementptr inbounds i8, ptr %slot0, i64 4
-  store i32 5, ptr %v15, align 4
-  %v18 = getelementptr inbounds i8, ptr %slot0, i64 8
-  store i32 6, ptr %v18, align 4
+  %v16 = getelementptr inbounds i8, ptr %slot0, i64 4
+  store i32 5, ptr %v16, align 4
+  %v19 = getelementptr inbounds i8, ptr %slot0, i64 8
+  store i32 6, ptr %v19, align 4
   br label %block4
 
 block4:                                           ; preds = %block5, %block3
   %v20 = phi i32 [ 3, %block3 ], [ %v22, %block5 ]
   %v21 = phi i32 [ 0, %block3 ], [ %v28, %block5 ]
   %v22 = sub i32 %v20, 1
-  %v23 = icmp ugt i32 %v20, 0
+  %v23 = icmp ne i32 %v20, 0
   br i1 %v23, label %block5, label %block6
 
 block5:                                           ; preds = %block4

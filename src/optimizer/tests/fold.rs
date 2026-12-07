@@ -806,3 +806,90 @@ block0(v0: ptr):
 ";
     assert_pass(Pass::Fold, input, expected);
 }
+
+/// `0 << x`, `0 >> x` (both kinds, with flags) and `-1 >>a x` fold; `-1 >>l x`
+/// and `-1 << x` depend on the count.
+#[test]
+fn a_shift_of_zero_or_of_all_ones_is_its_operand() {
+    let input = "\
+function @f(i32) -> i32 external {
+block0(v0: i32):
+    v1 = iconst.i32 0
+    v2 = iconst.i32 -1
+    v3 = shl.i32 nsw nuw v1, v0
+    v4 = lshr.i32 v1, v0
+    v5 = ashr.i32 exact v1, v0
+    v6 = ashr.i32 v2, v0
+    v7 = lshr.i32 v2, v0
+    v8 = shl.i32 v2, v0
+    v9 = iadd.i32 v3, v4
+    v10 = iadd.i32 v5, v6
+    v11 = iadd.i32 v7, v8
+    v12 = iadd.i32 v9, v10
+    v13 = iadd.i32 v12, v11
+    return v13
+}
+";
+    let expected = "\
+function @f(i32) -> i32 external {
+block0(v0: i32):
+    v1 = iconst.i32 -1
+    v2 = lshr.i32 v1, v0
+    v3 = shl.i32 v1, v0
+    v4 = iadd.i32 v2, v3
+    v5 = iconst.i32 -1
+    v6 = iadd.i32 v5, v4
+    return v6
+}
+";
+    assert_passes(&[Pass::Fold, Pass::Dce], input, expected);
+}
+
+/// A folded integer and an `fconst` are constants; a parameter may yet become
+/// one, and poison is none.
+#[test]
+fn a_query_of_a_constant_is_true_and_of_anything_else_stays() {
+    let input = "\
+function @f(i32, f64) -> i32 external {
+block0(v0: i32, v1: f64):
+    v2 = iconst.i32 3
+    v3 = iconst.i32 4
+    v4 = iadd.i32 v2, v3
+    v5 = is_constant v4
+    v6 = fconst.f64 0x3FF0000000000000
+    v7 = is_constant v6
+    v8 = is_constant v0
+    v9 = is_constant v1
+    v10 = poison.i32
+    v11 = is_constant v10
+    v12 = zext.i32 v5
+    v13 = zext.i32 v7
+    v14 = zext.i32 v8
+    v15 = zext.i32 v9
+    v16 = zext.i32 v11
+    v17 = iadd.i32 v12, v13
+    v18 = iadd.i32 v14, v15
+    v19 = iadd.i32 v17, v18
+    v20 = iadd.i32 v19, v16
+    return v20
+}
+";
+    let expected = "\
+function @f(i32, f64) -> i32 external {
+block0(v0: i32, v1: f64):
+    v2 = is_constant v0
+    v3 = is_constant v1
+    v4 = poison.i32
+    v5 = is_constant v4
+    v6 = zext.i32 v2
+    v7 = zext.i32 v3
+    v8 = zext.i32 v5
+    v9 = iconst.i32 2
+    v10 = iadd.i32 v6, v7
+    v11 = iadd.i32 v9, v10
+    v12 = iadd.i32 v11, v8
+    return v12
+}
+";
+    assert_passes(&[Pass::Fold, Pass::Dce], input, expected);
+}

@@ -250,6 +250,12 @@ pub(super) fn cheap_arm_within(draft: &Draft<'_, '_>, block: Block, budget: u32)
                     | Opcode::Bitcast,
                 ..
             } => 1,
+            // A floating comparison computes without trapping; what it can
+            // do on the new path is raise the invalid exception for a NaN,
+            // so it stays where it is in a module whose floating
+            // environment is observable.
+            | ref data @ InstData::FloatCompare { .. } if !draft.keeps_floating_environment(data) =>
+                1,
             | InstData::Const { .. }
             | InstData::WideConst { .. }
             | InstData::Nullary {

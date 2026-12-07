@@ -673,6 +673,11 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
             // differently from the interpreter, and it cannot tell modes 1
             // and 3 a member from its enclosing object.
             | InstData::ObjectSize { ty, query, .. } => api.bits(ty, query.unknown(ty)),
+            // Likewise answered before a back end runs
+            // (`optimizer::resolve_constant_queries`); `llvm.is.constant`
+            // would answer one left in text after LLVM's own passes,
+            // differently from the interpreter.
+            | InstData::IsConstant { .. } => api.bits(Type::I1, 0),
             | InstData::DynAlloca { size, align, .. } => {
                 let value = api.array_alloca(api.ty(Type::I8), self.value(size)?);
                 api.alignment(value, align.bytes());

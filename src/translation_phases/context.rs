@@ -162,6 +162,13 @@ pub(crate) struct Context<'tu> {
     /// What code generation may assume where C leaves the behaviour of
     /// pointers undefined.
     pub(crate) code_assumptions: crate::target::CodeAssumptions,
+    /// A `#pragma STDC FENV_ACCESS ON` was read: somewhere in the unit the
+    /// program may test the floating exception flags or run under another
+    /// rounding mode. Lowering tells the module, whose optimizer then keeps
+    /// every floating operation where and as it is written; the pragma's
+    /// extent is not tracked, so one pragma covers the unit.
+    /// C99: §7.6.1 paragraph 2, p. 187; PDF p. 199.
+    pub(crate) fenv_access: bool,
     /// The source is already preprocessed (GCC's `-fpreprocessed`): no
     /// macro is replaced, and only line markers, `#pragma`, `#ident` and
     /// `#sccs` take effect; `#define` and `#undef` are read but, with

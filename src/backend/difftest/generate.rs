@@ -2227,6 +2227,7 @@ impl std::fmt::Display for Ty {
 
 /// A small deterministic random number generator (`SplitMix64`), so that a
 /// seed alone reproduces a program on every platform.
+#[derive(Clone)]
 pub(super) struct Rng(u64);
 
 impl Rng {

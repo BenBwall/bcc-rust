@@ -22,9 +22,11 @@ use super::{
 };
 use crate::{
     ir::{
+        Bits64,
         Block,
         Entity,
         GlobalId,
+        GlobalInit,
         Inst,
         InstData,
         InstFlags,
@@ -71,6 +73,24 @@ impl<'s, 'm, 'ir> MemoryFacts<'s, 'm, 'ir> {
                 };
                 let result = draft.inst_result(inst).expect("a load defines a value");
                 let location = location(draft, key.addr, ty);
+                if let Some(bits) = self.aliases.initial_value(location, ty)
+                    && report.allow()
+                {
+                    match ty {
+                        | Type::F32 | Type::F64 => draft.replace_inst(
+                            inst,
+                            InstData::Const {
+                                opcode: Opcode::Fconst,
+                                ty,
+                                bits: Bits64::new(
+                                    u64::try_from(bits).expect("the value has at most 64 bits"),
+                                ),
+                            },
+                        ),
+                        | _ => draft.set_constant(inst, Constant::Int(ty, bits)),
+                    }
+                    return true;
+                }
                 let available = self.table.get(&key).copied().filter(|fact| {
                     self.writes[fact.generation..].iter().all(|write| {
                         write.is_some_and(|write| !self.aliases.may_alias(location, write))
@@ -286,6 +306,62 @@ impl<'s, 'm, 'ir> AliasCheck<'s, 'm, 'ir> {
             return a_start < b_end && b_start < a_end;
         }
         true
+    }
+
+    /// The value a load of `ty` at `location` reads when the location lies
+    /// in a constant global whose initializer this module has for certain:
+    /// the little-endian bytes of that initializer. A `constant` global is
+    /// never written (lowering marks the objects C makes it undefined to
+    /// modify), so the initializer is its value throughout the program.
+    /// The symbol the address names decides, not the storage an alias of it
+    /// leads to: a weak alias, a weak or common definition, or a
+    /// default-visibility one in code for a shared library may be bound to
+    /// another module's object, which holds other bytes
+    /// ([`Module::definitive_initializer`]). Only bytes no relocation
+    /// patches are read. Integer types of whole bytes and `f32`/`f64` are
+    /// read; other types are left to the load.
+    /// C99: §6.7.3 paragraph 5, p. 109; PDF p. 121.
+    fn initial_value(&self, location: Location, ty: Type) -> Option<u128> {
+        let Location {
+            base: Base::Global(global),
+            offset: Some(offset),
+            size,
+        } = location
+        else {
+            return None;
+        };
+        let foldable = matches!(
+            ty,
+            Type::I8 | Type::I16 | Type::I32 | Type::I64 | Type::I128 | Type::F32 | Type::F64
+        );
+        if !foldable {
+            return None;
+        }
+        let data = self.module.definitive_initializer(global)?;
+        if !data.constant {
+            return None;
+        }
+        let start = u64::try_from(offset).ok()?;
+        let end = start.checked_add(u64::from(size))?;
+        if end > data.size {
+            return None;
+        }
+        let init = data.init?;
+        if init.relocated(start, end, self.module.pointer_bytes()) {
+            return None;
+        }
+        match init {
+            | GlobalInit::Zero => Some(0),
+            | GlobalInit::Bytes { bytes, .. } => {
+                let bytes = bytes.get(usize::try_from(start).ok()?..usize::try_from(end).ok()?)?;
+                Some(
+                    bytes
+                        .iter()
+                        .rev()
+                        .fold(0, |bits, &byte| (bits << 8) | u128::from(byte)),
+                )
+            },
+        }
     }
 
     /// The location with an alias global replaced by its target.

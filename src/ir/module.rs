@@ -85,7 +85,9 @@ impl<'ir> Module<'ir> {
             | InstData::WideConst { ty, .. }
             | InstData::Nullary { ty, .. }
             | InstData::Load { ty, .. } => Some(ty),
-            | InstData::IntCompare { .. } | InstData::FloatCompare { .. } => Some(Type::I1),
+            | InstData::IntCompare { .. }
+            | InstData::FloatCompare { .. }
+            | InstData::IsConstant { .. } => Some(Type::I1),
             | InstData::Intrinsic { intrinsic, .. } => intrinsic.signature().result_type(),
 
             | InstData::Call { func, .. } => self
@@ -349,6 +351,100 @@ impl<'ir> Module<'ir> {
         self.signaling_nans
     }
 
+    /// Says that the program may read the floating exception flags or set
+    /// the rounding mode: `#pragma STDC FENV_ACCESS ON` somewhere in the
+    /// unit, `-ftrapping-math` given, or `-fsignaling-nans`. The module
+    /// records it as a whole; the IR has no finer record of where the
+    /// pragma is on. The optimizer then neither removes, adds nor moves a
+    /// floating operation that can raise an exception or that reads the
+    /// rounding mode.
+    /// C99: §7.6.1 paragraph 2, p. 187; PDF p. 199 (`FENV_ACCESS`); §F.8,
+    /// p. 461; PDF p. 473 (the flags are side effects under it).
+    pub(crate) const fn set_floating_environment_access(&mut self, access: bool) {
+        self.floating_environment = access;
+    }
+
+    /// Whether the floating exception flags and rounding mode are
+    /// observable in this module's code.
+    pub(crate) const fn floating_environment_access(&self) -> bool {
+        self.floating_environment || self.signaling_nans
+    }
+
+    /// Says that another module of the program may define a
+    /// default-visibility symbol this module defines, and every reference
+    /// then binds to that definition: code for an ELF shared library
+    /// (`-fpic`, `-fPIC`), by the rule the native back end reaches such a
+    /// symbol through the GOT (`backend::native::binds_locally`). COFF and
+    /// WebAssembly bind a module's references to its own definitions, as an
+    /// ELF executable does.
+    /// System V gABI, "Symbol Table", symbol visibility.
+    pub(crate) const fn set_preemptible_definitions(&mut self, preemptible: bool) {
+        self.preemptible = preemptible;
+    }
+
+    /// Whether the linker or the loader may bind `symbol` to another
+    /// definition than this module's, or to none: it is weak, select-any,
+    /// link-once or common, a declaration, or an external
+    /// default-visibility definition of a module whose definitions are
+    /// preemptible. LLVM's `GlobalValue::isInterposable` with semantic
+    /// interposition, which is GCC's default for `-fPIC`; the ODR linkages
+    /// count too, since C gives a repeated definition no "same meaning".
+    /// An alias is judged by its own linkage and visibility: it is another
+    /// symbol at its target's address.
+    /// GNU extension: GCC manual, "Common Function Attributes", weak, alias.
+    pub(crate) fn is_interposable(&self, symbol: Symbol) -> bool {
+        let (linkage, defined) = match symbol {
+            | Symbol::Function(func) => {
+                let function = self.function(func);
+                (function.linkage, function.body.is_some())
+            },
+            | Symbol::Global(global) => {
+                let global = self.global(global);
+                (global.linkage, global.init.is_some())
+            },
+        };
+        let attributes = self.symbol_attributes(symbol);
+        match linkage {
+            | Linkage::Internal => false,
+            | Linkage::External =>
+                !(defined || attributes.alias.is_some())
+                    || (self.preemptible && attributes.visibility == Visibility::Default),
+            | Linkage::Weak | Linkage::SelectAny | Linkage::LinkOnce | Linkage::Common => true,
+        }
+    }
+
+    /// The global whose initializer is what a load through the symbol
+    /// `global` reads in every program this module is linked into, if there
+    /// is one: `global` itself when it is a definition nothing can replace
+    /// ([`Self::is_interposable`]), or the definition it is such an alias
+    /// of. The alias target's own linkage decides nothing, since the alias
+    /// names this module's storage whichever definition the target's name
+    /// binds to, except that the linker merges a common object's storage
+    /// and may drop a select-any or link-once one. LLVM's
+    /// `hasDefinitiveInitializer`, through a non-interposable alias. A
+    /// thread-local object is read through its own model and has none.
+    pub(crate) fn definitive_initializer(&self, global: GlobalId) -> Option<&Global<'ir>> {
+        if self.is_interposable(Symbol::Global(global)) {
+            return None;
+        }
+        let named = self.global(global);
+        let data = match named.attributes.alias {
+            | Some(Symbol::Global(target)) => self.global(target),
+            | Some(Symbol::Function(_)) => return None,
+            | None => named,
+        };
+        let storage = matches!(
+            data.linkage,
+            Linkage::External | Linkage::Internal | Linkage::Weak
+        );
+        (storage
+            && data.init.is_some()
+            && !data.thread_local
+            && !named.thread_local
+            && named.attributes.dll != DllStorage::Import)
+            .then_some(data)
+    }
+
     /// Keeps the module's code to general registers (`-mgeneral-regs-only`).
     pub(crate) const fn set_general_regs_only(&mut self, enabled: bool) {
         self.general_regs_only = enabled;
@@ -381,13 +477,20 @@ impl<'ir> Module<'ir> {
     }
 
     /// Gives a global its initializer, copying the bytes and relocations
-    /// into the module's arena.
+    /// into the module's arena, the relocations in order of offset
+    /// ([`GlobalInit::Bytes`]).
     pub(crate) fn define_global(&mut self, global: GlobalId, init: GlobalInit<'_>) {
         let init = match init {
             | GlobalInit::Zero => GlobalInit::Zero,
-            | GlobalInit::Bytes { bytes, relocations } => GlobalInit::Bytes {
-                bytes:       self.arena.alloc_slice_copy(bytes),
-                relocations: self.arena.alloc_slice_copy(relocations),
+            | GlobalInit::Bytes { bytes, relocations } => {
+                let relocations = self.arena.alloc_slice_copy(relocations);
+                if !relocations.is_sorted_by_key(|relocation| relocation.offset) {
+                    relocations.sort_unstable_by_key(|relocation| relocation.offset);
+                }
+                GlobalInit::Bytes {
+                    bytes: self.arena.alloc_slice_copy(bytes),
+                    relocations,
+                }
             },
         };
         self.globals[global].init = Some(init);
@@ -430,6 +533,8 @@ impl<'ir> Module<'ir> {
             library_builtins: LibraryBuiltins::All,
             null_pointer_is_valid: false,
             signaling_nans: false,
+            floating_environment: false,
+            preemptible: false,
             general_regs_only: false,
             user_interrupts: false,
             fast_math: crate::configuration::FastMathFlags::NONE,
@@ -1336,11 +1441,34 @@ pub(crate) struct GlobalDecl {
 pub(crate) enum GlobalInit<'a> {
     /// Every byte is zero.
     Zero,
-    /// The bytes, with address constants patched in by the relocations.
+    /// The bytes, with address constants patched in by the relocations. A
+    /// module holds the relocations in order of offset
+    /// ([`Module::define_global`]), so a reader finds those of a byte range
+    /// by a search.
     Bytes {
         bytes:       &'a [u8],
         relocations: &'a [Relocation],
     },
+}
+
+impl GlobalInit<'_> {
+    /// Whether a relocation writes any of the bytes `start..end`, where an
+    /// address takes `pointer` bytes. The relocations are in order of
+    /// offset and none is longer than a pointer or eight bytes, so only
+    /// the few that begin within that distance below `end` are looked at,
+    /// however many the initializer has.
+    pub(crate) fn relocated(&self, start: u64, end: u64, pointer: u64) -> bool {
+        let Self::Bytes { relocations, .. } = self else {
+            return false;
+        };
+        let longest = pointer.max(8);
+        let below = relocations.partition_point(|relocation| relocation.offset < end);
+        relocations[..below]
+            .iter()
+            .rev()
+            .take_while(|relocation| relocation.offset.saturating_add(longest) > start)
+            .any(|relocation| relocation.offset.saturating_add(relocation.size(pointer)) > start)
+    }
 }
 
 /// An address constant in a global's bytes: the [`Relocation::size`] bytes
