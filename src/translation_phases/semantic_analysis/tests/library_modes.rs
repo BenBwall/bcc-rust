@@ -262,7 +262,7 @@ fn stream_builtin_aliases_follow_each_compilers_tables() {
 fn error_count(source: &str, configuration: CompilerConfiguration) -> usize {
     let mut count = 0;
     with_configuration(source, configuration, |context, unit| {
-        _ = context.take_pending_errors();
+        drop(context.take_pending_errors());
         count = unit.errors;
     });
     count
@@ -365,6 +365,12 @@ fn strict_modes_leave_later_library_names_to_the_program() {
 /// leave the program's own function unchecked, as GCC 14 does.
 #[test]
 fn unlocked_formats_are_checked_only_where_the_name_is_a_builtin() {
+    const OWN: &str = "int printf_unlocked(const char *s, ...) { return s[0]; } int g(void) { \
+                       return printf_unlocked(\"%d\", \"x\"); }";
+    const DOUBLE: &str = "double printf_unlocked(const char *s, ...) { return s[0]; } int g(void) \
+                          { return printf_unlocked(\"%d\", \"x\"); }";
+    const STREAM: &str = "int fprintf_unlocked(void *f, const char *s, ...); int g(void *f) { \
+                          return fprintf_unlocked(f, \"%d\", \"x\"); }";
     let formats = |source: &str, gnu: bool| {
         let mut count = 0;
         with_configuration(
@@ -392,12 +398,6 @@ fn unlocked_formats_are_checked_only_where_the_name_is_a_builtin() {
         );
         count
     };
-    const OWN: &str = "int printf_unlocked(const char *s, ...) { return s[0]; } int g(void) { \
-                       return printf_unlocked(\"%d\", \"x\"); }";
-    const DOUBLE: &str = "double printf_unlocked(const char *s, ...) { return s[0]; } int g(void) \
-                          { return printf_unlocked(\"%d\", \"x\"); }";
-    const STREAM: &str = "int fprintf_unlocked(void *f, const char *s, ...); int g(void *f) { \
-                          return fprintf_unlocked(f, \"%d\", \"x\"); }";
     assert_eq!(formats(OWN, true), 1);
     assert_eq!(formats(STREAM, true), 1);
     assert_eq!(formats(OWN, false), 0);
