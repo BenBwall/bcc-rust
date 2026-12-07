@@ -2758,7 +2758,7 @@ impl State<'_> {
 
 /// The value of GCC's joined warning option `option=value`, among those bcc
 /// reads: the level of `-Wformat=` or `-Wunused-const-variable=`, which GCC
-/// takes from 0 to 2 in any decimal spelling, that of
+/// takes from 0 to 2 in any decimal or hexadecimal spelling, that of
 /// `-Wimplicit-fallthrough=`, from 0 to 5, or the form `-Wnormalized=`
 /// names; with GCC's error for any other. `None` for other options.
 /// GCC 14, `gcc/opts-common.cc`: `integral_argument` and
@@ -2770,21 +2770,16 @@ fn gcc_value(option: &str, value: &str) -> Option<Result<String, String>> {
         | _ => 0,
     };
     match option {
-        | "-Wformat" | "-Wunused-const-variable" | "-Wimplicit-fallthrough" => Some(
-            if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
-                Err(format!(
+        | "-Wformat" | "-Wunused-const-variable" | "-Wimplicit-fallthrough" =>
+            Some(match crate::configuration::gcc_integral_argument(value) {
+                | None => Err(format!(
                     "argument to '{option}=' should be a non-negative integer"
-                ))
-            } else {
-                match value.trim_start_matches('0').parse::<u8>() {
-                    | Err(_) if value.bytes().all(|byte| byte == b'0') => Ok("0".into()),
-                    | Ok(level) if level <= highest => Ok(format!("{level}")),
-                    | _ => Err(format!(
-                        "argument to '{option}=' is not between 0 and {highest}"
-                    )),
-                }
-            },
-        ),
+                )),
+                | Some(level) if (0..=highest).contains(&level) => Ok(format!("{level}")),
+                | Some(_) => Err(format!(
+                    "argument to '{option}=' is not between 0 and {highest}"
+                )),
+            }),
         | "-Wnormalized" => Some(match value {
             | "id" | "nfc" | "nfkc" | "none" => Ok(value.into()),
             | _ => Err(format!(

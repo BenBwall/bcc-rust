@@ -48,6 +48,7 @@ pub(crate) use diagnostics::{
     PragmaClass,
     PragmaExtensionReach,
     WarningOption,
+    gcc_integral_argument,
 };
 pub(crate) use extension_mapping::{
     Coverage,

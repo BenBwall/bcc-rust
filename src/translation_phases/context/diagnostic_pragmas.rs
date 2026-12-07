@@ -87,7 +87,8 @@ pub(crate) struct DiagnosticPragmas<'tu> {
 /// of its own set it. `ignored`, `push` and `pop` change no value.
 #[derive(Clone, Copy, Default)]
 struct GccFallthroughValue {
-    level: Option<u8>,
+    /// The value as GCC's `int` holds it, any but 0 turning the warning on.
+    level: Option<i32>,
     extra: bool,
 }
 
@@ -516,6 +517,11 @@ impl<'tu> Context<'tu> {
     /// value as the pragma is read and asks it of no place: the warning
     /// reads the value the unit ends with, so `#pragma GCC diagnostic error
     /// "-Wimplicit-fallthrough=0"` silences the functions before it too.
+    /// The value is GCC's `integral_argument` without its range on the
+    /// command line, stored in an `int`: `=256` turns the warning on, and
+    /// so does `=99999999999999999999`, which `strtoull` reads as its
+    /// largest value; the preprocessor rejected one greater than `INT_MAX`
+    /// or that is no number.
     /// GCC 14, `control_warning_option` in `opts-common.cc` and
     /// `maybe_warn_implicit_fallthrough` in `gimplify.cc`.
     fn gcc_pragma_fallthrough_value(&mut self, name: &str) {
@@ -525,8 +531,14 @@ impl<'tu> Context<'tu> {
             | Some(level) => {
                 if let Some(level) = level
                     .strip_prefix('=')
-                    .and_then(|level| level.parse::<u8>().ok())
+                    .and_then(crate::configuration::gcc_integral_argument)
                 {
+                    // `int` keeps the low 32 bits.
+                    #[expect(
+                        clippy::cast_possible_truncation,
+                        reason = "GCC stores the value in an int"
+                    )]
+                    let level = level as i32;
                     value.level = Some(level);
                 }
             },

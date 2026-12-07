@@ -2095,7 +2095,12 @@ impl GetSeverity for PreprocessorError<'_> {
             | PreprocessorErrorType::HashHashAtVaOptBoundary
             | PreprocessorErrorType::ErrorDirective(..)
             | PreprocessorErrorType::PragmaMessage { error: true, .. }
-            | PreprocessorErrorType::PragmaDiagnostic(PragmaDiagnosticProblem::ExpectedString)
+            | PreprocessorErrorType::PragmaDiagnostic(
+                PragmaDiagnosticProblem::ExpectedString
+                | PragmaDiagnosticProblem::GccMissingArgument
+                | PragmaDiagnosticProblem::GccNegativeArgument
+                | PragmaDiagnosticProblem::GccArgumentTooLarge,
+            )
             | PreprocessorErrorType::HashMustBeFirstCharacterOnLine
             | PreprocessorErrorType::MalformedTccPragma
             | PreprocessorErrorType::TccPragmaOption { .. }
@@ -2198,6 +2203,15 @@ pub(crate) enum PragmaDiagnosticProblem<'tu> {
     ClangWarningExtraTokens,
     /// Clang: an error, no warning: no string literal follows the kind.
     ExpectedString,
+    /// GCC: an error, `-Wimplicit-fallthrough=` without its value. These
+    /// three are GCC's words, quoted as GCC quotes them in the C locale.
+    GccMissingArgument,
+    /// GCC: an error, a value of `-Wimplicit-fallthrough=` that is no
+    /// non-negative integer.
+    GccNegativeArgument,
+    /// GCC: an error, a value of `-Wimplicit-fallthrough=` greater than
+    /// `INT_MAX`.
+    GccArgumentTooLarge,
 }
 
 impl PragmaDiagnosticProblem<'_> {
@@ -2220,7 +2234,10 @@ impl PragmaDiagnosticProblem<'_> {
             | Self::ClangWarning(_) => Some(G::UnknownStdcPragma),
             | Self::ClangUnknownGroup(_) => Some(G::UnknownWarningOption),
             | Self::ClangWarningExtraTokens => Some(G::ExtraTokens),
-            | Self::ExpectedString => None,
+            | Self::ExpectedString
+            | Self::GccMissingArgument
+            | Self::GccNegativeArgument
+            | Self::GccArgumentTooLarge => None,
         }
     }
 
@@ -2260,6 +2277,11 @@ impl PragmaDiagnosticProblem<'_> {
             | Self::ClangWarningExtraTokens =>
                 "extra tokens at end of #pragma warning directive [-Wextra-tokens]",
             | Self::ExpectedString => "expected string literal in pragma diagnostic",
+            | Self::GccMissingArgument => "missing argument to '-Wimplicit-fallthrough='",
+            | Self::GccNegativeArgument =>
+                "argument to '-Wimplicit-fallthrough=' should be a non-negative integer",
+            | Self::GccArgumentTooLarge =>
+                "argument to '-Wimplicit-fallthrough=' is bigger than 2147483647",
         }
     }
 
@@ -2268,6 +2290,8 @@ impl PragmaDiagnosticProblem<'_> {
             | Self::GccMissingKind | Self::GccExpectedKind | Self::ClangInvalidKind =>
                 "expected a kind of diagnostic pragma",
             | Self::GccMissingOption | Self::ExpectedString => "expected a string literal",
+            | Self::GccMissingArgument | Self::GccNegativeArgument => "expected a number",
+            | Self::GccArgumentTooLarge => "too large",
             | Self::GccUnknownOption | Self::ClangUnknownGroup(_) => "no such warning option",
             | Self::GccNotWarningOption(_) | Self::ClangInvalidOption => "no warning option",
             | Self::GccMissingAttribute => "expected an attribute name",

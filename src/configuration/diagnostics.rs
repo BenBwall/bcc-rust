@@ -612,14 +612,12 @@ impl CompilerConfiguration {
     /// `-Wimplicit-fallthrough=N` is its option whatever the level: here
     /// `error "-Wimplicit-fallthrough=0"` makes the warning an error, and
     /// the level is the unit's value
-    /// (`Context::gcc_fallthrough_off_in_unit`).
+    /// (`Context::gcc_fallthrough_off_in_unit`). GCC finds the option by
+    /// its name, so `ignored`, which reads no value, takes one that is no
+    /// number too; `warning` and `error` reject that before they get here.
     pub(crate) fn pragma_option_name(self, name: &str) -> &str {
         match name.strip_prefix("implicit-fallthrough=") {
-            | Some(level)
-                if self.identity == super::CompilerIdentity::Gcc
-                    && !level.is_empty()
-                    && level.bytes().all(|byte| byte.is_ascii_digit()) =>
-                "implicit-fallthrough",
+            | Some(_) if self.identity == super::CompilerIdentity::Gcc => "implicit-fallthrough",
             | _ => name,
         }
     }
@@ -2110,4 +2108,29 @@ impl GroupMask {
         }
         self
     }
+}
+
+/// GCC's `integral_argument` for the value `text` of an option such as
+/// `-Wimplicit-fallthrough=`: decimal digits, or `0x` and hexadecimal
+/// ones, read as an unsigned 64-bit number that stops at its largest value
+/// (`strtoull`) and is then taken as a signed one. `None` for anything
+/// else, an empty value or a sign included, which GCC reports as no
+/// non-negative integer.
+/// GCC 14, `integral_argument` in `opts-common.cc`.
+pub(crate) fn gcc_integral_argument(text: &str) -> Option<i64> {
+    let (digits, radix) = match text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
+        | Some(digits) if !text.bytes().all(|byte| byte.is_ascii_digit()) => (digits, 16),
+        | _ => (text, 10),
+    };
+    if digits.is_empty() || !digits.bytes().all(|byte| (byte as char).is_digit(radix)) {
+        return None;
+    }
+    let value = digits.bytes().fold(0_u64, |value, byte| {
+        let digit = u64::from((byte as char).to_digit(radix).unwrap_or(0));
+        value
+            .checked_mul(u64::from(radix))
+            .and_then(|value| value.checked_add(digit))
+            .unwrap_or(u64::MAX)
+    });
+    Some(value.cast_signed())
 }

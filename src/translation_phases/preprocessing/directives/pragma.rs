@@ -382,7 +382,7 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
                                         break 'base;
                                     },
                                     | "diagnostic" => {
-                                        self.pragma_diagnostic();
+                                        self.pragma_diagnostic(token.source_vectors);
                                         consumed_newline = true;
                                         break 'base;
                                     },

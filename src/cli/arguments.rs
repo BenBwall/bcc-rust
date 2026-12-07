@@ -1357,14 +1357,18 @@ impl LanguageFlag {
         if let Some(text) = text.strip_prefix("-W") {
             // GCC's `-Werror=implicit-fallthrough=N` sets the level as it
             // makes the warning an error, and the `-Wno-error=` form names
-            // the option by a level it leaves alone.
+            // the option by a level it leaves alone. The level is any
+            // spelling GCC reads of a number from 0 to 5 (`03`, `0x3`).
             let leveled = |name: &str, error| {
                 let level = name.strip_prefix("implicit-fallthrough=")?;
-                Some(match level {
-                    | "0" | "1" | "2" | "3" | "4" | "5" =>
-                        Self::ImplicitFallthroughLevel(level.as_bytes()[0] - b'0', error),
-                    | _ => Self::UnknownWarning,
-                })
+                Some(
+                    match crate::configuration::gcc_integral_argument(level)
+                        .and_then(|level| u8::try_from(level).ok())
+                    {
+                        | Some(level @ 0..=5) => Self::ImplicitFallthroughLevel(level, error),
+                        | _ => Self::UnknownWarning,
+                    },
+                )
             };
             let (name, option) = if let Some(name) = text.strip_prefix("error=") {
                 if let Some(flag) = leveled(name, Some(true)) {
