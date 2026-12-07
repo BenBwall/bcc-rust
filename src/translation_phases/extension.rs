@@ -223,11 +223,14 @@ impl<'tu> Context<'tu> {
         source: SourceVectors,
         reach: ExtensionReach,
     ) -> Option<ErrorSeverity> {
-        if matches!(
+        // GCC reports what it files under `-Wvla` or
+        // `-Wdeclaration-after-statement` in every mode once the option is
+        // on by its own name ([`Self::gcc_option_severity`]).
+        let native = matches!(
             origin,
             FeatureOrigin::Standard(_) | FeatureOrigin::Removed { .. }
-        ) && self.configuration.origin_is_native(origin)
-        {
+        ) && self.configuration.origin_is_native(origin);
+        if native && !self.gcc_option_decides(reach) {
             return None;
         }
         // Clang's `-w` silences every diagnostic that is not an error by
@@ -252,7 +255,7 @@ impl<'tu> Context<'tu> {
             return None;
         }
         let severity = if self.gcc_option_decides(reach) {
-            self.gcc_option_severity(baseline, reach, source)?
+            self.gcc_option_severity(baseline, native, reach, source)?
         } else if reach.cleared {
             return None;
         } else if self.command_line_classifies(reach, source) {
@@ -318,34 +321,42 @@ impl<'tu> Context<'tu> {
 
     /// GCC's severity for a diagnostic its own option decides
     /// ([`Self::gcc_option_decides`]) at `source`, as `pedwarn_c90` gives
-    /// it: nothing while the option is off; a report whenever its `-W` or
-    /// `-Werror=` form, or a `warning` or `error` pragma naming it, turned
-    /// it on; and otherwise one only while GCC is pedantic. The report is a
-    /// pedantic warning, which `-pedantic-errors` makes an error, only while
-    /// the `pedantic` flag is set, so not inside `__extension__`
-    /// (`reach.cleared`), where it is the plain warning `-Werror` alone
-    /// promotes. The flag is the command line's or a pragma's
-    /// ([`Self::gcc_pedantic_at`]); a pragma naming `-Wpedantic` classifies
-    /// none of these diagnostics. The severity is final.
+    /// it: nothing while the option is off; a report in every mode whenever
+    /// its `-W` or `-Werror=` form, or a `warning` or `error` pragma naming
+    /// it, turned it on; and otherwise one only while GCC is pedantic about
+    /// C90: its `pedantic` flag is set ([`Self::gcc_pedantic_at`]), the mode
+    /// is one before C99 (`native` says the syntax belongs to the mode), and
+    /// no `__extension__` encloses the syntax (`reach.cleared`), which
+    /// clears `warn_c90_c99_compat` as well as the flag. The report is a
+    /// pedantic warning, which `-pedantic-errors` makes an error, only
+    /// while GCC is pedantic about C90; elsewhere, so from C99 on and
+    /// inside `__extension__`, it is the plain warning `-Werror` alone
+    /// promotes. A pragma naming `-Wpedantic` classifies none of these
+    /// diagnostics. The severity is final.
     /// GCC 14, `c-errors.cc` (`pedwarn_c90`) and `c-parser.cc`
     /// (`disable_extension_diagnostics`). C99: §5.1.1.3 paragraph 1, p. 11;
     /// PDF p. 23.
     fn gcc_option_severity(
         &self,
         baseline: DiagnosticPolicy,
+        native: bool,
         reach: ExtensionReach,
         source: SourceVectors,
     ) -> Option<ErrorSeverity> {
         if matches!(baseline, DiagnosticPolicy::Error) {
             return Some(ErrorSeverity::Error);
         }
-        let pedantic = self.gcc_pedantic_at(source, reach.cleared);
-        self.configuration.gcc_own_option_severity(
-            pedantic,
-            reach.gcc,
-            reach.group,
-            self.gcc_option_pragmas_at(reach.group, source),
-        )
+        let pragmas = self.gcc_option_pragmas_at(reach.group, source);
+        let severity = |pedantic| {
+            self.configuration
+                .gcc_own_option_severity(pedantic, reach.gcc, reach.group, pragmas)
+        };
+        let by_name = severity(false);
+        let pedantic = !native && self.gcc_pedantic_at(source, reach.cleared);
+        if !pedantic || (reach.cleared && by_name.is_none()) {
+            return by_name;
+        }
+        severity(true)
     }
 
     /// Whether the options have settled the severity of an extension
@@ -809,8 +820,19 @@ impl ToDiagnostic for ExtensionDiagnostic<'_> {
                 format_in!(arena, "-Werror,-W{group}"),
             | _ => format_in!(arena, "-W{group}"),
         };
-        let explanation =
-            Explanation::new(arena, format_in!(arena, "{self} [{option}]")).option_suffix();
+        // GCC's own words for what it files under `-Wvla` and
+        // `-Wdeclaration-after-statement`, the same in every mode
+        // (`warn_variable_length_array` in `c-decl.cc`, though without the
+        // declared name; `c_parser_compound_statement_nostart`).
+        let message = match (format, self.group, self.origin) {
+            | (
+                F::Gcc,
+                ExtensionGroup::Vla | ExtensionGroup::DeclarationAfterStatement,
+                FeatureOrigin::Standard(crate::configuration::CStandard::C99),
+            ) => format_in!(arena, "ISO C90 forbids {} [{option}]", self.spelling),
+            | _ => format_in!(arena, "{self} [{option}]"),
+        };
+        let explanation = Explanation::new(arena, message).option_suffix();
         // bcc's own format keeps the label and note semantic analysis gives
         // the same requirement where the parser leaves it to analysis.
         // C99: §6.9.1 paragraph 5, p. 141; PDF p. 153.

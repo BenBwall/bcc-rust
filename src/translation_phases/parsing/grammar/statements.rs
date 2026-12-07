@@ -1078,6 +1078,7 @@ impl<'tu> Parser<'_, 'tu, '_> {
             );
         }
         let mut has_statement = false;
+        let mut mixed_reported = false;
         loop {
             let token = self.cursor.current();
             let Some(token) = token else {
@@ -1109,12 +1110,20 @@ impl<'tu> Parser<'_, 'tu, '_> {
                 && self.extension_precedes_declaration()
                 && (!self.attribute_starter(Some(token)) || self.attributes_precede_declaration())
             {
-                if has_statement {
+                // GCC reports each declaration that follows a statement
+                // directly (`c_parser_compound_statement_nostart`), and
+                // Clang the first declaration after a statement in each
+                // block (`Sema::ActOnCompoundStmt`).
+                if has_statement && !mixed_reported {
                     self.extension(
                         Feature::MixedDeclarations,
                         "mixed declarations and code",
                         token,
                     );
+                    match self.context.configuration.compiler_identity().rules() {
+                        | crate::configuration::RuleSet::Gcc => has_statement = false,
+                        | crate::configuration::RuleSet::Clang => mixed_reported = true,
+                    }
                 }
                 let declaration = self.parse_block_declaration(DeclarationContext::Block)?;
                 if declaration.is_definition_head() {

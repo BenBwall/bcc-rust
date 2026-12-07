@@ -466,16 +466,18 @@ impl ExtensionOptionName {
     /// (`clang`) or GCC's, given what [`Self::parse`] said of its name.
     /// Under Clang's rules GCC's own options model nothing, and a group that
     /// holds more than the one bcc models only part of it. Under GCC's
-    /// rules only GCC's own options model anything, and of
-    /// `-Wlong-long`, `-Wdeclaration-after-statement` and `-Wvla` only the
-    /// pedantic warnings before C99: GCC's also warn of `long long`, mixed
-    /// declarations and variable length arrays in C99 and later, which bcc
-    /// does not.
+    /// rules only GCC's own options model anything, and of `-Wlong-long`
+    /// and `-Wvla` only part: GCC's `-Wlong-long` also warns of `long long`
+    /// in C99 and later, and its `-Wvla` of an array whose bound is a
+    /// `const` object or a constant that is no integer constant expression,
+    /// which bcc does not.
     pub(crate) const fn coverage(self, whole: bool, clang: bool) -> Coverage {
         match self {
             | Self::Group(ExtensionGroup::VariadicMacros) => Coverage::Whole,
             | Self::Group(_) if clang => Coverage::Nothing,
-            | Self::Group(ExtensionGroup::PointerArith) => Coverage::Whole,
+            | Self::Group(
+                ExtensionGroup::PointerArith | ExtensionGroup::DeclarationAfterStatement,
+            ) => Coverage::Whole,
             | Self::Group(_) => Coverage::Part,
             | _ if !clang => Coverage::Nothing,
             | _ if whole => Coverage::Whole,
