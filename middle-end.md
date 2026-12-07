@@ -904,7 +904,15 @@ keyword scheduling still matches the keyword of a varargs, offsetof or
 source-ordered leaves at absolute offsets: a range `Repeat` runs once per
 element with an explicit cursor, a changed union `Select` becomes the reset
 zero leaf `CoverageIndex` expects, and a whole `Copy` forgets the selections
-inside it. Automatic emission keeps the coverage-indexed zero gaps and
+inside it. A static `Copy` that a `Select` follows in the plan then selects
+the members its value does (a compound literal's or whole named constant's
+own plan, replayed, or a cast to a union), as GCC folds it into the object's
+constant: in `struct { union { int n; struct { short lo, hi; } s; } j; } o =
+{ .j = (union J){ .n = 1 }, .j.s.hi = 5 }` the selection of `s` zeroes the
+copied `n`, and selecting the same member keeps the copy's bytes. An
+automatic copy keeps its bytes for any member, as in Clang. Selections are
+kept by offset (`UnionSelections`), so a copy forgets those inside it by
+looking at no more offsets than it has bytes. Automatic emission keeps the coverage-indexed zero gaps and
 evaluates each ranged `InitValueId` once, remembering its converted value;
 static emission maps the same leaves to bytes and relocations. The second
 current-object machine (`Walker`, `leaves`, its field-name designator search,
@@ -925,8 +933,8 @@ automatic range of at least 16 elements whose run is the whole element and
 is not volatile becomes one `fill` of zero, or `copy` instructions that
 double the initialized elements (at most 64); shorter or volatile automatic
 ranges, ranges that select a union member, a whole copy that would forget a
-later element's selection, and partial-byte runs are still replayed element
-by element. Copied ranges keep exactly the bytes, relocations and effects
+later element's selection or whose value's members a later selection reads,
+and partial-byte runs are still replayed element by element. Copied ranges keep exactly the bytes, relocations and effects
 of element stores; `lowering/tests/ranges.rs` compares both forms and
 counts the replay work of 2^20-element ranges.
 

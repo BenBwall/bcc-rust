@@ -189,8 +189,10 @@ int main(void) {
 
 /// GCC 14: a later initializer that replaces the structure, or selects
 /// another union member, discards the string (C99 §6.7.8p17 and p19), and
-/// a string written after it stands where its own member begins. The
-/// values and the emitted bytes are those of `gcc` 14.2.
+/// a string written after it stands where its own member begins. A union a
+/// copy initialized has the member its value selects, which the string's
+/// selection replaces unless it is the same (`copied`). The values and the
+/// emitted bytes are those of `gcc` 14.2.
 const OVERRIDDEN: &str = r#"
 int memcmp(const void *, const void *, __SIZE_TYPE__);
 struct A { int n; char s[]; };
@@ -207,6 +209,11 @@ union U shorter = { .a.s = "abcdef", .a.s = "x" };
 union U kept = { .a = { 1, "abcdef" }, .a.n = 9 };
 union V braced = { { 4, { "abc" } } };
 union U designated = { .a.s = { "abcdef" } };
+union I { struct A a; int n; char reserve[16]; };
+struct O { union I i; };
+struct O copied = { .i = (union I){ .n = 11 }, .i.a.s = "abc" };
+struct O copied_same = { .i = (union I){ .a = { 5 } }, .i.a.s = "abc" };
+struct O copied_cast = { .i = (union I)11, .i.a.s = "abc" };
 int main(void) {
     if (other.n != 2 || after_other != 0x55aa55aa) return 1;
     for (int i = 0; i < 16; i++) if (again.bytes[i] != (i == 0 ? 2 : 0)) return 2;
@@ -217,6 +224,9 @@ int main(void) {
     if (kept.a.n != 9 || memcmp(kept.a.s, "abcdef", 7)) return 7;
     if (braced.a.n != 4 || memcmp(braced.a.s, "abc", 4) || braced.bytes[8]) return 8;
     if (designated.a.n || memcmp(designated.a.s, "abcdef", 7)) return 9;
+    if (copied.i.a.n || memcmp(copied.i.a.s, "abc", 4) || copied.i.reserve[8]) return 10;
+    if (copied_same.i.a.n != 5 || memcmp(copied_same.i.a.s, "abc", 4)) return 11;
+    if (copied_cast.i.a.n || memcmp(copied_cast.i.a.s, "abc", 4)) return 12;
     return 0;
 }
 "#;
@@ -300,6 +310,7 @@ fn gcc_overridden_nested_flexible_array_strings_leave_the_last_initializer() {
                 assert_eq!(size("kept"), Some(11), "{module}");
                 assert_eq!(size("braced"), Some(16), "{module}");
                 assert_eq!(size("designated"), Some(11), "{module}");
+                assert_eq!(size("copied"), Some(16), "{module}");
             },
         );
     }

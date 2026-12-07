@@ -42,6 +42,14 @@ union C kept = { .a = { 1, "abcdef" }, .a.a = 9 };
 union V braced = { { 4, { "abc" } } };
 union C braced_designated = { .a.b = { "abcdef" } };
 
+/* A copy leaves its union with the member its value selects; selecting
+ * another replaces the union's bytes, the same one keeps them. */
+union Q { struct A a; int n; char reserve[16]; };
+struct R { union Q i; };
+struct R copied = { .i = (union Q){ .n = 11 }, .i.a.b = "abc" };
+struct R copied_same = { .i = (union Q){ .a = { 5 } }, .i.a.b = "abc" };
+struct R copied_cast = { .i = (union Q)11, .i.a.b = "abc" };
+
 static void nested(void) {
     static union C local = { { 12, "static-local" } };
     printf("b: %d %s\n", b.a.a, b.a.b);
@@ -64,6 +72,8 @@ static void nested(void) {
     printf("braced_designated: %d %s\n", braced_designated.a.a, braced_designated.a.b);
     printf("sizes: %d %d %d %d\n", (int)sizeof b, (int)sizeof past, (int)sizeof last,
            (int)sizeof wrapped);
+    printf("copied: %d %s %d %s %d %s\n", copied.i.a.a, copied.i.a.b, copied_same.i.a.a,
+           copied_same.i.a.b, copied_cast.i.a.a, copied_cast.i.a.b);
 }
 #endif
 

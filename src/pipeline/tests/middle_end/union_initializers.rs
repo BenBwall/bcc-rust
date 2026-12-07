@@ -1,4 +1,12 @@
 //! Union member replacement, exercised through C execution.
+//!
+//! A static copy of a union value selects the member the value does, so a
+//! later designator for another member replaces the copied bytes, as GCC
+//! 13 and 14 store them (`switched`, `cast`, `nested`, `copies`, `literal`);
+//! one for the same member keeps them (`same`). Clang refuses such static
+//! initializers, and an automatic copy keeps its bytes as Clang does
+//! (`holder`).
+//! C99: §6.7.8 paragraphs 17 and 19, pp. 126-127; PDF pp. 138-139.
 
 use super::*;
 
@@ -11,6 +19,15 @@ struct S nested = { .before = 7, .u[0].old = -1, .u[1].old = -1,
 union U back = { .next.x = 9, .next.y = 10, .old = -1, .next.y = 11 };
 union V { union U a; long long b; };
 union V overlap = { .a.next.x = 1, .a.next.y = 2, .b = -1, .a.next.y = 3 };
+union J { int n; struct { short lo, hi; } s; };
+struct O { union J j; int t; };
+struct O switched = { .j = (union J){ .n = 0x11223344 }, .j.s.hi = 5 };
+struct O same = { .j = (union J){ .s = { 7, 8 } }, .j.s.hi = 5 };
+struct O cast = { .j = (union J)0x11223344, .j.s.hi = 5 };
+struct P { struct O o; } nested_copy = {
+    .o = (struct O){ .j = (union J){ .n = 0x11223344 }, .t = 1 }, .o.j.s.hi = 5 };
+union J copies[3] = { [0 ... 2] = (union J){ .n = 0x11223344 }, [1].s.hi = 5 };
+struct O *literal = &(struct O){ .j = (union J){ .n = 0x11223344 }, .j.s.hi = 5 };
 int main(void) {
     union U local = { .old = -1, .next.x = 1 };
     struct S automatic = { .before = 7, .u[0].old = -1, .u[1].old = -1,
@@ -32,6 +49,13 @@ int main(void) {
     if (overlap.a.next.x != 0 || overlap.a.next.y != 3 ||
         overlapping.a.next.x != 0 || overlapping.a.next.y != 3) return 6;
     if (holder.u.next.x != 2 || holder.u.next.y != -1) return 7;
+    if (switched.j.s.lo != 0 || switched.j.s.hi != 5 || cast.j.s.lo != 0 || cast.j.s.hi != 5)
+        return 8;
+    if (same.j.s.lo != 7 || same.j.s.hi != 5) return 9;
+    if (nested_copy.o.j.s.lo != 0 || nested_copy.o.j.s.hi != 5 || nested_copy.o.t != 1) return 10;
+    if (copies[0].n != 0x11223344 || copies[1].s.lo != 0 || copies[1].s.hi != 5 ||
+        copies[2].n != 0x11223344) return 11;
+    if (literal->j.s.lo != 0 || literal->j.s.hi != 5) return 12;
     return 0;
 }
 ";

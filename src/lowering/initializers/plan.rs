@@ -4,8 +4,9 @@
 //! nothing proportional to a range's extent is retained before emission.
 //! A union selection replaces the previously selected member's bytes, which
 //! appears as a reset [`Leaf::Zero`] when the member changes; a whole copy
-//! forgets the selections inside it. Lowering refuses a destination type it
-//! cannot represent where the plan reaches it.
+//! replaces the selections inside it with those of its value where a static
+//! object's value has known members, and forgets them otherwise. Lowering
+//! refuses a destination type it cannot represent where the plan reaches it.
 //!
 //! A range's first element is replayed as above. When its leaves write one
 //! contiguous run of whole bytes whatever the element held before, and
@@ -35,6 +36,11 @@ use crate::{
     lowering::work::BitFieldBits,
     translation_phases::{
         SourceVectors,
+        parsing::syntax::{
+            Expression,
+            ExpressionType,
+            UnaryOperator,
+        },
         semantic_analysis::{
             InitOperation,
             InitializerPlan,
@@ -42,10 +48,10 @@ use crate::{
             SemanticTranslationUnit,
             TypeId,
             TypeKind,
+            UnionSelections,
         },
     },
     util::bump::{
-        ArenaMap,
         ArenaVec,
         Bump,
     },
@@ -60,6 +66,27 @@ pub(super) fn plan_leaves<'tu, 's>(
     storage: Storage,
     arena: &'s Bump,
 ) -> Result<ArenaVec<'s, Leaf<'tu>>, LoweringError> {
+    // Only a later selection reads what a static copy selects.
+    let last_select = plan
+        .operations
+        .iter()
+        .rposition(|operation| matches!(operation, InitOperation::Select { .. }))
+        .unwrap_or(0);
+    replay(sema, plan, storage, last_select, arena).map(|(leaves, _)| leaves)
+}
+
+/// [`plan_leaves`], with the member of each union the plan leaves selected.
+/// A static copy at an operation before `last_select` records the members
+/// its value selects ([`copied_selections`]); one after it leaves them
+/// unknown, as no selection reads them, so that its range may still copy
+/// its first element.
+fn replay<'tu, 's>(
+    sema: &SemanticTranslationUnit<'tu>,
+    plan: &InitializerPlan<'tu>,
+    storage: Storage,
+    last_select: usize,
+    arena: &'s Bump,
+) -> Result<(ArenaVec<'s, Leaf<'tu>>, UnionSelections<'s>), LoweringError> {
     let operations = plan.operations;
     let mut leaves = ArenaVec::with_capacity_in(operations.len(), arena);
     // The leaf of each brace pair's zero scope, by operation index.
@@ -68,9 +95,7 @@ pub(super) fn plan_leaves<'tu, 's>(
     // Brace pairs whose list has not ended: their end and their leaf.
     let mut open: ArenaVec<'_, (usize, usize)> = ArenaVec::new_in(arena);
     let mut repeats: ArenaVec<'_, Repeat> = ArenaVec::new_in(arena);
-    // Each union's selected member, by its offset and type; the type tells
-    // nested unions at one offset apart.
-    let mut selected = ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, arena);
+    let mut selected = UnionSelections::new_in(arena);
     // Union selections and whole copies replayed so far.
     let mut selections = 0_usize;
     let mut copies = 0_usize;
@@ -167,7 +192,7 @@ pub(super) fn plan_leaves<'tu, 's>(
             } => {
                 let offset = place(destination.offset, source)?;
                 selections += 1;
-                let previous = selected.insert((offset, destination.ty.index), member);
+                let previous = selected.select(offset, destination.ty.index, member);
                 if previous.is_some_and(|previous| previous != member) {
                     let scope = scopes
                         .get(scope as usize)
@@ -221,11 +246,30 @@ pub(super) fn plan_leaves<'tu, 's>(
                 copies += 1;
                 // C99 §6.7.8p19: the copy replaces every member selected
                 // inside it; the unions it is a member of keep theirs.
-                selected.retain(|&(at, ty), _| {
-                    at < offset
-                        || at >= end
-                        || enclosing_unions.iter().any(|union| union.index == ty)
-                });
+                let work = selected.forget(offset, end, enclosing_unions);
+                #[cfg(test)]
+                STEPS.set(STEPS.get() + work);
+                #[cfg(not(test))]
+                {
+                    _ = work;
+                }
+                // A static copy selects the members its constant value does,
+                // so a later designator for another member replaces them, as
+                // GCC folds the copy into the object's constant. Like a
+                // selection, this keeps a range's elements from being copied
+                // from its first.
+                if storage == Storage::Static
+                    && index - 1 < last_select
+                    && copied_selections(
+                        sema,
+                        expression,
+                        (offset, destination.ty),
+                        &mut selected,
+                        arena,
+                    )?
+                {
+                    selections += 1;
+                }
                 leaves.push(Leaf::Copy {
                     offset,
                     ty: destination.ty,
@@ -291,7 +335,100 @@ pub(super) fn plan_leaves<'tu, 's>(
         }
     }
     close(&mut leaves, &mut open, 0);
-    Ok(leaves)
+    Ok((leaves, selected))
+}
+
+/// Records in `selected` the union members that the value of a static copy,
+/// `expression`, selects in the structure or union of type `ty` at `offset`
+/// it initializes: those its compound literal's or whole named constant's
+/// own initializer leaves selected, or the member a cast to a union type
+/// initializes, through nested casts. Nothing is recorded for another
+/// value, whose members stay unknown. Returns whether any member was.
+///
+/// GCC folds a static copy into the object's constant, whose union keeps one
+/// member: a later designator for another member replaces the union's bytes
+/// as it would replace a braced member's. Clang refuses such an initializer.
+/// C99: §6.7.8 paragraphs 17 and 19, pp. 126-127; PDF pp. 138-139.
+/// GNU extension: GCC manual, "Compound Literals", "Cast to a Union Type".
+/// <https://gcc.gnu.org/onlinedocs/gcc/Cast-to-Union.html>
+fn copied_selections<'tu, 's>(
+    sema: &SemanticTranslationUnit<'tu>,
+    mut expression: &'tu Expression<'tu>,
+    (offset, ty): (u64, TypeId),
+    selected: &mut UnionSelections<'s>,
+    arena: &'s Bump,
+) -> Result<bool, LoweringError> {
+    let literal = if let Some(place) = sema.named_constant(expression) {
+        // A named constant's subobject is left alone: the constant's unions
+        // that enclose it are not told apart from those inside it.
+        if place.offset != 0 {
+            return Ok(false);
+        }
+        place.initializer
+    } else {
+        loop {
+            expression = match expression.kind {
+                | ExpressionType::Parenthesized { expression } => expression,
+                | ExpressionType::Unary {
+                    operator: UnaryOperator::Extension,
+                    operand_expression,
+                } => operand_expression,
+                | ExpressionType::CompoundLiteral { initializer, .. } => break initializer,
+                | ExpressionType::Cast {
+                    operand_expression, ..
+                } => {
+                    // Semantic analysis gives a cast an operation type only
+                    // for a cast to a union, the member's; GCC initializes
+                    // the first member of the operand's type.
+                    let Some(member) = sema
+                        .expression_info(expression)
+                        .and_then(|info| info.operation_type)
+                    else {
+                        return Ok(false);
+                    };
+                    let Some(index) = sema.types.tag(ty).and_then(|tag| {
+                        tag.members
+                            .get()
+                            .iter()
+                            .position(|candidate| candidate.ty.index == member.index)
+                    }) else {
+                        return Ok(false);
+                    };
+                    let index = u32::try_from(index).map_err(|_| {
+                        LoweringError::unsupported(
+                            Construct::Initializer,
+                            expression.source_vectors,
+                        )
+                    })?;
+                    _ = selected.select(offset, ty.index, index);
+                    _ = copied_selections(
+                        sema,
+                        operand_expression,
+                        (offset, member),
+                        selected,
+                        arena,
+                    )?;
+                    return Ok(true);
+                },
+                | _ => return Ok(false),
+            };
+        }
+    };
+    let Some(plan) = sema
+        .initializers
+        .plan(literal)
+        .filter(|plan| plan.ty.index == ty.index)
+    else {
+        return Ok(false);
+    };
+    let (_, inner) = replay(sema, plan, Storage::Static, usize::MAX, arena)?;
+    for (at, union, member) in inner.iter() {
+        let at = at.checked_add(offset).ok_or_else(|| {
+            LoweringError::unsupported(Construct::Initializer, expression.source_vectors)
+        })?;
+        _ = selected.select(at, union, member);
+    }
+    Ok(!inner.is_empty())
 }
 
 /// Where the object an initializer stores into lives.
@@ -324,7 +461,8 @@ const AUTOMATIC_REPLICATION: u64 = 16;
 /// every element the same bytes and relocations, whatever it held before,
 /// when:
 /// - they select no union member, since a selection resets the member depending
-///   on the element's earlier selection, and later selections compare with it;
+///   on the element's earlier selection, and later selections compare with it
+///   (nor does a static copy record its value's members for them);
 /// - any whole copy among them, which forgets the selections inside it, finds
 ///   none recorded in a later element;
 /// - they write one run of whole bytes, which includes every byte whose
@@ -340,7 +478,7 @@ fn replication<'tu>(
     leaves: &[Leaf<'tu>],
     first: Element,
     repeat: &Repeat,
-    selected: &ArenaMap<'_, (u64, usize), u32>,
+    selected: &UnionSelections<'_>,
     storage: Storage,
     arena: &Bump,
 ) -> Option<Rest<'tu>> {
@@ -413,11 +551,7 @@ fn replication<'tu>(
     }
     // The later elements lie between the run's end and the last element's.
     let end = offset.checked_add(repeat.count.checked_mul(stride)?)?;
-    if first.copied
-        && selected
-            .keys()
-            .any(|&(at, _)| (offset + size..end).contains(&at))
-    {
+    if first.copied && selected.any_within(offset + size, end) {
         return None;
     }
     Some(Rest::Copied(Leaf::Replicate {

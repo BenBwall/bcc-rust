@@ -137,9 +137,16 @@ fn short_or_volatile_automatic_ranges_store_each_element() {
 #[test]
 fn million_element_ranges_lower_in_constant_work() {
     type Shape = fn(u64) -> String;
-    let shapes: [(&str, Shape); 4] = [
+    let shapes: [(&str, Shape); 5] = [
         ("static", |n| {
             format!("int a[{n}] = {{[0 ... {}] = 1}};", n - 1)
+        }),
+        // No later designator reads the members the copies select.
+        ("static union copies", |n| {
+            format!(
+                "union U {{ int n; short h[2]; }} a[{n}] = {{[0 ... {}] = (union U){{ .n = 1 }}}};",
+                n - 1
+            )
         }),
         ("static rows", |n| {
             let side = n.isqrt();
@@ -166,6 +173,43 @@ fn million_element_ranges_lower_in_constant_work() {
         let large = replay_steps(&shape(1_048_576));
         eprintln!("{name}: {small} replay steps for 2^10 elements, {large} for 2^20");
         assert_eq!(small, large, "{name}");
+    }
+}
+
+/// A copy forgets the union members selected inside it by looking at its
+/// own bytes, not at every union selected elsewhere, and a static copy's
+/// value selects members a later designator compares with (GNU): the work
+/// of selecting `n` unions and then copying each, or of a list of `n` union
+/// copies, grows with `n`, not `n` squared.
+#[test]
+fn union_copies_after_selections_lower_in_linear_work() {
+    use std::fmt::Write as _;
+    type Shape = fn(u64) -> String;
+    let shapes: [(&str, Shape); 2] = [
+        ("selections, then copies", |n| {
+            let mut source =
+                format!("union U {{ int n; short h[2]; }}; struct {{ union U u[{n}]; }} s = {{");
+            for i in 0..n {
+                write!(source, ".u[{i}].n = 1,").unwrap();
+            }
+            for i in 0..n {
+                write!(source, ".u[{i}] = (union U){{ .n = 2 }},").unwrap();
+            }
+            source + "};"
+        }),
+        ("copies, then a selection", |n| {
+            let mut source = format!("union U {{ int n; short h[2]; }} a[{n}] = {{");
+            for _ in 0..n {
+                source.push_str("(union U){ .n = 2 },");
+            }
+            source + "[1].h[1] = 3 };"
+        }),
+    ];
+    for (name, shape) in shapes {
+        let small = replay_steps(&shape(512));
+        let large = replay_steps(&shape(4_096));
+        eprintln!("{name}: {small} replay steps for 2^9 unions, {large} for 2^12");
+        assert!(large <= 9 * small, "{name}: {small} then {large}");
     }
 }
 

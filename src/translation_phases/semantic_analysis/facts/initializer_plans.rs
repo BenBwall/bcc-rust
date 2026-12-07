@@ -39,6 +39,7 @@ use crate::{
     },
     util::bump::{
         ArenaMap,
+        ArenaVec,
         Bump,
     },
 };
@@ -201,3 +202,105 @@ pub(crate) struct InitValue<'tu> {
 /// Index of an [`InitValue`] in its plan.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct InitValueId(pub(crate) u32);
+
+/// The member each union has selected as a plan's operations are replayed,
+/// by the union's offset and type, which tells nested unions at one offset
+/// apart: a later [`InitOperation::Select`] of another member replaces the
+/// union's bytes, and an [`InitOperation::Copy`] forgets the selections
+/// inside the subobject it replaces (§6.7.8p19). Lowering replays a plan
+/// with it, and semantic analysis resolves a flexible array member's extent.
+///
+/// Selections are grouped by offset, so that forgetting those a copy
+/// replaces looks at no more offsets than the copy has bytes or the store
+/// has offsets with a selection: a copy of a small union after many
+/// selections elsewhere costs little.
+pub(crate) struct UnionSelections<'a> {
+    by_offset: ArenaMap<'a, u64, ArenaVec<'a, (usize, u32)>>,
+    arena:     &'a Bump,
+}
+
+impl<'a> UnionSelections<'a> {
+    pub(crate) fn new_in(arena: &'a Bump) -> Self {
+        Self {
+            by_offset: ArenaMap::with_hasher_in(FxBuildHasher, arena),
+            arena,
+        }
+    }
+
+    /// Member `member` of the union of type `union` (its index) at `offset`
+    /// is selected; returns the member selected before, if any.
+    pub(crate) fn select(&mut self, offset: u64, union: usize, member: u32) -> Option<u32> {
+        let arena = self.arena;
+        let unions = self
+            .by_offset
+            .entry(offset)
+            .or_insert_with(|| ArenaVec::new_in(arena));
+        match unions.iter_mut().find(|(ty, _)| *ty == union) {
+            | Some((_, selected)) => Some(std::mem::replace(selected, member)),
+            | None => {
+                unions.push((union, member));
+                None
+            },
+        }
+    }
+
+    /// A copy replaces the bytes `start..end`: forgets the selections of
+    /// the unions there, but for those whose type is among `enclosing`, the
+    /// unions the copied subobject is a member of, which begin where it
+    /// does. Returns the selections and offsets it looked at, for the
+    /// scaling tests.
+    pub(crate) fn forget(&mut self, start: u64, end: u64, enclosing: &[TypeId]) -> usize {
+        let keep = |unions: &mut ArenaVec<'_, (usize, u32)>| {
+            unions.retain(|&(ty, _)| enclosing.iter().any(|union| union.index == ty));
+        };
+        let bytes = end.saturating_sub(start);
+        if bytes <= self.by_offset.len() as u64 {
+            let mut work = 0;
+            for offset in start..end {
+                work += 1;
+                if let Some(unions) = self.by_offset.get_mut(&offset) {
+                    work += unions.len();
+                    keep(unions);
+                    if unions.is_empty() {
+                        drop(self.by_offset.remove(&offset));
+                    }
+                }
+            }
+            return work;
+        }
+        let mut work = 0;
+        self.by_offset.retain(|&offset, unions| {
+            work += 1;
+            if (start..end).contains(&offset) {
+                work += unions.len();
+                keep(unions);
+            }
+            !unions.is_empty()
+        });
+        work
+    }
+
+    /// Whether a union in `start..end` has a selected member.
+    pub(crate) fn any_within(&self, start: u64, end: u64) -> bool {
+        if end.saturating_sub(start) <= self.by_offset.len() as u64 {
+            (start..end).any(|offset| self.by_offset.contains_key(&offset))
+        } else {
+            self.by_offset
+                .keys()
+                .any(|offset| (start..end).contains(offset))
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.by_offset.is_empty()
+    }
+
+    /// Each selected member, with its union's offset and type index.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (u64, usize, u32)> + '_ {
+        self.by_offset.iter().flat_map(|(&offset, unions)| {
+            unions
+                .iter()
+                .map(move |&(union, member)| (offset, union, member))
+        })
+    }
+}

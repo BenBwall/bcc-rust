@@ -4178,6 +4178,19 @@ is accepted under every identity, as before. A designator into the elements
 of the object's own member (`struct A a = { .b[0] = 'q' }`), which GCC
 accepts, stays Clang's error under every identity.
 
+Neighbouring behaviours follow GCC 13.3 and 14.2 under every identity, for
+`union I { struct A a; int n; char r[16]; };`:
+
+- **A static copy keeps its union's member.** GCC folds a copy into the
+  object's constant, so selecting another member of a union a copy
+  initialized replaces the copied bytes:
+  `struct { union I i; } o = { .i = (union I){ .n = 11 }, .i.a.b = "abc" };`
+  leaves `o.i.a.a` 0; the same member keeps them. Clang refuses such a static
+  initializer ("cannot compile this static initializer yet"). An automatic
+  object keeps the copied bytes for any member, as Clang does; GCC there
+  drops the whole earlier expression once a designator reaches inside it, for
+  a structure too, which bcc does not model.
+
 ## Variably modified members (2026-10-31)
 
 GCC accepts a structure or union member of variably modified type in block
