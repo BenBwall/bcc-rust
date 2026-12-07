@@ -1624,19 +1624,23 @@ GNU/Linux follows glibc and musl, and Linux's `signal(7)`:
   (`SIG_DFL` and `SIG_IGN` included; setting `SIG_IGN` discards it): once
   for a standard signal, once per `raise` for a real-time one. When a mask
   that no longer blocks it is restored it is delivered by the disposition
-  it then has. Of several signals unblocked at once the lowest is taken
-  first and the handler taken last runs first, with the others' signals
-  blocked, since the kernel builds every handler's frame before the program
-  continues.
+  it then has. Of several signals unblocked at once the lowest of those a
+  fault raises synchronously (`SIGILL`, `SIGTRAP`, `SIGBUS`, `SIGFPE`,
+  `SIGSEGV`, `SIGSYS`) is taken first, then the lowest, and the handler
+  taken last runs first, with the others' signals blocked, since the kernel
+  builds every handler's frame before the program continues. Raising
+  `SIGCONT` discards the pending stop signals, and raising a stop signal a
+  pending `SIGCONT`, whatever their dispositions.
 - `_setjmp` and `__sigsetjmp (env, 0)` save no mask, so a handler left by
   their `longjmp` leaves its signal blocked. `__sigsetjmp (env, 1)` and
   glibc's function `setjmp` (BSD's; `<setjmp.h>` defines `setjmp` as
   `_setjmp`, and musl's `setjmp` saves none) save the mask in the
   environment, at glibc's and musl's own offset, and every `longjmp`
-  restores a saved one once the saving frame executes again and delivers
-  what that unblocks on top of it (musl's order; glibc restores the mask
-  before it unwinds, so such a handler there still sees the frames the
-  jump discards).
+  restores a saved one and delivers what that unblocks. glibc restores it
+  before the jump, so those handlers run on top of the frames the jump
+  discards and still see them; the jump goes on when they return. musl
+  restores it once the saving frame executes again, and they run on top of
+  that frame.
 - A signal at `SIG_DFL` ends the program (`--interpret` exits with 128
   plus the signal, as a shell reports it), is ignored (`SIGCHLD`,
   `SIGCONT`, `SIGURG`, `SIGWINCH`) or would stop the process, which traps

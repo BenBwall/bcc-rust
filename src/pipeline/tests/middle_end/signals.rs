@@ -281,6 +281,74 @@ fn a_restored_mask_delivers_what_it_unblocks() {
     }
 }
 
+/// glibc's `siglongjmp` restores the mask before it jumps, so a handler
+/// it unblocks still sees the frames the jump discards; musl's restores it
+/// after the jump, where those frames are gone.
+#[test]
+fn glibc_delivers_what_a_jump_unblocks_before_the_jump() {
+    const BODY: &str = "typedef struct { long words[32]; } buffer[1];
+        int __sigsetjmp(buffer, int); void siglongjmp(buffer, int);
+        static buffer saved;
+        static volatile int *observed;
+        static void observe(int s) { seen = *observed; }
+        static void escape(int s) { signal(s, observe); raise(s); siglongjmp(saved, 1); }
+        __attribute__((noinline)) static void interrupted(void) {
+            volatile int local = 42; observed = &local; raise(10);
+        }
+        int main(void) {
+            signal(10, escape);
+            if (__sigsetjmp(saved, 1) == 0) interrupted();
+            return seen;
+        }";
+    assert_eq!(ends(BODY, Target::LinuxGnu).0, Ok(returned(42)));
+    let ended = ends(BODY, Target::LinuxMusl).0;
+    assert!(
+        ended
+            .as_ref()
+            .is_err_and(|trap| trap.contains("access to a freed object")),
+        "{ended:?}"
+    );
+}
+
+/// Raising `SIGCONT` discards a pending stop signal and a stop signal a
+/// pending `SIGCONT`, blocked and handled as they are; of several signals
+/// unblocked at once, those a fault raises synchronously are taken first,
+/// and the handler taken last runs first.
+#[test]
+fn linux_discards_stops_and_takes_synchronous_signals_first() {
+    const BODY: &str = "typedef struct { long words[32]; } buffer[1];
+        int _setjmp(buffer); int __sigsetjmp(buffer, int);
+        void longjmp(buffer, int); void siglongjmp(buffer, int);
+        static buffer environment, saved;
+        static int order;
+        static void jump(int s) { longjmp(environment, s); }
+        static void record(int s) { order = order * 100 + s; }
+        static void block(int s) {
+            signal(s, jump);
+            if (_setjmp(environment) == 0) raise(s);
+            signal(s, record);
+        }
+        static int unblock(const int *raised, int count) {
+            order = 0;
+            if (__sigsetjmp(saved, 1) == 0) {
+                for (int index = 0; index < count; index++) block(raised[index]);
+                for (int index = 0; index < count; index++) raise(raised[index]);
+                siglongjmp(saved, 1);
+            }
+            return order;
+        }
+        int main(void) {
+            static const int stop_first[] = {20, 18}, continue_first[] = {18, 20};
+            static const int mixed[] = {1, 8, 10, 11};
+            if (unblock(stop_first, 2) != 18) return 1;
+            if (unblock(continue_first, 2) != 20) return 2;
+            return unblock(mixed, 4) == 10011108 ? 0 : 3;
+        }";
+    for target in LINUX {
+        assert_eq!(ends(BODY, target).0, Ok(returned(0)), "{target:?}");
+    }
+}
+
 #[test]
 fn default_actions_end_the_program() {
     const TERM: &str = "int main(void) { puts(\"before\"); raise(15); return 7; }";
@@ -382,8 +450,9 @@ fn a_handler_must_be_a_defined_function_taking_the_signal() {
 }
 
 /// A `siglongjmp` out of a `qsort` comparison is refused as any jump out
-/// of one, though the mask it restores unblocks a pending signal whose
-/// handler would run first.
+/// of one, though the mask it restores unblocks a pending signal: glibc
+/// runs its handler before the jump, musl after it, where it would hide
+/// the jump.
 #[test]
 fn a_mask_restoring_jump_out_of_a_comparison_is_refused() {
     const BODY: &str = "typedef struct { long words[32]; } buffer[1];
@@ -404,11 +473,13 @@ fn a_mask_restoring_jump_out_of_a_comparison_is_refused() {
             }
             return seen;
         }";
-    let ended = ends(BODY, Target::LinuxGnu).0;
-    assert!(
-        ended
-            .as_ref()
-            .is_err_and(|trap| trap.contains("a longjmp out of a qsort")),
-        "{ended:?}"
-    );
+    for target in LINUX {
+        let ended = ends(BODY, target).0;
+        assert!(
+            ended
+                .as_ref()
+                .is_err_and(|trap| trap.contains("a longjmp out of a qsort")),
+            "{target:?}: {ended:?}"
+        );
+    }
 }

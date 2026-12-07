@@ -1468,6 +1468,7 @@ int main(void) { char name[20]; tmpnam(name); FILE *w = fopen(name, \"w\"); fput
             (5, 134),
             (6, 0),
             (7, 138),
+            (8, 0),
         ] {
             let define = format!("-DMODE={mode}");
             let reference = temporary("signal-reference.exe");

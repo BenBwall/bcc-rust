@@ -18,12 +18,12 @@
 //! `setjmp` (BSD's, which `<setjmp.h>` hides behind a macro for `_setjmp`),
 //! also save the signal mask the host keeps: a flag in the depth word, and
 //! the mask in word 9, where glibc and musl keep theirs. Any `longjmp`
-//! restores a saved mask, as glibc's and musl's do, once the saving frame
-//! is the executing one again, and the machine then delivers the pending
-//! signals that unblocks (`signals.rs`): their handlers run on top of that
-//! frame before it continues. That is musl's order; glibc restores the
-//! mask before it unwinds, so that such a handler still sees the frames
-//! the jump discards.
+//! restores a saved mask, as glibc's and musl's do, and the machine then
+//! delivers the pending signals that unblocks (`signals.rs`). glibc
+//! restores it before the jump, so their handlers run on top of the frames
+//! the jump discards and see them live, and the jump runs again when they
+//! return; musl restores it once the saving frame is the executing one
+//! again, and their handlers run on top of that frame before it continues.
 //! POSIX.1-2017 `sigsetjmp`, `siglongjmp`.
 //!
 //! GCC's `__builtin_setjmp` (`sjlj_setjmp`) keeps the same record in the
@@ -162,8 +162,10 @@ impl Machine<'_, '_, '_> {
 
     /// Returns from the `setjmp` that filled `buffer` again, with `value`
     /// or 1 for 0, discarding the frames called since. A saved signal mask
-    /// is restored then, and the pending signals it unblocks are
-    /// delivered: one may end the program.
+    /// is restored before the jump or after it, as the host's C library
+    /// does, and the pending signals it unblocks are delivered: one may end
+    /// the program. Handlers entered before the jump leave the call to run
+    /// again when they return, as their frames return into `siglongjmp`.
     fn restore_environment(
         &mut self,
         buffer: RuntimeValue,
@@ -188,9 +190,20 @@ impl Machine<'_, '_, '_> {
             next,
             mark,
         };
-        self.resume(saved, value, |inst| {
-            matches!(inst, InstData::Call { .. } | InstData::CallIndirect { .. })
-        })?;
+        if let Some(blocked) = blocked
+            && host.restores_signal_mask_before_jump()
+        {
+            let caller = self.frames.len() - 1;
+            if let Some(termination) = self.signal_handler_returned(word(blocked), host)? {
+                return Ok(Some(termination));
+            }
+            if self.frames.len() > caller + 1 {
+                self.frames[caller].next -= 1;
+                return Ok(None);
+            }
+            return self.resume(saved, value, saving_call).map(|()| None);
+        }
+        self.resume(saved, value, saving_call)?;
         let Some(blocked) = blocked else {
             return Ok(None);
         };
@@ -351,6 +364,11 @@ struct Saved {
     block:      usize,
     next:       usize,
     mark:       usize,
+}
+
+/// Whether `inst` is a call, which a `setjmp`-family function's is.
+const fn saving_call(inst: &InstData) -> bool {
+    matches!(inst, InstData::Call { .. } | InstData::CallIndirect { .. })
 }
 
 /// Whether `types` are the arguments of a `setjmp`-family call on an x86-64

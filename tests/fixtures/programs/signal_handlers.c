@@ -16,7 +16,12 @@
    every instance, `abort` delivers a pending `SIGABRT` before it ends the
    program, and `raise` accepts 0 and refuses glibc's internal signals.
    7: a handler that sets `SIG_DFL` and raises its own, blocked signal goes
-   on until its return unblocks it. The interpreter must write what
+   on until its return unblocks it. 8: Linux's order: `siglongjmp` restores
+   the mask before it jumps, so a handler it unblocks still sees the
+   frames the jump discards; raising `SIGCONT` discards a pending stop
+   signal and a stop signal a pending `SIGCONT`; of several signals
+   unblocked at once, those a fault raises synchronously are taken first.
+   The interpreter must write what
    the program built against glibc writes and end with the status a shell
    reports for it (128 plus the signal that killed it).
    Declarations are written out so that no system header is needed. */
@@ -44,8 +49,8 @@ void siglongjmp(jump_buffer, int);
 #define SIG_IGN ((handler)1)
 #define SIG_ERR ((handler)-1)
 enum { SIGHUP = 1, SIGINT = 2, SIGQUIT = 3, SIGILL = 4, SIGTRAP = 5, SIGABRT = 6, SIGKILL = 9,
-       SIGUSR1 = 10, SIGUSR2 = 12, SIGPIPE = 13, SIGALRM = 14, SIGTERM = 15, SIGSTKFLT = 16,
-       SIGCHLD = 17, SIGSTOP = 19, SIGURG = 23, SIGWINCH = 28, SIGRTMIN = 34 };
+       SIGFPE = 8, SIGUSR1 = 10, SIGSEGV = 11, SIGUSR2 = 12, SIGPIPE = 13, SIGALRM = 14, SIGTERM = 15, SIGSTKFLT = 16,
+       SIGCHLD = 17, SIGCONT = 18, SIGSTOP = 19, SIGTSTP = 20, SIGURG = 23, SIGWINCH = 28, SIGRTMIN = 34 };
 
 static int seen, depth;
 static jump_buffer environment;
@@ -255,6 +260,59 @@ static void masks(void) {
   printf("escaped the second handler: %d\n", entered);
 }
 
+static volatile int *observed;
+
+static void observing(int number) { printf("live %d\n", *observed); }
+static void escaping(int number) {
+  signal(number, observing);
+  raise(number);
+  siglongjmp(saved, 1);
+}
+static void interrupted(void) {
+  volatile int local = 42;
+  observed = &local;
+  raise(SIGUSR1);
+}
+/* Leaves `number` blocked, with `ordered` as its handler. */
+static void block(int number) {
+  signal(number, jumping);
+  if (_setjmp(environment) == 0)
+    raise(number);
+  signal(number, ordered);
+}
+
+static void linux_order(void) {
+  int index;
+  signal(SIGUSR1, escaping);
+  if (__sigsetjmp(saved, 1) == 0)
+    interrupted();
+  printf("resumed\n");
+  if (__sigsetjmp(saved, 1) == 0) {
+    block(SIGTSTP);
+    raise(SIGTSTP);
+    raise(SIGCONT);
+    siglongjmp(saved, 1);
+  }
+  printf("continued\n");
+  if (__sigsetjmp(saved, 1) == 0) {
+    block(SIGCONT);
+    block(SIGTSTP);
+    raise(SIGCONT);
+    raise(SIGTSTP);
+    siglongjmp(saved, 1);
+  }
+  printf("stopped\n");
+  if (__sigsetjmp(saved, 1) == 0) {
+    static const int numbers[] = {SIGHUP, SIGFPE, SIGUSR1, SIGSEGV};
+    for (index = 0; index < 4; index++)
+      block(numbers[index]);
+    for (index = 0; index < 4; index++)
+      raise(numbers[index]);
+    siglongjmp(saved, 1);
+  }
+  printf("ordered\n");
+}
+
 int main(void) {
   switch (MODE) {
   case 0:
@@ -292,6 +350,9 @@ int main(void) {
     signal(SIGUSR1, defaulting);
     raise(SIGUSR1);
     printf("not reached\n");
+    break;
+  case 8:
+    linux_order();
     break;
   }
   return 0;

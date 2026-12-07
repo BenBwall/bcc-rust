@@ -15,16 +15,18 @@
 //! handler stays installed, and its signal is blocked while it runs. A
 //! blocked signal stays pending whatever its disposition, once for a
 //! standard signal and once per `raise` for a real-time one, and is taken
-//! when a handler's return or a `siglongjmp` restores a mask without it;
-//! the lowest signal is taken first, and a handler taken later runs first,
-//! since the kernel builds every handler's frame before the program
-//! continues. The mask is per process, so a handler left by a `longjmp`
-//! that restores no mask leaves its signal blocked. Signals 1 to 64 exist,
-//! with Linux's default actions; `SIGKILL`, `SIGSTOP` and the real-time
-//! signals the C library keeps (32 and 33 in glibc; 32 to 34 in musl)
-//! cannot be given a disposition. Windows follows the Universal CRT: six
-//! signals, no mask, and a handler is reset to `SIG_DFL` before it is
-//! called.
+//! when a handler's return or a `siglongjmp` restores a mask without it.
+//! The kernel takes the lowest of the signals a fault raises
+//! synchronously first, then the lowest, and a handler taken later runs
+//! first, since it builds every handler's frame before the program
+//! continues. Raising `SIGCONT` discards the pending stop signals, and a
+//! stop signal a pending `SIGCONT`, whatever their dispositions. The mask is
+//! per process, so a handler left by a `longjmp` that restores no mask leaves
+//! its signal blocked. Signals 1 to 64 exist, with Linux's default actions;
+//! `SIGKILL`, `SIGSTOP` and the real-time signals the C library keeps (32 and
+//! 33 in glibc; 32 to 34 in musl) cannot be given a disposition. Windows
+//! follows the Universal CRT: six signals, no mask, and a handler is reset to
+//! `SIG_DFL` before it is called.
 //!
 //! C99: §7.14.1.1, pp. 247-248; PDF pp. 259-260 (`signal`); §7.14.2.1,
 //! p. 248; PDF p. 260 (`raise`); §7.20.4.1, p. 315; PDF p. 327 (`abort`).
@@ -119,6 +121,14 @@ pub(super) struct Signals {
 const SIGNALS: usize = 64;
 /// Linux's first real-time signal, which queues every instance.
 const REAL_TIME: usize = 32;
+/// `SIGCONT` on Linux, and its stop signals: `SIGSTOP`, `SIGTSTP`,
+/// `SIGTTIN` and `SIGTTOU`.
+const SIGCONT: usize = 18;
+const STOPS: std::ops::RangeInclusive<usize> = 19..=22;
+/// The signals a fault raises synchronously, which Linux takes before the
+/// others: `SIGILL`, `SIGTRAP`, `SIGBUS`, `SIGFPE`, `SIGSEGV` and `SIGSYS`
+/// (kernel `SYNCHRONOUS_MASK`, `next_signal`).
+const SYNCHRONOUS: u64 = bit(4) | bit(5) | bit(7) | bit(8) | bit(11) | bit(31);
 /// `SIGABRT` on Linux, and the Universal CRT's `SIGABRT_COMPAT`.
 const SIGABRT: i32 = 6;
 /// The Universal CRT's `SIGABRT`.
@@ -172,6 +182,16 @@ impl Signals {
         let Some(index) = index(signal, target) else {
             return Sent::Invalid;
         };
+        // Linux: `SIGCONT` discards the pending stop signals, and a stop
+        // signal a pending `SIGCONT`, before either is blocked or ignored
+        // (`signal(7)`; kernel `prepare_signal`).
+        if !windows(target) {
+            if index == SIGCONT {
+                self.pending[STOPS].fill(0);
+            } else if STOPS.contains(&index) {
+                self.pending[SIGCONT] = 0;
+            }
+        }
         self.pending[index] = if index < REAL_TIME {
             1
         } else {
@@ -180,46 +200,63 @@ impl Signals {
         Sent::Accepted
     }
 
-    /// Takes the lowest pending signal that is not blocked and has an
-    /// effect, discarding those that are ignored: what it does, or `None`
-    /// when no such signal is left. A handler's signal is then blocked
-    /// (GNU/Linux) or back at its default disposition (Windows).
+    /// Takes the next pending signal that is not blocked and has an
+    /// effect ([`Self::next_pending`]), discarding those that are ignored:
+    /// what it does, or `None` when no such signal is left. A handler's
+    /// signal is then blocked (GNU/Linux) or back at its default
+    /// disposition (Windows).
     pub(super) fn take(&mut self, target: Target) -> Option<Delivery> {
         let windows = windows(target);
-        for index in 1..=SIGNALS {
+        while let Some(index) = self.next_pending(windows) {
             let signal = i32::try_from(index).expect("at most 64");
-            while self.pending[index] != 0 && self.blocked & bit(signal) == 0 {
-                self.pending[index] -= 1;
-                let slot = slot(signal, target);
-                match self.dispositions[slot] {
-                    | Disposition::Ignore => {},
-                    | Disposition::Default => match default_action(signal, windows) {
-                        | Action::Terminate if windows => return Some(Delivery::Exit(3)),
-                        | Action::Terminate =>
-                            return Some(Delivery::Terminate {
-                                signal,
-                                abort: signal == SIGABRT,
-                            }),
-                        | Action::Ignore => {},
-                        | Action::Stop => return Some(Delivery::Stop),
-                    },
-                    | Disposition::Handler(function) => {
-                        let mask = self.blocked;
-                        if windows {
-                            self.dispositions[slot] = Disposition::Default;
-                        } else {
-                            self.blocked |= bit(signal);
-                        }
-                        return Some(Delivery::Handler {
-                            function: RuntimeValue::Ptr(function),
+            self.pending[index] -= 1;
+            let slot = slot(signal, target);
+            match self.dispositions[slot] {
+                | Disposition::Ignore => {},
+                | Disposition::Default => match default_action(signal, windows) {
+                    | Action::Terminate if windows => return Some(Delivery::Exit(3)),
+                    | Action::Terminate =>
+                        return Some(Delivery::Terminate {
                             signal,
-                            mask,
-                        });
-                    },
-                }
+                            abort: signal == SIGABRT,
+                        }),
+                    | Action::Ignore => {},
+                    | Action::Stop => return Some(Delivery::Stop),
+                },
+                | Disposition::Handler(function) => {
+                    let mask = self.blocked;
+                    if windows {
+                        self.dispositions[slot] = Disposition::Default;
+                    } else {
+                        self.blocked |= bit(signal);
+                    }
+                    return Some(Delivery::Handler {
+                        function: RuntimeValue::Ptr(function),
+                        signal,
+                        mask,
+                    });
+                },
             }
         }
         None
+    }
+
+    /// The pending signal that is not blocked which comes next: on Linux
+    /// the lowest of those a fault raises synchronously, then the lowest
+    /// (kernel `next_signal`).
+    fn next_pending(&self, windows: bool) -> Option<usize> {
+        let ready = |index: &usize| {
+            let signal = i32::try_from(*index).expect("at most 64");
+            self.pending[*index] != 0 && self.blocked & bit(signal) == 0
+        };
+        let synchronous = |index: &usize| {
+            let signal = i32::try_from(*index).expect("at most 64");
+            !windows && SYNCHRONOUS & bit(signal) != 0
+        };
+        (1..=SIGNALS)
+            .filter(synchronous)
+            .find(ready)
+            .or_else(|| (1..=SIGNALS).find(ready))
     }
 
     /// The signal mask, which Linux has.

@@ -142,6 +142,14 @@ pub(crate) trait Host {
         false
     }
 
+    /// Whether `siglongjmp` restores a saved signal mask before it jumps,
+    /// as glibc's does, so that the handlers of the signals it unblocks
+    /// run on top of the frames the jump then discards; musl's restores
+    /// it once the saving frame executes again.
+    fn restores_signal_mask_before_jump(&self) -> bool {
+        false
+    }
+
     /// Ends the program normally, after `main` returns or the program calls
     /// `exit` and the destructors have run, but not after `abort` or a
     /// trap: as the C library does then, the host writes out what its
@@ -316,6 +324,10 @@ impl Host for DefaultHost<'_> {
     }
 
     fn setjmp_saves_signal_mask(&self) -> bool {
+        self.target == Target::LinuxGnu
+    }
+
+    fn restores_signal_mask_before_jump(&self) -> bool {
         self.target == Target::LinuxGnu
     }
 
