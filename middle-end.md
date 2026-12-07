@@ -2665,7 +2665,10 @@ labels are recomputed at each use. Values narrower than 32 bits live in
 "Beyond Relooper" translation along the dominator tree with an explicit
 work stack; an irreducible graph (and nothing else) gets a dispatch loop
 over all blocks with a label local. `switch` becomes `br_table` when its
-cases are dense and a comparison chain otherwise; `indirect_br` compares
+cases are dense and a comparison chain otherwise, or always under
+`-fno-jump-tables`, as in Clang (the option is the program's: the bundled
+runtime keeps its tables, and so does the dispatch loop, which is not a
+`switch`); `indirect_br` compares
 the label values (`block_addr` of label *n* is *n* + 1 in its function).
 Stack slots, call temporaries and the variadic buffer live in a frame on
 the shadow stack below global 0, `__stack_pointer`, which is restored on

@@ -16,6 +16,7 @@ mod complex_values;
 mod layout_alignment;
 mod native_wide_floats;
 mod noundef;
+mod over_aligned_arguments;
 mod poison_returns;
 mod transparent_unions;
 mod wide_float_varargs;

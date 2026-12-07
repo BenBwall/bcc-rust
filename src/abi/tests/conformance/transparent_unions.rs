@@ -141,29 +141,17 @@ fn side(text: &str, own: &str, other: &str) -> String {
 /// The bcc and Clang sources, with the variadic part when `variadic`. The
 /// Clang side's `main` runs the calls in both directions.
 fn sources(variadic: bool) -> (String, String) {
-    sources_of(variadic, true)
-}
-
-/// [`sources`], without the over-aligned union `UA` unless `aligned`: the
-/// native back end refuses stack objects aligned above 16 bytes.
-fn sources_of(variadic: bool, aligned: bool) -> (String, String) {
-    let keep = |text: &str| -> String {
-        text.lines()
-            .filter(|line| aligned || !(line.contains("UA") || line.contains("_ua")))
-            .flat_map(|line| [line, "\n"])
-            .collect()
-    };
     let mut bcc = format!(
         "{TYPES}{}{}{}",
-        keep(&side(CALLEES, "b_", "c_")),
-        keep(&side(DECLARATIONS, "b_", "c_")),
-        keep(&side(CALLS, "b_", "c_")),
+        side(CALLEES, "b_", "c_"),
+        side(DECLARATIONS, "b_", "c_"),
+        side(CALLS, "b_", "c_"),
     );
     let mut clang = format!(
         "{TYPES}{}{}{}int c_calls(void);\n",
-        keep(&side(CALLEES, "c_", "b_")),
-        keep(&side(DECLARATIONS, "c_", "b_")),
-        keep(&side(CALLS, "c_", "b_")),
+        side(CALLEES, "c_", "b_"),
+        side(DECLARATIONS, "c_", "b_"),
+        side(CALLS, "c_", "b_"),
     );
     let mut main = String::from(
         "int main(void) {\n  int status = c_calls();\n  if (status) return 10 + status;\n  if \
@@ -260,7 +248,7 @@ fn transparent_union_arguments_cross_between_bcc_and_clang() {
 
 #[test]
 fn transparent_union_arguments_cross_between_native_code_and_clang() {
-    let (bcc, clang) = sources_of(false, false);
+    let (bcc, clang) = sources(false);
     for target in [Target::LinuxGnu, Target::WindowsGnu] {
         for optimized in [false, true] {
             let tu = Bump::new();

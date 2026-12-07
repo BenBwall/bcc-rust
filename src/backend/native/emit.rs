@@ -23,7 +23,9 @@
 //! it.
 //!
 //! Each function's read-only constants follow it in `.rodata` (`.rdata` on
-//! COFF), 16 bytes each so that `xorps` may read them.
+//! COFF), 16 bytes each so that `xorps` may read them, and then its jump
+//! tables (`Emitter::jump_tables`); a COFF COMDAT function's tables come
+//! first, in its own section.
 //!
 //! An IR block label is the local symbol `.LBA<function>_<label>` at the
 //! block its address names; `block_addr` takes it RIP-relative, and global
@@ -61,6 +63,7 @@ use super::{
         DynamicTls,
         FrameObject,
         InstSource,
+        JumpTable,
         MBlock,
         MFunction,
         MInst,
@@ -392,6 +395,12 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
         } else {
             writeln!(self.out, "\t.seh_endproc")?;
         }
+        // A COFF COMDAT function's tables stay in its section, so they are
+        // written before the constants leave it.
+        let after_code = !self.elf && function.linkage.comdat();
+        if after_code {
+            self.jump_tables(id, func)?;
+        }
         if !func.constants.is_empty() {
             let section = if self.elf {
                 "\t.section\t.rodata"
@@ -410,6 +419,69 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
                     "{}:\n\t.quad\t{low:#x}\n\t.quad\t{high:#x}",
                     ConstantLabel(id, index)
                 )?;
+            }
+        }
+        if after_code {
+            return Ok(());
+        }
+        self.jump_tables(id, func)
+    }
+
+    /// The jump tables of `func`, each entry the distance of its block from
+    /// the table's start (`.long .LBB-.LJTI`), which is how GCC and LLVM
+    /// write position-independent tables: an ELF `R_X86_64_PC32` or a COFF
+    /// `IMAGE_REL_AMD64_REL32` against the code, resolved when the object is
+    /// linked. They go in `.rodata` (`.rdata` on COFF). A table refers to
+    /// its function's code, so it has to be discarded with a COMDAT
+    /// function, or the linker meets a reference to a section it dropped:
+    /// on ELF it joins the function's group, as LLVM's does (System V gABI,
+    /// "Section Groups"), and on COFF it follows the code in the function's
+    /// own section, where MSVC puts its tables; the caller writes it there
+    /// before any other section starts (Microsoft Learn, "PE Format",
+    /// COMDAT sections).
+    ///
+    /// An ELF function with a `section` attribute is in a section
+    /// `--gc-sections` may drop apart from the rest, and a table in the
+    /// shared `.rodata` would keep it: the section stays for any live
+    /// function's table, and this one's entries refer to the code. Its
+    /// tables go in `.rodata.<function>`, the name `-ffunction-sections`
+    /// gives, which only the function refers to. A COFF linker collects
+    /// COMDAT sections alone (LLD marks every other section live, and
+    /// Microsoft's `/OPT:REF` removes unreferenced COMDATs), so there the
+    /// shared `.rdata` keeps nothing more than the linker keeps anyway.
+    fn jump_tables(&mut self, id: FuncId, func: &MFunction<'_>) -> fmt::Result {
+        if func.tables.iter().all(|table| table.entries.is_empty()) {
+            return Ok(());
+        }
+        let function = self.module.function(id);
+        match (function.linkage.comdat(), self.elf) {
+            | (true, true) =>
+                self.comdat_section(None, ".rodata", "a", false, Name(function.name))?,
+            // The function's section is still the current one.
+            | (true, false) => {},
+            | (false, true) if function.attributes.section.is_some() => {
+                let name = Name(function.name);
+                if name.plain() {
+                    writeln!(self.out, "\t.section\t.rodata.{},\"a\",@progbits", name.0)?;
+                } else {
+                    writeln!(
+                        self.out,
+                        "\t.section\t\".rodata.{}\",\"a\",@progbits",
+                        name.0
+                    )?;
+                }
+            },
+            | (false, true) => writeln!(self.out, "\t.section\t.rodata")?,
+            | (false, false) => writeln!(self.out, "\t.section\t.rdata,\"dr\"")?,
+        }
+        writeln!(self.out, "\t.p2align\t2")?;
+        let live = |(_, table): &(usize, &JumpTable<'_>)| !table.entries.is_empty();
+        for (index, table) in func.tables.iter().enumerate().filter(live) {
+            let label = JumpTableLabel(id, u32::try_from(index).expect("jump tables fit u32"));
+            writeln!(self.out, "{label}:")?;
+            for &entry in &table.entries {
+                let block = table.targets[entry as usize];
+                writeln!(self.out, "\t.long\t{}-{label}", Label(id, block))?;
             }
         }
         Ok(())
@@ -1181,7 +1253,7 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
                     writeln!(out, "\tj{}\t{}", cond.name(), Label(func, taken))?;
                     writeln!(out, "\tjmp\t{}", Label(func, not_taken))
                 },
-            | MInst::JmpIndirect { target, .. } =>
+            | MInst::JmpIndirect { target, .. } | MInst::JmpTable { target, .. } =>
                 writeln!(out, "\tjmpq\t*{}", reg(target, Width::B64)),
             | MInst::ThreadPointer { dst } => {
                 let pointer = if self.elf { "%fs:0" } else { "%gs:88" };
@@ -1804,6 +1876,16 @@ impl fmt::Display for ConstantLabel {
     }
 }
 
+/// A jump table's label.
+#[derive(Clone, Copy)]
+struct JumpTableLabel(FuncId, u32);
+
+impl fmt::Display for JumpTableLabel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, ".LJTI{}_{}", self.0.index(), self.1)
+    }
+}
+
 /// A block's label.
 struct Label(FuncId, MBlock);
 
@@ -2015,6 +2097,13 @@ impl fmt::Display for Op<'_, '_, '_> {
                         write!(f, "{}@GOTTPOFF(%rip)", symbol_name(module, symbol)),
                     | Base::Label(label) => {
                         write!(f, "{}", BlockLabel(self.func, label))?;
+                        if disp != 0 {
+                            write!(f, "{disp:+}")?;
+                        }
+                        write!(f, "(%rip)")
+                    },
+                    | Base::JumpTable(table) => {
+                        write!(f, "{}", JumpTableLabel(self.func, table))?;
                         if disp != 0 {
                             write!(f, "{disp:+}")?;
                         }
