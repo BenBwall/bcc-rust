@@ -141,26 +141,39 @@ fn log_gamma(
     })
 }
 
-/// `hypotl (x, y)` on the x87 model, which is glibc's `cabsl`.
+/// `hypotl (x, y)` on the x87 model, which is glibc's `cabsl`, with the
+/// `errno` it sets.
 /// C99: §7.3.8.1, p. 178; PDF p. 190; §7.12.7.3, p. 229; PDF p. 241.
 pub(super) fn extended_hypot(
     x: crate::x87::X87,
     y: crate::x87::X87,
     memory: &mut Memory<'_>,
-) -> Result<RuntimeValue, Fault> {
-    let args = [RuntimeValue::F80(x), RuntimeValue::F80(y)];
-    extended::extended(Operation::Hypot, &args, memory, Type::I64, &[])
+) -> Result<(RuntimeValue, i32), Fault> {
+    extended_binary(Operation::Hypot, x, y, memory)
 }
 
-/// `atan2l (y, x)` on the x87 model, which is glibc's `cargl` of `x + iy`.
+/// `atan2l (y, x)` on the x87 model, which is glibc's `cargl` of `x + iy`,
+/// with the `errno` it sets.
 /// C99: §7.3.9.1, p. 179; PDF p. 191; §7.12.4.4, p. 219; PDF p. 231.
 pub(super) fn extended_atan2(
     y: crate::x87::X87,
     x: crate::x87::X87,
     memory: &mut Memory<'_>,
-) -> Result<RuntimeValue, Fault> {
-    let args = [RuntimeValue::F80(y), RuntimeValue::F80(x)];
-    extended::extended(Operation::Atan2, &args, memory, Type::I64, &[])
+) -> Result<(RuntimeValue, i32), Fault> {
+    extended_binary(Operation::Atan2, y, x, memory)
+}
+
+/// The x87 `operation` of `first` and `second`, and the `errno` glibc's
+/// wrapper sets for it.
+fn extended_binary(
+    operation: Operation,
+    first: crate::x87::X87,
+    second: crate::x87::X87,
+    memory: &mut Memory<'_>,
+) -> Result<(RuntimeValue, i32), Fault> {
+    let args = [RuntimeValue::F80(first), RuntimeValue::F80(second)];
+    let value = extended::extended(operation, &args, memory, Type::I64, &[])?;
+    Ok((value, extended_errno::errno(operation, &args, value)))
 }
 
 fn evaluate(

@@ -426,7 +426,11 @@ impl DefaultHost<'_> {
             return Err(UbKind::StreamOrientation.into());
         }
         if let Some(result) = complex::call(call, memory, self.target, self.long_double) {
-            return result;
+            let (returned, errno) = result?;
+            if errno != 0 {
+                self.set_errno(memory, errno)?;
+            }
+            return Ok(returned);
         }
         if let Some(result) = powi::call(call) {
             return result;

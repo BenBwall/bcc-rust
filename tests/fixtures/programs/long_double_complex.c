@@ -2,14 +2,21 @@
    division, which call libgcc's `__mulxc3` and `__divxc3` (the products
    and quotients of ordinary, huge, tiny, zero, infinite and NaN parts,
    with Annex G's recovery of infinities), and glibc's `cabsl` and `cargl`,
-   which are `hypotl` and `atan2l`. The operands are volatile so that
+   which are `hypotl` and `atan2l` and set `errno` as those do (`ERANGE`
+   for a modulus that overflows or an argument that underflows to zero),
+   as `cabs`, `carg`, `cabsf` and `cargf` do. The operands are volatile so that
    nothing folds; the interpreter must print the bits the program built
    against libgcc and glibc prints. NaN results print as "nan", their sign
    and payload being the processor's. */
 int printf(const char *, ...);
 void *memcpy(void *, const void *, unsigned long);
+int *__errno_location(void);
 long double cabsl(long double _Complex);
 long double cargl(long double _Complex);
+double cabs(double _Complex);
+double carg(double _Complex);
+float cabsf(float _Complex);
+float cargf(float _Complex);
 
 static void bits(long double value)
 {
@@ -52,12 +59,49 @@ int main(void)
         }
   for (int a = 0; a < COUNT; a++)
     for (int b = 0; b < COUNT; b++) {
+      long double modulus, argument;
+      int modulus_errno, argument_errno;
       __real__ left = parts[a];
       __imag__ left = parts[b];
+      *__errno_location() = 0;
+      modulus = cabsl(left);
+      modulus_errno = *__errno_location();
+      *__errno_location() = 0;
+      argument = cargl(left);
+      argument_errno = *__errno_location();
       printf("%d %d", a, b);
-      bits(cabsl(left));
-      bits(cargl(left));
-      printf("\n");
+      bits(modulus);
+      bits(argument);
+      printf(" errno %d %d\n", modulus_errno, argument_errno);
     }
+  {
+    /* The largest finite parts overflow the modulus; the least subnormal
+       over the largest finite value underflows the argument. */
+    volatile double _Complex wide;
+    volatile float _Complex narrow;
+    volatile double huge = 0x1.fffffffffffffp1023, tiny = 0x1p-1074, real;
+    volatile float huge_single = 0x1.fffffep127f, tiny_single = 0x1p-149f, single;
+    int first;
+    __real__ wide = huge;
+    __imag__ wide = huge;
+    *__errno_location() = 0;
+    real = cabs(wide);
+    first = *__errno_location();
+    __imag__ wide = tiny;
+    *__errno_location() = 0;
+    printf("cabs %d errno %d", real > huge, first);
+    real = carg(wide);
+    printf(" carg %d errno %d\n", real == 0, *__errno_location());
+    __real__ narrow = huge_single;
+    __imag__ narrow = huge_single;
+    *__errno_location() = 0;
+    single = cabsf(narrow);
+    first = *__errno_location();
+    __imag__ narrow = tiny_single;
+    *__errno_location() = 0;
+    printf("cabsf %d errno %d", single > huge_single, first);
+    single = cargf(narrow);
+    printf(" cargf %d errno %d\n", single == 0, *__errno_location());
+  }
   return 0;
 }

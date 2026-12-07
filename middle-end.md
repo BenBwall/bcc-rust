@@ -1187,7 +1187,7 @@ scalar inputs and host output temporaries and implements `crealf`/`creal` and
 complex arithmetic and transport; the interpreter extracts x87 parts with
 `creall`/`cimagl`, runs libgcc's `__mulxc3` and `__divxc3` on the software
 x87 model (the routine that folds a `long double _Complex` constant) and
-glibc's `cabsl` and `cargl` as `hypotl` and `atan2l`, and the native
+glibc's `cabsl` and `cargl` as `hypotl` and `atan2l` (with their `errno`), and the native
 backend retains its existing explicit F80 arithmetic limitation. This does not implement the
 complete complex math library or GNU complex conjugation
 and increment/decrement extensions. Atomic complex object operations retain an
@@ -1751,7 +1751,7 @@ ASCII. It also provides string search and
 concatenation, `strtol` and its relatives, the "C" locale's character classes
 including the tables glibc's `<ctype.h>` reads through `__ctype_b_loc`, the
 wide-string basics at the target's `wchar_t` width, and `conj`, `cproj`,
-`cabs` and `carg` (which set no `errno`). `qsort` and `bsearch` run in the machine: each comparison
+`cabs` and `carg` (which set `errno` as glibc's `hypot` and `atan2` do, in every precision). `qsort` and `bsearch` run in the machine: each comparison
 pushes the comparison function's frame and steps until it returns, so its
 instructions count against the step limit and a trap inside it names it.
 `qsort` follows glibc's stable merge sort call for call, including its
