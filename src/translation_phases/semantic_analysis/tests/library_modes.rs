@@ -494,6 +494,42 @@ fn clang_library_aliases_must_be_called_directly() {
         assert_eq!(error_count(STREAMS, clang), 2);
         assert_eq!(error_count(CALLS, clang), 0);
     }
+    // A program's declaration of a builtin's reserved name, a library
+    // alias or not and in any scope, leaves it Clang's builtin, which still
+    // must be called directly; an unknown `__builtin_` name is an ordinary
+    // function. GCC accepts each.
+    const DECLARED: [&str; 7] = [
+        "int __builtin_vprintf(const char *, __builtin_va_list); void f(void) { \
+         (void)&__builtin_vprintf; }",
+        "void *__builtin_memcpy(void *, const void *, __SIZE_TYPE__); void f(void) { \
+         (void)&__builtin_memcpy; }",
+        "int __builtin_printf(const char *, ...); void f(void) { (void)__builtin_printf; }",
+        "int __builtin_popcount(unsigned); void f(void) { (void)&__builtin_popcount; }",
+        "void __builtin_trap(void); void f(void) { (void)&__builtin_trap; }",
+        "int __builtin_abs(int); int (*p)(int) = __builtin_abs;",
+        "void f(void) { int __builtin_vprintf(const char *, __builtin_va_list); \
+         (void)&__builtin_vprintf; }",
+    ];
+    const ORDINARY: [&str; 2] = [
+        "int __builtin_unknown_name(int); void f(void) { (void)&__builtin_unknown_name; }",
+        "int __builtin_vprintf(const char *, __builtin_va_list); int f(__builtin_va_list l) { \
+         return __builtin_vprintf(\"x\", l); }",
+    ];
+    for source in DECLARED {
+        assert_eq!(error_count(source, gcc), 0, "{source}");
+        let clang = identity(CompilerIdentity::Clang, CStandard::C17, true);
+        assert_eq!(error_count(source, clang), 1, "{source}");
+    }
+    for source in ORDINARY {
+        for compiler in [CompilerIdentity::Gcc, CompilerIdentity::Clang] {
+            let configuration = identity(compiler, CStandard::C17, true);
+            assert_eq!(
+                error_count(source, configuration),
+                0,
+                "{compiler:?} {source}"
+            );
+        }
+    }
 }
 
 /// Clang types a library builtin's stream parameter with the latest

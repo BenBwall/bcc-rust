@@ -19,6 +19,8 @@ use crate::{
         preprocessing::KeywordTokenType,
         semantic_analysis::{
             Analyzer,
+            BindingKind,
+            BindingOrigin,
             SemanticErrorKind,
             ValueCategory,
         },
@@ -68,7 +70,11 @@ impl Analyzer<'_, '_, '_> {
         // which only a call takes: `__builtin_vprintf` and `__builtin_memcpy`
         // have no address there, though the library functions do
         // (`Builtin::Context::isDirectlyAddressable` holds for the ordinary
-        // names alone). GCC's aliases designate the library function.
+        // names alone). A program's own declaration of such a name keeps
+        // it a builtin there (`Sema::MergeFunctionDecl` merges it into the
+        // builtin's), though bcc binds it as a function it declares; only
+        // an unknown `__builtin_` name declares an ordinary function. GCC's
+        // aliases designate the library function.
         let clang = matches!(
             self.context.configuration.compiler_identity(),
             crate::configuration::CompilerIdentity::Clang
@@ -84,12 +90,24 @@ impl Analyzer<'_, '_, '_> {
             let Some(binding) = info.binding.map(|id| self.bindings[id]) else {
                 continue;
             };
-            if binding.origin.is_intrinsic()
-                && binding.origin.descriptor().is_none_or(|d| {
-                    d.designator == crate::builtins::DesignatorPolicy::DirectCallOnly
-                        || (clang
-                            && d.availability.naming == crate::builtins::NamingPolicy::Reserved)
-                })
+            let reserved = |d: &crate::builtins::BuiltinDescriptor| {
+                d.availability.naming == crate::builtins::NamingPolicy::Reserved
+            };
+            let declared_builtin = clang
+                && binding.kind == BindingKind::Function
+                && binding.origin == BindingOrigin::User
+                && crate::builtins::lookup(self.context.string_cache.at(binding.name.name))
+                    .is_some_and(|d| {
+                        reserved(d)
+                            && d.syntax == crate::builtins::SyntaxForm::OrdinaryCall
+                            && d.accepted(self.context.configuration)
+                    });
+            if declared_builtin
+                || (binding.origin.is_intrinsic()
+                    && binding.origin.descriptor().is_none_or(|d| {
+                        d.designator == crate::builtins::DesignatorPolicy::DirectCallOnly
+                            || (clang && reserved(d))
+                    }))
             {
                 self.error(
                     SemanticErrorKind::BuiltinRequiresCall,
