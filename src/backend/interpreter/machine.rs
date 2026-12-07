@@ -228,6 +228,27 @@ impl<'m, 'ir> Machine<'m, 'ir, '_> {
                 | Err(termination) => Ok(Some(termination)),
             };
         }
+        if super::signals::FUNCTIONS.contains(&callee.name) && host.provides(callee.name) {
+            let declared = self.module.function_signature(func).result;
+            match self.raise_function(callee.name, declared, host)? {
+                // `abort` goes on to the host, which ends the program; a
+                // handler's call replaced its (empty) argument list.
+                | super::signals::Raise::Returned(_) if callee.name == "abort" => {
+                    self.arguments.clear();
+                    self.argument_types.clear();
+                    self.argument_abis.clear();
+                },
+                | super::signals::Raise::Returned(value) => {
+                    if let Some(result) = result {
+                        let value = u128::from(value.cast_unsigned());
+                        self.set(result, RuntimeValue::int(Type::I32, value));
+                    }
+                    return Ok(None);
+                },
+                | super::signals::Raise::Ended(termination) => return Ok(Some(termination)),
+                | super::signals::Raise::Escaped => return Ok(None),
+            }
+        }
         if super::callbacks::FUNCTIONS.contains(&callee.name) && host.provides(callee.name) {
             return match self.library_callback(callee.name, host)? {
                 | Ok(value) => {

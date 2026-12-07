@@ -179,6 +179,8 @@ pub(super) fn signature(name: &str) -> Option<Signature> {
         | "swprintf" => variadic(Int, &[Ptr, Wide64, Ptr]),
         | "vswprintf" => fixed(Int, &[Ptr, Wide64, Ptr, Ptr]),
         | "qsort" => fixed(Void, &[Ptr, Wide64, Wide64, Ptr]),
+        | "signal" => fixed(Ptr, &[Int, Ptr]),
+        | "raise" => fixed(Int, &[Int]),
         | "strtof128" => fixed(Quad, &[Ptr, Ptr]),
         | "strfromf128" => fixed(Int, &[Ptr, Wide64, Ptr, Quad]),
         | "fabsf128" | "sqrtf128" | "ceilf128" | "floorf128" | "truncf128" | "roundf128"
@@ -277,6 +279,8 @@ fn every_added_host_function_has_a_signature() {
         .chain(super::strings::FUNCTIONS)
         .chain(super::quad::FUNCTIONS)
         .chain(&crate::backend::interpreter::callbacks::FUNCTIONS)
+        .chain(super::signals::FUNCTIONS)
+        .chain(&["raise"])
         .chain(&[
             "sscanf",
             "fscanf",

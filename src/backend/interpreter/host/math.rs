@@ -141,6 +141,28 @@ fn log_gamma(
     })
 }
 
+/// `hypotl (x, y)` on the x87 model, which is glibc's `cabsl`.
+/// C99: §7.3.8.1, p. 178; PDF p. 190; §7.12.7.3, p. 229; PDF p. 241.
+pub(super) fn extended_hypot(
+    x: crate::x87::X87,
+    y: crate::x87::X87,
+    memory: &mut Memory<'_>,
+) -> Result<RuntimeValue, Fault> {
+    let args = [RuntimeValue::F80(x), RuntimeValue::F80(y)];
+    extended::extended(Operation::Hypot, &args, memory, Type::I64, &[])
+}
+
+/// `atan2l (y, x)` on the x87 model, which is glibc's `cargl` of `x + iy`.
+/// C99: §7.3.9.1, p. 179; PDF p. 191; §7.12.4.4, p. 219; PDF p. 231.
+pub(super) fn extended_atan2(
+    y: crate::x87::X87,
+    x: crate::x87::X87,
+    memory: &mut Memory<'_>,
+) -> Result<RuntimeValue, Fault> {
+    let args = [RuntimeValue::F80(y), RuntimeValue::F80(x)];
+    extended::extended(Operation::Atan2, &args, memory, Type::I64, &[])
+}
+
 fn evaluate(
     call: HostCall<'_>,
     memory: &mut Memory<'_>,

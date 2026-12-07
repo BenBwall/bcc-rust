@@ -16,7 +16,6 @@ use super::{
     RuntimeValue,
     Type,
     UbKind,
-    Unsupported,
 };
 use crate::{
     float_parsing::{
@@ -150,8 +149,11 @@ fn evaluate_basic(
         | _ => return Err(UbKind::SignatureMismatch.into()),
     };
     let value = match (operation, real, imaginary) {
-        | (Basic::Abs | Basic::Arg, RuntimeValue::F80(_), _) =>
-            return Err(Fault::Unsupported(Unsupported::WideFloat)),
+        // glibc's `cabsl` is `hypotl` and its `cargl` `atan2l`.
+        | (Basic::Abs, RuntimeValue::F80(x), RuntimeValue::F80(y)) =>
+            super::math::extended_hypot(x, y, memory)?,
+        | (Basic::Arg, RuntimeValue::F80(x), RuntimeValue::F80(y)) =>
+            super::math::extended_atan2(y, x, memory)?,
         | (Basic::Abs, RuntimeValue::F32(x), RuntimeValue::F32(y)) =>
             RuntimeValue::F32(super::math::native::hypotf(x, y)),
         | (Basic::Abs, RuntimeValue::F64(x), RuntimeValue::F64(y)) =>
@@ -229,11 +231,6 @@ fn evaluate(
         | "__multc3" | "__divtc3" => Type::F128,
         | _ => long_double,
     };
-    // The x87 helpers' recovery of infinite results from NaN parts is not
-    // modelled; component extraction reads the parts directly.
-    if precision == Type::F80 && helper {
-        return Err(Fault::Unsupported(Unsupported::WideFloat));
-    }
     if call.args.iter().any(|value| value.is_poison()) {
         return Err(UbKind::PoisonInHostCall.into());
     }
@@ -277,6 +274,26 @@ fn evaluate(
                 );
                 [RuntimeValue::F64(pair[0]), RuntimeValue::F64(pair[1])]
             },
+            // libgcc's `__mulxc3` and `__divxc3`, as the software library
+            // folds a `long double _Complex` constant.
+            | (
+                [
+                    RuntimeValue::F80(a),
+                    RuntimeValue::F80(b),
+                    RuntimeValue::F80(c),
+                    RuntimeValue::F80(d),
+                ],
+                Type::F80,
+            ) => {
+                let part = crate::float_parsing::LongDouble::from_x87;
+                let pair = crate::float_parsing::LongDouble::complex_arithmetic(
+                    [part(*a), part(*b)],
+                    [part(*c), part(*d)],
+                    if call.name.starts_with("__div") { 3 } else { 2 },
+                    3,
+                );
+                pair.map(|part| RuntimeValue::F80(part.to_x87()))
+            },
             | (
                 [
                     RuntimeValue::F128(a),
@@ -298,9 +315,15 @@ fn evaluate(
             | _ => return Err(UbKind::SignatureMismatch.into()),
         };
         for (index, value) in pair.into_iter().enumerate() {
+            // x87 parts are 16 bytes apart in memory.
+            let stride = if precision == Type::F80 {
+                16
+            } else {
+                u128::from(precision.bytes())
+            };
             let address = memory.ptr_add(
                 call.args[0],
-                RuntimeValue::Int(index as u128 * u128::from(precision.bytes())),
+                RuntimeValue::Int(index as u128 * stride),
                 false,
             );
             memory.store(precision, value, address, Align::BYTE)?;

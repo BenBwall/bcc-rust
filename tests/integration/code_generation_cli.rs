@@ -1178,6 +1178,16 @@ int main(void) { char *p = malloc(16); return __builtin_object_size(p, 0) & 0xff
         interpreter_matches_glibc("long_double_math.c", &[]);
     }
 
+    /// `tests/fixtures/programs/long_double_complex.c` multiplies and
+    /// divides `long double _Complex` values of every class at run time
+    /// and takes their `cabsl` and `cargl`: the interpreter, which runs
+    /// libgcc's `__mulxc3` and `__divxc3` on the software x87 model, must
+    /// print what the program built against libgcc and glibc prints.
+    #[test]
+    fn long_double_complex_arithmetic_matches_libgcc_bit_for_bit() {
+        interpreter_matches_glibc("long_double_complex.c", &[]);
+    }
+
     /// `%Lf` reads the target's `long double` from a `va_list` after ABI
     /// lowering: an x87 value in the System V overflow area, a reference to
     /// one in a MinGW slot, and an inline binary64 in an MSVC slot.
@@ -1433,6 +1443,59 @@ int main(void) { char name[20]; tmpnam(name); FILE *w = fopen(name, \"w\"); fput
     fn exit_functions_end_programs_as_glibc_does() {
         for mode in 0..=7 {
             merged_mode_matches_glibc("exit_handlers.c", mode);
+        }
+    }
+
+    /// `tests/fixtures/programs/signal_handlers.c` sets dispositions with
+    /// `signal` and raises signals with `raise` and `abort` in each way
+    /// its modes list: the interpreter must write what the program built
+    /// against glibc writes, and end with the status a shell reports for
+    /// it, 128 plus the signal for a program a signal killed.
+    #[cfg(unix)]
+    #[test]
+    fn raised_signals_are_delivered_as_glibc_delivers_them() {
+        use std::os::unix::process::ExitStatusExt as _;
+        if host() != Some("x86_64-unknown-linux-gnu") {
+            return;
+        }
+        let source = fixture_program("signal_handlers.c");
+        for (mode, status) in [(0, 0), (1, 134), (2, 143), (3, 134), (4, 5), (5, 134)] {
+            let define = format!("-DMODE={mode}");
+            let reference = temporary("signal-reference.exe");
+            let built = Command::new("target/llvm/bin/clang")
+                .arg(&source)
+                .args(["-std=c99", "-O0", "-fno-builtin", "-w", "-o"])
+                .arg(&reference)
+                .arg(&define)
+                .output()
+                .unwrap();
+            assert!(built.status.success(), "{}", text(&built.stderr));
+            let expected = run_native(&mut Command::new(&reference)).unwrap();
+            std::fs::remove_file(reference).unwrap();
+            let ended = expected
+                .status
+                .code()
+                .or_else(|| expected.status.signal().map(|signal| 128 + signal));
+            assert_eq!(ended, Some(status), "glibc MODE={mode}");
+            for optimize in ["--opt=none", "--opt=bcc"] {
+                let mut command = Command::new(env!("CARGO_BIN_EXE_bcc-rust"));
+                _ = command
+                    .arg(&source)
+                    .args(["--interpret", optimize, "-w"])
+                    .arg(&define);
+                let output = run_native(&mut command).unwrap();
+                assert_eq!(
+                    output.status.code(),
+                    Some(status),
+                    "MODE={mode} {optimize}: {}",
+                    text(&output.stderr)
+                );
+                assert_eq!(
+                    text(&output.stdout),
+                    text(&expected.stdout),
+                    "MODE={mode} {optimize}"
+                );
+            }
         }
     }
 

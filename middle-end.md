@@ -1185,8 +1185,9 @@ The default interpreter host bridges F32/F64 arithmetic helpers through real
 scalar inputs and host output temporaries and implements `crealf`/`creal` and
 `cimagf`/`cimag` extraction, including target ABI coercions. LLVM supports x87
 complex arithmetic and transport; the interpreter extracts x87 parts with
-`creall`/`cimagl` but refuses the `__mulxc3`/`__divxc3` and binary128
-`__multc3`/`__divtc3` helpers, and the native
+`creall`/`cimagl`, runs libgcc's `__mulxc3` and `__divxc3` on the software
+x87 model (the routine that folds a `long double _Complex` constant) and
+glibc's `cabsl` and `cargl` as `hypotl` and `atan2l`, and the native
 backend retains its existing explicit F80 arithmetic limitation. This does not implement the
 complete complex math library or GNU complex conjugation
 and increment/decrement extensions. Atomic complex object operations retain an
@@ -1585,6 +1586,29 @@ streams hold, `stdout` included, as glibc does. A handler must be a function
 the program defines, of its registration's type, checked when it is
 registered. `abort` is unchanged: no handlers, no write-out, and the command
 line still shows all of `stdout`.
+
+`signal` sets a signal's disposition and returns the previous one
+(`host/signals.rs`), and `raise` and `abort` deliver by it (`signals.rs`):
+the machine calls the handler on top of the frames still live, as it calls
+an exit handler, and `raise` returns zero when the handler returns. A
+handler may instead end the program or leave by `longjmp` to a frame below
+it. GNU/Linux follows glibc and musl: signals 1 to 64, a handler stays
+installed, its signal is blocked while it runs (an instance raised
+meanwhile is delivered when it returns, and a handler left by `longjmp`
+leaves it blocked, since `setjmp` saves no mask), `SIGKILL`, `SIGSTOP` and
+glibc's two internal real-time signals refuse a disposition (`SIG_ERR`,
+`EINVAL`), and a signal at `SIG_DFL` ends the program (`--interpret` exits
+with 128 plus the signal, as a shell reports it), is ignored (`SIGCHLD`,
+`SIGCONT`, `SIGURG`, `SIGWINCH`) or would stop the process, which traps as
+unsupported. Windows follows the Universal CRT: `SIGINT`, `SIGILL`,
+`SIGFPE`, `SIGSEGV`, `SIGTERM`, `SIGBREAK` and both `SIGABRT` numbers, a
+handler reset to `SIG_DFL` before its call, and a default action that
+exits with status 3. `abort` calls a `SIGABRT` handler first and ends the
+program when it returns. Only the program raises signals: nothing is
+delivered asynchronously, and a computational exception (a division by
+zero, an invalid access) stays the undefined behaviour the interpreter
+reports rather than a `SIGFPE` or `SIGSEGV` handler's call. `sigaction`,
+signal masks and `kill` are not provided.
 
 The host's C library also covers streams and files: `stdin`, `stdout` and
 `stderr` are objects holding pointers to stream objects the program cannot

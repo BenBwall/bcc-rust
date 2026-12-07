@@ -9,7 +9,8 @@
 //! `posix.rs` the POSIX file descriptors (`open`, `read`, `write`, `pipe`,
 //! `stat`, …), `printf.rs` and `scanf.rs` formatted input and output,
 //! `strings.rs` the
-//! string, wide-string, character and conversion functions, `math.rs`,
+//! string, wide-string, character and conversion functions, `signals.rs`
+//! `signal` and the dispositions `raise` and `abort` deliver by, `math.rs`,
 //! `quad.rs` (glibc's `_Float128` functions) and `complex.rs` the numeric
 //! library, `bits.rs` the functions of `<stdbit.h>`, and `checked.rs` the
 //! object-size-checking `__*_chk` entry points of fortified C libraries;
@@ -35,6 +36,7 @@ mod math;
 mod posix;
 mod powi;
 mod quad;
+mod signals;
 mod stdio;
 mod strings;
 
@@ -42,6 +44,10 @@ pub(crate) use arguments::HostVaList;
 use arguments::{
     ArgumentClass,
     FormatArguments,
+};
+pub(crate) use signals::{
+    Delivery,
+    Raised,
 };
 
 use super::{
@@ -100,6 +106,26 @@ pub(crate) trait Host {
     /// that does not say defines none.
     fn library_object(&self, _name: &str) -> Option<LibraryObject> {
         None
+    }
+
+    /// What the host's C library does with the signal the program raises
+    /// with `raise` or `abort`, as the dispositions `signal` set say; a
+    /// handler is the machine's to call. A host that does not say keeps no
+    /// dispositions.
+    /// C99: §7.14.2.1, p. 248; PDF p. 260.
+    fn raise_signal(
+        &mut self,
+        _raised: Raised,
+        _memory: &mut Memory<'_>,
+    ) -> Result<Delivery, Fault> {
+        Ok(Delivery::Unprovided)
+    }
+
+    /// The handler [`Self::raise_signal`] gave for `signal` returned. Whether
+    /// an instance of the signal raised while it ran is now to be
+    /// delivered.
+    fn handler_returned(&mut self, _signal: i32) -> bool {
+        false
     }
 
     /// Ends the program normally, after `main` returns or the program calls
@@ -208,6 +234,8 @@ pub(crate) struct DefaultHost<'a> {
     tmpnam_buffer:   Option<Pointer>,
     /// The program's `errno` object, once made.
     errno:           Option<Pointer>,
+    /// The signals' dispositions.
+    signals:         signals::Signals,
     /// `strerror`'s message strings, by code, once made, and its buffer
     /// for an unknown code.
     messages:        [Option<Pointer>; errno::MESSAGE_COUNT],
@@ -250,6 +278,19 @@ impl Host for DefaultHost<'_> {
 
     fn library_object(&self, name: &str) -> Option<LibraryObject> {
         (name == "signgam").then_some(LibraryObject::Signgam)
+    }
+
+    fn raise_signal(&mut self, raised: Raised, memory: &mut Memory<'_>) -> Result<Delivery, Fault> {
+        let delivery = self.signals.deliver(raised, self.target);
+        // POSIX: `raise` fails with `EINVAL` for an invalid signal number.
+        if delivery == Delivery::Invalid {
+            self.set_errno(memory, errno::EINVAL)?;
+        }
+        Ok(delivery)
+    }
+
+    fn handler_returned(&mut self, signal: i32) -> bool {
+        self.signals.returned(signal)
     }
 
     fn call(&mut self, call: HostCall<'_>, memory: &mut Memory<'_>) -> Result<HostReturn, Fault> {
@@ -392,6 +433,9 @@ impl DefaultHost<'_> {
             return result;
         }
         if let Some(result) = self.errno_functions(call, memory) {
+            return result;
+        }
+        if let Some(result) = self.signal_functions(call, memory) {
             return result;
         }
         if let Some(result) = self.locale_functions(call, memory) {
@@ -1003,6 +1047,7 @@ impl<'a> DefaultHost<'a> {
             path:            ArenaVec::new_in(arena),
             tmpnam_buffer:   None,
             errno:           None,
+            signals:         signals::Signals::new(),
             messages:        [None; errno::MESSAGE_COUNT],
             unknown_message: None,
             locale:          locale::Locale::new(),

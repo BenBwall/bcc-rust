@@ -35,7 +35,8 @@
 //!   blocks; `execute.rs` dispatches one instruction, and `intrinsics.rs`
 //!   computes the named x86 instructions; `varargs.rs` implements `va_start`,
 //!   `va_arg`, `va_copy` and `va_end`; `nonlocal.rs` `setjmp` and `longjmp`;
-//!   `callbacks.rs` `qsort` and `bsearch`, which call back into the program.
+//!   `callbacks.rs` `qsort` and `bsearch`, which call back into the program;
+//!   `signals.rs` `raise` and `abort`, which call the program's handlers.
 //!   `main.rs` supplies writable arguments for hosted C entry; `startup.rs`
 //!   orders and runs constructors and destructors around it, and `exit.rs` the
 //!   exit functions and the handlers they run.
@@ -64,6 +65,7 @@ mod intrinsics;
 mod machine;
 mod main;
 mod nonlocal;
+pub(crate) mod signals;
 mod startup;
 mod varargs;
 
@@ -189,12 +191,15 @@ pub(crate) fn run_main_with_limits(
         match outcome.termination {
             | Termination::Returned(_) => {},
             | Termination::Exited(_) => return exit(&mut machine, &destructors, outcome, host),
-            | Termination::Aborted => return Ok(outcome),
+            | Termination::Aborted | Termination::Signaled(_) => return Ok(outcome),
         }
     }
     machine.enter_main()?;
     let outcome = machine.run(host)?;
-    if outcome.termination == Termination::Aborted {
+    if matches!(
+        outcome.termination,
+        Termination::Aborted | Termination::Signaled(_)
+    ) {
         return Ok(outcome);
     }
     exit(&mut machine, &destructors, outcome, host)
@@ -212,7 +217,7 @@ fn exit(
     let outcome = machine.finish(destructors, outcome, host)?;
     // A handler that aborts ends the program abnormally after all.
     match (outcome.termination, machine.ending()) {
-        | (Termination::Aborted, _) => {},
+        | (Termination::Aborted | Termination::Signaled(_), _) => {},
         | (_, exit::Ending::Normal) => host.at_exit(),
         | (_, exit::Ending::Quick | exit::Ending::Immediate) => host.at_immediate_exit(),
     }
