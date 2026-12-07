@@ -288,7 +288,7 @@ impl fmt::Display for Unsupported {
         f.write_str(match self {
             | Self::WideFloat => "an f80 or f128 library function",
             | Self::ObjectSize => "an object larger than the size limit",
-            | Self::AddressSpace => "more objects than the interpreter can address",
+            | Self::AddressSpace => "more objects or call sites than the interpreter can address",
             | Self::FormatConversion => "a printf or scanf conversion the host does not implement",
             | Self::FormatWidth => "a printf field width larger than the size limit",
             | Self::VaListTarget => "a target va_list in a module without a known target",
