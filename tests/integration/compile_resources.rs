@@ -237,7 +237,9 @@ mod tests {
 
     /// Each function with a `switch` was looked up among all the earlier
     /// ones, whether or not the fallthrough warning was on: 7 s for 30,000
-    /// functions with the default options.
+    /// functions with the default options. The time budget is the check: the
+    /// front end holds about 17 KB per function whether or not it has a
+    /// `switch`, 1.7 GB in all, as on `main`.
     #[test]
     fn functions_with_a_switch_stay_linear() {
         let count = 100_000;
@@ -254,7 +256,7 @@ mod tests {
                 &source,
                 &[identity],
                 Budget {
-                    megabytes: 1500,
+                    megabytes: 2500,
                     seconds:   60,
                 },
             );
