@@ -380,3 +380,35 @@ fn a_handler_must_be_a_defined_function_taking_the_signal() {
         );
     }
 }
+
+/// A `siglongjmp` out of a `qsort` comparison is refused as any jump out
+/// of one, though the mask it restores unblocks a pending signal whose
+/// handler would run first.
+#[test]
+fn a_mask_restoring_jump_out_of_a_comparison_is_refused() {
+    const BODY: &str = "typedef struct { long words[32]; } buffer[1];
+        int _setjmp(buffer); int __sigsetjmp(buffer, int);
+        void longjmp(buffer, int); void siglongjmp(buffer, int);
+        void qsort(void *, unsigned long, unsigned long, int (*)(const void *, const void *));
+        static buffer environment, saved;
+        static void jump(int s) { longjmp(environment, s); }
+        static int order(const void *a, const void *b) { siglongjmp(saved, 1); return 0; }
+        int main(void) {
+            int values[2] = {2, 1};
+            if (__sigsetjmp(saved, 1) == 0) {
+                signal(15, jump);
+                if (_setjmp(environment) == 0) raise(15);
+                signal(15, count);
+                raise(15);
+                qsort(values, 2, sizeof values[0], order);
+            }
+            return seen;
+        }";
+    let ended = ends(BODY, Target::LinuxGnu).0;
+    assert!(
+        ended
+            .as_ref()
+            .is_err_and(|trap| trap.contains("a longjmp out of a qsort")),
+        "{ended:?}"
+    );
+}

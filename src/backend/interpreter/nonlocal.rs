@@ -38,6 +38,7 @@
 
 use super::{
     Machine,
+    callbacks::Callback,
     host::Host,
     outcome::Termination,
     trap::{
@@ -175,7 +176,7 @@ impl Machine<'_, '_, '_> {
         }
         let [activation, depth, block, next, mark] = words;
         let flag = usize::try_from(MASK_SAVED).expect("a 64-bit host");
-        let mask = if depth & flag == 0 {
+        let blocked = if depth & flag == 0 {
             None
         } else {
             Some(self.load_word(buffer, MASK_WORD)?)
@@ -190,10 +191,17 @@ impl Machine<'_, '_, '_> {
         self.resume(saved, value, |inst| {
             matches!(inst, InstData::Call { .. } | InstData::CallIndirect { .. })
         })?;
-        match mask {
-            | Some(mask) => self.signal_handler_returned(word(mask), host),
-            | None => Ok(None),
+        let Some(blocked) = blocked else {
+            return Ok(None);
+        };
+        // A jump out of a function the C library called is refused when
+        // that call notices it; a handler entered here would hide it.
+        if let Some(Callback::Waiting(floor)) = self.callback
+            && self.frames.len() <= floor
+        {
+            return Err(Fault::Unsupported(Unsupported::CallbackEscape));
         }
+        self.signal_handler_returned(word(blocked), host)
     }
 
     /// Runs `sjlj_setjmp`: records the executing frame and its position
