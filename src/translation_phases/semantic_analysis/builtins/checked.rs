@@ -20,13 +20,13 @@ use crate::{
     },
     translation_phases::semantic_analysis::{
         Analyzer,
-        BindingKind,
         Scalar,
+        ScopeKind,
         SemanticErrorKind,
         TypeId,
         TypeKind,
-        scopes::Namespace,
     },
+    util::string_cache::StringCacheId,
 };
 
 impl Analyzer<'_, '_, '_> {
@@ -61,22 +61,23 @@ impl Analyzer<'_, '_, '_> {
     }
 
     /// Whether `descriptor`'s prototype can be formed here: by Clang's
-    /// rules a `FILE *` parameter needs the program's file-scope `FILE`
-    /// typedef (`-Wbuiltin-requires-header`), while GCC's builtins take
+    /// rules a `FILE *` parameter needs the program's own declaration of
+    /// `FILE` ([`Self::declares_stdio_file`]; `-Wbuiltin-requires-header`),
+    /// while GCC's builtins take
     /// the stream as a `void *` and need no header.
-    pub(super) fn stream_prototype_available(&mut self, descriptor: &BuiltinDescriptor) -> bool {
+    pub(super) fn stream_prototype_available(&self, descriptor: &BuiltinDescriptor) -> bool {
         !descriptor
             .signature
             .parameters
             .contains(&SignatureType::File)
             || self.untyped_streams()
-            || self.stdio_file().is_some()
+            || self.stdio_file.is_some()
     }
 
     /// The stream parameter of a library builtin: `void *` as GCC 14's
     /// `builtins.def` types it (`BT_FILEPTR`, which its C front end leaves
     /// a `void *`), so that any object pointer converts to it; by Clang's
-    /// rules `FILE *` for the file-scope `FILE` typedef and, with none, a
+    /// rules `FILE *` for the program's `FILE` and, with none, a
     /// pointer to an unanalyzed type, which
     /// [`Self::builtin_prototype_available`] has already diagnosed.
     /// C99: §6.3.2.3p1, p. 47; PDF p. 59.
@@ -84,7 +85,7 @@ impl Analyzer<'_, '_, '_> {
         let file = if self.untyped_streams() {
             self.types.scalar(Scalar::Void)
         } else {
-            self.stdio_file().unwrap_or_else(|| self.types.unknown())
+            self.stdio_file.unwrap_or_else(|| self.types.unknown())
         };
         self.types.intern(TypeKind::Pointer(file))
     }
@@ -95,12 +96,24 @@ impl Analyzer<'_, '_, '_> {
             == crate::configuration::CompilerIdentity::Gcc
     }
 
-    /// The type the file-scope ordinary identifier `FILE` names as a typedef.
-    /// A block-scope shadow cannot change the C library prototype.
-    fn stdio_file(&mut self) -> Option<TypeId> {
-        let name = self.context.string_cache.intern("FILE");
-        let entry = self.lookup_at(Namespace::Ordinary, name, 0)?;
-        let binding = self.bindings[entry.binding];
-        (binding.kind == BindingKind::Typedef).then_some(binding.ty)
+    /// Whether a declaration of `name` in the current scope declares the
+    /// stream type of Clang's library builtins: a typedef or a newly
+    /// declared structure, union or enumeration tag `FILE` in the
+    /// translation unit's context, which includes the prototype scopes of
+    /// file-scope declarators. The latest one counts, and a builtin's
+    /// prototype takes it where the builtin is first used (`Sema::ActOnTag`
+    /// and `ActOnTypedefDeclarator` call `ASTContext::setFILEDecl`).
+    /// C99: §6.2.1p4, pp. 28-29; PDF pp. 40-41.
+    pub(in crate::translation_phases::semantic_analysis) fn declares_stdio_file(
+        &self,
+        name: StringCacheId,
+    ) -> bool {
+        let mut scope = self.scope;
+        while self.scopes[scope].kind == ScopeKind::Prototype
+            && let Some(parent) = self.scopes[scope].parent
+        {
+            scope = parent;
+        }
+        self.scopes[scope].kind == ScopeKind::File && self.context.string_cache.at(name) == "FILE"
     }
 }

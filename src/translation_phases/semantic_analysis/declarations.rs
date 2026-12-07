@@ -1402,6 +1402,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     ) {
         let visible = self.lookup(Namespace::Ordinary, name.name);
         self.check_shadow(name, ty, kind, linkage, visible);
+        if kind == BindingKind::Typedef && self.declares_stdio_file(name.name) {
+            self.stdio_file = Some(ty);
+        }
         // The built-in typedef names are declared at file scope: an object
         // or function there by the same name redeclares one as a different
         // kind of symbol, as GCC and Clang report it. Clang also refuses an
@@ -2711,6 +2714,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             let tag = self.types.tags[entry.binding];
             if body || force {
                 self.tag_declarations.push((entry.binding, self.scope));
+                self.declare_file_tag(entry.binding, name);
             }
             if tag.kind != kind {
                 self.error(
@@ -2751,10 +2755,19 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
         let index = self.new_tag(kind, name);
         self.tag_declarations.push((index, self.scope));
+        self.declare_file_tag(index, name);
         if let Some(name) = name {
             self.install(name, Namespace::Tag, index);
         }
         (index, body)
+    }
+
+    /// Records a declaration of the tag `tag` that Clang takes for its
+    /// builtins' `FILE` ([`Self::declares_stdio_file`]).
+    fn declare_file_tag(&mut self, tag: usize, name: Option<Identifier>) {
+        if name.is_some_and(|name| self.declares_stdio_file(name.name)) {
+            self.stdio_file = Some(self.types.intern(TypeKind::Tag(tag)));
+        }
     }
 
     /// Creates a distinct incomplete structure, union or enumeration type.

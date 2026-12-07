@@ -2475,9 +2475,10 @@ exist for both identities; `__builtin_fputs`, `__builtin_fputc`,
 `_unlocked` forms for GCC only (GCC 15's `__builtin_uabs` family is not
 provided: the GCC identity claims GCC 14). GCC types a stream parameter `void *`
 (`BT_FILEPTR`), so its aliases and its implicit declaration of `fprintf`
-need no `<stdio.h>`; Clang forms `FILE *` from the file-scope `FILE`
-typedef, rejects the alias without one ("requires inclusion of the header
-<stdio.h>") and then declares an undeclared `fprintf`, `vfprintf` or
+need no `<stdio.h>`; Clang forms `FILE *` from the latest `FILE`
+declared in the translation unit's context, a typedef or a tag
+(`Analyzer::declares_stdio_file`), rejects the alias without one
+("requires inclusion of the header <stdio.h>") and then declares an undeclared `fprintf`, `vfprintf` or
 `fwrite` as `int ()` like any other name. `fputs`, `fputc`, `putc`,
 `imaxabs` and the `_unlocked` functions are library builtins of GCC alone
 (`builtins::gcc_name`), the last only in a GNU mode. Under GCC's identity

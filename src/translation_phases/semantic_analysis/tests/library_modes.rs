@@ -495,3 +495,48 @@ fn clang_library_aliases_must_be_called_directly() {
         assert_eq!(error_count(CALLS, clang), 0);
     }
 }
+
+/// Clang types a library builtin's stream parameter with the latest
+/// declaration named `FILE` in the translation unit's context when the
+/// builtin is first used: a typedef or a structure, union or enumeration
+/// tag, declared at file scope, in a file-scope prototype or in a member
+/// list; a block-scope one does not count, and a mere reference to a tag
+/// declares nothing new. With none, the builtin is unknown (Clang 23).
+#[test]
+fn clang_takes_the_stream_type_from_the_latest_file_declaration() {
+    const CALL: &str = "{ return __builtin_fprintf(p, \"%s\", \"x\"); }";
+    let accepted = [
+        "struct FILE; int f(struct FILE *p)",
+        "struct FILE { int x; }; int f(struct FILE *p)",
+        "struct FILE; int f(void *p)",
+        "union FILE; int f(union FILE *p)",
+        "enum FILE { A }; int f(enum FILE *p)",
+        "int f(struct FILE *p)",
+        "struct S { struct FILE *q; }; int f(struct FILE *p)",
+        "struct FILE *g; int f(struct FILE *p)",
+        "struct FILE; typedef int FILE; int f(FILE *p)",
+        "typedef int FILE; struct FILE; int f(struct FILE *p)",
+        "struct FILE; typedef int FILE; struct FILE *g; int f(FILE *p)",
+        "struct FILE; typedef int FILE; struct FILE; int f(struct FILE *p)",
+    ];
+    let rejected = [
+        "struct _IO_FILE; int f(struct _IO_FILE *p)",
+        "int f(void *p)",
+        "int f(int p)",
+        "struct FILE; struct _IO_FILE; int f(struct _IO_FILE *p)",
+        "void g(void) { struct FILE; } int f(void *p)",
+        "int g(struct FILE *p) { return __builtin_fprintf(p, \"\"); } struct FILE; int f(struct \
+         FILE *p)",
+    ];
+    for compiler in [CompilerIdentity::Clang, CompilerIdentity::ClangCl] {
+        let clang = identity(compiler, CStandard::C17, true);
+        for declarations in accepted {
+            let source = format!("{declarations} {CALL}");
+            assert_eq!(error_count(&source, clang), 0, "{compiler:?} {source}");
+        }
+        for declarations in rejected {
+            let source = format!("{declarations} {CALL}");
+            assert!(error_count(&source, clang) > 0, "{compiler:?} {source}");
+        }
+    }
+}
