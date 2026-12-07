@@ -731,11 +731,11 @@ fn objects_sharing_a_comdat_function_with_a_table_link() {
                 }
                 _ = link.arg(&object);
             }
-            let linked = link.output().unwrap();
+            let outcome = link.output().unwrap();
             assert!(
-                linked.status.success(),
+                outcome.status.success(),
                 "{target:?} (assembled: {assembled}): {}",
-                String::from_utf8_lossy(&linked.stderr)
+                String::from_utf8_lossy(&outcome.stderr)
             );
             assert!(image.is_file(), "{target:?}");
         }
