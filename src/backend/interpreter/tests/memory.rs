@@ -432,3 +432,29 @@ block0:
 ";
     assert_eq!(undefined(text, "f"), UbKind::DanglingPointer);
 }
+
+/// Objects stay below the addresses the machine keeps for return sites:
+/// the allocation that would reach them is refused, and a smaller one
+/// after it still fits.
+#[test]
+fn objects_never_reach_the_return_site_addresses() {
+    use super::super::memory::ADDRESS_LIMIT;
+    use crate::ir::{
+        Entity as _,
+        GlobalId,
+    };
+    let arena = Bump::new();
+    let mut memory = Memory::new(&arena, u64::MAX);
+    // Unresolved globals reserve addresses without backing storage.
+    let kind = ObjectKind::UnresolvedGlobal(GlobalId::new(0));
+    let first = memory.allocate(kind, 1 << 62, Align::BYTE).unwrap();
+    assert!(first.address + (1 << 62) < ADDRESS_LIMIT);
+    let refused = memory.allocate(kind, 1 << 62, Align::BYTE);
+    assert!(
+        matches!(refused, Err(Fault::Unsupported(what)) if what.to_string().contains("address")),
+        "{refused:?}"
+    );
+    let small = memory.allocate(kind, 1 << 61, Align::BYTE).unwrap();
+    assert!(small.address + (1 << 61) < ADDRESS_LIMIT);
+    assert!(memory.next_address() < ADDRESS_LIMIT);
+}

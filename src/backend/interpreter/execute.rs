@@ -297,7 +297,7 @@ impl Machine<'_, '_, '_> {
             // does. The interpreter has no code addresses, so the return
             // address is an opaque nonnull value that names the call site,
             // as the address after a call instruction does: two calls from
-            // one site return to the same address.
+            // one site return to the same address, which no object has.
             | InstData::Nullary {
                 opcode: Opcode::FrameAddress,
                 ..
@@ -309,7 +309,7 @@ impl Machine<'_, '_, '_> {
                 opcode: Opcode::ReturnAddress,
                 ..
             } => RuntimeValue::Ptr(super::value::Pointer {
-                address:    self.return_address(),
+                address:    self.return_address()?,
                 provenance: None,
             }),
             // Without a debugger, a breakpoint ends the program as the

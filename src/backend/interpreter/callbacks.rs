@@ -17,6 +17,7 @@
 use super::{
     Machine,
     host::Host,
+    machine::HostCaller,
     memory::ObjectKind,
     outcome::Termination,
     trap::{
@@ -127,7 +128,7 @@ impl Machine<'_, '_, '_> {
             let element = self
                 .memory
                 .ptr_add(base, RuntimeValue::Int(middle * size), true);
-            match self.compare(args[4], key, element, host)? {
+            match self.compare(args[4], key, element, HostCaller::Bsearch, host)? {
                 | Compared::Ended(termination) => return Ok(Err(termination)),
                 | Compared::Order(order) if order < 0 => high = middle,
                 | Compared::Order(order) if order > 0 => low = middle + 1,
@@ -252,11 +253,12 @@ impl Machine<'_, '_, '_> {
         let mut output = temporary;
         while first > 0 && second > 0 {
             let compared = match sorted {
-                | Sorted::Elements(function) => self.compare(function, left, right, host)?,
+                | Sorted::Elements(function) =>
+                    self.compare(function, left, right, HostCaller::Qsort, host)?,
                 | Sorted::Pointers(function) => {
                     let a = self.memory.load(Type::Ptr, left, Align::BYTE)?;
                     let b = self.memory.load(Type::Ptr, right, Align::BYTE)?;
-                    self.compare(function, a, b, host)?
+                    self.compare(function, a, b, HostCaller::Qsort, host)?
                 },
             };
             let take_left = match compared {
@@ -293,13 +295,14 @@ impl Machine<'_, '_, '_> {
         Ok(Ok(()))
     }
 
-    /// Calls the comparison function `function` with `a` and `b` and runs it
-    /// to its return.
+    /// Calls the comparison function `function` with `a` and `b`, as the
+    /// library function `caller` does, and runs it to its return.
     fn compare(
         &mut self,
         function: RuntimeValue,
         a: RuntimeValue,
         b: RuntimeValue,
+        caller: HostCaller,
         host: &mut dyn Host,
     ) -> Result<Compared, Fault> {
         let (func, chain) = self.callee(function)?;
@@ -323,7 +326,7 @@ impl Machine<'_, '_, '_> {
         let outer = self.callback.replace(Callback::Waiting(floor));
         let entered = self
             .check_arguments(signature)
-            .and_then(|()| self.push_frame(func, None));
+            .and_then(|()| self.push_frame(func, None, Some(caller)));
         let result = entered.and_then(|()| {
             loop {
                 if let Some(Callback::Returned(value)) = self.callback {

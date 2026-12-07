@@ -2271,6 +2271,136 @@ int main(void) {
         }
     }
 
+    /// The startup code and the C library return to code of their own, so
+    /// `__builtin_return_address (0)` differs between `main`, a constructor,
+    /// a destructor, the handlers `exit` and `quick_exit` call, the
+    /// comparison functions of `qsort` and `bsearch`, and a function the
+    /// program calls, while two calls from one of them agree. An `atexit`
+    /// handler runs after `main`'s frame is gone and once compared equal to
+    /// `main`. GNU extension: GCC manual, "Getting the Return or Frame
+    /// Address of a Function".
+    #[test]
+    fn interpreted_return_address_tells_host_callers_apart() {
+        const SOURCE: &str = r"
+typedef __SIZE_TYPE__ size_t;
+int atexit(void (*)(void));
+int at_quick_exit(void (*)(void));
+void quick_exit(int);
+void _Exit(int);
+void qsort(void *, size_t, size_t, int (*)(const void *, const void *));
+void *bsearch(const void *, const void *, size_t, size_t, int (*)(const void *, const void *));
+#ifdef __linux__
+int on_exit(void (*)(int, void *), void *);
+#endif
+#define RA __builtin_return_address(0)
+enum { MAIN, CONSTRUCTOR, DESTRUCTOR, ATEXIT, ONEXIT, QSORT, BSEARCH, CALL, COUNT };
+static void *seen[COUNT];
+static int same = 1;
+static void see(int who, void *address) {
+  if (seen[who] && seen[who] != address) same = 0;
+  seen[who] = address;
+}
+static int order(const void *a, const void *b) { see(QSORT, RA); return *(const int *)a - *(const int *)b; }
+static int find(const void *a, const void *b) { see(BSEARCH, RA); return *(const int *)a - *(const int *)b; }
+__attribute__((noinline)) static void *called(void) { return RA; }
+__attribute__((constructor)) static void first(void) { see(CONSTRUCTOR, RA); }
+static void handler(void) { see(ATEXIT, RA); }
+static void other_handler(void) { see(ATEXIT, RA); }
+static void status_handler(int status, void *argument) { see(ONEXIT, RA); }
+static void quick_handler(void) { _Exit(!RA || RA == seen[MAIN] || RA == seen[CALL] ? 7 : 0); }
+__attribute__((destructor)) static void last(void) {
+  see(DESTRUCTOR, RA);
+#ifndef __linux__
+  seen[ONEXIT] = &seen[ONEXIT];
+#endif
+  if (!same) _Exit(2);
+  for (int i = 0; i < COUNT; i++) {
+    if (!seen[i]) _Exit(10 + i);
+    for (int j = 0; j < i; j++) if (seen[i] == seen[j]) _Exit(20 + 10 * i + j);
+  }
+  _Exit(0);
+}
+int main(void) {
+  int values[] = {3, 1, 2, 5, 4}, key = 2;
+  see(MAIN, RA);
+  see(CALL, called());
+#ifdef QUICK
+  at_quick_exit(quick_handler);
+  quick_exit(8);
+#endif
+  atexit(handler);
+  atexit(other_handler);
+#ifdef __linux__
+  on_exit(status_handler, 0);
+#endif
+  qsort(values, 5, sizeof values[0], order);
+  if (!bsearch(&key, values, 5, sizeof key, find)) return 3;
+  return 1;
+}
+";
+        for target in [
+            "--target=x86_64-unknown-linux-gnu",
+            "--target=x86_64-pc-windows-msvc",
+        ] {
+            for opt in ["--opt=none", "--opt=bcc"] {
+                for ending in [&[][..], &["-DQUICK"][..]] {
+                    let output = bcc(
+                        SOURCE,
+                        &[&[target, opt, "--interpret"][..], ending].concat(),
+                    );
+                    assert_eq!(
+                        output.status.code(),
+                        Some(0),
+                        "{target} {opt} {ending:?}: {}",
+                        text(&output.stderr)
+                    );
+                }
+            }
+        }
+    }
+
+    /// An interpreted return address is no object's address, wherever the
+    /// program's objects lie: these globals take every multiple of 2^28 up
+    /// to 2^33, and a return address once was the caller's function number
+    /// times 2^32 plus 2^31. The interpreter keeps a range of addresses for
+    /// return sites that memory hands out to nothing.
+    #[test]
+    fn interpreted_return_address_is_no_objects_address() {
+        const SOURCE: &str = r"
+#define G(n) char g##n __attribute__((aligned(268435456), used));
+#define ROW(n) G(n##0) G(n##1) G(n##2) G(n##3) G(n##4) G(n##5) G(n##6) G(n##7)
+ROW(0) ROW(1) ROW(2) ROW(3)
+#define A(n) &g##n,
+#define AROW(n) A(n##0) A(n##1) A(n##2) A(n##3) A(n##4) A(n##5) A(n##6) A(n##7)
+static char *const objects[] = {AROW(0) AROW(1) AROW(2) AROW(3)};
+__attribute__((noinline)) void *site(void) { return __builtin_return_address(0); }
+__attribute__((noinline)) void *first(void) { return site(); }
+__attribute__((noinline)) void *second(void) { return site(); }
+int main(void) {
+  void *sites[] = {__builtin_return_address(0), site(), first(), second()};
+  for (int s = 0; s < 4; s++) {
+    if (!sites[s] || sites[s] == (void *)site || sites[s] == (void *)main) return 1;
+    for (int i = 0; i < 32; i++) if (sites[s] == objects[i]) return 2 + s;
+  }
+  return 0;
+}
+";
+        for target in [
+            "--target=x86_64-unknown-linux-gnu",
+            "--target=x86_64-pc-windows-msvc",
+        ] {
+            for opt in ["--opt=none", "--opt=bcc"] {
+                let output = bcc(SOURCE, &[target, opt, "--interpret"]);
+                assert_eq!(
+                    output.status.code(),
+                    Some(0),
+                    "{target} {opt}: {}",
+                    text(&output.stderr)
+                );
+            }
+        }
+    }
+
     /// The `builtin_frame_address_test` of `TinyCC`'s `tcctest.c` and a
     /// return address check: with `-fno-omit-frame-pointer`,
     /// `__builtin_frame_address` and `__builtin_return_address` above level 0
