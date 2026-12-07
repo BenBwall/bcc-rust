@@ -268,9 +268,18 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 else_statement,
             } => {
                 self.clang_scan_slot(scan, Some(condition_expression));
-                self.clang_scan(scan, then_statement, &Before::Edge(then_statement));
+                let (then_from, else_from) = condition_edges(condition_expression, before);
+                let then = Before::Edge {
+                    arm:       then_statement,
+                    statement: Some((statement, then_from)),
+                };
+                self.clang_scan(scan, then_statement, &then);
                 if let Some(otherwise) = else_statement {
-                    self.clang_scan(scan, otherwise, &Before::Edge(otherwise));
+                    let edge = Before::Edge {
+                        arm:       otherwise,
+                        statement: Some((statement, else_from)),
+                    };
+                    self.clang_scan(scan, otherwise, &edge);
                 }
             },
             | S::While {
@@ -278,7 +287,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 body_statement,
             } => {
                 self.clang_scan_slot(scan, Some(condition_expression));
-                self.clang_scan(scan, body_statement, &Before::Edge(body_statement));
+                let edge = Before::Edge {
+                    arm:       body_statement,
+                    statement: None,
+                };
+                self.clang_scan(scan, body_statement, &edge);
             },
             | S::For(for_loop) => {
                 match for_loop.initializer {
@@ -290,11 +303,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 }
                 self.clang_scan_slot(scan, for_loop.condition_expression);
                 self.clang_scan_slot(scan, for_loop.iteration_expression);
-                self.clang_scan(
-                    scan,
-                    for_loop.body_statement,
-                    &Before::Edge(for_loop.body_statement),
-                );
+                let edge = Before::Edge {
+                    arm:       for_loop.body_statement,
+                    statement: None,
+                };
+                self.clang_scan(scan, for_loop.body_statement, &edge);
             },
             | S::DoWhile {
                 condition_expression,
@@ -436,7 +449,16 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 if self.clang_items_end(scan, items, index, outer, arrivals) {
                     self.clang_arrivals(scan, outer, arrivals);
                 },
-            | Before::Edge(arm) => arrivals.unannotated |= scan.facts().started(arm),
+            | Before::Edge { arm, statement } => {
+                arrivals.unannotated |= scan.facts().started(arm);
+                // The block that ends in an `if` statement's condition leads
+                // into the branch by the condition's edge.
+                if let Some((statement, Some(from))) = statement
+                    && !scan.facts().started(statement)
+                {
+                    self.clang_unreached_annotation(scan, from, arrivals);
+                }
+            },
             | Before::DoBody { statement, outer } => {
                 arrivals.unannotated |= scan
                     .flow
@@ -525,21 +547,20 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 then_statement,
                 else_statement,
             } => {
-                // The condition ends the block before it, when no operator
-                // in it begins another.
-                let before = match slot_expression(condition_expression) {
-                    | Some(e) if !splits_block(e) => before,
-                    | _ => &Before::Nothing,
-                };
-                self.clang_arm_end(scan, statement, then_statement, before, arrivals);
+                // The block before the condition leads into the branches
+                // its edges reach directly.
+                let (then_from, else_from) = condition_edges(condition_expression, before);
+                let then_before = then_from.unwrap_or(&Before::Nothing);
+                let else_before = else_from.unwrap_or(&Before::Nothing);
+                self.clang_arm_end(scan, statement, then_statement, then_before, arrivals);
                 match else_statement {
                     | Some(otherwise) =>
-                        self.clang_arm_end(scan, statement, otherwise, before, arrivals),
+                        self.clang_arm_end(scan, statement, otherwise, else_before, arrivals),
                     | None => {
                         arrivals.unannotated |= scan.facts().leaves_false(statement);
                         // The block leads on by the condition's false edge.
                         if !scan.facts().started(statement) {
-                            self.clang_unreached_annotation(scan, before, arrivals);
+                            self.clang_unreached_annotation(scan, else_before, arrivals);
                         }
                     },
                 }
@@ -1218,6 +1239,46 @@ impl FunctionMarks {
     }
 }
 
+/// Whether the block that ends in the evaluation of the condition in
+/// `slot`, whose start `before` describes, leads straight into the `then`
+/// branch and into what the false edge reaches: both when nothing in the
+/// condition begins a block, and otherwise where its first operand's edge
+/// leaves the whole condition: true out of a chain of `||`, false out of a
+/// chain of `&&`. `before` for each that it does.
+fn condition_edges<'a, 'tu>(
+    slot: ExpressionSlot<'tu>,
+    before: &'a Before<'a, 'tu>,
+) -> (Option<&'a Before<'a, 'tu>>, Option<&'a Before<'a, 'tu>>) {
+    let Some(e) = slot_expression(slot) else {
+        return (None, None);
+    };
+    if !splits_block(e) {
+        return (Some(before), Some(before));
+    }
+    let (mut any_and, mut any_or) = (false, false);
+    let mut first = e;
+    loop {
+        match first.kind {
+            | E::Parenthesized { expression } => first = expression,
+            | E::Binary {
+                operator: B::LogicalAnd,
+                left_expression,
+                ..
+            } => (any_and, first) = (true, left_expression),
+            | E::Binary {
+                operator: B::LogicalOr,
+                left_expression,
+                ..
+            } => (any_or, first) = (true, left_expression),
+            | _ => break,
+        }
+    }
+    if splits_block(first) {
+        return (None, None);
+    }
+    ((!any_and).then_some(before), (!any_or).then_some(before))
+}
+
 /// Whether evaluating `e` takes more than one block of Clang's graph:
 /// `&&`, `||` and `?:` begin blocks of their own, and so does a statement
 /// expression whose statements do; one of straight-line code adds them to
@@ -1351,7 +1412,7 @@ fn clang_after(before: &Before<'_, '_>, at_end: Option<bool>) -> Option<bool> {
             },
             | Before::Label { outer, .. } => before = outer,
             | Before::Nothing => return at_end,
-            | Before::Edge(_) | Before::DoBody { .. } | Before::Case => return None,
+            | Before::Edge { .. } | Before::DoBody { .. } | Before::Case => return None,
         }
     }
 }
@@ -1492,8 +1553,14 @@ enum Before<'a, 'tu> {
         index: usize,
         outer: &'a Self,
     },
-    /// The edge of a condition into the branch or loop body it guards.
-    Edge(&'tu Statement<'tu>),
+    /// The edge of a condition into the branch or loop body `arm` it
+    /// guards; for an `if` statement, the statement and, when the block
+    /// that ends in its condition leads into `arm` itself, what leads to
+    /// the statement's start.
+    Edge {
+        arm:       &'tu Statement<'tu>,
+        statement: Option<(&'tu Statement<'tu>, Option<&'a Self>)>,
+    },
     /// The start of the `do` statement `statement` and its back edge.
     DoBody {
         statement: &'tu Statement<'tu>,
