@@ -32,6 +32,7 @@ use crate::{
         SourceVectors,
         parsing::{
             GenericSelection,
+            SpecifierExtension,
             SpecifierExtensionKind,
             declaration_syntax::{
                 Declaration,
@@ -1954,7 +1955,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                         && !self.complete_object(binding.ty)
                     {
                         // `__extension__` silences both compilers' reports.
-                        if extension_marked(spec) {
+                        if extension_marked(spec.extensions) {
                             entity.extension_tentative = true;
                         } else {
                             self.incomplete_internal_tentative(binding.name, binding.ty);
@@ -2023,7 +2024,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 None,
             );
         } else if configuration.reports_incomplete_internal_tentative() {
-            self.context.report_extension_since(
+            self.report_extension_since(
                 "a tentative definition with internal linkage and an incomplete type",
                 crate::configuration::FeatureOrigin::Gnu,
                 name.source_vectors,
@@ -3701,9 +3702,9 @@ pub(super) fn function_derivation<'tu>(
     None
 }
 
-/// Whether a declaration's specifiers include `__extension__`.
-pub(super) fn extension_marked(specifiers: DeclarationSpecifiers<'_>) -> bool {
-    let mut chain = specifiers.extensions;
+/// Whether the specifier extensions `chain` of a declaration or a member
+/// declaration include `__extension__`.
+pub(super) fn extension_marked(mut chain: Option<&SpecifierExtension<'_>>) -> bool {
     while let Some(item) = chain {
         if item.kind == SpecifierExtensionKind::ExtensionMarker {
             return true;

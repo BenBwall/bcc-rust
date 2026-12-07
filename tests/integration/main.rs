@@ -30,6 +30,7 @@ mod diagnostics_golden;
 mod driver_cli;
 mod excessive_alignment;
 mod explorer;
+mod extension_marks;
 mod file_scope_asm;
 mod freestanding_cli;
 mod half_precision;

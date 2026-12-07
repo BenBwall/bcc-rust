@@ -72,7 +72,7 @@ impl<'tu> Parser<'_, 'tu, '_> {
         self.label_scopes.exit_all();
         self.switch_scopes.clear();
         self.switch_floor = 0;
-        self.pedantic_suppression = 0;
+        self.set_pedantic_suppression(0);
         Some(ExternalDeclaration::Error(source_vectors))
     }
 }

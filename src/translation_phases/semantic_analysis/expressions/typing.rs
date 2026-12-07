@@ -243,7 +243,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 TypeKind::Scalar(s) if s.complex()
             );
         if conjugate {
-            self.context.report_extension(
+            self.report_extension(
                 crate::configuration::Feature::RealImag,
                 "`~` for complex conjugation",
                 e.source_vectors,
@@ -367,7 +367,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// C99: §6.5.7 paragraph 4, p. 84; PDF p. 96.
     fn report_sign_bit_shift(&mut self, e: &'tu Expression<'tu>) {
         if !self.tainted {
-            self.context.report_extension(
+            self.report_extension(
                 crate::configuration::Feature::SignBitShifts,
                 "left shift into the sign bit",
                 e.operator_source_vectors.unwrap_or(e.source_vectors),
@@ -572,7 +572,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     return self.invalid_expression(e, SemanticErrorKind::InvalidSubscript);
                 }
                 if self.void_type(target) {
-                    self.context.report_extension(
+                    self.report_extension(
                         crate::configuration::Feature::VoidPointerArithmetic,
                         "subscript of a pointer to void",
                         e.source_vectors,
@@ -879,7 +879,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     if self.context.configuration.folds_exceptional_constants() {
                         self.fold_sign_bit_shift(l, r, value, true, e, &mut info);
                     } else if !self.tainted {
-                        self.context.report_extension(
+                        self.report_extension(
                             crate::configuration::Feature::SignBitShifts,
                             "left shift into the sign bit",
                             e.operator_source_vectors.unwrap_or(e.source_vectors),
@@ -892,7 +892,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     if self.context.configuration.folds_exceptional_constants() {
                         self.fold_sign_bit_shift(l, r, value, false, e, &mut info);
                     } else if !self.tainted {
-                        self.context.report_extension(
+                        self.report_extension(
                             crate::configuration::Feature::SignBitShifts,
                             if negative {
                                 "left shift of a negative value"
@@ -1070,7 +1070,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             // GCC and Clang give a conditional with one void alternative
             // void type, discarding the other alternative's value.
             // GNU extension to C99 §6.5.15p3, p. 90; PDF p. 102.
-            self.context.report_extension(
+            self.report_extension(
                 crate::configuration::Feature::OneVoidConditional,
                 "conditional expression with only one void alternative",
                 e.operator_source_vectors.unwrap_or(e.source_vectors),
@@ -1580,7 +1580,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 )
                 .is_some()
         {
-            self.report_cast_extension(
+            self.report_extension(
                 crate::configuration::Feature::SameTypeCasts,
                 "cast of a structure or union to its own type",
                 e.source_vectors,
@@ -1616,7 +1616,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             let Some(member) = member else {
                 return self.invalid_expression(e, SemanticErrorKind::InvalidCast);
             };
-            self.report_cast_extension(
+            self.report_extension(
                 crate::configuration::Feature::UnionCasts,
                 "cast to union",
                 e.source_vectors,
@@ -1737,22 +1737,6 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         info
     }
 
-    /// Reports a GNU cast to a union or to the cast's own structure or union
-    /// type, which an `__extension__` operand or declaration silences in
-    /// both compilers.
-    /// GNU extension: GCC manual, "Cast to a Union Type" and "Alternate
-    /// Keywords"; C99 §6.5.4p2, p. 81; PDF p. 93.
-    fn report_cast_extension(
-        &mut self,
-        feature: crate::configuration::Feature,
-        text: &str,
-        source: crate::translation_phases::SourceVectors,
-    ) {
-        if !self.under_extension() {
-            self.context.report_extension(feature, text, source);
-        }
-    }
-
     /// Gives `info`, a value of type `target`, the folded value of
     /// `operand` converted to it: an integer truncated or truth-converted,
     /// a floating value rounded to the target's format, and the arithmetic
@@ -1866,7 +1850,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             );
         if gnu && !align && bit_field.is_none() && self.context.configuration.compiler_extensions()
         {
-            self.context.report_extension(
+            self.report_extension(
                 crate::configuration::Feature::VoidPointerArithmetic,
                 "sizeof of void or a function",
                 e.source_vectors,
@@ -1877,7 +1861,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         // "Pointer Arith".
         let gnu = gnu
             || (bit_field.is_none() && !align && self.void_type(ty) && {
-                self.context.report_extension(
+                self.report_extension(
                     crate::configuration::Feature::VoidPointerArithmetic,
                     "sizeof of void",
                     e.source_vectors,
@@ -2252,7 +2236,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if self.void_type(target)
             || matches!(self.types.nodes[target.index], TypeKind::Function { .. })
         {
-            self.context.report_extension(
+            self.report_extension(
                 crate::configuration::Feature::VoidPointerArithmetic,
                 if self.void_type(target) {
                     "arithmetic on a pointer to void"

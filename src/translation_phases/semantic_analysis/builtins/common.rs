@@ -210,7 +210,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     crate::configuration::CompilerIdentity::Clang
                         | crate::configuration::CompilerIdentity::ClangCl
                 ) {
-                    self.context.report_extension(
+                    self.report_extension(
                         crate::configuration::Feature::Complex,
                         descriptor.spelling,
                         name.source_vectors,

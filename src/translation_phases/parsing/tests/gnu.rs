@@ -447,6 +447,28 @@ fn extension_marker_suppresses_only_its_operand_or_declaration() {
     );
 }
 
+/// `__extension__` starts the first initializer of a compound literal: it
+/// is not the start of a declaration that would make `( type-name ) {` a
+/// block. GNU extension: GCC manual, "Alternate Keywords". C99: §6.5.2.5
+/// paragraph 1, p. 75; PDF p. 87.
+#[test]
+fn extension_marker_starts_a_compound_literal_initializer() {
+    let source = "int x = (int){__extension__ 1}; struct s { int m; }; void f(void) { struct s v \
+                  = (struct s){__extension__ (2)}; (void)v; (void)sizeof (int){__extension__ 3}; \
+                  }\n";
+    with_parse_configuration(
+        source,
+        CompilerConfiguration::new(CStandard::C99, ExtensionPolicy::Deny)
+            .with_compiler_identity(crate::configuration::CompilerIdentity::Gcc),
+        |p| {
+            assert_eq!(parser_errors(p).count(), 0, "{:?}", p.errors);
+            let extensions = super::extensions(p);
+            assert_eq!(extensions.len(), 0, "{extensions:?}");
+            assert_eq!(p.parser.pedantic_suppression, 0);
+        },
+    );
+}
+
 /// Clang's `__extension__` silences only the extension diagnostics Clang does
 /// not report by default (`DiagnosticIDs::getDiagnosticSeverity`), so the C23
 /// extensions it warns of by default stay reported in its scope; GCC's

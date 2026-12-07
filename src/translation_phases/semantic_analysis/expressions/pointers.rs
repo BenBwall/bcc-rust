@@ -245,7 +245,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     };
                     self.gcc_pointer_pedwarn(text, at);
                 },
-                | _ => self.context.report_extension_since(
+                | _ => self.report_extension_since(
                     "conversion between function and void pointers",
                     FeatureOrigin::Gnu,
                     diagnostic_site,
@@ -1057,7 +1057,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                         source,
                     );
                 } else {
-                    self.context.report_extension_since(
+                    self.report_extension_since(
                         "equality comparison between function pointer and void pointer",
                         FeatureOrigin::Gnu,
                         source,
@@ -1076,7 +1076,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     None,
                 );
             } else if !ordered_functions {
-                self.context.report_extension_since(
+                self.report_extension_since(
                     "comparison of function or void pointers",
                     FeatureOrigin::Gnu,
                     source,
@@ -1094,7 +1094,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 return false;
             };
         if !equality && self.null_pointer_constant(integer) {
-            self.context.report_extension_since(
+            self.report_extension_since(
                 "ordered comparison between pointer and zero",
                 FeatureOrigin::Gnu,
                 source,

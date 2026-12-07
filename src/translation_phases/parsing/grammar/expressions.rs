@@ -213,7 +213,7 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
             return Some(false);
         }
         if matches!(token.kind, TokenType::Keyword(KeywordTokenType::Extension)) {
-            self.pedantic_suppression += 1;
+            self.set_pedantic_suppression(self.pedantic_suppression + 1);
             self.consume_token();
             self.parse_prefix(
                 e,
@@ -330,7 +330,7 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
         }
         if let Some((operator, child_mode)) = prefix_operator(token.kind) {
             if operator == UnaryOperator::Extension {
-                self.pedantic_suppression += 1;
+                self.set_pedantic_suppression(self.pedantic_suppression + 1);
             }
             self.consume_token();
             self.parse_prefix(e, operator, token.source_vectors, child_mode)?;
@@ -1119,7 +1119,7 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
             .parse_expression(operand_mode, e.boundary, e.recovery)?
             .expression;
         if operator == UnaryOperator::Extension {
-            self.pedantic_suppression -= 1;
+            self.set_pedantic_suppression(self.pedantic_suppression - 1);
         }
         let source = self
             .context
@@ -1211,8 +1211,12 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
                 OperatorTokenType::OpeningCurlyBrace,
             )
             && !self.cursor.lookahead(1).is_some_and(|first| {
-                !matches!(first.kind, TokenType::Identifier)
-                    && (self.declaration_starter(first) || is_statement_keyword(first.kind))
+                // `__extension__` starts the first initializer as well as
+                // a declaration.
+                !matches!(
+                    first.kind,
+                    TokenType::Identifier | TokenType::Keyword(KeywordTokenType::Extension)
+                ) && (self.declaration_starter(first) || is_statement_keyword(first.kind))
             });
         let mut cast = false;
         if !starts_compound_literal {
@@ -1857,7 +1861,15 @@ pub(in crate::translation_phases::parsing) fn report_alignof_expression(
 ) {
     let gnu_spelling = KeywordTokenType::classify(keyword.contents, parser.context.configuration)
         .is_some_and(|x| x.spelling.starts_with("__"));
-    if gnu_spelling || parser.pedantic_suppression != 0 {
+    // GCC's is a `-Wpedantic` report, which `__extension__` silences unless
+    // a pragma inside the mark set the `pedantic` flag again.
+    if gnu_spelling
+        || (parser.pedantic_suppression != 0
+            && !parser.context.gcc_pedantic_set_inside_mark(
+                Feature::AlignofExpression.origin(),
+                keyword.source_vectors,
+            ))
+    {
         return;
     }
     let spelling = if parser

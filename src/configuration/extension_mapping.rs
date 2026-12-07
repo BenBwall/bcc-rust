@@ -85,7 +85,7 @@ impl CompilerConfiguration {
             return None;
         }
         if group != ExtensionGroup::Pedantic {
-            return self.gcc_own_option_severity(pedantic, filing, group);
+            return self.gcc_own_option_severity(pedantic, filing, group, (false, None));
         }
         if !pedantic {
             return None;
@@ -120,18 +120,35 @@ impl CompilerConfiguration {
     /// `-Werror=pedantic` or `-pedantic-errors` that came before any of its
     /// `-W`, `-Wno-` and `-Werror=` forms classifying an option `-Wpedantic`
     /// holds as an error ([`ExtensionMappings::with_option`]).
+    ///
+    /// `pragmas` is what `#pragma GCC diagnostic` made of the option before
+    /// the diagnostic: whether a `warning` or `error` turned it on, which
+    /// lasts, and the class the latest one in force gave it, which outranks
+    /// the command line's. Once its pragmas are popped, an option the
+    /// command line turned off is silent again, though its variable stays
+    /// on (`diagnostic_classify_diagnostic` records the command line's
+    /// state for the `pop`).
     /// GCC 14, `c-errors.cc` (`pedwarn_c90`), `opts-common.cc`
     /// (`control_warning_option`), the `LangEnabledBy` entries of `c.opt`,
     /// `libcpp/macro.cc` (`_cpp_save_parameter` and its callers) and
     /// `diagnostic.cc` (`diagnostic_context::diagnostic_enabled`).
-    fn gcc_own_option_severity(
+    pub(crate) fn gcc_own_option_severity(
         self,
         pedantic: bool,
         filing: GccFiling,
         group: ExtensionGroup,
+        pragmas: (bool, Option<super::PragmaClass>),
     ) -> Option<ErrorSeverity> {
+        use super::PragmaClass;
         let option = self.extension_mappings.gcc_option(group);
-        if !option.enabled.unwrap_or(pedantic)
+        let (raised, pragma) = pragmas;
+        let enabled = match (raised, pragma, option.enabled) {
+            | (true, None, Some(false)) => Some(false),
+            | (true, ..) => Some(true),
+            | (false, _, enabled) => enabled,
+        };
+        if self.suppress_warnings
+            || !enabled.unwrap_or(pedantic)
             || (group == ExtensionGroup::VariadicMacros && !pedantic)
         {
             return None;
@@ -141,7 +158,13 @@ impl CompilerConfiguration {
         let pedwarn = pedantic || filing != GccFiling::Unclassified;
         let pedantic_errors =
             self.pedantic_errors || self.extension_policy == super::ExtensionPolicy::Deny;
-        let error = match option.class {
+        let class = match pragma {
+            | Some(PragmaClass::Ignored) => return None,
+            | Some(PragmaClass::Warning) => Some(Level::Warning),
+            | Some(PragmaClass::Error) => Some(Level::Error),
+            | None => option.class,
+        };
+        let error = match class {
             | Some(level) => level == Level::Error,
             | None => (pedwarn && pedantic_errors) || self.warnings_as_errors,
         };
@@ -344,6 +367,19 @@ impl ExtensionGroup {
     ];
     const COUNT: usize = Self::ALL.len();
 
+    /// Whether GCC reports the group's diagnostics inside `__extension__`
+    /// when the option itself is on: `-Wvla` and
+    /// `-Wdeclaration-after-statement`, whose reports `pedwarn_c90` makes
+    /// for an option that is on before it asks `pedantic`. `__extension__`
+    /// clears `pedantic` and, with it, `-Wpointer-arith`, `-Wlong-long` and
+    /// the others `disable_extension_diagnostics` names in `c-parser.cc`,
+    /// but neither of these two, so only what `-pedantic` alone asked of
+    /// them is silent there.
+    /// GNU extension: GCC manual, "Alternate Keywords".
+    pub(crate) const fn gcc_outlasts_extension(self) -> bool {
+        matches!(self, Self::Vla | Self::DeclarationAfterStatement)
+    }
+
     /// Whether GCC's `-Wpedantic` enables and classifies the group, which is
     /// one of GCC's own options (`LangEnabledBy (C ObjC C++ ObjC++,
     /// Wpedantic)` in GCC 14's `c.opt`): `-Wpointer-arith` and
@@ -430,16 +466,18 @@ impl ExtensionOptionName {
     /// (`clang`) or GCC's, given what [`Self::parse`] said of its name.
     /// Under Clang's rules GCC's own options model nothing, and a group that
     /// holds more than the one bcc models only part of it. Under GCC's
-    /// rules only GCC's own options model anything, and of
-    /// `-Wlong-long`, `-Wdeclaration-after-statement` and `-Wvla` only the
-    /// pedantic warnings before C99: GCC's also warn of `long long`, mixed
-    /// declarations and variable length arrays in C99 and later, which bcc
-    /// does not.
+    /// rules only GCC's own options model anything, and of `-Wlong-long`
+    /// and `-Wvla` only part: GCC's `-Wlong-long` also warns of `long long`
+    /// in C99 and later, and its `-Wvla` of an array whose bound is a
+    /// `const` object or a constant that is no integer constant expression,
+    /// which bcc does not.
     pub(crate) const fn coverage(self, whole: bool, clang: bool) -> Coverage {
         match self {
             | Self::Group(ExtensionGroup::VariadicMacros) => Coverage::Whole,
             | Self::Group(_) if clang => Coverage::Nothing,
-            | Self::Group(ExtensionGroup::PointerArith) => Coverage::Whole,
+            | Self::Group(
+                ExtensionGroup::PointerArith | ExtensionGroup::DeclarationAfterStatement,
+            ) => Coverage::Whole,
             | Self::Group(_) => Coverage::Part,
             | _ if !clang => Coverage::Nothing,
             | _ if whole => Coverage::Whole,

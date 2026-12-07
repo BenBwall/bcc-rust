@@ -1479,6 +1479,40 @@ GCC's lines and columns, the conditional at its `:`. The last two rows initializ
 with casts to a union type, which GCC accepts; only the unmarked one warns,
 in bcc's wording for GCC's "ISO C forbids casts to union type".
 
+The rows from `loud_arith` on, checked 6 December 2026 against GCC 14.2
+(`cc1 -std=gnu99 -pedantic`), cover the other semantic reports
+`__extension__` silences: arithmetic on `void *` and `sizeof(void)`, an
+ordered comparison of function pointers, a function converted to `void *`
+(reported where the conversion follows an `__extension__` operand, silent in
+a marked declaration), a typedef redefinition (silent only where the second
+declaration is marked), a marked member's bit-field width, a marked
+`_Static_assert` at file scope and as a member, an enumerator folded from an
+address, and a comma in a static initializer, which GCC reports around an
+`__extension__` operand and refuses in a marked declaration. GCC reports
+the same lines and severities. The places differ in two rows: GCC puts the
+arithmetic at the `+` (column 38) where bcc underlines the pointer, and the
+bit-field width at the member's name (column 70). Its words for the
+arithmetic, the comparison, the typedef and the refused comma are its own
+("pointer of type 'void *' used in arithmetic", "ISO C forbids ordered
+comparisons of pointers to functions", "redefinition of typedef
+'loud_typedef'", "initializer element is not constant").
+
+`sema-extension-pedantic-clang.c` is the same check under Clang's rules,
+checked 6 December 2026 against Clang 23.1.5 (`-std=gnu99 -pedantic`): the
+same twelve lines warn. An operand and a marked declaration silence
+arithmetic on `void *`, the cast to a union, a function converted to
+`void *`, a marked member's bit-field width, a marked `_Static_assert` and an
+enumerator folded from an address, whose `-Wtautological-pointer-compare`
+stays; what Clang warns of by default stays reported inside `__extension__`
+(an ordered comparison of function pointers, a typedef redefinition, a
+structure with a flexible array member nested in a structure, a folded
+array bound); and a flexible array member in a union is silent under a mark
+on the union's declaration but not under one on the member. Clang's columns
+differ for the arithmetic (the `+`) and the folded bound (the declarator's
+name), and its words and groups are its own (`-Wgnu-pointer-arith`,
+`-Wgnu-union-cast`, `-Wgnu-variable-sized-type-not-at-end`,
+`-Wgnu-flexible-array-union-member`), where bcc names `-Wpedantic`.
+
 ### GCC's function and object pointer conversions
 
 `sema-function-pointers-gcc.c` (`-std=gnu99 -pedantic`) pins GCC's

@@ -1935,6 +1935,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         // lvalue.
         work.push((expression, true));
         while let Some((expression, read)) = work.pop() {
+            #[cfg(test)]
+            self.review_step(4);
             let effect = match expression.kind {
                 | ExpressionType::Call { .. }
                     if folding
