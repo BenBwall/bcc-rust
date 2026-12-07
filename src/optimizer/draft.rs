@@ -138,6 +138,9 @@ pub(super) struct Draft<'b, 's> {
     /// Whether a label names each block, by block index; added blocks have
     /// none.
     labeled:            ArenaVec<'s, bool>,
+    /// Whether a pass may evaluate a floating comparison on a path that did
+    /// not; see [`Draft::speculates_float_compares`].
+    quiet_floats:       bool,
 }
 
 /// A block of a draft.
@@ -284,7 +287,21 @@ impl<'b, 's> Draft<'b, 's> {
             },
             labels,
             labeled,
+            quiet_floats: false,
         }
+    }
+
+    /// Lets the passes evaluate a floating comparison on a path that did
+    /// not. The pipeline allows it for a module that does not keep the
+    /// floating exceptions (`Module::signaling_nans`), where the invalid
+    /// exception an ordered comparison raises for a NaN is not observable.
+    pub(super) const fn allow_float_compare_speculation(&mut self, allowed: bool) {
+        self.quiet_floats = allowed;
+    }
+
+    /// Whether a floating comparison may be evaluated speculatively.
+    pub(super) const fn speculates_float_compares(&self) -> bool {
+        self.quiet_floats
     }
 
     // Values

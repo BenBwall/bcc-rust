@@ -806,3 +806,41 @@ block0(v0: ptr):
 ";
     assert_pass(Pass::Fold, input, expected);
 }
+
+/// `0 << x`, `0 >> x` (both kinds, with flags) and `-1 >>a x` fold; `-1 >>l x`
+/// and `-1 << x` depend on the count.
+#[test]
+fn a_shift_of_zero_or_of_all_ones_is_its_operand() {
+    let input = "\
+function @f(i32) -> i32 external {
+block0(v0: i32):
+    v1 = iconst.i32 0
+    v2 = iconst.i32 -1
+    v3 = shl.i32 nsw nuw v1, v0
+    v4 = lshr.i32 v1, v0
+    v5 = ashr.i32 exact v1, v0
+    v6 = ashr.i32 v2, v0
+    v7 = lshr.i32 v2, v0
+    v8 = shl.i32 v2, v0
+    v9 = iadd.i32 v3, v4
+    v10 = iadd.i32 v5, v6
+    v11 = iadd.i32 v7, v8
+    v12 = iadd.i32 v9, v10
+    v13 = iadd.i32 v12, v11
+    return v13
+}
+";
+    let expected = "\
+function @f(i32) -> i32 external {
+block0(v0: i32):
+    v1 = iconst.i32 -1
+    v2 = lshr.i32 v1, v0
+    v3 = shl.i32 v1, v0
+    v4 = iadd.i32 v2, v3
+    v5 = iconst.i32 -1
+    v6 = iadd.i32 v5, v4
+    return v6
+}
+";
+    assert_passes(&[Pass::Fold, Pass::Dce], input, expected);
+}

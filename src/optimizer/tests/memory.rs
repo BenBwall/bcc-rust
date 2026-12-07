@@ -418,3 +418,137 @@ block0(v0: ptr, v1: i32):
 ";
     assert_pass_leaves(Pass::Gvn, text);
 }
+
+/// Integers at offsets 0 and 4, a NaN `f64` at 8, and a zero-initialized
+/// global.
+#[test]
+fn a_load_from_a_constant_global_is_its_initializer() {
+    let input = "\
+global @table external constant size 16, align 8 = bytes \"0100000002000000000000000000f87f\"
+global @zero internal constant size 8, align 8 = zero
+
+function @f() -> f64 external {
+block0:
+    v0 = global_addr @table
+    v1 = load.i32 v0, align 4
+    v2 = iconst.i64 4
+    v3 = ptr_add v0, v2
+    v4 = load.i32 v3, align 4
+    v5 = iconst.i64 8
+    v6 = ptr_add v0, v5
+    v7 = load.f64 v6, align 8
+    v8 = global_addr @zero
+    v9 = load.i64 v8, align 8
+    v10 = iadd.i32 v1, v4
+    v11 = sitofp.f64 v10
+    v12 = sitofp.f64 v9
+    v13 = fadd.f64 v11, v12
+    v14 = fadd.f64 v13, v7
+    return v14
+}
+";
+    let expected = "\
+global @table external constant size 16, align 8 = bytes \"0100000002000000000000000000f87f\"
+global @zero internal constant size 8, align 8 = zero
+
+function @f() -> f64 external {
+block0:
+    v0 = global_addr @table
+    v1 = iconst.i32 1
+    v2 = iconst.i64 4
+    v3 = ptr_add v0, v2
+    v4 = iconst.i32 2
+    v5 = iconst.i64 8
+    v6 = ptr_add v0, v5
+    v7 = fconst.f64 0x7FF8000000000000
+    v8 = global_addr @zero
+    v9 = iconst.i64 0
+    v10 = iadd.i32 v1, v4
+    v11 = sitofp.f64 v10
+    v12 = sitofp.f64 v9
+    v13 = fadd.f64 v11, v12
+    v14 = fadd.f64 v13, v7
+    return v14
+}
+";
+    assert_passes(&[Pass::Gvn], input, expected);
+}
+
+/// Not a writable global, a weak one, a declaration, bytes a relocation
+/// patches, a thread-local one, a volatile load, or a load past the end.
+#[test]
+fn only_a_definitive_constant_initializer_is_read() {
+    let input = "\
+global @writable external size 4, align 4 = bytes \"01000000\"
+global @weak weak constant size 4, align 4 = bytes \"01000000\"
+global @declared external constant size 4, align 4
+global @pointer internal constant size 8, align 8 = bytes \"0000000000000000\" relocs [0: \
+                 @writable]
+global @thread internal thread_local constant size 4, align 4 = bytes \"07000000\"
+global @short internal constant size 4, align 4 = bytes \"01000000\"
+
+function @f() -> i64 external {
+block0:
+    v0 = global_addr @writable
+    v1 = load.i32 v0, align 4
+    v2 = global_addr @weak
+    v3 = load.i32 v2, align 4
+    v4 = global_addr @declared
+    v5 = load.i32 v4, align 4
+    v6 = global_addr @pointer
+    v7 = load.i64 v6, align 8
+    v8 = global_addr @thread
+    v9 = load.i32 v8, align 4
+    v10 = global_addr @short
+    v11 = load.i32 volatile v10, align 4
+    v12 = iconst.i64 2
+    v13 = ptr_add v10, v12
+    v14 = load.i32 v13, align 1
+    v15 = iadd.i32 v1, v3
+    v16 = iadd.i32 v5, v9
+    v17 = iadd.i32 v11, v14
+    v18 = iadd.i32 v15, v16
+    v19 = iadd.i32 v18, v17
+    v20 = zext.i64 v19
+    v21 = iadd.i64 v20, v7
+    return v21
+}
+";
+    let expected = "\
+global @writable external size 4, align 4 = bytes \"01000000\"
+global @weak weak constant size 4, align 4 = bytes \"01000000\"
+global @declared external constant size 4, align 4
+global @pointer internal constant size 8, align 8 = bytes \"0000000000000000\" relocs [0: \
+                    @writable]
+global @thread internal thread_local constant size 4, align 4 = bytes \"07000000\"
+global @short internal constant size 4, align 4 = bytes \"01000000\"
+
+function @f() -> i64 external {
+block0:
+    v0 = global_addr @writable
+    v1 = load.i32 v0, align 4
+    v2 = global_addr @weak
+    v3 = load.i32 v2, align 4
+    v4 = global_addr @declared
+    v5 = load.i32 v4, align 4
+    v6 = global_addr @pointer
+    v7 = load.i64 v6, align 8
+    v8 = global_addr @thread
+    v9 = load.i32 v8, align 4
+    v10 = global_addr @short
+    v11 = load.i32 volatile v10, align 4
+    v12 = iconst.i64 2
+    v13 = ptr_add v10, v12
+    v14 = load.i32 v13, align 1
+    v15 = iadd.i32 v1, v3
+    v16 = iadd.i32 v5, v9
+    v17 = iadd.i32 v11, v14
+    v18 = iadd.i32 v15, v16
+    v19 = iadd.i32 v18, v17
+    v20 = zext.i64 v19
+    v21 = iadd.i64 v20, v7
+    return v21
+}
+";
+    assert_passes(&[Pass::Gvn], input, expected);
+}

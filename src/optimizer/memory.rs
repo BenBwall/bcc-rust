@@ -22,12 +22,16 @@ use super::{
 };
 use crate::{
     ir::{
+        Bits64,
         Block,
+        DllStorage,
         Entity,
         GlobalId,
+        GlobalInit,
         Inst,
         InstData,
         InstFlags,
+        Linkage,
         Module,
         Opcode,
         StackSlot,
@@ -71,6 +75,24 @@ impl<'s, 'm, 'ir> MemoryFacts<'s, 'm, 'ir> {
                 };
                 let result = draft.inst_result(inst).expect("a load defines a value");
                 let location = location(draft, key.addr, ty);
+                if let Some(bits) = self.aliases.initial_value(location, ty)
+                    && report.allow()
+                {
+                    match ty {
+                        | Type::F32 | Type::F64 => draft.replace_inst(
+                            inst,
+                            InstData::Const {
+                                opcode: Opcode::Fconst,
+                                ty,
+                                bits: Bits64::new(
+                                    u64::try_from(bits).expect("the value has at most 64 bits"),
+                                ),
+                            },
+                        ),
+                        | _ => draft.set_constant(inst, Constant::Int(ty, bits)),
+                    }
+                    return true;
+                }
                 let available = self.table.get(&key).copied().filter(|fact| {
                     self.writes[fact.generation..].iter().all(|write| {
                         write.is_some_and(|write| !self.aliases.may_alias(location, write))
@@ -286,6 +308,65 @@ impl<'s, 'm, 'ir> AliasCheck<'s, 'm, 'ir> {
             return a_start < b_end && b_start < a_end;
         }
         true
+    }
+
+    /// The value a load of `ty` at `location` reads when the location lies
+    /// in a constant global that this module defines: the little-endian
+    /// bytes of its initializer. A `constant` global is never written
+    /// (lowering marks the objects C makes it undefined to modify), so the
+    /// initializer is its value throughout the program. Only a definition
+    /// that the linker cannot replace by another qualifies (external or
+    /// internal linkage, as LLVM requires a definitive initializer), and
+    /// only bytes no relocation patches. Integer types of whole bytes and
+    /// `f32`/`f64` are read; other types are left to the load.
+    /// C99: §6.7.3 paragraph 5, p. 109; PDF p. 121.
+    fn initial_value(&self, location: Location, ty: Type) -> Option<u128> {
+        let Location {
+            base: Base::Global(global),
+            offset: Some(offset),
+            size,
+        } = self.canonical(location)
+        else {
+            return None;
+        };
+        let foldable = matches!(
+            ty,
+            Type::I8 | Type::I16 | Type::I32 | Type::I64 | Type::I128 | Type::F32 | Type::F64
+        );
+        let data = self.module.global(global);
+        if !foldable
+            || !data.constant
+            || data.thread_local
+            || !matches!(data.linkage, Linkage::External | Linkage::Internal)
+            || data.attributes.alias.is_some()
+            || data.attributes.dll == DllStorage::Import
+        {
+            return None;
+        }
+        let start = u64::try_from(offset).ok()?;
+        let end = start.checked_add(u64::from(size))?;
+        if end > data.size {
+            return None;
+        }
+        match data.init? {
+            | GlobalInit::Zero => Some(0),
+            | GlobalInit::Bytes { bytes, relocations } => {
+                let pointer = self.module.pointer_bytes();
+                if relocations.iter().any(|relocation| {
+                    relocation.offset < end
+                        && start < relocation.offset.saturating_add(relocation.size(pointer))
+                }) {
+                    return None;
+                }
+                let bytes = bytes.get(usize::try_from(start).ok()?..usize::try_from(end).ok()?)?;
+                Some(
+                    bytes
+                        .iter()
+                        .rev()
+                        .fold(0, |bits, &byte| (bits << 8) | u128::from(byte)),
+                )
+            },
+        }
     }
 
     /// The location with an alias global replaced by its target.

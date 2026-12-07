@@ -27,13 +27,31 @@
 //!    Disjoint bounds give `false` and `true`.
 //! 5. **Constant reassociation.** `iadd (iadd x, c1), c2` is `iadd x, c1 + c2`,
 //!    and likewise with either operation a subtraction.
+//! 6. **Comparison pairs.** Two comparisons of one pair of operands, integer or
+//!    floating, combined as in rule 4, are the one comparison that accepts the
+//!    relations both accept (or either), or a constant: `x < y && x > y` is
+//!    `false`, `x <= y || y < x` is `true`, and `x <= y && x != y` is `x < y`
+//!    (`compare.rs`, which gives the algebra and its NaN cases).
+//! 7. **Comparisons with a constant.** A zero extension compared with a
+//!    constant is a comparison of its operand, or decided when the constant is
+//!    outside the operand's range; `x + c1 == c2` is `x == c2 - c1`; and an
+//!    ordering comparison at the end of the range is decided, an `eq` or an
+//!    `ne` (`x <u 0` is `false`, `x >u 0` is `x != 0`).
+//! 8. **Decided floating comparisons.** A comparison with a NaN constant is
+//!    `true` for the unordered conditions and `false` for the ordered ones, and
+//!    the result of the C library's `fabs` is never less than zero. The
+//!    negation of an `fcmp` (rule 2) is its inverse condition.
 //!
 //! **Poison.** Each rewrite is poison exactly where the original is, or less:
 //! a comparison or extension is poison exactly when its operand is, and the
-//! two comparisons of a range check share their operand, so the `select`'s
-//! masking of its unchosen arm never hides a poison the other comparison
-//! would not also have. Reassociation drops `nsw` and `nuw`: a wrapping sum
-//! is defined wherever the original pair was.
+//! two comparisons of a range check or of a pair share their operands, so
+//! the `select`'s masking of its unchosen arm never hides a poison the other
+//! comparison would not also have. Reassociation drops `nsw` and `nuw`: a
+//! wrapping sum is defined wherever the original pair was.
+//!
+//! The floating rules (6 and 8, and the negation of an `fcmp`) do not apply
+//! in a module that keeps the floating exceptions (`-fsignaling-nans`),
+//! since each removes a comparison that could raise one.
 //!
 //! Each rewrite consumes one `allow()` for bisecting. New instructions are
 //! inserted just before the instruction they replace, and constants go into
@@ -42,6 +60,10 @@
 //! C99: §5.1.2.3 paragraph 5, pp. 13-14; PDF pp. 25-26; §6.5.13 and §6.5.14,
 //! pp. 89-90; PDF pp. 101-102 (`&&` and `||` yield 0 or 1, which lowering
 //! leaves as `i1` joins and selects for this pass).
+
+pub(super) mod compare;
+
+use compare::Facts;
 
 use super::{
     draft::{
@@ -53,17 +75,26 @@ use super::{
 };
 use crate::ir::{
     Block,
+    FuncId,
     InstData,
     InstFlags,
     IntCC,
+    Module,
     Opcode,
     Type,
     Value,
     ValueDef,
 };
 
-/// Combines one function. Returns whether it rewrote anything.
-pub(super) fn run(draft: &mut Draft<'_, '_>, report: &mut OptimizationReport) -> bool {
+/// Combines one function, `func` of `module`. Returns whether it rewrote
+/// anything.
+pub(super) fn run(
+    draft: &mut Draft<'_, '_>,
+    module: &Module<'_>,
+    func: FuncId,
+    report: &mut OptimizationReport,
+) -> bool {
+    let facts = Facts { module, func };
     let mut changed = false;
     for block in draft.reverse_post_order() {
         let mut index = 0;
@@ -73,7 +104,7 @@ pub(super) fn run(draft: &mut Draft<'_, '_>, report: &mut OptimizationReport) ->
             if draft.is_removed(inst) || draft.inst_constant(inst).is_some() {
                 continue;
             }
-            let Some(rewrite) = combine(draft, *draft.inst(inst)) else {
+            let Some(rewrite) = combine(draft, facts, *draft.inst(inst)) else {
                 continue;
             };
             if !report.allow() {
@@ -101,6 +132,18 @@ pub(super) fn run(draft: &mut Draft<'_, '_>, report: &mut OptimizationReport) ->
                             ty:     Type::I1,
                             flags:  InstFlags::empty(),
                             args:   [value, one],
+                        },
+                    );
+                },
+                | Rewrite::CompareConstant { cond, value, bits } => {
+                    let ty = draft.value_type(value);
+                    let constant = draft.add_constant(Constant::Int(ty, bits & ty.mask()));
+                    draft.replace_inst(
+                        inst,
+                        InstData::IntCompare {
+                            cond,
+                            ty,
+                            args: [value, constant],
                         },
                     );
                 },
@@ -168,7 +211,7 @@ pub(super) fn run(draft: &mut Draft<'_, '_>, report: &mut OptimizationReport) ->
 
 /// What an instruction becomes.
 #[derive(Clone, Copy, Debug)]
-enum Rewrite {
+pub(super) enum Rewrite {
     /// An existing value that dominates every use.
     Value(Value),
     /// A constant of the instruction's type.
@@ -179,6 +222,12 @@ enum Rewrite {
     Not(Value),
     /// `iadd value, bits`, without flags.
     AddConstant { value: Value, bits: u128 },
+    /// `icmp cond value, bits`, in the type of `value`.
+    CompareConstant {
+        cond:  IntCC,
+        value: Value,
+        bits:  u128,
+    },
     /// `icmp ule (isub value, low), span` when `inside`, else `ugt`.
     RangeCheck {
         value:  Value,
@@ -189,13 +238,17 @@ enum Rewrite {
 }
 
 /// The rewrite of an instruction with record `data`, if a rule applies.
-fn combine(draft: &Draft<'_, '_>, data: InstData) -> Option<Rewrite> {
+fn combine(draft: &Draft<'_, '_>, facts: Facts<'_, '_>, data: InstData) -> Option<Rewrite> {
     match data {
         | InstData::IntCompare {
             cond,
             ty,
             args: [a, b],
-        } => compare_boolean(draft, cond, ty, a, b),
+        } => compare_boolean(draft, facts, cond, ty, a, b)
+            .or_else(|| compare::integer(draft, cond, ty, a, b)),
+        | InstData::FloatCompare {
+            cond, args: [a, b], ..
+        } => compare::float(draft, facts, cond, a, b),
         | InstData::Binary {
             opcode: Opcode::Xor,
             ty: Type::I1,
@@ -206,18 +259,19 @@ fn combine(draft: &Draft<'_, '_>, data: InstData) -> Option<Rewrite> {
             if constant != 1 {
                 return None;
             }
-            not(draft, other)
+            not(draft, facts, other)
         },
         | InstData::Binary {
             opcode: opcode @ (Opcode::And | Opcode::Or),
             ty: Type::I1,
             args: [a, b],
             ..
-        } => range_check(draft, a, b, opcode == Opcode::And),
+        } => compare::relation_pair(draft, facts, a, b, opcode == Opcode::And)
+            .or_else(|| range_check(draft, a, b, opcode == Opcode::And)),
         | InstData::Select {
             ty,
             args: [cond, a, b],
-        } => select(draft, ty, cond, a, b),
+        } => select(draft, facts, ty, cond, a, b),
         | InstData::Binary {
             opcode: opcode @ (Opcode::Iadd | Opcode::Isub),
             ty,
@@ -231,6 +285,7 @@ fn combine(draft: &Draft<'_, '_>, data: InstData) -> Option<Rewrite> {
 /// Rule 1: a boolean, or its zero extension, compared with a constant.
 fn compare_boolean(
     draft: &Draft<'_, '_>,
+    facts: Facts<'_, '_>,
     cond: IntCC,
     ty: Type,
     a: Value,
@@ -254,7 +309,8 @@ fn compare_boolean(
     };
     match (cond, constant) {
         | (IntCC::Ne, 0) | (IntCC::Eq, 1) => Some(Rewrite::Value(boolean)),
-        | (IntCC::Eq, 0) | (IntCC::Ne, 1) => not(draft, boolean).or(Some(Rewrite::Not(boolean))),
+        | (IntCC::Eq, 0) | (IntCC::Ne, 1) =>
+            not(draft, facts, boolean).or(Some(Rewrite::Not(boolean))),
         // A zero extension of a boolean is neither 0 nor 1 only for other
         // constants: equality is false and inequality true.
         | (IntCC::Eq, _) => Some(Rewrite::Constant(0)),
@@ -265,13 +321,21 @@ fn compare_boolean(
 
 /// Rule 2: the negation of `value` without a new `xor`, if it has one: the
 /// inverse comparison, or the operand of a negation.
-fn not(draft: &Draft<'_, '_>, value: Value) -> Option<Rewrite> {
+fn not(draft: &Draft<'_, '_>, facts: Facts<'_, '_>, value: Value) -> Option<Rewrite> {
     match definition(draft, value)? {
         | InstData::IntCompare { cond, ty, args } => Some(Rewrite::Inst(InstData::IntCompare {
             cond: inverse(cond),
             ty,
             args,
         })),
+        // The inverse accepts a NaN operand exactly where the condition
+        // rejects it: `!(x < y)` is `fcmp uge`, not `fcmp oge`.
+        | InstData::FloatCompare { cond, ty, args } if facts.floats() =>
+            Some(Rewrite::Inst(InstData::FloatCompare {
+                cond: compare::inverse_float(cond),
+                ty,
+                args,
+            })),
         | InstData::Binary {
             opcode: Opcode::Xor,
             ty: Type::I1,
@@ -286,7 +350,14 @@ fn not(draft: &Draft<'_, '_>, value: Value) -> Option<Rewrite> {
 }
 
 /// Rules 3 and 4 for `select`.
-fn select(draft: &Draft<'_, '_>, ty: Type, cond: Value, a: Value, b: Value) -> Option<Rewrite> {
+fn select(
+    draft: &Draft<'_, '_>,
+    facts: Facts<'_, '_>,
+    ty: Type,
+    cond: Value,
+    a: Value,
+    b: Value,
+) -> Option<Rewrite> {
     let constant = |value| match draft.constant(value) {
         | Some(Constant::Int(_, bits)) => Some(bits),
         | _ => None,
@@ -294,13 +365,17 @@ fn select(draft: &Draft<'_, '_>, ty: Type, cond: Value, a: Value, b: Value) -> O
     if ty == Type::I1 {
         match (constant(a), constant(b)) {
             | (Some(1), Some(0)) => return Some(Rewrite::Value(draft.resolve(cond))),
-            | (Some(0), Some(1)) => return not(draft, cond).or(Some(Rewrite::Not(cond))),
+            | (Some(0), Some(1)) => return not(draft, facts, cond).or(Some(Rewrite::Not(cond))),
             | (_, Some(0)) =>
-                if let Some(rewrite) = range_check(draft, cond, a, true) {
+                if let Some(rewrite) = compare::relation_pair(draft, facts, cond, a, true)
+                    .or_else(|| range_check(draft, cond, a, true))
+                {
                     return Some(rewrite);
                 },
             | (Some(1), _) =>
-                if let Some(rewrite) = range_check(draft, cond, b, false) {
+                if let Some(rewrite) = compare::relation_pair(draft, facts, cond, b, false)
+                    .or_else(|| range_check(draft, cond, b, false))
+                {
                     return Some(rewrite);
                 },
             | _ => {},
@@ -424,6 +499,17 @@ fn bound(draft: &Draft<'_, '_>, value: Value) -> Option<Bound> {
         | (Some(Constant::Int(_, bits)), None) => (b, bits, swapped(cond)),
         | _ => return None,
     };
+    // Rule 7 writes a bound next to the end of a range as `ne`: `x >u 0`
+    // is `x != 0`. Each such constant is the end of one order.
+    let mask = ty.mask();
+    let (signed_min, signed_max) = (1 << (ty.bits() - 1), mask >> 1);
+    let cond = match (cond, constant) {
+        | (IntCC::Ne, 0) => IntCC::Ugt,
+        | (IntCC::Ne, bits) if bits == mask => IntCC::Ult,
+        | (IntCC::Ne, bits) if bits == signed_min => IntCC::Sgt,
+        | (IntCC::Ne, bits) if bits == signed_max => IntCC::Slt,
+        | _ => cond,
+    };
     let signed = matches!(cond, IntCC::Slt | IntCC::Sle | IntCC::Sgt | IntCC::Sge);
     let mut bound = Bound {
         value: draft.resolve(subject),
@@ -432,7 +518,6 @@ fn bound(draft: &Draft<'_, '_>, value: Value) -> Option<Bound> {
         kind: Side::AtLeast(0),
     };
     let (min, max) = bound.limits();
-    let mask = ty.mask();
     bound.kind = match cond {
         | IntCC::Sge | IntCC::Uge => Side::AtLeast(constant),
         | IntCC::Sle | IntCC::Ule => Side::AtMost(constant),
@@ -518,7 +603,7 @@ fn combine_branch(
 }
 
 /// The record defining `value`, if an unfolded instruction defines it.
-fn definition(draft: &Draft<'_, '_>, value: Value) -> Option<InstData> {
+pub(super) fn definition(draft: &Draft<'_, '_>, value: Value) -> Option<InstData> {
     let ValueDef::Result(inst) = draft.value_def(draft.resolve(value)) else {
         return None;
     };
@@ -530,7 +615,7 @@ fn definition(draft: &Draft<'_, '_>, value: Value) -> Option<InstData> {
 
 /// The non-constant operand and the constant of a pair with one integer
 /// constant.
-fn constant_operand(draft: &Draft<'_, '_>, a: Value, b: Value) -> Option<(Value, u128)> {
+pub(super) fn constant_operand(draft: &Draft<'_, '_>, a: Value, b: Value) -> Option<(Value, u128)> {
     match (draft.constant(a), draft.constant(b)) {
         | (None, Some(Constant::Int(_, bits))) => Some((draft.resolve(a), bits)),
         | (Some(Constant::Int(_, bits)), None) => Some((draft.resolve(b), bits)),
@@ -553,7 +638,7 @@ const fn inverse(cond: IntCC) -> IntCC {
     }
 }
 
-const fn swapped(cond: IntCC) -> IntCC {
+pub(super) const fn swapped(cond: IntCC) -> IntCC {
     match cond {
         | IntCC::Eq | IntCC::Ne => cond,
         | IntCC::Slt => IntCC::Sgt,

@@ -51,6 +51,7 @@ mod native_section_parity;
 mod native_shared_libraries;
 mod nested_functions;
 mod optimization_cli;
+mod optimizer_folds;
 mod overloadable;
 mod overloadable_abi;
 mod pedantic_options_cli;

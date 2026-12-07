@@ -22,9 +22,12 @@
 //! The identities, with the constant on either side of a commutative
 //! operation: `x+0`, `x-0`, `x*1`, `x&-1`, `x|0`, `x^0`, `x<<0`, `x>>0`,
 //! `x/1` and `ptr_add p, 0` give the operand; `x*0`, `x&0`, `x|-1`, `x-x`,
-//! `x^x` and `x%1` give a constant; `x&x` and `x|x` give `x`. Replacing a
-//! possibly-poison operand by a defined value only refines the program, which
-//! the poison rules allow.
+//! `x^x` and `x%1` give a constant; `x&x` and `x|x` give `x`. A shift of zero
+//! by any count (`0<<x`, `0>>x`) is zero and an arithmetic right shift of all
+//! ones (`-1>>x`) is all ones: a count of at least the width makes the shift
+//! poison, and so does a violated flag. Replacing a possibly-poison operand
+//! or result by a defined value only refines the program, which the poison
+//! rules allow.
 //!
 //! Floating-point operations are not folded in this prototype: exact folding
 //! needs target-faithful `f32`, `f64`, `f80` and `f128` arithmetic. A
@@ -259,6 +262,12 @@ fn identity(
             Some(Outcome::Value(a)),
         | Opcode::Iadd | Opcode::Or | Opcode::Xor if constant_a == Some(0) =>
             Some(Outcome::Value(b)),
+        // Zero shifted by any in-range count is zero, and an arithmetic shift
+        // of all ones keeps all ones; an out-of-range count gives poison,
+        // which the constant refines. The flags (`nsw`, `nuw`, `exact`) only
+        // add poison cases.
+        | Opcode::Shl | Opcode::Lshr | Opcode::Ashr if constant_a == Some(0) => Some(zero),
+        | Opcode::Ashr if constant_a == Some(ones) => Some(all_ones),
         | Opcode::Imul if constant_b == Some(1) => Some(Outcome::Value(a)),
         | Opcode::Imul if constant_a == Some(1) => Some(Outcome::Value(b)),
         | Opcode::Imul | Opcode::And if constant_a == Some(0) || constant_b == Some(0) =>

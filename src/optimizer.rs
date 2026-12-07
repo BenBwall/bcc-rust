@@ -268,6 +268,7 @@ fn optimize_function(
         return;
     };
     let mut draft = Draft::lift(&body, scratch);
+    draft.allow_float_compare_speculation(!module.signaling_nans());
     let mut state = Materialized {
         installed: false,
         stale:     options.drop_assumptions && drop_assumptions(&mut draft),
@@ -349,7 +350,7 @@ fn run_pass(
     let changed = match pass {
         | Pass::Inline => inline::run(draft, module, func, graph, report),
         | Pass::Fold => fold::run(draft, module.function_signature(func), report),
-        | Pass::Combine => combine::run(draft, report),
+        | Pass::Combine => combine::run(draft, module, func, report),
         | Pass::Dce => dce::run(draft, report),
         | Pass::SimplifyCfg => simplify_cfg::run(draft, report),
         | Pass::Gvn => gvn::run(draft, module, report),
