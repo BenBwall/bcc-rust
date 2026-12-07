@@ -24,7 +24,8 @@
 //!
 //! Each function's read-only constants follow it in `.rodata` (`.rdata` on
 //! COFF), 16 bytes each so that `xorps` may read them, and then its jump
-//! tables (`Emitter::jump_tables`).
+//! tables (`Emitter::jump_tables`); a COFF COMDAT function's tables come
+//! first, in its own section.
 //!
 //! An IR block label is the local symbol `.LBA<function>_<label>` at the
 //! block its address names; `block_addr` takes it RIP-relative, and global
@@ -394,6 +395,12 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
         } else {
             writeln!(self.out, "\t.seh_endproc")?;
         }
+        // A COFF COMDAT function's tables stay in its section, so they are
+        // written before the constants leave it.
+        let after_code = !self.elf && function.linkage.comdat();
+        if after_code {
+            self.jump_tables(id, func)?;
+        }
         if !func.constants.is_empty() {
             let section = if self.elf {
                 "\t.section\t.rodata"
@@ -414,6 +421,9 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
                 )?;
             }
         }
+        if after_code {
+            return Ok(());
+        }
         self.jump_tables(id, func)
     }
 
@@ -423,9 +433,12 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
     /// `IMAGE_REL_AMD64_REL32` against the code, resolved when the object is
     /// linked. They go in `.rodata` (`.rdata` on COFF). A table refers to
     /// its function's code, so it has to be discarded with a COMDAT
-    /// function: on ELF it joins the function's group, as LLVM's does
-    /// (System V gABI, "Section Groups"), and on COFF it follows the code
-    /// in the function's own section, where MSVC puts its tables.
+    /// function, or the linker meets a reference to a section it dropped:
+    /// on ELF it joins the function's group, as LLVM's does (System V gABI,
+    /// "Section Groups"), and on COFF it follows the code in the function's
+    /// own section, where MSVC puts its tables; the caller writes it there
+    /// before any other section starts (Microsoft Learn, "PE Format",
+    /// COMDAT sections).
     fn jump_tables(&mut self, id: FuncId, func: &MFunction<'_>) -> fmt::Result {
         if func.tables.iter().all(|table| table.entries.is_empty()) {
             return Ok(());
@@ -434,6 +447,7 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
         match (function.linkage.comdat(), self.elf) {
             | (true, true) =>
                 self.comdat_section(None, ".rodata", "a", false, Name(function.name))?,
+            // The function's section is still the current one.
             | (true, false) => {},
             | (false, true) => writeln!(self.out, "\t.section\t.rodata")?,
             | (false, false) => writeln!(self.out, "\t.section\t.rdata,\"dr\"")?,

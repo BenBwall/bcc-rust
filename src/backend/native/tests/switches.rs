@@ -3,6 +3,8 @@
 //! with Clang's assembler on them, which [`assembly`] checks), and what
 //! the allocator makes of the table's edges.
 
+use std::process::Command;
+
 use super::{
     assembly,
     assembly_with,
@@ -12,16 +14,26 @@ use super::{
     with_selection,
 };
 use crate::{
-    backend::native::{
-        isel::switch::{
-            MAX_ENTRIES_PER_CASE,
-            MIN_TABLE_CASES,
-            dense_runs,
-            start_after_widest_gap,
+    backend::{
+        llvm::{
+            OutputKind,
+            Toolchain,
         },
-        mir::{
-            MBlock,
-            MInst,
+        native::{
+            isel::switch::{
+                MAX_ENTRIES_PER_CASE,
+                MIN_TABLE_CASES,
+                dense_runs,
+                start_after_widest_gap,
+            },
+            mir::{
+                MBlock,
+                MInst,
+            },
+            object::{
+                encode,
+                encode_coff,
+            },
         },
     },
     ir::Entity,
@@ -29,6 +41,7 @@ use crate::{
         CodeOptions,
         Target,
     },
+    test_support::TempDir,
     util::bump::Bump,
 };
 
@@ -544,6 +557,172 @@ fn a_comdat_functions_table_is_discarded_with_it() {
             "{target:?}:\n{text}"
         );
         assert!(!text.contains(".rdata"), "{target:?}:\n{text}");
+    }
+}
+
+/// A COMDAT function with a table and floating-point constants (C's
+/// `inline double f(int, double)` for the MSVC target), which two objects
+/// define, and `caller`, which calls it.
+fn shared_function(caller: &str) -> String {
+    format!(
+        "abi lowered
+function @f(i32, f64) -> f64 linkonce {{
+block0(v0: i32, v1: f64):
+    switch v0, block1, [0: block2, 1: block3, 2: block4, 3: block5]
+block1:
+    v2 = fconst.f64 0x0000000000000000
+    return v2
+block2:
+    v3 = fneg.f64 v1
+    return v3
+block3:
+    return v1
+block4:
+    v4 = fconst.f64 0x3FF0000000000000
+    v5 = fadd.f64 v1, v4
+    return v5
+block5:
+    v6 = fconst.f64 0x3FF0000000000000
+    v7 = fsub.f64 v1, v6
+    return v7
+}}
+
+function @{caller}(i32, f64) -> f64 external {{
+block0(v0: i32, v1: f64):
+    v2 = call @f(v0, v1)
+    return v2
+}}
+"
+    )
+}
+
+/// The constants of a COMDAT function are in a section every object
+/// keeps, and its table is not: on COFF the table comes before the
+/// constants leave the function's section, on ELF it names the function's
+/// group.
+#[test]
+fn a_comdat_functions_table_stays_out_of_the_constants_section() {
+    let ir = shared_function("entry");
+    let text = assembly(&ir, Target::LinuxGnu);
+    assert!(
+        text.contains(
+            "\t.section\t.rodata.f,\"aG\",@progbits,f,comdat\n\t.p2align\t2\n.LJTI0_0:\n\t.long\t"
+        ),
+        "{text}"
+    );
+    for target in [Target::WindowsGnu, Target::WindowsMsvc] {
+        let text = assembly(&ir, target);
+        let table = text
+            .find("\t.seh_endproc\n\t.p2align\t2\n.LJTI0_0:\n\t.long\t")
+            .unwrap_or_else(|| panic!("{target:?}:\n{text}"));
+        let constants = text
+            .find("\t.section\t.rdata,\"dr\"\n\t.p2align\t4\n.L")
+            .unwrap_or_else(|| panic!("{target:?}:\n{text}"));
+        assert!(table < constants, "{target:?}:\n{text}");
+        // Nothing follows the constants but the caller.
+        assert_eq!(text.matches(".LJTI").count(), 6, "{target:?}:\n{text}");
+        assert_eq!(text.matches(".rdata").count(), 1, "{target:?}:\n{text}");
+    }
+}
+
+/// Two objects that define one COMDAT function with a table link: the
+/// linker keeps the first definition and discards the second with its
+/// table. A table left in the second object's `.rdata` (where the
+/// function's constants are) stopped `lld-link` with "relocation against
+/// symbol in discarded section". Linked from the direct objects and from
+/// the listings Clang assembles, for each target, with unreferenced
+/// sections collected on ELF.
+#[test]
+fn objects_sharing_a_comdat_function_with_a_table_link() {
+    for target in TARGETS {
+        let toolchain = Toolchain::bundled(match target {
+            | Target::LinuxGnu => Target::LinuxGnu,
+            // The MSVC selector avoids MinGW discovery on a Linux host.
+            | _ => Target::WindowsMsvc,
+        })
+        .unwrap();
+        let Some(linker) = linker(&toolchain, target) else {
+            eprintln!("skipping {target:?}: the bundled toolchain has no linker for it");
+            continue;
+        };
+        let directory = TempDir::new("jump-table-comdat");
+        for assembled in [false, true] {
+            let mut link = Command::new(linker.get_program());
+            _ = link.args(linker.get_args());
+            let image = directory.join(format!("linked-{assembled}"));
+            _ = match target {
+                | Target::WindowsMsvc => link.arg(format!("/out:{}", image.display())),
+                | _ => link.arg("-o").arg(&image),
+            };
+            for caller in ["other", "entry"] {
+                let text = assembly(&shared_function(caller), target);
+                let object = directory.join(format!("{caller}-{assembled}.o"));
+                if assembled {
+                    let listing = directory.join(format!("{caller}.s"));
+                    std::fs::write(&listing, &text).unwrap();
+                    toolchain
+                        .assemble(&listing, &object, target, OutputKind::Object)
+                        .unwrap();
+                } else {
+                    let arena = Bump::new();
+                    let bytes = if target == Target::LinuxGnu {
+                        encode(&text, &arena)
+                    } else {
+                        encode_coff(&text, target, &arena)
+                    };
+                    std::fs::write(&object, bytes.unwrap()).unwrap();
+                }
+                _ = link.arg(&object);
+            }
+            let linked = link.output().unwrap();
+            assert!(
+                linked.status.success(),
+                "{target:?} (assembled: {assembled}): {}",
+                String::from_utf8_lossy(&linked.stderr)
+            );
+            assert!(image.is_file(), "{target:?}");
+        }
+    }
+}
+
+/// The bundled LLD for `target` with the options of a freestanding link
+/// whose entry is `entry`, if the toolchain has one: `ld.lld` for ELF and
+/// MinGW, and `lld-link` for MSVC, which is `lld -flavor link` where only
+/// the generic driver is installed.
+fn linker(toolchain: &Toolchain, target: Target) -> Option<Command> {
+    let tool = |name: &str| {
+        let path = toolchain
+            .clang()
+            .with_file_name(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+        path.is_file().then(|| Command::new(path))
+    };
+    match target {
+        | Target::WindowsMsvc => {
+            let mut command = tool("lld-link").or_else(|| {
+                let mut generic = tool("lld")?;
+                _ = generic.args(["-flavor", "link"]);
+                Some(generic)
+            })?;
+            _ = command.args(["/entry:entry", "/subsystem:console", "/nodefaultlib"]);
+            Some(command)
+        },
+        | Target::WindowsGnu => {
+            let mut command = tool("ld.lld")?;
+            _ = command.args([
+                "-m",
+                "i386pep",
+                "--entry",
+                "entry",
+                "--subsystem",
+                "console",
+            ]);
+            Some(command)
+        },
+        | _ => {
+            let mut command = tool("ld.lld")?;
+            _ = command.args(["--entry", "entry", "--gc-sections"]);
+            Some(command)
+        },
     }
 }
 
