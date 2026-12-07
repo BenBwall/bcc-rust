@@ -924,8 +924,9 @@ the object's constant: in
 { .j = (union J){ .n = 1 }, .j.s.hi = 5 }` the selection of `s` zeroes the
 copied `n`, and selecting the same member keeps the copy's bytes. An
 automatic copy keeps its bytes for any member, as in Clang. Selections are
-kept by offset (`UnionSelections`), so a copy forgets those inside it by
-looking at no more offsets than it has bytes. Automatic emission keeps the coverage-indexed zero gaps and
+looked up by offset and union type at once (`UnionSelections`), and also
+listed by offset, so a copy forgets those inside it by looking at no more
+offsets than it has bytes. Automatic emission keeps the coverage-indexed zero gaps and
 evaluates each ranged `InitValueId` once, remembering its converted value;
 static emission maps the same leaves to bytes and relocations. The second
 current-object machine (`Walker`, `leaves`, its field-name designator search,

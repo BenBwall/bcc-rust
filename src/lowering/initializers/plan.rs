@@ -335,6 +335,8 @@ fn replay<'tu, 's>(
         }
     }
     close(&mut leaves, &mut open, 0);
+    #[cfg(test)]
+    STEPS.set(STEPS.get() + selected.looked_at());
     Ok((leaves, selected))
 }
 

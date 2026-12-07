@@ -26,6 +26,7 @@
 //! GNU extension: GCC manual, "Designated Initializers" (ranges).
 //! <https://gcc.gnu.org/onlinedocs/gcc/Designated-Inits.html>
 
+use hashbrown::hash_map::Entry;
 use rustc_hash::FxBuildHasher;
 
 use crate::{
@@ -210,35 +211,50 @@ pub(crate) struct InitValueId(pub(crate) u32);
 /// inside the subobject it replaces (§6.7.8p19). Lowering replays a plan
 /// with it, and semantic analysis resolves a flexible array member's extent.
 ///
-/// Selections are grouped by offset, so that forgetting those a copy
-/// replaces looks at no more offsets than the copy has bytes or the store
-/// has offsets with a selection: a copy of a small union after many
-/// selections elsewhere costs little.
+/// A selection is found by its offset and type at once, however many
+/// unions of other types begin at the offset. The unions with a selection
+/// are also listed by offset, so that forgetting those a copy replaces
+/// looks at no more offsets than the copy has bytes or the store has
+/// offsets with a selection: a copy of a small union after many selections
+/// elsewhere costs little.
 pub(crate) struct UnionSelections<'a> {
-    by_offset: ArenaMap<'a, u64, ArenaVec<'a, (usize, u32)>>,
+    /// The selected member of each union, by its offset and type index.
+    members:   ArenaMap<'a, (u64, usize), u32>,
+    /// The type indices of the unions at each offset that have a selection.
+    by_offset: ArenaMap<'a, u64, ArenaVec<'a, usize>>,
     arena:     &'a Bump,
+    /// Selections looked at, for the scaling tests.
+    #[cfg(test)]
+    looked_at: usize,
 }
 
 impl<'a> UnionSelections<'a> {
     pub(crate) fn new_in(arena: &'a Bump) -> Self {
         Self {
+            members: ArenaMap::with_hasher_in(FxBuildHasher, arena),
             by_offset: ArenaMap::with_hasher_in(FxBuildHasher, arena),
             arena,
+            #[cfg(test)]
+            looked_at: 0,
         }
     }
 
     /// Member `member` of the union of type `union` (its index) at `offset`
     /// is selected; returns the member selected before, if any.
     pub(crate) fn select(&mut self, offset: u64, union: usize, member: u32) -> Option<u32> {
-        let arena = self.arena;
-        let unions = self
-            .by_offset
-            .entry(offset)
-            .or_insert_with(|| ArenaVec::new_in(arena));
-        match unions.iter_mut().find(|(ty, _)| *ty == union) {
-            | Some((_, selected)) => Some(std::mem::replace(selected, member)),
-            | None => {
-                unions.push((union, member));
+        #[cfg(test)]
+        {
+            self.looked_at += 1;
+        }
+        match self.members.entry((offset, union)) {
+            | Entry::Occupied(mut selected) => Some(std::mem::replace(selected.get_mut(), member)),
+            | Entry::Vacant(entry) => {
+                _ = entry.insert(member);
+                let arena = self.arena;
+                self.by_offset
+                    .entry(offset)
+                    .or_insert_with(|| ArenaVec::new_in(arena))
+                    .push(union);
                 None
             },
         }
@@ -250,8 +266,15 @@ impl<'a> UnionSelections<'a> {
     /// does. Returns the selections and offsets it looked at, for the
     /// scaling tests.
     pub(crate) fn forget(&mut self, start: u64, end: u64, enclosing: &[TypeId]) -> usize {
-        let keep = |unions: &mut ArenaVec<'_, (usize, u32)>| {
-            unions.retain(|&(ty, _)| enclosing.iter().any(|union| union.index == ty));
+        let members = &mut self.members;
+        let mut keep = |offset: u64, unions: &mut ArenaVec<'_, usize>| {
+            unions.retain(|&ty| {
+                let kept = enclosing.iter().any(|union| union.index == ty);
+                if !kept {
+                    _ = members.remove(&(offset, ty));
+                }
+                kept
+            });
         };
         let bytes = end.saturating_sub(start);
         if bytes <= self.by_offset.len() as u64 {
@@ -260,7 +283,7 @@ impl<'a> UnionSelections<'a> {
                 work += 1;
                 if let Some(unions) = self.by_offset.get_mut(&offset) {
                     work += unions.len();
-                    keep(unions);
+                    keep(offset, unions);
                     if unions.is_empty() {
                         drop(self.by_offset.remove(&offset));
                     }
@@ -273,7 +296,7 @@ impl<'a> UnionSelections<'a> {
             work += 1;
             if (start..end).contains(&offset) {
                 work += unions.len();
-                keep(unions);
+                keep(offset, unions);
             }
             !unions.is_empty()
         });
@@ -291,16 +314,21 @@ impl<'a> UnionSelections<'a> {
         }
     }
 
+    /// The selections [`Self::select`] has looked at, for the scaling
+    /// tests.
+    #[cfg(test)]
+    pub(crate) fn looked_at(&self) -> usize {
+        self.looked_at
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
-        self.by_offset.is_empty()
+        self.members.is_empty()
     }
 
     /// Each selected member, with its union's offset and type index.
     pub(crate) fn iter(&self) -> impl Iterator<Item = (u64, usize, u32)> + '_ {
-        self.by_offset.iter().flat_map(|(&offset, unions)| {
-            unions
-                .iter()
-                .map(move |&(union, member)| (offset, union, member))
-        })
+        self.members
+            .iter()
+            .map(|(&(offset, union), &member)| (offset, union, member))
     }
 }

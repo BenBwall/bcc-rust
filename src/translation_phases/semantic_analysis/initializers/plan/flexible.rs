@@ -156,6 +156,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 }
             }
         }
+        #[cfg(test)]
+        for _ in 0..selected.looked_at() {
+            self.review_step(3);
+        }
         let Some(member) = live else {
             return Ok(None);
         };
