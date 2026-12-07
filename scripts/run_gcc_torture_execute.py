@@ -302,8 +302,11 @@ def target_option(options):
     Every arm's command and the manifest take the target from --target; a
     second one later on the command line would win in bcc and leave the
     manifest describing a survey that did not run.
+    A response file (`@file`) is refused with it: bcc's Clang personality
+    reads its options, which may name a target the runner cannot see.
     """
-    return next((option for option in options if re.fullmatch(r"--?target(?:=.*)?", option)), None)
+    return next((option for option in options
+                 if re.fullmatch(r"--?target(?:=.*)?", option) or option.startswith("@")), None)
 
 
 def select_arms(names):
@@ -444,7 +447,12 @@ def invoke(command, timeout, environment, cwd, memory_limit_mb=0):
     started = time.perf_counter()
     posix = os.name == "posix"
     if posix and memory_limit_mb > 0:
-        command = [sys.executable, "-c", LIMIT_LAUNCHER, str(memory_limit_mb), *map(str, command)]
+        # Python would add LC_CTYPE to a C-locale environment (PEP 538); the
+        # launcher restores the variable that turns that off before it execs.
+        coercion = environment.get("PYTHONCOERCECLOCALE")
+        environment = {**environment, "PYTHONCOERCECLOCALE": "0"}
+        command = [sys.executable, "-c", LIMIT_LAUNCHER, str(memory_limit_mb),
+                   "-" if coercion is None else "=" + coercion, *map(str, command)]
     process = subprocess.Popen(command, cwd=cwd, env=environment, stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE, stdin=subprocess.DEVNULL if posix else None,
                                start_new_session=posix)
@@ -499,18 +507,27 @@ def drain(process):
 # (subprocess's preexec_fn can deadlock there). Torture programs may recurse or
 # allocate without bound: the address-space limit turns that into a failed
 # allocation or a fault in the program, and no core file is written for a
-# program that aborts. A limit the survey inherited is never raised.
+# program that aborts. A limit the survey inherited is never raised. The
+# program must start as a direct launch would start it: Python ignores SIGPIPE
+# and SIGXFSZ, a disposition exec preserves, so both go back to their default
+# actions, and the environment is the caller's.
 LIMIT_LAUNCHER = """
-import os, resource, sys
+import os, resource, signal, sys
 size = int(sys.argv[1]) * 1024 * 1024
 inherited = [limit for limit in resource.getrlimit(resource.RLIMIT_AS) if limit != resource.RLIM_INFINITY]
 size = min([size, *inherited])
 resource.setrlimit(resource.RLIMIT_AS, (size, size))
 resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+signal.signal(signal.SIGXFSZ, signal.SIG_DFL)
+if sys.argv[2] == "-":
+    del os.environ["PYTHONCOERCECLOCALE"]
+else:
+    os.environ["PYTHONCOERCECLOCALE"] = sys.argv[2][1:]
 try:
-    os.execvp(sys.argv[2], sys.argv[2:])
+    os.execvp(sys.argv[3], sys.argv[3:])
 except OSError as error:
-    sys.exit(f"cannot start {sys.argv[2]}: {error}")
+    sys.exit(f"cannot start {sys.argv[3]}: {error}")
 """
 
 

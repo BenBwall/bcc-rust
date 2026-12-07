@@ -2,6 +2,7 @@
 
 import unittest
 import os
+import signal
 import subprocess
 from pathlib import Path
 import sys
@@ -134,7 +135,8 @@ class SourceOptionsTests(unittest.TestCase):
 
 
     def test_an_extra_compiler_option_cannot_name_a_target(self):
-        for option in ("--target=x86_64-pc-windows-msvc", "--target", "-target", "-target=x86_64-pc-windows-msvc"):
+        for option in ("--target=x86_64-pc-windows-msvc", "--target", "-target", "-target=x86_64-pc-windows-msvc",
+                       "@options.rsp"):
             self.assertEqual(target_option(["--compiler-identity=gcc", option]), option)
         self.assertIsNone(target_option(["--compiler-identity=gcc", "-DTARGET=1", "--targets"]))
         import run_gcc_torture_execute as survey
@@ -269,6 +271,25 @@ class ExecuteClassifierTests(unittest.TestCase):
         missing = invoke(["/nonexistent/program"], 20, os.environ, Path.cwd(), 64)
         self.assertEqual(missing["exit"], 1)
         self.assertIn("cannot start /nonexistent/program", missing["stderr"])
+
+    @unittest.skipUnless(sys.platform == "linux", "reads the ignored-signal mask from /proc")
+    def test_memory_limit_starts_the_program_as_a_direct_launch_does(self):
+        # The launcher is Python, which ignores SIGPIPE and SIGXFSZ and adds
+        # LC_CTYPE under the C locale; a capped program that raised SIGPIPE
+        # went on to exit 0, a failure recorded as a pass.
+        plain = {"PATH": os.environ.get("PATH", ""), "LANG": "C"}
+        for limit in (0, 64):
+            with self.subTest(limit=limit):
+                run = invoke(["sh", "-c", "kill -PIPE $$; echo survived"], 20, plain, Path.cwd(), limit)
+                self.assertEqual((run["exit"], run["stdout"]), (-signal.SIGPIPE, ""))
+                run = invoke(["sh", "-c", "grep SigIgn /proc/$$/status; env | grep -c -e ^LC_ -e ^PYTHONCOERCE"],
+                             20, plain, Path.cwd(), limit)
+                _, ignored, variables = run["stdout"].split()
+                self.assertEqual(int(ignored, 16) & (1 << signal.SIGPIPE - 1 | 1 << signal.SIGXFSZ - 1), 0)
+                self.assertEqual(variables, "0", run["stdout"])
+        kept = invoke(["sh", "-c", "echo $PYTHONCOERCECLOCALE"], 20, {**plain, "PYTHONCOERCECLOCALE": "warn"},
+                      Path.cwd(), 64)
+        self.assertEqual(kept["stdout"], "warn\n")
 
     @unittest.skipIf(os.name == "nt", "address-space limits are POSIX resource limits")
     def test_memory_limit_stops_a_program_that_allocates_without_bound(self):
