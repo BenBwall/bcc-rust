@@ -222,6 +222,347 @@ int main(void) { printf(\"%d\\n\", indirect(\"hi\")); return 0; }
         }
     }
 
+    /// Compiles the file `source` to the object `object` with `backend`
+    /// under `flags`.
+    fn object(flags: &[&str], backend: &str, source: &std::path::Path, object: &std::path::Path) {
+        let output = Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
+            .args([
+                "--target=x86_64-unknown-linux-gnu",
+                "-w",
+                "--backend",
+                backend,
+            ])
+            .args(flags)
+            .arg("-c")
+            .arg(source)
+            .arg("-o")
+            .arg(object)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{flags:?} {backend}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    /// Runs the host `gcc` with `arguments` in `directory`, which must
+    /// succeed.
+    fn host_gcc(directory: &std::path::Path, arguments: &[&str]) {
+        let output = Command::new("gcc")
+            .current_dir(directory)
+            .args(arguments)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "gcc {arguments:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    /// What the program `name` in `directory` prints.
+    fn printed(directory: &std::path::Path, name: &str) -> String {
+        let run = Command::new(directory.join(name))
+            .env("LD_LIBRARY_PATH", directory)
+            .output()
+            .unwrap();
+        assert_eq!(run.status.code(), Some(0), "{name}");
+        String::from_utf8(run.stdout).unwrap()
+    }
+
+    /// A load through a symbol that another module replaces reads that
+    /// module's object, optimized or not: a weak alias of an internal
+    /// constant that the program defines itself, and a constant array of a
+    /// shared library (`-fPIC`) that the executable defines too, whose
+    /// definition comes first in symbol lookup. Linked by the host `gcc`.
+    #[test]
+    fn a_replaced_definition_is_read_at_run_time() {
+        if !cfg!(all(target_os = "linux", target_arch = "x86_64"))
+            || Command::new("gcc").arg("--version").output().is_err()
+        {
+            return;
+        }
+        let directory = std::env::temp_dir().join(format!("folds-replaced-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let write = |name: &str, text: &str| {
+            let path = directory.join(name);
+            std::fs::write(&path, text).unwrap();
+            path
+        };
+        let alias = write(
+            "alias.c",
+            "static const int backing = 7;
+extern const int exposed __attribute__((weak, alias(\"backing\")));
+int get(void) { return exposed; }
+int own(void) { return backing; }
+",
+        );
+        _ = write(
+            "main.c",
+            "#include <stdio.h>
+const int exposed = 23;
+int get(void);
+int own(void);
+int main(void) { printf(\"%d %d %d\\n\", exposed, get(), own()); }
+",
+        );
+        let library = write(
+            "library.c",
+            "const int data[] = {7, 8};
+__attribute__((visibility(\"hidden\"))) const int kept[] = {5, 6};
+int get(void) { return data[1]; }
+int own(void) { return kept[1]; }
+",
+        );
+        _ = write(
+            "program.c",
+            "#include <stdio.h>
+const int data[] = {23, 24};
+int get(void);
+int own(void);
+int main(void) { printf(\"%d %d %d\\n\", data[1], get(), own()); }
+",
+        );
+        for backend in ["llvm", "native"] {
+            for flags in [&["--opt=none"][..], &["--passes=gvn"], &["--opt=bcc"]] {
+                let what = format!("{flags:?} {backend}");
+                object(flags, backend, &alias, &directory.join("alias.o"));
+                host_gcc(&directory, &["alias.o", "main.c", "-o", "aliased"]);
+                assert_eq!(printed(&directory, "aliased"), "23 23 7\n", "{what}");
+                let mut shared = flags.to_vec();
+                shared.push("-fPIC");
+                object(&shared, backend, &library, &directory.join("library.o"));
+                host_gcc(
+                    &directory,
+                    &["-shared", "library.o", "-o", "libreplaced.so"],
+                );
+                host_gcc(
+                    &directory,
+                    &["program.c", "-L.", "-lreplaced", "-o", "program"],
+                );
+                assert_eq!(printed(&directory, "program"), "24 24 6\n", "{what}");
+            }
+        }
+        // The loads the optimizer may fold are folded: the internal and the
+        // hidden constant.
+        for (flags, source, folded) in [
+            (&["--passes=gvn"][..], &alias, "iconst.i32 7"),
+            (&["--passes=gvn", "-fPIC"], &library, "iconst.i32 6"),
+        ] {
+            let ir = Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
+                .args(["--target=x86_64-unknown-linux-gnu", "-w", "--emit=ir"])
+                .args(flags)
+                .arg(source)
+                .output()
+                .unwrap();
+            let text = String::from_utf8_lossy(&ir.stdout);
+            assert!(text.contains(folded), "{text}");
+            assert_eq!(text.matches("load.i32").count(), 1, "{text}");
+        }
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    /// `__builtin_constant_p` never evaluates its operand, with or without
+    /// the optimizer: a loop on a null pointer in a statement expression
+    /// does not run, a `pure` function nothing defines is not called (the
+    /// program links), and the size expression of a variably modified type
+    /// does not increment. Such operands keep the front end's answer; GCC
+    /// and Clang at `-O1` print the same line.
+    #[test]
+    fn a_constant_query_never_evaluates_its_operand() {
+        const SOURCE: &str = "int printf(const char *, ...);
+extern int nowhere(int) __attribute__((pure));
+__attribute__((noinline)) int check(int *p) {
+    return __builtin_constant_p(({ while (*p) {} 1; }));
+}
+int (*volatile indirect)(int *) = check;
+__attribute__((noinline)) int divide(int x, int y) { return __builtin_constant_p(x / y); }
+int main(void) {
+    int a = 1;
+    int r = __builtin_constant_p(sizeof *(int (*)[++a])0);
+    printf(\"%d %d %d %d %d\\n\", indirect(0), __builtin_constant_p(nowhere(123)), r, a,
+           divide(1, 0));
+    return 0;
+}
+";
+        for identity in ["clang", "gcc"] {
+            let identity = format!("--compiler-identity={identity}");
+            for flags in [
+                &["--opt=none"][..],
+                &["--opt=bcc"],
+                &["--opt=bcc", "--opt-bisect-limit=0"],
+                &["--passes=inline,fold"],
+            ] {
+                let mut flags = flags.to_vec();
+                flags.push(&identity);
+                let mut arguments = flags.clone();
+                arguments.push("--interpret");
+                let interpreted = bcc(&arguments, SOURCE);
+                assert_eq!(
+                    interpreted.status.code(),
+                    Some(0),
+                    "{flags:?} {interpreted:?}"
+                );
+                assert_eq!(
+                    String::from_utf8_lossy(&interpreted.stdout),
+                    "0 0 0 1 0\n",
+                    "{flags:?}"
+                );
+                for (what, printed) in compiled("unevaluated", &flags, SOURCE) {
+                    assert_eq!(printed, "0 0 0 1 0\n", "{what}");
+                }
+            }
+        }
+    }
+
+    /// Which operands the optimizer is asked about, each in a function
+    /// inlined with a constant: arithmetic on parameters, the unit's own
+    /// objects and their members is answered late (1); an operand whose
+    /// evaluation could be observed or could fail keeps the front end's
+    /// zero, where GCC 13 and Clang 23 at `-O1` answer one for all of the
+    /// second line but the `pure` call (GCC: 0) and the object another
+    /// unit defines (both: 0).
+    #[test]
+    fn only_speculatable_operands_are_answered_late() {
+        const SOURCE: &str = "int printf(const char *, ...);
+static __attribute__((pure, noinline)) int sq(int v) { return v * v; }
+static const int own = 4;
+extern const int elsewhere;
+struct pair { int a, b; };
+#define Q(name, expr) static inline int name(int x) { return __builtin_constant_p(expr); }
+Q(q_plain, x * 2 + 1)
+Q(q_compare, (x < 3) | !x)
+Q(q_cast, (long)x << 2)
+Q(q_comma, (x, x + 1))
+Q(q_constant_divisor, x / 3 + x % 5)
+Q(q_static, own + x)
+static inline int q_member(int x) { struct pair s = { x, 2 }; return __builtin_constant_p(s.a); }
+static inline int q_float(double x) { return __builtin_constant_p(x); }
+Q(q_call, sq(x))
+Q(q_conditional, x ? 3 : 4)
+Q(q_and, x && 1)
+Q(q_divide, 100 / x)
+Q(q_extern, elsewhere + x)
+Q(q_statement, ({ x + 1; }))
+Q(q_expect, __builtin_expect(x, 1))
+static inline int q_load(const int *p) { return __builtin_constant_p(*p); }
+static inline int q_index(int x) { int a[2] = { x, 2 }; return __builtin_constant_p(a[0]); }
+int main(void) {
+    int local = 7;
+    printf(\"%d%d%d%d%d%d%d%d\\n\", q_plain(3), q_compare(3), q_cast(3), q_comma(3),
+           q_constant_divisor(3), q_static(3), q_member(3), q_float(2.0));
+    printf(\"%d%d%d%d%d%d%d%d%d\\n\", q_call(3), q_conditional(3), q_and(3), q_divide(5),
+           q_extern(3), q_statement(3), q_expect(3), q_load(&local), q_index(3));
+    return 0;
+}
+";
+        for identity in ["clang", "gcc"] {
+            let identity = format!("--compiler-identity={identity}");
+            for (opt, expected) in [
+                ("--opt=none", "00000000\n000000000\n"),
+                ("--opt=bcc", "11111111\n000000000\n"),
+            ] {
+                let flags = [identity.as_str(), opt];
+                let interpreted = bcc(&[flags[0], flags[1], "--interpret"], SOURCE);
+                assert_eq!(
+                    interpreted.status.code(),
+                    Some(0),
+                    "{flags:?} {interpreted:?}"
+                );
+                assert_eq!(
+                    String::from_utf8_lossy(&interpreted.stdout),
+                    expected,
+                    "{flags:?}"
+                );
+            }
+        }
+        // Where floating exceptions are observable, a floating operand is
+        // not computed for the query either.
+        for flag in ["-ftrapping-math", "-fsignaling-nans"] {
+            let interpreted = bcc(&["--opt=bcc", flag, "--interpret"], SOURCE);
+            assert_eq!(
+                String::from_utf8_lossy(&interpreted.stdout),
+                "11111110\n000000000\n",
+                "{flag}"
+            );
+        }
+    }
+
+    /// Closing the queries is lowering, not a rewrite: with no rewrite
+    /// allowed, or with a pass list that folds nothing, the answer is
+    /// zero and `x * 0`, which no answer decides, is still computed.
+    #[test]
+    fn closing_a_query_is_not_an_uncounted_optimization() {
+        const SOURCE: &str = "int g(int x) { return __builtin_constant_p(x) + x * 0; }\n";
+        for flags in [
+            &["--opt-bisect-limit=0"][..],
+            &["--passes=gvn"],
+            &["--passes=licm"],
+        ] {
+            let mut arguments = flags.to_vec();
+            arguments.extend(["--time-passes", "--emit=ir"]);
+            let output = bcc(&arguments, SOURCE);
+            assert!(output.status.success(), "{output:?}");
+            let text = String::from_utf8_lossy(&output.stdout);
+            let report = String::from_utf8_lossy(&output.stderr);
+            assert!(report.contains(" 0 rewrites"), "{flags:?}: {report}");
+            assert!(!text.contains("is_constant"), "{flags:?}: {text}");
+            assert!(text.contains("imul.i32"), "{flags:?}: {text}");
+        }
+        // The pipeline folds the product itself, and counts it.
+        let output = bcc(&["--opt=bcc", "--time-passes", "--emit=ir"], SOURCE);
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(!text.contains("imul.i32"), "{text}");
+        assert!(!String::from_utf8_lossy(&output.stderr).contains(", 0 rewrites"));
+    }
+
+    /// The floating exception flags are the program's to read under
+    /// `#pragma STDC FENV_ACCESS ON` or `-ftrapping-math`: a comparison the
+    /// program skips raises nothing (`spec`), and one it runs on a
+    /// signaling NaN raises invalid (`pair`), optimized or not. Clang at
+    /// `-O1` prints the same line under either.
+    #[test]
+    fn floating_exceptions_are_kept_where_the_program_may_read_them() {
+        const SOURCE: &str = "#include <fenv.h>
+#include <stdio.h>
+volatile double q = __builtin_nans(\"\");
+__attribute__((noinline)) int spec(int b, double x) { return b && x < 1.; }
+__attribute__((noinline)) int pair(double x, double y) { return x < y && x > y; }
+int main(void) {
+    feclearexcept(FE_INVALID);
+    int a = spec(0, q), ea = !!fetestexcept(FE_INVALID);
+    feclearexcept(FE_INVALID);
+    int b = pair(q, 0), eb = !!fetestexcept(FE_INVALID);
+    printf(\"%d %d %d %d\\n\", a, ea, b, eb);
+    return 0;
+}
+";
+        let pragma = format!("#pragma STDC FENV_ACCESS ON\n{SOURCE}");
+        for (source, mode) in [
+            (pragma.as_str(), &[][..]),
+            (SOURCE, &["-ftrapping-math"]),
+            (SOURCE, &["-fsignaling-nans"]),
+            (pragma.as_str(), &["--compiler-identity=gcc"]),
+        ] {
+            for opt in ["--opt=none", "--opt=bcc"] {
+                let mut flags = mode.to_vec();
+                flags.extend([opt, "-lm"]);
+                for (what, printed) in compiled("fenv", &flags, source) {
+                    assert_eq!(printed, "0 0 0 1\n", "{what}");
+                }
+            }
+        }
+        // Without either, the flags are not observable and both rewrites
+        // happen: no comparison is left in `pair`.
+        let ir = bcc(&["--opt=bcc", "--emit=ir"], SOURCE);
+        let text = String::from_utf8_lossy(&ir.stdout);
+        assert_eq!(text.matches("fcmp.f64").count(), 1, "{text}");
+        let ir = bcc(&["--opt=bcc", "--emit=ir"], &pragma);
+        let text = String::from_utf8_lossy(&ir.stdout);
+        assert_eq!(text.matches("fcmp.f64").count(), 3, "{text}");
+    }
+
     const FOLDS: &str = r"/* Each call of `removed` is in a branch an optimizing compiler decides
    without knowing the operands; nothing defines the function. */
 double fabs(double);
