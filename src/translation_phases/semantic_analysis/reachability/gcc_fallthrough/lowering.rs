@@ -512,7 +512,14 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         match branch {
             | Branch::Statement(statement) => self.gcc_lower_substatement(l, statement),
             | Branch::Expression(e) => self.gcc_lower_expression(l, e),
-            | Branch::Store(at) => l.sequence.push(Gimple::Statement { at, falls: true }),
+            | Branch::Store(e) => {
+                let at = if let E::Conditional(_) = e.kind {
+                    self.gcc_operator_place(e)
+                } else {
+                    GccLocation::point(first_token(e))
+                };
+                l.sequence.push(Gimple::Statement { at, falls: true });
+            },
             | Branch::Nothing | Branch::Empty => {},
             | Branch::Else(branch) => self.gcc_lower_if(
                 l,
@@ -995,9 +1002,10 @@ pub(super) enum Branch<'a, 'tu> {
     Statement(&'tu Statement<'tu>),
     /// An operand of a conditional expression whose value is not used.
     Expression(&'tu Expression<'tu>),
-    /// The store of a conditional expression's value in its temporary,
-    /// at the place given.
-    Store(GccLocation),
+    /// The store of a conditional expression's value in its temporary:
+    /// at the conditional's place for the conditional, and at the first
+    /// token of an operand for that operand.
+    Store(&'tu Expression<'tu>),
     /// No branch: the condition jumps past the other one itself.
     Nothing,
     /// A branch that holds nothing, after which GCC still jumps over the

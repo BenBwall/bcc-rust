@@ -148,14 +148,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                                 Some(Branch::Empty),
                             );
                         } else {
-                            let first =
-                                GccLocation::point(first_token(conditional.then_expression));
                             self.gcc_lower_if(
                                 l,
                                 at,
                                 Some(condition),
-                                Branch::Store(first),
-                                Some(Branch::Store(at)),
+                                Branch::Store(conditional.then_expression),
+                                Some(Branch::Store(inner)),
                             );
                         }
                     },
