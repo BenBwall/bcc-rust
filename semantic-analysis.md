@@ -1400,6 +1400,76 @@ after a tag's keyword move, so a system header's macro that spells the tag hides
 the warning for the rest of that line, and the initializer's own spelling does
 not matter.
 
+#### Implicit fallthrough
+
+`-Wimplicit-fallthrough` reports a `case` or `default` label that the code
+before it can run into (§6.8.4.2, printed pp. 134-135, PDF pp. 146-147), and
+checks where a `fallthrough` statement stands (C23 §6.7.13.6, printed
+pp. 146-147, PDF pp. 159-160). The compilers answer from different models, so
+`reachability/` holds one for each.
+
+Clang asks its control-flow graph (`DiagnoseSwitchLabelsFallthrough`): every
+`case` block and the function's entry are reachable, and a label warns if a
+reachable block other than the `switch` itself leads into its block without
+ending in a `fallthrough` statement. `reachability/fallthrough.rs` runs the
+reachability walk once more with every label reached, recording which
+statements start and end reachable, which conditions can be false, which loops
+and switches a reachable `break` leaves and which labels a reachable jump
+names. It then reads each label in source order with what leads to its start:
+the statements before it in its block (through null statements and empty
+blocks, which the graph does not hold), the edge of the condition that guards
+it, a `do` statement's back edge, or the empty block of a label right on it,
+which Clang takes for good. So an inner `switch` without `break` leads on only
+by its own edge and is quiet, code after a `return` is quiet, `if (0)` still
+warns by its false edge, and a label right after a user's label is never
+checked. A label carries the two notes only when no block that leads to it is
+annotated, the `fallthrough` one only if its own statements do not begin with
+`break`, and none inside a macro's expansion. A `fallthrough` statement no
+label's check read is an error once the labels are done; one outside any
+`switch`, or on a statement that is not empty, is an error where it stands.
+Reports come in Clang's block order, which is source order except that the
+label whose block holds a `switch` statement's condition follows that
+statement's own labels.
+
+GCC asks nothing of a graph. As it gimplifies a `switch` it reads the flat
+statement sequence the body became and looks at the statement left before each
+label, so `reachability/gcc_fallthrough.rs` reproduces GCC 13's lowering at
+`-O0` as far as the check reads it: an `if` as a conditional jump with
+artificial labels (and `shortcut_cond_expr`'s jumps for `&&` and `||`), loops
+with the body before the condition, a nested `switch` or a block with
+declarations as one scope, and an expression statement by its last evaluated
+part. A label warns when the statement before it may fall through or is a
+label a condition falls to, at that statement's or condition's place, with a
+note at the label; never when the label's statements begin with a jump (a
+`break`, a `goto`, a `return` without a value, a `while` or `for` loop), and
+code that cannot run counts like any other. GCC then checks that each
+`fallthrough` statement comes right before a `case` label, which no option
+controls, and rejects one outside every `switch` once it expands the
+functions. All of it is the middle end's, so it waits for the end of the unit,
+before what GCC says of the function's end, and `-fsyntax-only` says none of
+it.
+
+`reachability/fallthrough_comments.rs` holds the comments GCC takes for the
+statement, by the level of `-Wimplicit-fallthrough=`: the comment's whole text
+must match, and it marks only the label whose first token follows it with
+nothing but white space and other comments between. The text is read from the
+file between two adjacent parser tokens (`Context::text_before_token`), which
+the `'tu` arena keeps; nothing is lexed again, and a label a macro's expansion
+produced is never marked. Clang reads no comment.
+
+Known differences: a `fallthrough` statement inside a statement expression is
+not read, so Clang's misplacement error for one is missing; Clang's note names
+`__attribute__((fallthrough))` or, from C23 on, `[[fallthrough]]`, and never
+the user's macro that spells it (`getLastMacroWithSpelling`); Clang's
+`-Wunreachable-code-fallthrough`, GCC's `-Wattributes` checks of the
+attribute's form (a parameter, a repeat, a missing `;`) and Clang's errors for
+an argument or for the attribute on a declaration are not reported; GCC's note
+for a label a macro wrote is placed at the invocation; and an expression
+statement with no side effect lowers to nothing, where GCC still loads a
+global operand (`*p;`) and warns at it. The lowering is GCC 13.3's, the
+version measured, on the assumption that GCC 14 lowers these statements the
+same way.
+
 #### Format strings
 
 `format.rs` implements `-Wformat` and its groups for calls to the standard
@@ -1448,10 +1518,10 @@ typedef has it too; bcc keeps the attribute only on what declares it.
 
 #### Remaining backend and quality work
 
-- Optional fallthrough/missing-return warnings are
-  intentionally deferred. There is no CFG or claim of reachability analysis;
-  infinite loops, noreturn attributes, exhaustive switches and goto cycles
-  therefore receive no speculative fallthrough warnings.
+- `-Wreturn-type` and `-Wimplicit-fallthrough` answer from the reachability
+  walk and GCC's lowered statement sequence (see
+  [Implicit fallthrough](#implicit-fallthrough)); neither is a control-flow
+  graph a backend could use.
 - A backend still needs labels and branch targets, switch dispatch lowering,
   runtime VLA allocation/extent evaluation, automatic lifetime cleanup, return
   value lowering and a calling convention. The syntax and conversion graph remain

@@ -4420,8 +4420,8 @@ and `-Wextra` enables it from C99 on, before or after the standard option
 `-Wextra` and so the warning, which stays a warning, and the last of
 `-Wextra`, `-Wno-extra` and `-Werror=extra` decides. The other options
 `-Wextra` holds (`-Wsign-compare`, `-Wempty-body`,
-`-Wmissing-field-initializers`, `-Wtype-limits` and, with `-Wunused`, the
-parameter warnings) become errors under `-Werror=extra` unless a form of
+`-Wmissing-field-initializers`, `-Wtype-limits`, `-Wimplicit-fallthrough=`
+and, with `-Wunused`, the parameter warnings) become errors under `-Werror=extra` unless a form of
 their own came first, and a later `-Wno-error=` of one takes that back;
 `-Wno-error=extra` reaches none of them. Clang's `-Werror=extra` and
 `-Wno-error=extra` set each option of its group as the option's own forms
@@ -4446,6 +4446,33 @@ does not cover it; a `case` label's `?:` warns under Clang's overflow check here
 but not there; Clang's refusal of `struct { int b : 4; } t = { 1 << 40 };` is
 not modeled; and
 `int *p = (int *)(2147483647 + 1);` keeps a false `-Wint-to-pointer-cast`.
+
+## Implicit fallthrough (2026-12-07)
+
+`-Wimplicit-fallthrough` warns about a `case` or `default` label that the code
+before it can fall into (C99 §6.8.4.2; the `fallthrough` attribute is C23
+§6.7.13.6). Each identity enables and words it as its compiler does;
+[semantic-analysis.md](semantic-analysis.md#implicit-fallthrough) describes
+the two analyses.
+
+| | GCC | Clang |
+| --- | --- | --- |
+| Enabled by | `-Wextra`, `-Wimplicit-fallthrough`, `-Wimplicit-fallthrough=1` to `5`, `-Werror=extra`, `-Werror=implicit-fallthrough` | `-Wimplicit-fallthrough`, `-Weverything`; not `-Wall` or `-Wextra` |
+| Disabled by | `-Wno-implicit-fallthrough` or `-Wimplicit-fallthrough=0`, before or after `-Wextra`; `-w` | `-Wno-implicit-fallthrough`, `-w` |
+| Level | `=N` says which comments count: any at 1, `falls?[ \t-]*thr(ough\|u)` at 2, the listed spellings at 3 (the default) and by case at 4, none at 5 | none; `=N` is an unknown warning option |
+| Tag | `[-Wimplicit-fallthrough=]`, `[-Werror=implicit-fallthrough=]` | `[-Wimplicit-fallthrough]`, `[-Werror,-Wimplicit-fallthrough]` |
+| Words | `this statement may fall through` at the statement, `note: here` at the label | `unannotated fall-through between switch labels` at the label, with the notes `insert '__attribute__((fallthrough));' to silence this warning` (`[[fallthrough]];` from C23) and `insert 'break;' to avoid fall-through` |
+| Annotation | `__attribute__((fallthrough));`, `[[fallthrough]];`, `[[gnu::fallthrough]];`, or a comment | the same statements; `[[clang::fallthrough]]` is unknown in C, and no comment counts |
+| Misplaced statement | warning `attribute 'fallthrough' not preceding a case label or default label`, under no option; outside any `switch`, the error `invalid use of attribute 'fallthrough'` | errors `fallthrough annotation does not directly precede switch label` and `fallthrough annotation is outside switch statement` |
+| `-fsyntax-only` | says nothing: the middle end gives the warnings | unaffected |
+| Partly annotated functions | no such option | `-Wimplicit-fallthrough-per-function` alone warns only in a function that has a `fallthrough` statement |
+
+`#pragma GCC diagnostic` and `#pragma clang diagnostic` name the option as any
+other, read at the statement GCC reports and at the label Clang reports; a
+pragma naming `-Wextra` reaches it in GCC. A system header's labels are
+quiet. GCC's misplaced-statement warning is a `pedwarn` with no option:
+`-Werror` makes it an error tagged `[-Werror]`, and `-pedantic-errors` an
+error.
 
 ## An address's truth in a constant (2026-11-07)
 
