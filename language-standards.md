@@ -4590,3 +4590,14 @@ warnings themselves, GCC's `-Woverflow` on a folded most negative value,
 GCC's folding of `printf_unlocked ("")` and the like to nothing, its
 `-Wnonnull` on a null stream, and format checking of the `__*_chk`
 aliases.
+
+Known differences, which predate these builtins: an unknown or removed
+`__builtin_` name, such as GCC 15's `__builtin_uabs (-1)`, passes
+`-fsyntax-only` and fails only at lowering, since semantic analysis binds
+every unknown `__builtin_` name as an opaque builtin. Under the GCC
+identity a `static` definition after a call that declared the builtin
+implicitly (`fputs` called, then `static int fputs (...)`) is rejected for
+giving the name both internal and external linkage, where GCC accepts it.
+Under the Clang identities a declaration of a builtin's reserved name with
+an incompatible type (`int __builtin_vprintf (const char *, int);`) is
+accepted, where Clang reports conflicting types.
