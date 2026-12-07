@@ -1211,8 +1211,12 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
                 OperatorTokenType::OpeningCurlyBrace,
             )
             && !self.cursor.lookahead(1).is_some_and(|first| {
-                !matches!(first.kind, TokenType::Identifier)
-                    && (self.declaration_starter(first) || is_statement_keyword(first.kind))
+                // `__extension__` starts the first initializer as well as
+                // a declaration.
+                !matches!(
+                    first.kind,
+                    TokenType::Identifier | TokenType::Keyword(KeywordTokenType::Extension)
+                ) && (self.declaration_starter(first) || is_statement_keyword(first.kind))
             });
         let mut cast = false;
         if !starts_compound_literal {
