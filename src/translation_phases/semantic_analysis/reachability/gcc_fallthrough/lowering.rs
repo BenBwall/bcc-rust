@@ -11,6 +11,7 @@ use rustc_hash::FxBuildHasher;
 
 use super::{
     Lowering,
+    expressions::logical,
     sequence::{
         Gimple,
         LabelKind,
@@ -75,16 +76,29 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 // The scopes that begin after a declaration with a
                 // `cleanup` function, innermost last.
                 let mut cleanups: ArenaVec<'s, usize> = ArenaVec::new_in(self.scratch);
+                // Whether the statements so far may fall through, as GCC's
+                // front end asks before it adds a `break` or a `continue`.
+                let mut falls = true;
                 for item in items {
                     let declared = match *item {
+                        // GCC's parser drops a jump out after a statement
+                        // that cannot fall through (`c_finish_bc_stmt`).
+                        | BlockItem::Statement(child)
+                            if !falls && matches!(child.kind, S::Break | S::Continue) =>
+                            Declared::default(),
                         // A label may stand before a declaration.
                         | BlockItem::Statement(child) => {
+                            if !matches!(child.kind, S::Null) {
+                                falls = self.gcc_generic_falls(l, child);
+                            }
                             l.declared = Declared::default();
                             self.gcc_lower(l, child);
                             std::mem::take(&mut l.declared)
                         },
-                        | BlockItem::Declaration(declaration) =>
-                            self.gcc_lower_declaration(l, declaration),
+                        | BlockItem::Declaration(declaration) => {
+                            falls = true;
+                            self.gcc_lower_declaration(l, declaration)
+                        },
                         | BlockItem::FunctionDefinition(_) => Declared::default(),
                     };
                     effects.in_memory |= declared.in_memory;
@@ -261,6 +275,74 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
     }
 
+    /// GCC's `block_may_fallthru` of `statement` as its front end built
+    /// it, before folding and lowering: false after a jump, a call that
+    /// does not return, the assignment of such a call's value, or an `if`
+    /// both of whose branches are such; true of anything else, a loop or a
+    /// `switch` included. A null statement adds nothing to the list it
+    /// would end, which the caller skips.
+    /// GCC: `block_may_fallthru` in `tree.cc`; `c_block_may_fallthru` in
+    /// `c-objc-common.cc`.
+    fn gcc_generic_falls(&mut self, l: &mut Lowering<'s>, statement: &'tu Statement<'tu>) -> bool {
+        match statement.kind {
+            | S::Goto(_) | S::ComputedGoto(_) | S::Return(_) | S::Break | S::Continue => false,
+            | S::Compound { items } => {
+                let last = items.iter().rev().find(|item| match **item {
+                    | BlockItem::Statement(child) => !matches!(child.kind, S::Null),
+                    | BlockItem::Declaration(_) => true,
+                    | BlockItem::FunctionDefinition(_) => false,
+                });
+                match last.copied() {
+                    | Some(BlockItem::Statement(child)) => self.gcc_generic_falls(l, child),
+                    | _ => true,
+                }
+            },
+            | S::Label(_, child) | S::Case(_, child) | S::Default(child) =>
+                self.gcc_generic_falls(l, child),
+            | S::CaseRange(range) => self.gcc_generic_falls(l, range.statement),
+            | S::If {
+                then_statement,
+                else_statement,
+                ..
+            } =>
+                self.gcc_generic_falls(l, then_statement)
+                    || else_statement.is_none_or(|otherwise| self.gcc_generic_falls(l, otherwise)),
+            | S::Expression(slot) =>
+                slot_expression(slot).is_none_or(|e| self.gcc_generic_expression_falls(l, e)),
+            | _ => true,
+        }
+    }
+
+    /// [`Self::gcc_generic_falls`] of the expression statement `e`.
+    fn gcc_generic_expression_falls(
+        &mut self,
+        l: &mut Lowering<'s>,
+        e: &'tu Expression<'tu>,
+    ) -> bool {
+        let e = Self::without_parentheses(e);
+        match e.kind {
+            | E::Binary {
+                operator: B::Assignment,
+                right_expression,
+                ..
+            } => match Self::without_parentheses(right_expression).kind {
+                | E::Call {
+                    function_expression,
+                    ..
+                } => !self.gcc_callee_does_not_return(l, function_expression),
+                | _ => true,
+            },
+            | E::Call {
+                function_expression,
+                ..
+            } => !self.gcc_callee_does_not_return(l, function_expression),
+            | E::Conditional(conditional) =>
+                self.gcc_generic_expression_falls(l, conditional.then_expression)
+                    || self.gcc_generic_expression_falls(l, conditional.else_expression),
+            | _ => true,
+        }
+    }
+
     fn gcc_lower_case(
         &mut self,
         l: &mut Lowering<'s>,
@@ -374,25 +456,29 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         then: Branch<'_, 'tu>,
         otherwise: Option<Branch<'_, 'tu>>,
     ) {
-        let condition = condition.map(|e| self.gcc_folded_condition(e));
+        let condition = condition.map(|e| self.gcc_condition_operand(l, e));
+        // A condition that folds to a constant beside an operand it keeps
+        // evaluates that operand first.
+        let mut value = condition.and_then(|e| self.gcc_condition_truth(l, e));
         if let Some(e) = condition {
-            self.gcc_lower_operands(l, e);
+            if value.is_none()
+                && let Some(kept) = self.gcc_kept_truth(l, e)
+            {
+                self.gcc_lower_kept(l, e);
+                value = Some(kept);
+            } else {
+                self.gcc_lower_operands(l, e);
+            }
         }
-        let logical = condition.is_some_and(|e| {
-            matches!(
-                Self::without_parentheses(e).kind,
-                E::Binary {
-                    operator: B::LogicalAnd | B::LogicalOr,
-                    ..
-                }
-            )
-        });
-        let value = condition.and_then(|e| self.gcc_condition_truth(e));
+        let logical = condition.is_some_and(|e| logical(Self::without_parentheses(e)).is_some());
         if let (true, None, Some(e)) = (logical, value, condition) {
             self.gcc_lower_shortcut(l, e, at, then, otherwise);
             return;
         }
-        let nonzero = value == Some(true);
+        // The false label of a condition that is always true is one no
+        // branch reaches, unless an `else` with side effects follows it.
+        let nonzero = value == Some(true)
+            && otherwise.is_none_or(|otherwise| self.gcc_branch_is_empty(otherwise));
         let no = l.label();
         l.sequence.push(Gimple::Cond { no, at });
         let yes = l.label();
@@ -426,6 +512,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         match branch {
             | Branch::Statement(statement) => self.gcc_lower_substatement(l, statement),
             | Branch::Expression(e) => self.gcc_lower_expression(l, e),
+            | Branch::Store(at) => l.sequence.push(Gimple::Statement { at, falls: true }),
             | Branch::Nothing | Branch::Empty => {},
             | Branch::Else(branch) => self.gcc_lower_if(
                 l,
@@ -437,23 +524,27 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
     }
 
-    /// Whether GCC's tree for `branch` has no side effect, so that it
-    /// lowers to nothing.
+    /// Whether GCC's tree for `branch` has no side effect
+    /// (`TREE_SIDE_EFFECTS`), so that it lowers to nothing.
     fn gcc_branch_is_empty(&self, branch: Branch<'_, 'tu>) -> bool {
-        fn empty(statement: &Statement<'_>) -> bool {
-            match statement.kind {
-                | S::Null => true,
-                | S::Compound { items } => items
-                    .iter()
-                    .all(|item| matches!(*item, BlockItem::Statement(child) if empty(child))),
-                | _ => false,
-            }
-        }
         match branch {
-            | Branch::Statement(statement) => empty(statement),
+            | Branch::Statement(statement) => self.gcc_statement_is_empty(statement),
             | Branch::Expression(e) => !self.computes_more(e, true),
             | Branch::Nothing | Branch::Empty => true,
-            | Branch::Else(_) => false,
+            | Branch::Store(_) | Branch::Else(_) => false,
+        }
+    }
+
+    /// [`Self::gcc_branch_is_empty`] of a statement: a null one, an
+    /// expression statement without side effect, or a block of such.
+    fn gcc_statement_is_empty(&self, statement: &'tu Statement<'tu>) -> bool {
+        match statement.kind {
+            | S::Null => true,
+            | S::Expression(slot) => slot_expression(slot).is_none_or(|e| !self.computes_more(e, true)),
+            | S::Compound { items } => items.iter().all(|item| {
+                matches!(*item, BlockItem::Statement(child) if self.gcc_statement_is_empty(child))
+            }),
+            | _ => false,
         }
     }
 
@@ -468,22 +559,52 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         then: Branch<'_, 'tu>,
         otherwise: Option<Branch<'_, 'tu>>,
     ) {
-        // Without an `else`, `if (a && b) c` is `if (a) if (b) c`.
+        // Without an `else`, `if (a && b && c) d` is `if (a) if (b) if (c)
+        // d`, each `if` but the first at the operator before its operand,
+        // with a label of its own after it that no branch reaches when its
+        // operand is a constant true.
         if otherwise.is_none()
-            && let E::Binary {
-                operator: B::LogicalAnd,
-                left_expression,
-                right_expression,
-            } = Self::without_parentheses(e).kind
+            && matches!(
+                logical(Self::without_parentheses(e)),
+                Some((B::LogicalAnd, ..))
+            )
         {
-            let inner_at = self.gcc_operator_place(Self::without_parentheses(e));
-            let no = l.label();
-            self.gcc_lower_condition(l, left_expression, None, Some(no), at, false);
-            let inner = l.label();
-            self.gcc_lower_condition(l, right_expression, None, Some(inner), inner_at, false);
+            let mut operands = ArenaVec::new_in(self.scratch);
+            let mut node = e;
+            loop {
+                let inner = Self::without_parentheses(self.gcc_folded_condition(l, node));
+                match self.gcc_split_condition(l, inner) {
+                    | Some((B::LogicalAnd, left, right)) => {
+                        operands.push((right, self.gcc_operator_place(inner)));
+                        node = left;
+                    },
+                    | _ => {
+                        operands.push((inner, at));
+                        break;
+                    },
+                }
+            }
+            let mut labels = ArenaVec::with_capacity_in(operands.len(), self.scratch);
+            while let Some((operand, place)) = operands.pop() {
+                let no = l.label();
+                let operand = self.gcc_condition_operand(l, operand);
+                let unused = if self
+                    .gcc_split_condition(l, Self::without_parentheses(operand))
+                    .is_some()
+                {
+                    self.gcc_lower_condition(l, operand, None, Some(no), place, false);
+                    false
+                } else {
+                    let value = self.gcc_lower_leaf_condition(l, operand);
+                    l.sequence.push(Gimple::Cond { no, at: place });
+                    value == Some(true)
+                };
+                labels.push((no, unused));
+            }
             self.gcc_lower_branch(l, then);
-            l.push_label(inner, false);
-            l.push_label(no, false);
+            while let Some((no, unused)) = labels.pop() {
+                l.push_label(no, unused);
+            }
             return;
         }
         // Without a `then`, `if (a || b); else d` is `if (a); else if (b);
@@ -541,7 +662,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         condition: &'tu Expression<'tu>,
         branch: Branch<'_, 'tu>,
     ) {
-        let condition = self.gcc_folded_condition(condition);
+        let condition = self.gcc_folded_condition(l, condition);
         self.gcc_lower_operands(l, condition);
         let no = l.label();
         self.gcc_lower_condition(l, condition, None, Some(no), at, true);
@@ -552,13 +673,24 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// GCC's statements for `statement` as the body of an `if` or a loop,
     /// where its parser does not read `[[fallthrough]];` as the statement
     /// it is as a block item ([`Analyzer::note_fallthrough_body`]).
+    /// A conditional expression with no side effect is no statement there,
+    /// though one in a list of block items stores its value.
     fn gcc_lower_substatement(&mut self, l: &mut Lowering<'s>, statement: &'tu Statement<'tu>) {
+        if let S::Expression(slot) = statement.kind
+            && let Some(e) = slot_expression(slot)
+            && let E::Conditional(_) = self.gcc_relocated_operand(e).kind
+            && !self.computes_more(e, true)
+        {
+            return;
+        }
         self.gcc_lower(l, statement);
     }
 
     /// GCC's `shortcut_cond_r`: jumps to `yes` if `e` is true and to `no`
     /// if it is false, falling through for the one that is `None`; for the
     /// negation of `e` if `negated`, where `&&` and `||` change places.
+    /// The operands are lowered from a stack of work, so that a chain of
+    /// `&&` and `||` of any length takes no native frame per operand.
     fn gcc_lower_condition(
         &mut self,
         l: &mut Lowering<'s>,
@@ -568,48 +700,132 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         at: GccLocation,
         negated: bool,
     ) {
-        let inner = Self::without_parentheses(self.gcc_folded_condition(e));
-        let E::Binary {
-            operator: operator @ (B::LogicalAnd | B::LogicalOr),
-            left_expression,
-            right_expression,
-        } = inner.kind
-        else {
-            // The arm without a target gets a label right after.
-            let fresh = l.label();
-            l.sequence.push(Gimple::Cond {
-                no: no.unwrap_or(fresh),
-                at,
-            });
-            if yes.is_none() || no.is_none() {
-                l.push_label(fresh, false);
-            }
-            return;
-        };
-        let inner_at = self.gcc_operator_place(inner);
-        // `&&`, or the negation of `||`: both operands must hold.
-        let both = if negated {
-            operator == B::LogicalOr
-        } else {
-            operator == B::LogicalAnd
-        };
-        if both {
-            let local = no.is_none().then(|| l.label());
-            let no = no.or(local);
-            self.gcc_lower_condition(l, left_expression, None, no, at, negated);
-            self.gcc_lower_condition(l, right_expression, yes, no, inner_at, negated);
-            if let Some(local) = local {
-                l.push_label(local, false);
-            }
-        } else {
-            let local = yes.is_none().then(|| l.label());
-            let yes = yes.or(local);
-            self.gcc_lower_condition(l, left_expression, yes, None, at, negated);
-            self.gcc_lower_condition(l, right_expression, yes, no, inner_at, negated);
-            if let Some(local) = local {
-                l.push_label(local, false);
+        let mut work = ArenaVec::new_in(self.scratch);
+        work.push(ConditionWork::Condition { e, yes, no, at });
+        while let Some(item) = work.pop() {
+            let (e, yes, no, at) = match item {
+                | ConditionWork::Label(id) => {
+                    l.push_label(id, false);
+                    continue;
+                },
+                | ConditionWork::Condition { e, yes, no, at } => (e, yes, no, at),
+            };
+            let inner = Self::without_parentheses(self.gcc_condition_operand(l, e));
+            let Some((operator, left_expression, right_expression)) =
+                self.gcc_split_condition(l, inner)
+            else {
+                // The arm without a target gets a label right after, which
+                // no branch reaches if it is the false one of a condition
+                // that is always true.
+                let value = self.gcc_lower_leaf_condition(l, inner);
+                let fresh = l.label();
+                l.sequence.push(Gimple::Cond {
+                    no: no.unwrap_or(fresh),
+                    at,
+                });
+                if yes.is_none() || no.is_none() {
+                    l.push_label(fresh, no.is_none() && !negated && value == Some(true));
+                }
+                continue;
+            };
+            let inner_at = self.gcc_operator_place(inner);
+            // `&&`, or the negation of `||`: both operands must hold.
+            let both = if negated {
+                operator == B::LogicalOr
+            } else {
+                operator == B::LogicalAnd
+            };
+            // The left operand first, then the right, then the label made
+            // for the arm without a target.
+            if both {
+                let local = no.is_none().then(|| l.label());
+                let no = no.or(local);
+                if let Some(local) = local {
+                    work.push(ConditionWork::Label(local));
+                }
+                work.push(ConditionWork::Condition {
+                    e: right_expression,
+                    yes,
+                    no,
+                    at: inner_at,
+                });
+                work.push(ConditionWork::Condition {
+                    e: left_expression,
+                    yes: None,
+                    no,
+                    at,
+                });
+            } else {
+                let local = yes.is_none().then(|| l.label());
+                let yes = yes.or(local);
+                if let Some(local) = local {
+                    work.push(ConditionWork::Label(local));
+                }
+                work.push(ConditionWork::Condition {
+                    e: right_expression,
+                    yes,
+                    no,
+                    at: inner_at,
+                });
+                work.push(ConditionWork::Condition {
+                    e: left_expression,
+                    yes,
+                    no: None,
+                    at,
+                });
             }
         }
+    }
+
+    /// The operator and operands of the condition `e` if it is an `&&` or
+    /// an `||` that `shortcut_cond_expr` splits: one that folding leaves
+    /// as it is, not one it makes a constant beside the operand it keeps
+    /// ([`Self::gcc_kept_truth`]).
+    fn gcc_split_condition(
+        &self,
+        l: &mut Lowering<'s>,
+        e: &'tu Expression<'tu>,
+    ) -> Option<(B, &'tu Expression<'tu>, &'tu Expression<'tu>)> {
+        logical(e).filter(|_| self.gcc_kept_truth(l, e).is_none())
+    }
+
+    /// The condition `e` as the gimplifier reads it, after the folding of
+    /// its operands ([`Self::gcc_folded_condition`]): the left operands of
+    /// a comma are statements before it (`gimplify_compound_expr`).
+    fn gcc_condition_operand(
+        &mut self,
+        l: &mut Lowering<'s>,
+        e: &'tu Expression<'tu>,
+    ) -> &'tu Expression<'tu> {
+        let mut e = self.gcc_folded_condition(l, e);
+        while let E::Binary {
+            operator: B::Comma,
+            left_expression,
+            right_expression,
+        } = Self::without_parentheses(e).kind
+        {
+            self.gcc_lower_expression(l, left_expression);
+            e = self.gcc_folded_condition(l, right_expression);
+        }
+        e
+    }
+
+    /// The statements before the conditional jump of the condition `e`,
+    /// which is neither `&&` nor `||`, and the constant it folds to, if
+    /// it does.
+    fn gcc_lower_leaf_condition(
+        &mut self,
+        l: &mut Lowering<'s>,
+        e: &'tu Expression<'tu>,
+    ) -> Option<bool> {
+        if let Some(value) = self.gcc_condition_truth(l, e) {
+            return Some(value);
+        }
+        let kept = self.gcc_kept_truth(l, e);
+        if kept.is_some() {
+            self.gcc_lower_kept(l, e);
+        }
+        kept
     }
 
     /// GCC's `genericize_c_loop`: the body first, then the condition,
@@ -625,8 +841,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         condition_first: bool,
     ) {
         let written = condition.and_then(slot_expression);
-        let condition = written.map(|e| self.gcc_folded_condition(e));
-        let value = condition.and_then(|e| self.gcc_condition_truth(e));
+        let condition = written.map(|e| self.gcc_folded_condition(l, e));
+        let value = condition.and_then(|e| self.gcc_condition_truth(l, e));
         let never = value == Some(false);
         let always = condition.is_none() || value == Some(true);
         let (top, entry, exit, next) = (l.label(), l.label(), l.label(), l.label());
@@ -650,7 +866,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
         l.breaks.push((exit, never && condition_first));
         l.continues.push((next, false));
-        self.gcc_lower(l, body);
+        self.gcc_lower_substatement(l, body);
         let continued = l.continues.pop().is_some_and(|target| target.1);
         let broken = l.breaks.pop().is_some_and(|target| target.1);
         if continued {
@@ -779,6 +995,9 @@ pub(super) enum Branch<'a, 'tu> {
     Statement(&'tu Statement<'tu>),
     /// An operand of a conditional expression whose value is not used.
     Expression(&'tu Expression<'tu>),
+    /// The store of a conditional expression's value in its temporary,
+    /// at the place given.
+    Store(GccLocation),
     /// No branch: the condition jumps past the other one itself.
     Nothing,
     /// A branch that holds nothing, after which GCC still jumps over the
@@ -795,4 +1014,16 @@ pub(super) struct ElseBranch<'a, 'tu> {
     condition: &'tu Expression<'tu>,
     at:        GccLocation,
     otherwise: &'a Branch<'a, 'tu>,
+}
+
+/// One step of [`Analyzer::gcc_lower_condition`].
+#[derive(Clone, Copy)]
+enum ConditionWork<'tu> {
+    Condition {
+        e:   &'tu Expression<'tu>,
+        yes: Option<u32>,
+        no:  Option<u32>,
+        at:  GccLocation,
+    },
+    Label(u32),
 }

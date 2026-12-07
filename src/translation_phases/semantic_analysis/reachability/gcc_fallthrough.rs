@@ -63,6 +63,7 @@ pub(in crate::translation_phases::semantic_analysis) use emission::{
     HeldFunction,
 };
 pub(in crate::translation_phases::semantic_analysis) use reporting::LateFallthrough;
+use rustc_hash::FxBuildHasher;
 use sequence::{
     Gimple,
     Switch,
@@ -113,6 +114,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             bindings:              None,
             declared:              lowering::Declared::default(),
             statement_expressions: marks.statement_expression(),
+            folded:                ArenaMap::with_hasher_in(FxBuildHasher, self.scratch),
         };
         self.gcc_lower(&mut lowering, body);
         // What is left outside every `switch` reaches GCC's expansion,
@@ -168,4 +170,7 @@ struct Lowering<'s> {
     /// Whether the function has a statement expression to look for in
     /// its expressions.
     statement_expressions: bool,
+    /// What folding made of each `&&` and `||` it was asked about, by the
+    /// expression's address.
+    folded:                ArenaMap<'s, usize, expressions::Folded>,
 }
