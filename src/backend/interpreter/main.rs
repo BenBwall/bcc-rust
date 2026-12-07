@@ -7,6 +7,7 @@ use super::{
     ObjectKind,
     RuntimeValue,
     Trap,
+    machine::HostCaller,
 };
 use crate::ir::{
     Align,
@@ -24,7 +25,7 @@ impl Machine<'_, '_, '_> {
         };
         let params = self.module.function_signature(func).params;
         if params.is_empty() {
-            return self.enter("main", &[]);
+            return self.enter("main", &[], HostCaller::Entry);
         }
         if params != [Type::I32, Type::Ptr] {
             return Err(Trap::BadEntry(EntryError::Arguments));
@@ -48,6 +49,6 @@ impl Machine<'_, '_, '_> {
                 self.memory.store(Type::Ptr, RuntimeValue::NULL, end, align)
             })
             .map_err(|_| Trap::BadEntry(EntryError::GlobalTooLarge))?;
-        self.enter("main", &[RuntimeValue::Int(1), argv])
+        self.enter("main", &[RuntimeValue::Int(1), argv], HostCaller::Entry)
     }
 }
