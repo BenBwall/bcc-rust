@@ -4135,26 +4135,47 @@ static initializer, which Clang and bcc refuse as no constant.
 
 GCC accepts a string literal as the initializer of a flexible array member
 below the outermost level of a static object; Clang accepts only the
-object's own member. Probed with GCC 14.4 and Clang 23.1.5, for
+object's own member. Probed with GCC 14.2 and Clang 23.1.5, for
 `struct A { int a; char b[]; };`:
 
 | | GCC 14 | Clang 23 |
 | --- | --- | --- |
 | `union { struct A a; char b[36]; } u = { { 1, "text" } };` (pr28865) | accepted; `-Wpedantic` "initialization of a flexible array member" | "initialization of flexible array member is not allowed" |
-| the same by brace elision (`{ 1, "text" }`), by a designator (`.a = { 1, "text" }`), in a structure's last member, in a union in a union, in a `static` local | accepted | error |
+| the same by brace elision (`{ 1, "text" }`), by a designator (`.a = { 1, "text" }`, `.a.b = "text"`), in a structure's last member, in a union in a union, in a `static` local | accepted | error |
+| the string in braces of its own (`{ { 1, { "text" } } }`, `.a.b = { "text" }`; C99 §6.7.8p14) | accepted | error |
 | a string longer than the enclosing object | accepted; the bytes are emitted past the symbol, whose size stays `sizeof` | error |
+| a later initializer that replaces the structure or selects another union member (`{ .a = { 1, "text" }, .a = { 2 } }`, `{ .a = { 1, "text" }, .x = 2 }`) | accepted; the string is discarded with the structure (§6.7.8p19) | error |
+| a later string, for the same member or one that begins elsewhere (`{ .a = { 1, "text" }, .b = { 2, { 3, "x" } } }`) | accepted; only the last is emitted, where its member begins | error |
 | a brace-enclosed list with elements (`{ { 1, { 'a' } } }`) | "initialization of flexible array member in a nested context" | error |
-| an array of such objects | the same error | error |
+| an array of such objects, or an array member of a union beside an accepted one (`union { struct A a; struct A v[1]; } u = { .v[0] = { 1, "text" } }`) | the same error | error |
 | an automatic object | "non-static initialization of a flexible array member" | error |
 | a structure that members follow (`struct { struct A a; int n; }`) | accepted, and the string overwrites what follows (the assembly has a negative `.zero`) | error |
 | a flexible array member directly in a union | error in GCC 14 ("flexible array member in union"), accepted from GCC 15 | accepted |
 
-Under the GCC identity bcc accepts the first three rows and gives the
-object the larger of its type's size and the string's end, so the symbol
-covers the bytes GCC emits past it; it refuses the others, including the
-structure that members follow. Under the other identities every row but
-the last stays an error. A flexible array member directly in a union is
-accepted under every identity, as before.
+Under the GCC identity bcc accepts the rows GCC accepts, with two deliberate
+differences:
+
+- **A structure that members follow is refused**, where GCC writes the string
+  over them. Whether members follow is decided on the path the initializer
+  takes: in `union { struct A a; struct { struct A inner; int after; } b; }`,
+  `.a` may take a string and `.b.inner` may not.
+- **The symbol's size covers the string.** The object gets the larger of its
+  type's size and the end of the string the last initializer leaves, so the
+  symbol covers the bytes GCC emits past it. GCC allocates none of them when
+  the object's image is all zero (`{ .a.b = { "" } }` is `sizeof` bytes of
+  `.bss`); bcc keeps the terminator.
+
+The bytes and `sizeof` are otherwise GCC's: a differential probe of 10,460
+generated initializers (nesting to three levels, anonymous members, arrays,
+trailing members; braced, brace-elided, designated, repeated and overriding
+designators, optional braces, empty, wide and concatenated strings; file
+scope, `static` locals, `const` and thread-local objects) found no other
+difference in what is accepted, in the emitted bytes, or in program output
+on the interpreter, LLVM and native arms. Under the other identities every
+row but the last stays an error. A flexible array member directly in a union
+is accepted under every identity, as before. A designator into the elements
+of the object's own member (`struct A a = { .b[0] = 'q' }`), which GCC
+accepts, stays Clang's error under every identity.
 
 ## Variably modified members (2026-10-31)
 

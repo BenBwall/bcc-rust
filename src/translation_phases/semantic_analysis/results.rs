@@ -149,7 +149,9 @@ pub(crate) struct BoundSiteFacts<'tu> {
     pub(crate) operand_evaluations: &'tu [&'tu Expression<'tu>],
 }
 
-/// The flexible array member a static object's initializer gives elements.
+/// The flexible array member a static object's initializer leaves with
+/// elements, once each initializer has overridden the ones before it; read
+/// from the object's finished placement plan.
 /// GNU extension: GCC manual, "Arrays of Length Zero".
 /// <https://gcc.gnu.org/onlinedocs/gcc/Zero-Length.html>
 /// C99: §6.7.2.1 paragraph 16, p. 103; PDF p. 115; §6.7.8 paragraph 19,
@@ -161,13 +163,13 @@ pub(crate) struct FlexibleArray {
     /// reaches after it. The object's storage ends with it, as GCC and
     /// Clang allocate it.
     pub(crate) completed: TypeId,
-    /// An array type with room for every element any initializer of the
-    /// member writes, including those a later one overrides, at least as
-    /// long as `completed`.
-    pub(crate) written:   TypeId,
     /// Where the member begins in the object: at the end of its own
     /// structure or, under GCC's rules, of a structure nested in it.
     pub(crate) offset:    u64,
+    /// Where the bytes the plan's operations write end, at or after the
+    /// completed member's end: elements a later list replaced may lie
+    /// beyond it.
+    pub(crate) written:   u64,
 }
 
 /// A resolved declaration occurrence, retained in lexical traversal order.
@@ -402,8 +404,8 @@ impl<'tu> SemanticTranslationUnit<'tu> {
     }
 
     /// The flexible array member that the initializer of static object
-    /// `binding` initializes. The object's storage extends to the end of its
-    /// completed array; its type and `sizeof` stay the object's.
+    /// `binding` leaves initialized. The object's storage extends to the end of
+    /// its completed array; its type and `sizeof` stay the object's.
     /// GNU extension: GCC manual, "Arrays of Length Zero".
     /// <https://gcc.gnu.org/onlinedocs/gcc/Zero-Length.html>
     pub(crate) fn flexible_array(&self, binding: usize) -> Option<FlexibleArray> {
@@ -416,18 +418,11 @@ impl<'tu> SemanticTranslationUnit<'tu> {
     /// and Clang allocate it. `None` for every other object, whose storage
     /// is its type's size.
     pub(crate) fn flexible_object_size(&self, binding: usize) -> Option<u64> {
-        let array = self.flexible_array(binding)?.completed;
-        self.flexible_extent(binding, array)
-    }
-
-    /// The bytes static object `binding` needs to hold its flexible array
-    /// member as type `array`, or its structure if that is larger.
-    fn flexible_extent(&self, binding: usize, array: TypeId) -> Option<u64> {
+        let flexible = self.flexible_array(binding)?;
         let ty = self.bindings.get(binding)?.ty;
         let size = self.types.layout(ty)?.size;
-        let offset = self.flexible_array(binding)?.offset;
-        let end = offset.checked_add(self.types.layout(array)?.size)?;
-        Some(size.max(end))
+        let array = self.types.layout(flexible.completed)?.size;
+        Some(size.max(flexible.offset.checked_add(array)?))
     }
 
     /// The ordinal of an expression's record, in expected O(1). Parentheses

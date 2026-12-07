@@ -187,6 +187,40 @@ int main(void) {
 }
 "#;
 
+/// GCC 14: a later initializer that replaces the structure, or selects
+/// another union member, discards the string (C99 §6.7.8p17 and p19), and
+/// a string written after it stands where its own member begins. The
+/// values and the emitted bytes are those of `gcc` 14.2.
+const OVERRIDDEN: &str = r#"
+int memcmp(const void *, const void *, __SIZE_TYPE__);
+struct A { int n; char s[]; };
+union U { struct A a; int n; };
+union V { struct A a; unsigned char bytes[16]; };
+union P { struct A a; struct { int pad; struct A a; } b; };
+union U other = { .a = { 1, "abcdef" }, .n = 2 };
+int after_other = 0x55aa55aa;
+union V again = { .a = { 1, "abcdef" }, .a = { 2 } };
+union U back = { .a = { 1, "abcdef" }, .n = 2, .a = { 3, "xy" } };
+union P moved = { .a = { 1, "abcdef" }, .b = { 2, { 3, "x" } } };
+union P moved_back = { .b = { 2, { 3, "abcdef" } }, .a = { 1, "x" } };
+union U shorter = { .a.s = "abcdef", .a.s = "x" };
+union U kept = { .a = { 1, "abcdef" }, .a.n = 9 };
+union V braced = { { 4, { "abc" } } };
+union U designated = { .a.s = { "abcdef" } };
+int main(void) {
+    if (other.n != 2 || after_other != 0x55aa55aa) return 1;
+    for (int i = 0; i < 16; i++) if (again.bytes[i] != (i == 0 ? 2 : 0)) return 2;
+    if (back.a.n != 3 || memcmp(back.a.s, "xy", 3)) return 3;
+    if (moved.b.pad != 2 || moved.b.a.n != 3 || memcmp(moved.b.a.s, "x", 2)) return 4;
+    if (moved_back.a.n != 1 || memcmp(moved_back.a.s, "x\0\0", 4)) return 5;
+    if (shorter.a.n || memcmp(shorter.a.s, "x", 2)) return 6;
+    if (kept.a.n != 9 || memcmp(kept.a.s, "abcdef", 7)) return 7;
+    if (braced.a.n != 4 || memcmp(braced.a.s, "abc", 4) || braced.bytes[8]) return 8;
+    if (designated.a.n || memcmp(designated.a.s, "abcdef", 7)) return 9;
+    return 0;
+}
+"#;
+
 fn gcc(target: Target) -> CompilerConfiguration {
     CompilerConfiguration::default()
         .with_target(target)
@@ -229,34 +263,79 @@ fn gcc_nested_flexible_array_strings_extend_static_objects_in_all_stages() {
 }
 
 #[test]
+fn gcc_overridden_nested_flexible_array_strings_leave_the_last_initializer() {
+    for target in [Target::LinuxGnu, Target::WindowsGnu, Target::WindowsMsvc] {
+        for (optimize, profile) in STAGES {
+            let actual = with_configured_module(
+                OVERRIDDEN,
+                target,
+                optimize,
+                profile,
+                gcc(target),
+                interpret,
+            );
+            assert_eq!(actual.0, 0, "{target:?} {optimize} {profile:?}");
+        }
+        with_configured_module(
+            OVERRIDDEN,
+            target,
+            false,
+            Profile::PreAbi,
+            gcc(target),
+            |module, _| {
+                let size = |name: &str| {
+                    module
+                        .globals()
+                        .find(|(_, global)| global.name == name)
+                        .map(|(_, global)| global.size)
+                };
+                // A replaced string leaves the object its type's size; one
+                // written afterwards ends it.
+                assert_eq!(size("other"), Some(4), "{module}");
+                assert_eq!(size("again"), Some(16), "{module}");
+                assert_eq!(size("back"), Some(7), "{module}");
+                assert_eq!(size("moved"), Some(10), "{module}");
+                assert_eq!(size("moved_back"), Some(8), "{module}");
+                assert_eq!(size("shorter"), Some(6), "{module}");
+                assert_eq!(size("kept"), Some(11), "{module}");
+                assert_eq!(size("braced"), Some(16), "{module}");
+                assert_eq!(size("designated"), Some(11), "{module}");
+            },
+        );
+    }
+}
+
+#[test]
 fn gcc_nested_flexible_array_strings_match_native_execution() {
     let Some(target) = host() else { return };
     let _toolchain = Toolchain::bundled(target).expect("the bundled LLVM toolchain");
     let directory = TempDir::new("nested-flexible-initializers");
-    for arm in ARMS {
-        let executable = directory.join(format!("nested-flexible-{}.exe", arm.name));
-        with_configured_module(
-            NESTED,
-            target,
-            arm.bcc,
-            Profile::PostAbi,
-            gcc(target),
-            |module, _| {
-                compile_module(
-                    module,
-                    &executable,
-                    LlvmOptions {
-                        opt: Some(arm.opt),
-                        disable_llvm_passes: arm.disable_llvm_passes,
-                        target,
-                        kind: OutputKind::Executable,
-                        code: crate::target::CodeOptions::default(),
-                        fast_math_runtime: false,
-                    },
-                )
-                .unwrap();
-            },
-        );
-        assert_eq!(run_native(&executable).0, 0, "{}", arm.name);
+    for (name, source) in [("nested", NESTED), ("overridden", OVERRIDDEN)] {
+        for arm in ARMS {
+            let executable = directory.join(format!("{name}-flexible-{}.exe", arm.name));
+            with_configured_module(
+                source,
+                target,
+                arm.bcc,
+                Profile::PostAbi,
+                gcc(target),
+                |module, _| {
+                    compile_module(
+                        module,
+                        &executable,
+                        LlvmOptions {
+                            opt: Some(arm.opt),
+                            disable_llvm_passes: arm.disable_llvm_passes,
+                            target,
+                            kind: OutputKind::Executable,
+                            code: crate::target::CodeOptions::default(),
+                            fast_math_runtime: false,
+                        },
+                    )
+                    .unwrap();
+                },
+            );
+            assert_eq!(run_native(&executable).0, 0, "{name} {}", arm.name);
+        }
     }
 }

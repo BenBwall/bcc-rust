@@ -171,7 +171,7 @@ pub(super) struct Unit<'a, 'tu, 'ir> {
     compound_literals: ArenaMap<'a, usize, GlobalId>,
     /// Static objects to define: global, type, initializer and, for a
     /// flexible array member the initializer fills, where the member
-    /// begins and the array type with room for every element it writes.
+    /// begins and where the bytes the initializer writes end.
     static_initializers: ArenaVec<
         'a,
         (
@@ -1937,15 +1937,12 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
         let length = usize::try_from(size).map_err(|_| {
             LoweringError::unsupported(Construct::StaticInitializer, initializer.source_vectors)
         })?;
-        // GNU: an initializer of a flexible array member that a later list
-        // or string replaces may write past the storage the replacement
-        // gives the member (§6.7.8p19). Those bytes are written into a
-        // longer buffer, which the replacement zeroes, and cut off.
+        // GNU: elements of a flexible array member that a later list
+        // replaces may lie past the storage the replacement gives the
+        // member (§6.7.8p19). Those bytes are written into a longer buffer,
+        // which the replacement zeroes, and cut off.
         let written = flexible
-            .and_then(|flexible| {
-                let array = self.sema.types.layout(flexible.written)?;
-                usize::try_from(flexible.offset.checked_add(array.size)?).ok()
-            })
+            .and_then(|flexible| usize::try_from(flexible.written).ok())
             .map_or(length, |written| written.max(length));
         // The initializer's bytes are held as one dense image, so an object
         // of 4 GiB or more is refused rather than exhausting memory.

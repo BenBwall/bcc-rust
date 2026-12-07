@@ -4,12 +4,17 @@
 //! and Clang, except that GCC lets a string initialize the member of a
 //! structure nested in a static object.
 
+use std::fmt::Write as _;
+
 use super::*;
-use crate::configuration::{
-    CStandard,
-    CompilerConfiguration,
-    CompilerIdentity,
-    ExtensionPolicy,
+use crate::{
+    configuration::{
+        CStandard,
+        CompilerConfiguration,
+        CompilerIdentity,
+        ExtensionPolicy,
+    },
+    translation_phases::ErrorSeverity,
 };
 
 /// A diagnostic's kind, line and column, and those of the source it
@@ -255,6 +260,7 @@ static struct S { int n; char t[]; } shorter = { .t = \"hello\", .t = \"x\" };";
 
 /// The errors of `source` and the storage size recorded for each object
 /// whose initializer fills a flexible array member, under `identity`.
+/// Clang's `-Winitializer-overrides` warnings are left out.
 fn nested(source: &str, identity: CompilerIdentity) -> (Vec<SemanticErrorKind>, Vec<u64>) {
     let mut result = (Vec::new(), Vec::new());
     with_configuration(
@@ -263,7 +269,9 @@ fn nested(source: &str, identity: CompilerIdentity) -> (Vec<SemanticErrorKind>, 
             .with_compiler_identity(identity),
         |context, s| {
             for error in context.take_pending_errors() {
-                if let TranslationError::Semantic(e) = error {
+                if error.severity() == ErrorSeverity::Error
+                    && let TranslationError::Semantic(e) = error
+                {
                     result.0.push(e.kind);
                 }
             }
@@ -347,6 +355,14 @@ fn gcc_refuses_other_nested_flexible_array_initializers() {
         // Members after the structure.
         "struct { struct A a; int n; } o = { { 2, \"mid\" }, 3 };",
         "struct { union B u; int n; } o = { { { 2, \"mid\" } }, 3 };",
+        // Both again in the union member the initializer selects, beside a
+        // member that would be accepted: the path taken decides.
+        "union { struct A a; struct A arr[1]; } o = { .arr[0] = { 1, \"abc\" } };",
+        "union { struct A a; struct { struct A inner; int after; } b; } o = { .b.inner = { 1, \
+         \"abcd\" } };",
+        // A string of another character kind, bare and in braces.
+        "union B o = { { 1, L\"wide\" } };",
+        "union B o = { { 1, { L\"wide\" } } };",
     ] {
         let source = format!("{PRELUDE}{object}");
         let (errors, sizes) = nested(&source, CompilerIdentity::Gcc);
@@ -359,4 +375,106 @@ fn gcc_refuses_other_nested_flexible_array_initializers() {
         );
         assert_eq!(sizes, [0_u64; 0], "{source}");
     }
+}
+
+/// C99 §6.7.8p14 lets braces enclose the string, as GCC 14 accepts them
+/// around a nested member's too, positional or designated.
+#[test]
+fn gcc_nested_flexible_strings_take_optional_braces() {
+    const PRELUDE: &str = "struct A { int a; char b[]; }; union B { struct A a; char b[16]; }; ";
+    for (object, size) in [
+        ("union B o = { { 1, { \"abc\" } } };", 16),
+        ("union B o = { .a.b = { \"abc\" } };", 16),
+        (
+            "union { struct A a; int x; } o = { .a = { .b = { \"abcdef\" } } };",
+            11,
+        ),
+    ] {
+        let source = format!("{PRELUDE}{object}");
+        assert_eq!(
+            nested(&source, CompilerIdentity::Gcc),
+            (vec![], vec![size]),
+            "{source}"
+        );
+    }
+}
+
+/// A later initializer for a subobject that holds the member overrides the
+/// string with the rest of the subobject (§6.7.8p19; for a union, the whole
+/// member initialized before, §6.7.8p17), so the object ends as the last
+/// initializer leaves it: with no string, or with the one written last,
+/// wherever its member begins. The sizes are those of the bytes GCC 14.2
+/// emits.
+#[test]
+fn gcc_nested_flexible_strings_follow_overriding_initializers() {
+    const PRELUDE: &str = "struct A { int a; char b[]; }; union U { struct A a; int n; }; union V \
+                           { struct A a; unsigned char bytes[16]; }; union P { struct A a; struct \
+                           { int pad; struct A a; } b; }; ";
+    for (object, sizes) in [
+        // Another union member, and the same structure again.
+        ("union U o = { .a = { 1, \"abcdef\" }, .n = 2 };", &[][..]),
+        ("union V o = { .a = { 1, \"abcdef\" }, .a = { 2 } };", &[]),
+        (
+            "struct { int k; union U u; } o = { .u.a = { 1, \"abcdef\" }, .u = { .n = 2 } };",
+            &[],
+        ),
+        // A string again after the replacement, shorter or elsewhere.
+        (
+            "union U o = { .a = { 1, \"abcdef\" }, .n = 2, .a = { 3, \"xy\" } };",
+            &[7],
+        ),
+        (
+            "union P o = { .a = { 1, \"abcdef\" }, .b = { 2, { 3, \"x\" } } };",
+            &[10],
+        ),
+        (
+            "union P o = { .b = { 2, { 3, \"abcdef\" } }, .a = { 1, \"x\" } };",
+            &[8],
+        ),
+        ("union U o = { .a.b = \"abcdef\", .a.b = \"x\" };", &[6]),
+        // What does not replace the structure keeps its string.
+        ("union U o = { .a = { 1, \"abcdef\" }, .a.a = 9 };", &[11]),
+        ("union U o = { .a.b = \"abcdef\", .a.a = 9 };", &[11]),
+    ] {
+        let source = format!("{PRELUDE}{object}");
+        assert_eq!(
+            nested(&source, CompilerIdentity::Gcc),
+            (vec![], sizes.to_vec()),
+            "{source}"
+        );
+    }
+}
+
+/// Whether a nested member may take its string is read off the path the
+/// initializer took to it, never searched for in the object's type: a
+/// union member the initializer leaves alone costs nothing, however many
+/// subobjects it has. Here it has 2^64, which a search of the type that
+/// stopped at the selected member only afterwards would have to visit.
+#[test]
+fn an_unselected_union_member_costs_a_nested_flexible_string_nothing() {
+    let mut source = String::from("struct A { int a; char b[]; }; union L0 { int x; }; ");
+    for level in 1..=64 {
+        let below = level - 1;
+        write!(source, "union L{level} {{ union L{below} x, y; }}; ").unwrap();
+    }
+    source.push_str("union { union L64 dead; struct A a; } o = { .a = { 1, \"abc\" } };");
+    assert_eq!(
+        nested(&source, CompilerIdentity::Gcc),
+        (vec![], vec![8]),
+        "{source}"
+    );
+}
+
+/// A range designator inside the object's own member repeats its element
+/// from the range's first element, while the member's extent follows the
+/// last (GNU "Designated Initializers").
+#[test]
+fn a_range_inside_the_own_member_extends_it_to_its_last_element() {
+    assert_eq!(
+        nested(
+            "struct F { int n; int v[]; }; static struct F f = { 1, { [1 ... 3] = 7 } };",
+            CompilerIdentity::Clang
+        ),
+        (vec![], vec![20])
+    );
 }

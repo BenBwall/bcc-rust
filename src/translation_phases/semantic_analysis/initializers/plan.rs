@@ -10,6 +10,10 @@
 //! GNU extension: GCC manual, "Designated Initializers" (ranges).
 //! <https://gcc.gnu.org/onlinedocs/gcc/Designated-Inits.html>
 
+mod flexible;
+
+use flexible::TailStep;
+
 use super::super::{
     Analyzer,
     BitRange,
@@ -41,27 +45,31 @@ use crate::{
 
 /// The operations of one initializer, before it is accepted.
 pub(super) struct PlanBuilder<'tu, 's> {
-    operations:       ArenaVec<'s, InitOperation<'tu>>,
-    values:           ArenaVec<'s, InitValue<'tu>>,
+    operations:   ArenaVec<'s, InitOperation<'tu>>,
+    values:       ArenaVec<'s, InitValue<'tu>>,
     /// Open range repeats: the operation, its offset adjustment and whether
     /// it has more than one element.
-    repeats:          ArenaVec<'s, (u32, u64, bool)>,
+    repeats:      ArenaVec<'s, (u32, u64, bool)>,
     /// Bytes from the subobjects the checker's cursors are at, the last
     /// element of each open range, to the first, where operations are stored.
-    shift:            u64,
+    shift:        u64,
     /// Open repeats with more than one element.
-    repeating:        u32,
-    /// Operations whose destination is the root array of unknown size, or the
-    /// flexible array member the object's own initializer fills; their types
-    /// are completed when the checker has seen every element.
-    root_patches:     ArenaVec<'s, u32>,
-    flexible_patches: ArenaVec<'s, u32>,
-    valid:            bool,
+    repeating:    u32,
+    /// Operations whose destination is the root array of unknown size; their
+    /// type is completed when the checker has seen every element.
+    root_patches: ArenaVec<'s, u32>,
+    /// What the operations do to the object's end and to a flexible array
+    /// member there, in their order ([`Analyzer::resolve_flexible`]).
+    tail:         ArenaVec<'s, TailStep>,
+    /// Whether an operation fills a flexible array member.
+    fills:        bool,
+    valid:        bool,
 }
 
 /// Where an initializer of an array of unknown size stores its elements:
-/// into the root object, into the flexible array member of the object's own
-/// structure, or nowhere, for an empty list of another flexible array member.
+/// into the root object, into a flexible array member the initializer may
+/// fill (a string of `extent` elements, or a list), or nowhere, for an empty
+/// list of another flexible array member.
 /// GNU extension: GCC manual, "Arrays of Length Zero".
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Completion {
@@ -78,14 +86,15 @@ impl<'tu, 's> PlanBuilder<'tu, 's> {
 
     pub(super) fn new_in(scratch: &'s Bump) -> Self {
         Self {
-            operations:       ArenaVec::new_in(scratch),
-            values:           ArenaVec::new_in(scratch),
-            repeats:          ArenaVec::new_in(scratch),
-            shift:            0,
-            repeating:        0,
-            root_patches:     ArenaVec::new_in(scratch),
-            flexible_patches: ArenaVec::new_in(scratch),
-            valid:            true,
+            operations:   ArenaVec::new_in(scratch),
+            values:       ArenaVec::new_in(scratch),
+            repeats:      ArenaVec::new_in(scratch),
+            shift:        0,
+            repeating:    0,
+            root_patches: ArenaVec::new_in(scratch),
+            tail:         ArenaVec::new_in(scratch),
+            fills:        false,
+            valid:        true,
         }
     }
 
@@ -98,30 +107,43 @@ impl<'tu, 's> PlanBuilder<'tu, 's> {
         self.shift = 0;
         self.repeating = 0;
         self.root_patches.clear();
-        self.flexible_patches.clear();
+        self.tail.clear();
+        self.fills = false;
         self.valid = true;
     }
 
-    /// A brace pair initializes the aggregate at `destination`; returns its
-    /// scope, or [`Self::NO_SCOPE`] for an empty list that stores nothing.
+    /// A brace pair initializes the aggregate at `destination`, which ends
+    /// the object if `trailing`; returns its scope, or [`Self::NO_SCOPE`]
+    /// for an empty list that stores nothing.
     pub(super) fn zero(
         &mut self,
         destination: Subobject,
         completion: Completion,
+        trailing: bool,
         source: SourceVectors,
     ) -> u32 {
         if completion == Completion::Skip {
             return Self::NO_SCOPE;
         }
         let destination = self.at(destination);
-        self.push_completed(
+        let operation = self.push_completed(
             InitOperation::Zero {
                 destination,
                 end: u32::MAX,
                 source,
             },
             completion,
-        )
+        );
+        if completion == Completion::Flexible {
+            self.fills = true;
+            self.tail.push(TailStep::Fill {
+                operation,
+                extent: 0,
+            });
+        } else {
+            self.replaces(operation, trailing);
+        }
+        operation
     }
 
     /// The brace pair whose scope is `zero` has no more elements.
@@ -132,11 +154,14 @@ impl<'tu, 's> PlanBuilder<'tu, 's> {
         }
     }
 
+    /// An element enters member `member` of the union at `destination`,
+    /// which ends the object if `trailing`.
     pub(super) fn select(
         &mut self,
         destination: Subobject,
         member: u64,
         scope: u32,
+        trailing: bool,
         source: SourceVectors,
     ) {
         let destination = self.at(destination);
@@ -144,12 +169,13 @@ impl<'tu, 's> PlanBuilder<'tu, 's> {
             self.valid = false;
             return;
         };
-        _ = self.push(InitOperation::Select {
+        let operation = self.push(InitOperation::Select {
             destination,
             member,
             scope,
             source,
         });
+        self.replaces(operation, trailing);
     }
 
     pub(super) fn store(
@@ -169,38 +195,49 @@ impl<'tu, 's> PlanBuilder<'tu, 's> {
         });
     }
 
+    /// An expression initializes the whole structure or union at
+    /// `destination`, which ends the object if `trailing`.
     pub(super) fn copy(
         &mut self,
         expression: &'tu Expression<'tu>,
         destination: Subobject,
         enclosing_unions: &'tu [TypeId],
+        trailing: bool,
     ) {
         let value = self.value(expression);
         let destination = self.at(destination);
-        _ = self.push(InitOperation::Copy {
+        let operation = self.push(InitOperation::Copy {
             value,
             destination,
             enclosing_unions,
         });
+        self.replaces(operation, trailing);
     }
 
+    /// A string literal of `extent` elements, its terminator included,
+    /// initializes the array at `destination`.
     pub(super) fn string(
         &mut self,
         literal: &'tu Expression<'tu>,
         destination: Subobject,
         completion: Completion,
+        extent: u64,
     ) {
         if completion == Completion::Skip {
             return;
         }
         let destination = self.at(destination);
-        _ = self.push_completed(
+        let operation = self.push_completed(
             InitOperation::String {
                 literal,
                 destination,
             },
             completion,
         );
+        if completion == Completion::Flexible {
+            self.fills = true;
+            self.tail.push(TailStep::Fill { operation, extent });
+        }
     }
 
     pub(super) fn empty_scalar(&mut self, destination: Subobject, source: SourceVectors) {
@@ -262,34 +299,19 @@ impl<'tu, 's> PlanBuilder<'tu, 's> {
     }
 
     /// Completes the operations' types and copies the plan into `tu`: an
-    /// array of unknown size gets `root`, the object's completed type; the
-    /// flexible array member gets `flexible`, room for every element any of
-    /// its initializers writes, qualified as the object.
-    pub(super) fn finish(
-        &mut self,
-        tu: &'tu Bump,
-        root: TypeId,
-        flexible: Option<TypeId>,
-    ) -> Option<InitializerPlan<'tu>> {
+    /// array of unknown size gets `root`, the object's completed type. A
+    /// flexible array member's operations have theirs already
+    /// ([`Analyzer::resolve_flexible`]).
+    pub(super) fn finish(&mut self, tu: &'tu Bump, root: TypeId) -> Option<InitializerPlan<'tu>> {
         if !self.valid {
             return None;
         }
         let operations = &mut self.operations;
-        let completions = [
-            (&self.root_patches, Some(root)),
-            (
-                &self.flexible_patches,
-                flexible.map(|array| array.qualified(root.qualifiers)),
-            ),
-        ];
-        for (patches, ty) in completions {
-            for &index in patches {
-                let ty = ty?;
-                if let InitOperation::Zero { destination, .. }
-                | InitOperation::String { destination, .. } = &mut operations[index as usize]
-                {
-                    destination.ty = ty;
-                }
+        for &index in &self.root_patches {
+            if let InitOperation::Zero { destination, .. }
+            | InitOperation::String { destination, .. } = &mut operations[index as usize]
+            {
+                destination.ty = root;
             }
         }
         let mut retained = ArenaVec::with_capacity_in(operations.len(), tu);
@@ -331,10 +353,8 @@ impl<'tu, 's> PlanBuilder<'tu, 's> {
 
     fn push_completed(&mut self, operation: InitOperation<'tu>, completion: Completion) -> u32 {
         let index = self.push(operation);
-        match completion {
-            | Completion::Root => self.root_patches.push(index),
-            | Completion::Flexible => self.flexible_patches.push(index),
-            | Completion::Complete | Completion::Skip => {},
+        if completion == Completion::Root {
+            self.root_patches.push(index);
         }
         index
     }
@@ -370,9 +390,12 @@ pub(super) struct Site<'s> {
     pub(super) source:        SourceVectors,
     /// Inside a braced scalar, the outer brace pair's element.
     pub(super) scalar_source: Option<SourceVectors>,
-    /// The subobject is the flexible array member the object's own
-    /// initializer fills.
+    /// The subobject is a flexible array member the initializer may fill:
+    /// the object's own or, under GCC's rules, a nested one a string fills.
     pub(super) own_flexible:  bool,
+    /// Nothing of the object follows the subobject
+    /// ([`Analyzer::ends_container`]).
+    pub(super) trailing:      bool,
     /// The element is in a brace-enclosed list written for the subobject's
     /// container, not one brace elision or a designator reached inside
     /// ([`Analyzer::initializer_conversion`]).
@@ -395,6 +418,7 @@ impl Site<'_> {
             source,
             scalar_source: None,
             own_flexible: false,
+            trailing: true,
             braced: false,
             context: SourceVectors::default(),
             cl_target: ClTarget::Unknown,
@@ -417,13 +441,15 @@ pub(super) struct UnionLink<'s> {
 }
 
 /// A container's position in the plan: its absolute offset, its qualifiers
-/// with its containers', and the unions among it and its containers.
+/// with its containers', the unions among it and its containers, and whether
+/// nothing of the object follows it.
 #[derive(Clone, Copy)]
 pub(super) struct Container<'s> {
     pub(super) offset:     u64,
     pub(super) qualifiers: TypeQualifiers,
     pub(super) unions:     Option<&'s UnionLink<'s>>,
     pub(super) cl_target:  ClTarget,
+    pub(super) trailing:   bool,
 }
 
 impl<'tu, 's> Analyzer<'_, 'tu, 's> {
@@ -436,6 +462,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             qualifiers,
             unions: self.union_link(ty.qualified(site.qualifiers), site.unions),
             cl_target: site.cl_target,
+            trailing: site.trailing,
         }
     }
 
@@ -454,6 +481,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             qualifiers: child.qualifiers | at.qualifiers,
             unions:     self.union_link(child.qualified(at.qualifiers), at.unions),
             cl_target:  self.cl_subobject(container, at.cl_target, index),
+            trailing:   at.trailing && self.ends_container(container, index),
         })
     }
 
@@ -474,6 +502,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             source,
             scalar_source: None,
             own_flexible: false,
+            trailing: at.trailing && self.ends_container(container, index),
             braced: false,
             context: SourceVectors::default(),
             cl_target: self.cl_subobject(container, at.cl_target, index),

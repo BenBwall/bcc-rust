@@ -28,6 +28,20 @@ union B empty = { { 10, "" } };
 union O { union B u; long l; };
 union O unions = { { { 11, "union-in-union" } } };
 
+/* A later initializer that replaces the structure, or selects another
+ * union member, discards the string; one written after it stands where
+ * its own member begins. Optional braces may enclose the string. */
+union V { struct A a; unsigned char bytes[16]; };
+union P { struct A a; struct { int pad; struct A a; } b; };
+union C other = { .a = { 1, "abcdef" }, .x = 2 };
+union V again = { .a = { 1, "abcdef" }, .a = { 2 } };
+union C back = { .a = { 1, "abcdef" }, .x = 2, .a = { 3, "xy" } };
+union P moved = { .a = { 1, "abcdef" }, .b = { 2, { 3, "x" } } };
+union C shorter = { .a.b = "abcdef", .a.b = "x" };
+union C kept = { .a = { 1, "abcdef" }, .a.a = 9 };
+union V braced = { { 4, { "abc" } } };
+union C braced_designated = { .a.b = { "abcdef" } };
+
 static void nested(void) {
     static union C local = { { 12, "static-local" } };
     printf("b: %d %s\n", b.a.a, b.a.b);
@@ -40,6 +54,14 @@ static void nested(void) {
     printf("empty: %d %d\n", empty.a.a, (int)strlen(empty.a.b));
     printf("unions: %d %s\n", unions.u.a.a, unions.u.a.b);
     printf("local: %d %s\n", local.a.a, local.a.b);
+    printf("other: %d\n", other.x);
+    printf("again: %d %u %u\n", again.a.a, again.bytes[4], again.bytes[9]);
+    printf("back: %d %s\n", back.a.a, back.a.b);
+    printf("moved: %d %d %s\n", moved.b.pad, moved.b.a.a, moved.b.a.b);
+    printf("shorter: %d %s\n", shorter.a.a, shorter.a.b);
+    printf("kept: %d %s\n", kept.a.a, kept.a.b);
+    printf("braced: %d %s\n", braced.a.a, braced.a.b);
+    printf("braced_designated: %d %s\n", braced_designated.a.a, braced_designated.a.b);
     printf("sizes: %d %d %d %d\n", (int)sizeof b, (int)sizeof past, (int)sizeof last,
            (int)sizeof wrapped);
 }
