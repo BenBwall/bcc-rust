@@ -23,7 +23,8 @@ class BccStatusTests(unittest.TestCase):
             "1 | int c = ;\n"
             "  |         ^ expected an expression\n"
             "\n"
-            "1 error and 1 warning generated.\n"
+            "1 error and 1 warning generated.\n",
+            exit_code=1,
         ))
         self.assertEqual(status, {
             "status": "diagnostics", "errors": 1, "warnings": 1,
@@ -35,7 +36,7 @@ class BccStatusTests(unittest.TestCase):
         self.assertEqual((status["status"], status["warnings"]), ("accepted", 1))
 
     def test_capitalized_headings_remain_compatible(self):
-        status = bcc_status(result("Error: Unknown token at 0:[SourceVector]\n"))
+        status = bcc_status(result("Error: Unknown token at 0:[SourceVector]\n", exit_code=1))
         self.assertEqual((status["status"], status["first_error"]),
                          ("diagnostics", "Unknown token"))
 
