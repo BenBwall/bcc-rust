@@ -21,10 +21,12 @@
 //!    use what that folded, and no others; a block parameter that receives one
 //!    constant on every edge left into it, where an answer removed one of its
 //!    edges or passes it a value, is that constant, so its uses fold too:
-//!    `__builtin_constant_p (x) ? f () : 0` is 0 below the join;
+//!    `__builtin_constant_p (x) ? f () : 0` is 0 below the join, and a join
+//!    below that which receives that 0 is 0 in turn;
 //! 3. removes the blocks this made unreachable, and only those: a block that
 //!    nothing reached before stays, for `simplify-cfg`, and so does one that
-//!    such a block still branches to; and
+//!    such a block still branches to; a value that a removed block defined and
+//!    a staying one uses becomes poison there, since no use of it runs; and
 //! 4. removes the instructions this left without a use, starting from the
 //!    operands of what it folded or removed: the query's operand, which
 //!    lowering computed only for the query.
@@ -139,8 +141,10 @@ fn resolve_function(module: &mut Module<'_>, func: FuncId, scratch: &Bump) {
             break;
         }
     }
+    answer_unreachable_queries(&mut draft, &mut released);
     let removed = cut_off(&draft, &before);
     release_removed(&draft, &removed, &mut released);
+    poison_dangling_uses(&mut draft, &removed);
     for index in 0..removed.len() {
         if removed[index] {
             _ = draft.retire_block(Block::new(index));
@@ -212,6 +216,26 @@ fn answer_block<'s>(
     changed
 }
 
+/// Answers the queries in the blocks the rounds did not visit, which
+/// nothing reaches, so that no back end sees one. Nothing there folds.
+fn answer_unreachable_queries<'s>(draft: &mut Draft<'_, 's>, released: &mut ArenaVec<'s, Value>) {
+    let mut blocks = ArenaVec::new_in(draft.scratch);
+    blocks.extend(draft.alive_blocks());
+    for block in blocks {
+        for index in 0..draft.block(block).insts.len() {
+            let inst = draft.block(block).insts[index];
+            if draft.is_removed(inst) || draft.inst_constant(inst).is_some() {
+                continue;
+            }
+            if let InstData::IsConstant { arg } = *draft.inst(inst) {
+                let answer = fold::is_number(draft, arg);
+                released.push(draft.resolve(arg));
+                draft.set_constant(inst, Constant::Int(Type::I1, u128::from(answer)));
+            }
+        }
+    }
+}
+
 /// What a block parameter receives on the edges from reachable blocks.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Received {
@@ -243,12 +267,16 @@ fn decide_parameters(
         }
         for edge in draft.block(block).term.edges() {
             let params = &draft.block(edge.target).params;
-            for (&param, &arg) in params.iter().zip(edge.args.iter()) {
-                let arg = draft.resolve(arg);
+            for (&param, &written) in params.iter().zip(edge.args.iter()) {
+                let arg = draft.resolve(written);
                 if arg == draft.resolve(param) {
                     continue;
                 }
-                answered[edge.target.index()] |= is_decided(decided, arg);
+                // The argument as written may be a folded instruction that
+                // `fold` replaced by an operand, or a parameter decided in an
+                // earlier round, which now resolves to its constant.
+                answered[edge.target.index()] |=
+                    is_decided(decided, written) || is_decided(decided, arg);
                 let slot = &mut received[param.index()];
                 *slot = match (*slot, draft.constant(arg)) {
                     | (Received::Nothing, Some(constant)) => Received::One(constant),
@@ -274,8 +302,10 @@ fn decide_parameters(
             }
             let value = draft.add_constant(constant);
             draft.replace(param, value);
+            // Both are decided: an edge out of the block passes the constant.
             decided.resize(draft.value_count(), false);
             decided[param.index()] = true;
+            decided[value.index()] = true;
             changed = true;
         }
     }
@@ -325,6 +355,57 @@ fn cut_off<'s>(draft: &Draft<'_, 's>, before: &[bool]) -> ArenaVec<'s, bool> {
         }
     }
     removed
+}
+
+/// Replaces each value that a block about to be removed defines, as a
+/// parameter or a result, and that a block staying still uses, with poison.
+/// Such a use is in a block nothing reached before the answers, or one only
+/// such a block reaches (a definition in a removed block dominated every
+/// reachable use before, so it still does, and the block of a reachable use
+/// stays reachable), so it never runs.
+fn poison_dangling_uses(draft: &mut Draft<'_, '_>, removed: &[bool]) {
+    let mut in_removed = ArenaVec::new_in(draft.scratch);
+    in_removed.resize(draft.inst_count(), false);
+    for block in draft.alive_blocks() {
+        if removed[block.index()] {
+            for &inst in &draft.block(block).insts {
+                in_removed[inst.index()] = true;
+            }
+        }
+    }
+    let mut dangling = ArenaVec::new_in(draft.scratch);
+    for block in draft.alive_blocks() {
+        if removed[block.index()] {
+            continue;
+        }
+        let data = draft.block(block);
+        let mut visit = |value: Value| {
+            let value = draft.resolve(value);
+            let gone = match draft.value_def(value) {
+                | ValueDef::Param(def, _) => removed[def.index()],
+                | ValueDef::Result(inst) => in_removed.get(inst.index()).copied().unwrap_or(false),
+            };
+            if gone {
+                dangling.push(value);
+            }
+        };
+        for &inst in &data.insts {
+            if !draft.is_removed(inst) {
+                draft.for_each_operand(inst, &mut visit);
+            }
+        }
+        data.term.for_each_control_operand(&mut visit);
+        for edge in data.term.edges() {
+            edge.args.iter().for_each(|&value| visit(value));
+        }
+    }
+    for value in dangling {
+        // A value listed twice is replaced the first time.
+        if draft.resolve(value) == value {
+            let poison = draft.add_constant(Constant::Poison(draft.value_type(value)));
+            draft.replace(value, poison);
+        }
+    }
 }
 
 /// Whether `value` is one an answer changed. A value added after the

@@ -952,3 +952,175 @@ block3:
     assert_verifies(&module, "the output");
     pretty_assertions::assert_eq!(module.to_string(), expected);
 }
+
+/// A use that stays in a block nothing reached before, of a value defined
+/// in a block the answer cuts off, becomes poison. `fold` has already made
+/// `block2` (the `bar` arm) unreachable; the answer cuts off `block1`, which
+/// defines `v3`, and `block3`, while `block4`, which uses `v3`, stays
+/// because `block2` still jumps to it.
+#[test]
+fn closing_a_query_poisons_what_a_kept_block_uses_from_a_removed_one() {
+    let input = "\
+function @foo() -> i32 external
+
+function @bar() -> i32 external
+
+function @baz() -> i32 external
+
+function @add(i32, i32) -> i32 external
+
+function @f(i32) -> i32 external {
+block0(v0: i32):
+    v1 = iconst.i32 0
+    v2 = is_constant v0
+    brif v2, block1, block5(v1)
+block1:
+    v3 = call @foo()
+    jump block3
+block2:
+    v4 = call @bar()
+    jump block4(v4)
+block3:
+    v5 = call @baz()
+    jump block4(v5)
+block4(v6: i32):
+    v7 = call @add(v3, v6)
+    jump block5(v7)
+block5(v8: i32):
+    return v8
+}
+";
+    let expected = "\
+function @foo() -> i32 external
+
+function @bar() -> i32 external
+
+function @baz() -> i32 external
+
+function @add(i32, i32) -> i32 external
+
+function @f(i32) -> i32 external {
+block0(v0: i32):
+    v1 = iconst.i32 0
+    v2 = poison.i32
+    v3 = iconst.i32 0
+    jump block3(v3)
+block1:
+    v4 = call @bar()
+    jump block2(v4)
+block2(v5: i32):
+    v6 = call @add(v2, v5)
+    jump block3(v6)
+block3(v7: i32):
+    return v1
+}
+";
+    let arena = Bump::new();
+    let scratch = Bump::new();
+    let mut module = parse(&arena, input);
+    assert_verifies(&module, "the input");
+    resolve_constant_queries(&mut module, &scratch);
+    assert_verifies(&module, "the output");
+    pretty_assertions::assert_eq!(module.to_string(), expected);
+}
+
+/// A join decided by an answer passes its constant on, and a join below
+/// it that receives that constant on every edge is the constant too, however
+/// many joins the chain has: here `block3`, then `block4`, then `block5`, so
+/// the second call of `missing` goes.
+#[test]
+fn closing_a_query_decides_a_chain_of_joins() {
+    let input = "\
+function @missing() -> i32 external
+
+function @f(i32, i32) -> i32 external {
+block0(v0: i32, v1: i32):
+    v2 = iconst.i32 0
+    v3 = icmp.i32 ne v1, v2
+    brif v3, block1, block5(v2)
+block1:
+    v4 = is_constant v0
+    brif v4, block2, block3(v2)
+block2:
+    v5 = call @missing()
+    jump block3(v5)
+block3(v6: i32):
+    jump block4(v6)
+block4(v7: i32):
+    jump block5(v7)
+block5(v8: i32):
+    v9 = icmp.i32 ne v8, v2
+    brif v9, block6, block7
+block6:
+    v10 = call @missing()
+    return v10
+block7:
+    return v2
+}
+";
+    let expected = "\
+function @missing() -> i32 external
+
+function @f(i32, i32) -> i32 external {
+block0(v0: i32, v1: i32):
+    v2 = iconst.i32 0
+    v3 = iconst.i32 0
+    v4 = iconst.i32 0
+    v5 = icmp.i32 ne v1, v4
+    brif v5, block1, block4(v4)
+block1:
+    jump block2(v4)
+block2(v6: i32):
+    jump block3(v2)
+block3(v7: i32):
+    jump block4(v3)
+block4(v8: i32):
+    jump block5
+block5:
+    return v4
+}
+";
+    let arena = Bump::new();
+    let scratch = Bump::new();
+    let mut module = parse(&arena, input);
+    assert_verifies(&module, "the input");
+    resolve_constant_queries(&mut module, &scratch);
+    assert_verifies(&module, "the output");
+    pretty_assertions::assert_eq!(module.to_string(), expected);
+}
+
+/// A query in a block nothing reaches is answered too, so that no back end
+/// sees one; nothing there folds, since removing that block is
+/// `simplify-cfg`'s rewrite.
+#[test]
+fn closing_answers_a_query_nothing_reaches() {
+    let input = "\
+function @f(i32) -> i32 external {
+block0(v0: i32):
+    v1 = iconst.i32 0
+    return v1
+block1:
+    v2 = is_constant v0
+    v3 = zext.i32 v2
+    return v3
+}
+";
+    let expected = "\
+function @f(i32) -> i32 external {
+block0(v0: i32):
+    v1 = iconst.i32 0
+    return v1
+block1:
+    v2 = iconst.i1 0
+    v3 = zext.i32 v2
+    return v3
+}
+";
+    let arena = Bump::new();
+    let scratch = Bump::new();
+    let mut module = parse(&arena, input);
+    assert_verifies(&module, "the input");
+    resolve_constant_queries(&mut module, &scratch);
+    assert_verifies(&module, "the output");
+    pretty_assertions::assert_eq!(module.to_string(), expected);
+}

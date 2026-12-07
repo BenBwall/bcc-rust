@@ -617,6 +617,63 @@ int f(int x) { if (x * 0) dead(); return 0; }
         }
     }
 
+    /// Closing a query that cuts off the block defining a value keeps the
+    /// IR valid where a block `fold` left unreachable still uses it: the
+    /// `bar` arm, dead because `x * 0` is 0, jumps to the join that adds the
+    /// `foo` result, which the answer cuts off.
+    #[test]
+    fn closing_a_query_keeps_unreachable_uses_valid() {
+        const SOURCE: &str = "int add(int, int), foo(void), bar(void), baz(void);
+__attribute__((noinline)) int f(int x) {
+    return __builtin_constant_p(x) ? add(foo(), x * 0 ? bar() : baz()) : 0;
+}
+int main(void) { return f(7); }
+";
+        for flags in [
+            &["--passes=fold"][..],
+            &["--opt=bcc", "--opt-bisect-limit=3"],
+            &["--opt=bcc", "--opt-bisect-limit=4"],
+            &["--opt=bcc"],
+        ] {
+            let mut arguments = flags.to_vec();
+            arguments.push("--interpret");
+            let run = bcc(&arguments, SOURCE);
+            assert_eq!(run.status.code(), Some(0), "{flags:?}: {run:?}");
+        }
+    }
+
+    /// An answer decides a join two joins up: both edges into the outer
+    /// join pass 0, so the call it guards goes and the program links with
+    /// `missing` undefined, as with GCC and Clang.
+    #[test]
+    fn closing_a_query_decides_a_join_below_a_join() {
+        const SOURCE: &str = "int missing(void);
+volatile int seen;
+__attribute__((noinline)) int f(int x, int b) {
+    int q;
+    if (b) {
+        seen = 1;
+        q = __builtin_constant_p(x) ? missing() : 0;
+        seen = 3;
+    } else {
+        seen = 2;
+        q = 0;
+    }
+    if (q) return missing();
+    return 0;
+}
+int *volatile p;
+int main(void) { int v = 1; p = &v; return f(*p, *p); }
+";
+        let ir = bcc(&["--opt=bcc", "--emit=ir"], SOURCE);
+        assert!(ir.status.success(), "{ir:?}");
+        let text = String::from_utf8_lossy(&ir.stdout);
+        assert!(!text.contains("call @missing"), "{text}");
+        for (what, printed) in compiled("chain", &["--opt=bcc"], SOURCE) {
+            assert_eq!(printed, "", "{what}");
+        }
+    }
+
     /// Which operands the optimizer is asked about, each in a function
     /// inlined with a constant: arithmetic on parameters, the unit's own
     /// objects and their members is answered late (1); an operand whose
