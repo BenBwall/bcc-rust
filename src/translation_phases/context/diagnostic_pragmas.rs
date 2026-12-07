@@ -835,7 +835,7 @@ impl<'tu> Context<'tu> {
     /// Gives the warning option `name` the class `class` in `state`, with
     /// Clang's `fatal`.
     fn classify_in_state(
-        &self,
+        &mut self,
         state: &mut PragmaState,
         name: &str,
         class: PragmaClass,
