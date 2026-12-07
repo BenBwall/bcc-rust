@@ -191,6 +191,130 @@
 2:1: warning: 'fallthrough' attribute specified with a parameter [-Wattributes]
 == case: g(1); __attribute__((fallthrough()));
 
+== case: if (h() || 1) die();
+
+== case: if (h() && 0) g(1); else die();
+2:42: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+== case: if ((h(), 1)) die();
+
+== case: if ((h(), 1)) die(); else ;
+
+== case: if (h() ? 1 : 2) die();
+
+== case: if (h() | 1) die();
+
+== case: if (1 | h()) die();
+
+== case: if (c | 1) die();
+
+== case: if (h() * 0) g(1); else die();
+2:42: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+== case: if (!(h() && 0)) die();
+
+== case: if (!(h() || 1)) g(1); else die();
+2:42: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+== case: if ((c = h()) || 1) die();
+
+== case: if ((h() || 1) && (h() || 1)) die();
+
+== case: if ((h() || 1) && (h() || 1) && c) die();
+
+== case: if ((h() || 1) && c) die();
+
+== case: if (c && (h() || 1)) die();
+2:42: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+== case: if ((h() || 1) || c) die();
+2:54: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+== case: if (h() || 1 || c) die();
+2:52: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+== case: if (h() || 1) die(); else g(2);
+2:65: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+== case: while (h() || 1) g(1);
+2:50: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+== case: while ((h(), 1)) g(1);
+2:46: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+== case: while (c | 1) g(1);
+
+== case: do g(1); while (h() || 1);
+2:59: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+== case: (void)(h() || 1);
+2:46: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+== case: h() || 1 ? die() : g(2);
+2:58: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+== case: (h() && 0) ? g(1) : die();
+2:57: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+== case: (void)(dies() * 0);
+
+== case: (void)(dies() + 1);
+
+== case: (void)(dies() + x);
+
+== case: (void)(dies() + c);
+2:39: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+== case: (void)(c + dies());
+2:39: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+== case: (void)(x + dies());
+
+== case: (void)(dies() - dies());
+
+== case: (void)(dies() * c);
+2:39: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+== case: (void)(dies() == 1);
+
+== case: (void)!dies();
+
+== case: (void)-dies();
+
+== case: (void)(long)dies();
+
+== case: dies() + x;
+
+== case: x = dies();
+
+== case: c = dies();
+2:41: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+== case: x += dies();
+2:41: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+== case: *p = dies();
+2:42: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+== case: g(dies());
+2:39: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+== case: (void)(dies(), 1);
+
+== case: dies() ? 1 : 2;
+2:50: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+== case: dies() ? 1 : 1;
+
+== case: x ? 1 : 2;
+2:45: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+== case: (void)(dies() && x);
+2:39: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+== case: (void)(x && dies());
+2:39: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
 == comment: #define CALL g(1);\nvoid t(int x) { switch (x) { case 1: CALL /* FALLTHRU */\n case 2: g(2); } }
 
 == comment: #define EMPTY\nvoid t(int x) { switch (x) { case 1: g(1); EMPTY /* FALLTHRU */\n case 2: g(2); } }
@@ -481,22 +605,25 @@ label.h:1:1: note: here
 6:64: note: here
 2:52: warning: this statement may fall through [-Wimplicit-fallthrough=]
 2:58: note: here
+== system header: a macro's label
+3:38: warning: this statement may fall through [-Wimplicit-fallthrough=]
+4:2: note: here
 == system header: -Wimplicit-fallthrough
 
 == system header: -Wimplicit-fallthrough -Wsystem-headers
 sys.h:2:38: warning: this statement may fall through [-Wimplicit-fallthrough=]
 sys.h:2:44: note: here
-== pragmas: 
+== pragmas:
 
 == pragmas: -Wextra
 
 == pragmas: -Wimplicit-fallthrough=1
 
-== pragma value: error =0: 
+== pragma value: error =0:
 
 == pragma value: error =0: -Wextra
 
-== pragma value: ignored =2, warning =2: 
+== pragma value: ignored =2, warning =2:
 6:38: warning: this statement may fall through [-Wimplicit-fallthrough=]
 7:2: note: here
 == pragma value: ignored =2, warning =2: -Wextra
@@ -504,7 +631,7 @@ sys.h:2:44: note: here
 3:2: note: here
 6:38: warning: this statement may fall through [-Wimplicit-fallthrough=]
 7:2: note: here
-== pragma value: error =0, warning: 
+== pragma value: error =0, warning:
 6:38: warning: this statement may fall through [-Wimplicit-fallthrough=]
 7:2: note: here
 == pragma value: error =0, warning: -Wextra
@@ -512,13 +639,13 @@ sys.h:2:44: note: here
 3:2: note: here
 6:38: warning: this statement may fall through [-Wimplicit-fallthrough=]
 7:2: note: here
-== pragma value: error =0, warning -Wextra: 
+== pragma value: error =0, warning -Wextra:
 
 == pragma value: error =0, warning -Wextra: -Wextra
 
 == pragma value: push, error =0, pop: -Wextra
 
-== pragma value: warning -Wextra: 
+== pragma value: warning -Wextra:
 5:38: warning: this statement may fall through [-Wimplicit-fallthrough=]
 6:2: note: here
 == pragma value: warning -Wextra: -Wno-implicit-fallthrough
@@ -531,6 +658,39 @@ sys.h:2:44: note: here
 3:2: note: here
 5:38: warning: this statement may fall through [-Wimplicit-fallthrough=]
 6:2: note: here
+== pragma value: error =256:
+5:38: error: this statement may fall through [-Werror=implicit-fallthrough=]
+6:2: note: here
+== pragma value: error =256: -Wextra
+2:38: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+5:38: error: this statement may fall through [-Werror=implicit-fallthrough=]
+6:2: note: here
+== pragma value: warning =0x3:
+5:38: warning: this statement may fall through [-Wimplicit-fallthrough=]
+6:2: note: here
+== pragma value: warning =99999999999999999999:
+5:38: warning: this statement may fall through [-Wimplicit-fallthrough=]
+6:2: note: here
+== pragma value: warning =9223372036854775808:
+
+== pragma value: warning =9223372036854775808: -Wextra
+
+== pragma value: warning =-1:
+4:9: error: argument to '-Wimplicit-fallthrough=' should be a non-negative integer
+== pragma value: warning =-1: -Wextra
+4:9: error: argument to '-Wimplicit-fallthrough=' should be a non-negative integer
+2:38: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+5:38: warning: this statement may fall through [-Wimplicit-fallthrough=]
+6:2: note: here
+== pragma value: warning =2147483648:
+4:9: error: argument to '-Wimplicit-fallthrough=' is bigger than 2147483647
+== pragma value: warning =:
+4:9: error: missing argument to '-Wimplicit-fallthrough='
+== pragma value: ignored =-1: -Wextra
+2:38: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
 == order: a use before the definition
 4:52: warning: this statement may fall through [-Wimplicit-fallthrough=]
 5:2: note: here

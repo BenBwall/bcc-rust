@@ -33,7 +33,7 @@ mod tests {
     const DECLARATIONS: &str = "void g(int); int h(void); extern int c, d, *p, a[4]; extern \
                                 struct { int m; } s; _Noreturn void die(void); void ab(void) \
                                 __attribute__((noreturn)); void abort(void); void exit(int); void \
-                                cleanup(int *); enum { E0, E1 };\n";
+                                cleanup(int *); enum { E0, E1 }; _Noreturn int dies(void);\n";
 
     /// Cases neither compiler rejects, which one unit can hold together.
     const CASES: &[&str] = &[
@@ -206,6 +206,10 @@ mod tests {
         "c = ({ switch (d) { case 0: g(0); case 1: g(1); } 0; });",
         "g(({ switch (d) { case 0: g(0); case 1: g(1); } 0; }));",
         "c = ({ switch (d) { case 0: g(0); __attribute__((fallthrough)); case 1: g(1); } 0; });",
+        // Clang offers only `break;` where the blocks after the label hold
+        // nothing up to one, here past the end of the inner `switch`.
+        "{ switch (c) { case 3: g(3); default: {} } break; }",
+        "{ switch (c) { case 3: g(3); default: {} } g(1); }",
     ];
 
     /// Cases about what GCC's front end folds and what its scopes end in,
@@ -290,6 +294,61 @@ mod tests {
          __attribute__((fallthrough)); __attribute__((fallthrough));",
         "g(1); __attribute__((fallthrough(1)));",
         "g(1); __attribute__((fallthrough()));",
+        // Folding keeps an operand with a side effect beside the constant
+        // it leaves (`omit_one_operand`): `h() || 1` is `(h(), 1)`, and the
+        // gimplifier evaluates `h()` before a condition that is constant.
+        "if (h() || 1) die();",
+        "if (h() && 0) g(1); else die();",
+        "if ((h(), 1)) die();",
+        "if ((h(), 1)) die(); else ;",
+        "if (h() ? 1 : 2) die();",
+        "if (h() | 1) die();",
+        "if (1 | h()) die();",
+        "if (c | 1) die();",
+        "if (h() * 0) g(1); else die();",
+        "if (!(h() && 0)) die();",
+        "if (!(h() || 1)) g(1); else die();",
+        "if ((c = h()) || 1) die();",
+        "if ((h() || 1) && (h() || 1)) die();",
+        "if ((h() || 1) && (h() || 1) && c) die();",
+        "if ((h() || 1) && c) die();",
+        "if (c && (h() || 1)) die();",
+        "if ((h() || 1) || c) die();",
+        "if (h() || 1 || c) die();",
+        "if (h() || 1) die(); else g(2);",
+        "while (h() || 1) g(1);",
+        "while ((h(), 1)) g(1);",
+        "while (c | 1) g(1);",
+        "do g(1); while (h() || 1);",
+        "(void)(h() || 1);",
+        "h() || 1 ? die() : g(2);",
+        "(h() && 0) ? g(1) : die();",
+        // The last statement of an expression whose value is not used: a
+        // call that does not return, unless something after it is read.
+        "(void)(dies() * 0);",
+        "(void)(dies() + 1);",
+        "(void)(dies() + x);",
+        "(void)(dies() + c);",
+        "(void)(c + dies());",
+        "(void)(x + dies());",
+        "(void)(dies() - dies());",
+        "(void)(dies() * c);",
+        "(void)(dies() == 1);",
+        "(void)!dies();",
+        "(void)-dies();",
+        "(void)(long)dies();",
+        "dies() + x;",
+        "x = dies();",
+        "c = dies();",
+        "x += dies();",
+        "*p = dies();",
+        "g(dies());",
+        "(void)(dies(), 1);",
+        "dies() ? 1 : 2;",
+        "dies() ? 1 : 1;",
+        "x ? 1 : 2;",
+        "(void)(dies() && x);",
+        "(void)(x && dies());",
     ];
 
     /// Cases about a `fallthrough` statement in the wrong place, which
@@ -314,6 +373,16 @@ mod tests {
 
     /// Forms GCC's parser rejects or warns about in words of its own.
     const CLANG_PLACEMENT_CASES: &[&str] = &[
+        // An annotation in an unreachable block that leads into a label
+        // annotates the fall, though nothing runs it.
+        "{ __builtin_trap(); __attribute__((fallthrough)); } if (c) g(1);",
+        "{ return; __attribute__((fallthrough)); } g(1);",
+        "{ return; __attribute__((fallthrough)); } break;",
+        // A statement expression of straight-line code is in the block
+        // around it; one with control flow begins blocks of its own.
+        "exit(1); __attribute__((fallthrough)); ({ g(1); });",
+        "exit(1); __attribute__((fallthrough)); g(({ g(1); 0; }));",
+        "exit(1); __attribute__((fallthrough)); ({ if (c) g(1); });",
         "g(1); __attribute__((fallthrough)) int y = 0; g(y);",
         "g(1); int y __attribute__((fallthrough)) = 0; g(y);",
         "g(1); [[gnu::fallthrough(1)]];",
@@ -577,10 +646,14 @@ mod tests {
 
     /// The files beside a unit: a header that begins with a comment and a
     /// label, one that holds the label alone, and one the comment alone.
-    const HEADERS: [(&str, &str); 3] = [
+    const HEADERS: [(&str, &str); 4] = [
         ("inc.h", "/* FALLTHRU */\ncase 2:\n"),
         ("label.h", "case 2:\n"),
         ("comment.h", "/* FALLTHRU */\n"),
+        (
+            "syscase.h",
+            "#pragma GCC system_header\n#define SYSCASE case 2:\n",
+        ),
     ];
 
     impl Scratch {
@@ -673,6 +746,15 @@ mod tests {
                 format!("{DECLARATIONS}{}\n", unit.replace('%', body)),
             ));
         }
+        // A label a system header's macro writes: `note: here` is where the
+        // macro is invoked.
+        cases.push((
+            "system header: a macro's label".into(),
+            vec!["-Wimplicit-fallthrough"],
+            "#include \"syscase.h\"\nvoid g(int);\nvoid f(int x) { switch (x) { case 1: g(1);\n \
+             SYSCASE g(2); } }\n"
+                .into(),
+        ));
         let header = format!("# 1 \"sys.h\" 1 3\nvoid g(int);\nvoid f(int x) {body}\n");
         for flags in [
             vec!["-Wimplicit-fallthrough"],
@@ -704,7 +786,9 @@ mod tests {
         }
         for flags in [vec![], vec!["-Wextra"], vec!["-Wimplicit-fallthrough=1"]] {
             cases.push((
-                format!("pragmas: {}", flags.join(" ")),
+                format!("pragmas: {}", flags.join(" "))
+                    .trim_end()
+                    .to_owned(),
                 flags,
                 pragmas.clone(),
             ));
@@ -753,6 +837,49 @@ mod tests {
                 &["warning \"-Wno-implicit-fallthrough\""],
                 &[&["-Wextra"]],
             ),
+            // GCC reads the value as `integral_argument` does and keeps it
+            // in an `int`, checking no range but that one; a value that is
+            // no number is an error, and leaves the pragma without effect.
+            (
+                "error =256",
+                &["error \"-Wimplicit-fallthrough=256\""],
+                &[&[][..], &["-Wextra"]],
+            ),
+            (
+                "warning =0x3",
+                &["warning \"-Wimplicit-fallthrough=0x3\""],
+                &[&[]],
+            ),
+            (
+                "warning =99999999999999999999",
+                &["warning \"-Wimplicit-fallthrough=99999999999999999999\""],
+                &[&[]],
+            ),
+            (
+                "warning =9223372036854775808",
+                &["warning \"-Wimplicit-fallthrough=9223372036854775808\""],
+                &[&[], &["-Wextra"]],
+            ),
+            (
+                "warning =-1",
+                &["warning \"-Wimplicit-fallthrough=-1\""],
+                &[&[], &["-Wextra"]],
+            ),
+            (
+                "warning =2147483648",
+                &["warning \"-Wimplicit-fallthrough=2147483648\""],
+                &[&[]],
+            ),
+            (
+                "warning =",
+                &["warning \"-Wimplicit-fallthrough=\""],
+                &[&[]],
+            ),
+            (
+                "ignored =-1",
+                &["ignored \"-Wimplicit-fallthrough=-1\""],
+                &[&["-Wextra"]],
+            ),
         ] {
             let mut source = String::from(
                 "void g(int);\nvoid a(int x) { switch (x) { case 1: g(1);\n case 2: g(2); } }\n",
@@ -763,7 +890,9 @@ mod tests {
             source.push_str("void b(int x) { switch (x) { case 1: g(1);\n case 2: g(2); } }\n");
             for &flags in flag_sets {
                 cases.push((
-                    format!("pragma value: {name}: {}", flags.join(" ")),
+                    format!("pragma value: {name}: {}", flags.join(" "))
+                        .trim_end()
+                        .to_owned(),
                     flags.to_vec(),
                     source.clone(),
                 ));
