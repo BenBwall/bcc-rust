@@ -175,6 +175,7 @@ impl TranslationError<'_> {
                 | semantic_analysis::SemanticErrorKind::CallArgumentCount
                 | semantic_analysis::SemanticErrorKind::SwitchCases(_)
                 | semantic_analysis::SemanticErrorKind::ReturnFlow(_)
+                | semantic_analysis::SemanticErrorKind::Fallthrough(_)
                 | semantic_analysis::SemanticErrorKind::MissingFieldInitializer
                 | semantic_analysis::SemanticErrorKind::ImplicitFunctionDeclaration
                 | semantic_analysis::SemanticErrorKind::ImplicitLibraryFunction(_)

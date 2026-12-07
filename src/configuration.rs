@@ -152,6 +152,9 @@ pub(crate) struct CompilerConfiguration {
     extension_mappings: extension_mapping::ExtensionMappings,
     accepted: u128,
     native: u128,
+    /// The level of GCC's `-Wimplicit-fallthrough=`
+    /// ([`Self::implicit_fallthrough_level`]).
+    implicit_fallthrough_level: u8,
     repeated_specifier_warnings: bool,
     source_date_epoch: Option<i64>,
     /// `__DATE__`, `__TIME__` and `__TIMESTAMP__` all spell `"1"`, whatever

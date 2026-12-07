@@ -447,6 +447,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             | S::Declaration(d) => self.work.push(Work::Declaration(d)),
             | S::Attributed(s) => {
                 self.check_attribute_list(s.attributes);
+                self.check_fallthrough_attribute(s);
                 self.work.push(Work::Statement(s.statement, new_scope));
             },
             | S::Label(name, child) => {
@@ -532,6 +533,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 condition_expression,
                 body_statement,
             } => {
+                self.note_switch_statement();
                 self.check_empty_body(s);
                 if self.enter_statement_block(false) {
                     self.work.push(Work::PopScope);

@@ -114,6 +114,10 @@ pub(crate) enum EditText {
     /// The condition `0` or `1`.
     Zero,
     One,
+    /// The statements Clang suggests before a label control falls into.
+    FallthroughAttribute,
+    FallthroughStandardAttribute,
+    Break,
     /// An initializer: ` = 0`, ` = 0.0` or ` = '\0'`.
     IntegerInitializer,
     FloatingInitializer,
@@ -126,6 +130,9 @@ impl EditText {
             | Self::Nothing => "",
             | Self::Zero => "0",
             | Self::One => "1",
+            | Self::FallthroughAttribute => "__attribute__((fallthrough)); ",
+            | Self::FallthroughStandardAttribute => "[[fallthrough]]; ",
+            | Self::Break => "break; ",
             | Self::IntegerInitializer => " = 0",
             | Self::FloatingInitializer => " = 0.0",
             | Self::CharacterInitializer => " = '\\0'",
@@ -335,6 +342,17 @@ pub(crate) enum SemanticErrorKind {
     SwitchCases(crate::configuration::DiagnosticGroup),
     /// C99: §6.9.1p12, p. 142; PDF p. 154.
     ReturnFlow(crate::configuration::DiagnosticGroup),
+    /// A `case` or `default` label the code before it can fall through
+    /// into, or a `fallthrough` statement that precedes no such label, as a
+    /// warning of its group; the words are the diagnostic's name, and the
+    /// earlier place is the label GCC's note names.
+    /// C99: §6.8.4.2p7 (example), p. 135; PDF p. 147.
+    /// C23: §6.7.13.6p1,p3, pp. 146-147; PDF pp. 159-160.
+    Fallthrough(crate::configuration::DiagnosticGroup),
+    /// A `fallthrough` statement where none may be, as an error; the words
+    /// are the diagnostic's name.
+    /// C23: §6.7.13.6p1, p. 146; PDF p. 159.
+    FallthroughPlacement,
     /// The words are the diagnostic's name.
     /// C99: §6.7.8p21, p. 127; PDF p. 139.
     MissingFieldInitializer,
@@ -1437,6 +1455,9 @@ impl SemanticErrorKind {
             | Self::CallArgumentCount => "the definition takes another number",
             | Self::SwitchCases(_) => "this switch may not handle every value",
             | Self::ReturnFlow(_) => "control can reach this point",
+            | Self::Fallthrough(crate::configuration::DiagnosticGroup::FallthroughPlacement)
+            | Self::FallthroughPlacement => "no case label follows",
+            | Self::Fallthrough(_) => "control can fall through here",
             | Self::MissingFieldInitializer => "later members are left zero",
             | Self::Format(group, _) => {
                 use crate::configuration::DiagnosticGroup as G;
@@ -1722,6 +1743,9 @@ impl SemanticErrorKind {
                     | crate::configuration::DiagnosticGroup::ReturnType
                     | crate::configuration::DiagnosticGroup::InvalidNoreturn
                     | crate::configuration::DiagnosticGroup::GccNoreturn
+                    | crate::configuration::DiagnosticGroup::ImplicitFallthrough
+                    | crate::configuration::DiagnosticGroup::ImplicitFallthroughPerFunction
+                    | crate::configuration::DiagnosticGroup::FallthroughPlacement
                     | crate::configuration::DiagnosticGroup::JumpSehFinally
                     | crate::configuration::DiagnosticGroup::MissingFieldInitializers
                     | crate::configuration::DiagnosticGroup::Format
@@ -2252,6 +2276,17 @@ impl SemanticErrorKind {
             | Self::SwitchCases(_) => (
                 "switch cases",
                 "C99 §6.8.4.2p5: a value no case matches goes to default, or past the switch",
+            ),
+            | Self::Fallthrough(crate::configuration::DiagnosticGroup::FallthroughPlacement)
+            | Self::FallthroughPlacement => (
+                "misplaced fallthrough statement",
+                "C23 §6.7.13.6p1: the next block item after a fallthrough declaration shall be \
+                 a case label or default label of the enclosing switch statement",
+            ),
+            | Self::Fallthrough(_) => (
+                "implicit fallthrough",
+                "C99 §6.8.4.2: a case label does not end the statements before it, so control \
+                 continues into the next one",
             ),
             | Self::ReturnFlow(_) | Self::ClReturnFlow { .. } => (
                 "control reaches the end of the function",
@@ -3226,6 +3261,10 @@ impl SemanticErrorKind {
             ),
             // `JumpScopeChecker`, `ActOnSEHLeaveStmt` and
             // `CheckJumpOutOfSEHFinally` name the statement's place alone.
+            // `DiagnoseSwitchLabelsFallthrough` names the label's place and
+            // the statement's, and `handleFallThroughAttr` the attribute's.
+            | Self::Fallthrough(_)
+            | Self::FallthroughPlacement
             | Self::SwitchCases(_)
             | Self::DeprecatedNonPrototype
             | Self::JumpIntoSehBlock
@@ -3251,6 +3290,7 @@ impl SemanticErrorKind {
             | Self::Format(group, _)
             | Self::SwitchCases(group)
             | Self::ReturnFlow(group)
+            | Self::Fallthrough(group)
             | Self::Nonnull(group, _) => Some(group),
             | Self::UndefinedInternal(group) => group,
             | Self::Unused(rule) => Some(rule.group()),
@@ -3844,6 +3884,8 @@ impl ToDiagnostic for SemanticError {
                 | SemanticErrorKind::CallArgumentCount
                 | SemanticErrorKind::SwitchCases(_)
                 | SemanticErrorKind::ReturnFlow(_)
+                | SemanticErrorKind::Fallthrough(_)
+                | SemanticErrorKind::FallthroughPlacement
                 | SemanticErrorKind::TargetAttribute(_)
                 | SemanticErrorKind::InvalidTargetAttribute
         ) {
@@ -3901,9 +3943,14 @@ impl ToDiagnostic for SemanticError {
             suffixed = true;
             // GCC's option takes a level, and it says so.
             let level = if self.kind == SemanticErrorKind::Unused(UnusedRule::GccFileConstant)
-                || (self.kind.group() == Some(crate::configuration::DiagnosticGroup::Format)
-                    && context.configuration.diagnostic_format()
-                        == crate::configuration::DiagnosticFormat::Gcc)
+                || (matches!(
+                    self.kind.group(),
+                    Some(
+                        crate::configuration::DiagnosticGroup::Format
+                            | crate::configuration::DiagnosticGroup::ImplicitFallthrough
+                    )
+                ) && context.configuration.diagnostic_format()
+                    == crate::configuration::DiagnosticFormat::Gcc)
             {
                 "="
             } else {
@@ -3913,13 +3960,14 @@ impl ToDiagnostic for SemanticError {
                 | Some(option) => format_in!(arena, "{message} [{option}{level}]"),
                 | None => format_in!(arena, "{message} [-W{group}{level}]"),
             }
-        } else if self.severity() == ErrorSeverity::Error
-            && group == Some(crate::configuration::DiagnosticGroup::MainSpecifier)
+        } else if let Some(
+            unnamed @ (crate::configuration::DiagnosticGroup::MainSpecifier
+            | crate::configuration::DiagnosticGroup::FallthroughPlacement),
+        ) = group
+            && self.severity() == ErrorSeverity::Error
             && context.configuration.diagnostic_format()
                 == crate::configuration::DiagnosticFormat::Gcc
-            && !context
-                .configuration
-                .pedantic_error(crate::configuration::DiagnosticGroup::MainSpecifier)
+            && !context.configuration.pedantic_error(unnamed)
         {
             suffixed = true;
             format_in!(arena, "{message} [-Werror]")
@@ -4033,6 +4081,7 @@ impl ToDiagnostic for SemanticError {
                         == crate::configuration::CompilerIdentity::Gcc =>
                     "shadowed declaration is here",
                 | SemanticErrorKind::UndefinedInternal(Some(_)) => "used here",
+                | SemanticErrorKind::Fallthrough(_) => "here",
                 | SemanticErrorKind::BoolOperation(_) => "did you mean to use logical not?",
                 | SemanticErrorKind::Format(_, note) => note.words(context, arena),
                 | SemanticErrorKind::FormatAttributeCount(count) =>

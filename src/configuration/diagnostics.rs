@@ -274,6 +274,9 @@ impl CompilerConfiguration {
             | DiagnosticGroup::ShadowAll => &[DiagnosticGroup::Shadow],
             | DiagnosticGroup::UnusedLocalTypedefs if clang =>
                 &[DiagnosticGroup::UnusedLocalTypedef],
+            // Clang's `-Wimplicit-fallthrough` holds the per-function form.
+            | DiagnosticGroup::ImplicitFallthrough if clang =>
+                &[DiagnosticGroup::ImplicitFallthroughPerFunction],
             | DiagnosticGroup::Uninitialized if clang => &[
                 DiagnosticGroup::UninitializedSelfReference,
                 DiagnosticGroup::SometimesUninitialized,
@@ -335,6 +338,30 @@ impl CompilerConfiguration {
                 .with_warning_option(DiagnosticGroup::Format, WarningOption::Enable(true))
                 .with_warning_option(DiagnosticGroup::Format2, WarningOption::Enable(true)),
         }
+    }
+
+    /// GCC's `-Wimplicit-fallthrough=LEVEL` at its argv position: 0 is
+    /// `-Wno-implicit-fallthrough`, and each level from 1 to 5 enables the
+    /// warning and says which comments stand for a `fallthrough` statement
+    /// ([`CompilerConfiguration::implicit_fallthrough_level`]).
+    /// GNU extension: GCC manual, "Warning Options".
+    pub(crate) fn with_implicit_fallthrough_level(mut self, level: u8) -> Self {
+        if level != 0 {
+            self.implicit_fallthrough_level = level;
+        }
+        self.with_warning_option(
+            DiagnosticGroup::ImplicitFallthrough,
+            WarningOption::Enable(level != 0),
+        )
+    }
+
+    /// Which comments GCC takes for a `fallthrough` statement before a
+    /// label: any at 1, one that says "falls through" somewhere at 2, the
+    /// spellings of `lint` and of its own headers at 3 (its default) and,
+    /// by case, at 4, and none at 5.
+    /// GNU extension: GCC manual, "Warning Options".
+    pub(crate) const fn implicit_fallthrough_level(self) -> u8 {
+        self.implicit_fallthrough_level
     }
 
     /// `-Wall` (true) or `-Wno-all` at its argv position, for the groups
@@ -1400,6 +1427,18 @@ diagnostic_groups! {
     ClSignedConversion => None, Ignored, false;
     /// A braced list that leaves later members zero, under `-Wextra`.
     MissingFieldInitializers => Some("missing-field-initializers"), Ignored, false;
+    /// A `case` or `default` label the statement before it can fall through
+    /// into: under `-Wextra` in GCC, whose option takes a level, and only by
+    /// its own option in Clang.
+    ImplicitFallthrough => Some("implicit-fallthrough"), Ignored, false;
+    /// Clang's group in [`Self::ImplicitFallthrough`] for a function that
+    /// has a `fallthrough` statement, which the option of this name alone
+    /// reports.
+    ImplicitFallthroughPerFunction => Some("implicit-fallthrough-per-function"), Ignored, false;
+    /// GCC's warning about a `fallthrough` statement that precedes no case
+    /// label, which no option controls and `-pedantic-errors` makes an
+    /// error.
+    FallthroughPlacement => None, Warning, true;
     /// GCC's words for a function returning its own automatic object's
     /// address.
     ReturnLocalAddr => Some("return-local-addr"), Warning, false;
@@ -1660,6 +1699,7 @@ impl DiagnosticGroup {
         Self::MissingFieldInitializers,
         Self::EmptyBody,
         Self::TypeLimits,
+        Self::ImplicitFallthrough,
     ];
     /// The groups GCC's `-Wformat` enables, unless their own options say
     /// otherwise.
@@ -1698,6 +1738,7 @@ impl DiagnosticGroup {
         Self::TypeLimits,
         Self::EmptyBody,
         Self::MissingFieldInitializers,
+        Self::ImplicitFallthrough,
         Self::UnusedParameter,
         Self::UnusedButSetParameter,
     ];
@@ -1873,6 +1914,7 @@ impl WarningSettings {
                 | DiagnosticGroup::ImplicitInt
                 | DiagnosticGroup::SignCompare
                 | DiagnosticGroup::MissingFieldInitializers
+                | DiagnosticGroup::ImplicitFallthrough
                 | DiagnosticGroup::TypeLimits
                 | DiagnosticGroup::EmptyBody
                 | DiagnosticGroup::Parentheses

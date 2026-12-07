@@ -87,6 +87,29 @@ pub(in crate::translation_phases::semantic_analysis) fn known_names<'a>(
         })
 }
 
+/// Where `specifier` names the `fallthrough` attribute in a spelling the
+/// compiler knows: GNU's, C23's, or the `gnu::` form of it.
+/// C23: §6.7.13.6p1, p. 146; PDF p. 159. GNU extension: GCC manual,
+/// "Statement Attributes".
+pub(in crate::translation_phases::semantic_analysis) fn fallthrough_site(
+    specifier: &AttributeSpecifier<'_>,
+    context: &Context<'_>,
+) -> Option<SourceVectors> {
+    let target = context.configuration.target();
+    written(specifier, context)
+        .find(|attribute| {
+            attribute.name == "fallthrough"
+                && super::catalog::rule(
+                    specifier.syntax,
+                    attribute.namespace,
+                    attribute.name,
+                    target,
+                )
+                .is_some()
+        })
+        .map(|attribute| attribute.source)
+}
+
 /// Every attribute of `specifier`, in source order.
 pub(super) fn written<'a>(
     specifier: &'a AttributeSpecifier<'_>,

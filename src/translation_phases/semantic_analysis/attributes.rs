@@ -71,7 +71,10 @@ pub(super) use entities::{
     FormatHolder,
     Subject,
 };
-pub(super) use written::known_names;
+pub(super) use written::{
+    fallthrough_site,
+    known_names,
+};
 
 use super::{
     Analyzer,

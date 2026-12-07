@@ -491,6 +491,46 @@ impl Context<'_> {
         }
     }
 
+    /// The parser token after the first token of `source`, when `source`
+    /// is made of parser tokens, which are adjacent in output order.
+    pub(crate) fn following_token_vector(&self, source: SourceVectors) -> Option<SourceVectors> {
+        if source.length() == 0 {
+            return None;
+        }
+        let (arena, start) = SourceArena::decode(source);
+        (arena == SourceArena::ParserTokens && (start as usize + 1) < self.arena(arena).len())
+            .then(|| arena.encode(start + 1, start + 2))
+    }
+
+    /// The text a file holds between the parser token before the first
+    /// token of `source` and that token, when the file spells both there
+    /// in that order and no macro expansion produced either: the white
+    /// space, comments and directive lines translation phases 3 and 4 take
+    /// out. Nothing is lexed again; the bytes are the file's.
+    /// C99: §5.1.1.2 paragraph 1 items 3-4, pp. 9-10; PDF pp. 21-22.
+    pub(crate) fn text_before_token(&self, source: SourceVectors) -> Option<&str> {
+        if source.length() == 0 {
+            return None;
+        }
+        let (arena, start) = SourceArena::decode(source);
+        if arena != SourceArena::ParserTokens || start == 0 {
+            return None;
+        }
+        let sites = &self.expansion_starts[arena as usize];
+        if sites.get(start).is_some() || sites.get(start - 1).is_some() {
+            return None;
+        }
+        let vectors = self.arena(arena);
+        let (before, token) = (&vectors[start as usize - 1], &vectors[start as usize]);
+        if before.source_file_index != token.source_file_index
+            || before.end() > token.index as usize
+        {
+            return None;
+        }
+        self.source_text(token.source_file_index)?
+            .get(before.end()..token.index as usize)
+    }
+
     /// The first vector of `source` as a range, which belongs to its first
     /// token. An empty range stays empty.
     pub(crate) fn first_token_vector(source: SourceVectors) -> SourceVectors {

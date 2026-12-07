@@ -528,12 +528,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 }
                 self.finish_seh_function();
                 self.report_reachable_warnings();
+                self.check_fallthrough(true);
                 let order = self.function_end_order();
                 self.with_report_order(order, |analyzer| {
                     analyzer.check_return_flow();
                     analyzer.report_unused_at_function_end();
                 });
                 self.report_uninitialized_uses();
+                self.check_fallthrough(false);
                 self.functions.current = previous;
                 self.functions.sizeof = sizeof;
                 self.function_name = previous.and_then(|f| f.syntax.declarator.identifier());

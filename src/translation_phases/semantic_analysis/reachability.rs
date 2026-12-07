@@ -41,6 +41,9 @@
 //! C99: §5.1.1.3p1, p. 11; PDF p. 23; §6.8, pp. 131-139; PDF pp. 143-151.
 
 mod completion;
+mod fallthrough;
+mod fallthrough_comments;
+mod gcc_fallthrough;
 mod known_conditions;
 mod return_flow;
 mod revisits;
@@ -50,6 +53,7 @@ pub(super) use completion::{
     CompletionMark,
     Nested,
 };
+pub(super) use gcc_fallthrough::LateFallthrough;
 use rustc_hash::FxBuildHasher;
 
 use super::{
@@ -174,6 +178,11 @@ pub(super) struct ReachabilityState<'s> {
     pub(super) selected_generic: ArenaMap<'s, usize, usize>,
     /// The functions with a `__finally` block, by identity.
     seh_finally:                 ArenaVec<'s, usize>,
+    /// The functions with a `switch` statement, by identity, which are
+    /// those a `case` label can be fallen into in ([`fallthrough`]).
+    switches:                    ArenaVec<'s, usize>,
+    /// The functions with a `fallthrough` statement, by identity.
+    fallthroughs:                ArenaVec<'s, usize>,
 }
 
 impl<'s> ReachabilityState<'s> {
@@ -187,6 +196,8 @@ impl<'s> ReachabilityState<'s> {
             enumerator_tags:  ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             selected_generic: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             seh_finally:      ArenaVec::new_in(scratch),
+            switches:         ArenaVec::new_in(scratch),
+            fallthroughs:     ArenaVec::new_in(scratch),
         }
     }
 }
@@ -247,6 +258,9 @@ struct Flow<'s> {
     changed:       bool,
     /// A `__leave` the walk reached in the innermost `__try` block.
     leaves:        bool,
+    /// What Clang's check of the `case` labels asks, when the walk is for
+    /// it ([`fallthrough`]).
+    fallthrough:   Option<fallthrough::Facts<'s>>,
 }
 
 /// A statement `break` or `continue` jumps out of.
@@ -294,6 +308,7 @@ impl<'s> Flow<'s> {
             revisits:      revisits::Revisits::new(scratch),
             changed:       false,
             leaves:        false,
+            fallthrough:   None,
         }
     }
 
@@ -585,10 +600,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             | S::Label(name, child) => {
                 let label = Self::label_key(flow, name.name);
                 flow.revisits.note_label(label, statement);
-                let reached = live
-                    || flow.jumped_to.contains_key(&label)
+                let jumped = flow.jumped_to.contains_key(&label)
                     || (flow.computed_goto && flow.address_taken.contains_key(&label));
-                self.flow_statement(flow, child, reached)
+                if jumped && let Some(facts) = &mut flow.fallthrough {
+                    facts.note_jumped(statement);
+                }
+                self.flow_statement(flow, child, live || jumped)
             },
             | S::Goto(name) => {
                 if live {
@@ -609,6 +626,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             },
             | S::Default(child) => {
                 let reached = live
+                    || flow.fallthrough.is_some()
                     || flow
                         .switches
                         .last()
@@ -616,11 +634,14 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 self.flow_statement(flow, child, reached)
             },
             | S::Case(bound, child) => {
-                let reached = live || self.case_reached(flow, bound, bound);
+                let reached =
+                    live || flow.fallthrough.is_some() || self.case_reached(flow, bound, bound);
                 self.flow_statement(flow, child, reached)
             },
             | S::CaseRange(range) => {
-                let reached = live || self.case_reached(flow, range.lower, range.upper);
+                let reached = live
+                    || flow.fallthrough.is_some()
+                    || self.case_reached(flow, range.lower, range.upper);
                 self.flow_statement(flow, range.statement, reached)
             },
             | S::If {
@@ -629,6 +650,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 else_statement,
             } => {
                 let (yes, no) = self.flow_condition(flow, condition_expression, live);
+                Self::note_exits(flow, statement, no, false);
                 let then_end = self.flow_statement(flow, then_statement, yes);
                 let else_end =
                     else_statement.map_or(no, |child| self.flow_statement(flow, child, no));
@@ -648,6 +670,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 if end || target.continues {
                     Self::repeat(flow, statement);
                 }
+                Self::note_exits(flow, statement, no, target.breaks);
                 no || target.breaks
             },
             | S::DoWhile {
@@ -661,6 +684,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 if yes {
                     Self::repeat(flow, statement);
                 }
+                Self::note_exits(flow, statement, no, target.breaks);
                 no || target.breaks
             },
             | S::For(for_loop) => {
@@ -682,6 +706,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 if again {
                     Self::repeat(flow, statement);
                 }
+                Self::note_exits(flow, statement, no, target.breaks);
                 no || target.breaks
             },
             | S::Return(slot) => {
@@ -779,6 +804,15 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         (end, target)
     }
 
+    /// Records how control leaves `statement` other than at its end, for
+    /// the check of the `case` labels: its condition is false (`no`), or a
+    /// `break` leaves it (`breaks`).
+    fn note_exits(flow: &mut Flow<'s>, statement: &'tu Statement<'tu>, no: bool, breaks: bool) {
+        if let Some(facts) = &mut flow.fallthrough {
+            facts.note_exits(statement, no, breaks);
+        }
+    }
+
     fn repeats(flow: &Flow<'s>, statement: &'tu Statement<'tu>) -> bool {
         flow.repeating
             .contains_key(&std::ptr::from_ref(statement).addr())
@@ -838,6 +872,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         let end = self.flow_statement(flow, body, false);
         let target = flow.targets.pop().expect("this switch's target");
         _ = flow.switches.pop();
+        Self::note_exits(flow, statement, false, target.breaks);
         end || target.breaks || (entered && !facts.has_default && !facts.covered)
     }
 

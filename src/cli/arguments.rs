@@ -491,6 +491,7 @@ impl Cli {
                 | LanguageFlag::UnknownWarning => Some((option, false)),
                 | LanguageFlag::WarningGroup(group, _) if group.gcc_only() && !gcc =>
                     Some((option, false)),
+                | LanguageFlag::ImplicitFallthroughLevel(_) if !gcc => Some((option, false)),
                 | LanguageFlag::ExtensionOption(name, _, whole) if own =>
                     match name.coverage(whole, !gcc) {
                         | Coverage::Whole => None,
@@ -1026,6 +1027,9 @@ enum LanguageFlag {
     ExtraWarnings(bool),
     /// `-Wformat=0`, `-Wformat=1` or `-Wformat=2`.
     FormatLevel(u8),
+    /// GCC's `-Wimplicit-fallthrough=` and its level from 0 to 5, which
+    /// Clang does not know.
+    ImplicitFallthroughLevel(u8),
     UnknownWarning,
     /// `-Wfatal-errors` or `-Wno-fatal-errors`.
     FatalErrors(bool),
@@ -1342,6 +1346,12 @@ impl LanguageFlag {
         }
         if let Some(text) = text.strip_prefix("-W") {
             let (name, option) = if let Some(name) = text.strip_prefix("error=") {
+                // GCC's `-Werror=implicit-fallthrough=N` names the option
+                // by its level, which stays the default's.
+                let name = match name.strip_prefix("implicit-fallthrough=") {
+                    | Some("1" | "2" | "3" | "4" | "5") => "implicit-fallthrough",
+                    | _ => name,
+                };
                 (name, WarningOption::Error(true))
             } else if let Some(name) = text.strip_prefix("no-error=") {
                 (name, WarningOption::Error(false))
@@ -1364,6 +1374,14 @@ impl LanguageFlag {
                 // `-Wformat-security` and `-Wformat-nonliteral`.
                 return Some(match level {
                     | "0" | "1" | "2" => Self::FormatLevel(level.as_bytes()[0] - b'0'),
+                    | _ => Self::UnknownWarning,
+                });
+            } else if let Some(level) = text.strip_prefix("implicit-fallthrough=") {
+                // GCC's level says which comments stand for a `fallthrough`
+                // statement; 0 is `-Wno-implicit-fallthrough`.
+                return Some(match level {
+                    | "0" | "1" | "2" | "3" | "4" | "5" =>
+                        Self::ImplicitFallthroughLevel(level.as_bytes()[0] - b'0'),
                     | _ => Self::UnknownWarning,
                 });
             } else if let Some(level) = text.strip_prefix("normalized=") {
@@ -1420,6 +1438,13 @@ impl LanguageFlag {
             | Self::WarningsAsErrors(enabled) => configuration.with_warnings_as_errors(enabled),
             | Self::WarningGroup(group, option) => configuration.with_warning_option(group, option),
             | Self::FormatLevel(level) => configuration.with_format_level(level),
+            // Clang does not know the option with a level.
+            | Self::ImplicitFallthroughLevel(level) =>
+                if configuration.compiler_identity() == CompilerIdentity::Gcc {
+                    configuration.with_implicit_fallthrough_level(level)
+                } else {
+                    configuration
+                },
             | Self::FatalErrors(enabled) => configuration.with_fatal_errors(enabled),
             | Self::Everything(true) => configuration.with_everything(true),
             | Self::Everything(false) =>
