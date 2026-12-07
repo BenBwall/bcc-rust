@@ -814,3 +814,62 @@ fn gcc_extension_marks_save_and_restore_the_pedantic_flag() {
     assert!(!context.gcc_pedantic_set_inside_mark(FeatureOrigin::Gnu, inner));
     assert!(!context.gcc_pedantic_set_inside_mark(FeatureOrigin::Gnu, end));
 }
+
+/// A lookup of GCC's `pedantic` flag reads no earlier pragma again: each
+/// pragma is placed once in the mark that holds it, so the lookups after a
+/// mark that holds many, and in a unit of many marks with one each, take
+/// work linear in the pragmas and lookups together.
+#[test]
+fn gcc_pedantic_flag_lookups_have_linear_work() {
+    use crate::configuration::{
+        CompilerIdentity,
+        PragmaClass,
+    };
+    for per_mark in [1, 64] {
+        let mut work = [0; 2];
+        for (work, n) in work.iter_mut().zip([256, 1024]) {
+            let tu = crate::util::bump::Bump::new();
+            let mut context = Context::new(&tu);
+            context.configuration = context
+                .configuration
+                .with_compiler_identity(CompilerIdentity::Gcc);
+            let spelled = SourceVector {
+                length: 1,
+                ..SourceVector::default()
+            };
+            let token = |context: &mut Context<'_>| {
+                let source = context.push_source_vectors(std::slice::from_ref(&spelled));
+                context.retain_token_source(source)
+            };
+            // Each mark: its first token, then a pragma before each of its
+            // other tokens; then a token after it.
+            let mut marks = Vec::new();
+            for _ in 0..n / per_mark {
+                let start = token(&mut context);
+                let mut inside = Vec::new();
+                for _ in 0..per_mark {
+                    context.pragma_diagnostic_class("pedantic", PragmaClass::Warning, false);
+                    inside.push(token(&mut context));
+                }
+                marks.push((start, inside, token(&mut context)));
+            }
+            let after: Vec<_> = (0..n).map(|_| token(&mut context)).collect();
+            for (start, inside, end) in &marks {
+                context.set_extension_marks(Some(*start), false, 0, 1);
+                // The parser asks while the mark is open, and after it.
+                for &source in inside {
+                    assert!(context.gcc_pedantic_at(source, true));
+                }
+                context.set_extension_marks(Some(*end), false, 1, 0);
+                assert!(!context.gcc_pedantic_at(*end, false));
+            }
+            for &source in &after {
+                assert!(!context.gcc_pedantic_at(source, false));
+                assert!(context.gcc_pedantic_restored_clear(source));
+            }
+            *work = context.diagnostic_pragmas.flag_steps.get();
+            assert!(*work <= 8 * n, "{work} steps for {n} pragmas");
+        }
+        assert!(work[1] <= 5 * work[0], "{work:?}");
+    }
+}

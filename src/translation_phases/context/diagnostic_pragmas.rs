@@ -60,33 +60,54 @@ use crate::{
 
 /// What the diagnostic pragmas of one translation unit changed, in order.
 pub(crate) struct DiagnosticPragmas<'tu> {
-    changes:      ArenaVec<'tu, Change<'tu>>,
+    changes:               ArenaVec<'tu, Change<'tu>>,
     /// The lines `cl`'s `#pragma warning(suppress: N)` withholds a warning
     /// on, which apply over the settings `changes` record.
-    suppressions: ArenaVec<'tu, Suppression>,
+    suppressions:          ArenaVec<'tu, Suppression>,
     /// The settings each `push` not yet popped saved.
-    stack:        ArenaVec<'tu, &'tu PragmaState>,
+    stack:                 ArenaVec<'tu, &'tu PragmaState>,
     /// The suppressions a `cl` `push` holds until its `pop`, by index, with
     /// the depth of [`Self::stack`] that push made.
-    held:         ArenaVec<'tu, (usize, usize)>,
+    held:                  ArenaVec<'tu, (usize, usize)>,
     /// Each retained copy of parser-token provenance made while the table
     /// has changes: where the copy starts, and the parser-token index its
     /// first vector came from. Retained ranges only grow, so this is sorted.
-    retained:     ArenaVec<'tu, (u32, u32)>,
+    retained:              ArenaVec<'tu, (u32, u32)>,
     /// The `__extension__` operands and marked constructs the parser read
     /// in a unit where a pragma sets GCC's `pedantic` flag
     /// ([`ExtensionMark`]), in the order they start.
-    marks:        ArenaVec<'tu, ExtensionMark>,
+    marks:                 ArenaVec<'tu, ExtensionMark>,
     /// The innermost of [`Self::marks`] the parser is inside, or
     /// [`NO_MARK`].
-    open_mark:    u32,
+    open_mark:             u32,
+    /// The pragmas that set GCC's `pedantic` flag and are placed in the
+    /// mark that holds them ([`Self::place_raises`]): how many, and the
+    /// changes read so far.
+    placed:                PlacedRaises,
+    /// [`ExtensionMark::raise`] for the tokens outside every mark.
+    file_raise:            u32,
+    /// A deterministic scaling-test count: the changes and marks the
+    /// lookups of GCC's `pedantic` flag read. It is absent from production
+    /// compilation.
+    #[cfg(test)]
+    pub(super) flag_steps: std::cell::Cell<usize>,
+}
+
+/// How far [`DiagnosticPragmas::place_raises`] has read the changes, and how
+/// many of them set GCC's `pedantic` flag.
+#[derive(Clone, Copy)]
+struct PlacedRaises {
+    changes: usize,
+    raises:  u32,
 }
 
 /// The output tokens GCC reads with its `pedantic` flag saved and cleared:
 /// an `__extension__` operand, or a declaration, member declaration or
 /// function body the keyword marks, from the token at `start` up to the one
 /// at `end`. `parent` is the mark that encloses it, or [`NO_MARK`], and
-/// `depth` the number of marks open inside it, itself included.
+/// `depth` the number of marks open inside it, itself included. `raise` is
+/// the token from which a pragma in the mark, and in none nested there, sets
+/// the `pedantic` flag, or [`NO_RAISE`].
 /// GCC 14, `c-parser.cc` (`disable_extension_diagnostics`,
 /// `restore_extension_diagnostics`). GNU extension: GCC manual, "Alternate
 /// Keywords".
@@ -96,10 +117,14 @@ struct ExtensionMark {
     end:    u32,
     parent: u32,
     depth:  u32,
+    raise:  u32,
 }
 
 /// No [`ExtensionMark`]: file scope, or wherever no mark is open.
 const NO_MARK: u32 = u32::MAX;
+
+/// No pragma placed there sets GCC's `pedantic` flag.
+const NO_RAISE: u32 = u32::MAX;
 
 /// `cl`'s warning `code`, which `suppress` withholds on lines `first` to
 /// `last` of the source file `file`.
@@ -277,13 +302,47 @@ impl PragmaState {
 impl<'tu> DiagnosticPragmas<'tu> {
     pub(super) fn new_in(tu: &'tu Bump) -> Self {
         Self {
-            changes:      ArenaVec::new_in(tu),
-            suppressions: ArenaVec::new_in(tu),
-            stack:        ArenaVec::new_in(tu),
-            held:         ArenaVec::new_in(tu),
-            retained:     ArenaVec::new_in(tu),
-            marks:        ArenaVec::new_in(tu),
-            open_mark:    NO_MARK,
+            changes:                 ArenaVec::new_in(tu),
+            suppressions:            ArenaVec::new_in(tu),
+            stack:                   ArenaVec::new_in(tu),
+            held:                    ArenaVec::new_in(tu),
+            retained:                ArenaVec::new_in(tu),
+            marks:                   ArenaVec::new_in(tu),
+            open_mark:               NO_MARK,
+            placed:                  PlacedRaises {
+                changes: 0,
+                raises:  0,
+            },
+            file_raise:              NO_RAISE,
+            #[cfg(test)]
+            flag_steps:              std::cell::Cell::new(0),
+        }
+    }
+
+    /// Places each pragma that sets GCC's `pedantic` flag before the token
+    /// `before` in the mark open now, which is the innermost that holds it:
+    /// the parser calls this as a mark starts or ends, in token order, so a
+    /// pragma not yet placed follows the start of every open mark and the
+    /// end of every other. The first one placed in a mark, or outside
+    /// every mark, is the one from which the flag is set there, so a
+    /// lookup need not read the changes again
+    /// ([`Context::gcc_pedantic_among_marks`]).
+    fn place_raises(&mut self, before: u32) {
+        while let Some(change) = self.changes.get(self.placed.changes).copied()
+            && change.token < before
+        {
+            #[cfg(test)]
+            self.flag_steps.set(self.flag_steps.get() + 1);
+            let raises = change.state.gcc.pedantic_raises;
+            if raises > self.placed.raises {
+                let raise = match self.marks.get_mut(self.open_mark as usize) {
+                    | Some(mark) => &mut mark.raise,
+                    | None => &mut self.file_raise,
+                };
+                *raise = (*raise).min(change.token);
+            }
+            self.placed.raises = raises;
+            self.placed.changes += 1;
         }
     }
 }
@@ -442,14 +501,17 @@ impl<'tu> Context<'tu> {
                 end:    u32::MAX,
                 parent: pragmas.open_mark,
                 depth:  limit(depth),
+                raise:  NO_RAISE,
             };
+            pragmas.place_raises(mark.start);
             pragmas.open_mark = limit(pragmas.marks.len());
             pragmas.marks.push(mark);
         }
-        while let Some(mark) = pragmas.marks.get_mut(pragmas.open_mark as usize)
+        while let Some(mark) = pragmas.marks.get(pragmas.open_mark as usize).copied()
             && mark.depth > limit(depth)
         {
-            mark.end = token;
+            pragmas.place_raises(token);
+            pragmas.marks[pragmas.open_mark as usize].end = token;
             pragmas.open_mark = mark.parent;
         }
     }
@@ -461,6 +523,11 @@ impl<'tu> Context<'tu> {
     /// scope when none does, and in no mark nested there, which has ended
     /// and restored the flag. A location no output token has is decided as
     /// in a unit without marks, by `cleared` and the latest change.
+    ///
+    /// The lookup reads no change twice: a pragma already placed is the
+    /// first of its mark or later ([`DiagnosticPragmas::place_raises`]),
+    /// and one not yet placed is in the mark open now, which the count of
+    /// such pragmas before `source` tells.
     #[cold]
     #[inline(never)]
     fn gcc_pedantic_among_marks(&self, source: SourceVectors, cleared: bool) -> (bool, bool) {
@@ -473,25 +540,18 @@ impl<'tu> Context<'tu> {
                 .raised(ExtensionGroup::Pedantic);
             return (!cleared && (command_line || raised), !cleared);
         };
+        let pragmas = &self.diagnostic_pragmas;
         let mark = self.extension_mark_at(token);
-        let floor = self
-            .diagnostic_pragmas
+        let raise = pragmas
             .marks
             .get(mark as usize)
-            .map_or(0, |mark| mark.start);
-        let mut index = changes.partition_point(|change| change.token <= token);
-        while index != 0 && changes[index - 1].token >= floor {
-            index -= 1;
-            let before = index
-                .checked_sub(1)
-                .map_or(0, |last| changes[last].state.gcc.pedantic_raises);
-            if changes[index].state.gcc.pedantic_raises > before
-                && self.extension_mark_at(changes[index].token) == mark
-            {
-                return (true, mark == NO_MARK);
-            }
-        }
-        (mark == NO_MARK && command_line, mark == NO_MARK)
+            .map_or(pragmas.file_raise, |mark| mark.raise);
+        let count = changes
+            .partition_point(|change| change.token <= token)
+            .checked_sub(1)
+            .map_or(0, |last| changes[last].state.gcc.pedantic_raises);
+        let raised = raise <= token || (mark == pragmas.open_mark && count > pragmas.placed.raises);
+        (raised || (mark == NO_MARK && command_line), mark == NO_MARK)
     }
 
     /// The innermost [`ExtensionMark`] that holds the output token `token`,
@@ -504,6 +564,10 @@ impl<'tu> Context<'tu> {
             .checked_sub(1)
             .map_or(NO_MARK, |last| u32::try_from(last).unwrap_or(NO_MARK));
         while let Some(mark) = marks.get(index as usize) {
+            #[cfg(test)]
+            self.diagnostic_pragmas
+                .flag_steps
+                .set(self.diagnostic_pragmas.flag_steps.get() + 1);
             if token < mark.end {
                 break;
             }
