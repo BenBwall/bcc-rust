@@ -108,10 +108,11 @@ pub(in crate::translation_phases::semantic_analysis) fn fallthrough_form(
                 .is_some()
         })
         .map(|attribute| FallthroughForm {
-            // A scoped name begins at its scope.
+            // A scoped name begins at its scope, three tokens back: the
+            // attribute tokens spell `::` as two `:` ([`written`]).
             start:       attribute
                 .namespace
-                .and_then(|_| specifier.tokens.get(attribute.index.checked_sub(2)?))
+                .and_then(|_| specifier.tokens.get(attribute.index.checked_sub(3)?))
                 .map_or(attribute.source, |scope| scope.source_vectors),
             site:        attribute.source,
             underscored: specifier
