@@ -513,6 +513,67 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         Some(info)
     }
 
+    /// Folds a call of `__builtin_abs`, `__builtin_labs`, `__builtin_llabs`
+    /// or `__builtin_imaxabs` whose operand is an arithmetic constant, as
+    /// GCC and Clang do, so that the call may initialize a static object
+    /// and is an integer constant expression where its operand is one. A
+    /// floating operand converts to the parameter type first (§6.3.1.4p1).
+    /// The most negative value overflows: GCC folds it to itself
+    /// ("overflow in constant expression") and no longer takes the call
+    /// for an integer constant expression; Clang does not fold it. The
+    /// ordinary names stay calls of the library function.
+    /// C99: §7.20.6.1, p. 319; PDF p. 331; §7.8.2.1, p. 199; PDF p. 211.
+    pub(in crate::translation_phases::semantic_analysis) fn fold_absolute_value(
+        &self,
+        info: &mut ExpressionInfo<'tu>,
+        callee: &'tu Expression<'tu>,
+        arguments: &[&'tu Expression<'tu>],
+    ) {
+        use crate::builtins::BuiltinId;
+        let Some(binding) = self.expression_info(callee).binding else {
+            return;
+        };
+        let data = self.bindings[binding];
+        let super::super::BindingOrigin::Intrinsic(id) = data.origin else {
+            return;
+        };
+        if !matches!(
+            id,
+            BuiltinId::LibraryAbs
+                | BuiltinId::LibraryLabs
+                | BuiltinId::LibraryLlabs
+                | BuiltinId::LibraryImaxabs
+        ) || self.context.string_cache.at(data.name.name) != id.descriptor().spelling
+        {
+            return;
+        }
+        let ([argument], Some((bits, true))) = (arguments, self.integer_type(info.ty)) else {
+            return;
+        };
+        let operand = self.expression_info(argument);
+        if operand.constant != ConstantClass::Arithmetic {
+            return;
+        }
+        let converted = operand
+            .integer
+            .map(|integer| self.wide.convert(integer, bits, true))
+            .or_else(|| {
+                operand.floating().and_then(|floating| {
+                    super::super::emission::floating_integer(&self.wide, floating, bits, true)
+                })
+            });
+        let Some(value) = converted.map(|integer| integer.value) else {
+            return;
+        };
+        let overflow = value == -(1_i128 << (bits - 1));
+        if overflow && !self.gcc_identity() {
+            return;
+        }
+        info.integer = Some(Integer::int(value.wrapping_abs()).cast(bits, true));
+        info.ice = operand.ice && !overflow;
+        info.constant = ConstantClass::Arithmetic;
+    }
+
     /// Clang's `-Wassume`: `__assume` or `__builtin_assume` of an operand
     /// with side effects, which neither Clang nor `cl` evaluates, so the
     /// promise is ignored (`warn_assume_side_effects`, which

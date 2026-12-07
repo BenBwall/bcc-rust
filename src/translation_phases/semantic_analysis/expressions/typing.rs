@@ -3089,8 +3089,22 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             if !pre_c23 && library.is_none() {
                 return;
             }
-            let ty = library.map_or_else(
-                || {
+            // GCC's implicit declaration of a library builtin whose type is
+            // compatible with `int ()` has that type (`implicitly_declare`),
+            // so a call passes its promoted arguments, of any number, and
+            // GCC only warns where they miss the builtin's
+            // (`-Wbuiltin-declaration-mismatch`); an incompatible builtin,
+            // such as the variadic `fprintf`, keeps its prototype.
+            // C99: §6.5.2.2p6, p. 72; PDF p. 84.
+            let ty = match library {
+                | Some((ty, _))
+                    if !(self.context.configuration.compiler_identity()
+                        == crate::configuration::CompilerIdentity::Gcc
+                        && crate::builtins::ordinary(self.context.string_cache.at(name.name))
+                            .is_some()
+                        && self.matches_implicit_int_function(ty)) =>
+                    ty,
+                | _ => {
                     let result = self.types.scalar(Scalar::Int);
                     self.types.intern(TypeKind::Function {
                         result,
@@ -3099,8 +3113,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                         variadic: false,
                     })
                 },
-                |(ty, _)| ty,
-            );
+            };
             self.bind(
                 name,
                 ty,
@@ -3109,8 +3122,15 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 Duration::None,
                 None,
             );
+            let spelling = self.context.string_cache.at(name.name);
             self.bindings.last_mut().expect("implicit binding").origin =
-                super::super::BindingOrigin::ImplicitOrdinary;
+                if library.is_some() || self.library_builtin_name(spelling) {
+                    // Also a stream function Clang could not type for want
+                    // of `FILE`: its `int ()` is still the builtin's.
+                    super::super::BindingOrigin::ImplicitLibrary
+                } else {
+                    super::super::BindingOrigin::ImplicitOrdinary
+                };
             // GCC's sized atomic routines (`__atomic_load_4` and the like)
             // are built-ins GCC declares itself, so a call to one is no
             // implicit declaration.

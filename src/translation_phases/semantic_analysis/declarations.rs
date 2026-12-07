@@ -1402,6 +1402,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     ) {
         let visible = self.lookup(Namespace::Ordinary, name.name);
         self.check_shadow(name, ty, kind, linkage, visible);
+        if kind == BindingKind::Typedef && self.declares_stdio_file(name.name) {
+            self.stdio_file = Some(ty);
+        }
         // The built-in typedef names are declared at file scope: an object
         // or function there by the same name redeclares one as a different
         // kind of symbol, as GCC and Clang report it. Clang also refuses an
@@ -1574,6 +1577,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 if Some(index) == composite_prior {
                     ty = old.ty;
                 }
+            } else if kind == BindingKind::Function && self.implicit_builtin(index, name, ty) {
+                // The declaration's own type stands: it replaces the
+                // builtin an earlier call declared implicitly.
             } else {
                 self.error(
                     SemanticErrorKind::IncompatibleDeclaration,
@@ -1610,6 +1616,40 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if linkage != Linkage::None {
             _ = self.external.insert(identity, index);
         }
+    }
+
+    /// Whether a declaration of `name` with the incompatible type `ty`
+    /// replaces binding `index`, the implicit declaration of a library
+    /// builtin. Where that gave an undeclared call the builtin's type
+    /// ([`Self::implicit_library_type`]), the type is the call's alone: a
+    /// later declaration of another type replaces the builtin rather than
+    /// conflicting with it, in GCC with `-Wbuiltin-declaration-mismatch`
+    /// (`diagnose_mismatched_decls` discards a builtin that was never
+    /// declared) and in Clang with `-Wincompatible-library-redeclaration`
+    /// (`MergeFunctionDecl`), so `fputs ("x", p)` before `<stdio.h>`
+    /// leaves the header's `FILE *` declaration valid where GCC's builtin
+    /// takes a `void *`. Where Clang lacked `FILE` for the builtin's type
+    /// and declared `int ()`, only a declaration of the builtin replaces
+    /// it, as `<stdio.h>`'s `fprintf` does; any other conflicts. GCC's
+    /// implicit declaration is always the builtin's, whether it took the
+    /// builtin's type or `int ()`.
+    /// C99: §7.1.4p2, p. 167; PDF p. 179; §6.7p4, p. 97; PDF p. 109.
+    fn implicit_builtin(&mut self, index: usize, name: Identifier, ty: TypeId) -> bool {
+        let old = self.bindings[index];
+        if old.origin != super::BindingOrigin::ImplicitLibrary {
+            return false;
+        }
+        self.context.configuration.compiler_identity() == CompilerIdentity::Gcc
+            || matches!(
+                self.types.nodes[old.ty.index],
+                TypeKind::Function {
+                    prototype: true,
+                    ..
+                }
+            )
+            || self
+                .declared_builtin_type(name)
+                .is_some_and(|builtin| self.types.composite(builtin, ty).is_some())
     }
 
     /// The origin of a function declaration named `name` with type `ty`:
@@ -2684,6 +2724,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             let tag = self.types.tags[entry.binding];
             if body || force {
                 self.tag_declarations.push((entry.binding, self.scope));
+                self.declare_file_tag(entry.binding, name);
             }
             if tag.kind != kind {
                 self.error(
@@ -2724,10 +2765,19 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
         let index = self.new_tag(kind, name);
         self.tag_declarations.push((index, self.scope));
+        self.declare_file_tag(index, name);
         if let Some(name) = name {
             self.install(name, Namespace::Tag, index);
         }
         (index, body)
+    }
+
+    /// Records a declaration of the tag `tag` that Clang takes for its
+    /// builtins' `FILE` ([`Self::declares_stdio_file`]).
+    fn declare_file_tag(&mut self, tag: usize, name: Option<Identifier>) {
+        if name.is_some_and(|name| self.declares_stdio_file(name.name)) {
+            self.stdio_file = Some(self.types.intern(TypeKind::Tag(tag)));
+        }
     }
 
     /// Creates a distinct incomplete structure, union or enumeration type.

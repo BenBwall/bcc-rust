@@ -582,7 +582,7 @@ expression 359 type=void category=rvalue
 expression 360 type=void category=rvalue
 expression 361 type="int (int)" category=function-designator binding=__builtin_abs
 expression 362 type=int category=rvalue value=1 ice constant=arithmetic
-expression 363 type=int category=rvalue
+expression 363 type=int category=rvalue value=1 ice constant=arithmetic
 expression 364 type=void category=rvalue
 expression 365 type="void *(unsigned long long, unsigned long long)" category=function-designator binding=__builtin_calloc
 expression 366 type=int category=rvalue value=1 ice constant=arithmetic

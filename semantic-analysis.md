@@ -2463,11 +2463,36 @@ semantic types, IR opcodes, checker/lowerer callbacks or diagnostic messages.
 Constraint identities adapt to the existing `SemanticErrorKind` catalog.
 
 Lookup first respects a visible user binding. `BindingOrigin` then distinguishes
-`User`, `Intrinsic(BuiltinId)`, `ImplicitOrdinary` and unknown reserved
-`OpaqueIntrinsic` bindings.
+`User`, `Intrinsic(BuiltinId)`, `ImplicitOrdinary`, `ImplicitLibrary` (the
+implicit declaration of a library builtin's ordinary name, which a later
+declaration replaces) and unknown reserved `OpaqueIntrinsic` bindings.
 Unknown reserved names keep opaque signatures. Plain implicit alloca is GNU-only;
 ordinary implicit library names are hosted-only. Reserved library aliases keep
-their signatures in freestanding mode. The fabs/fabsf/fabsl aliases share the
+their signatures in freestanding mode. The stream output functions follow
+each compiler's own table: `__builtin_fprintf` and the `v*printf` aliases
+exist for both identities; `__builtin_fputs`, `__builtin_fputc`,
+`__builtin_putc`, `__builtin_fwrite`, `__builtin_imaxabs` and the
+`_unlocked` forms for GCC only (GCC 15's `__builtin_uabs` family is not
+provided: the GCC identity claims GCC 14). GCC types a stream parameter `void *`
+(`BT_FILEPTR`), so its aliases and its implicit declaration of `fprintf`
+need no `<stdio.h>`; Clang forms `FILE *` from the latest `FILE`
+declared in the translation unit's context, a typedef or a tag
+(`Analyzer::declares_stdio_file`), rejects the alias without one
+("requires inclusion of the header <stdio.h>") and then declares an undeclared `fprintf`, `vfprintf` or
+`fwrite` as `int ()` like any other name. `fputs`, `fputc`, `putc`,
+`imaxabs` and the `_unlocked` functions are library builtins of GCC alone
+(`builtins::gcc_name`), the last only in a GNU mode. Under GCC's identity
+a strict ISO mode has an ordinary name only from the revision that has the
+function (`builtins::strict_revision`), so `imaxabs` and `vsnprintf` are a
+`-std=c89` program's own names; Clang has every name in every mode. The
+library type an undeclared call takes is the call's alone: a later
+declaration of another type replaces the builtin instead of conflicting
+with it (`Analyzer::implicit_builtin`). GCC's implicit declaration of a
+builtin whose type is compatible with `int ()` has that type, so a call
+passes its promoted arguments, of any number. `__builtin_abs`, `__builtin_labs`,
+`__builtin_llabs` and `__builtin_imaxabs` fold a constant operand
+(`Analyzer::fold_absolute_value`). Clang's `__builtin_` library aliases
+must be called directly; GCC's have the library function's address. The fabs/fabsf/fabsl aliases share the
 registry's double/float/long-double contracts; host implementations remain backend
 capabilities.
 

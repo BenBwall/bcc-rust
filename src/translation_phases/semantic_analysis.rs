@@ -2432,6 +2432,10 @@ struct Analyzer<'a, 'tu, 's> {
     member_indices:          ArenaMap<'s, (usize, StringCacheId), usize>,
     member_names:            ArenaMap<'s, (usize, StringCacheId), SourceVectors>,
     tag_declarations:        ArenaVec<'tu, (usize, usize)>,
+    /// The type Clang's library builtins take a stream as: that of the
+    /// latest translation-unit declaration named `FILE`, a typedef or a
+    /// tag ([`Self::declares_stdio_file`]).
+    stdio_file:              Option<TypeId>,
     resolved_type_names:     ArenaMap<'s, usize, TypeId>,
     correspondence:          correspondence::CorrespondenceBuilder<'tu>,
     runtime_bounds:          ArenaVec<'tu, RuntimeBound<'tu>>,

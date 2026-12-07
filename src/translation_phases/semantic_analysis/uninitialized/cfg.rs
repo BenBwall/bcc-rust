@@ -2138,7 +2138,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let data = self.bindings[binding];
         !matches!(
             data.origin,
-            super::super::BindingOrigin::User | super::super::BindingOrigin::ImplicitOrdinary
+            super::super::BindingOrigin::User
+                | super::super::BindingOrigin::ImplicitOrdinary
+                | super::super::BindingOrigin::ImplicitLibrary
         ) && names.contains(&self.context.string_cache.at(data.name.name))
     }
 

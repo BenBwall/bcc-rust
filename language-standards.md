@@ -4747,3 +4747,76 @@ GCC's and Clang's other words for a constant of more than four characters; GCC's
 `int x = L'ab';`, which bcc refuses as Clang does; `_Decimal64 d = 1.0dd;`, whose
 constant bcc has no type for; Clang's `-Wunused-value` on a comma, which #284
 adds; and its `-Wdeprecated-non-prototype`.
+
+## Stream output builtins (2026-12-07)
+
+GCC 15's torture suite calls library builtins bcc had no descriptor for,
+so lowering refused them as unknown. Probed with GCC 14.2 and 14.4 and
+Clang 23.1.5:
+
+| | GCC 14 | Clang 23 |
+| --- | --- | --- |
+| `__builtin_fprintf`, `__builtin_vprintf`, `__builtin_vfprintf`, `__builtin_vsprintf`, `__builtin_vsnprintf`, `__builtin___printf_chk`, `__builtin___fprintf_chk` | builtins | builtins |
+| `__builtin_fputs`, `__builtin_fputc`, `__builtin_putc`, `__builtin_fwrite`, `__builtin_imaxabs`, and `__builtin_NAME_unlocked` for `printf`, `fprintf`, `puts`, `putchar`, `putc`, `fputc`, `fputs`, `fwrite` | builtins | "use of unknown builtin" |
+| `__builtin_uabs`, `__builtin_ulabs`, `__builtin_ullabs`, `__builtin_uimaxabs` | GCC 15 only: undeclared, and `__has_builtin` is 0 | "use of unknown builtin" |
+| a stream parameter | `void *`: `__builtin_fprintf (0, "x")` needs no header, any object pointer converts | a pointer to the latest `FILE` declared in the translation unit's context (at file scope, in a file-scope prototype or in a member list) when the builtin is first used: a typedef, or a structure, union or enumeration tag, so `struct FILE;` serves; an error before any (`-Wbuiltin-requires-header`) |
+| the address of a `__builtin_` library alias | the library function's | "builtin functions must be directly called", for every alias, and for every builtin the program declares itself (`int __builtin_vprintf (const char *, __builtin_va_list);`); only an unknown `__builtin_` name declares an ordinary function |
+| `__builtin_abs`, `__builtin_labs`, `__builtin_llabs`, `__builtin_imaxabs` of a constant | folded, also in a static initializer and an integer constant expression; the most negative value folds to itself outside one ("overflow in constant expression") | folded (it has no `__builtin_imaxabs`); the most negative value is not |
+| undeclared `fprintf`, `vfprintf`, `fwrite` | implicit declaration with the builtin's type, except `vfprintf`'s `int ()` as in the next row | with `FILE` declared, "call to undeclared library function"; without, an ordinary `int ()` |
+| undeclared `fputs`, `fputc`, `putc` | implicit declaration `int ()`, which the builtin's type is compatible with: a call passes its promoted arguments, of any number, and GCC warns where they miss the builtin's (`-Wbuiltin-declaration-mismatch`); so too `vprintf`, `vfprintf`, `vsprintf`, `vsnprintf` and the `_unlocked` forms of `puts`, `putchar`, `putc`, `fputc` and `fputs` | an ordinary `int ()` |
+| `imaxabs`, `vsnprintf` (and `snprintf`, `llabs`, the C99 math functions) | builtins from `-std=c99` and in every GNU mode; under `-std=c89` and `-std=iso9899:199409` the program's own names (`DEF_C99_BUILTIN`) | builtins in every mode |
+| undeclared `fputs_unlocked` and the other `_unlocked` names | builtins in `gnu` modes (`DEF_EXT_LIB_BUILTIN`) | an ordinary `int ()` |
+| a declaration after a call declared the builtin implicitly | replaces the builtin: silently if only the stream type differs (`<stdio.h>`'s `FILE *`), else `-Wbuiltin-declaration-mismatch` | replaces it, with `-Wincompatible-library-redeclaration` if incompatible |
+| `-fno-builtin`, `-ffreestanding` | the ordinary names are plain identifiers; the `__builtin_` aliases stay | the same |
+| a conflicting or `static` declaration of one of the names | the declaration's own function (`-Wbuiltin-declaration-mismatch`) | the declaration's own function |
+| a retained `static` function of a builtin's library spelling | what the `__builtin_` alias calls: its assembler name is that symbol | the same |
+| `-Wformat` | checks `printf_unlocked` and `fprintf_unlocked` too, where the name is the builtin: a GNU mode and a declaration of the builtin's result and shape | does not know them |
+
+bcc follows each column under that identity. The GCC-only aliases are
+`Feature::GccOnlyBuiltins`; `builtins::gcc_name` keeps the ordinary names
+from being library functions under the other identities, and
+`builtins::strict_revision` holds the revision from which GCC's strict
+modes have each ordinary name (surveyed for every library and math name
+with GCC 14.2: 73 are C90's, `aligned_alloc` C11's, `strdup`, `strndup`
+and `roundeven` C23's, the rest C99's). GCC 15's `__builtin_uabs` family
+is not provided: bcc's GCC identity claims GCC 14, which rejects the names
+and answers `__has_builtin` with 0, so a configure probe takes the path it
+takes under GCC 14; the ordinary names `uabs`, `ulabs`, `ullabs` and
+`uimaxabs` (C2y) stay the program's. Each alias is a call of the library
+function of its name; glibc has no `printf_unlocked`, `fprintf_unlocked`
+or `puts_unlocked`, so a call of those aliases links only where the
+program defines the function, as with GCC. Where the unit keeps an
+internal function of an alias's library spelling and of the builtin's
+type, the alias calls it on every back end (an internal function of
+another type is refused); the memory aliases bcc executes inline
+(`__builtin_memcpy` and its kin) do not, as GCC's do not at `-O2`.
+
+A generated probe (each of the 18 ordinary names, declared not at all, by
+its header before or after the first use, by a compatible or incompatible
+declaration before or after it, by an external or static definition, by
+a definition of seven `int` parameters after a call of seven arguments, and
+under `-fno-builtin`, `-fno-builtin-NAME` and `-ffreestanding`, in
+`-std=c89`, `gnu89`, `c99`, `gnu17` and `c23`: 1710 cases per identity)
+compares acceptance and warning counts with GCC 14.2 and Clang 23.1.5.
+Every case is accepted or rejected as the compiler of its identity does.
+The warning counts differ in 370 GCC and 156 Clang cases, each by the
+reference's extra warnings: the declaration warnings named below, and
+GCC's warning beside its error for an implicit declaration from C99 on.
+
+Not reproduced: GCC's `-Wbuiltin-declaration-mismatch` and Clang's
+`-Wbuiltin-requires-header` and `-Wincompatible-library-redeclaration`
+warnings themselves, GCC's `-Woverflow` on a folded most negative value,
+GCC's folding of `printf_unlocked ("")` and the like to nothing, its
+`-Wnonnull` on a null stream, and format checking of the `__*_chk`
+aliases.
+
+Known differences, which predate these builtins: an unknown or removed
+`__builtin_` name, such as GCC 15's `__builtin_uabs (-1)`, passes
+`-fsyntax-only` and fails only at lowering, since semantic analysis binds
+every unknown `__builtin_` name as an opaque builtin. Under the GCC
+identity a `static` definition after a call that declared the builtin
+implicitly (`fputs` called, then `static int fputs (...)`) is rejected for
+giving the name both internal and external linkage, where GCC accepts it.
+Under the Clang identities a declaration of a builtin's reserved name with
+an incompatible type (`int __builtin_vprintf (const char *, int);`) is
+accepted, where Clang reports conflicting types.

@@ -108,6 +108,7 @@ impl<'c, 'tu, 's> Analyzer<'c, 'tu, 's> {
             member_indices: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             member_names: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             tag_declarations: ArenaVec::new_in(tu),
+            stdio_file: None,
             resolved_type_names: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             integer_models: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             resolved: super::facts::resolved::ResolvedBuilder::new(tu, scratch),
