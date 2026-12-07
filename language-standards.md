@@ -4165,9 +4165,9 @@ differences:
   the object's image is all zero (`{ .a.b = { "" } }` is `sizeof` bytes of
   `.bss`); bcc keeps the terminator.
 
-The bytes and `sizeof` are otherwise GCC's: a differential probe of 10,460
+The bytes and `sizeof` are otherwise GCC's: a differential probe of 13,520
 generated initializers (nesting to three levels, anonymous members, arrays,
-trailing members; braced, brace-elided, designated, repeated and overriding
+trailing members, unions of several such members; braced, brace-elided, designated, repeated and overriding
 designators, optional braces, empty, wide and concatenated strings; file
 scope, `static` locals, `const` and thread-local objects) found no other
 difference in what is accepted, in the emitted bytes, or in program output
