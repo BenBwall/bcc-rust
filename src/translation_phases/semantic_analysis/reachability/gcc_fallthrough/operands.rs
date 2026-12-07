@@ -241,10 +241,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// of memory is a statement. Each statement takes the place of the
     /// nearest expression around it that GCC gimplifies on its own and
     /// that has one: not a name, nor what it strips from `e`.
-    pub(super) fn gcc_discarded_statement(
-        &self,
-        e: &'tu Expression<'tu>,
-    ) -> Option<Option<GccLocation>> {
+    pub(super) fn gcc_discarded_statement(&self, e: &'tu Expression<'tu>) -> Discarded {
         let mut e = e;
         loop {
             e = Self::without_parentheses(e);
@@ -286,9 +283,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     operator: UnaryOperator::AddressOf,
                     operand_expression,
                 } =>
-                    return self
-                        .gcc_reference_statement(operand_expression)
-                        .map(|_| self.gcc_location(operand_expression)),
+                    return match self.gcc_reference_statement(operand_expression) {
+                        | Discarded::Nothing => Discarded::Nothing,
+                        | _ => Discarded::at(self.gcc_location(operand_expression)),
+                    },
                 | _ => return self.gcc_reference_statement(e),
             };
         }
@@ -296,14 +294,18 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
 
     /// [`Self::gcc_discarded_statement`] of `e` computed into a temporary:
     /// none if it is a value, else at its own place if it has one.
-    fn gcc_operand_statement(&self, e: &'tu Expression<'tu>) -> Option<Option<GccLocation>> {
-        (!self.gcc_value(e)).then(|| self.gcc_location(e))
+    fn gcc_operand_statement(&self, e: &'tu Expression<'tu>) -> Discarded {
+        if self.gcc_value(e) {
+            Discarded::Nothing
+        } else {
+            Discarded::at(self.gcc_location(e))
+        }
     }
 
     /// Whether GCC reads a pointer or an index from memory, or computes one,
     /// to find the object the reference `e` designates, and the place of
     /// the last statement doing it if it is not `e`'s.
-    fn gcc_reference_statement(&self, e: &'tu Expression<'tu>) -> Option<Option<GccLocation>> {
+    fn gcc_reference_statement(&self, e: &'tu Expression<'tu>) -> Discarded {
         let e = Self::without_parentheses(e);
         match e.kind {
             | E::DirectMember {
@@ -316,7 +318,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             // The pointer is read where the member is.
             | E::IndirectMember {
                 base_expression, ..
-            } => (!self.gcc_value(base_expression)).then(|| self.gcc_location(e)),
+            } if !self.gcc_value(base_expression) => Discarded::at(self.gcc_location(e)),
             | E::Unary {
                 operator: UnaryOperator::Indirection,
                 operand_expression,
@@ -338,16 +340,16 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     // A pointer plus a constant is a reference through it.
                     self.gcc_operand_statement(base)
                 } else {
-                    Some(None)
+                    Discarded::Around
                 }
             },
-            | _ => None,
+            | _ => Discarded::Nothing,
         }
     }
 
     /// [`Self::gcc_reference_statement`] of the object the pointer `e`
     /// points to: a pointer plus a constant is a reference through it.
-    fn gcc_pointer_statement(&self, e: &'tu Expression<'tu>) -> Option<Option<GccLocation>> {
+    fn gcc_pointer_statement(&self, e: &'tu Expression<'tu>) -> Discarded {
         let e = Self::without_parentheses(e);
         match e.kind {
             | E::Binary {
@@ -452,6 +454,32 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             kind(self.expression_info(operand).ty),
         );
         to != Kind::Other && to == from
+    }
+}
+
+/// What evaluating an expression for nothing leaves
+/// ([`Analyzer::gcc_discarded_statement`]).
+#[derive(Clone, Copy)]
+pub(super) enum Discarded {
+    /// No statement.
+    Nothing,
+    /// A statement at the place of the expression around it.
+    Around,
+    /// A statement at its own place.
+    At(GccLocation),
+}
+
+impl Discarded {
+    /// A statement at `location`, or around it without one.
+    fn at(location: Option<GccLocation>) -> Self {
+        location.map_or(Self::Around, Self::At)
+    }
+
+    fn or_else(self, other: impl FnOnce() -> Self) -> Self {
+        match self {
+            | Self::Nothing => other(),
+            | left => left,
+        }
     }
 }
 

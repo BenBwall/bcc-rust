@@ -32,6 +32,7 @@ use crate::{
             Analyzer,
             BindingKind,
             Duration,
+            ExpressionInfo,
             ExpressionType as E,
             Scalar,
             TagKind,
@@ -81,13 +82,34 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
     }
 
+    /// Notes what the finished expression `e` makes addressable: GCC's
+    /// front end subscripts a vector in memory, and reads or writes an
+    /// atomic object through its address.
+    pub(in crate::translation_phases::semantic_analysis) fn note_gcc_addressable_operand(
+        &mut self,
+        e: &'tu Expression<'tu>,
+        info: &ExpressionInfo<'tu>,
+    ) {
+        match e.kind {
+            | E::Binary {
+                operator: B::Subscript,
+                left_expression,
+                ..
+            } if info.vector_element => self.note_gcc_addressable(left_expression),
+            | E::Identifier(_)
+                if matches!(self.types.nodes[info.ty.index], TypeKind::Atomic(_))
+                    && !self.unevaluated_operand() =>
+                if let Some(binding) = info.binding {
+                    self.note_gcc_addressable_object(binding);
+                },
+            | _ => {},
+        }
+    }
+
     /// Notes the object `binding` as addressable, as GCC's front end makes
     /// an atomic one it reads or writes; it stores a `register` one as any
     /// other.
-    pub(in crate::translation_phases::semantic_analysis) fn note_gcc_addressable_object(
-        &mut self,
-        binding: usize,
-    ) {
+    fn note_gcc_addressable_object(&mut self, binding: usize) {
         if self.context.configuration.compiler_identity() == CompilerIdentity::Gcc
             && !self.register_bindings.contains_key(&binding)
         {

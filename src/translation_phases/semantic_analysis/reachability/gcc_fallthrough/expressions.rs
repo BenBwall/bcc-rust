@@ -10,6 +10,7 @@
 use super::{
     Lowering,
     lowering::Branch,
+    operands::Discarded,
     sequence::{
         Gimple,
         first_token,
@@ -194,14 +195,17 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             },
             // Without a side effect, only reading memory into a temporary
             // is a statement.
-            | _ if !self.computes_more(inner, true) =>
-                if let Some(own) = self.gcc_discarded_statement(inner) {
-                    let at = own.or(place).unwrap_or_else(|| {
+            | _ if !self.computes_more(inner, true) => match self.gcc_discarded_statement(inner) {
+                | Discarded::Nothing => {},
+                | Discarded::At(at) => l.sequence.push(Gimple::Statement { at, falls: true }),
+                | Discarded::Around => {
+                    let at = place.unwrap_or_else(|| {
                         self.gcc_location(e)
                             .unwrap_or_else(|| GccLocation::point(first_token(inner)))
                     });
                     l.sequence.push(Gimple::Statement { at, falls: true });
                 },
+            },
             | _ => {
                 self.gcc_lower_operands(l, inner);
                 let at = place.unwrap_or_else(|| {

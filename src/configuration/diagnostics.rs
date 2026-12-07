@@ -2138,10 +2138,12 @@ pub(crate) fn gcc_integral_argument(text: &str) -> Option<i64> {
         (text, 10)
     } else if let Some(digits) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
         (digits, 16)
-    } else if let Some(digits) = text.strip_prefix("0b").or_else(|| text.strip_prefix("0B")) {
-        (digits, 2)
     } else {
-        return None;
+        (
+            text.strip_prefix("0b")
+                .or_else(|| text.strip_prefix("0B"))?,
+            2,
+        )
     };
     if digits.is_empty() || !digits.bytes().all(|byte| (byte as char).is_digit(radix)) {
         return None;
