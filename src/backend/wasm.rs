@@ -61,7 +61,10 @@ pub(crate) use module::WasmModule;
 
 use crate::{
     ir::Module,
-    target::Target,
+    target::{
+        CodeOptions,
+        Target,
+    },
     util::bump::{
         ArenaVec,
         Bump,
@@ -106,11 +109,14 @@ impl Extend<u32> for Discard {
 }
 
 /// Links and compiles `units` for `target`: the first `program` are the
-/// program's, the others the runtime's.
+/// program's, the others the runtime's. Of `code`, the back end reads
+/// `no_jump_tables`, which is the program's choice: the runtime's units
+/// keep their `br_table`s, as a C library built beforehand would.
 pub(crate) fn compile<'a>(
     units: &'a [&'a Module<'_>],
     program: usize,
     target: Target,
+    code: CodeOptions,
     arena: &'a Bump,
 ) -> Result<Compiled<'a>, WasmError<'a>> {
     for module in units {
@@ -126,13 +132,16 @@ pub(crate) fn compile<'a>(
     let mut scratch = Bump::new();
     for &defined in &linked.order {
         let function = match defined {
-            | link::Defined::Input(unit, func) =>
-                codegen::generate(&linked, unit as usize, func, arena, &scratch).map_err(
+            | link::Defined::Input(unit, func) => {
+                let unit = unit as usize;
+                let jump_tables = unit >= program || !code.no_jump_tables;
+                codegen::generate(&linked, unit, func, jump_tables, arena, &scratch).map_err(
                     |construct| WasmError::Unsupported {
-                        function: Some(linked.symbol_name(unit as usize, func)),
+                        function: Some(linked.symbol_name(unit, func)),
                         construct,
                     },
-                )?,
+                )?
+            },
             | link::Defined::Synthetic(kind) => linked.synthetic(kind, arena),
         };
         functions.push(function);

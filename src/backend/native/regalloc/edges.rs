@@ -6,8 +6,9 @@
 //! target several predecessors; a move on it could go neither at the
 //! source's end nor at the target's start. The selector already split the
 //! edges that pass block arguments; this splits the rest of the
-//! conditional ones, placing each new block right after its source, the
-//! fall-through target first. An indirect jump's edges cannot be split,
+//! conditional ones and of a jump table's, placing each new block right
+//! after its source, the fall-through target first. A computed `goto`'s
+//! indirect jump has edges that cannot be split,
 //! since an address names the target; the allocator keeps every value live
 //! across them in one place instead.
 //!
@@ -32,7 +33,8 @@ use crate::{
     },
 };
 
-/// Splits the conditional branches' critical edges of `func`.
+/// Splits the critical edges of `func`'s conditional branches and jump
+/// tables.
 pub(super) fn split_critical_edges<'a>(func: &mut MFunction<'a>, arena: &'a Bump) {
     let blocks = func.blocks.len();
     let mut predecessors = ArenaVec::with_capacity_in(blocks, arena);
@@ -45,39 +47,47 @@ pub(super) fn split_critical_edges<'a>(func: &mut MFunction<'a>, arena: &'a Bump
         }
     }
     let mut inserted = ArenaVec::new_in(arena);
+    let mut split = |block: usize, target: MBlock, func: &mut MFunction<'a>| {
+        if predecessors[target.index()] < 2 {
+            return target;
+        }
+        let edge = func.block(arena);
+        func.blocks[edge.index()].insts.push(MInst::Jmp { target });
+        if func.tracks_sources {
+            func.blocks[edge.index()]
+                .sources
+                .push(InstSource::Allocator);
+        }
+        inserted.push((block, edge));
+        edge
+    };
     for block in 0..blocks {
-        let Some(&MInst::Jcc {
-            cond,
-            taken,
-            not_taken,
-        }) = func.blocks[block].insts.last()
-        else {
-            continue;
-        };
-        let mut split = |target: MBlock, func: &mut MFunction<'a>| {
-            if predecessors[target.index()] < 2 {
-                return target;
-            }
-            let edge = func.block(arena);
-            func.blocks[edge.index()].insts.push(MInst::Jmp { target });
-            if func.tracks_sources {
-                func.blocks[edge.index()]
-                    .sources
-                    .push(InstSource::Allocator);
-            }
-            inserted.push((block, edge));
-            edge
-        };
-        let not_taken = split(not_taken, func);
-        let taken = split(taken, func);
-        *func.blocks[block]
-            .insts
-            .last_mut()
-            .expect("the block ends in the branch") = MInst::Jcc {
-            cond,
-            taken,
-            not_taken,
-        };
+        match func.blocks[block].insts.last() {
+            | Some(&MInst::Jcc {
+                cond,
+                taken,
+                not_taken,
+            }) => {
+                let not_taken = split(block, not_taken, func);
+                let taken = split(block, taken, func);
+                *func.blocks[block]
+                    .insts
+                    .last_mut()
+                    .expect("the block ends in the branch") = MInst::Jcc {
+                    cond,
+                    taken,
+                    not_taken,
+                };
+            },
+            // A table entry names its block, so the entries of an edge
+            // can name a block made for it.
+            | Some(&MInst::JmpTable { table, .. }) =>
+                for index in 0..func.tables[table as usize].targets.len() {
+                    let target = func.tables[table as usize].targets[index];
+                    func.tables[table as usize].targets[index] = split(block, target, func);
+                },
+            | _ => {},
+        }
     }
     if inserted.is_empty() {
         return;
@@ -157,6 +167,11 @@ pub(super) fn thread_jumps<'a>(func: &mut MFunction<'a>, arena: &'a Bump) {
                 };
             },
             | _ => {},
+        }
+    }
+    for table in &mut func.tables {
+        for target in &mut table.targets {
+            *target = destination(*target);
         }
     }
     let mut reached = addressed;

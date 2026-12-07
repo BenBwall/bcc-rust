@@ -193,16 +193,17 @@ impl Codegen<'_, '_, '_, '_, '_> {
         label
     }
 
-    /// A `switch` on `value`: a `br_table` when the cases are dense, else a
-    /// chain of comparisons. `table` pairs each case value with the depth of
-    /// its edge's block.
+    /// A `switch` on `value`: a `br_table` when the cases are dense and
+    /// `-fno-jump-tables` does not forbid one, else a chain of comparisons.
+    /// `table` pairs each case value with the depth of its edge's block.
     fn switch(&mut self, value: crate::ir::Value, ty: Type, table: &[(u128, u32)], default: u32) {
         let repr = self.repr(ty);
         let (min, max) = table.iter().fold((u128::MAX, 0), |(min, max), &(bits, _)| {
             (min.min(bits), max.max(bits))
         });
         let range = max.wrapping_sub(min).wrapping_add(1);
-        let dense = !table.is_empty()
+        let dense = self.jump_tables
+            && !table.is_empty()
             && matches!(repr, Repr::I32 | Repr::I64)
             && range <= DENSE_LIMIT
             && range <= 4 * table.len() as u128 + 16;

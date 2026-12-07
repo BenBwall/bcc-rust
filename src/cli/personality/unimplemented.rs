@@ -352,7 +352,6 @@ const IGNORED: &[&str] = &[
     "-f[no-]ira-*",
     "-f[no-]isolate-erroneous-paths-*",
     "-f[no-]ivopts",
-    "-f[no-]jump-tables",
     "-f[no-]keep-inline-functions",
     "-f[no-]keep-static-consts",
     "-f[no-]keep-static-functions",
