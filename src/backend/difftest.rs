@@ -23,17 +23,21 @@
 //! minimization, then `generate.rs` for the programs.
 //!
 //! - Programs: `generate.rs` writes a random, verifier-clean module for a seed;
-//!   `named.rs` one of the named x86 instructions, for the native oracles.
+//!   `named.rs` one of the named x86 instructions, for the native oracles;
+//!   `queries.rs` one that branches on constant queries, with its own oracle
+//!   for closing them under every bisect limit and short pass list.
 //! - Oracles: `oracle.rs` checks the optimizer with the interpreter;
 //!   `native.rs` checks the LLVM back end against the interpreter.
 //! - `tests.rs` holds the tests, whose sizes the environment can raise:
 //!   `BCC_DIFFTEST_CASES` (interpreter cases), `BCC_DIFFTEST_NATIVE_CASES`
-//!   (cases compiled by clang) and `BCC_DIFFTEST_SEED` (the first seed). Two
-//!   ignored tests sweep more: `cargo test -- --ignored difftest`.
+//!   (cases compiled by clang), `BCC_DIFFTEST_QUERY_CASES` (constant-query
+//!   programs) and `BCC_DIFFTEST_SEED` (the first seed). Ignored tests sweep
+//!   more: `cargo test -- --ignored difftest`.
 
 // Programs
 mod generate;
 mod named;
+mod queries;
 
 // Oracles
 mod native;
