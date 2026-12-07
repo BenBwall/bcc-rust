@@ -130,14 +130,17 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     return;
                 }
                 let condition = conditional.condition_expression;
-                // Equal operands fold to the condition's effects and then
-                // the operand (`fold_ternary_loc`).
+                // Equal operands fold to the condition, if it has a side
+                // effect, and then the operand (`fold_ternary_loc`,
+                // `omit_one_operand_loc`).
                 if self.gcc_operands_equal(
                     conditional.then_expression,
                     conditional.else_expression,
                     self.expression_info(inner).ty,
                 ) {
-                    self.gcc_lower_expression(l, condition);
+                    if self.computes_more(condition, true) {
+                        self.gcc_lower_expression(l, condition);
+                    }
                     self.gcc_lower_expression_at(l, conditional.then_expression, place);
                     return;
                 }
@@ -146,9 +149,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 let at = place.unwrap_or(own);
                 let then = Branch::Expression(conditional.then_expression);
                 let otherwise = Branch::Expression(conditional.else_expression);
+                // A builtin folded to a constant is one.
+                let effects = |e| self.computes_more(e, true) && !self.gcc_constant_call(e);
                 match (
-                    self.computes_more(conditional.then_expression, true),
-                    self.computes_more(conditional.else_expression, true),
+                    effects(conditional.then_expression),
+                    effects(conditional.else_expression),
                 ) {
                     | (true, true) =>
                         self.gcc_lower_if(l, at, Some(condition), then, Some(otherwise)),

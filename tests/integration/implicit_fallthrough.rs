@@ -349,6 +349,60 @@ mod tests {
         "x ? 1 : 2;",
         "(void)(dies() && x);",
         "(void)(x && dies());",
+        // Folding takes equal operands of `?:` for one (`operand_equal_p`):
+        // constants of one value bit for bit, so `0.0` is not `-0.0` and a
+        // NaN only its own payload and sign; names of one object; the same
+        // operation on such operands. A conversion to `void` takes the
+        // place of a conditional expression.
+        "(void)(dies() ? 0.0 : 0.0);",
+        "(void)(dies() ? 0.0 : -0.0);",
+        "(void)(dies() ? -0.0 : -0.0);",
+        "(void)(dies() ? 1.0 : 1.0f);",
+        "(void)(dies() ? 0.1 : 0.1f);",
+        "(void)(dies() ? 1 : 1.0);",
+        "(void)(dies() ? __builtin_nan(\"\") : __builtin_nan(\"\"));",
+        "(void)(dies() ? __builtin_nan(\"1\") : __builtin_nan(\"2\"));",
+        "(void)(dies() ? __builtin_nan(\"\") : -__builtin_nan(\"\"));",
+        "(void)(dies() ? -__builtin_nan(\"\") : -__builtin_nan(\"\"));",
+        "(void)(dies() ? __builtin_inff() : __builtin_inf());",
+        "(void)(dies() ? 0.0 / 0.0 : 0.0 / 0.0);",
+        "(void)(dies() ? (void *)0 : 0);",
+        "(void)(dies() ? -1 : 4294967295u);",
+        "(void)(dies() ? (unsigned char)255 : -1);",
+        "(void)(dies() ? &c : &c);",
+        "(void)(dies() ? &c : &d);",
+        "(void)(dies() ? \"a\" : \"a\");",
+        "(void)(dies() ? \"a\" : \"b\");",
+        "(void)(dies() ? c : c);",
+        "(void)(dies() ? s.m : s.m);",
+        "(void)(dies() ? c + 1 : c + 1);",
+        "(void)(dies() ? x + 1 : 1 + x);",
+        "(void)(c ? 0.0 : -0.0);",
+        "(void)(c == d ? c : c);",
+        "(void)(c > 1 ? &d : &d);",
+        "(void)(h() | 1 ? __builtin_inf() : 0);",
+        "(void)((h(), 1) ? -__builtin_nan(\"\") : d);",
+        "dies() ? 1.0 : 1.0;",
+        "dies() ? 0.0 : -0.0;",
+        // Evaluated for nothing, only a read of memory into a temporary is
+        // a statement.
+        "(void)-c;",
+        "c + 1;",
+        "(void)(x + 1);",
+        "(void)(long)c;",
+        "(void)(double)c;",
+        "(void)a[c];",
+        "(void)a[x];",
+        "(void)*p;",
+        "(void)&a[c];",
+        "(void)s.m;",
+        // A loop's body or step without a side effect is left out.
+        "while (0) (void)-c;",
+        "while (0) { (void)(c + 1); }",
+        "while (0) h();",
+        "do (void)-c; while (0);",
+        "while (c) (void)-c;",
+        "for (; c; (void)-c) g(1);",
     ];
 
     /// Cases about a `fallthrough` statement in the wrong place, which
@@ -473,49 +527,6 @@ mod tests {
         "\n#define UNRELATED 1 /* FALLTHRU */\n",
         "\n#if 1\n/* FALLTHRU */\n#endif\n",
         "\n#if 0\n/* FALLTHRU */\nskipped\n#endif\n",
-        // Folding takes equal operands of `?:` for one (`operand_equal_p`):
-        // constants of one value bit for bit, so `0.0` is not `-0.0` and a
-        // NaN only its own payload and sign; names of one object; the same
-        // operation on such operands. A conversion to `void` takes the
-        // place of a conditional expression.
-        "(void)(dies() ? 0.0 : 0.0);",
-        "(void)(dies() ? 0.0 : -0.0);",
-        "(void)(dies() ? -0.0 : -0.0);",
-        "(void)(dies() ? 1.0 : 1.0f);",
-        "(void)(dies() ? 0.1 : 0.1f);",
-        "(void)(dies() ? 1 : 1.0);",
-        "(void)(dies() ? __builtin_nan(\"\") : __builtin_nan(\"\"));",
-        "(void)(dies() ? __builtin_nan(\"1\") : __builtin_nan(\"2\"));",
-        "(void)(dies() ? __builtin_nan(\"\") : -__builtin_nan(\"\"));",
-        "(void)(dies() ? -__builtin_nan(\"\") : -__builtin_nan(\"\"));",
-        "(void)(dies() ? __builtin_inff() : __builtin_inf());",
-        "(void)(dies() ? 0.0 / 0.0 : 0.0 / 0.0);",
-        "(void)(dies() ? (void *)0 : 0);",
-        "(void)(dies() ? -1 : 4294967295u);",
-        "(void)(dies() ? (unsigned char)255 : -1);",
-        "(void)(dies() ? &c : &c);",
-        "(void)(dies() ? &c : &d);",
-        "(void)(dies() ? \"a\" : \"a\");",
-        "(void)(dies() ? \"a\" : \"b\");",
-        "(void)(dies() ? c : c);",
-        "(void)(dies() ? s.m : s.m);",
-        "(void)(dies() ? c + 1 : c + 1);",
-        "(void)(dies() ? x + 1 : 1 + x);",
-        "(void)(c ? 0.0 : -0.0);",
-        "dies() ? 1.0 : 1.0;",
-        "dies() ? 0.0 : -0.0;",
-        // Evaluated for nothing, only a read of memory into a temporary is
-        // a statement.
-        "(void)-c;",
-        "c + 1;",
-        "(void)(x + 1);",
-        "(void)(long)c;",
-        "(void)(double)c;",
-        "(void)a[c];",
-        "(void)a[x];",
-        "(void)*p;",
-        "(void)&a[c];",
-        "(void)s.m;",
     ];
 
     /// GCC stores the value of a call assigned to an object it keeps in a

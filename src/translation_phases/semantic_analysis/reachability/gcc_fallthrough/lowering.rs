@@ -902,13 +902,19 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
         l.breaks.push((exit, never && condition_first));
         l.continues.push((next, false));
-        self.gcc_lower_substatement(l, body);
+        // GCC's front end leaves out a body or a step that has no side
+        // effect (`append_to_statement_list`).
+        if self.gcc_statement_effects(body) {
+            self.gcc_lower_substatement(l, body);
+        }
         let continued = l.continues.pop().is_some_and(|target| target.1);
         let broken = l.breaks.pop().is_some_and(|target| target.1);
         if continued {
             l.push_label(next, false);
         }
-        if let Some(e) = step.and_then(slot_expression) {
+        if let Some(e) = step.and_then(slot_expression)
+            && self.computes_more(e, true)
+        {
             self.gcc_lower_expression(l, e);
         }
         if never {
@@ -937,6 +943,47 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         );
         l.sequence.push(Gimple::Cond { no: exit, at });
         l.push_label(exit, false);
+    }
+
+    /// Whether GCC's front end marks the tree of `statement` as having a
+    /// side effect (`TREE_SIDE_EFFECTS`): any statement but a null one, an
+    /// expression statement without a side effect, and a block without
+    /// declarations or an `if` with a condition without one, of such
+    /// statements only.
+    fn gcc_statement_effects(&self, statement: &'tu Statement<'tu>) -> bool {
+        let mut work = ArenaVec::new_in(self.scratch);
+        work.push(statement);
+        while let Some(statement) = work.pop() {
+            match statement.kind {
+                | S::Null => {},
+                | S::Expression(slot) =>
+                    if slot_expression(slot).is_some_and(|e| self.computes_more(e, true)) {
+                        return true;
+                    },
+                | S::Compound { items } =>
+                    for item in items {
+                        match *item {
+                            | BlockItem::Statement(child) => work.push(child),
+                            | _ => return true,
+                        }
+                    },
+                | S::If {
+                    condition_expression,
+                    then_statement,
+                    else_statement,
+                } => {
+                    if slot_expression(condition_expression)
+                        .is_none_or(|e| self.computes_more(e, true))
+                    {
+                        return true;
+                    }
+                    work.push(then_statement);
+                    work.extend(else_statement);
+                },
+                | _ => return true,
+            }
+        }
+        false
     }
 
     /// Where GCC places a loop's condition: at its tree, or at its first

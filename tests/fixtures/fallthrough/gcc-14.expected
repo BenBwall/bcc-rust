@@ -315,6 +315,119 @@
 == case: (void)(x && dies());
 2:39: warning: this statement may fall through [-Wimplicit-fallthrough=]
 3:2: note: here
+== case: (void)(dies() ? 0.0 : 0.0);
+
+== case: (void)(dies() ? 0.0 : -0.0);
+2:39: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+== case: (void)(dies() ? -0.0 : -0.0);
+
+== case: (void)(dies() ? 1.0 : 1.0f);
+
+== case: (void)(dies() ? 0.1 : 0.1f);
+2:39: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+== case: (void)(dies() ? 1 : 1.0);
+
+== case: (void)(dies() ? __builtin_nan("") : __builtin_nan(""));
+
+== case: (void)(dies() ? __builtin_nan("1") : __builtin_nan("2"));
+2:39: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+== case: (void)(dies() ? __builtin_nan("") : -__builtin_nan(""));
+2:39: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+== case: (void)(dies() ? -__builtin_nan("") : -__builtin_nan(""));
+
+== case: (void)(dies() ? __builtin_inff() : __builtin_inf());
+
+== case: (void)(dies() ? 0.0 / 0.0 : 0.0 / 0.0);
+
+== case: (void)(dies() ? (void *)0 : 0);
+
+== case: (void)(dies() ? -1 : 4294967295u);
+
+== case: (void)(dies() ? (unsigned char)255 : -1);
+2:39: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+== case: (void)(dies() ? &c : &c);
+
+== case: (void)(dies() ? &c : &d);
+2:39: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+== case: (void)(dies() ? "a" : "a");
+
+== case: (void)(dies() ? "a" : "b");
+2:39: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+== case: (void)(dies() ? c : c);
+
+== case: (void)(dies() ? s.m : s.m);
+
+== case: (void)(dies() ? c + 1 : c + 1);
+2:39: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+== case: (void)(dies() ? x + 1 : 1 + x);
+
+== case: (void)(c ? 0.0 : -0.0);
+2:39: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+== case: (void)(c == d ? c : c);
+
+== case: (void)(c > 1 ? &d : &d);
+
+== case: (void)(h() | 1 ? __builtin_inf() : 0);
+2:39: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+== case: (void)((h(), 1) ? -__builtin_nan("") : d);
+2:39: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+== case: dies() ? 1.0 : 1.0;
+
+== case: dies() ? 0.0 : -0.0;
+2:52: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+== case: (void)-c;
+2:39: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+== case: c + 1;
+2:41: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+== case: (void)(x + 1);
+
+== case: (void)(long)c;
+
+== case: (void)(double)c;
+2:39: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+== case: (void)a[c];
+2:39: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+== case: (void)a[x];
+
+== case: (void)*p;
+2:39: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+== case: (void)&a[c];
+2:47: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+== case: (void)s.m;
+
+== case: while (0) (void)-c;
+
+== case: while (0) { (void)(c + 1); }
+
+== case: while (0) h();
+2:49: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+== case: do (void)-c; while (0);
+
+== case: while (c) (void)-c;
+2:46: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+== case: for (; c; (void)-c) g(1);
+2:46: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
 == store: enum value { V }; | enum value y; | y = dies(); break;
 
 == store: enum value { V }; | enum value y; | y = dies();
