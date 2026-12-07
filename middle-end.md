@@ -3205,9 +3205,16 @@ A direct call passes the record as the chain, last among the fixed
 arguments; a call through another type goes indirect with the chained
 signature. GNU `noinline`, `noipa` and `always_inline` bind a nested
 function as they bind any other: lowering copies them to its IR function,
-whose calls bcc's inliner then keeps or LLVM's always-inliner expands, as
-GCC does (before 2026-12-07 they were dropped, and `--opt=bcc` expanded a
-`noinline` nested function into its caller). Taking a nested function's
+whose calls bcc's inliner then keeps, or LLVM's always-inliner and, for the
+other back ends, its walk in `optimizer/always_inline.rs` expand at every
+level, as GCC does with the calls it can inline (before 2026-12-07 they
+were dropped, and `--opt=bcc` expanded a `noinline` nested function into
+its caller). One difference predates them: an `always_inline` function that
+cannot be expanded, because it calls itself, starts a variadic argument
+list or jumps to a label of its definer, keeps its calls in bcc, as in
+LLVM, while GCC 13.3 refuses the program even at -O0 (`inlining failed in
+call to 'always_inline'`, `can never be inlined because it uses variable
+argument lists` or `non-local goto`). Taking a nested function's
 address gives a trampoline in the
 frame of the function that defines it, as GCC builds one, so it lives as long
 as that frame even when a sibling returns it. A function inside the definer
