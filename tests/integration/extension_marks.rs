@@ -28,6 +28,7 @@ mod tests {
     };
 
     const MATRIX: &str = include_str!("../fixtures/extension_marks/matrix.tsv");
+    /// The bundled Clang, without the host's executable suffix.
     const CLANG: &str = "target/llvm/bin/clang";
     const OPTIONS: [&str; 2] = ["-pedantic", "-pedantic-errors"];
     /// The target of the record, which bcc and Clang are told and a GCC
@@ -196,7 +197,9 @@ mod tests {
     /// compared.
     #[test]
     fn the_matrix_records_the_installed_compilers() {
-        let clang = Path::new(env!("CARGO_MANIFEST_DIR")).join(CLANG);
+        // Windows names the executable `clang.exe`.
+        let clang = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("{CLANG}{}", std::env::consts::EXE_SUFFIX));
         if clang.exists() {
             let found = mismatches(
                 "clang",
