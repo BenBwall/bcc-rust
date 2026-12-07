@@ -130,6 +130,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             {
                 return self.invalid_expression(e, SemanticErrorKind::InvalidAddressOperand);
             }
+            self.note_gcc_addressable(operand.expression);
             let ty = self.types.intern(TypeKind::Pointer(operand.ty));
             let mut info = Self::expression_result(e, ty);
             info.binding = operand

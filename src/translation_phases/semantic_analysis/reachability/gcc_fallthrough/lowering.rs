@@ -331,15 +331,18 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     ) -> bool {
         let e = Self::without_parentheses(e);
         match e.kind {
+            // An assignment that converts the call's value, or stores it
+            // atomically, is no call.
             | E::Binary {
                 operator: B::Assignment,
+                left_expression,
                 right_expression,
-                ..
             } => match Self::without_parentheses(right_expression).kind {
                 | E::Call {
                     function_expression,
                     ..
-                } => !self.gcc_callee_does_not_return(l, function_expression),
+                } if self.gcc_assigns_call_unconverted(left_expression, right_expression) =>
+                    !self.gcc_callee_does_not_return(l, function_expression),
                 | _ => true,
             },
             | E::Call {
@@ -414,21 +417,37 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             // object that is no array and for a `typedef`.
             let bounds = ty.is_some_and(|ty| self.types.variably_modified(ty))
                 && (storage == Some(StorageClass::Typedef) || (automatic && !array));
+            // The initialization stores the value; a call that it is
+            // stores its own.
+            let mut falls = true;
             if automatic
                 && let Some(initializer) = init.initializer
                 && let InitializerType::AssignmentExpression(value) = initializer.kind
             {
                 self.gcc_lower_operands(l, value);
+                if let E::Call {
+                    function_expression,
+                    ..
+                } = Self::without_parentheses(value).kind
+                    && let Some(binding) = binding
+                    && self.gcc_call_initializes(binding, value)
+                {
+                    falls = !self.gcc_callee_does_not_return(l, function_expression);
+                }
             }
             if bounds || (automatic && init.initializer.is_some()) {
-                l.sequence.push(Gimple::Statement { at, falls: true });
+                l.sequence.push(Gimple::Statement { at, falls });
             }
             if let (true, Some(binding), Some(ty)) = (automatic, binding, ty) {
                 let record = matches!(
                     self.types.nodes[self.types.non_atomic(ty).index],
                     TypeKind::Tag(tag) if self.types.tags[tag].kind != TagKind::Enum
                 );
-                declared.in_memory |= (array || record) && !ty.is_volatile();
+                // GCC marks the storage of an object that is no register
+                // dead.
+                declared.in_memory |= (array || record || self.gcc_addressable(binding))
+                    && !ty.is_volatile()
+                    && !self.register_variables.contains_key(&binding);
                 declared.cleanup |= self
                     .reachability
                     .cleanup_variables

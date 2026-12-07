@@ -592,6 +592,18 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                         .non_atomic(self.expression_info(left_expression).ty),
                 )
                 .is_some();
+            // GCC's front end subscripts a vector in memory.
+            if info.vector_element {
+                self.note_gcc_addressable(left_expression);
+            }
+        }
+        // And reads or writes an atomic object through its address.
+        if let E::Identifier(_) = e.kind
+            && let Some(binding) = info.binding
+            && matches!(self.types.nodes[info.ty.index], TypeKind::Atomic(_))
+            && !self.unevaluated_operand()
+        {
+            self.note_gcc_addressable_object(binding);
         }
         // Size/alignment and generic controlling operands are unevaluated.
         // Generic selection already copied only its selected expression.

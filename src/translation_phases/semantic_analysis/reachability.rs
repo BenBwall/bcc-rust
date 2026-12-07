@@ -188,6 +188,9 @@ pub(super) struct ReachabilityState<'s> {
     /// The objects declared with a `cleanup` function, by binding, in
     /// order: GCC ends their scopes in a `finally` (`gcc_fallthrough`).
     pub(super) cleanup_variables: ArenaVec<'s, usize>,
+    /// The objects GCC's front end has made addressable, by binding
+    /// (`gcc_fallthrough`).
+    pub(super) gcc_addressable:   ArenaMap<'s, usize, ()>,
     /// The attributed statements whose `fallthrough` attribute stands
     /// where it is no statement's, by identity ([`fallthrough`]).
     ignored_fallthroughs:         ArenaVec<'s, usize>,
@@ -206,6 +209,7 @@ impl<'s> ReachabilityState<'s> {
             seh_finally:          ArenaVec::new_in(scratch),
             fallthrough_marks:    ArenaVec::new_in(scratch),
             cleanup_variables:    ArenaVec::new_in(scratch),
+            gcc_addressable:      ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             ignored_fallthroughs: ArenaVec::new_in(scratch),
         }
     }

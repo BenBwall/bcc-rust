@@ -315,6 +315,99 @@
 == case: (void)(x && dies());
 2:39: warning: this statement may fall through [-Wimplicit-fallthrough=]
 3:2: note: here
+== store: enum value { V }; | enum value y; | y = dies(); break;
+
+== store: enum value { V }; | enum value y; | y = dies();
+3:54: warning: this statement may fall through [-Wimplicit-fallthrough=]
+4:2: note: here
+== store: enum value { V }; _Noreturn enum value diev(void); | enum value y; | y = diev();
+
+== store:  | unsigned y; | y = dies();
+3:52: warning: this statement may fall through [-Wimplicit-fallthrough=]
+4:2: note: here
+== store: enum value { V }; | unsigned y; | y = (enum value)dies();
+3:52: warning: this statement may fall through [-Wimplicit-fallthrough=]
+4:2: note: here
+== store: _Noreturn long diel(void); | long long y; | y = diel();
+
+== store: _Noreturn void *diep(void); | int *y; | y = diep();
+
+== store:  | double y; | y = dies();
+3:50: warning: this statement may fall through [-Wimplicit-fallthrough=]
+4:2: note: here
+== store:  | double y; | y = dies(); break;
+
+== store:  | _Bool y; | y = dies();
+3:49: warning: this statement may fall through [-Wimplicit-fallthrough=]
+4:2: note: here
+== store: void use(void *); | int y; use(&y); | y = dies(); break;
+3:56: warning: this statement may fall through [-Wimplicit-fallthrough=]
+4:2: note: here
+== store: void use(void *); | int y; | y = dies(); break; case 3: use(&y);
+3:47: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:64: note: here
+3:72: warning: this statement may fall through [-Wimplicit-fallthrough=]
+4:2: note: here
+== store:  | int y; (void)sizeof(&y); | y = dies();
+3:65: warning: this statement may fall through [-Wimplicit-fallthrough=]
+4:2: note: here
+== store:  | static int y; | y = dies(); break;
+3:54: warning: this statement may fall through [-Wimplicit-fallthrough=]
+4:2: note: here
+== store:  | volatile int y; | y = dies();
+3:56: warning: this statement may fall through [-Wimplicit-fallthrough=]
+4:2: note: here
+== store:  | _Atomic int y; | y = dies();
+3:55: warning: this statement may fall through [-Wimplicit-fallthrough=]
+4:2: note: here
+== store:  | _Atomic int y; | y = dies(); break;
+
+== store:  | register int y; | y = dies();
+
+== store:  | struct { int m; } y; | y.m = dies(); break;
+3:63: warning: this statement may fall through [-Wimplicit-fallthrough=]
+4:2: note: here
+== store:  | int *y = p; | *y = dies(); break;
+3:53: warning: this statement may fall through [-Wimplicit-fallthrough=]
+4:2: note: here
+== store:  | int y; __asm__("" : "=m"(y)); | y = dies(); break;
+3:70: warning: this statement may fall through [-Wimplicit-fallthrough=]
+4:2: note: here
+== store:  | int y; __asm__("" : "=rm"(y)); | y = dies(); break;
+
+== store: void cleanup2(int *); | int y __attribute__((cleanup(cleanup2))); | y = dies(); break;
+3:82: warning: this statement may fall through [-Wimplicit-fallthrough=]
+4:2: note: here
+== store: typedef int v4 __attribute__((vector_size(16))); _Noreturn v4 diev4(void); | v4 y; | y = diev4();
+
+== store: typedef int v4 __attribute__((vector_size(16))); _Noreturn v4 diev4(void); | v4 y; (void)y[0]; | y = diev4(); break;
+3:58: warning: this statement may fall through [-Wimplicit-fallthrough=]
+4:2: note: here
+== store: _Noreturn _Complex double diec(void); | _Complex double y; | y = diec();
+
+== store: struct S2 { int m; }; _Noreturn struct S2 dies2(void); | static struct S2 y; | y = dies2(); break;
+
+== store: struct S0 { }; _Noreturn struct S0 dies0(void); | struct S0 y, z; | y = z = dies0();
+
+== store:  | int y, z; | y = z = dies();
+3:50: warning: this statement may fall through [-Wimplicit-fallthrough=]
+4:2: note: here
+== store:  |  | { int y = dies(); }
+
+== store:  |  | { double y = dies(); }
+3:48: warning: this statement may fall through [-Wimplicit-fallthrough=]
+4:2: note: here
+== store:  |  | { volatile int y = dies(); }
+3:54: warning: this statement may fall through [-Wimplicit-fallthrough=]
+4:2: note: here
+== store:  |  | { _Atomic int y = dies(); }
+
+== store: void use(void *); |  | { int y = dies(); case 3: use(&y); }
+3:39: warning: this statement may fall through [-Wimplicit-fallthrough=]
+4:2: note: here
+== store: void use(void *); |  | { int y; use(&y); g(1); }
+3:39: warning: this statement may fall through [-Wimplicit-fallthrough=]
+4:2: note: here
 == comment: #define CALL g(1);\nvoid t(int x) { switch (x) { case 1: CALL /* FALLTHRU */\n case 2: g(2); } }
 
 == comment: #define EMPTY\nvoid t(int x) { switch (x) { case 1: g(1); EMPTY /* FALLTHRU */\n case 2: g(2); } }

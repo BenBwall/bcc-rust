@@ -24,9 +24,7 @@ use crate::{
         semantic_analysis::{
             Analyzer,
             ConstantClass,
-            Duration,
             ExpressionType as E,
-            TypeKind,
             UnaryOperator,
             reachability::{
                 B,
@@ -56,11 +54,25 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         place: Option<GccLocation>,
     ) {
         let inner = self.gcc_relocated_operand(e);
-        let inner = match inner.kind {
+        // Folding moves a conditional expression converted to `void` into
+        // the conversion, at its place, and its operands lose their values
+        // (`fold_unary_loc`).
+        let (inner, place, voided) = match inner.kind {
             | E::Cast {
                 operand_expression, ..
-            } if self.is_void_or_unknown(inner) => self.gcc_relocated_operand(operand_expression),
-            | _ => inner,
+            } if self.is_void_or_unknown(inner) => {
+                let operand = self.gcc_relocated_operand(operand_expression);
+                match operand.kind {
+                    | E::Conditional(_) => {
+                        let cast = self
+                            .gcc_location(inner)
+                            .unwrap_or_else(|| GccLocation::point(first_token(inner)));
+                        (operand, place.or(Some(cast)), true)
+                    },
+                    | _ => (operand, place, false),
+                }
+            },
+            | _ => (inner, place, false),
         };
         match inner.kind {
             | E::Binary {
@@ -116,10 +128,21 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     self.gcc_lower_expression_at(l, operand, place.or(Some(own)));
                     return;
                 }
+                let condition = conditional.condition_expression;
+                // Equal operands fold to the condition's effects and then
+                // the operand (`fold_ternary_loc`).
+                if self.gcc_operands_equal(
+                    conditional.then_expression,
+                    conditional.else_expression,
+                    self.expression_info(inner).ty,
+                ) {
+                    self.gcc_lower_expression(l, condition);
+                    self.gcc_lower_expression_at(l, conditional.then_expression, place);
+                    return;
+                }
                 // One whose value is not used is an `if`, without the
                 // operand that has no side effect.
                 let at = place.unwrap_or(own);
-                let condition = conditional.condition_expression;
                 let then = Branch::Expression(conditional.then_expression);
                 let otherwise = Branch::Expression(conditional.else_expression);
                 match (
@@ -130,16 +153,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         self.gcc_lower_if(l, at, Some(condition), then, Some(otherwise)),
                     | (true, false) => self.gcc_lower_if(l, at, Some(condition), then, None),
                     | (false, true) => self.gcc_lower_unless(l, at, condition, otherwise),
-                    // Equal operands fold away, leaving the condition's
-                    // effects (`fold_ternary_loc`); others are stored in a
-                    // temporary, the second one at the conditional's place,
-                    // unless they have no value.
-                    | (false, false) => {
-                        let then = self.expression_info(conditional.then_expression).integer;
-                        let otherwise = self.expression_info(conditional.else_expression).integer;
-                        if then.is_some() && then == otherwise {
-                            self.gcc_lower_expression(l, condition);
-                        } else if self.is_void_or_unknown(inner) {
+                    // Others are stored in a temporary, the second one at
+                    // the conditional's place, unless they have no value.
+                    | (false, false) =>
+                        if voided || self.is_void_or_unknown(inner) {
                             self.gcc_lower_if(
                                 l,
                                 at,
@@ -155,10 +172,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                                 Branch::Store(conditional.then_expression),
                                 Some(Branch::Store(inner)),
                             );
-                        }
-                    },
+                        },
                 }
             },
+            // GCC folds a builtin to the constant it gives, as
+            // `__builtin_inf ()`.
+            | _ if self.gcc_constant_call(inner) => {},
             | E::Call {
                 function_expression,
                 ..
@@ -173,7 +192,16 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     falls,
                 });
             },
-            | _ if !self.computes_more(inner, true) => {},
+            // Without a side effect, only reading memory into a temporary
+            // is a statement.
+            | _ if !self.computes_more(inner, true) =>
+                if let Some(own) = self.gcc_discarded_statement(inner) {
+                    let at = own.or(place).unwrap_or_else(|| {
+                        self.gcc_location(e)
+                            .unwrap_or_else(|| GccLocation::point(first_token(inner)))
+                    });
+                    l.sequence.push(Gimple::Statement { at, falls: true });
+                },
             | _ => {
                 self.gcc_lower_operands(l, inner);
                 let at = place.unwrap_or_else(|| {
@@ -510,10 +538,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// alone, in order, after folding has put a variable operand of a
     /// commutative operator or a comparison second
     /// (`tree_swap_operands_p`): each call is a statement, and so is each
-    /// read of memory, as of an object with static storage or a volatile
-    /// one, or through a pointer. A call whose value is stored in an
-    /// automatic object that is no aggregate is the call itself, with
-    /// `discarded` where nothing reads the assignment.
+    /// read of memory ([`Self::gcc_in_memory`]). A call whose value
+    /// [`Self::gcc_call_stores`] is the call itself, with `discarded` where
+    /// nothing reads the assignment, and the store of an empty structure
+    /// is none.
     /// GCC: `gimplify_expr` in `gimplify.cc`; `fold_binary_loc` in
     /// `fold-const.cc`.
     /// C99: §6.5 paragraph 3, p. 67; PDF p. 79; §6.8.3p2, p. 132; PDF
@@ -555,6 +583,19 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     }
                     left_expression
                 },
+                // GCC drops the store of an empty structure, and is left
+                // with the stored value's statements.
+                | E::Binary {
+                    operator: B::Assignment,
+                    left_expression,
+                    right_expression,
+                } if discarded
+                    && self.gcc_empty_type(self.expression_info(left_expression).ty)
+                    && !self.computes_more(left_expression, true) =>
+                {
+                    e = right_expression;
+                    continue;
+                },
                 | E::Binary {
                     operator: B::Assignment,
                     left_expression,
@@ -564,7 +605,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         Self::without_parentheses(right_expression).kind,
                         E::Call { .. }
                     )
-                    && !self.gcc_in_memory(left_expression) =>
+                    && self.gcc_call_stores(left_expression, right_expression) =>
                     right_expression,
                 | E::Binary {
                     operator,
@@ -599,21 +640,6 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             };
             e = first;
             discarded = false;
-        }
-    }
-
-    /// Whether GCC reads the object the name `e` designates from memory:
-    /// one with static or thread storage, a volatile one, or an aggregate.
-    /// An array or a function is an address, which is no read.
-    fn gcc_in_memory(&self, e: &'tu Expression<'tu>) -> bool {
-        let info = self.expression_info(e);
-        let Some(binding) = info.binding else {
-            return true;
-        };
-        match self.types.nodes[self.types.non_atomic(info.ty).index] {
-            | TypeKind::Array(..) | TypeKind::Function { .. } => false,
-            | TypeKind::Tag(_) => true,
-            | _ => info.ty.is_volatile() || self.bindings[binding].duration != Duration::Automatic,
         }
     }
 

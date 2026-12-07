@@ -994,7 +994,7 @@ fn gcc_integral_arguments_take_decimal_hexadecimal_and_binary() {
         ("0", Some(0)),
         ("007", Some(7)),
         ("0x3", Some(3)),
-        ("0XaB", Some(0xab)),
+        ("0XaB", Some(0xAB)),
         ("0b0", Some(0)),
         ("0B101", Some(5)),
         ("0b10000000000000000000000000000000", Some(1 << 31)),

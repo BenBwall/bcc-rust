@@ -473,6 +473,141 @@ mod tests {
         "\n#define UNRELATED 1 /* FALLTHRU */\n",
         "\n#if 1\n/* FALLTHRU */\n#endif\n",
         "\n#if 0\n/* FALLTHRU */\nskipped\n#endif\n",
+        // Folding takes equal operands of `?:` for one (`operand_equal_p`):
+        // constants of one value bit for bit, so `0.0` is not `-0.0` and a
+        // NaN only its own payload and sign; names of one object; the same
+        // operation on such operands. A conversion to `void` takes the
+        // place of a conditional expression.
+        "(void)(dies() ? 0.0 : 0.0);",
+        "(void)(dies() ? 0.0 : -0.0);",
+        "(void)(dies() ? -0.0 : -0.0);",
+        "(void)(dies() ? 1.0 : 1.0f);",
+        "(void)(dies() ? 0.1 : 0.1f);",
+        "(void)(dies() ? 1 : 1.0);",
+        "(void)(dies() ? __builtin_nan(\"\") : __builtin_nan(\"\"));",
+        "(void)(dies() ? __builtin_nan(\"1\") : __builtin_nan(\"2\"));",
+        "(void)(dies() ? __builtin_nan(\"\") : -__builtin_nan(\"\"));",
+        "(void)(dies() ? -__builtin_nan(\"\") : -__builtin_nan(\"\"));",
+        "(void)(dies() ? __builtin_inff() : __builtin_inf());",
+        "(void)(dies() ? 0.0 / 0.0 : 0.0 / 0.0);",
+        "(void)(dies() ? (void *)0 : 0);",
+        "(void)(dies() ? -1 : 4294967295u);",
+        "(void)(dies() ? (unsigned char)255 : -1);",
+        "(void)(dies() ? &c : &c);",
+        "(void)(dies() ? &c : &d);",
+        "(void)(dies() ? \"a\" : \"a\");",
+        "(void)(dies() ? \"a\" : \"b\");",
+        "(void)(dies() ? c : c);",
+        "(void)(dies() ? s.m : s.m);",
+        "(void)(dies() ? c + 1 : c + 1);",
+        "(void)(dies() ? x + 1 : 1 + x);",
+        "(void)(c ? 0.0 : -0.0);",
+        "dies() ? 1.0 : 1.0;",
+        "dies() ? 0.0 : -0.0;",
+        // Evaluated for nothing, only a read of memory into a temporary is
+        // a statement.
+        "(void)-c;",
+        "c + 1;",
+        "(void)(x + 1);",
+        "(void)(long)c;",
+        "(void)(double)c;",
+        "(void)a[c];",
+        "(void)a[x];",
+        "(void)*p;",
+        "(void)&a[c];",
+        "(void)s.m;",
+    ];
+
+    /// GCC stores the value of a call assigned to an object it keeps in a
+    /// register by the call itself, which does not return; one in memory,
+    /// or a converted value, by a statement after it. Its front end keeps
+    /// a `break` after an assignment of a converted or atomic value. Each
+    /// is the declarations at file scope, those of the function and the
+    /// statements of `case 1`.
+    const GCC_STORE_CASES: &[(&str, &str, &str)] = &[
+        ("enum value { V };", "enum value y;", "y = dies(); break;"),
+        ("enum value { V };", "enum value y;", "y = dies();"),
+        (
+            "enum value { V }; _Noreturn enum value diev(void);",
+            "enum value y;",
+            "y = diev();",
+        ),
+        ("", "unsigned y;", "y = dies();"),
+        (
+            "enum value { V };",
+            "unsigned y;",
+            "y = (enum value)dies();",
+        ),
+        ("_Noreturn long diel(void);", "long long y;", "y = diel();"),
+        ("_Noreturn void *diep(void);", "int *y;", "y = diep();"),
+        ("", "double y;", "y = dies();"),
+        ("", "double y;", "y = dies(); break;"),
+        ("", "_Bool y;", "y = dies();"),
+        ("void use(void *);", "int y; use(&y);", "y = dies(); break;"),
+        (
+            "void use(void *);",
+            "int y;",
+            "y = dies(); break; case 3: use(&y);",
+        ),
+        ("", "int y; (void)sizeof(&y);", "y = dies();"),
+        ("", "static int y;", "y = dies(); break;"),
+        ("", "volatile int y;", "y = dies();"),
+        ("", "_Atomic int y;", "y = dies();"),
+        ("", "_Atomic int y;", "y = dies(); break;"),
+        ("", "register int y;", "y = dies();"),
+        ("", "struct { int m; } y;", "y.m = dies(); break;"),
+        ("", "int *y = p;", "*y = dies(); break;"),
+        (
+            "",
+            "int y; __asm__(\"\" : \"=m\"(y));",
+            "y = dies(); break;",
+        ),
+        (
+            "",
+            "int y; __asm__(\"\" : \"=rm\"(y));",
+            "y = dies(); break;",
+        ),
+        (
+            "void cleanup2(int *);",
+            "int y __attribute__((cleanup(cleanup2)));",
+            "y = dies(); break;",
+        ),
+        (
+            "typedef int v4 __attribute__((vector_size(16))); _Noreturn v4 diev4(void);",
+            "v4 y;",
+            "y = diev4();",
+        ),
+        (
+            "typedef int v4 __attribute__((vector_size(16))); _Noreturn v4 diev4(void);",
+            "v4 y; (void)y[0];",
+            "y = diev4(); break;",
+        ),
+        (
+            "_Noreturn _Complex double diec(void);",
+            "_Complex double y;",
+            "y = diec();",
+        ),
+        (
+            "struct S2 { int m; }; _Noreturn struct S2 dies2(void);",
+            "static struct S2 y;",
+            "y = dies2(); break;",
+        ),
+        (
+            "struct S0 { }; _Noreturn struct S0 dies0(void);",
+            "struct S0 y, z;",
+            "y = z = dies0();",
+        ),
+        ("", "int y, z;", "y = z = dies();"),
+        ("", "", "{ int y = dies(); }"),
+        ("", "", "{ double y = dies(); }"),
+        ("", "", "{ volatile int y = dies(); }"),
+        ("", "", "{ _Atomic int y = dies(); }"),
+        (
+            "void use(void *);",
+            "",
+            "{ int y = dies(); case 3: use(&y); }",
+        ),
+        ("void use(void *);", "", "{ int y; use(&y); g(1); }"),
     ];
 
     /// Units about a comment and the token it marks, which macro
@@ -731,6 +866,16 @@ mod tests {
                 format!("case: {case}"),
                 vec!["-Wimplicit-fallthrough"],
                 unit(&[case]),
+            ));
+        }
+        for (file, function, case) in GCC_STORE_CASES {
+            cases.push((
+                format!("store: {file} | {function} | {case}"),
+                vec!["-Wimplicit-fallthrough"],
+                format!(
+                    "{DECLARATIONS}{file}\nvoid t(int x) {{ {function} switch (x) {{ case 1: \
+                     {case}\n case 2: g(2); }} }}\n"
+                ),
             ));
         }
         for unit in COMMENT_UNITS {

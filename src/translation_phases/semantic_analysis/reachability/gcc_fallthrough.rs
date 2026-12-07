@@ -31,8 +31,11 @@
 //! - Lowering: `lowering.rs` appends GCC's statements for each statement and
 //!   declaration, with the scopes GCC ends in a `finally`; `expressions.rs`
 //!   those of an expression statement, after the folding GCC's front end does;
-//!   `sequence.rs` holds the statements and the questions `gimple.cc` asks of
-//!   them.
+//!   `objects.rs` says which objects GCC keeps in registers, and so whether a
+//!   call's value is stored by the call itself; `operands.rs` which operands
+//!   folding takes for one, and what an expression evaluated for nothing
+//!   leaves; `sequence.rs` holds the statements and the questions `gimple.cc`
+//!   asks of them.
 //! - Checking: `checking.rs` reads a `switch` body's labels and takes out its
 //!   `fallthrough` statements.
 //! - Reporting: `emission.rs` says which functions GCC lowers, and in what
@@ -48,6 +51,8 @@
 // Lowering.
 mod expressions;
 mod lowering;
+mod objects;
+mod operands;
 mod sequence;
 
 // Checking.
