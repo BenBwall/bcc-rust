@@ -1990,6 +1990,15 @@ mod tests {
     /// names the array, which bcc does not.
     #[test]
     fn gcc_reports_its_own_c90_options_in_every_mode() {
+        /// A source, its `-std`, the options, the diagnostics expected
+        /// (`{}` for the words) and the exit status.
+        type Case = (
+            &'static str,
+            &'static str,
+            &'static [&'static str],
+            &'static [&'static str],
+            i32,
+        );
         let directory: PathBuf =
             std::env::temp_dir().join(format!("bcc-c90-options-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
@@ -2005,7 +2014,7 @@ mod tests {
         .unwrap();
         let vla = "ISO C90 forbids variable length array";
         let mixed = "ISO C90 forbids mixed declarations and code";
-        let cases: &[(&str, &str, &[&str], &[&str], i32)] = &[
+        let cases: &[Case] = &[
             ("vla.c", "gnu11", &["-Wvla"], &["warning: {} [-Wvla]"], 0),
             ("vla.c", "c99", &["-Wvla"], &["warning: {} [-Wvla]"], 0),
             ("vla.c", "gnu23", &["-Wvla"], &["warning: {} [-Wvla]"], 0),
