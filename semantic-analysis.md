@@ -3235,7 +3235,21 @@ Every extension report of the analyzer passes that scope:
 - Two of GCC's refusals depend on the same flag and so on the scope: a comma
   in a static initializer is taken only while GCC is pedantic
   (`gcc_refuses_comma_initializer`), and an empty initializer for an array of
-  unknown size is refused only then.
+  unknown size is refused only then. Both ask GCC's `pedantic` flag, not the
+  extension policy a pragma adjusts: `Context::gcc_pedantic_at` is the
+  command line's flag (`CompilerConfiguration::gcc_pedantic_flag`) or one a
+  `warning` or `error` pragma naming `-Wpedantic` set, which `ignored` and
+  `pop` leave set, and either scope clears it, an operand that encloses the
+  declaration included.
+- GCC leaves `-Wvla` and `-Wdeclaration-after-statement` alone inside
+  `__extension__`, so the variable length array before C99 and the parser's
+  mixed declarations go to the context even there
+  (`report_extension_under_gcc_option` with `inside_mark`,
+  `report_extension_inside_mark`), which reports them only under the GCC
+  identity and only where the option itself is on. For these two options the
+  context follows GCC's option variable and classification through the
+  pragmas as well (`gcc_option_severity`, `GccOptions` in
+  `context/diagnostic_pragmas.rs`).
 
 A report made after the scope ends is not silenced, which is how both
 compilers behave: the conversion of an operand's value by an initialization

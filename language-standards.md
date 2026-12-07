@@ -79,6 +79,22 @@ feature matrix, is implemented through the batch pipeline. These limits remain:
     `-pedantic-errors`. In strict ISO modes bcc still refuses the folded
     constants (`(int)(1.0 + 1)`) that both compilers take with a `-pedantic`
     report.
+  - Of the option and pragma rows, the unchecked cells are these. Under
+    GCC's rules: a pointer constant behind a comma that GCC takes
+    (`int *p = (1, (int *)0);`, `(1, &y)`, `(1, "a")`), which bcc refuses as
+    no constant after the report; a comma in a braced initializer, which GCC
+    reports and then refuses and bcc only reports; the `-Wpedantic` reports
+    after `-pedantic-errors -Wno-pedantic` (or `-Werror=pedantic
+    -Wno-pedantic`) and a popped `warning "-Wpedantic"`, which GCC makes
+    errors again and bcc leaves off; and a pragma naming `-Wpointer-arith`,
+    which bcc does not classify by. GCC's `-Wformat` pedantry follows the
+    `pedantic` flag a pragma set and a pragma naming `-Wformat`, which bcc's
+    does not. Under Clang's rules: Clang's own `-Wvla`,
+    `-Wdeclaration-after-statement`, `-Wpointer-arith` and `-Wlong-long`
+    options and pragmas, which bcc models under GCC's rules only, and its
+    refusal of a pointer behind a comma as a static initializer. From C99
+    on GCC also warns under `-Wvla` and `-Wdeclaration-after-statement`,
+    which bcc reports only before C99.
 - A preprocessing extension diagnostic raised in a macro expansion may
   underline the replacement in the macro definition. Parser and semantic
   extension diagnostics and warning-group diagnostics point at the outermost
@@ -1194,6 +1210,21 @@ diagnostic that is off by default, whatever option enabled it
 default. Neither compiler silences an ordinary warning (`-Wpointer-sign`,
 `-Wcompare-distinct-pointer-types`, excess initializers, GCC's `-Wmain`).
 
+GCC clears the flags themselves, so an option it clears is silent there
+however it was turned on: `-Werror=pointer-arith`, `-Werror=long-long`,
+`-Werror=pedantic` and `#pragma GCC diagnostic error` naming any of them
+change nothing inside `__extension__`, and `-Wformat`'s pedantry asks
+`pedantic` too. It does not clear `-Wvla` or `-Wdeclaration-after-statement`,
+which `pedwarn_c90` reports whenever the option itself is on and otherwise
+only while GCC is pedantic. So inside `__extension__` a variable length
+array before C99, and mixed declarations and code in a marked function or an
+operand's statement expression, are silent under `-pedantic` alone and
+reported under `-Wvla` or `-Wdeclaration-after-statement`, under their
+`-Werror=` forms, and after a `warning` or `error` pragma naming them; the
+report is then the plain warning `pedwarn_c90` gives while `pedantic` is
+clear, which `-pedantic-errors` does not make an error and `-Werror` does.
+`-Wno-vla` and an `ignored` pragma silence it as they do outside.
+
 Semantic analysis keeps one scope for both forms (`Analyzer::under_extension`):
 an operand lasts while its expression is analyzed, and a mark until its
 declaration's work is done, a function's body and a member's declarators and
@@ -1223,7 +1254,8 @@ construct is no expression.
 | A cast between a function pointer and an object pointer; `__FUNCTION__`, `__func__` before C99, `__builtin_complex` before C99 | silent | silent | none | none |
 | A conditional between `void *` and a function pointer | silent | silent | kept (`-Wpointer-type-mismatch`) | kept |
 | An ordered comparison of function pointers | silent | silent | kept (`-Wordered-compare-function-pointers`) | kept |
-| A variable length array before C99 | silent | silent | silent | silent |
+| A variable length array before C99 | silent; reported where `-Wvla` is on by name | silent; reported where `-Wvla` is on by name | silent | silent |
+| Mixed declarations and code before C99 in a marked function or an operand's statement expression (a marked declaration after a statement is reported: the mark follows the report) | silent; reported where `-Wdeclaration-after-statement` is on by name | silent; reported where `-Wdeclaration-after-statement` is on by name | silent | silent |
 | `-Wformat` pedantry: `%p` with another pointer type, and GCC's `%m` | silent | silent | silent (`%m`: none) | silent |
 | Clang's arithmetic on a null pointer | none | none | silent | silent |
 | A zero-length array, an enumerator outside `int`, `return` of a `void` expression | kept | silent | kept | silent |
@@ -1235,13 +1267,45 @@ construct is no expression.
 | A typedef redefinition before C11, an unnamed parameter in a definition, plain `_Complex`, a qualified function type, `_Static_assert` without a message | | silent | | kept |
 | A structure with a flexible array member nested in a structure | | silent, kept under a marked member | | kept |
 | A flexible array member in a union or alone in a structure | | error | | silent, kept under a marked member |
-| An empty initializer for an array of unknown size | | accepted (an error only while pedantic) | | silent |
-| A comma in a static initializer | kept | error (accepted only while pedantic) | `-Wunused-value` | `-Wunused-value` |
+| An empty initializer for an array of unknown size | accepted where the operand encloses the declaration | accepted (an error only while pedantic) | | silent |
+| A comma in a static initializer | kept where the operand is the initializer; error where it encloses the declaration (a statement expression) | error (accepted only while pedantic) | `-Wunused-value` | `-Wunused-value` |
 | A folded array bound at file scope | kept (see the gaps) | kept | kept | kept |
 
 GCC's two "only while pedantic" rows hold without `__extension__` too: it
 refuses `int x = (1, 2);` unless `-pedantic` is given, and accepts
-`int a[] = {};` silently unless it is.
+`int a[] = {};` silently unless it is. Both ask the `pedantic` flag, the
+variable of `-Wpedantic`, not whether its reports are shown:
+
+- The command line sets the flag with `-pedantic`, `-Wpedantic`,
+  `-pedantic-errors` and `-Werror=pedantic` and clears it with
+  `-Wno-pedantic`, the last one winning.
+- `#pragma GCC diagnostic warning` or `error` naming `-Wpedantic` sets it for
+  the rest of the translation unit; `ignored` and `pop` change only how the
+  reports are classified. So after `ignored "-Wpedantic"` under `-pedantic`
+  GCC takes the comma silently and still refuses the empty array, and after
+  `push`, `warning "-Wpedantic"`, `pop` without `-pedantic` it does the same.
+  The same holds for `-Wvla` and `-Wdeclaration-after-statement`: a popped
+  `error "-Wvla"` leaves the option on and its report a warning.
+- `__extension__` clears the flag while GCC reads its operand or the
+  declaration it marks, so the two decisions follow whatever encloses the
+  initializer: a marked declaration, a marked function around it, or an
+  operand that is a statement expression holding the declaration. An operand
+  that is the initializer itself has ended when GCC checks the initializer.
+
+GCC takes the comma only where the initializer has the object's own type,
+qualifiers aside, since it strips the comma before it converts
+(`digest_init`): `long x = (1, 2L);` and `long x = (long)(1, 2);` are taken
+with the report, `long x = (1, 2);` and `int x = (1, 2L);` are refused, with
+or without `__extension__` around the comma.
+
+The rows for the options and pragmas above were probed on 7 December 2026
+with the same compilers. In the fixture a row's extra options follow
+`-pedantic` or `-pedantic-errors`, so `-Wno-pedantic` there makes a row
+without either, and a pragma is written as `_Pragma` to stay on one line.
+The counts are those of the target `x86_64-unknown-linux-gnu`, which the
+test names to bcc and Clang on every host (`%m` is a conversion of glibc's
+`printf` alone, and Clang's MSVC targets take a typedef redefinition
+silently).
 
 ## MSVC syntax
 
@@ -4548,10 +4612,10 @@ stands in for says. Measured on GCC 14.2 and Clang 23.1 at `-std=c89`, `c99`,
 | `#elifdef` before C23 | ISO modes: an invalid directive. `gnu` modes: reported only if the group is taken | accepted, reported |
 | `#embed` | refused, until GCC 15 | accepted |
 | `for (int i...)` before C99 | refused | reported |
-| `int a[] = {};` | refused, only while pedantic: accepted silently without `-pedantic` and in a declaration marked `__extension__` | reported |
+| `int a[] = {};` | refused, only while GCC's `pedantic` flag is set: accepted silently without `-pedantic` and inside `__extension__` (a marked declaration or an enclosing operand); a pragma that silences `-Wpedantic` leaves it refused | reported |
 | `_Decimal64` and its kin | reported before C23 | refused |
 | A comma in an enumerator, `case`, `_Static_assert`, bit-field or file-scope bound | refused | folds, reported |
-| `int x = (1,2);`, `(1,2)+1` | reported; from C99 refuses the second. Refuses both without `-pedantic` and in a declaration marked `__extension__` | accepted |
+| `int x = (1,2);`, `(1,2)+1` | reported; from C99 refuses the second. Refuses both where the `pedantic` flag is clear (without `-pedantic`, inside `__extension__`) and where the initializer's type is not the object's (`long x = (1,2);`) | accepted |
 | `__float128` | silent | silent |
 | `__COUNTER__`, an empty macro argument, `, ## __VA_ARGS__` | silent | reported |
 | `$` in an identifier | reported only before C99 | reported |
