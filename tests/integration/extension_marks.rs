@@ -54,9 +54,7 @@ mod tests {
                     case,
                     form,
                     standard: format!("-std={standard}"),
-                    extra: counts(extra)
-                        .map(|extra| extra.split(' ').collect())
-                        .unwrap_or_default(),
+                    extra: counts(extra).map_or_else(Vec::new, |extra| extra.split(' ').collect()),
                     gcc: counts(gcc),
                     clang: counts(clang),
                     source,
@@ -110,7 +108,7 @@ mod tests {
         expected: impl Fn(&Row) -> Option<&'static str>,
     ) -> String {
         let directory = directory(name);
-        let mut mismatches = String::new();
+        let mut mismatches = Vec::new();
         for (index, row) in rows().iter().enumerate() {
             let Some(expected) = expected(row) else {
                 continue;
@@ -119,14 +117,14 @@ mod tests {
             std::fs::write(&source, format!("{}\n", row.source)).unwrap();
             let found = counts(&mut command, row, &source);
             if found != expected {
-                mismatches.push_str(&format!(
+                mismatches.push(format!(
                     "{} {}: expected {expected}, found {found}: {}\n",
                     row.case, row.form, row.source
                 ));
             }
         }
         drop(std::fs::remove_dir_all(&directory));
-        mismatches
+        mismatches.concat()
     }
 
     /// Each identity reports a construct plain, inside an `__extension__`
@@ -155,6 +153,34 @@ mod tests {
             );
             assert!(found.is_empty(), "{mode}:\n{found}");
         }
+    }
+
+    /// GCC reads `__extension__` before any member declaration, a static
+    /// assertion included; Clang takes it only before a member's specifiers
+    /// and refuses the assertion, so each identity follows its compiler.
+    #[test]
+    fn a_marked_member_assertion_follows_each_compiler() {
+        let directory = directory("member-assertion");
+        let source = directory.join("member.c");
+        std::fs::write(
+            &source,
+            "struct s { int x; __extension__ _Static_assert(1, \"m\"); };\n",
+        )
+        .unwrap();
+        for (mode, accepted) in [("--gcc-mode", true), ("--clang-mode", false)] {
+            let output = Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
+                .args([mode, "-fsyntax-only", "-std=gnu11"])
+                .arg(&source)
+                .output()
+                .unwrap();
+            assert_eq!(
+                output.status.success(),
+                accepted,
+                "{mode}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        drop(std::fs::remove_dir_all(&directory));
     }
 
     /// The matrix is what the compilers give: the bundled Clang, and GCC 14

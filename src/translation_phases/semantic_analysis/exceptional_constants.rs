@@ -886,10 +886,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             // array's storage and uses; bcc does not model that, so only an
             // `__extension__` operand silences it.
             // C99: §6.7.5.2 paragraph 4, p. 116; PDF p. 128.
-            if self.constant_site != ConstantSite::Other {
-                self.report_pedantic_extension(text, e.source_vectors);
-            } else {
+            if self.constant_site == ConstantSite::Other {
                 self.report_pedantic_constant(text, e.source_vectors);
+            } else {
+                self.report_pedantic_extension(text, e.source_vectors);
             }
             return;
         }
