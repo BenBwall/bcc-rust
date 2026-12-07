@@ -418,6 +418,13 @@ pub(super) struct Selector<'a, 'm, 'ir> {
     pub(super) avx:                    bool,
     /// [`SelectOptions::jump_tables`].
     pub(super) jump_tables:            bool,
+    /// While a `switch` is selected, for each IR block the number of the
+    /// latest edge block made for an edge to it, plus one, or zero
+    /// (`switch.rs`). Empty until a switch passes arguments.
+    pub(super) switch_edges:           ArenaVec<'a, u32>,
+    /// While a jump table is made, for each machine block its index among
+    /// the table's targets, plus one, or zero (`switch.rs`).
+    pub(super) table_targets:          ArenaVec<'a, u32>,
 }
 
 impl<'a, 'm, 'ir> Selector<'a, 'm, 'ir> {
@@ -457,6 +464,8 @@ impl<'a, 'm, 'ir> Selector<'a, 'm, 'ir> {
             bases: ArenaVec::new_in(arena),
             avx: false,
             jump_tables: true,
+            switch_edges: ArenaVec::new_in(arena),
+            table_targets: ArenaVec::new_in(arena),
         }
     }
 

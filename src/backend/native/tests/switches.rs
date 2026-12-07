@@ -116,6 +116,63 @@ fn many_sparse_cases_are_searched_quickly() {
     assert_eq!(runs(&dense), [(0, 599_997)]);
 }
 
+/// A table is made in one pass over its cases however many blocks they
+/// lead to: 200,000 cases with a block each, and as many whose edges each
+/// need a block for an argument. Looking through the blocks already seen
+/// for each case, as this once did, takes minutes here.
+#[test]
+fn a_table_of_many_distinct_blocks_is_made_quickly() {
+    use std::fmt::Write as _;
+    const CASES: usize = 200_000;
+    for arguments in [false, true] {
+        let mut ir = String::from(
+            "abi lowered\nfunction @f(i32) -> i32 external {\nblock0(v0: i32):\n    v1 = \
+             iconst.i32 7\n    switch v0, block1, [",
+        );
+        for case in 0..CASES {
+            let separator = if case == 0 { "" } else { ", " };
+            let argument = if arguments { "(v1)" } else { "" };
+            write!(ir, "{separator}{case}: block{}{argument}", case + 2).unwrap();
+        }
+        ir.push_str("]\nblock1:\n    return v1\n");
+        for case in 0..CASES {
+            let (block, value) = (case + 2, case + 2);
+            if arguments {
+                writeln!(ir, "block{block}(v{value}: i32):\n    return v{value}").unwrap();
+            } else {
+                writeln!(ir, "block{block}:\n    return v0").unwrap();
+            }
+        }
+        ir.push_str("}\n");
+        let started = std::time::Instant::now();
+        with_selection(&ir, "f", Target::LinuxGnu, |_, func, _| {
+            let [table] = &func.tables[..] else {
+                panic!("one table, not {}", func.tables.len());
+            };
+            // The default's block, then each case's own.
+            assert_eq!(table.targets.len(), CASES + 1);
+            assert!(
+                table
+                    .entries
+                    .iter()
+                    .enumerate()
+                    .all(|(case, &entry)| entry as usize == case + 1)
+            );
+            let mut distinct: Vec<_> = table.targets.iter().map(|block| block.index()).collect();
+            distinct.sort_unstable();
+            distinct.dedup();
+            assert_eq!(distinct.len(), CASES + 1);
+        });
+        // A debug build takes a few seconds; the quadratic search took
+        // more than a minute for the targets alone.
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < std::time::Duration::from_secs(60),
+            "selection took {elapsed:?} (arguments: {arguments})"
+        );
+    }
+}
+
 #[test]
 fn the_order_starts_after_the_widest_gap_of_the_cycle() {
     let start = |cases: &[u128], modulus| {

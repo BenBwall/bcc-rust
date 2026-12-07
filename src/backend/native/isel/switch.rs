@@ -93,6 +93,18 @@ pub(in crate::backend::native) const MAX_ENTRIES_PER_CASE: u128 = 10;
 /// A scrutinee: its register, and the high half of an `i128`.
 type Scrutinee = (Reg, Option<Reg>);
 
+/// The edge blocks one switch made for the edges that pass arguments, to
+/// fill after it.
+struct SwitchEdges<'s> {
+    /// Each edge block with an edge it stands for.
+    pending: ArenaVec<'s, (MBlock, BlockCall)>,
+    /// For each of `pending`, the number of the one made before it for the
+    /// same IR block, plus one; zero for the first. With
+    /// [`Selector::switch_edges`] this finds an edge's block without
+    /// looking through the others, however many blocks the switch reaches.
+    earlier: ArenaVec<'s, u32>,
+}
+
 impl<'a> Selector<'a, '_, '_> {
     /// A `switch`: the tables of its dense runs, then a compare for each
     /// other case, ending in a jump to the default.
@@ -129,7 +141,10 @@ impl<'a> Selector<'a, '_, '_> {
             body.switch_cases(cases)
                 .map(|(case, dest)| (case & modulus, dest)),
         );
-        let mut pending = ArenaVec::new_in(self.arena);
+        let mut edges = SwitchEdges {
+            pending: ArenaVec::new_in(self.arena),
+            earlier: ArenaVec::new_in(self.arena),
+        };
         let mut tabled = ArenaVec::with_capacity_in(all.len(), self.arena);
         tabled.resize(all.len(), false);
         if self.jump_tables && all.len() >= MIN_TABLE_CASES {
@@ -157,7 +172,7 @@ impl<'a> Selector<'a, '_, '_> {
                     &sorted[run.clone()],
                     &offsets[run.clone()],
                     default,
-                    &mut pending,
+                    &mut edges,
                 );
                 self.dispatch(scrutinee, ty, sorted[run.start].0, last, table);
                 for &(_, index) in &sorted[run] {
@@ -167,38 +182,49 @@ impl<'a> Selector<'a, '_, '_> {
         }
         for (index, &(case, dest)) in all.iter().enumerate() {
             if !tabled[index] {
-                let taken = self.switch_edge(dest, &mut pending);
+                let taken = self.switch_edge(dest, &mut edges);
                 self.case_compare(scrutinee, ty, case, taken);
             }
         }
-        let otherwise = self.switch_edge(default, &mut pending);
+        let otherwise = self.switch_edge(default, &mut edges);
         self.emit(MInst::Jmp { target: otherwise });
-        self.fill_edges(&pending);
+        // The next switch starts with no edge blocks.
+        for &(_, dest) in &edges.pending {
+            let (block, _) = body.block_call(dest);
+            self.switch_edges[block.index()] = 0;
+        }
+        self.fill_edges(&edges.pending);
     }
 
     /// Where the switch goes for an edge: the target itself, or one block
     /// for the copies of all its edges that pass those arguments to that
-    /// target, recorded in `pending` to fill after the switch. (The
-    /// verifier makes the edges from one terminator to one block pass the
-    /// same arguments; textual IR that skips it need not.)
-    fn switch_edge(
-        &mut self,
-        dest: BlockCall,
-        pending: &mut ArenaVec<'_, (MBlock, BlockCall)>,
-    ) -> MBlock {
+    /// target, recorded in `edges` to fill after the switch. (The verifier
+    /// makes the edges from one terminator to one block pass the same
+    /// arguments, so a target has one such block; textual IR that skips
+    /// the verifier may give it more, which are chained.)
+    fn switch_edge(&mut self, dest: BlockCall, edges: &mut SwitchEdges<'_>) -> MBlock {
         let body = self.body;
         let (block, args) = body.block_call(dest);
         if args.is_empty() {
             return self.target_block(dest);
         }
-        if let Some(&(edge, _)) = pending
-            .iter()
-            .find(|&&(_, other)| body.block_call(other) == (block, args))
-        {
-            return edge;
+        if self.switch_edges.is_empty() {
+            self.switch_edges.resize(self.block_map.len(), 0);
+        }
+        let latest = self.switch_edges[block.index()];
+        let mut number = latest;
+        while number != 0 {
+            let (edge, other) = edges.pending[number as usize - 1];
+            if body.block_call(other).1 == args {
+                return edge;
+            }
+            number = edges.earlier[number as usize - 1];
         }
         let edge = self.func.block(self.arena);
-        pending.push((edge, dest));
+        edges.pending.push((edge, dest));
+        edges.earlier.push(latest);
+        self.switch_edges[block.index()] =
+            u32::try_from(edges.pending.len()).expect("edge blocks fit u32");
         edge
     }
 
@@ -211,29 +237,43 @@ impl<'a> Selector<'a, '_, '_> {
         cases: &[(u128, usize)],
         offsets: &[u128],
         default: BlockCall,
-        pending: &mut ArenaVec<'_, (MBlock, BlockCall)>,
+        edges: &mut SwitchEdges<'_>,
     ) -> JumpTable<'a> {
         let length = usize::try_from(offsets[offsets.len() - 1] - offsets[0])
             .expect("the caller bounds the table")
             + 1;
         let mut targets = ArenaVec::new_in(self.arena);
-        targets.push(self.switch_edge(default, pending));
+        let otherwise = self.switch_edge(default, edges);
+        let gap = self.table_target(&mut targets, otherwise);
         let mut entries = ArenaVec::with_capacity_in(length, self.arena);
-        entries.resize(length, 0_u32);
+        entries.resize(length, gap);
         for (&(_, index), &offset) in cases.iter().zip(offsets) {
-            let block = self.switch_edge(all[index].1, pending);
-            let target = targets
-                .iter()
-                .position(|&other| other == block)
-                .unwrap_or_else(|| {
-                    targets.push(block);
-                    targets.len() - 1
-                });
+            let block = self.switch_edge(all[index].1, edges);
             let entry =
                 usize::try_from(offset - offsets[0]).expect("an entry lies within the table");
-            entries[entry] = u32::try_from(target).expect("table targets fit u32");
+            entries[entry] = self.table_target(&mut targets, block);
+        }
+        // The next table starts with no targets.
+        for &block in &targets {
+            self.table_targets[block.index()] = 0;
         }
         JumpTable { targets, entries }
+    }
+
+    /// The index of `block` among the `targets` of the table being made,
+    /// which it joins if it is not one yet. [`Selector::table_targets`]
+    /// holds each machine block's index, so a table of as many blocks as
+    /// cases is made in one pass.
+    fn table_target(&mut self, targets: &mut ArenaVec<'a, MBlock>, block: MBlock) -> u32 {
+        if self.table_targets.len() <= block.index() {
+            self.table_targets.resize(self.func.blocks.len(), 0);
+        }
+        let number = &mut self.table_targets[block.index()];
+        if *number == 0 {
+            targets.push(block);
+            *number = u32::try_from(targets.len()).expect("table targets fit u32");
+        }
+        *number - 1
     }
 
     /// The bounds check of the run whose first case is `lowest` and whose
