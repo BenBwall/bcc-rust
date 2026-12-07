@@ -2758,22 +2758,30 @@ impl State<'_> {
 
 /// The value of GCC's joined warning option `option=value`, among those bcc
 /// reads: the level of `-Wformat=` or `-Wunused-const-variable=`, which GCC
-/// takes from 0 to 2 in any decimal spelling, or the form `-Wnormalized=`
+/// takes from 0 to 2 in any decimal spelling, that of
+/// `-Wimplicit-fallthrough=`, from 0 to 5, or the form `-Wnormalized=`
 /// names; with GCC's error for any other. `None` for other options.
 /// GCC 14, `gcc/opts-common.cc`: `integral_argument` and
 /// `cmdline_handle_error`.
 fn gcc_value(option: &str, value: &str) -> Option<Result<String, String>> {
+    let highest = match option {
+        | "-Wformat" | "-Wunused-const-variable" => 2,
+        | "-Wimplicit-fallthrough" => 5,
+        | _ => 0,
+    };
     match option {
-        | "-Wformat" | "-Wunused-const-variable" => Some(
+        | "-Wformat" | "-Wunused-const-variable" | "-Wimplicit-fallthrough" => Some(
             if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
                 Err(format!(
                     "argument to '{option}=' should be a non-negative integer"
                 ))
             } else {
-                match value.trim_start_matches('0') {
-                    | "" => Ok("0".into()),
-                    | level @ ("1" | "2") => Ok(level.into()),
-                    | _ => Err(format!("argument to '{option}=' is not between 0 and 2")),
+                match value.trim_start_matches('0').parse::<u8>() {
+                    | Err(_) if value.bytes().all(|byte| byte == b'0') => Ok("0".into()),
+                    | Ok(level) if level <= highest => Ok(format!("{level}")),
+                    | _ => Err(format!(
+                        "argument to '{option}=' is not between 0 and {highest}"
+                    )),
                 }
             },
         ),

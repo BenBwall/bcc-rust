@@ -453,6 +453,7 @@ impl<'tu> Context<'tu> {
     #[cold]
     #[inline(never)]
     pub(crate) fn pragma_diagnostic_class(&mut self, name: &str, class: PragmaClass, fatal: bool) {
+        let name = self.configuration.pragma_option_name(name);
         let mut state = self.current_pragma_state();
         state.configuration = state.configuration.with_pragma_class(name, class);
         let mask = self.configuration.pragma_group_mask(name);

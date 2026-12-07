@@ -491,7 +491,7 @@ impl Cli {
                 | LanguageFlag::UnknownWarning => Some((option, false)),
                 | LanguageFlag::WarningGroup(group, _) if group.gcc_only() && !gcc =>
                     Some((option, false)),
-                | LanguageFlag::ImplicitFallthroughLevel(_) if !gcc => Some((option, false)),
+                | LanguageFlag::ImplicitFallthroughLevel(..) if !gcc => Some((option, false)),
                 | LanguageFlag::ExtensionOption(name, _, whole) if own =>
                     match name.coverage(whole, !gcc) {
                         | Coverage::Whole => None,
@@ -1028,11 +1028,14 @@ enum LanguageFlag {
     /// `-Wformat=0`, `-Wformat=1` or `-Wformat=2`.
     FormatLevel(u8),
     /// GCC's `-Wimplicit-fallthrough=` and its level from 0 to 5, which
-    /// Clang does not know.
-    ImplicitFallthroughLevel(u8),
+    /// Clang does not know, with what a `-Werror=` (true) or `-Wno-error=`
+    /// form of it says.
+    ImplicitFallthroughLevel(u8, Option<bool>),
     UnknownWarning,
     /// `-Wfatal-errors` or `-Wno-fatal-errors`.
     FatalErrors(bool),
+    /// `-Wsystem-headers` or `-Wno-system-headers`.
+    SystemHeaders(bool),
     /// Clang's `-Weverything` or `-Wno-everything`.
     Everything(bool),
     /// `-pedantic`, which Clang reads apart from `-Wpedantic`.
@@ -1188,6 +1191,8 @@ impl LanguageFlag {
             | "-Wno-pedantic" => return Some(Self::Pedantic(false)),
             | "-Wfatal-errors" => return Some(Self::FatalErrors(true)),
             | "-Wno-fatal-errors" => return Some(Self::FatalErrors(false)),
+            | "-Wsystem-headers" => return Some(Self::SystemHeaders(true)),
+            | "-Wno-system-headers" => return Some(Self::SystemHeaders(false)),
             | "-Weverything" => return Some(Self::Everything(true)),
             | "-Wno-everything" => return Some(Self::Everything(false)),
             // GCC's deprecated spelling, which Clang takes too.
@@ -1345,15 +1350,26 @@ impl LanguageFlag {
             return Some(Self::Relocation);
         }
         if let Some(text) = text.strip_prefix("-W") {
+            // GCC's `-Werror=implicit-fallthrough=N` sets the level as it
+            // makes the warning an error, and the `-Wno-error=` form names
+            // the option by a level it leaves alone.
+            let leveled = |name: &str, error| {
+                let level = name.strip_prefix("implicit-fallthrough=")?;
+                Some(match level {
+                    | "0" | "1" | "2" | "3" | "4" | "5" =>
+                        Self::ImplicitFallthroughLevel(level.as_bytes()[0] - b'0', error),
+                    | _ => Self::UnknownWarning,
+                })
+            };
             let (name, option) = if let Some(name) = text.strip_prefix("error=") {
-                // GCC's `-Werror=implicit-fallthrough=N` names the option
-                // by its level, which stays the default's.
-                let name = match name.strip_prefix("implicit-fallthrough=") {
-                    | Some("1" | "2" | "3" | "4" | "5") => "implicit-fallthrough",
-                    | _ => name,
-                };
+                if let Some(flag) = leveled(name, Some(true)) {
+                    return Some(flag);
+                }
                 (name, WarningOption::Error(true))
             } else if let Some(name) = text.strip_prefix("no-error=") {
+                if let Some(flag) = leveled(name, Some(false)) {
+                    return Some(flag);
+                }
                 (name, WarningOption::Error(false))
             } else if let Some(name) = text.strip_prefix("no-") {
                 (name, WarningOption::Enable(false))
@@ -1376,14 +1392,10 @@ impl LanguageFlag {
                     | "0" | "1" | "2" => Self::FormatLevel(level.as_bytes()[0] - b'0'),
                     | _ => Self::UnknownWarning,
                 });
-            } else if let Some(level) = text.strip_prefix("implicit-fallthrough=") {
+            } else if text.starts_with("implicit-fallthrough=") {
                 // GCC's level says which comments stand for a `fallthrough`
                 // statement; 0 is `-Wno-implicit-fallthrough`.
-                return Some(match level {
-                    | "0" | "1" | "2" | "3" | "4" | "5" =>
-                        Self::ImplicitFallthroughLevel(level.as_bytes()[0] - b'0'),
-                    | _ => Self::UnknownWarning,
-                });
+                return leveled(text, None);
             } else if let Some(level) = text.strip_prefix("normalized=") {
                 // GCC's level: `none` turns the check off, and the others
                 // all report the one case bcc detects.
@@ -1434,18 +1446,36 @@ impl LanguageFlag {
             // GCC's and Clang's `-Wall` hold `-Wimplicit` and
             // `-Wreturn-mismatch`, each in its own way.
             | Self::AllWarnings(enabled) => configuration.with_all_warnings(enabled),
-            | Self::ExtraWarnings(enabled) => configuration.with_extra_warnings(enabled),
+            | Self::ExtraWarnings(enabled) => configuration
+                .with_extra_warnings(enabled)
+                .with_fallthrough_comments_under_extra(enabled),
             | Self::WarningsAsErrors(enabled) => configuration.with_warnings_as_errors(enabled),
-            | Self::WarningGroup(group, option) => configuration.with_warning_option(group, option),
+            // GCC's `-Werror=extra` is also `-Wextra`, and the unnumbered
+            // forms of `-Wimplicit-fallthrough` name its level 3 or 0.
+            | Self::WarningGroup(group, option) => {
+                let configuration = configuration.with_warning_option(group, option);
+                match (group, option) {
+                    | (DiagnosticGroup::Extra, WarningOption::Error(true)) =>
+                        configuration.with_fallthrough_comments_under_extra(true),
+                    | (
+                        DiagnosticGroup::ImplicitFallthrough,
+                        WarningOption::Enable(true) | WarningOption::Error(true),
+                    ) => configuration.with_fallthrough_comment_level(3),
+                    | (DiagnosticGroup::ImplicitFallthrough, WarningOption::Enable(false)) =>
+                        configuration.with_fallthrough_comment_level(0),
+                    | _ => configuration,
+                }
+            },
             | Self::FormatLevel(level) => configuration.with_format_level(level),
             // Clang does not know the option with a level.
-            | Self::ImplicitFallthroughLevel(level) =>
+            | Self::ImplicitFallthroughLevel(level, error) =>
                 if configuration.compiler_identity() == CompilerIdentity::Gcc {
-                    configuration.with_implicit_fallthrough_level(level)
+                    configuration.with_implicit_fallthrough_level(level, error)
                 } else {
                     configuration
                 },
             | Self::FatalErrors(enabled) => configuration.with_fatal_errors(enabled),
+            | Self::SystemHeaders(enabled) => configuration.with_system_header_warnings(enabled),
             | Self::Everything(true) => configuration.with_everything(true),
             | Self::Everything(false) =>
                 configuration.with_everything(false).with_extension_option(
