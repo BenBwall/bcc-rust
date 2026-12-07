@@ -392,7 +392,8 @@ checked against every pair of operands in `optimizer/tests/compare.rs`) and in
 [middle-end.md](../../middle-end.md#the-optimizer). In short: a comparison is poison exactly when an operand is, so two
 comparisons of one operand pair and their replacement are poison together; a shift of zero is zero or poison; a NaN is a
 fourth relation that the ordered conditions reject, so `x < y || x >= y` becomes `fcmp ord` and not `true`; and the floating
-rules do not apply in a module that keeps the floating exceptions.
+rules do not apply in a module whose floating environment is observable (`#pragma STDC FENV_ACCESS ON`, `-ftrapping-math`,
+`-fsignaling-nans`), where no pass removes, adds, moves or merges a floating operation.
 
 Left undone, in the survey's terms:
 
@@ -409,3 +410,53 @@ Left undone, in the survey's terms:
 
 What `is_constant` does not reach, where GCC answers one: a callee the inliner refuses, a pointer operand, and an array bound
 (`int a[__builtin_constant_p (x) + 1]` has one element, as in Clang; GCC makes it variable length with two).
+
+### Review of 2026-12-07: what the folds may not assume
+
+An independent review of these folds found three ways they changed a program's meaning, and the fixes cost some answers that
+GCC and Clang give. Reference answers are host `gcc` 13.3.0 and the pinned `clang` 23.1.5.
+
+**A query's operand is never evaluated.** An `is_constant` needs its operand as an IR value, so lowering computes the operand
+where the source evaluates nothing. The first version did that for every operand without side effects, which ran the loop of
+`__builtin_constant_p (({ while (*p) {} 1; }))`, left a call of an undefined `pure` function to link, and incremented `a` in
+`sizeof *(int (*)[++a]) 0`. Now only an operand whose computation is straight-line and cannot trap is answered late
+(`semantic_analysis/emission/late_query.rs`; the table is in [middle-end.md](../../middle-end.md#instructions)); every other
+operand keeps the front end's answer. Each row below is the builtin in a `static inline` function called with a constant
+argument, at `-O1` for GCC and Clang and `--opt=bcc` for bcc:
+
+| Operand | GCC | Clang | bcc before the review | bcc now | Why not late |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `x * 2 + 1`, `(x < 3) \| !x`, `(x, x + 1)`, `x / 3`, `s.a` of a local `s`, `k + x` for a `static const int k` | 1 | 1 | 1 | 1 | |
+| `1.0 / x` for a `double x` | 1 | 1 | 0 | 0 | late, but `fold` computes no floating arithmetic |
+| `sq (x)`, a `pure` function not inlined | 0 | 1 | 0 | 0 | a call |
+| `twice (x)`, a `const` inline function | 1 | 1 | 1 | 0 | a call |
+| `x ? 3 : 4`, `x && 1`, `x \|\| 0` | 1 | 1 | 1 | 0 | control flow |
+| `100 / x`, `100 % x` | 1 | 1 | 1 | 0 | may trap |
+| `({ x + 1; })` | 1 | 1 | 1 | 0 | a statement expression |
+| `__builtin_expect (x, 1)`, `__builtin_constant_p (x)` | 1 | 1 | 1 | 0 | a call |
+| `__builtin_abs (x)` | 1 | 1 | 0 | 0 | a call |
+| `a[0]` of a local array | 1 | 1 | 1 | 0 | a subscript |
+| `*p` for `p` the address of a local | 1 | 1 | 0 | 0 | a read through a pointer |
+| `never_written + x`, a static never assigned | 1 | 1 | 0 | 0 | a static object |
+| `sizeof (int[x])` | 0 | 1 | 1 | 0 | a variably modified type |
+
+Zero is always a valid answer, so each loss is a missed fold, not a wrong one. The forms could come back one at a time with a
+lowering that does not execute them (evaluating the operand in a detached region the optimizer either folds or deletes), which
+is how LLVM treats the operand of `llvm.is.constant` only for expressions Clang knows to be free of side effects.
+
+**A constant global is its initializer only if nothing can replace the symbol.** The load fold followed an alias to its
+target before looking at linkage, so a weak alias of an internal constant read the internal value where the program had
+defined the alias's name itself; it also read a default-visibility constant in `-fPIC` code, which the executable may preempt.
+It now asks about the symbol the load names (`Module::definitive_initializer`). On the second point bcc is stricter than both
+references at their defaults: for `const int data[] = {7, 8}; int get (void) { return data[1]; }` in a shared library whose
+executable defines `data` as `{23, 24}`, GCC 13.3 prints 8 at `-O0` and `-O2`, Clang 23 prints 24 at `-O0` and 8 at `-O2`
+(24 with `-fsemantic-interposition`), and bcc prints 24 at every setting.
+
+**Floating exceptions are the program's under `FENV_ACCESS`.** The comparison rules were disabled only under
+`-fsignaling-nans`. They, and the speculation of a floating comparison, are now disabled wherever the flags are observable;
+the same audit found that `licm` hoisted, `gvn` merged and `dce` removed floating operations in such modules before these
+folds existed, and those are pinned too. The record is per module, so one `#pragma STDC FENV_ACCESS ON` costs the whole unit
+its floating folds; a per-function record would recover the rest.
+
+Not changed: the inliner copies a default-visibility function in `-fPIC` code (as Clang does; GCC does not), which is the
+function-body form of the preemption question above.
