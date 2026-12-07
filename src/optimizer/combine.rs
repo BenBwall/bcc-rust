@@ -34,9 +34,10 @@
 //!    (`compare.rs`, which gives the algebra and its NaN cases).
 //! 7. **Comparisons with a constant.** A zero extension compared with a
 //!    constant is a comparison of its operand, or decided when the constant is
-//!    outside the operand's range; `x + c1 == c2` is `x == c2 - c1`; and an
-//!    ordering comparison at the end of the range is decided, an `eq` or an
-//!    `ne` (`x <u 0` is `false`, `x >u 0` is `x != 0`).
+//!    outside the operand's range; `x + c1 == c2` is `x == c2 - c1` where the
+//!    comparison is the sum's one use; and an ordering comparison at the end of
+//!    the range is decided, an `eq` or an `ne` (`x <u 0` is `false`, `x >u 0`
+//!    is `x != 0`).
 //! 8. **Decided floating comparisons.** A comparison with a NaN constant is
 //!    `true` for the unordered conditions and `false` for the ordered ones, and
 //!    the result of the C library's `fabs` is never less than zero. The
@@ -94,7 +95,12 @@ pub(super) fn run(
     func: FuncId,
     report: &mut OptimizationReport,
 ) -> bool {
-    let facts = Facts { module, func };
+    let uses = draft.use_counts();
+    let facts = Facts {
+        module,
+        func,
+        uses: &uses,
+    };
     let mut changed = false;
     for block in draft.reverse_post_order() {
         let mut index = 0;
@@ -245,7 +251,7 @@ fn combine(draft: &Draft<'_, '_>, facts: Facts<'_, '_>, data: InstData) -> Optio
             ty,
             args: [a, b],
         } => compare_boolean(draft, facts, cond, ty, a, b)
-            .or_else(|| compare::integer(draft, cond, ty, a, b)),
+            .or_else(|| compare::integer(draft, facts, cond, ty, a, b)),
         | InstData::FloatCompare {
             cond, args: [a, b], ..
         } => compare::float(draft, facts, cond, a, b),

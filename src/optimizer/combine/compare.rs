@@ -54,6 +54,7 @@ use super::{
 use crate::{
     configuration::LibraryBuiltins,
     ir::{
+        Entity,
         FloatCC,
         FuncId,
         InstData,
@@ -77,6 +78,9 @@ pub(super) struct Facts<'m, 'ir> {
     /// The function being combined, whose body the module does not hold
     /// while it is.
     pub(super) func:   FuncId,
+    /// How many times each value was used when the pass began
+    /// (`Draft::use_counts`).
+    pub(super) uses:   &'m [u32],
 }
 
 impl Facts<'_, '_> {
@@ -91,6 +95,15 @@ impl Facts<'_, '_> {
     /// PDF p. 476.
     pub(super) const fn floats(&self) -> bool {
         !self.module.floating_environment_access()
+    }
+
+    /// Whether `value` has at most one use. A value the pass added has no
+    /// count: the only one that is not a constant is a range check's
+    /// offset, which its comparison alone uses. Rewrites change the counts
+    /// as they go, so this is a heuristic, which no rewrite's soundness
+    /// rests on.
+    fn single_use(&self, value: Value) -> bool {
+        self.uses.get(value.index()).is_none_or(|&count| count <= 1)
     }
 }
 
@@ -185,10 +198,12 @@ pub(super) fn relation_pair(
 
 /// An integer comparison with a constant that its operand's definition
 /// simplifies: a zero extension ([`narrow_extended`]), an addition or
-/// subtraction of a constant under `eq` or `ne`, or a bound at the end of
+/// subtraction of a constant under `eq` or `ne` that the comparison alone
+/// uses, or a bound at the end of
 /// the type's range ([`limit`]).
 pub(super) fn integer(
     draft: &Draft<'_, '_>,
+    facts: Facts<'_, '_>,
     cond: IntCC,
     ty: Type,
     a: Value,
@@ -228,12 +243,19 @@ pub(super) fn integer(
         // `x + c1 == c2` is `x == c2 - c1` in wrapping arithmetic, where
         // adding a constant is a bijection. With `nsw` or `nuw` the sum is
         // poison where it wraps, which the rewritten comparison refines.
+        // Only where the comparison is the sum's one use, as in LLVM's
+        // `InstCombine`: otherwise both `x` and the sum stay live, and a
+        // loop that tests its incremented counter (`j++; if (j == 2)`)
+        // keeps the old counter in a register beside the new one.
         | Some(InstData::Binary {
             opcode: opcode @ (Opcode::Iadd | Opcode::Isub),
             ty: inner_ty,
             args: [x, c],
             ..
-        }) if matches!(cond, IntCC::Eq | IntCC::Ne) && inner_ty == ty => {
+        }) if matches!(cond, IntCC::Eq | IntCC::Ne)
+            && inner_ty == ty
+            && facts.single_use(subject) =>
+        {
             let (x, c) = if opcode == Opcode::Iadd {
                 constant_operand(draft, x, c)?
             } else {

@@ -466,7 +466,9 @@ block0(v0: i32):
 
 /// `x - 1 != -1` is `x != 0` (with `nsw`: poison where it wraps, which the
 /// result refines) and `3 == 5 + x` is `x == -2`; an ordering comparison
-/// stays, since it does not survive wrapping.
+/// stays, since it does not survive wrapping, and so does `x + 1 == 3`
+/// where the program uses the sum again: the rewrite would keep both `x`
+/// and the sum live.
 #[test]
 fn equality_moves_a_constant_across_an_addition() {
     let input = "\
@@ -480,13 +482,19 @@ block0(v0: i32):
     v6 = iadd.i32 v5, v0
     v7 = iconst.i32 3
     v8 = icmp.i32 eq v7, v6
-    v9 = icmp.i32 slt v2, v3
-    v10 = zext.i32 v4
-    v11 = zext.i32 v8
-    v12 = zext.i32 v9
-    v13 = iadd.i32 v10, v11
-    v14 = iadd.i32 v13, v12
-    return v14
+    v9 = isub.i32 nsw v0, v1
+    v10 = icmp.i32 slt v9, v3
+    v11 = iadd.i32 nsw v0, v1
+    v12 = icmp.i32 eq v11, v7
+    v13 = zext.i32 v4
+    v14 = zext.i32 v8
+    v15 = zext.i32 v10
+    v16 = zext.i32 v12
+    v17 = iadd.i32 v13, v14
+    v18 = iadd.i32 v15, v16
+    v19 = iadd.i32 v17, v18
+    v20 = iadd.i32 v19, v11
+    return v20
 }
 ";
     let expected = "\
@@ -495,17 +503,23 @@ block0(v0: i32):
     v1 = iconst.i32 0
     v2 = iconst.i32 -2
     v3 = iconst.i32 1
-    v4 = isub.i32 nsw v0, v3
-    v5 = iconst.i32 -1
-    v6 = icmp.i32 ne v0, v1
+    v4 = iconst.i32 -1
+    v5 = icmp.i32 ne v0, v1
+    v6 = iconst.i32 3
     v7 = icmp.i32 eq v0, v2
-    v8 = icmp.i32 slt v4, v5
-    v9 = zext.i32 v6
-    v10 = zext.i32 v7
-    v11 = zext.i32 v8
-    v12 = iadd.i32 v9, v10
-    v13 = iadd.i32 v12, v11
-    return v13
+    v8 = isub.i32 nsw v0, v3
+    v9 = icmp.i32 slt v8, v4
+    v10 = iadd.i32 nsw v0, v3
+    v11 = icmp.i32 eq v10, v6
+    v12 = zext.i32 v5
+    v13 = zext.i32 v7
+    v14 = zext.i32 v9
+    v15 = zext.i32 v11
+    v16 = iadd.i32 v12, v13
+    v17 = iadd.i32 v14, v15
+    v18 = iadd.i32 v16, v17
+    v19 = iadd.i32 v18, v10
+    return v19
 }
 ";
     assert_passes(&[Pass::Combine, Pass::Dce], input, expected);

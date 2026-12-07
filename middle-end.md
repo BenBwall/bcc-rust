@@ -1380,8 +1380,10 @@ replacement are poison together. With a constant: a zero extension compares
 as its operand or is decided when the constant is outside the operand's
 range, `x + c1 == c2` is `x == c2 - c1` (addition of a constant is a
 bijection in wrapping arithmetic, and with `nsw` the sum is poison where it
-wraps), and an ordering bound at the end of the type's range is decided or
-an equality (`x <u 0` is `false`, `x >u 0` is `x != 0`). A floating
+wraps) where the comparison is the sum's one use, as in LLVM, since
+otherwise both `x` and the sum stay live, and an ordering bound at the
+end of the type's range is decided or an equality (`x <u 0` is `false`,
+`x >u 0` is `x != 0`). A floating
 comparison with a NaN constant is decided, two `f32` or `f64` constants
 compare exactly, the negation of an `fcmp` is its inverse condition
 (`!(x < y)` is `uge`), and the result of the C library's `fabs`, `fabsf` or
