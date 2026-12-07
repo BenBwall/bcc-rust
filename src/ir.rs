@@ -246,7 +246,7 @@ pub(crate) struct Module<'ir> {
     /// rounding mode; see [`Module::floating_environment_access`].
     floating_environment:  bool,
     /// Another module may define the default-visibility symbols this one
-    /// defines; see [`Module::preemptible_definitions`].
+    /// defines; see [`Module::set_preemptible_definitions`].
     preemptible:           bool,
     /// The parts of IEC 60559 semantics the program gives up
     /// (`-ffast-math` and its relatives), which the LLVM back end gives

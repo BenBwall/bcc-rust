@@ -664,10 +664,17 @@ fn a_load_through_an_alias_folds_by_the_alias_not_its_target() {
     assert!(folds_load(&globals, "backing", true));
 }
 
-/// `object_size` answers by the same symbols: the size of a definition
-/// another module may replace is not known.
+/// What `gvn` and `object_size` ask about a symbol: whether the linker or
+/// the loader may bind it to another definition, or to none.
 #[test]
 fn interposable_symbols_are_those_the_linker_or_loader_may_rebind() {
+    fn interposable<'ir>(module: &Module<'ir>) -> Vec<&'ir str> {
+        module
+            .globals()
+            .filter(|&(global, _)| module.is_interposable(crate::ir::Symbol::Global(global)))
+            .map(|(_, global)| global.name)
+            .collect()
+    }
     let text = "\
 global @own internal size 4, align 4 = zero
 global @shared external size 4, align 4 = zero
@@ -679,13 +686,6 @@ global @weak_alias weak size 4, align 4 alias @own
 ";
     let arena = Bump::new();
     let mut module = parse(&arena, text);
-    fn interposable<'ir>(module: &Module<'ir>) -> Vec<&'ir str> {
-        module
-            .globals()
-            .filter(|&(global, _)| module.is_interposable(crate::ir::Symbol::Global(global)))
-            .map(|(_, global)| global.name)
-            .collect()
-    }
     assert_eq!(interposable(&module), ["weak", "declared", "weak_alias"]);
     module.set_preemptible_definitions(true);
     assert_eq!(

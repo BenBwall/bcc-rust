@@ -262,14 +262,23 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 .is_some_and(|index| index < length)
     }
 
-    /// Whether a value of type `ty` is one IR integer or floating value: a
-    /// real arithmetic type of at most 128 bits, and an integer one if
-    /// `integers_only`. An atomic type is neither.
+    /// Whether a value of type `ty` is one IR integer or floating value
+    /// whose arithmetic is instructions: a real arithmetic type of at most
+    /// 128 bits, and an integer one if `integers_only`. Among the floating
+    /// types only those of the binary32, binary64 and x87 classes pass; the
+    /// 16-bit formats carry excess precision and `_Float128` is computed by
+    /// the support library. An atomic type is neither.
     fn query_value_type(&self, ty: TypeId, integers_only: bool) -> bool {
         if !self.real(ty) || (integers_only && self.integer_type(ty).is_none()) {
             return false;
         }
-        !matches!(self.types.nodes[ty.index], TypeKind::BitInt { width, .. } if width > 128)
+        match self.types.nodes[ty.index] {
+            | TypeKind::BitInt { width, .. } => width <= 128,
+            // Classes 1 to 3 of `Scalar::floating_rank`, four ranks each.
+            | TypeKind::Scalar(scalar) if scalar.floating() =>
+                (4..16).contains(&scalar.floating_rank(3)),
+            | _ => true,
+        }
     }
 
     /// Whether `divisor` is an integer constant that is neither 0 nor -1,
@@ -281,6 +290,6 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             && info.constant == ConstantClass::Arithmetic
             && info
                 .integer
-                .is_some_and(|value| !value.is_zero() && !(value.signed && value.value == -1))
+                .is_some_and(|value| !(value.is_zero() || (value.signed && value.value == -1)))
     }
 }

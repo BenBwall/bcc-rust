@@ -358,9 +358,10 @@ late (is_constant)                         early (the front end's answer)
     of such structures, `"hi"[0]`              register object
   + - ~ !  casts                             `/` and `%` by anything but a constant other than 0, -1
   * + - << >> < > <= >= == != & ^ |          a variably modified type (`sizeof (int[n])`)
-  / % by a constant not 0 or -1,             a pointer, complex or wider-than-128-bit operand
-    or of floating operands                  any floating type where the floating environment is
-  a comma of two such operands                 observable; everything under `-ftrapv`
+  / % by a constant not 0 or -1,             a pointer, complex, 16-bit floating, `_Float128` or
+    or of floating operands                    wider-than-128-bit operand
+  a comma of two such operands               any floating type where the floating environment is
+                                               observable; everything under `-ftrapv`
 ```
 
 Semantic analysis marks the query by that predicate and lowering emits the
@@ -661,7 +662,7 @@ A symbol is interposable when the linker or the loader may bind it to another
 definition than this module's, or to none (`Module::is_interposable`): a
 weak, select-any, link-once or common symbol, a declaration, and, in a module
 whose definitions are preemptible, an external definition of default
-visibility. Lowering sets `Module::preemptible_definitions` for ELF code a
+visibility. Lowering calls `Module::set_preemptible_definitions` for ELF code a
 shared library can contain (`-fpic`, `-fPIC`): the executable, or a library
 loaded earlier, may define the same name, and every reference then binds to
 that definition. An ELF executable (`-fpie`, `-fno-pic`), COFF and
@@ -1474,7 +1475,7 @@ alias: judged by the alias's own linkage and visibility as above, then
        reads its target's initializer (the alias names this module's storage)
 ```
 
-`Module::preemptible_definitions` is set for ELF code that a shared library
+`Module::set_preemptible_definitions` marks ELF code that a shared library
 can contain, the rule by which the native back end reaches a symbol through
 the GOT (`backend::native::binds_locally`): bcc behaves as GCC's default
 `-fsemantic-interposition` says. GCC 13.3 and Clang 23 nevertheless fold a

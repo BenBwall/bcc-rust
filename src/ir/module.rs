@@ -382,11 +382,6 @@ impl<'ir> Module<'ir> {
         self.preemptible = preemptible;
     }
 
-    /// Whether default-visibility definitions may be preempted.
-    pub(crate) const fn preemptible_definitions(&self) -> bool {
-        self.preemptible
-    }
-
     /// Whether the linker or the loader may bind `symbol` to another
     /// definition than this module's, or to none: it is weak, select-any,
     /// link-once or common, a declaration, or an external
