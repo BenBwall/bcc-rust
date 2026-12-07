@@ -102,7 +102,16 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         && self.inline_declared(binding))
                         || self.is_inline_definition(binding)
                 });
-                if !unlowered {
+                // Without the option, only a `fallthrough` statement has
+                // anything to be said about.
+                let begin = Context::first_token_vector(function.syntax.source_vectors);
+                let wanted = annotated
+                    || self.context.has_diagnostic_pragmas()
+                    || self
+                        .context
+                        .group_severity_read_at(G::ImplicitFallthrough, begin, begin)
+                        .is_some();
+                if wanted && !unlowered {
                     self.gcc_fallthrough(function.syntax.body);
                 }
             },
