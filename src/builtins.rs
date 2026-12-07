@@ -58,9 +58,9 @@ pub(crate) use external::{
     external_signature,
     returns_twice,
 };
+pub(crate) use identity::identity_knows;
 #[cfg(test)]
 pub(crate) use index::descriptors as test_descriptors;
-pub(crate) use identity::identity_knows;
 pub(crate) use index::{
     BuiltinId,
     lookup,

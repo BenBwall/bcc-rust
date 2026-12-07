@@ -244,7 +244,10 @@ fn has_builtin_agrees_with_calls_under_every_identity() {
                     descriptor.availability.naming,
                     NamingPolicy::Reserved | NamingPolicy::Microsoft
                 )
-                && !descriptor.signature.parameters.contains(&SignatureType::File)
+                && !descriptor
+                    .signature
+                    .parameters
+                    .contains(&SignatureType::File)
         })
         .map(|descriptor| descriptor.spelling.to_owned())
         .collect();
@@ -255,8 +258,14 @@ fn has_builtin_agrees_with_calls_under_every_identity() {
     let configurations = [
         ("clang", gnu),
         ("gcc", gnu.with_compiler_identity(CompilerIdentity::Gcc)),
-        ("msvc", windows.with_compiler_identity(CompilerIdentity::Msvc)),
-        ("clang-cl", windows.with_compiler_identity(CompilerIdentity::ClangCl)),
+        (
+            "msvc",
+            windows.with_compiler_identity(CompilerIdentity::Msvc),
+        ),
+        (
+            "clang-cl",
+            windows.with_compiler_identity(CompilerIdentity::ClangCl),
+        ),
         ("tcc", gnu.with_compiler_identity(CompilerIdentity::Tcc)),
         (
             "tcc windows",
@@ -283,7 +292,7 @@ fn has_builtin_agrees_with_calls_under_every_identity() {
                     }
                 }
             }
-            _ = context.take_pending_errors();
+            drop(context.take_pending_errors());
         });
         for (index, name) in names.iter().enumerate() {
             let has = advertised.contains(&index);
