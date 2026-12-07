@@ -439,6 +439,16 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
     /// own section, where MSVC puts its tables; the caller writes it there
     /// before any other section starts (Microsoft Learn, "PE Format",
     /// COMDAT sections).
+    ///
+    /// An ELF function with a `section` attribute is in a section
+    /// `--gc-sections` may drop apart from the rest, and a table in the
+    /// shared `.rodata` would keep it: the section stays for any live
+    /// function's table, and this one's entries refer to the code. Its
+    /// tables go in `.rodata.<function>`, the name `-ffunction-sections`
+    /// gives, which only the function refers to. A COFF linker collects
+    /// COMDAT sections alone (LLD marks every other section live, and
+    /// Microsoft's `/OPT:REF` removes unreferenced COMDATs), so there the
+    /// shared `.rdata` keeps nothing more than the linker keeps anyway.
     fn jump_tables(&mut self, id: FuncId, func: &MFunction<'_>) -> fmt::Result {
         if func.tables.iter().all(|table| table.entries.is_empty()) {
             return Ok(());
@@ -449,6 +459,18 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
                 self.comdat_section(None, ".rodata", "a", false, Name(function.name))?,
             // The function's section is still the current one.
             | (true, false) => {},
+            | (false, true) if function.attributes.section.is_some() => {
+                let name = Name(function.name);
+                if name.plain() {
+                    writeln!(self.out, "\t.section\t.rodata.{},\"a\",@progbits", name.0)?;
+                } else {
+                    writeln!(
+                        self.out,
+                        "\t.section\t\".rodata.{}\",\"a\",@progbits",
+                        name.0
+                    )?;
+                }
+            },
             | (false, true) => writeln!(self.out, "\t.section\t.rodata")?,
             | (false, false) => writeln!(self.out, "\t.section\t.rdata,\"dr\"")?,
         }

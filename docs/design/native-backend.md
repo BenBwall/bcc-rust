@@ -412,9 +412,15 @@ the order the IR lists them. Dense runs of cases now jump through a table:
    section, without relocations. The constants are referred to by the
    function and refer to nothing, so every object keeps its copy. The
    back end has no `-ffunction-sections` of its own (the option reaches
-   only the LLVM back end), so no other function has a section a linker
-   may drop apart from its `.rodata`; `--gc-sections` only follows the
-   table's references and keeps the code.
+   only the LLVM back end), but a `section` attribute gives a function a
+   section `--gc-sections` may drop apart from the rest. On ELF such a
+   function's tables are in `.rodata.<f>` (`"a"`, without a group), which
+   nothing but the function refers to, so they go with it (2026-12-07; in
+   the shared `.rodata`, which any live function's table keeps, the table
+   of an unused function kept its code and whatever that calls, and the
+   link could fail on a symbol only the unused function names). Functions
+   in `.text` share one code section and keep the shared `.rodata`. COFF
+   is unchanged: LLD and Microsoft's linker collect COMDAT sections only.
 6. **The default stays checked.** When the default block is `unreachable`
    LLVM drops the bounds check; this back end keeps it, so a scrutinee the
    program promised not to have reaches that block's `ud2` rather than a

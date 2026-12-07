@@ -157,6 +157,72 @@ mod tests {
         drop(std::fs::remove_dir_all(&directory));
     }
 
+    /// A function with a `section` attribute has its tables in a section of
+    /// their own, so `--gc-sections` drops both when nothing calls it. In
+    /// the shared `.rodata`, which the table of `live` keeps, the table of
+    /// `dead` kept `dead` and its call of a function no object defines, and
+    /// the link failed. A function in `.text` keeps the shared `.rodata`.
+    #[test]
+    fn an_unused_functions_table_does_not_keep_its_section() {
+        const PROGRAM: &str = r#"
+extern int unavailable(void);
+__attribute__((section(".text.dead"))) int dead(int x) {
+    switch (x) {
+    case 0: return unavailable();
+    case 1: return 5;
+    case 2: return 13;
+    case 3: return 9;
+    default: return 20;
+    }
+}
+__attribute__((section(".text.live"))) int live(int x) {
+    switch (x) {
+    case 0: return 10;
+    case 1: return 12;
+    case 2: return 18;
+    case 3: return 27;
+    default: return 8;
+    }
+}
+int plain(int x) {
+    switch (x) {
+    case 0: return 3;
+    case 1: return 6;
+    case 2: return 4;
+    case 3: return 1;
+    default: return 7;
+    }
+}
+int main(int argc, char **argv) { return live(argc) != 12 || plain(argc) != 6; }
+"#;
+        let listing = bcc(PROGRAM, &["--backend=native", "--emit=asm"]);
+        assert!(listing.status.success(), "{}", text(&listing.stderr));
+        let listing = text(&listing.stdout);
+        for own in [
+            "\t.section\t.rodata.dead,\"a\",@progbits\n\t.p2align\t2\n.LJTI0_0:",
+            "\t.section\t.rodata.live,\"a\",@progbits\n\t.p2align\t2\n.LJTI1_0:",
+            "\t.section\t.rodata\n\t.p2align\t2\n.LJTI2_0:",
+        ] {
+            assert!(listing.contains(own), "{own}: {listing}");
+        }
+        if !runs_here() {
+            return;
+        }
+        let directory = temporary("sections");
+        std::fs::create_dir_all(&directory).unwrap();
+        for (index, arm) in ARMS.iter().enumerate() {
+            let executable = directory.join(format!("sections-{index}"));
+            build(
+                PROGRAM,
+                &[*arm, &["-Wl,--gc-sections"]].concat(),
+                &executable,
+            );
+            let ran = run_native(&mut Command::new(&executable)).unwrap();
+            assert_eq!(ran.status.code(), Some(0), "{arm:?}");
+        }
+        drop(std::fs::remove_dir_all(&directory));
+    }
+
     /// The option reaches every back end: the native listing loses its
     /// tables and indirect jumps, LLVM's functions get Clang's
     /// `no-jump-tables` attribute, and the WebAssembly text loses its
