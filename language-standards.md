@@ -2810,7 +2810,8 @@ and lower level 0 (MinGW-w64's Clang `setjmp` passes the frame address), and
 levels 1 to 64 outside Windows by walking the frame-pointer chain as GCC does,
 which unoptimized Linux code and `-fno-omit-frame-pointer` keep (see
 [middle-end.md](middle-end.md#outer-frame-addresses-2026-11-08));
-`__builtin_extract_return_addr` is the identity.
+`__builtin_extract_return_addr` and its inverse `__builtin_frob_return_addr`,
+which GCC and Clang both take as `void *(void *)`, are the identity.
 GCC's `__builtin_setjmp (void *)` and `__builtin_longjmp (void *, 1)`
 ([Nonlocal Gotos](https://gcc.gnu.org/onlinedocs/gcc/Nonlocal-Gotos.html))
 take GCC's `void *` buffer and require an integer constant that converts

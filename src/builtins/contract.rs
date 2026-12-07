@@ -382,7 +382,9 @@ pub(crate) enum BuiltinOperation {
     /// GNU frame (`false`) or return (`true`) address of a constant frame
     /// level. <https://gcc.gnu.org/onlinedocs/gcc/Return-Address.html>
     Address(bool),
-    /// GNU: the return address as an address; the identity on x86-64.
+    /// GNU `__builtin_extract_return_addr` (the return address as an
+    /// address) and `__builtin_frob_return_addr` (its inverse); the identity
+    /// on x86-64.
     ExtractReturnAddress,
     Overflow(OverflowOperation, Option<Scalar>, bool),
     /// GNU and Clang `__builtin_addc` (`false`) and `__builtin_subc`

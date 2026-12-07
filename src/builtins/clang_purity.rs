@@ -949,6 +949,7 @@ const NEITHER: &[&str] = &[
     "__builtin_frexp",
     "__builtin_frexpf",
     "__builtin_frexpl",
+    "__builtin_frob_return_addr",
     "__builtin_fwrite",
     "__builtin_fwrite_unlocked",
     "__builtin_huge_valf32",
