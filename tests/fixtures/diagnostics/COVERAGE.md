@@ -23,15 +23,21 @@ for byte in C's locale (checked 2026-12-07 with its `cc1`; GCC 13.3 gives the
 same text for them). The Clang ones match Clang 23.1.5 byte for byte but
 for the ranges of a `-Wunused-value` warning in `sema-fallthrough-clang` and
 the words and place of the unknown attribute warning in the placement one.
-`tests/integration/implicit_fallthrough.rs` compares 168 single forms,
+`tests/integration/implicit_fallthrough.rs` compares 170 single forms,
 the options that enable and promote the warning, and GCC's comments at each
 level from 0 to 5, with the bundled Clang and, where the host has it, GCC 14
 (`gcc-14`, or a `gcc` of that version; GCC 13 reads repeated `fallthrough`
-statements another way, so it is not compared). What GCC 14.2 says of 214
+statements another way, so it is not compared), and 32 misplaced
+`fallthrough` statements with Clang, among them unreachable ones that a
+label's block, a statement expression or a condition's edge leads on from.
+What GCC 14.2 says of 276
 further cases is pinned in `tests/fixtures/fallthrough/gcc-14.expected`, which bcc
 is held to on every host and GCC 14 wherever it runs (`BLESS=1` rewrites it
-from GCC 14): 77 forms GCC's front end folds or ends in a `finally`
-(constant conditions in `?:`, `&&`, `||`, `if` and the loops; arrays,
+from GCC 14): 127 forms GCC's front end folds or ends in a `finally`
+(constant conditions in `?:`, `&&`, `||`, `if` and the loops, and the
+operands folding keeps beside them, as `if (h() || 1)`; calls that do not
+return inside expressions, as `(void)(die() + c)` and `c = die()`; a
+conditional expression statement; arrays,
 structures, variable length arrays and `cleanup` objects in a block;
 statement expressions; repeated and parameterized attributes), 16 units
 where a comment's mark travels through a macro's replacement list or
@@ -41,21 +47,28 @@ GCC lowers (`static`, `inline`, `extern inline`, `gnu_inline`,
 `always_inline`, nested, and the order it reports them in: a use before the
 definition, an inline definition made external, a static object's
 initializer), a system header with and without `-Wsystem-headers`, pragmas
-that name a level, 13 units in which a pragma sets the option's value for
+that name a level, 24 units in which a pragma sets the option's value for
 the whole unit (`error "-Wimplicit-fallthrough=0"` silences the functions
-before it), and a label that ends its `switch`.
+before it; `=256`, `=0x3` and an overflowing value turn it on, `=-1`, an
+empty value and one above `INT_MAX` are errors), a system header's macro
+that writes a label, and a label that ends its `switch`.
 
 A differential corpus of 8,000 generated `switch` bodies (two seeds of
 `rand.py`: statement shapes, constant and variable conditions, annotations
 in each spelling, comments, macros, nested switches, labels, blocks with
 arrays, variable length arrays and `cleanup` objects) was compared, one body
 per unit, with GCC 14.2 and Clang 23.1.5: bcc's fallthrough diagnostics
-differ from GCC's in 43 bodies and from Clang's in 6 (1,087 and 77 before
-the GCC model followed GCC's folding, scopes and comment marks; the same 43
-and 6 on 2026-12-07 after the unit-wide value and the lowering order). 26 of
-the 43 are bodies GCC rejects with a syntax error (a comment or an empty
-macro as the only statement of an `if`) and still warns in after its
-recovery. What is left is a label inside a branch GCC would otherwise fold
+differ from GCC's in 39 bodies and from Clang's in 1 (1,087 and 77 before
+the GCC model followed GCC's folding, scopes and comment marks; 43 and 6
+before the review of 2026-12-07 that added kept operands, the last statement
+of an expression and Clang's condition edges). Two more seeds of a
+generator with side-effecting conditions (`h() || 1`, `(h(), 0)`,
+`h() | 1`, `!(h() && 0)`) and calls that do not return inside expressions
+differ from GCC's in 20 of 8,000 bodies and from Clang's in none (1,342
+and 7 before that review). No body draws an error from bcc that its
+compiler does not give. 26 of the first 39 are bodies GCC rejects with a
+syntax error (a comment or an empty macro as the only statement of an `if`)
+and still warns in after its recovery. What is left is a label inside a branch GCC would otherwise fold
 away (`if (1) ... else case 4:`), a
 declaration right after a `case` label in a block GCC ends in a `finally`
 (its labels are then inside the `try`), a `fallthrough` statement in a block

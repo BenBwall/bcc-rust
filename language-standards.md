@@ -4485,7 +4485,14 @@ level, and none when the command line left the warning off. A `warning` or
 form; a `-Wextra` pragma gives 3 while no option of its own set one), which
 `push` and `pop` do not restore and which GCC reads only once the unit has
 ended: when the last value is 0, no label of the unit warns, so `error
-"-Wimplicit-fallthrough=0"` silences the functions before it too. A system header's labels
+"-Wimplicit-fallthrough=0"` silences the functions before it too. GCC reads
+the pragma's value as its command line's (decimal or `0x` digits), checks no
+range but that of an `int`, and keeps the value in one: `=256` and
+`=99999999999999999999` turn the warning on, `=9223372036854775808` off, and
+a value that is no number, an empty one or one above `INT_MAX` is an error at
+the pragma's `GCC` that leaves the pragma without effect; `ignored` reads no
+value. Only a pragma that names the option or `-Wextra` makes the GCC
+identity look at a function the command line left the warning off in. A system header's labels
 are quiet unless `-Wsystem-headers` asks for the warnings of system headers,
 as it does for every warning under both identities. GCC's misplaced-statement
 warning is a `pedwarn` with no option: `-Werror` makes it an error tagged
@@ -4498,8 +4505,9 @@ a file or a directive. An annotation's form is checked as each compiler checks
 it: GCC warns of `__attribute__((fallthrough(1)))` (`-Wattributes`) and still
 takes it, ignores the attribute on a declaration, after a user's label, and in
 `[[fallthrough]];` as the body of an `if` or a loop; Clang rejects arguments
-and the attribute on a declaration or after a user's label. The `gcc` driver
-personality rejects a level outside 0 to 5 as GCC does.
+and the attribute on a declaration or after a user's label. The command line
+takes any spelling GCC reads of a level from 0 to 5 (`03`, `0x3`); the `gcc`
+driver personality rejects any other level as GCC does.
 
 ## An address's truth in a constant (2026-11-07)
 

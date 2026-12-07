@@ -1433,8 +1433,16 @@ which Clang takes for good. So an inner `switch` without `break` leads on only
 by its own edge and is quiet, code after a `return` is quiet, `if (0)` still
 warns by its false edge, and a label right after a user's label is never
 checked. A label carries the two notes only when no block that leads to it is
-annotated, the `fallthrough` one only if its own statements do not begin with
-`break`, and none inside a macro's expansion. A `fallthrough` statement no
+annotated, the `fallthrough` one only if the blocks after the label hold
+nothing up to a `break` (past the end of a nested `switch` too), and none
+inside a macro's expansion. An unreachable block that leads into a label's
+block annotates the fall with the last `fallthrough` statement it holds:
+the block runs back to a label, a jump or a call that does not return, a
+statement expression of straight-line code is part of it, and the block
+that ends in an `if` condition leads into both branches when nothing in the
+condition begins a block, into the `then` branch past a chain of `||` and
+into the `else` branch past a chain of `&&`, never by an edge a known truth
+removes. A `fallthrough` statement no
 label's check read is an error once the labels are done; one outside any
 `switch`, or on a statement that is not empty, is an error where it stands.
 Reports come in Clang's block order, which is source order except that the
@@ -1450,11 +1458,34 @@ for `&&` and `||`), loops with the body before the condition, a nested
 `switch` or a block with declarations as one scope, and an expression
 statement by its last evaluated part. GCC's front end folds before the
 gimplifier reads the tree, so a constant condition is decided first
-(`gcc_truth`): an arithmetic constant expression, an address that is never
-null, and what `!`, `&&`, `||` and `?:` make of those, with an operand that
-has no side effect dropped beside one that decides. `1 ? die() : g()` is
-`die()`, `0 && x` nothing, and `if (1 && c)` is `if (c)`; a conditional
-expression folded away leaves its operand at the conditional's place. A
+(`gcc_condition_truth`): an arithmetic constant expression, an address that
+is never null, and what `!`, `&&`, `||`, `?:`, `|`, `&` and `*` make of those,
+with an operand that has no side effect dropped beside one that decides.
+`1 ? die() : g()` is `die()`, `0 && x` nothing, and `if (1 && c)` is
+`if (c)`; a conditional expression folded away leaves its operand at the
+conditional's place. An operand with a side effect is kept beside the
+constant (`omit_one_operand`): `f() || 1` is `(f(), 1)`, and an `if` on it
+evaluates `f()` and then reads the constant (`gcc_kept_truth`), as it does
+the left operands of any comma in its condition; a loop's condition is
+constant only without such an operand. Each `&&` and `||` is folded once per
+function, a chain of them without recursion, and `shortcut_cond_r`'s jumps
+come from a stack of work, so a condition of any length costs linear time.
+
+An expression statement whose value is unused ends in the statement GCC
+leaves last (`gcc_last_effect`): its operands are evaluated for their effects
+after folding put a variable operand of a commutative operator second, each
+call a statement and each read of memory (a static or volatile object, an
+aggregate, through a pointer) one that falls through, so `(void)(die() * 0)`
+and `y = die()` with `y` a register cannot fall through while
+`(void)(die() + c)` and `c = die()` can. A conditional expression statement
+stores its value in a temporary on each branch unless its operands are equal
+constants, and is no statement at all as the body of an `if` or a loop when
+it has no side effect. GCC's parser drops a `break` or `continue` after a
+statement that cannot fall through as it parses it (`c_finish_bc_stmt` asks
+`block_may_fallthru`, for which the assignment of a call that does not return
+does not), so `c = die(); break;` warns at the assignment. The false label
+of a constant true condition is one no branch reaches only when no `else`
+with a side effect follows it. A
 scope GCC ends in a `finally` ends in a statement with no place but the
 scope's: one that declares an array, a structure or a union (whose storage
 GCC marks dead there), a variable length array (after which it restores the
@@ -1521,13 +1552,18 @@ reported, nor those of a GNU attribute before a statement that is not `;`,
 which GCC's parser takes for the start of a declaration
 (`__attribute__((fallthrough)) g();` is a syntax error there). A label a
 macro wrote has its `note: here` where the macro spells it, without GCC's
-`in expansion of macro` note. GCC also keeps an object whose address is taken in memory,
+`in expansion of macro` note, except a system header's macro, whose label is
+where the macro is invoked. GCC also keeps an object whose address is taken in memory,
 which is not modeled: a block that holds one and no array or structure warns
 at its last statement rather than at its `{`. An expression statement with no
 side effect lowers to nothing, where GCC still loads a global operand (`*p;`,
 `c && 1;`) and warns at it, and a compound literal's initialization is no
-statement. GCC folds a few more conditions than `gcc_truth` (`c - c`,
-`0 * c`, `c == c`, a comma that ends in a constant).
+statement. GCC folds a few more conditions than `gcc_condition_truth`
+(`c - c`, `c == c`). A `cleanup` object a `case` label jumps past is
+rejected under every identity, as Clang does (`cannot jump from switch
+statement to this case label`), where GCC accepts it and runs the cleanup at
+the scope's end: lowering lets a jump enter a cleanup region only from its
+own initializer, so the GCC behaviour would need a lowering change.
 
 
 #### Format strings
