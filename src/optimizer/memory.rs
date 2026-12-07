@@ -24,14 +24,12 @@ use crate::{
     ir::{
         Bits64,
         Block,
-        DllStorage,
         Entity,
         GlobalId,
         GlobalInit,
         Inst,
         InstData,
         InstFlags,
-        Linkage,
         Module,
         Opcode,
         StackSlot,
@@ -311,21 +309,24 @@ impl<'s, 'm, 'ir> AliasCheck<'s, 'm, 'ir> {
     }
 
     /// The value a load of `ty` at `location` reads when the location lies
-    /// in a constant global that this module defines: the little-endian
-    /// bytes of its initializer. A `constant` global is never written
-    /// (lowering marks the objects C makes it undefined to modify), so the
-    /// initializer is its value throughout the program. Only a definition
-    /// that the linker cannot replace by another qualifies (external or
-    /// internal linkage, as LLVM requires a definitive initializer), and
-    /// only bytes no relocation patches. Integer types of whole bytes and
-    /// `f32`/`f64` are read; other types are left to the load.
+    /// in a constant global whose initializer this module has for certain:
+    /// the little-endian bytes of that initializer. A `constant` global is
+    /// never written (lowering marks the objects C makes it undefined to
+    /// modify), so the initializer is its value throughout the program.
+    /// The symbol the address names decides, not the storage an alias of it
+    /// leads to: a weak alias, a weak or common definition, or a
+    /// default-visibility one in code for a shared library may be bound to
+    /// another module's object, which holds other bytes
+    /// ([`Module::definitive_initializer`]). Only bytes no relocation
+    /// patches are read. Integer types of whole bytes and `f32`/`f64` are
+    /// read; other types are left to the load.
     /// C99: §6.7.3 paragraph 5, p. 109; PDF p. 121.
     fn initial_value(&self, location: Location, ty: Type) -> Option<u128> {
         let Location {
             base: Base::Global(global),
             offset: Some(offset),
             size,
-        } = self.canonical(location)
+        } = location
         else {
             return None;
         };
@@ -333,14 +334,11 @@ impl<'s, 'm, 'ir> AliasCheck<'s, 'm, 'ir> {
             ty,
             Type::I8 | Type::I16 | Type::I32 | Type::I64 | Type::I128 | Type::F32 | Type::F64
         );
-        let data = self.module.global(global);
-        if !foldable
-            || !data.constant
-            || data.thread_local
-            || !matches!(data.linkage, Linkage::External | Linkage::Internal)
-            || data.attributes.alias.is_some()
-            || data.attributes.dll == DllStorage::Import
-        {
+        if !foldable {
+            return None;
+        }
+        let data = self.module.definitive_initializer(global)?;
+        if !data.constant {
             return None;
         }
         let start = u64::try_from(offset).ok()?;
@@ -348,16 +346,13 @@ impl<'s, 'm, 'ir> AliasCheck<'s, 'm, 'ir> {
         if end > data.size {
             return None;
         }
-        match data.init? {
+        let init = data.init?;
+        if init.relocated(start, end, self.module.pointer_bytes()) {
+            return None;
+        }
+        match init {
             | GlobalInit::Zero => Some(0),
-            | GlobalInit::Bytes { bytes, relocations } => {
-                let pointer = self.module.pointer_bytes();
-                if relocations.iter().any(|relocation| {
-                    relocation.offset < end
-                        && start < relocation.offset.saturating_add(relocation.size(pointer))
-                }) {
-                    return None;
-                }
+            | GlobalInit::Bytes { bytes, .. } => {
                 let bytes = bytes.get(usize::try_from(start).ok()?..usize::try_from(end).ok()?)?;
                 Some(
                     bytes

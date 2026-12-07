@@ -457,12 +457,14 @@ fn allocation(draft: &Draft<'_, '_>, objects: Objects<'_, '_>, inst: Inst) -> Ob
     match *draft.inst(inst) {
         | InstData::StackAddr { slot } => Object::Bytes(u64::from(draft.stack_slot(slot).size)),
         | InstData::GlobalAddr { global } => {
+            let symbol = crate::ir::Symbol::Global(global);
             let global = module.global(global);
             if global.init.is_some()
                 && global.attributes.alias.is_none()
                 // The linker may keep another unit's larger definition of a
-                // weak or common object.
-                && !matches!(global.linkage, Linkage::Weak | Linkage::Common)
+                // weak or common object, and in a shared library another
+                // module's of a default-visibility one.
+                && !module.is_interposable(symbol)
             {
                 Object::Bytes(global.size)
             } else {
