@@ -278,8 +278,12 @@ impl<'x> Expander<'_, '_, '_, 'x> {
                 } else {
                     PreprocessorTokenType::Identifier
                 };
+                // GCC's pasted token keeps the left operand's mark of a
+                // fallthrough comment (`paste_tokens` in libcpp's
+                // `macro.cc` copies its flags).
                 Some(PreprocessorToken {
-                    spacing: TokenSpacing::NONE,
+                    spacing: TokenSpacing::NONE
+                        .after_fallthrough_comment(lhs.spacing.follows_fallthrough_comment()),
                     kind,
                     contents: new.contents,
                     source_vectors: new.source_vectors,

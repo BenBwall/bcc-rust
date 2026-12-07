@@ -85,6 +85,7 @@ impl Context<'_> {
         self.expansion_sites[SourceArena::Preprocessor as usize].clear();
         self.expansion_starts[SourceArena::Preprocessor as usize].clear();
         self.paste_sites[SourceArena::Preprocessor as usize].clear();
+        self.fallthrough_marks[SourceArena::Preprocessor as usize].clear();
     }
 
     /// Joins two provenance ranges, preserving `v1`'s vectors followed by
@@ -219,6 +220,9 @@ impl Context<'_> {
         if source.length() != 0 {
             self.copy_expansion_start(target, (arena, start), end - source.length());
             self.copy_paste_site(target, (arena, start), end - source.length());
+            if !self.fallthrough_marks[arena as usize].is_empty() {
+                self.copy_fallthrough_mark(target, (arena, start), end - source.length());
+            }
         }
         if target == SourceArena::ParserTokens {
             for offset in 1..source.length().saturating_sub(1) {
@@ -491,6 +495,44 @@ impl Context<'_> {
         }
     }
 
+    /// Records that the token `source` follows a comment GCC takes for a
+    /// `fallthrough` statement.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn record_fallthrough_mark(&mut self, source: SourceVectors) {
+        if source.length() != 0 {
+            let (arena, start) = SourceArena::decode(source);
+            self.fallthrough_marks[arena as usize].push(start);
+        }
+    }
+
+    /// Whether the first token of `source` follows such a comment: GCC's
+    /// `PREV_FALLTHROUGH` on the token.
+    pub(crate) fn follows_fallthrough_comment(&self, source: SourceVectors) -> bool {
+        if source.length() == 0 {
+            return false;
+        }
+        let (arena, start) = SourceArena::decode(source);
+        let marks = &self.fallthrough_marks[arena as usize];
+        !marks.is_empty() && marks.binary_search(&start).is_ok()
+    }
+
+    /// Records for the vector `to` of `target` the mark recorded for the
+    /// vector `from`, if one is. Vectors are appended, so each arena's
+    /// marks stay in order.
+    #[cold]
+    #[inline(never)]
+    fn copy_fallthrough_mark(&mut self, target: SourceArena, from: (SourceArena, u32), to: u32) {
+        let (arena, index) = from;
+        if arena != target
+            && self.fallthrough_marks[arena as usize]
+                .binary_search(&index)
+                .is_ok()
+        {
+            self.fallthrough_marks[target as usize].push(to);
+        }
+    }
+
     /// The parser token after the first token of `source`, when `source`
     /// is made of parser tokens, which are adjacent in output order.
     pub(crate) fn following_token_vector(&self, source: SourceVectors) -> Option<SourceVectors> {
@@ -500,35 +542,6 @@ impl Context<'_> {
         let (arena, start) = SourceArena::decode(source);
         (arena == SourceArena::ParserTokens && (start as usize + 1) < self.arena(arena).len())
             .then(|| arena.encode(start + 1, start + 2))
-    }
-
-    /// The text a file holds between the parser token before the first
-    /// token of `source` and that token, when the file spells both there
-    /// in that order and no macro expansion produced either: the white
-    /// space, comments and directive lines translation phases 3 and 4 take
-    /// out. Nothing is lexed again; the bytes are the file's.
-    /// C99: §5.1.1.2 paragraph 1 items 3-4, pp. 9-10; PDF pp. 21-22.
-    pub(crate) fn text_before_token(&self, source: SourceVectors) -> Option<&str> {
-        if source.length() == 0 {
-            return None;
-        }
-        let (arena, start) = SourceArena::decode(source);
-        if arena != SourceArena::ParserTokens || start == 0 {
-            return None;
-        }
-        let sites = &self.expansion_starts[arena as usize];
-        if sites.get(start).is_some() || sites.get(start - 1).is_some() {
-            return None;
-        }
-        let vectors = self.arena(arena);
-        let (before, token) = (&vectors[start as usize - 1], &vectors[start as usize]);
-        if before.source_file_index != token.source_file_index
-            || before.end() > token.index as usize
-        {
-            return None;
-        }
-        self.source_text(token.source_file_index)?
-            .get(before.end()..token.index as usize)
     }
 
     /// The first vector of `source` as a range, which belongs to its first

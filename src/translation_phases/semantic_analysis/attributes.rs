@@ -72,7 +72,8 @@ pub(super) use entities::{
     Subject,
 };
 pub(super) use written::{
-    fallthrough_site,
+    FallthroughForm,
+    fallthrough_form,
     known_names,
 };
 

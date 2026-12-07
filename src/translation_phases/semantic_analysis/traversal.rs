@@ -220,6 +220,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 base_expression, ..
             } => self.work.push(Work::Expression(base_expression)),
             | E::StatementExpression(s) => {
+                self.note_statement_expression();
                 // Code generation resumes after the statement expression
                 // even when its body jumps away.
                 self.begin_statement_expression_selections();
@@ -420,6 +421,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 .push(Work::FunctionWork(FunctionWork::RestoreUnvisited(false)));
             self.functions.unvisited = true;
         }
+        self.note_fallthrough_positions(s);
         let outside = self.control.current;
         if let Some(id) = self.control.statement(s) {
             self.control.statements[id.0].elided = self.functions.elided;

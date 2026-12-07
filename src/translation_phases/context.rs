@@ -253,6 +253,10 @@ pub(crate) struct Context<'tu> {
     /// replacement list, keyed by the token's first vector, for as long as
     /// the invocation starts last.
     paste_sites: [ExpansionSites<'tu>; 3],
+    /// The tokens that follow a comment GCC takes for a `fallthrough`
+    /// statement, by their first vector in each source arena, in order
+    /// (`preprocessor_tokenizer/scanning/fallthrough.rs`).
+    fallthrough_marks: [ArenaVec<'tu, u32>; 3],
     ignore_tokenizer_errors: bool,
     /// Phase 4 is skipping a conditional group, whose lines it reads only
     /// for conditional directives (C99 §6.10.1p6).

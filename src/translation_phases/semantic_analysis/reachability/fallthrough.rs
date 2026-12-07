@@ -8,9 +8,9 @@
 //! graph which blocks lead into a label's block ([`Analyzer::clang_scan`],
 //! below); GCC matches the statements its gimplifier leaves before the label
 //! (`gcc_fallthrough`), and takes a comment for the attribute
-//! (`fallthrough_comments`). So they disagree about code that cannot run,
-//! about a loop or a `switch` before the label, and about a `fallthrough`
-//! statement inside a block.
+//! (the lexer's `scanning/fallthrough.rs`). So they disagree about code that
+//! cannot run, about a loop or a `switch` before the label, and about a
+//! `fallthrough` statement inside a block.
 //!
 //! Clang's check (`DiagnoseSwitchLabelsFallthrough`) takes the function's
 //! entry and every `case` block as reachable, and reads each block that
@@ -42,13 +42,18 @@ use rustc_hash::FxBuildHasher;
 use super::{
     super::{
         EditText,
-        Linkage,
+        ExpressionType as E,
         NoteEdit,
         RelatedNotes,
         SemanticErrorKind,
+        attributes::FallthroughForm,
+        statements::slot_expression,
     },
     Analyzer,
+    B,
     Flow,
+    ForInitializer,
+    ReachabilityState,
     ReportOrder,
     S,
 };
@@ -63,10 +68,18 @@ use crate::{
     translation_phases::{
         Context,
         SourceVectors,
-        parsing::syntax::{
-            AttributedStatement,
-            BlockItem,
-            Statement,
+        parsing::{
+            declaration_syntax::{
+                Declaration,
+                InitializerType,
+            },
+            syntax::{
+                AttributedStatement,
+                BlockItem,
+                Expression,
+                ExpressionSlot,
+                Statement,
+            },
         },
     },
     util::bump::{
@@ -88,36 +101,41 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         let Some(function) = self.functions.current else {
             return;
         };
-        let annotated = self.reachability.fallthroughs.contains(&function.id);
-        if self.tainted || !(annotated || self.reachability.switches.contains(&function.id)) {
+        let gcc = self.context.configuration.compiler_identity() == CompilerIdentity::Gcc;
+        // The second call is the function's last: it forgets the marks.
+        let marks = self.reachability.function_marks(function.id, !lowering);
+        if gcc && !lowering {
+            self.gcc_note_emitted_function();
+        }
+        if self.tainted || !(marks.annotated() || marks.switch()) {
             return;
         }
         // GCC's check comes before what it says of the function's end,
-        // and Clang's after its other analyses. GCC lowers an `inline`
-        // function only if something calls it, which bcc takes for never.
+        // and Clang's after its other analyses.
         match self.context.configuration.compiler_identity() {
             | CompilerIdentity::Gcc if lowering => {
-                let unlowered = function.binding.is_some_and(|binding| {
-                    (self.bindings[binding].linkage == Linkage::Internal
-                        && self.inline_declared(binding))
-                        || self.is_inline_definition(binding)
-                });
                 // Without the option, only a `fallthrough` statement has
                 // anything to be said about.
                 let begin = Context::first_token_vector(function.syntax.source_vectors);
-                let wanted = annotated
+                let wanted = marks.annotated()
                     || self.context.has_diagnostic_pragmas()
                     || self
                         .context
                         .group_severity_read_at(G::ImplicitFallthrough, begin, begin)
-                        .is_some();
-                if wanted && !unlowered {
-                    self.gcc_fallthrough(function.syntax.body);
+                        .is_some()
+                    || (self.context.configuration.system_header_warnings()
+                        && self
+                            .context
+                            .configuration
+                            .diagnostic_severity(G::ImplicitFallthrough)
+                            .is_some());
+                if wanted {
+                    self.gcc_fallthrough(function.binding, function.syntax.body, marks);
                 }
             },
             | CompilerIdentity::Gcc => {},
             | identity if !lowering && identity.rules() == RuleSet::Clang && !self.unused.cl =>
-                self.clang_fallthrough(annotated),
+                self.clang_fallthrough(marks),
             | _ => {},
         }
     }
@@ -125,7 +143,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// Clang's `DiagnoseSwitchLabelsFallthrough`, which runs if either
     /// warning is on where the function begins or the function has a
     /// `fallthrough` statement, and not after an error.
-    fn clang_fallthrough(&mut self, annotated: bool) {
+    fn clang_fallthrough(&mut self, marks: FunctionMarks) {
+        let annotated = marks.annotated();
         let Some(function) = self.functions.current else {
             return;
         };
@@ -138,7 +157,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         };
         let full = enabled(self, G::ImplicitFallthrough);
         if !(full || annotated || enabled(self, G::ImplicitFallthroughPerFunction))
-            || !self.reachability.switches.contains(&function.id)
+            || !marks.switch()
             || self.without_clang_cfg(function.id)
             || self.uncompilable_error()
         {
@@ -161,10 +180,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             }
         }
         let mut scan = Scan {
-            flow:       &flow,
-            reports:    ArenaVec::new_in(scratch),
-            held:       ArenaVec::new_in(scratch),
-            statements: ArenaVec::new_in(scratch),
+            flow:                  &flow,
+            reports:               ArenaVec::new_in(scratch),
+            held:                  ArenaVec::new_in(scratch),
+            statements:            ArenaVec::new_in(scratch),
+            statement_expressions: marks.statement_expression(),
         };
         self.clang_scan(&mut scan, body, &Before::Nothing);
         let Scan {
@@ -192,7 +212,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// Reads each `case` label of `statement` in source order, with what
     /// leads to its start.
     fn clang_scan(
-        &self,
+        &mut self,
         scan: &mut Scan<'_, 's>,
         statement: &'tu Statement<'tu>,
         before: &Before<'_, 'tu>,
@@ -201,13 +221,18 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             | S::Compound { items } => {
                 let items = items.as_slice();
                 for (index, item) in items.iter().enumerate() {
-                    if let BlockItem::Statement(child) = *item {
-                        let before = Before::Items {
-                            items,
-                            index,
-                            outer: before,
-                        };
-                        self.clang_scan(scan, child, &before);
+                    match *item {
+                        | BlockItem::Statement(child) => {
+                            let before = Before::Items {
+                                items,
+                                index,
+                                outer: before,
+                            };
+                            self.clang_scan(scan, child, &before);
+                        },
+                        | BlockItem::Declaration(declaration) =>
+                            self.clang_scan_declaration(scan, declaration),
+                        | BlockItem::FunctionDefinition(_) => {},
                     }
                 }
             },
@@ -237,30 +262,58 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     self.clang_scan(scan, attributed.statement, before);
                 },
             | S::If {
+                condition_expression,
                 then_statement,
                 else_statement,
-                ..
             } => {
+                self.clang_scan_slot(scan, Some(condition_expression));
                 self.clang_scan(scan, then_statement, &Before::Edge(then_statement));
                 if let Some(otherwise) = else_statement {
                     self.clang_scan(scan, otherwise, &Before::Edge(otherwise));
                 }
             },
-            | S::While { body_statement, .. } =>
-                self.clang_scan(scan, body_statement, &Before::Edge(body_statement)),
-            | S::For(for_loop) => self.clang_scan(
-                scan,
-                for_loop.body_statement,
-                &Before::Edge(for_loop.body_statement),
-            ),
-            | S::DoWhile { body_statement, .. } => {
+            | S::While {
+                condition_expression,
+                body_statement,
+            } => {
+                self.clang_scan_slot(scan, Some(condition_expression));
+                self.clang_scan(scan, body_statement, &Before::Edge(body_statement));
+            },
+            | S::For(for_loop) => {
+                match for_loop.initializer {
+                    | Some(ForInitializer::Expression(slot)) =>
+                        self.clang_scan_slot(scan, Some(slot)),
+                    | Some(ForInitializer::Declaration(declaration)) =>
+                        self.clang_scan_declaration(scan, declaration),
+                    | None => {},
+                }
+                self.clang_scan_slot(scan, for_loop.condition_expression);
+                self.clang_scan_slot(scan, for_loop.iteration_expression);
+                self.clang_scan(
+                    scan,
+                    for_loop.body_statement,
+                    &Before::Edge(for_loop.body_statement),
+                );
+            },
+            | S::DoWhile {
+                condition_expression,
+                body_statement,
+            } => {
                 let before = Before::DoBody {
                     statement,
                     outer: before,
                 };
                 self.clang_scan(scan, body_statement, &before);
+                self.clang_scan_slot(scan, Some(condition_expression));
             },
-            | S::Switch { body_statement, .. } => {
+            | S::Expression(slot) => self.clang_scan_slot(scan, Some(slot)),
+            | S::Return(value) => self.clang_scan_slot(scan, value),
+            | S::Declaration(declaration) => self.clang_scan_declaration(scan, declaration),
+            | S::Switch {
+                condition_expression,
+                body_statement,
+            } => {
+                self.clang_scan_slot(scan, Some(condition_expression));
                 self.clang_scan(scan, body_statement, &Before::Nothing);
                 // The label whose block holds the condition was made before
                 // the body's blocks, so Clang reports it after them.
@@ -280,10 +333,47 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
     }
 
+    /// Reads the labels and `fallthrough` statements of the statement
+    /// expressions in the expression of `slot`: Clang's graph holds their
+    /// statements where the expression is, and nothing but the walk's own
+    /// edges leads to their start.
+    fn clang_scan_slot(&mut self, scan: &mut Scan<'_, 's>, slot: Option<ExpressionSlot<'tu>>) {
+        if scan.statement_expressions
+            && let Some(e) = slot.and_then(slot_expression)
+        {
+            self.clang_scan_expression(scan, e);
+        }
+    }
+
+    fn clang_scan_expression(&mut self, scan: &mut Scan<'_, 's>, e: &'tu Expression<'tu>) {
+        let mut bodies = ArenaVec::new_in(self.scratch);
+        self.statement_expressions(e, &mut bodies);
+        for body in bodies {
+            self.clang_scan(scan, body, &Before::Nothing);
+        }
+    }
+
+    fn clang_scan_declaration(
+        &mut self,
+        scan: &mut Scan<'_, 's>,
+        declaration: &'tu Declaration<'tu>,
+    ) {
+        if !scan.statement_expressions {
+            return;
+        }
+        for init in declaration.init_declarators {
+            if let Some(initializer) = init.initializer
+                && let InitializerType::AssignmentExpression(e) = initializer.kind
+            {
+                self.clang_scan_expression(scan, e);
+            }
+        }
+    }
+
     /// Clang's `checkFallThroughIntoBlock` for the label `label` of the
     /// statement `child`.
     fn clang_label(
-        &self,
+        &mut self,
         scan: &mut Scan<'_, 's>,
         label: &'tu Statement<'tu>,
         child: &'tu Statement<'tu>,
@@ -316,7 +406,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
 
     /// What leads to the place `before` describes.
     fn clang_arrivals(
-        &self,
+        &mut self,
         scan: &mut Scan<'_, 's>,
         before: &Before<'_, 'tu>,
         arrivals: &mut Arrivals,
@@ -352,7 +442,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// What leaves the end of the items before `index`; whether they hold
     /// nothing Clang's graph does, so that what leads to them leads on.
     fn clang_items_end(
-        &self,
+        &mut self,
         scan: &mut Scan<'_, 's>,
         items: &'tu [BlockItem<'tu>],
         index: usize,
@@ -375,8 +465,13 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     let id = std::ptr::from_ref(declaration).addr();
                     if scan.facts().ends.contains_key(&id) {
                         arrivals.unannotated = true;
-                    } else {
-                        self.clang_unreached_annotation(scan, items, at, arrivals);
+                    } else if !scan.facts().starts.contains_key(&id) {
+                        let before = Before::Items {
+                            items,
+                            index: at,
+                            outer,
+                        };
+                        self.clang_unreached_annotation(scan, &before, arrivals);
                     }
                     return false;
                 },
@@ -389,7 +484,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// What leaves the end of `statement`, whose start `before` describes;
     /// whether it is nothing Clang's graph holds.
     fn clang_end(
-        &self,
+        &mut self,
         scan: &mut Scan<'_, 's>,
         statement: &'tu Statement<'tu>,
         before: &Before<'_, 'tu>,
@@ -411,14 +506,27 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 return self.clang_end(scan, attributed.statement, before, arrivals);
             },
             | S::If {
+                condition_expression,
                 then_statement,
                 else_statement,
-                ..
             } => {
-                self.clang_arm_end(scan, then_statement, arrivals);
+                // The condition ends the block before it, when no operator
+                // in it begins another.
+                let before = match slot_expression(condition_expression) {
+                    | Some(e) if !splits_block(e) => before,
+                    | _ => &Before::Nothing,
+                };
+                self.clang_arm_end(scan, statement, then_statement, before, arrivals);
                 match else_statement {
-                    | Some(otherwise) => self.clang_arm_end(scan, otherwise, arrivals),
-                    | None => arrivals.unannotated |= scan.facts().leaves_false(statement),
+                    | Some(otherwise) =>
+                        self.clang_arm_end(scan, statement, otherwise, before, arrivals),
+                    | None => {
+                        arrivals.unannotated |= scan.facts().leaves_false(statement);
+                        // The block leads on by the condition's false edge.
+                        if !scan.facts().started(statement) {
+                            self.clang_unreached_annotation(scan, before, arrivals);
+                        }
+                    },
                 }
             },
             | S::While { .. } | S::For(_) | S::DoWhile { .. } => {
@@ -454,52 +562,164 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             | _ =>
                 if scan.facts().ended(statement) {
                     arrivals.unannotated = true;
-                } else if let Before::Items { items, index, .. } = *before {
-                    self.clang_unreached_annotation(scan, items, index, arrivals);
+                } else if !scan.facts().started(statement) && self.clang_passes(statement) {
+                    self.clang_unreached_annotation(scan, before, arrivals);
                 },
         }
         false
     }
 
-    /// What leaves the end of an `if` statement's branch `arm`: its own
-    /// end, or the condition's edge when it holds nothing.
+    /// What leaves the end of the branch `arm` of the `if` statement
+    /// `statement`, whose start `before` describes: its own end, or the
+    /// condition's edge when it holds nothing.
     fn clang_arm_end(
-        &self,
+        &mut self,
         scan: &mut Scan<'_, 's>,
+        statement: &'tu Statement<'tu>,
         arm: &'tu Statement<'tu>,
+        before: &Before<'_, 'tu>,
         arrivals: &mut Arrivals,
     ) {
         if self.clang_end(scan, arm, &Before::Nothing, arrivals) {
             arrivals.unannotated |= scan.facts().started(arm);
+            if !scan.facts().started(statement) {
+                self.clang_unreached_annotation(scan, before, arrivals);
+            }
         }
     }
 
-    /// A `fallthrough` statement in the unreachable block that ends at the
-    /// item `index`, which annotates the fall though nothing runs it.
+    /// Whether control runs past `statement` in Clang's graph when it is
+    /// reached: an expression statement that calls no function that does
+    /// not return. A jump leaves the block for another place.
+    fn clang_passes(&mut self, statement: &'tu Statement<'tu>) -> bool {
+        match statement.kind {
+            // One with an operator that begins blocks of its own ends
+            // the block too.
+            | S::Expression(slot) => slot_expression(slot)
+                .is_none_or(|e| !splits_block(e) && !self.clang_never_returns(e)),
+            | S::Null | S::Declaration(_) => true,
+            | _ => false,
+        }
+    }
+
+    /// Whether evaluating `e` always calls a function that does not
+    /// return, after which Clang's graph ends the block: in an operand
+    /// that is always evaluated.
+    fn clang_never_returns(&mut self, e: &'tu Expression<'tu>) -> bool {
+        match e.kind {
+            | E::Parenthesized { expression }
+            | E::Unary {
+                operand_expression: expression,
+                ..
+            }
+            | E::Cast {
+                operand_expression: expression,
+                ..
+            }
+            | E::DirectMember {
+                base_expression: expression,
+                ..
+            }
+            | E::IndirectMember {
+                base_expression: expression,
+                ..
+            } => self.clang_never_returns(expression),
+            | E::Binary {
+                operator: B::LogicalAnd | B::LogicalOr,
+                left_expression,
+                ..
+            } => self.clang_never_returns(left_expression),
+            | E::Binary {
+                left_expression,
+                right_expression,
+                ..
+            } =>
+                self.clang_never_returns(left_expression)
+                    || self.clang_never_returns(right_expression),
+            | E::Conditional(conditional) =>
+                self.clang_never_returns(conditional.condition_expression)
+                    || (self.clang_never_returns(conditional.then_expression)
+                        && self.clang_never_returns(conditional.else_expression)),
+            | E::Call {
+                function_expression,
+                arguments,
+            } =>
+                self.call_does_not_return(function_expression)
+                    || CLANG_BLOCK_ENDING_BUILTINS.iter().any(|name| {
+                        matches!(
+                            Self::without_parentheses(function_expression).kind,
+                            E::Identifier(identifier)
+                                if self.context.string_cache.at(identifier.name) == *name
+                        )
+                    })
+                    || arguments
+                        .as_slice()
+                        .iter()
+                        .any(|argument| self.clang_never_returns(argument)),
+            | _ => false,
+        }
+    }
+
+    /// A `fallthrough` statement in the unreachable block that ends where
+    /// `before` describes, which annotates the fall though nothing runs
+    /// it: Clang reads such a block's statements last first and takes the
+    /// first `fallthrough` statement among them, wherever it stands
+    /// (`checkFallThroughIntoBlock`). The block is the straight-line code
+    /// before that place, through the blocks around it.
     fn clang_unreached_annotation(
-        &self,
+        &mut self,
         scan: &mut Scan<'_, 's>,
-        items: &'tu [BlockItem<'tu>],
-        index: usize,
+        before: &Before<'_, 'tu>,
         arrivals: &mut Arrivals,
     ) {
-        for at in (0..=index).rev() {
-            let BlockItem::Statement(statement) = items[at] else {
+        let mut before = before;
+        while let Before::Items {
+            items,
+            index,
+            outer,
+        } = *before
+        {
+            if self.clang_unreached_in(scan, &items[..index], arrivals) != Unreached::Through {
+                return;
+            }
+            before = outer;
+        }
+    }
+
+    /// [`Self::clang_unreached_annotation`] over `items`, last first.
+    fn clang_unreached_in(
+        &mut self,
+        scan: &mut Scan<'_, 's>,
+        items: &'tu [BlockItem<'tu>],
+        arrivals: &mut Arrivals,
+    ) -> Unreached {
+        for item in items.iter().rev() {
+            let BlockItem::Statement(statement) = *item else {
                 continue;
             };
             match statement.kind {
-                | S::Attributed(attributed)
-                    if self.fallthrough_statement(attributed).is_some()
-                        && !scan.facts().started(statement) =>
-                {
+                | S::Attributed(attributed) if self.fallthrough_statement(attributed).is_some() => {
+                    if scan.facts().started(statement) {
+                        return Unreached::Ended;
+                    }
                     arrivals.annotated = true;
                     scan.read(statement);
-                    return;
+                    return Unreached::Found;
                 },
-                | S::Expression(_) | S::Null | S::Attributed(_) => {},
-                | _ => return,
+                | S::Null | S::Attributed(_) => {},
+                | S::Expression(_) =>
+                    if !self.clang_passes(statement) {
+                        return Unreached::Ended;
+                    },
+                | S::Compound { items } =>
+                    match self.clang_unreached_in(scan, items.as_slice(), arrivals) {
+                        | Unreached::Through => {},
+                        | end => return end,
+                    },
+                | _ => return Unreached::Ended,
             }
         }
+        Unreached::Through
     }
 
     fn report_clang_fallthrough(&mut self, report: &Report, full: bool) {
@@ -571,12 +791,24 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         &self,
         attributed: &AttributedStatement<'tu>,
     ) -> Option<SourceVectors> {
+        self.fallthrough_statement_form(attributed)
+            .map(|form| form.site)
+    }
+
+    /// [`Self::fallthrough_statement`] with how the attribute is written.
+    pub(in crate::translation_phases::semantic_analysis) fn fallthrough_statement_form(
+        &self,
+        attributed: &AttributedStatement<'tu>,
+    ) -> Option<FallthroughForm> {
+        if self.fallthrough_ignored(attributed) {
+            return None;
+        }
         let mut specifier = attributed;
         loop {
-            if let Some(site) =
-                super::super::attributes::fallthrough_site(specifier.attributes, self.context)
+            if let Some(form) =
+                super::super::attributes::fallthrough_form(specifier.attributes, self.context)
             {
-                return matches!(empty_under_attributes(attributed).kind, S::Null).then_some(site);
+                return matches!(empty_under_attributes(attributed).kind, S::Null).then_some(form);
             }
             let S::Attributed(inner) = specifier.statement.kind else {
                 return None;
@@ -585,33 +817,213 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
     }
 
-    /// Records a `switch` statement of the current function.
-    pub(in crate::translation_phases::semantic_analysis) fn note_switch_statement(&mut self) {
-        if let Some(function) = self.functions.current
-            && self.reachability.switches.last() != Some(&function.id)
-            && !self.reachability.switches.contains(&function.id)
-        {
-            self.reachability.switches.push(function.id);
+    /// Whether the attribute of `attributed` stands where the compiler
+    /// does not read it as a statement's
+    /// ([`Self::note_fallthrough_positions`]).
+    fn fallthrough_ignored(&self, attributed: &AttributedStatement<'tu>) -> bool {
+        !self.reachability.ignored_fallthroughs.is_empty()
+            && self
+                .reachability
+                .ignored_fallthroughs
+                .contains(&std::ptr::from_ref(attributed).addr())
+    }
+
+    /// Notes the places of `statement` where a `fallthrough` attribute is
+    /// no statement's. After a user's label, GNU's spelling is the
+    /// label's: GCC ignores it there with a warning and Clang rejects it
+    /// on what it takes for a declaration. As the body of an `if` or a
+    /// loop, GCC's parser ignores `[[fallthrough]];` with a warning: it
+    /// reads the standard spelling only before a block item.
+    /// GCC: `c_parser_label` and `c_parser_statement_after_labels` in
+    /// `c-parser.cc`; Clang: `Parser::ParseLabeledStatement`.
+    /// C23: §6.7.13.6p1, p. 146; PDF p. 159.
+    pub(in crate::translation_phases::semantic_analysis) fn note_fallthrough_positions(
+        &mut self,
+        statement: &'tu Statement<'tu>,
+    ) {
+        match statement.kind {
+            | S::Label(_, child) => self.note_fallthrough_at(child, true),
+            | S::If {
+                then_statement,
+                else_statement,
+                ..
+            } => {
+                self.note_fallthrough_at(then_statement, false);
+                if let Some(otherwise) = else_statement {
+                    self.note_fallthrough_at(otherwise, false);
+                }
+            },
+            | S::While { body_statement, .. } | S::DoWhile { body_statement, .. } =>
+                self.note_fallthrough_at(body_statement, false),
+            | S::For(for_loop) => self.note_fallthrough_at(for_loop.body_statement, false),
+            | _ => {},
         }
     }
 
-    /// Checks an attributed statement that has the `fallthrough` attribute
-    /// at `site`, and records the statement it makes. Clang rejects one
-    /// outside any `switch`, and one on a statement that is not empty.
-    /// Clang: `handleFallThroughAttr` in `SemaStmtAttr.cpp`.
-    /// C23: §6.7.13.6p1, p. 146; PDF p. 159.
+    /// [`Self::note_fallthrough_positions`] for `child`, which follows a
+    /// user's label if `label` and is a body otherwise.
+    fn note_fallthrough_at(&mut self, child: &'tu Statement<'tu>, label: bool) {
+        let S::Attributed(attributed) = child.kind else {
+            return;
+        };
+        let Some(form) =
+            super::super::attributes::fallthrough_form(attributed.attributes, self.context)
+        else {
+            return;
+        };
+        let identity = self.context.configuration.compiler_identity();
+        let gcc = identity == CompilerIdentity::Gcc;
+        let clang = identity.rules() == RuleSet::Clang && !self.unused.cl;
+        if label && !form.standard && (gcc || clang) {
+            self.reachability
+                .ignored_fallthroughs
+                .push(std::ptr::from_ref(attributed).addr());
+            if gcc {
+                self.gcc_fallthrough_attribute_warning(
+                    form.site,
+                    true,
+                    "'fallthrough' attribute ignored",
+                );
+            } else {
+                self.fallthrough_error(form.site, Self::clang_fallthrough_on_declaration(form));
+            }
+        } else if !label
+            && gcc
+            && form.standard
+            && matches!(empty_under_attributes(attributed).kind, S::Null)
+        {
+            self.reachability
+                .ignored_fallthroughs
+                .push(std::ptr::from_ref(attributed).addr());
+            self.gcc_fallthrough_attribute_warning(
+                Context::last_source_vector(child.source_vectors),
+                false,
+                "'fallthrough' attribute ignored",
+            );
+        }
+    }
+
+    /// Clang's words for the `fallthrough` attribute on a declaration,
+    /// which name it as it is written.
+    const fn clang_fallthrough_on_declaration(form: FallthroughForm) -> &'static str {
+        if form.underscored {
+            "'__fallthrough__' attribute cannot be applied to a declaration"
+        } else {
+            "'fallthrough' attribute cannot be applied to a declaration"
+        }
+    }
+
+    /// Records a `switch` statement of the current function.
+    pub(in crate::translation_phases::semantic_analysis) fn note_switch_statement(&mut self) {
+        if let Some(function) = self.functions.current {
+            self.reachability
+                .mark_function(function.id, FunctionMarks::SWITCH);
+        }
+    }
+
+    /// Records a statement expression of the current function, whose
+    /// labels and `fallthrough` statements the checks read where the
+    /// expression is.
+    pub(in crate::translation_phases::semantic_analysis) fn note_statement_expression(&mut self) {
+        if let Some(function) = self.functions.current {
+            self.reachability
+                .mark_function(function.id, FunctionMarks::STATEMENT_EXPRESSION);
+        }
+    }
+
+    /// The bodies of the statement expressions in `e` that are no part of
+    /// another one's, in the order written: `e` itself, if it is one.
+    /// GNU extension: GCC manual, "Statements and Declarations in
+    /// Expressions".
+    pub(super) fn statement_expressions(
+        &self,
+        e: &'tu Expression<'tu>,
+        bodies: &mut ArenaVec<'s, &'tu Statement<'tu>>,
+    ) {
+        let mut work = ArenaVec::new_in(self.scratch);
+        work.push(e);
+        while let Some(e) = work.pop() {
+            // The operand written first is taken first.
+            match e.kind {
+                | E::StatementExpression(body) => bodies.push(body),
+                | E::Parenthesized { expression }
+                | E::Unary {
+                    operand_expression: expression,
+                    ..
+                }
+                | E::Cast {
+                    operand_expression: expression,
+                    ..
+                }
+                | E::DirectMember {
+                    base_expression: expression,
+                    ..
+                }
+                | E::IndirectMember {
+                    base_expression: expression,
+                    ..
+                } => work.push(expression),
+                | E::Binary {
+                    left_expression,
+                    right_expression,
+                    ..
+                } => {
+                    work.push(right_expression);
+                    work.push(left_expression);
+                },
+                | E::Conditional(conditional) | E::OmittedConditional(conditional) => {
+                    work.push(conditional.else_expression);
+                    if matches!(e.kind, E::Conditional(_)) {
+                        work.push(conditional.then_expression);
+                    }
+                    work.push(conditional.condition_expression);
+                },
+                | E::Call {
+                    function_expression,
+                    arguments,
+                } => {
+                    for argument in arguments.as_slice().iter().rev() {
+                        work.push(argument);
+                    }
+                    work.push(function_expression);
+                },
+                | E::CompoundLiteral { initializer, .. } =>
+                    if let InitializerType::AssignmentExpression(value) = initializer.kind {
+                        work.push(value);
+                    },
+                | _ => {},
+            }
+        }
+    }
+
+    /// Checks an attributed statement that has the `fallthrough` attribute,
+    /// and records the statement it makes. Clang rejects one outside any
+    /// `switch`, one on a statement that is not empty, and one with
+    /// arguments; GCC's GNU spelling takes arguments with a warning.
+    /// Clang: `handleFallThroughAttr` in `SemaStmtAttr.cpp` and
+    /// `Sema::checkCommonAttributeFeatures`; GCC:
+    /// `c_parser_statement_after_labels` and `attribute_fallthrough_p` in
+    /// `c-parser.cc`. C23: §6.7.13.6p1, p. 146; PDF p. 159.
     pub(in crate::translation_phases::semantic_analysis) fn check_fallthrough_attribute(
         &mut self,
         attributed: &AttributedStatement<'tu>,
     ) {
-        let Some(site) =
-            super::super::attributes::fallthrough_site(attributed.attributes, self.context)
+        let Some(form) =
+            super::super::attributes::fallthrough_form(attributed.attributes, self.context)
         else {
             return;
         };
+        if self.fallthrough_ignored(attributed) {
+            return;
+        }
+        let site = form.site;
         let statement = empty_under_attributes(attributed);
         let clang = self.context.configuration.compiler_identity().rules() == RuleSet::Clang
             && !self.unused.cl;
+        if clang && form.list && (form.arguments || form.standard) {
+            self.fallthrough_error(form.start, Self::clang_fallthrough_arguments(form));
+            return;
+        }
         if !matches!(statement.kind, S::Null) {
             if clang {
                 // Before a label Clang takes the `;` for forgotten.
@@ -631,11 +1043,75 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             self.fallthrough_error(site, "fallthrough annotation is outside switch statement");
             return;
         }
-        if let Some(function) = self.functions.current
-            && !self.reachability.fallthroughs.contains(&function.id)
+        if form.arguments
+            && !form.standard
+            && self.context.configuration.compiler_identity() == CompilerIdentity::Gcc
         {
-            self.reachability.fallthroughs.push(function.id);
+            self.gcc_fallthrough_attribute_warning(
+                site,
+                true,
+                "'fallthrough' attribute specified with a parameter",
+            );
         }
+        if let Some(function) = self.functions.current {
+            self.reachability
+                .mark_function(function.id, FunctionMarks::ANNOTATED);
+        }
+    }
+
+    /// Clang's words for a `fallthrough` attribute with an argument list.
+    const fn clang_fallthrough_arguments(form: FallthroughForm) -> &'static str {
+        if !form.standard {
+            "'fallthrough' attribute takes no arguments"
+        } else if form.scoped {
+            "'gnu::fallthrough' attribute takes no arguments"
+        } else {
+            "attribute 'fallthrough' cannot have an argument list"
+        }
+    }
+
+    /// Checks the `fallthrough` attribute `form` on a declaration, which
+    /// Clang rejects and GCC ignores with a warning.
+    /// Clang: `Sema::ProcessDeclAttribute`; GCC:
+    /// `c_parser_declaration_or_fndef`. C23: §6.7.13.6p1, p. 146; PDF p. 159.
+    pub(in crate::translation_phases::semantic_analysis) fn check_fallthrough_on_declaration(
+        &mut self,
+        form: FallthroughForm,
+    ) {
+        match self.context.configuration.compiler_identity() {
+            | CompilerIdentity::Gcc => self.gcc_fallthrough_attribute_warning(
+                form.site,
+                true,
+                "'fallthrough' attribute ignored",
+            ),
+            | identity if identity.rules() == RuleSet::Clang && !self.unused.cl =>
+                if form.list && (form.arguments || form.standard) {
+                    self.fallthrough_error(form.start, Self::clang_fallthrough_arguments(form));
+                } else {
+                    self.fallthrough_error(form.site, Self::clang_fallthrough_on_declaration(form));
+                },
+            | _ => {},
+        }
+    }
+
+    /// GCC's `-Wattributes` warning `text` about the `fallthrough`
+    /// attribute at `site`, which GCC places at the start of the line if
+    /// `line`: its parser warns there with no location of its own.
+    fn gcc_fallthrough_attribute_warning(&mut self, site: SourceVectors, line: bool, text: &str) {
+        let name = self.context.string_cache.intern(text);
+        let at = if line {
+            self.context.first_token_on_line(site)
+        } else {
+            site
+        };
+        self.group_diagnostic_read_at(
+            G::GccAttributes,
+            SemanticErrorKind::Fallthrough(G::GccAttributes),
+            at,
+            Some(name),
+            None,
+            site,
+        );
     }
 
     pub(super) fn fallthrough_error(&mut self, site: SourceVectors, text: &str) {
@@ -648,6 +1124,107 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         );
     }
 }
+
+impl ReachabilityState<'_> {
+    /// Notes `mark` of the function `id`. Only the functions being
+    /// analyzed are kept, innermost last, so the usual case reads one
+    /// entry.
+    fn mark_function(&mut self, id: usize, mark: u8) {
+        let marks = match self.fallthrough_marks.last_mut() {
+            | Some(last) if last.0 == id => &mut last.1,
+            | _ => match self.fallthrough_marks.iter().rposition(|mark| mark.0 == id) {
+                | Some(at) => &mut self.fallthrough_marks[at].1,
+                | None => {
+                    self.fallthrough_marks.push((id, FunctionMarks(0)));
+                    let last = self.fallthrough_marks.len() - 1;
+                    &mut self.fallthrough_marks[last].1
+                },
+            },
+        };
+        marks.0 |= mark;
+    }
+
+    /// What was noted of the function `id`, which is forgotten if `take`.
+    fn function_marks(&mut self, id: usize, take: bool) -> FunctionMarks {
+        match self.fallthrough_marks.iter().rposition(|mark| mark.0 == id) {
+            | Some(at) if take => self.fallthrough_marks.remove(at).1,
+            | Some(at) => self.fallthrough_marks[at].1,
+            | None => FunctionMarks(0),
+        }
+    }
+}
+
+/// What a function being analyzed holds that the checks ask about.
+#[derive(Clone, Copy)]
+pub(super) struct FunctionMarks(u8);
+
+impl FunctionMarks {
+    /// A `fallthrough` statement.
+    const ANNOTATED: u8 = 2;
+    /// A statement expression, whose statements an expression holds.
+    const STATEMENT_EXPRESSION: u8 = 4;
+    /// A `switch` statement, which a `case` label can be fallen into in.
+    const SWITCH: u8 = 1;
+
+    const fn switch(self) -> bool {
+        self.0 & Self::SWITCH != 0
+    }
+
+    const fn annotated(self) -> bool {
+        self.0 & Self::ANNOTATED != 0
+    }
+
+    pub(super) const fn statement_expression(self) -> bool {
+        self.0 & Self::STATEMENT_EXPRESSION != 0
+    }
+}
+
+/// Whether evaluating `e` takes more than one block of Clang's graph:
+/// `&&`, `||`, `?:` and a statement expression begin blocks of their own.
+fn splits_block(e: &Expression<'_>) -> bool {
+    match e.kind {
+        | E::Binary {
+            operator: B::LogicalAnd | B::LogicalOr,
+            ..
+        }
+        | E::Conditional(_)
+        | E::OmittedConditional(_)
+        | E::StatementExpression(_) => true,
+        | E::Parenthesized { expression }
+        | E::Unary {
+            operand_expression: expression,
+            ..
+        }
+        | E::Cast {
+            operand_expression: expression,
+            ..
+        }
+        | E::DirectMember {
+            base_expression: expression,
+            ..
+        }
+        | E::IndirectMember {
+            base_expression: expression,
+            ..
+        } => splits_block(expression),
+        | E::Binary {
+            left_expression,
+            right_expression,
+            ..
+        } => splits_block(left_expression) || splits_block(right_expression),
+        | E::Call {
+            function_expression,
+            arguments,
+        } =>
+            splits_block(function_expression)
+                || arguments.iter().any(|argument| splits_block(argument)),
+        | _ => false,
+    }
+}
+
+/// The builtins whose call ends a block in Clang's graph though no
+/// declaration says they do not return.
+const CLANG_BLOCK_ENDING_BUILTINS: [&str; 2] = ["__builtin_trap", "__builtin_verbose_trap"];
 
 /// The statement the attribute lists of `attributed` are on: each list
 /// is an attributed statement around the next.
@@ -668,8 +1245,10 @@ fn first_executed<'tu>(child: &'tu Statement<'tu>, rest: &'tu [BlockItem<'tu>]) 
             | S::Null => None,
             | S::Case(_, child) | S::Default(child) | S::Label(_, child) => within(child),
             | S::CaseRange(range) => within(range.statement),
-            // A `do` statement's body begins in the label's own block.
-            | S::DoWhile { body_statement, .. } => within(body_statement),
+            // A `do` statement's body begins in the label's own block; one
+            // that holds nothing leaves the condition, which is the
+            // statement's.
+            | S::DoWhile { body_statement, .. } => within(body_statement).or(Some(statement.kind)),
             | S::Compound { items } => items.iter().find_map(|item| match *item {
                 | BlockItem::Statement(statement) => within(statement),
                 | BlockItem::Declaration(declaration) => Some(S::Declaration(declaration)),
@@ -699,7 +1278,8 @@ fn led_switch<'tu>(
     fn within<'tu>(statement: &'tu Statement<'tu>) -> Result<bool, &'tu Statement<'tu>> {
         match statement.kind {
             | S::Switch { .. } => Err(statement),
-            | S::Null | S::Expression(_) | S::Declaration(_) => Ok(true),
+            | S::Expression(slot) => Ok(slot_expression(slot).is_none_or(|e| !splits_block(e))),
+            | S::Null | S::Declaration(_) => Ok(true),
             | S::Compound { items } => {
                 for item in items {
                     match *item {
@@ -838,6 +1418,17 @@ enum Before<'a, 'tu> {
     Case,
 }
 
+/// What reading an unreachable block for a `fallthrough` statement met.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Unreached {
+    /// The statement.
+    Found,
+    /// The start of the block: another statement's end, or a jump.
+    Ended,
+    /// Nothing but straight-line code: the block goes on before it.
+    Through,
+}
+
 /// How control comes to a label other than by its `switch`.
 #[derive(Clone, Copy, Default)]
 struct Arrivals {
@@ -860,14 +1451,16 @@ struct Report {
 
 /// The state of [`Analyzer::clang_scan`].
 struct Scan<'f, 's> {
-    flow:       &'f Flow<'s>,
+    flow:                  &'f Flow<'s>,
     /// The labels to warn about, in Clang's order.
-    reports:    ArenaVec<'s, Report>,
+    reports:               ArenaVec<'s, Report>,
     /// Those that wait for the end of a `switch`, by its identity.
-    held:       ArenaVec<'s, (usize, Report)>,
+    held:                  ArenaVec<'s, (usize, Report)>,
     /// Each `fallthrough` statement in source order: its identity, where
     /// it begins, and whether a label's check read it.
-    statements: ArenaVec<'s, (usize, SourceVectors, bool)>,
+    statements:            ArenaVec<'s, (usize, SourceVectors, bool)>,
+    /// Whether the function has a statement expression to look for.
+    statement_expressions: bool,
 }
 
 impl<'s> Scan<'_, 's> {

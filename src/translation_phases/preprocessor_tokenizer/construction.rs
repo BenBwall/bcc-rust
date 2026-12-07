@@ -32,6 +32,12 @@ impl<'a, 'tu, 'arena, 's> Lexer<'a, 'tu, 'arena, 's> {
     ) -> Self {
         let bytes = text.as_bytes();
         let lacks_final_newline = !physically_empty && bytes.last() != Some(&b'\n');
+        // Levels 1 to 4 read comments; a text of phase 4 has no parser to
+        // tell.
+        let fallthrough_level = match context.configuration.implicit_fallthrough_level() {
+            | level @ 1..=4 if !context.phase_four_text => level,
+            | _ => 0,
+        };
         Self {
             ascii: [None; 128],
             context,
@@ -47,6 +53,7 @@ impl<'a, 'tu, 'arena, 's> Lexer<'a, 'tu, 'arena, 's> {
             splice_armed: true,
             read_end: false,
             read_final_newline: false,
+            fallthrough_level,
             scratch,
             pending: ArenaVec::new_in(scratch),
             file: LexingFile {
@@ -60,6 +67,7 @@ impl<'a, 'tu, 'arena, 's> Lexer<'a, 'tu, 'arena, 's> {
                 final_newline_readers: ArenaVec::new_in(scratch),
                 lacks_final_newline,
                 end_readers: ArenaVec::new_in(scratch),
+                fallthrough_comments: ArenaVec::new_in(scratch),
             },
         }
     }

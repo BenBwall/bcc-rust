@@ -15,7 +15,8 @@
 //! - Token boundaries: `scanning/tokens.rs` selects punctuation, identifiers,
 //!   numbers, and other characters.
 //! - Quoted tokens and whitespace: `scanning/literals.rs` reads literals,
-//!   comments, and whitespace.
+//!   comments, and whitespace; `scanning/fallthrough.rs` reads the comments GCC
+//!   takes for a `fallthrough` statement.
 //! - Output: `scanning/spelling.rs` interns spellings and records entries and
 //!   diagnostics.
 //!
@@ -25,6 +26,7 @@
 //! literal values and phase-7 conversion are checked later.
 
 // Token boundaries and quoted tokens.
+pub(super) mod fallthrough;
 mod literals;
 mod tokens;
 

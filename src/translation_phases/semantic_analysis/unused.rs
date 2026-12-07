@@ -209,8 +209,19 @@ pub(super) struct UnusedState<'s> {
     /// the unit is parsed, in the order it says it.
     pub(super) late_return_flow: ArenaVec<'s, Late>,
     /// The `fallthrough` statements outside every `switch`, which GCC
-    /// rejects after those.
-    pub(super) late_invalid_fallthrough: ArenaVec<'s, SourceVectors>,
+    /// rejects after those, each with the function it is in when GCC
+    /// lowers that one only if something uses it.
+    pub(super) late_invalid_fallthrough: ArenaVec<'s, (Option<StringCacheId>, SourceVectors)>,
+    /// The functions GCC may not lower (`static inline` ones, which it
+    /// lowers only when something it lowers uses them, and inline
+    /// definitions), each with its warnings in
+    /// [`Self::late_when_used_entries`].
+    pub(super) late_when_used: ArenaVec<'s, super::reachability::HeldFunction>,
+    pub(super) late_when_used_entries: ArenaVec<'s, Late>,
+    /// The functions GCC always lowers that ended while one of those was
+    /// held, by identity, each with the length of
+    /// [`Self::late_return_flow`] at its end.
+    pub(super) late_emitted: ArenaVec<'s, (StringCacheId, usize)>,
     /// What `cl`'s code generator says of the same: the function's binding,
     /// its closing brace, and whether it has no `return` with a value
     /// (C4716).
@@ -346,6 +357,9 @@ impl<'s> UnusedState<'s> {
             local_typedefs: ArenaVec::new_in(scratch),
             late_return_flow: ArenaVec::new_in(scratch),
             late_invalid_fallthrough: ArenaVec::new_in(scratch),
+            late_when_used: ArenaVec::new_in(scratch),
+            late_when_used_entries: ArenaVec::new_in(scratch),
+            late_emitted: ArenaVec::new_in(scratch),
             cl_return_flow: ArenaVec::new_in(scratch),
             tcc_inline: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             tcc_deferred: ArenaVec::new_in(scratch),
@@ -1277,14 +1291,25 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             self.report_order = outer;
             return;
         }
-        for i in 0..self.unused.late_return_flow.len() {
-            match self.unused.late_return_flow[i] {
-                | Late::ReturnFlow(group, site, text) =>
-                    self.return_flow_warning(group, site, text),
-                | Late::Fallthrough(entry) => self.report_late_fallthrough(entry),
+        if self.unused.late_when_used.is_empty() {
+            for i in 0..self.unused.late_return_flow.len() {
+                self.report_late(self.unused.late_return_flow[i]);
             }
+            self.report_invalid_fallthrough(&[]);
+        } else {
+            let (order, lowered) = self.gcc_late_order();
+            for &entry in &order {
+                self.report_late(entry);
+            }
+            self.report_invalid_fallthrough(&lowered);
         }
-        self.report_invalid_fallthrough();
+    }
+
+    fn report_late(&mut self, entry: Late) {
+        match entry {
+            | Late::ReturnFlow(group, site, text) => self.return_flow_warning(group, site, text),
+            | Late::Fallthrough(entry) => self.report_late_fallthrough(entry),
+        }
     }
 
     /// Notes the definition of an internal function at `binding`.

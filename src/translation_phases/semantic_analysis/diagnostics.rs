@@ -191,7 +191,22 @@ impl Analyzer<'_, '_, '_> {
         }
         let origin = source_vectors;
         let source_vectors = self.context.file_location(source_vectors);
-        let previous = previous.map(|previous| self.context.file_location(previous));
+        // GCC's `note: here` names the label where it is spelled, a macro's
+        // replacement list included.
+        let spelled = matches!(
+            kind,
+            SemanticErrorKind::Fallthrough(
+                crate::configuration::DiagnosticGroup::ImplicitFallthrough
+            )
+        ) && self.context.configuration.compiler_identity()
+            == crate::configuration::CompilerIdentity::Gcc;
+        let previous = previous.map(|previous| {
+            if spelled {
+                previous
+            } else {
+                self.context.file_location(previous)
+            }
+        });
         let parameter = self.argument_parameter_note(kind);
         let highlights = self.format_highlights();
         let mut related = self.related_notes;

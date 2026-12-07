@@ -64,6 +64,9 @@ impl Expander<'_, '_, '_, '_> {
             if let Some(result) = self.map_preprocessor_token(token) {
                 self.spacing.output = token.spacing;
                 if matches!(self.output_purpose, OutputPurpose::Parsing) {
+                    if token.spacing.follows_fallthrough_comment() {
+                        self.context.record_fallthrough_mark(result.source_vectors);
+                    }
                     if let Some(site) = self.expansion_end() {
                         self.context
                             .record_expansion_end(result.source_vectors, site);

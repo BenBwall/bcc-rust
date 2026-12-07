@@ -136,6 +136,13 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             ) else {
                 continue;
             };
+            // A statement's attribute, which no declaration takes.
+            if attribute.name == "fallthrough" {
+                if let Some(form) = super::written::fallthrough_form(specifier, self.context) {
+                    self.check_fallthrough_on_declaration(form);
+                }
+                continue;
+            }
             // GCC reads a `target` on a redeclaration after the definition
             // for the whole function.
             let ignored = follows_definition(rule, attribute.name)
@@ -375,6 +382,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         let omitted = self.functions.dead || self.functions.elided;
         if omitted {
             self.elide_references(before..self.reference_count());
+        }
+        if self.reachability.cleanup_variables.last() != Some(&variable) {
+            self.reachability.cleanup_variables.push(variable);
         }
         _ = self.control.open(
             self.scope,

@@ -24,6 +24,7 @@
 //! - Scanning: `scanning.rs` reads bytes and handles the end of input;
 //!   `scanning/tokens.rs` selects tokens, identifiers, and numbers;
 //!   `scanning/literals.rs` reads quoted tokens and comments;
+//!   `scanning/fallthrough.rs` reads GCC's fallthrough comments;
 //!   `scanning/spelling.rs` records entries, spellings, and diagnostics;
 //!   `ucn.rs` canonicalizes identifier universal character names.
 //! - Packed storage: `storage.rs` packs entries and side tables.
@@ -232,6 +233,9 @@ struct Lexer<'a, 'tu, 'arena, 's> {
     read_end:            bool,
     /// Whether the token being lexed read the supplied final newline.
     read_final_newline:  bool,
+    /// The level at which a comment stands for a `fallthrough` statement,
+    /// or 0 when none does (`scanning/fallthrough.rs`).
+    fallthrough_level:   u8,
     /// Lexing's temporary storage.
     scratch:             &'s Bump,
     /// Diagnostics raised while lexing the current token, in order.
@@ -254,6 +258,9 @@ struct LexingFile<'arena, 's> {
     final_newline_readers: ArenaVec<'s, u32>,
     lacks_final_newline:   bool,
     end_readers:           ArenaVec<'s, u32>,
+    /// The white-space entries that hold a comment GCC takes for a
+    /// `fallthrough` statement.
+    fallthrough_comments:  ArenaVec<'s, u32>,
 }
 
 // Tests.

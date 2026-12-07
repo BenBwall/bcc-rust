@@ -42,7 +42,6 @@
 
 mod completion;
 mod fallthrough;
-mod fallthrough_comments;
 mod gcc_fallthrough;
 mod known_conditions;
 mod return_flow;
@@ -53,7 +52,10 @@ pub(super) use completion::{
     CompletionMark,
     Nested,
 };
-pub(super) use gcc_fallthrough::LateFallthrough;
+pub(super) use gcc_fallthrough::{
+    HeldFunction,
+    LateFallthrough,
+};
 use rustc_hash::FxBuildHasher;
 
 use super::{
@@ -161,43 +163,49 @@ const fn completed_expression_check(kind: SemanticErrorKind) -> bool {
 
 /// What the walk needs that analysis alone knows.
 pub(super) struct ReachabilityState<'s> {
-    deferred:                    ArenaVec<'s, DeferredWarning>,
+    deferred:                     ArenaVec<'s, DeferredWarning>,
     /// Under Clang's rules, the checks of the conversions of unfinished full
     /// expressions, which wait for them ([`completion`]).
-    completing:                  ArenaVec<'s, DeferredWarning>,
-    completion:                  CompletionMark,
+    completing:                   ArenaVec<'s, DeferredWarning>,
+    completion:                   CompletionMark,
     /// How the walk of the checks waiting in an initializer list takes its
     /// expressions, by the list's address.
-    subobject_orders:            ArenaMap<'s, usize, completion::ListOrder<'s>>,
+    subobject_orders:             ArenaMap<'s, usize, completion::ListOrder<'s>>,
     /// Each enumeration's values, by tag, which tell whether a switch covers
     /// them, with each name and whether an attribute marks it unused.
-    pub(super) enumerators:      ArenaMap<'s, usize, ArenaVec<'s, (i128, StringCacheId, bool)>>,
+    pub(super) enumerators:       ArenaMap<'s, usize, ArenaVec<'s, (i128, StringCacheId, bool)>>,
     /// The enumeration each enumerator belongs to, by binding.
-    pub(super) enumerator_tags:  ArenaMap<'s, usize, usize>,
+    pub(super) enumerator_tags:   ArenaMap<'s, usize, usize>,
     /// The association each generic selection selects, by identity.
-    pub(super) selected_generic: ArenaMap<'s, usize, usize>,
+    pub(super) selected_generic:  ArenaMap<'s, usize, usize>,
     /// The functions with a `__finally` block, by identity.
-    seh_finally:                 ArenaVec<'s, usize>,
-    /// The functions with a `switch` statement, by identity, which are
-    /// those a `case` label can be fallen into in ([`fallthrough`]).
-    switches:                    ArenaVec<'s, usize>,
-    /// The functions with a `fallthrough` statement, by identity.
-    fallthroughs:                ArenaVec<'s, usize>,
+    seh_finally:                  ArenaVec<'s, usize>,
+    /// The functions being analyzed that hold a `switch` statement or a
+    /// `fallthrough` statement, by identity, innermost last
+    /// ([`fallthrough`]).
+    fallthrough_marks:            ArenaVec<'s, (usize, fallthrough::FunctionMarks)>,
+    /// The objects declared with a `cleanup` function, by binding, in
+    /// order: GCC ends their scopes in a `finally` (`gcc_fallthrough`).
+    pub(super) cleanup_variables: ArenaVec<'s, usize>,
+    /// The attributed statements whose `fallthrough` attribute stands
+    /// where it is no statement's, by identity ([`fallthrough`]).
+    ignored_fallthroughs:         ArenaVec<'s, usize>,
 }
 
 impl<'s> ReachabilityState<'s> {
     pub(super) fn new(scratch: &'s Bump) -> Self {
         Self {
-            deferred:         ArenaVec::new_in(scratch),
-            completing:       ArenaVec::new_in(scratch),
-            completion:       CompletionMark::default(),
-            subobject_orders: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            enumerators:      ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            enumerator_tags:  ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            selected_generic: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            seh_finally:      ArenaVec::new_in(scratch),
-            switches:         ArenaVec::new_in(scratch),
-            fallthroughs:     ArenaVec::new_in(scratch),
+            deferred:             ArenaVec::new_in(scratch),
+            completing:           ArenaVec::new_in(scratch),
+            completion:           CompletionMark::default(),
+            subobject_orders:     ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            enumerators:          ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            enumerator_tags:      ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            selected_generic:     ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            seh_finally:          ArenaVec::new_in(scratch),
+            fallthrough_marks:    ArenaVec::new_in(scratch),
+            cleanup_variables:    ArenaVec::new_in(scratch),
+            ignored_fallthroughs: ArenaVec::new_in(scratch),
         }
     }
 }
