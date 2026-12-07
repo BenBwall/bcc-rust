@@ -240,6 +240,17 @@ impl<'tu> Context<'tu> {
             return None;
         }
         let option = reach.option;
+        // GCC makes no `-Wpedantic` report where an `__extension__` that
+        // held the pragmas setting its `pedantic` flag has ended and
+        // restored the flag clear, though their class is still in force.
+        if !matches!(baseline, DiagnosticPolicy::Error)
+            && option != ExtensionOption::None
+            && self.configuration.compiler_identity() == CompilerIdentity::Gcc
+            && !self.gcc_option_decides(reach)
+            && self.gcc_pedantic_restored_clear(source)
+        {
+            return None;
+        }
         let severity = if self.gcc_option_decides(reach) {
             self.gcc_option_severity(baseline, reach, source)?
         } else if reach.cleared {
@@ -328,7 +339,7 @@ impl<'tu> Context<'tu> {
         if matches!(baseline, DiagnosticPolicy::Error) {
             return Some(ErrorSeverity::Error);
         }
-        let pedantic = !reach.cleared && self.gcc_pedantic_at(source);
+        let pedantic = self.gcc_pedantic_at(source, reach.cleared);
         self.configuration.gcc_own_option_severity(
             pedantic,
             reach.gcc,

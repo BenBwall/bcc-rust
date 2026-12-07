@@ -120,7 +120,7 @@ impl<'tu> Parser<'_, 'tu, '_> {
                     SpecifierMode::Declaration | SpecifierMode::StructMember
                 )
             {
-                self.pedantic_suppression += 1;
+                self.set_pedantic_suppression(self.pedantic_suppression + 1);
                 list.add_extension(
                     self,
                     SpecifierExtensionKind::ExtensionMarker,

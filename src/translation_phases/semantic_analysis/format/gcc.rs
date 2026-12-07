@@ -1013,7 +1013,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let at = |i: usize| bytes.get(i).copied().unwrap_or(0);
         let scanf = r.scanf;
         let first_arg = r.call.first;
-        let pedantic = self.gcc_pedantic();
+        let pedantic = self.gcc_pedantic(r.call.call.source_vectors);
         let mut main_arg_num = 0;
         // An operand number, `n$`.
         if at(*i).is_ascii_digit() && r.has_operand_number != 0 {
@@ -1342,7 +1342,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             r.arg_num += 1;
             return Step::Next;
         }
-        if self.gcc_pedantic()
+        if self.gcc_pedantic(r.call.call.source_vectors)
             && let Some(length) = length
             && main.standard == EXT
             && length.standard != EXT
@@ -1468,7 +1468,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             return self.gcc_missing_dollar(r, needed);
         }
         *i = j + 1;
-        if self.gcc_pedantic() && !r.dollar_warned {
+        if self.gcc_pedantic(r.call.call.source_vectors) && !r.dollar_warned {
             r.dollar_warned = true;
             self.format_warning(
                 r.call.call.source_vectors,
@@ -1656,7 +1656,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 );
             }
             if level > 0
-                && self.gcc_pedantic()
+                && self.gcc_pedantic(r.call.call.source_vectors)
                 && target.qualifiers.intersects(
                     TypeQualifiers::CONST
                         | TypeQualifiers::VOLATILE
@@ -1682,7 +1682,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             level += 1;
         }
         let current = self.types.non_atomic(current).unqualified();
-        let pedantic = self.gcc_pedantic();
+        let pedantic = self.gcc_pedantic(r.call.call.source_vectors);
         let char_flag = wanted.flags2.contains(&b'c') && self.gcc_character(current);
         let wanted_main = wanted_type.map(|(ty, _)| ty);
         if let Some(wanted_main) = wanted_main {
@@ -1842,15 +1842,19 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
     }
 
-    /// Whether GCC is pedantic: `-Wpedantic` or `-pedantic-errors`, outside
-    /// `__extension__`, whose operand or marked declaration GCC reads with
-    /// `pedantic` cleared, the flag its format checks ask
-    /// (`disable_extension_diagnostics` in `c-parser.cc`).
-    /// GNU extension: GCC manual, "Alternate Keywords".
-    fn gcc_pedantic(&self) -> bool {
-        !self.under_extension()
-            && self.context.configuration.extension_policy()
-                != crate::configuration::ExtensionPolicy::Allow
+    /// Whether GCC is pedantic where the call at `call` is: its `pedantic`
+    /// flag, which its format checks ask as the call is read, not the
+    /// classification of the `-Wpedantic` reports. The command line or a
+    /// `warning` or `error` pragma before the call sets it, an `ignored`
+    /// one leaves it, and `__extension__` clears it over its operand or
+    /// marked declaration ([`Context::gcc_pedantic_at`]).
+    /// GCC 14, `c-format.cc` (`check_format_info_main`) and `c-parser.cc`
+    /// (`disable_extension_diagnostics`). GNU extension: GCC manual,
+    /// "Alternate Keywords".
+    ///
+    /// [`Context::gcc_pedantic_at`]: crate::translation_phases::Context::gcc_pedantic_at
+    fn gcc_pedantic(&self, call: SourceVectors) -> bool {
+        self.context.gcc_pedantic_at(call, self.under_extension())
     }
 
     /// The type GCC wants, after the default argument promotions for a

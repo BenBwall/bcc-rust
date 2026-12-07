@@ -1953,8 +1953,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     if self.context.configuration.compiler_extensions()
                         && self.context.configuration.compiler_identity().rules()
                             == crate::configuration::RuleSet::Gcc
-                        && self.context.gcc_pedantic_at(initializer.source_vectors)
-                        && !self.under_extension()
+                        && self
+                            .context
+                            .gcc_pedantic_at(initializer.source_vectors, self.under_extension())
                     {
                         // Though GCC 14's words here are its own.
                         self.compiler_refusal(

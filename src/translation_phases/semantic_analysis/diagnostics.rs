@@ -418,7 +418,11 @@ impl Analyzer<'_, '_, '_> {
         spelling: &str,
         source: SourceVectors,
     ) {
-        if !self.under_extension() {
+        if !self.under_extension()
+            || self
+                .context
+                .gcc_pedantic_set_inside_mark(feature.origin(), source)
+        {
             self.context.report_extension(feature, spelling, source);
         }
     }
@@ -432,7 +436,7 @@ impl Analyzer<'_, '_, '_> {
         origin: crate::configuration::FeatureOrigin,
         source: SourceVectors,
     ) {
-        if !self.under_extension() {
+        if !self.under_extension() || self.context.gcc_pedantic_set_inside_mark(origin, source) {
             self.context
                 .report_extension_since(spelling, origin, source);
         }

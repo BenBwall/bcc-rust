@@ -344,7 +344,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if !self.gcc_personality() || !self.evaluates_comma(e) {
             return false;
         }
-        if self.under_extension() || !self.context.gcc_pedantic_at(e.source_vectors) {
+        if !self
+            .context
+            .gcc_pedantic_at(e.source_vectors, self.under_extension())
+        {
             return true;
         }
         let mut root = e;

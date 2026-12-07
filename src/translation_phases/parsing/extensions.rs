@@ -34,10 +34,39 @@ pub(crate) mod msvc;
 use super::Parser;
 use crate::translation_phases::{
     SourceVectors,
-    preprocessing::Token,
+    preprocessing::{
+        KeywordTokenType,
+        Token,
+        TokenType,
+    },
 };
 
 impl Parser<'_, '_, '_> {
+    /// Opens or closes `__extension__` scopes until `depth` are open.
+    /// Where a pragma sets GCC's `pedantic` flag somewhere in the unit, the
+    /// context records where each scope starts and ends, since GCC restores
+    /// at its end the flag it saved at its start
+    /// ([`Context::set_extension_marks`]). A scope opened at the keyword
+    /// itself starts after it.
+    /// GNU extension: GCC manual, "Alternate Keywords".
+    ///
+    /// [`Context::set_extension_marks`]: crate::translation_phases::Context::set_extension_marks
+    pub(super) fn set_pedantic_suppression(&mut self, depth: usize) {
+        if depth != self.pedantic_suppression && self.context.tracks_extension_marks() {
+            let next = self.cursor.current();
+            let after_keyword = next.is_some_and(|token| {
+                matches!(token.kind, TokenType::Keyword(KeywordTokenType::Extension))
+            });
+            self.context.set_extension_marks(
+                next.map(|token| token.source_vectors),
+                after_keyword,
+                self.pedantic_suppression,
+                depth,
+            );
+        }
+        self.pedantic_suppression = depth;
+    }
+
     /// Reports a syntax feature through the shared mode policy.
     /// C99: §5.1.1.3, p. 11; PDF p. 23. Later ISO syntax is an extension.
     pub(super) fn extension(
@@ -58,7 +87,11 @@ impl Parser<'_, '_, '_> {
         spelling: &'static str,
         source: SourceVectors,
     ) {
-        if self.pedantic_suppression == 0 {
+        if self.pedantic_suppression == 0
+            || self
+                .context
+                .gcc_pedantic_set_inside_mark(feature.origin(), source)
+        {
             self.context.report_extension(feature, spelling, source);
         } else {
             // GCC still reports there what an option of its own that is on

@@ -240,7 +240,7 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
             .current()
             .filter(|token| matches!(token.kind, TokenType::Keyword(KeywordTokenType::Extension)))
         {
-            self.pedantic_suppression += 1;
+            self.set_pedantic_suppression(self.pedantic_suppression + 1);
             self.merge_source(&mut leading_extension, token);
             shell.source_vectors.push(token.source_vectors);
             self.consume_token();
@@ -251,7 +251,7 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
             .is_some_and(|x| matches!(x.kind, TokenType::Keyword(KeywordTokenType::StaticAssert)))
         {
             let value = self.parse_modern(ModernKind::Assertion, None, self.hard_error_count)?;
-            self.pedantic_suppression = shell.suppression_entry;
+            self.set_pedantic_suppression(shell.suppression_entry);
             let ModernValue::Assertion(assertion) = value else {
                 unreachable!("assertion declaration protocol: {value:?}")
             };
@@ -320,7 +320,7 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
         } else {
             self.parse_init_declarator_list(shell, specifiers)?;
         }
-        self.pedantic_suppression = shell.suppression_entry;
+        self.set_pedantic_suppression(shell.suppression_entry);
         // Arena insertion is the reduction boundary: all child slices and
         // source ranges are complete before the declaration is stored.
         let source_vectors = self.context.merge_vector_list(&shell.source_vectors);
@@ -611,7 +611,7 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
         let mut extension = head.declaration_specifiers.extensions;
         while let Some(item) = extension {
             if item.kind == SpecifierExtensionKind::ExtensionMarker {
-                self.pedantic_suppression += 1;
+                self.set_pedantic_suppression(self.pedantic_suppression + 1);
             }
             extension = item.next;
         }
@@ -630,7 +630,7 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
         let mut source_vectors = Some(head.source_vectors);
         let body = self.parse_function_body(head, &mut declaration_list, &mut source_vectors);
         let result = body.map(|body| {
-            self.pedantic_suppression = suppression_entry;
+            self.set_pedantic_suppression(suppression_entry);
             self.switch_floor = switch_floor_entry;
             let declaration_list = self.alloc_syntax_list(&mut declaration_list);
             let recovered = self.hard_error_count > starting_error_count;

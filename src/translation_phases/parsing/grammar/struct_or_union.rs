@@ -201,14 +201,14 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
                 let mut marker = None;
                 for _ in 0..marks {
                     let token = self.cursor.current().expect("a counted mark exists");
-                    self.pedantic_suppression += 1;
+                    self.set_pedantic_suppression(self.pedantic_suppression + 1);
                     self.merge_source(&mut marker, token);
                     record.source_vectors.push(token.source_vectors);
                     self.consume_token();
                 }
                 let returned =
                     self.parse_modern(ModernKind::Assertion, None, self.hard_error_count)?;
-                self.pedantic_suppression = suppression_entry;
+                self.set_pedantic_suppression(suppression_entry);
                 let ModernValue::Assertion(assertion) = returned else {
                     unexpected_return!("member assertion protocol: {returned:?}")
                 };
@@ -567,7 +567,7 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
     }
 
     fn finish_record(&mut self, record: &mut Record<'tu, 'p>) -> &'tu StructOrUnionSpecifier<'tu> {
-        self.pedantic_suppression = record.suppression_entry;
+        self.set_pedantic_suppression(record.suppression_entry);
         let declaration_list = record
             .body_started
             .then(|| self.alloc_syntax_list(&mut record.declarations));
@@ -680,7 +680,7 @@ impl<'tu, 'p> Record<'tu, 'p> {
                 );
             }
         }
-        parser.pedantic_suppression = self.suppression_entry;
+        parser.set_pedantic_suppression(self.suppression_entry);
         let start = parser.alloc_syntax_list(&mut self.member_declarators);
         let specifiers = self
             .member_specifiers

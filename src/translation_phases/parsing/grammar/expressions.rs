@@ -213,7 +213,7 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
             return Some(false);
         }
         if matches!(token.kind, TokenType::Keyword(KeywordTokenType::Extension)) {
-            self.pedantic_suppression += 1;
+            self.set_pedantic_suppression(self.pedantic_suppression + 1);
             self.consume_token();
             self.parse_prefix(
                 e,
@@ -330,7 +330,7 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
         }
         if let Some((operator, child_mode)) = prefix_operator(token.kind) {
             if operator == UnaryOperator::Extension {
-                self.pedantic_suppression += 1;
+                self.set_pedantic_suppression(self.pedantic_suppression + 1);
             }
             self.consume_token();
             self.parse_prefix(e, operator, token.source_vectors, child_mode)?;
@@ -1119,7 +1119,7 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
             .parse_expression(operand_mode, e.boundary, e.recovery)?
             .expression;
         if operator == UnaryOperator::Extension {
-            self.pedantic_suppression -= 1;
+            self.set_pedantic_suppression(self.pedantic_suppression - 1);
         }
         let source = self
             .context
