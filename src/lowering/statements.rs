@@ -1141,6 +1141,7 @@ impl<'u, 'a, 'tu, 'ir, 's> FunctionLowerer<'u, 'a, 'tu, 'ir, 's> {
             widened: ArenaVec::new_in(scratch),
             widened_constants: ArenaVec::new_in(scratch),
             runtime_constants: ArenaVec::new_in(scratch),
+            query_starts: ArenaVec::new_in(scratch),
             conditional_arms: ArenaVec::new_in(scratch),
             plain_arm: false,
             floating_conversion: None,

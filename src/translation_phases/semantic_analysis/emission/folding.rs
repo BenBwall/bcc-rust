@@ -266,8 +266,15 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// `__builtin_constant_p` after inlining and constant propagation when
     /// it optimizes, and Clang emits `llvm.is.constant` on the operand's
     /// value, which LLVM folds as late. Both do so only for an operand
-    /// without side effects (it is evaluated for the query, where the
-    /// source evaluates nothing) whose type is a real arithmetic one: GCC
+    /// without side effects whose type is a real arithmetic one; bcc
+    /// narrows that to an operand whose value is straight-line arithmetic
+    /// over constants, parameters and the unit's own objects
+    /// ([`Self::speculatable_query_operand`]), because lowering computes
+    /// the operand for the query where the source evaluates nothing, and a
+    /// call, a loop or a read through a pointer would then run. Every other
+    /// operand keeps the front end's answer, where GCC and Clang may answer
+    /// one (a `pure` call of constants they inline, a `?:` of constants):
+    /// zero is always a valid answer. GCC
     /// documents that a pointer passed through an inlined function is never
     /// a constant, and Clang answers zero for one at once. The query must
     /// be function code whose value is zero so far, and not one that GCC's
@@ -286,6 +293,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         if self.initializing_static()
             || !self.constant_query_operand_emitted(operand)
             || self.constant_query_value(operand, 0, QueryContext::Runtime)
+            // The operand is computed for the query, which the source
+            // never evaluates: only one whose computation nothing can
+            // observe (`late_query.rs`).
+            || !self.speculatable_query_operand(operand)
         {
             return false;
         }

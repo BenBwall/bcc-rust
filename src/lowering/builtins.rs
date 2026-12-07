@@ -297,8 +297,10 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
     }
 
     /// Whether `e` is a `__builtin_constant_p` that the optimizer answers:
-    /// semantic analysis found its operand free of side effects and no
-    /// constant yet, and the optimizer will run on this module.
+    /// semantic analysis found its operand no constant yet and of the form
+    /// whose value may be computed where the source evaluates nothing
+    /// (`Analyzer::speculatable_query_operand`, the one predicate; this
+    /// reads its mark), and the optimizer will run on this module.
     /// GNU extension: GCC manual, "Other Builtins", `__builtin_constant_p`.
     fn late_constant_query(
         &self,
@@ -324,6 +326,10 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             .operands
             .pop()
             .ok_or_else(|| LoweringError::missing("a query operand", e.source_vectors))?;
+        let start = self
+            .query_starts
+            .pop()
+            .ok_or_else(|| LoweringError::missing("a query's start", e.source_vectors))?;
         // The operand was typed unevaluated, so an lvalue has no recorded
         // conversion: read it here. An atomic object's read is an
         // operation of its own, which the query does not perform.
@@ -341,6 +347,11 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         let answer = match item.operand {
             | Operand::Value(_) | Operand::Truth(_) => {
                 let arg = self.value(item, e.source_vectors)?;
+                debug_assert!(
+                    self.speculatable_since(start),
+                    "the operand of a late constant query lowered code that the source does not \
+                     evaluate"
+                );
                 let ty = self.draft.value_type(arg);
                 if ty.is_int() || ty.is_float() {
                     let query = self.inst(InstData::IsConstant { arg }, Type::I1);
@@ -353,6 +364,58 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         };
         self.push_item(Operand::Value(answer), instance.result_type);
         Ok(())
+    }
+
+    /// Whether everything lowered since `start` (a block and its
+    /// instruction count) went into that block, which is still the current
+    /// one, and may run where the program runs nothing: constants,
+    /// addresses of stack slots and of string literals, non-volatile loads,
+    /// comparisons,
+    /// conversions and arithmetic, a division only by a constant that is
+    /// neither 0 nor -1. The operand of a late `__builtin_constant_p` is
+    /// such code by `Analyzer::speculatable_query_operand`.
+    fn speculatable_since(&self, (block, count): (crate::ir::Block, usize)) -> bool {
+        use crate::ir::Entity as _;
+        if self.draft.current() != block {
+            return false;
+        }
+        self.draft.blocks[block.index()].insts[count..]
+            .iter()
+            .all(|entry| match &entry.0 {
+                | Op::Iconst(..) | Op::Fconst(..) => true,
+                | Op::Inst(data) => self.speculatable_inst(data),
+                | _ => false,
+            })
+    }
+
+    /// Whether `data` may run where the program runs nothing
+    /// ([`Self::speculatable_since`]).
+    fn speculatable_inst(&self, data: &InstData) -> bool {
+        match *data {
+            | InstData::Binary {
+                opcode: Opcode::Sdiv | Opcode::Srem | Opcode::Udiv | Opcode::Urem,
+                args: [_, divisor],
+                ..
+            } => self
+                .draft
+                .constant(divisor)
+                .is_some_and(|divisor| divisor != 0 && divisor != -1),
+            | InstData::Binary { opcode, .. } => opcode != Opcode::VaCopy,
+            | InstData::Unary { opcode, .. } =>
+                opcode == Opcode::Fneg
+                    || opcode == Opcode::Freeze
+                    || opcode.is_conversion()
+                    || opcode.is_bit_unary(),
+            | InstData::Load { flags, .. } => !flags.contains(InstFlags::VOLATILE),
+            | InstData::IntCompare { .. }
+            | InstData::FloatCompare { .. }
+            | InstData::Select { .. }
+            | InstData::Const { .. }
+            | InstData::WideConst { .. }
+            | InstData::StackAddr { .. }
+            | InstData::GlobalAddr { .. } => true,
+            | _ => false,
+        }
     }
 
     /// An array parameter has already decayed to the caller's list address.
@@ -531,6 +594,12 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         if self.late_constant_query(e, instance)?
             && let Some(operand) = instance.operands[0].expression
         {
+            let block = self.draft.current();
+            let count = {
+                use crate::ir::Entity as _;
+                self.draft.blocks[block.index()].insts.len()
+            };
+            self.query_starts.push((block, count));
             self.tasks.push(Task::Evaluate(operand));
             return Ok(());
         }

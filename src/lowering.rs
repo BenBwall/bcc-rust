@@ -265,7 +265,10 @@ fn lower_unit<'tu, 'ir>(
         },
     };
     unit.retain_local_statics = options.retain_locals;
-    unit.late_constant_queries = options.late_constant_queries;
+    // Checked arithmetic (`-fsanitize`) calls its handlers, which a
+    // query's unevaluated operand must not.
+    unit.late_constant_queries =
+        options.late_constant_queries && unit.sanitizer.options.checks.is_empty();
     unit.stack_locals = context.configuration.stack_locals();
     unit.begin_debug_info(syntax);
     // A freestanding program supplies its own library, so no library
@@ -677,6 +680,10 @@ struct FunctionLowerer<'u, 'a, 'tu, 'ir, 's> {
     /// Folded half constants GCC does not fold as it parses, which it
     /// converts as run-time values.
     runtime_constants:   ArenaVec<'s, crate::ir::Value>,
+    /// Where each late constant query whose operand is being lowered
+    /// began: the block and its instruction count, which
+    /// `finish_constant_query` checks the operand's code against.
+    query_starts:        ArenaVec<'s, (Block, usize)>,
     /// The arms of GCC's conditionals, by address, and whether either arm
     /// of each is evaluated with excess precision (`half.rs`).
     conditional_arms:    ArenaVec<'s, (usize, bool)>,
