@@ -581,6 +581,26 @@ impl<'m, 'ir> Machine<'m, 'ir, '_> {
         self.frames.last().expect("a frame is executing")
     }
 
+    /// The return address of the executing frame: the caller's function and
+    /// its call instruction, which every activation entered from that call
+    /// shares and no other call site has. The entry function, which the
+    /// host calls, has a value no call site can have. Bit 31 keeps it
+    /// nonnull.
+    /// GNU extension: GCC manual, "Getting the Return or Frame Address of a
+    /// Function" (`__builtin_return_address (0)`).
+    pub(super) fn return_address(&self) -> u64 {
+        let site = self.frames.len().checked_sub(2).and_then(|caller| {
+            let caller = &self.frames[caller];
+            // The caller's `next` already names the instruction after its
+            // call.
+            let call =
+                self.body(caller.func).block_insts(caller.block)[caller.next.checked_sub(1)?];
+            Some((caller.func.index() as u64, call.index() as u64))
+        });
+        let (func, call) = site.unwrap_or((u64::from(u32::MAX), 0));
+        (func << 32) | 1 << 31 | call
+    }
+
     /// Whether `address` lies in the two words at a frame address
     /// (`frame_address`) of an active frame, where a machine frame keeps its
     /// caller's frame address and its return address.

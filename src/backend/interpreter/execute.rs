@@ -294,8 +294,10 @@ impl Machine<'_, '_, '_> {
             }),
             // Addresses without provenance. The frame address lies between
             // the callers' objects and this frame's own, as a machine frame
-            // does; the interpreter has no code addresses, so the return
-            // address is an opaque nonnull value.
+            // does. The interpreter has no code addresses, so the return
+            // address is an opaque nonnull value that names the call site,
+            // as the address after a call instruction does: two calls from
+            // one site return to the same address.
             | InstData::Nullary {
                 opcode: Opcode::FrameAddress,
                 ..
@@ -307,7 +309,7 @@ impl Machine<'_, '_, '_> {
                 opcode: Opcode::ReturnAddress,
                 ..
             } => RuntimeValue::Ptr(super::value::Pointer {
-                address:    (self.frame().activation << 32) | 1 << 31,
+                address:    self.return_address(),
                 provenance: None,
             }),
             // Without a debugger, a breakpoint ends the program as the

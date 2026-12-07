@@ -2230,6 +2230,47 @@ printf(\"%f %f %F\\n\",1e100,-0.0,1.0/0.0); return 0; }",
         std::fs::remove_file(executable).unwrap();
     }
 
+    /// `__builtin_return_address (0)` is the address after the call, so two
+    /// calls from one call site see the same address and calls from two
+    /// sites see different ones. The interpreter has no code addresses and
+    /// names the call site instead. Reduced from GCC's
+    /// `gcc.c-torture/execute/pr17377.c`, which compares the return address
+    /// of two calls made by one statement. GNU extension: GCC manual,
+    /// "Getting the Return or Frame Address of a Function".
+    #[test]
+    fn interpreted_return_address_names_the_call_site() {
+        const SOURCE: &str = r"
+__attribute__((noinline)) void *f(void) { return __builtin_return_address(0); }
+__attribute__((noinline)) void *once(void) { return f(); }
+__attribute__((noinline)) void *other(void) { return f(); }
+__attribute__((noinline)) int twice(void) { void *a = f(), *b = f(); return a != b; }
+int main(void) {
+  void *first = once(), *second = once(), *mine = __builtin_return_address(0);
+  if (!first || !mine) return 1;
+  if (first != second) return 2;
+  if (first == other()) return 3;
+  if (!twice()) return 4;
+  if (first == mine) return 5;
+  for (int i = 0; i < 3; i++) if (once() != first) return 6;
+  return 0;
+}
+";
+        for target in [
+            "--target=x86_64-unknown-linux-gnu",
+            "--target=x86_64-pc-windows-msvc",
+        ] {
+            for opt in ["--opt=none", "--opt=bcc"] {
+                let output = bcc(SOURCE, &[target, opt, "--interpret"]);
+                assert_eq!(
+                    output.status.code(),
+                    Some(0),
+                    "{target} {opt}: {}",
+                    text(&output.stderr)
+                );
+            }
+        }
+    }
+
     /// The `builtin_frame_address_test` of `TinyCC`'s `tcctest.c` and a
     /// return address check: with `-fno-omit-frame-pointer`,
     /// `__builtin_frame_address` and `__builtin_return_address` above level 0
