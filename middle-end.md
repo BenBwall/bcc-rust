@@ -329,8 +329,13 @@ the object-size answers. Closing is mandatory lowering, as LLVM's
 in `--time-passes`, and does only what an answer decides. Each query is
 `true` if its operand is a constant as the IR stands, else `false`; the
 instructions and branches that use an answer fold, and those that use what
-that folded; the blocks this cuts off go; and the instructions this leaves
-unused go, starting from the operands of what was folded or removed (the
+that folded; a block parameter that receives one constant on every edge
+left into it, where an answer removed one of its edges or passes it a value,
+becomes that constant and its uses fold too (`__builtin_constant_p (x) ? f
+() : 0` is 0 below the join, so a call it guards goes); the blocks this cuts
+off go, and no other: a block nothing reached before stays for
+`simplify-cfg`, with every block it still branches to; and the instructions
+this leaves unused go, starting from the operands of what was folded or removed (the
 query's operand first). Nothing else changes: in
 `__builtin_constant_p (x) + x * 0` under `--opt-bisect-limit=0` the query
 becomes zero and the sum becomes the product, which stays, because folding

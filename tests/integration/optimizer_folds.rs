@@ -543,6 +543,62 @@ int main(void) { return check(); }
         std::fs::remove_file(&path).unwrap();
     }
 
+    /// Closing a query folds what its answer decides through a join: the
+    /// call in the arm the answer drops and the call behind the join's
+    /// value, zero once that arm is gone, are both removed, so the program
+    /// links with `missing` undefined, as it does unoptimized and with GCC
+    /// and Clang.
+    #[test]
+    fn closing_a_query_removes_the_calls_its_answer_decides() {
+        const SOURCE: &str = "int missing(void);
+__attribute__((noinline)) int f(int x) {
+    if (__builtin_constant_p(x) ? missing() : 0)
+        return missing();
+    return 0;
+}
+int *volatile p;
+int main(void) { int v = 3; p = &v; return f(*p); }
+";
+        let ir = bcc(&["--opt=bcc", "--emit=ir"], SOURCE);
+        assert!(ir.status.success(), "{ir:?}");
+        let text = String::from_utf8_lossy(&ir.stdout);
+        assert!(!text.contains("call @missing"), "{text}");
+        for flags in [&["--opt=none"][..], &["--opt=bcc"]] {
+            for (what, printed) in compiled("join", flags, SOURCE) {
+                assert_eq!(printed, "", "{what}");
+            }
+        }
+    }
+
+    /// Closing a query removes only the code its answer cut off: the call
+    /// `fold` left unreachable stays when no `simplify-cfg` runs, whether
+    /// the pass list leaves it out or the bisect limit stops it, as it does
+    /// in a function without a query.
+    #[test]
+    fn closing_a_query_leaves_other_unreachable_code() {
+        const QUERY: &str = "void dead(void);
+int f(int x) { if (x * 0) dead(); return __builtin_constant_p(x); }
+";
+        const PLAIN: &str = "void dead(void);
+int f(int x) { if (x * 0) dead(); return 0; }
+";
+        // Three rewrites are `fold`'s: `x * 0`, the comparison and the
+        // branch.
+        for flags in [
+            &["--passes=fold"][..],
+            &["--opt=bcc", "--opt-bisect-limit=3"],
+        ] {
+            for source in [QUERY, PLAIN] {
+                let mut arguments = flags.to_vec();
+                arguments.push("--emit=ir");
+                let ir = bcc(&arguments, source);
+                assert!(ir.status.success(), "{ir:?}");
+                let text = String::from_utf8_lossy(&ir.stdout);
+                assert!(text.contains("call @dead"), "{flags:?}: {text}");
+            }
+        }
+    }
+
     /// Which operands the optimizer is asked about, each in a function
     /// inlined with a constant: arithmetic on parameters, the unit's own
     /// objects and their members is answered late (1); an operand whose

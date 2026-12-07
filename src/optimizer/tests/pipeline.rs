@@ -808,3 +808,147 @@ block3:
     assert_verifies(&module, "the output");
     pretty_assertions::assert_eq!(module.to_string(), expected);
 }
+
+/// An answer that removes an edge into a join leaves the join's parameter
+/// one constant, and closing folds what that decides too: `f` is
+/// `__builtin_constant_p (x) ? missing () : 0` and then a call of `missing`
+/// where that is nonzero, so neither call is left to link. In `g` a loop
+/// passes its parameter a new value on the way round, so the parameter is
+/// no constant and its branch stays.
+#[test]
+fn closing_a_query_folds_the_join_its_answer_decides() {
+    let input = "\
+function @missing() -> i32 external
+
+function @f(i32) -> i32 external {
+block0(v0: i32):
+    v1 = iconst.i32 0
+    v2 = is_constant v0
+    brif v2, block1, block2
+block1:
+    v3 = call @missing()
+    jump block3(v3)
+block2:
+    jump block3(v1)
+block3(v4: i32):
+    v5 = icmp.i32 ne v4, v1
+    brif v5, block4, block5
+block4:
+    v6 = call @missing()
+    return v6
+block5:
+    return v1
+}
+
+function @g(i32) -> i32 external {
+block0(v0: i32):
+    v1 = iconst.i32 0
+    v2 = iconst.i32 1
+    v3 = is_constant v0
+    brif v3, block1, block2(v1)
+block1:
+    v4 = call @missing()
+    jump block2(v4)
+block2(v5: i32):
+    v6 = icmp.i32 slt v5, v0
+    brif v6, block3, block4
+block3:
+    v7 = iadd.i32 v5, v2
+    jump block2(v7)
+block4:
+    return v5
+}
+";
+    let expected = "\
+function @missing() -> i32 external
+
+function @f(i32) -> i32 external {
+block0(v0: i32):
+    v1 = iconst.i32 0
+    jump block1
+block1:
+    jump block2(v1)
+block2(v2: i32):
+    jump block3
+block3:
+    return v1
+}
+
+function @g(i32) -> i32 external {
+block0(v0: i32):
+    v1 = iconst.i32 0
+    v2 = iconst.i32 1
+    jump block1(v1)
+block1(v3: i32):
+    v4 = icmp.i32 slt v3, v0
+    brif v4, block2, block3
+block2:
+    v5 = iadd.i32 v3, v2
+    jump block1(v5)
+block3:
+    return v3
+}
+";
+    let arena = Bump::new();
+    let scratch = Bump::new();
+    let mut module = parse(&arena, input);
+    assert_verifies(&module, "the input");
+    resolve_constant_queries(&mut module, &scratch);
+    assert_verifies(&module, "the output");
+    pretty_assertions::assert_eq!(module.to_string(), expected);
+}
+
+/// Closing removes only the blocks the answers cut off: `block1` and
+/// `block4`, which only the query's branch reached. `block2` was unreachable
+/// before, which removing is `simplify-cfg`'s rewrite, so it stays, and so
+/// does `block3`, which the answer cuts off but `block2` still jumps to.
+#[test]
+fn closing_a_query_removes_only_the_blocks_its_answer_cut_off() {
+    let input = "\
+function @dead() external
+
+function @g(i32) -> i32 external {
+block0(v0: i32):
+    v1 = is_constant v0
+    v2 = zext.i32 v1
+    brif v1, block1, block5
+block1:
+    brif v1, block3, block4
+block2:
+    call @dead()
+    jump block3
+block3:
+    call @dead()
+    jump block5
+block4:
+    call @dead()
+    jump block5
+block5:
+    return v2
+}
+";
+    let expected = "\
+function @dead() external
+
+function @g(i32) -> i32 external {
+block0(v0: i32):
+    v1 = iconst.i32 0
+    jump block3
+block1:
+    call @dead()
+    jump block2
+block2:
+    call @dead()
+    jump block3
+block3:
+    return v1
+}
+";
+    let arena = Bump::new();
+    let scratch = Bump::new();
+    let mut module = parse(&arena, input);
+    assert_verifies(&module, "the input");
+    resolve_constant_queries(&mut module, &scratch);
+    assert_verifies(&module, "the output");
+    pretty_assertions::assert_eq!(module.to_string(), expected);
+}

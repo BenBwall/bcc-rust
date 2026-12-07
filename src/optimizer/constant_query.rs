@@ -18,8 +18,13 @@
 //!    (the always-inline expansion substitutes arguments after the pipeline),
 //!    else `false`;
 //! 2. folds the instructions and branches that use an answer, and those that
-//!    use what that folded, and no others;
-//! 3. removes the blocks this made unreachable; and
+//!    use what that folded, and no others; a block parameter that receives one
+//!    constant on every edge left into it, where an answer removed one of its
+//!    edges or passes it a value, is that constant, so its uses fold too:
+//!    `__builtin_constant_p (x) ? f () : 0` is 0 below the join;
+//! 3. removes the blocks this made unreachable, and only those: a block that
+//!    nothing reached before stays, for `simplify-cfg`, and so does one that
+//!    such a block still branches to; and
 //! 4. removes the instructions this left without a use, starting from the
 //!    operands of what it folded or removed: the query's operand, which
 //!    lowering computed only for the query.
@@ -55,10 +60,10 @@ use super::{
     },
     fold,
     report::OptimizationReport,
-    simplify_cfg,
 };
 use crate::{
     ir::{
+        Block,
         Body,
         Entity,
         FuncId,
@@ -66,6 +71,7 @@ use crate::{
         InstData,
         Module,
         Opcode,
+        Signature,
         Type,
         Value,
         ValueDef,
@@ -111,67 +117,227 @@ fn resolve_function(module: &mut Module<'_>, func: FuncId, scratch: &Bump) {
     let signature = module.function_signature(func);
     let mut draft = Draft::lift(&body, scratch);
     draft.keep_floating_environment(module.floating_environment_access());
-    // The values an answer changed: each query, and each instruction that
-    // folded because an operand of it is one of these.
+    // The blocks reachable and the edges into each before any answer, which
+    // tell what the answers cut off.
+    let before = draft.reachable();
+    let edges_before = incoming_edges(&draft, &before);
+    // The values an answer changed: each query, each instruction that
+    // folded because an operand of it is one of these, and each block
+    // parameter they made a constant.
     let mut decided = ArenaVec::new_in(scratch);
-    decided.resize(draft.value_count(), false);
     // What the folded and removed code used, which may now be unused.
     let mut released = ArenaVec::new_in(scratch);
     // A definition precedes its uses in this order, except through block
-    // parameters, which carry no answer: one pass reaches every user.
-    for block in draft.reverse_post_order() {
-        for index in 0..draft.block(block).insts.len() {
-            let inst = draft.block(block).insts[index];
-            if draft.is_removed(inst) || draft.inst_constant(inst).is_some() {
-                continue;
-            }
-            let Some(result) = draft.inst_result(inst) else {
-                continue;
-            };
-            let mark = released.len();
-            draft.for_each_operand(inst, |value| released.push(value));
-            let folded = if let InstData::IsConstant { arg } = *draft.inst(inst) {
-                let answer = fold::is_number(&draft, arg);
-                draft.set_constant(inst, Constant::Int(Type::I1, u128::from(answer)));
-                true
-            } else {
-                uses_decided(&draft, inst, &decided) && fold::fold_one(&mut draft, inst, signature)
-            };
-            if folded {
-                decided[result.index()] = true;
-            } else {
-                released.truncate(mark);
-            }
+    // parameters, which the rounds after the first take in.
+    loop {
+        decided.resize(draft.value_count(), false);
+        let mut changed = false;
+        for block in draft.reverse_post_order() {
+            changed |= answer_block(&mut draft, block, signature, &mut decided, &mut released);
         }
-        let condition = match draft.block(block).term {
-            | Term::Brif { cond, .. } => Some(cond),
-            | Term::Switch { value, .. } => Some(value),
-            | _ => None,
-        };
-        if let Some(value) = condition
-            && decided[value.index()]
-        {
-            // The branch gives up its condition and the arguments of the
-            // edges it drops.
-            released.push(draft.resolve(value));
-            for edge in draft.block(block).term.edges() {
-                released.extend(edge.args.iter().map(|&arg| draft.resolve(arg)));
-            }
-            _ = fold::fold_terminator(&mut draft, block, &mut OptimizationReport::new(None));
+        if !decide_parameters(&mut draft, &edges_before, &mut decided) && !changed {
+            break;
         }
     }
-    release_unreachable(&draft, &mut released);
-    _ = simplify_cfg::remove_unreachable_blocks(&mut draft, &mut OptimizationReport::new(None));
+    let removed = cut_off(&draft, &before);
+    release_removed(&draft, &removed, &mut released);
+    for index in 0..removed.len() {
+        if removed[index] {
+            _ = draft.retire_block(Block::new(index));
+        }
+    }
     remove_unused(&mut draft, released);
     draft.sweep();
     draft.lower(module, func);
+}
+
+/// Answers the queries of `block` and folds what uses an answer there, its
+/// terminator included. Returns whether anything changed.
+fn answer_block<'s>(
+    draft: &mut Draft<'_, 's>,
+    block: Block,
+    signature: Signature<'_>,
+    decided: &mut [bool],
+    released: &mut ArenaVec<'s, Value>,
+) -> bool {
+    let mut changed = false;
+    for index in 0..draft.block(block).insts.len() {
+        let inst = draft.block(block).insts[index];
+        if draft.is_removed(inst) || draft.inst_constant(inst).is_some() {
+            continue;
+        }
+        let Some(result) = draft.inst_result(inst) else {
+            continue;
+        };
+        if decided[result.index()] {
+            continue;
+        }
+        let mark = released.len();
+        draft.for_each_operand(inst, |value| released.push(value));
+        let folded = if let InstData::IsConstant { arg } = *draft.inst(inst) {
+            let answer = fold::is_number(draft, arg);
+            draft.set_constant(inst, Constant::Int(Type::I1, u128::from(answer)));
+            true
+        } else {
+            uses_decided(draft, inst, decided) && fold::fold_one(draft, inst, signature)
+        };
+        if folded {
+            decided[result.index()] = true;
+            changed = true;
+        } else {
+            released.truncate(mark);
+        }
+    }
+    let condition = match draft.block(block).term {
+        | Term::Brif { cond, .. } => Some(cond),
+        | Term::Switch { value, .. } => Some(value),
+        | _ => None,
+    };
+    if let Some(value) = condition
+        && is_decided(decided, value)
+    {
+        // The branch gives up its condition and the arguments of the
+        // edges it drops.
+        let mark = released.len();
+        released.push(draft.resolve(value));
+        for edge in draft.block(block).term.edges() {
+            released.extend(edge.args.iter().map(|&arg| draft.resolve(arg)));
+        }
+        if fold::fold_terminator(draft, block, &mut OptimizationReport::new(None)) {
+            changed = true;
+        } else {
+            released.truncate(mark);
+        }
+    }
+    changed
+}
+
+/// What a block parameter receives on the edges from reachable blocks.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Received {
+    Nothing,
+    One(Constant),
+    Varies,
+}
+
+/// Makes each parameter of a reachable block that receives one constant on
+/// every edge from a reachable block that constant, where the answers
+/// removed an edge into the block (it has fewer than `edges_before`) or an
+/// edge passes it a value an answer changed. A parameter a loop passes
+/// back to itself receives nothing new on that edge. Returns whether it
+/// decided one.
+fn decide_parameters(
+    draft: &mut Draft<'_, '_>,
+    edges_before: &[u32],
+    decided: &mut ArenaVec<'_, bool>,
+) -> bool {
+    let reachable = draft.reachable();
+    let edges_now = incoming_edges(draft, &reachable);
+    let mut received = ArenaVec::new_in(draft.scratch);
+    received.resize(draft.value_count(), Received::Nothing);
+    let mut answered = ArenaVec::new_in(draft.scratch);
+    answered.resize(reachable.len(), false);
+    for block in draft.alive_blocks() {
+        if !reachable[block.index()] {
+            continue;
+        }
+        for edge in draft.block(block).term.edges() {
+            let params = &draft.block(edge.target).params;
+            for (&param, &arg) in params.iter().zip(edge.args.iter()) {
+                let arg = draft.resolve(arg);
+                if arg == draft.resolve(param) {
+                    continue;
+                }
+                answered[edge.target.index()] |= is_decided(decided, arg);
+                let slot = &mut received[param.index()];
+                *slot = match (*slot, draft.constant(arg)) {
+                    | (Received::Nothing, Some(constant)) => Received::One(constant),
+                    | (Received::One(first), Some(constant)) if first == constant => *slot,
+                    | _ => Received::Varies,
+                };
+            }
+        }
+    }
+    let mut changed = false;
+    for index in 0..reachable.len() {
+        if !reachable[index] || !(answered[index] || edges_now[index] < edges_before[index]) {
+            continue;
+        }
+        let block = Block::new(index);
+        for position in 0..draft.block(block).params.len() {
+            let param = draft.block(block).params[position];
+            let Received::One(constant) = received[param.index()] else {
+                continue;
+            };
+            if is_decided(decided, param) {
+                continue;
+            }
+            let value = draft.add_constant(constant);
+            draft.replace(param, value);
+            decided.resize(draft.value_count(), false);
+            decided[param.index()] = true;
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// How many edges lead to each block from the live blocks `reachable`
+/// marks.
+fn incoming_edges<'s>(draft: &Draft<'_, 's>, reachable: &[bool]) -> ArenaVec<'s, u32> {
+    let mut counts = ArenaVec::new_in(draft.scratch);
+    counts.resize(reachable.len(), 0_u32);
+    for block in draft.alive_blocks() {
+        if reachable[block.index()] {
+            for edge in draft.block(block).term.edges() {
+                counts[edge.target.index()] += 1;
+            }
+        }
+    }
+    counts
+}
+
+/// The blocks the answers cut off: reachable before them and not now. A
+/// block that was unreachable before is no answer's work and stays, and so
+/// does every block such a block still branches to, which it needs alive.
+fn cut_off<'s>(draft: &Draft<'_, 's>, before: &[bool]) -> ArenaVec<'s, bool> {
+    let now = draft.reachable();
+    let mut removed = ArenaVec::new_in(draft.scratch);
+    removed.resize(now.len(), false);
+    let mut kept = ArenaVec::new_in(draft.scratch);
+    for block in draft.alive_blocks() {
+        let index = block.index();
+        if now[index] {
+            continue;
+        }
+        if before[index] {
+            removed[index] = true;
+        } else {
+            kept.push(block);
+        }
+    }
+    while let Some(block) = kept.pop() {
+        for edge in draft.block(block).term.edges() {
+            if removed[edge.target.index()] {
+                removed[edge.target.index()] = false;
+                kept.push(edge.target);
+            }
+        }
+    }
+    removed
+}
+
+/// Whether `value` is one an answer changed. A value added after the
+/// answers began is none.
+fn is_decided(decided: &[bool], value: Value) -> bool {
+    decided.get(value.index()).copied().unwrap_or(false)
 }
 
 /// Whether an operand of `inst`, as the instruction was before any answer,
 /// is a value an answer changed. Only the instructions `fold` rewrites are
 /// asked.
 fn uses_decided(draft: &Draft<'_, '_>, inst: Inst, decided: &[bool]) -> bool {
-    let decided = |value: Value| decided[value.index()];
+    let decided = |value: Value| is_decided(decided, value);
     match *draft.inst(inst) {
         | InstData::Binary { args, .. } | InstData::IntCompare { args, .. } =>
             args.into_iter().any(decided),
@@ -184,10 +350,13 @@ fn uses_decided(draft: &Draft<'_, '_>, inst: Inst, decided: &[bool]) -> bool {
 /// Adds to `released` every value the blocks about to be removed use: the
 /// operands of their instructions and terminators and the arguments of
 /// their edges.
-fn release_unreachable<'s>(draft: &Draft<'_, 's>, released: &mut ArenaVec<'s, Value>) {
-    let reachable = draft.reachable();
+fn release_removed<'s>(
+    draft: &Draft<'_, 's>,
+    removed: &[bool],
+    released: &mut ArenaVec<'s, Value>,
+) {
     for block in draft.alive_blocks() {
-        if reachable[block.index()] {
+        if !removed[block.index()] {
             continue;
         }
         let data = draft.block(block);
