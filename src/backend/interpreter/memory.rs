@@ -183,6 +183,11 @@ const OBJECT_GAP: u64 = 16;
 const BASE_ALIGN: u64 = 16;
 /// The first base address; lower addresses, null among them, name nothing.
 const FIRST_ADDRESS: u64 = 0x1_0000;
+/// The address every object, function and label lies below. The addresses
+/// from here up belong to the machine, which makes return addresses of them
+/// (`Machine::return_address`): no pointer to an object, to its end or to a
+/// frame can equal one.
+pub(super) const ADDRESS_LIMIT: u64 = 1 << 63;
 
 impl<'a> Memory<'a> {
     /// Loads a value of type `ty` from `address`.
@@ -643,9 +648,12 @@ impl Memory<'_> {
             .next_address
             .checked_next_multiple_of(alignment)
             .ok_or(Fault::Unsupported(Unsupported::AddressSpace))?;
+        // Checked before the allocator's state changes, so a refused object
+        // leaves the addresses it would have taken unused.
         self.next_address = base
             .checked_add(size)
             .and_then(|end| end.checked_add(OBJECT_GAP))
+            .filter(|&next| next < ADDRESS_LIMIT)
             .ok_or(Fault::Unsupported(Unsupported::AddressSpace))?;
         let index = if let Some(&head) = self.free.get(&capacity) {
             let index = head as usize;
@@ -692,7 +700,8 @@ impl Memory<'_> {
     }
 
     /// The address the next allocation starts from. Addresses only grow, so
-    /// it separates every object allocated so far from every later one.
+    /// it separates every object allocated so far from every later one. It
+    /// is below [`ADDRESS_LIMIT`].
     pub(crate) const fn next_address(&self) -> u64 {
         self.next_address
     }
