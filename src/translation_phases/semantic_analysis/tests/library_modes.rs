@@ -498,7 +498,7 @@ fn clang_library_aliases_must_be_called_directly() {
     // alias or not and in any scope, leaves it Clang's builtin, which still
     // must be called directly; an unknown `__builtin_` name is an ordinary
     // function. GCC accepts each.
-    const DECLARED: [&str; 7] = [
+    let declared = [
         "int __builtin_vprintf(const char *, __builtin_va_list); void f(void) { \
          (void)&__builtin_vprintf; }",
         "void *__builtin_memcpy(void *, const void *, __SIZE_TYPE__); void f(void) { \
@@ -510,17 +510,17 @@ fn clang_library_aliases_must_be_called_directly() {
         "void f(void) { int __builtin_vprintf(const char *, __builtin_va_list); \
          (void)&__builtin_vprintf; }",
     ];
-    const ORDINARY: [&str; 2] = [
+    let ordinary = [
         "int __builtin_unknown_name(int); void f(void) { (void)&__builtin_unknown_name; }",
         "int __builtin_vprintf(const char *, __builtin_va_list); int f(__builtin_va_list l) { \
          return __builtin_vprintf(\"x\", l); }",
     ];
-    for source in DECLARED {
+    for source in declared {
         assert_eq!(error_count(source, gcc), 0, "{source}");
         let clang = identity(CompilerIdentity::Clang, CStandard::C17, true);
         assert_eq!(error_count(source, clang), 1, "{source}");
     }
-    for source in ORDINARY {
+    for source in ordinary {
         for compiler in [CompilerIdentity::Gcc, CompilerIdentity::Clang] {
             let configuration = identity(compiler, CStandard::C17, true);
             assert_eq!(
