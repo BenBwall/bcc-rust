@@ -67,8 +67,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     ///   value;
     /// - an element of a string literal at a constant index inside it;
     /// - `+ - ~ !`, a cast, and `* + - << >> < > <= >= == != & ^ |` of such
-    ///   operands, and `/` and `%` by a constant that is neither 0 nor -1, or
-    ///   of floating operands;
+    ///   operands, and `/` and `%` by a constant that is not 0 and, in a signed
+    ///   division, not -1, or of floating operands;
     /// - a comma of two such operands.
     ///
     /// Every subexpression's type is a real arithmetic type of at most 128
@@ -175,8 +175,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                         | BinaryOperator::BitwiseOr
                         | BinaryOperator::Comma => true,
                         | BinaryOperator::Division | BinaryOperator::Modulo =>
-                            self.integer_type(info.ty).is_none()
-                                || self.nonzero_divisor(right_expression),
+                            match self.integer_type(info.ty) {
+                                | None => true,
+                                | Some(operation) => self.safe_divisor(right_expression, operation),
+                            },
                         | _ => false,
                     };
                     if !allowed {
@@ -285,15 +287,24 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
     }
 
-    /// Whether `divisor` is an integer constant that is neither 0 nor -1,
-    /// so that dividing by it cannot trap whatever the dividend is.
-    /// C99: §6.5.5 paragraphs 5-6, p. 82; PDF p. 94.
-    fn nonzero_divisor(&self, divisor: &'tu Expression<'tu>) -> bool {
+    /// Whether `divisor` is an integer constant that, converted to the
+    /// division's type of `bits` bits and signedness `signed`, is not 0 and,
+    /// for a signed division, not -1, so that dividing by it cannot trap
+    /// whatever the dividend is: `INT_MIN / -1` overflows, and an unsigned
+    /// division never does. Lowering checks the `sdiv`, `srem`, `udiv` or
+    /// `urem` it emits by the same rule.
+    /// C99: §6.3.1.8 paragraph 1, pp. 44-45; PDF pp. 56-57 (the division's
+    /// type); §6.5.5 paragraphs 5-6, p. 82; PDF p. 94.
+    fn safe_divisor(&self, divisor: &'tu Expression<'tu>, (bits, signed): (u32, bool)) -> bool {
         let info = self.expression_info(divisor);
-        info.ice
-            && info.constant == ConstantClass::Arithmetic
-            && info
-                .integer
-                .is_some_and(|value| !(value.is_zero() || (value.signed && value.value == -1)))
+        if !info.ice || info.constant != ConstantClass::Arithmetic || !(1..=128).contains(&bits) {
+            return false;
+        }
+        let Some(value) = info.integer else {
+            return false;
+        };
+        let mask = u128::MAX >> (128 - bits);
+        let pattern = value.value.cast_unsigned() & mask;
+        pattern != 0 && !(signed && pattern == mask)
     }
 }

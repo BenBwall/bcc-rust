@@ -356,11 +356,11 @@ late (is_constant)                         early (the front end's answer)
   parameters, automatic objects, statics     `*p`, `p->m`, `a[i]`, an object with external
     without external linkage, members          linkage, a thread-local, volatile, atomic or
     of such structures, `"hi"[0]`              register object
-  + - ~ !  casts                             `/` and `%` by anything but a constant other than 0, -1
+  + - ~ !  casts                             `/` and `%` by anything but such a constant
   * + - << >> < > <= >= == != & ^ |          a variably modified type (`sizeof (int[n])`)
-  / % by a constant not 0 or -1,             a pointer, complex, 16-bit floating, `_Float128` or
-    or of floating operands                    wider-than-128-bit operand
-                                             a `weakref` object, whose address may be null
+  / % by a constant not 0 (nor -1 where      a pointer, complex, 16-bit floating, `_Float128` or
+    the division is signed),                   wider-than-128-bit operand
+    or of floating operands                  a `weakref` object, whose address may be null
   a comma of two such operands               any floating type where the floating environment is
                                                observable; everything under `-ftrapv`
 ```

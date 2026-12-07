@@ -476,6 +476,73 @@ int main(void) { return check(); }
         }
     }
 
+    /// A query of a division by a constant is answered late exactly when
+    /// the division cannot trap: not by 0, and for a signed division not by
+    /// -1, after the usual arithmetic conversions. Every pairing of the
+    /// dividend's and the divisor's integer type with each divisor lowers
+    /// without the lowering's check failing (a debug build panics on a
+    /// disagreement), and runs. Optimized, one query per pairing is true:
+    /// `x % 1`, which folds to 0.
+    #[test]
+    fn a_query_of_a_division_by_any_constant_lowers() {
+        const TYPES: [&str; 12] = [
+            "signed char",
+            "unsigned char",
+            "short",
+            "unsigned short",
+            "int",
+            "unsigned",
+            "long",
+            "unsigned long",
+            "long long",
+            "unsigned long long",
+            "__int128",
+            "unsigned __int128",
+        ];
+        const DIVISORS: [&str; 6] = ["0", "1", "-1", "2", "-2", "-1U"];
+        let mut source = String::from("int printf(const char *, ...);\n");
+        let mut calls = String::new();
+        for (dividend, dividend_type) in TYPES.iter().enumerate() {
+            for (divisor_index, divisor_type) in TYPES.iter().enumerate() {
+                for (constant_index, constant) in DIVISORS.iter().enumerate() {
+                    let name = format!("q{dividend}_{divisor_index}_{constant_index}");
+                    source.push_str(&format!(
+                        "__attribute__((noinline)) int {name}({dividend_type} x) {{ return \
+                         __builtin_constant_p(x / ({divisor_type})({constant})) + \
+                         __builtin_constant_p(x % ({divisor_type})({constant})); }}\n"
+                    ));
+                    calls.push_str(&format!("    sum += {name}(*volatile_seven);\n"));
+                }
+            }
+        }
+        source.push_str(&format!(
+            "static int seven = 7;\nint *volatile volatile_seven = &seven;\nint main(void) {{\n    \
+             int sum = 0;\n{calls}    printf(\"%d\\n\", sum);\n    return 0;\n}}\n"
+        ));
+        // Too long for an `--input` argument.
+        let path = std::env::temp_dir().join(format!("folds-divisions-{}.c", std::process::id()));
+        std::fs::write(&path, source).unwrap();
+        for (flags, printed) in [(&["--opt=none"][..], "0\n"), (&["--opt=bcc"], "144\n")] {
+            let interpreted = Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
+                .args(["--target=x86_64-unknown-linux-gnu", "-w", "--interpret"])
+                .args(flags)
+                .arg(&path)
+                .output()
+                .unwrap();
+            assert_eq!(
+                interpreted.status.code(),
+                Some(0),
+                "{flags:?} {interpreted:?}"
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&interpreted.stdout),
+                printed,
+                "{flags:?}"
+            );
+        }
+        std::fs::remove_file(&path).unwrap();
+    }
+
     /// Which operands the optimizer is asked about, each in a function
     /// inlined with a constant: arithmetic on parameters, the unit's own
     /// objects and their members is answered late (1); an operand whose

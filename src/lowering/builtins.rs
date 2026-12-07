@@ -372,8 +372,9 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
     /// addresses of stack slots and of string literals, non-volatile loads,
     /// comparisons,
     /// conversions and arithmetic, a division only by a constant that is
-    /// neither 0 nor -1. The operand of a late `__builtin_constant_p` is
-    /// such code by `Analyzer::speculatable_query_operand`.
+    /// not 0 and, if the division is signed, not -1. The operand of a late
+    /// `__builtin_constant_p` is such code by
+    /// `Analyzer::speculatable_query_operand`.
     fn speculatable_since(&self, (block, count): (crate::ir::Block, usize)) -> bool {
         use crate::ir::Entity as _;
         if self.draft.current() != block {
@@ -392,14 +393,17 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
     /// ([`Self::speculatable_since`]).
     fn speculatable_inst(&self, data: &InstData) -> bool {
         match *data {
+            // `INT_MIN / -1` overflows; an unsigned division by a nonzero
+            // constant never traps (`safe_divisor` in semantic analysis).
             | InstData::Binary {
-                opcode: Opcode::Sdiv | Opcode::Srem | Opcode::Udiv | Opcode::Urem,
+                opcode: opcode @ (Opcode::Sdiv | Opcode::Srem | Opcode::Udiv | Opcode::Urem),
+                ty,
                 args: [_, divisor],
                 ..
-            } => self
-                .draft
-                .constant(divisor)
-                .is_some_and(|divisor| divisor != 0 && divisor != -1),
+            } => self.draft.constant(divisor).is_some_and(|divisor| {
+                let bits = divisor.cast_unsigned() & ty.mask();
+                bits != 0 && (matches!(opcode, Opcode::Udiv | Opcode::Urem) || bits != ty.mask())
+            }),
             | InstData::Binary { opcode, .. } => opcode != Opcode::VaCopy,
             | InstData::Unary { opcode, .. } =>
                 opcode == Opcode::Fneg
