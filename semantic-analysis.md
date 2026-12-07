@@ -1433,42 +1433,82 @@ statement's own labels.
 
 GCC asks nothing of a graph. As it gimplifies a `switch` it reads the flat
 statement sequence the body became and looks at the statement left before each
-label, so `reachability/gcc_fallthrough.rs` reproduces GCC 13's lowering at
-`-O0` as far as the check reads it: an `if` as a conditional jump with
-artificial labels (and `shortcut_cond_expr`'s jumps for `&&` and `||`), loops
-with the body before the condition, a nested `switch` or a block with
-declarations as one scope, and an expression statement by its last evaluated
-part. A label warns when the statement before it may fall through or is a
-label a condition falls to, at that statement's or condition's place, with a
-note at the label; never when the label's statements begin with a jump (a
-`break`, a `goto`, a `return` without a value, a `while` or `for` loop), and
-code that cannot run counts like any other. GCC then checks that each
-`fallthrough` statement comes right before a `case` label, which no option
-controls, and rejects one outside every `switch` once it expands the
-functions. All of it is the middle end's, so it waits for the end of the unit,
-before what GCC says of the function's end, and `-fsyntax-only` says none of
-it.
+label, so `reachability/gcc_fallthrough/` reproduces GCC 14.2's lowering at
+`-O0` as far as the check reads it (`lowering.rs`, `expressions.rs`): an `if`
+as a conditional jump with artificial labels (and `shortcut_cond_expr`'s jumps
+for `&&` and `||`), loops with the body before the condition, a nested
+`switch` or a block with declarations as one scope, and an expression
+statement by its last evaluated part. GCC's front end folds before the
+gimplifier reads the tree, so a constant condition is decided first
+(`gcc_truth`): an arithmetic constant expression, an address that is never
+null, and what `!`, `&&`, `||` and `?:` make of those, with an operand that
+has no side effect dropped beside one that decides. `1 ? die() : g()` is
+`die()`, `0 && x` nothing, and `if (1 && c)` is `if (c)`; a conditional
+expression folded away leaves its operand at the conditional's place. A
+scope GCC ends in a `finally` ends in a statement with no place but the
+scope's: one that declares an array, a structure or a union (whose storage
+GCC marks dead there), a variable length array (after which it restores the
+stack) or an object with a `cleanup` function, whose `finally` begins after
+the declaration, so that the first label after it in the block has nothing
+before it to fall from. A variably modified type evaluates its bounds at the
+declarator, for a pointer or a `typedef` too. A statement expression among an
+expression's operands is a scope before the statement that reads its value.
 
-`reachability/fallthrough_comments.rs` holds the comments GCC takes for the
-statement, by the level of `-Wimplicit-fallthrough=`: the comment's whole text
-must match, and it marks only the label whose first token follows it with
-nothing but white space and other comments between. The text is read from the
-file between two adjacent parser tokens (`Context::text_before_token`), which
-the `'tu` arena keeps; nothing is lexed again, and a label a macro's expansion
-produced is never marked. Clang reads no comment.
+A label warns when the statement before it may fall through or is a label a
+condition falls to (`checking.rs`), at that statement's or condition's place,
+with a note at the label where it is spelled; never when the label's
+statements begin with a jump (a `break`, a `goto`, a `return` without a
+value, a `while` or `for` loop) or when nothing follows it in its sequence,
+as the last label of a `switch`, and code that cannot run counts like any
+other. GCC then checks that each `fallthrough` statement comes right before a
+`case` label, which no option controls: GCC 14 reads every one, where GCC 13
+stepped over the statement after one it removed and rejected a second in a
+row. It rejects one outside every `switch` once it expands the functions.
 
-Known differences: a `fallthrough` statement inside a statement expression is
-not read, so Clang's misplacement error for one is missing; Clang's note names
-`__attribute__((fallthrough))` or, from C23 on, `[[fallthrough]]`, and never
-the user's macro that spells it (`getLastMacroWithSpelling`); Clang's
-`-Wunreachable-code-fallthrough`, GCC's `-Wattributes` checks of the
-attribute's form (a parameter, a repeat, a missing `;`) and Clang's errors for
-an argument or for the attribute on a declaration are not reported; GCC's note
-for a label a macro wrote is placed at the invocation; and an expression
-statement with no side effect lowers to nothing, where GCC still loads a
-global operand (`*p;`) and warns at it. The lowering is GCC 13.3's, the
-version measured, on the assumption that GCC 14 lowers these statements the
-same way.
+All of it is the middle end's, so it waits for the end of the unit and
+`-fsyntax-only` says none of it. GCC gimplifies only what it emits
+(`emission.rs`): always a function that is not declared `inline`, a nested
+function and an external definition; never a C99 inline definition or GNU's
+`extern inline`; and a `static inline` function only when something it emits
+uses it, in an evaluated operand that no constant condition removes. The
+order is GCC's too: the functions it always emits in the order of their
+definitions, each followed by the `static inline` functions it is first to
+use, depth first. This is the `-O0` rule; with optimization GCC also drops an
+unused `static` function and emits an inline definition it inlines, which is
+not modeled.
+
+A comment GCC takes for the statement is read where comments are lexed
+(`preprocessor_tokenizer/scanning/fallthrough.rs`), from the text
+translation phases 1 and 2 left, so a trigraph or a spliced line inside it
+reads as GCC reads it. By the level the command line gives
+`-Wimplicit-fallthrough=`, the comment's whole text must match; it marks the
+next token of its file, a directive's `#` included, and a comment on a
+directive's line marks only a token of that line, so that a `#define` keeps
+the mark on its replacement list. The mark is a bit of the token's spacing
+byte (GCC's `PREV_FALLTHROUGH`): it travels through macro replacement with
+the token, as an argument's token or a body's, a `##` keeps its left
+operand's, and a macro name that is replaced loses it. Phase 7 records the
+marked tokens it hands the parser, and a label is exempt when its first token
+is one. No source text is read again, and a unit that reads no such comment
+(another identity, level 0 or 5, or `-E`) lexes as before. A pragma that
+turns the warning on sets no level: GCC hands its preprocessor the command
+line's once, so no comment counts in a unit the command line left the
+warning off in. Clang reads no comment.
+
+Known differences: Clang's note names `__attribute__((fallthrough))` or, from
+C23 on, `[[fallthrough]]`, and never the user's macro that spells it
+(`getLastMacroWithSpelling`); Clang's `-Wunreachable-code-fallthrough` is not
+reported. Of GCC's `-Wattributes` checks of the attribute's form, the
+parameter and the attribute on a declaration are reported, and a repeat or a
+missing `;` is not; its hard errors for arguments in the `[[...]]` spelling
+are not reported. GCC also keeps an object whose address is taken in memory,
+which is not modeled: a block that holds one and no array or structure warns
+at its last statement rather than at its `{`. An expression statement with no
+side effect lowers to nothing, where GCC still loads a global operand (`*p;`,
+`c && 1;`) and warns at it, and a compound literal's initialization is no
+statement. GCC folds a few more conditions than `gcc_truth` (`c - c`,
+`0 * c`, `c == c`, a comma that ends in a constant).
+
 
 #### Format strings
 

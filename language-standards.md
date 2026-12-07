@@ -4457,9 +4457,9 @@ the two analyses.
 
 | | GCC | Clang |
 | --- | --- | --- |
-| Enabled by | `-Wextra`, `-Wimplicit-fallthrough`, `-Wimplicit-fallthrough=1` to `5`, `-Werror=extra`, `-Werror=implicit-fallthrough` | `-Wimplicit-fallthrough`, `-Weverything`; not `-Wall` or `-Wextra` |
-| Disabled by | `-Wno-implicit-fallthrough` or `-Wimplicit-fallthrough=0`, before or after `-Wextra`; `-w` | `-Wno-implicit-fallthrough`, `-w` |
-| Level | `=N` says which comments count: any at 1, `falls?[ \t-]*thr(ough\|u)` at 2, the listed spellings at 3 (the default) and by case at 4, none at 5 | none; `=N` is an unknown warning option |
+| Enabled by | `-Wextra`, `-Wimplicit-fallthrough`, `-Wimplicit-fallthrough=1` to `5`, `-Werror=extra`, `-Werror=implicit-fallthrough`, `-Werror=implicit-fallthrough=1` to `5` | `-Wimplicit-fallthrough`, `-Weverything`; not `-Wall` or `-Wextra` |
+| Disabled by | `-Wno-implicit-fallthrough`, `-Wimplicit-fallthrough=0` or `-Werror=implicit-fallthrough=0`, before or after `-Wextra`; `-w` | `-Wno-implicit-fallthrough`, `-w` |
+| Level | `=N` says which comments count: any at 1, `falls?[ \t-]*thr(ough\|u)` at 2, the listed spellings at 3 and by case at 4, none at 5. The last option that names the warning sets it: the unnumbered forms and `-Wextra` (when no option of its own does) give 3, `-Werror=implicit-fallthrough=N` gives N, and `-Wno-error=implicit-fallthrough=N` names a level without setting one | none; `=N` is an unknown warning option |
 | Tag | `[-Wimplicit-fallthrough=]`, `[-Werror=implicit-fallthrough=]` | `[-Wimplicit-fallthrough]`, `[-Werror,-Wimplicit-fallthrough]` |
 | Words | `this statement may fall through` at the statement, `note: here` at the label | `unannotated fall-through between switch labels` at the label, with the notes `insert '__attribute__((fallthrough));' to silence this warning` (`[[fallthrough]];` from C23) and `insert 'break;' to avoid fall-through` |
 | Annotation | `__attribute__((fallthrough));`, `[[fallthrough]];`, `[[gnu::fallthrough]];`, or a comment | the same statements; `[[clang::fallthrough]]` is unknown in C, and no comment counts |
@@ -4469,10 +4469,24 @@ the two analyses.
 
 `#pragma GCC diagnostic` and `#pragma clang diagnostic` name the option as any
 other, read at the statement GCC reports and at the label Clang reports; a
-pragma naming `-Wextra` reaches it in GCC. A system header's labels are
-quiet. GCC's misplaced-statement warning is a `pedwarn` with no option:
-`-Werror` makes it an error tagged `[-Werror]`, and `-pedantic-errors` an
-error.
+pragma naming `-Wextra` reaches it in GCC. GCC's pragma may name the option
+with a level (`"-Wimplicit-fallthrough=2"`), which classifies the warning and
+sets no level: the comments that count are those of the command line's level,
+and none when the command line left the warning off. A system header's labels
+are quiet unless `-Wsystem-headers` asks for the warnings of system headers,
+as it does for every warning under both identities. GCC's misplaced-statement
+warning is a `pedwarn` with no option: `-Werror` makes it an error tagged
+`[-Werror]`, and `-pedantic-errors` an error.
+
+A comment counts for GCC wherever its mark reaches the label's first token:
+through a macro's replacement list or argument, a `##` whose left operand
+carries it, and an included file's own first label, but not across the end of
+a file or a directive. An annotation's form is checked as each compiler checks
+it: GCC warns of `__attribute__((fallthrough(1)))` (`-Wattributes`) and still
+takes it, ignores the attribute on a declaration, after a user's label, and in
+`[[fallthrough]];` as the body of an `if` or a loop; Clang rejects arguments
+and the attribute on a declaration or after a user's label. The `gcc` driver
+personality rejects a level outside 0 to 5 as GCC does.
 
 ## An address's truth in a constant (2026-11-07)
 
