@@ -70,6 +70,46 @@ fn changing_union_members_zeroes_the_new_member_in_all_stages() {
     }
 }
 
+/// GCC's cast to a union initializes the first member of the operand's
+/// type, qualifiers and typedefs aside, that is not a bit-field narrower
+/// than its declared type, which has a type of its own in GCC. A later
+/// designator for the bit-field then replaces the cast's bytes, as GCC 13
+/// and Clang 23 store them: each union reads 1.
+/// GNU extension: GCC manual, "Cast to a Union Type".
+const BIT_FIELD_CASTS: &str = r"
+typedef unsigned word;
+union B { unsigned b:1; unsigned n; };
+union C { unsigned b:1; const unsigned m; unsigned n; };
+union L { long l; unsigned b:4; unsigned n; };
+union T { unsigned b:1; word w; unsigned n; };
+struct H { union B u; union C c; union L l; union T t; } h = {
+    .u = (union B)0x11223344u, .u.b = 1, .c = (union C)0x11223344u, .c.b = 1,
+    .l = (union L)0x11223344u, .l.b = 1, .t = (union T)0x11223344u, .t.b = 1 };
+int main(void) {
+    return h.u.n != 1 || h.c.n != 1 || h.l.l != 1 || h.t.n != 1;
+}
+";
+
+#[test]
+fn a_gcc_union_cast_selects_no_narrower_bit_field_in_all_stages() {
+    for target in [Target::LinuxGnu, Target::WindowsGnu] {
+        let configuration = CompilerConfiguration::default()
+            .with_target(target)
+            .with_compiler_identity(CompilerIdentity::Gcc);
+        for (optimize, profile) in STAGES {
+            let actual = with_configured_module(
+                BIT_FIELD_CASTS,
+                target,
+                optimize,
+                profile,
+                configuration,
+                interpret,
+            );
+            assert_eq!(actual.0, 0, "{target:?} {optimize} {profile:?}");
+        }
+    }
+}
+
 #[test]
 fn changing_union_members_matches_native_execution() {
     let Some(target) = host() else {

@@ -4165,6 +4165,19 @@ differences:
   the object's image is all zero (`{ .a.b = { "" } }` is `sizeof` bytes of
   `.bss`); bcc keeps the terminator.
 
+GCC emits no bytes for a subobject of size zero, so it drops a string for a
+nested member below one, and bcc does too: in
+`struct O { char h; struct S { char z[0]; char a[]; } s; } x = { .h = 1, .s.a = "abc" };`
+`x` is the one byte of `h` in both (GCC 13.3 and 14.2), and the member has no
+elements. A differential probe of 647 generated initializers of the shapes
+below with a zero-length array before the member, or a one-byte member before
+the structure, found no difference in the emitted bytes of the 201 both
+accept; in 11 of them, whose string was dropped, GCC keeps the all-zero
+object in `.data` where bcc places it in `.bss`. Initializers where GCC's brace
+elision keeps an element for a zero-length array inside it ("excess elements
+in array initializer", then the string for that array) were left out: bcc
+moves on to the next member.
+
 The bytes and `sizeof` are otherwise GCC's: a differential probe of 13,520
 generated initializers (nesting to three levels, anonymous members, arrays,
 trailing members, unions of several such members; braced, brace-elided,

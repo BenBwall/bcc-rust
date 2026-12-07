@@ -108,6 +108,9 @@ pub(crate) struct SemanticTranslationUnit<'tu> {
     /// The C23 named constant subobject an expression designates, by the
     /// expression's identity; see [`Self::named_constant`].
     pub(super) named_constants:         ArenaMap<'tu, usize, super::ConstantPlace<'tu>>,
+    /// The member a cast to a union type initializes, by the cast's
+    /// identity; see [`Self::union_cast_member`].
+    pub(super) union_cast_members:      ArenaMap<'tu, usize, u32>,
     /// Error-severity diagnostics semantic analysis reported; warnings and
     /// diagnostics suppressed inside recovered syntax are not counted.
     pub(crate) errors:                  usize,
@@ -462,6 +465,18 @@ impl<'tu> SemanticTranslationUnit<'tu> {
         }
         self.named_constants
             .get(&std::ptr::from_ref(expression).addr())
+            .copied()
+    }
+
+    /// The index of the member the cast to a union type `cast` initializes:
+    /// GCC's first member whose type is compatible with the operand's and
+    /// that is not a bit-field narrower than its declared type, or Clang's
+    /// first compatible member. `None` for any other expression.
+    /// GNU extension: GCC manual, "Cast to a Union Type".
+    /// <https://gcc.gnu.org/onlinedocs/gcc/Cast-to-Union.html>
+    pub(crate) fn union_cast_member(&self, cast: &Expression<'tu>) -> Option<u32> {
+        self.union_cast_members
+            .get(&std::ptr::from_ref(cast).addr())
             .copied()
     }
 

@@ -917,8 +917,10 @@ element with an explicit cursor, a changed union `Select` becomes the reset
 zero leaf `CoverageIndex` expects, and a whole `Copy` forgets the selections
 inside it. A static `Copy` that a `Select` follows in the plan then selects
 the members its value does (a compound literal's or whole named constant's
-own plan, replayed, or a cast to a union), as GCC folds it into the object's
-constant: in `struct { union { int n; struct { short lo, hi; } s; } j; } o =
+own plan, replayed, or the member semantic analysis chose for a cast to a
+union, `SemanticTranslationUnit::union_cast_member`), as GCC folds it into
+the object's constant: in
+`struct { union { int n; struct { short lo, hi; } s; } j; } o =
 { .j = (union J){ .n = 1 }, .j.s.hi = 5 }` the selection of `s` zeroes the
 copied `n`, and selecting the same member keeps the copy's bytes. An
 automatic copy keeps its bytes for any member, as in Clang. Selections are

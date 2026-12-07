@@ -377,29 +377,21 @@ fn copied_selections<'tu, 's>(
                 | ExpressionType::Cast {
                     operand_expression, ..
                 } => {
-                    // Semantic analysis gives a cast an operation type only
-                    // for a cast to a union, the member's; GCC initializes
-                    // the first member of the operand's type.
+                    // The member semantic analysis chose: under GCC's rules
+                    // the first of the operand's type that is no narrower
+                    // bit-field, which a bit-field of that type may precede.
+                    let Some(index) = sema.union_cast_member(expression) else {
+                        return Ok(false);
+                    };
                     let Some(member) = sema
-                        .expression_info(expression)
-                        .and_then(|info| info.operation_type)
+                        .types
+                        .tag(ty)
+                        .zip(usize::try_from(index).ok())
+                        .and_then(|(tag, index)| tag.members.get().get(index))
+                        .map(|member| member.ty.unqualified())
                     else {
                         return Ok(false);
                     };
-                    let Some(index) = sema.types.tag(ty).and_then(|tag| {
-                        tag.members
-                            .get()
-                            .iter()
-                            .position(|candidate| candidate.ty.index == member.index)
-                    }) else {
-                        return Ok(false);
-                    };
-                    let index = u32::try_from(index).map_err(|_| {
-                        LoweringError::unsupported(
-                            Construct::Initializer,
-                            expression.source_vectors,
-                        )
-                    })?;
                     _ = selected.select(offset, ty.index, index);
                     _ = copied_selections(
                         sema,
