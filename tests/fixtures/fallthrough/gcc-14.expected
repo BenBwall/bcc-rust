@@ -408,6 +408,22 @@ label.h:1:1: note: here
 == options: -Wimplicit-fallthrough=5 | no comment
 2:39: warning: this statement may fall through [-Wimplicit-fallthrough=]
 3:2: note: here
+== options: -Wimplicit-fallthrough=0b1 | a level 3 comment
+
+== options: -Wimplicit-fallthrough=0b1 | any comment
+
+== options: -Wimplicit-fallthrough=0b1 | no comment
+2:39: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+== options: -Wimplicit-fallthrough=0b101 | a level 3 comment
+2:39: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+== options: -Wimplicit-fallthrough=0b101 | any comment
+2:39: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+== options: -Wimplicit-fallthrough=0b101 | no comment
+2:39: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
 == options: -Werror=implicit-fallthrough | a level 3 comment
 
 == options: -Werror=implicit-fallthrough | any comment
@@ -669,6 +685,15 @@ sys.h:2:44: note: here
 == pragma value: warning =0x3:
 5:38: warning: this statement may fall through [-Wimplicit-fallthrough=]
 6:2: note: here
+== pragma value: warning =0b0:
+
+== pragma value: warning =0b0: -Wextra
+
+== pragma value: error =0B101:
+5:38: error: this statement may fall through [-Werror=implicit-fallthrough=]
+6:2: note: here
+== pragma value: warning =0b2:
+4:9: error: argument to '-Wimplicit-fallthrough=' should be a non-negative integer
 == pragma value: warning =99999999999999999999:
 5:38: warning: this statement may fall through [-Wimplicit-fallthrough=]
 6:2: note: here

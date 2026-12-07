@@ -2128,15 +2128,20 @@ impl GroupMask {
 
 /// GCC's `integral_argument` for the value `text` of an option such as
 /// `-Wimplicit-fallthrough=`: decimal digits, or `0x` and hexadecimal
-/// ones, read as an unsigned 64-bit number that stops at its largest value
-/// (`strtoull`) and is then taken as a signed one. `None` for anything
-/// else, an empty value or a sign included, which GCC reports as no
-/// non-negative integer.
+/// ones, or `0b` and binary ones, read as an unsigned 64-bit number that
+/// stops at its largest value (`strtoull`) and is then taken as a signed
+/// one. `None` for anything else, an empty value, a sign, whitespace or a
+/// suffix included, which GCC reports as no non-negative integer.
 /// GCC 14, `integral_argument` in `opts-common.cc`.
 pub(crate) fn gcc_integral_argument(text: &str) -> Option<i64> {
-    let (digits, radix) = match text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
-        | Some(digits) if !text.bytes().all(|byte| byte.is_ascii_digit()) => (digits, 16),
-        | _ => (text, 10),
+    let (digits, radix) = if text.bytes().all(|byte| byte.is_ascii_digit()) {
+        (text, 10)
+    } else if let Some(digits) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
+        (digits, 16)
+    } else if let Some(digits) = text.strip_prefix("0b").or_else(|| text.strip_prefix("0B")) {
+        (digits, 2)
+    } else {
+        return None;
     };
     if digits.is_empty() || !digits.bytes().all(|byte| (byte as char).is_digit(radix)) {
         return None;

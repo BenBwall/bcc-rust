@@ -518,6 +518,8 @@ mod tests {
         &["-Wimplicit-fallthrough=2"],
         &["-Wimplicit-fallthrough=4"],
         &["-Wimplicit-fallthrough=5"],
+        &["-Wimplicit-fallthrough=0b1"],
+        &["-Wimplicit-fallthrough=0b101"],
         &["-Werror=implicit-fallthrough"],
         &["-Werror=implicit-fallthrough=0"],
         &["-Werror=implicit-fallthrough=1"],
@@ -860,6 +862,22 @@ mod tests {
             (
                 "warning =0x3",
                 &["warning \"-Wimplicit-fallthrough=0x3\""],
+                &[&[]],
+            ),
+            // `0b` and binary digits too: `=0b0` turns the warning off.
+            (
+                "warning =0b0",
+                &["warning \"-Wimplicit-fallthrough=0b0\""],
+                &[&[], &["-Wextra"]],
+            ),
+            (
+                "error =0B101",
+                &["error \"-Wimplicit-fallthrough=0B101\""],
+                &[&[]],
+            ),
+            (
+                "warning =0b2",
+                &["warning \"-Wimplicit-fallthrough=0b2\""],
                 &[&[]],
             ),
             (

@@ -984,3 +984,40 @@ fn gcc_options_of_their_own_take_every_form_in_argv_order() {
         assert_eq!(found, expected, "case {case}");
     }
 }
+
+/// GCC's `integral_argument` reads decimal, `0x` hexadecimal and `0b`
+/// binary digits, stops at the largest unsigned 64-bit value, and takes
+/// nothing else: no sign, space, suffix, octal or empty digits.
+#[test]
+fn gcc_integral_arguments_take_decimal_hexadecimal_and_binary() {
+    for (text, expected) in [
+        ("0", Some(0)),
+        ("007", Some(7)),
+        ("0x3", Some(3)),
+        ("0XaB", Some(0xab)),
+        ("0b0", Some(0)),
+        ("0B101", Some(5)),
+        ("0b10000000000000000000000000000000", Some(1 << 31)),
+        ("18446744073709551616", Some(-1)),
+        (
+            "0b11111111111111111111111111111111111111111111111111111111111111111",
+            Some(-1),
+        ),
+        ("", None),
+        ("0x", None),
+        ("0b", None),
+        ("0b2", None),
+        ("0b1a", None),
+        ("00b1", None),
+        ("0x1g", None),
+        ("0o1", None),
+        ("+1", None),
+        ("-1", None),
+        (" 1", None),
+        ("1 ", None),
+        ("1k", None),
+        ("1u", None),
+    ] {
+        assert_eq!(gcc_integral_argument(text), expected, "{text:?}");
+    }
+}
