@@ -427,11 +427,13 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             | Branch::Statement(statement) => self.gcc_lower_substatement(l, statement),
             | Branch::Expression(e) => self.gcc_lower_expression(l, e),
             | Branch::Nothing | Branch::Empty => {},
-            | Branch::Else {
-                condition,
-                at,
-                otherwise,
-            } => self.gcc_lower_if(l, at, Some(condition), Branch::Empty, Some(*otherwise)),
+            | Branch::Else(branch) => self.gcc_lower_if(
+                l,
+                branch.at,
+                Some(branch.condition),
+                Branch::Empty,
+                Some(*branch.otherwise),
+            ),
         }
     }
 
@@ -451,7 +453,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             | Branch::Statement(statement) => empty(statement),
             | Branch::Expression(e) => !self.computes_more(e, true),
             | Branch::Nothing | Branch::Empty => true,
-            | Branch::Else { .. } => false,
+            | Branch::Else(_) => false,
         }
     }
 
@@ -494,11 +496,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 right_expression,
             } = Self::without_parentheses(e).kind
         {
-            let inner = Branch::Else {
+            let inner = ElseBranch {
                 condition: right_expression,
                 at:        self.gcc_operator_place(Self::without_parentheses(e)),
                 otherwise: &otherwise,
             };
+            let inner = Branch::Else(&inner);
             self.gcc_lower_if(l, at, Some(left_expression), Branch::Nothing, Some(inner));
             return;
         }
@@ -783,9 +786,13 @@ pub(super) enum Branch<'a, 'tu> {
     Empty,
     /// `if (condition); else otherwise`, which `shortcut_cond_expr` makes
     /// of the right operand of an `||` that has no `then`.
-    Else {
-        condition: &'tu Expression<'tu>,
-        at:        GccLocation,
-        otherwise: &'a Self,
-    },
+    Else(&'a ElseBranch<'a, 'tu>),
+}
+
+/// The `if` of a [`Branch::Else`], apart so that the branch stays as small
+/// as its other forms.
+pub(super) struct ElseBranch<'a, 'tu> {
+    condition: &'tu Expression<'tu>,
+    at:        GccLocation,
+    otherwise: &'a Branch<'a, 'tu>,
 }
