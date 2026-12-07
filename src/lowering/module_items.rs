@@ -81,6 +81,7 @@ use crate::{
             ConstantClass,
             Definition,
             DefinitionKind,
+            FlexibleArray,
             FunctionRecord,
             Inlining,
             Integer,
@@ -169,10 +170,17 @@ pub(super) struct Unit<'a, 'tu, 'ir> {
     /// initializers join the explicit queue, never recursively lower syntax.
     compound_literals: ArenaMap<'a, usize, GlobalId>,
     /// Static objects to define: global, type, initializer and, for a
-    /// flexible array member the initializer fills, the array type with
-    /// room for every element it writes
-    /// ([`FlexibleArray`](crate::translation_phases::semantic_analysis::FlexibleArray)).
-    static_initializers: ArenaVec<'a, (GlobalId, TypeId, &'tu Initializer<'tu>, Option<TypeId>)>,
+    /// flexible array member the initializer fills, where the member
+    /// begins and the array type with room for every element it writes.
+    static_initializers: ArenaVec<
+        'a,
+        (
+            GlobalId,
+            TypeId,
+            &'tu Initializer<'tu>,
+            Option<FlexibleArray>,
+        ),
+    >,
     /// Next candidate for a string literal's internal symbol.
     next_string_suffix: u64,
     /// User names reserved before generating internal storage.
@@ -1507,7 +1515,7 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
                     global,
                     data.ty,
                     initializer,
-                    self.sema.flexible_array(binding).map(|array| array.written),
+                    self.sema.flexible_array(binding),
                 ));
                 self.define_static_initializers()?;
             },
@@ -1921,7 +1929,7 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
         ty: TypeId,
         size: u64,
         initializer: &'tu Initializer<'tu>,
-        flexible: Option<TypeId>,
+        flexible: Option<FlexibleArray>,
     ) -> Result<(ArenaVec<'a, u8>, ArenaVec<'a, Relocation>), LoweringError> {
         let tables = self.tables;
         let (leaves, _) =
@@ -1934,10 +1942,9 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
         // gives the member (§6.7.8p19). Those bytes are written into a
         // longer buffer, which the replacement zeroes, and cut off.
         let written = flexible
-            .and_then(|array| {
-                let member = self.sema.types.tag(ty)?.members.get().last()?;
-                let array = self.sema.types.layout(array)?;
-                usize::try_from(member.offset.checked_add(array.size)?).ok()
+            .and_then(|flexible| {
+                let array = self.sema.types.layout(flexible.written)?;
+                usize::try_from(flexible.offset.checked_add(array.size)?).ok()
             })
             .map_or(length, |written| written.max(length));
         // The initializer's bytes are held as one dense image, so an object

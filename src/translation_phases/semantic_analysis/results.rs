@@ -165,6 +165,9 @@ pub(crate) struct FlexibleArray {
     /// member writes, including those a later one overrides, at least as
     /// long as `completed`.
     pub(crate) written:   TypeId,
+    /// Where the member begins in the object: at the end of its own
+    /// structure or, under GCC's rules, of a structure nested in it.
+    pub(crate) offset:    u64,
 }
 
 /// A resolved declaration occurrence, retained in lexical traversal order.
@@ -400,7 +403,7 @@ impl<'tu> SemanticTranslationUnit<'tu> {
 
     /// The flexible array member that the initializer of static object
     /// `binding` initializes. The object's storage extends to the end of its
-    /// completed array; its type and `sizeof` stay the structure's.
+    /// completed array; its type and `sizeof` stay the object's.
     /// GNU extension: GCC manual, "Arrays of Length Zero".
     /// <https://gcc.gnu.org/onlinedocs/gcc/Zero-Length.html>
     pub(crate) fn flexible_array(&self, binding: usize) -> Option<FlexibleArray> {
@@ -422,8 +425,8 @@ impl<'tu> SemanticTranslationUnit<'tu> {
     fn flexible_extent(&self, binding: usize, array: TypeId) -> Option<u64> {
         let ty = self.bindings.get(binding)?.ty;
         let size = self.types.layout(ty)?.size;
-        let member = self.types.tag(ty)?.members.get().last()?;
-        let end = member.offset.checked_add(self.types.layout(array)?.size)?;
+        let offset = self.flexible_array(binding)?.offset;
+        let end = offset.checked_add(self.types.layout(array)?.size)?;
         Some(size.max(end))
     }
 

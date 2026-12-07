@@ -639,24 +639,24 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         count = count.max(cursor.root_index.saturating_add(1));
                     }
                     let mut own_flexible = false;
-                    if self
-                        .flexible_member(cursor.container, cursor.index)
-                        .is_some()
-                    {
+                    if let Some(member) = self.flexible_member(cursor.container, cursor.index) {
                         // Only the object's own list reaches its structure's
                         // member at the outermost level.
                         let own =
                             infer && cursor.parent.is_none() && cursor.container.index == ty.index;
-                        own_flexible = own && static_object;
                         let (empty, whole) = match element.initializer.kind {
                             | InitializerType::InitializerList(list) =>
                                 (list.elements.as_slice().is_empty(), true),
                             | InitializerType::AssignmentExpression(e) =>
                                 (false, self.whole_object_expression(target, e)),
                         };
+                        let offset = cursor.at.offset.checked_add(member.offset);
+                        let string = (own, element.initializer, whole);
+                        own_flexible = static_object
+                            && self.fills_flexible(ty, &cursor, offset, flexible, string);
                         self.enter_flexible_array(
                             target,
-                            own_flexible,
+                            own_flexible.then_some(offset).flatten(),
                             empty,
                             whole,
                             element.source_vectors,
@@ -681,7 +681,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                             if self.flexible_member(target, next_index).is_some() {
                                 self.enter_flexible_array(
                                     child,
-                                    false,
+                                    None,
                                     false,
                                     false,
                                     element.source_vectors,
@@ -1929,6 +1929,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 Some(FlexibleArray {
                     completed: array(extent.current),
                     written:   array(extent.written),
+                    offset:    extent.offset,
                 })
             },
             | _ => None,
@@ -2382,10 +2383,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     }
 
     /// An initializer reached the flexible array member of type `member`.
-    /// A static object may initialize its own structure's member (`own`),
-    /// and an empty list may initialize any, which Clang accepts as an
-    /// extension (`-Wgnu-flexible-array-initializer`); anything else is an
-    /// error. Starts counting the own member's elements in `flexible`. A
+    /// A static object may initialize its own structure's member, or under
+    /// GCC's rules a nested one with a string
+    /// ([`Self::nested_flexible_string`]): `own` is then the member's offset
+    /// in the object. An empty list may initialize any, which Clang accepts
+    /// as an extension (`-Wgnu-flexible-array-initializer`); anything else
+    /// is an error. Starts counting the own member's elements in `flexible`. A
     /// list or string that initializes the whole member (`whole`) overrides
     /// every earlier initializer of it (§6.7.8p19, p. 127; PDF p. 139), so
     /// the member's extent restarts, as in GCC and Clang; an element that
@@ -2395,13 +2398,13 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     fn enter_flexible_array(
         &mut self,
         member: TypeId,
-        own: bool,
+        own: Option<u64>,
         empty: bool,
         whole: bool,
         source: SourceVectors,
         flexible: &mut Option<FlexibleExtent>,
     ) {
-        if !own && !empty {
+        if own.is_none() && !empty {
             self.error(
                 SemanticErrorKind::FlexibleArrayInitializer,
                 source,
@@ -2415,7 +2418,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             "flexible array initialization",
             source,
         );
-        if own && let TypeKind::Array(element, _) = self.types.nodes[member.index] {
+        if let Some(offset) = own
+            && let TypeKind::Array(element, _) = self.types.nodes[member.index]
+        {
             let written = flexible.map_or(0, |extent| extent.written);
             let current = match flexible {
                 | Some(extent) if !whole => extent.current,
@@ -2423,9 +2428,84 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             };
             *flexible = Some(FlexibleExtent {
                 element,
+                offset,
                 current,
                 written,
             });
+        }
+    }
+
+    /// Whether the initializer `(own, initializer, whole)` of a static
+    /// object of type `root` gives elements to the flexible array member at
+    /// `offset`, reached at `cursor`: the object's `own` member, or a nested
+    /// one GCC lets a string initialize; and no other member than the one
+    /// `flexible` already counts.
+    fn fills_flexible(
+        &mut self,
+        root: TypeId,
+        cursor: &Current<'_>,
+        offset: Option<u64>,
+        flexible: Option<FlexibleExtent>,
+        (own, initializer, whole): (bool, &'tu Initializer<'tu>, bool),
+    ) -> bool {
+        offset.is_some_and(|offset| flexible.is_none_or(|extent| extent.offset == offset))
+            && (own || self.nested_flexible_string(root, cursor, initializer, whole))
+    }
+
+    /// Whether `initializer` is a string literal that GCC lets initialize a
+    /// flexible array member below the outermost level of a static object
+    /// of type `root`: the member of a structure that is itself a member,
+    /// at `cursor`. GCC's C front end checks only that no array holds the
+    /// structure (`process_init_element`: "initialization of flexible array
+    /// member in a nested context"), and refuses a brace-enclosed list there
+    /// (`pop_init_level`); it then emits the string where the member begins.
+    /// bcc also requires that nothing of the object follows the member,
+    /// since GCC writes the string over what does. Clang refuses every
+    /// nested initializer but an empty list.
+    /// GNU extension: GCC manual, "Arrays of Length Zero".
+    /// <https://gcc.gnu.org/onlinedocs/gcc/Zero-Length.html>
+    /// C99: §6.7.2.1 paragraph 16, p. 103; PDF p. 115.
+    fn nested_flexible_string(
+        &mut self,
+        root: TypeId,
+        cursor: &Current<'_>,
+        initializer: &'tu Initializer<'tu>,
+        whole: bool,
+    ) -> bool {
+        whole
+            && self.context.configuration.compiler_identity()
+                == crate::configuration::CompilerIdentity::Gcc
+            && matches!(
+                initializer.kind,
+                InitializerType::AssignmentExpression(e)
+                    if matches!(unparenthesized(e).kind, ExpressionType::StringLiteral(_))
+            )
+            && self.trailing_subobject(root, cursor.at.offset, cursor.container)
+    }
+
+    /// Whether the structure `container` at `offset` in an object of type
+    /// `ty` is that object or ends it: reached from it through the last
+    /// member of each structure and any member of each union, and never
+    /// through an array.
+    /// C99: §6.7.2.1 paragraphs 13-14, p. 103; PDF p. 115.
+    fn trailing_subobject(&self, ty: TypeId, offset: u64, container: TypeId) -> bool {
+        if ty.index == container.index {
+            return offset == 0;
+        }
+        let TypeKind::Tag(id) = self.types.nodes[ty.index] else {
+            return false;
+        };
+        let tag = &self.types.tags[id];
+        let members = tag.members.get();
+        let inside = |member: &Member| {
+            offset
+                .checked_sub(member.offset)
+                .is_some_and(|offset| self.trailing_subobject(member.ty, offset, container))
+        };
+        match tag.kind {
+            | TagKind::Struct => members.last().is_some_and(inside),
+            | TagKind::Union => members.iter().any(inside),
+            | TagKind::Enum => false,
         }
     }
 
@@ -3054,6 +3134,8 @@ struct ListWork<'tu, 's> {
 #[derive(Clone, Copy)]
 struct FlexibleExtent {
     element: TypeId,
+    /// Where the member begins in the object.
+    offset:  u64,
     current: u64,
     written: u64,
 }

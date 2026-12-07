@@ -1,12 +1,14 @@
 //! Initializing a flexible array member (GNU extension, #59): only a static
 //! object's own structure may, under the extension policy as in Clang's
 //! `-Wgnu-flexible-array-initializer`; elsewhere it is an error as in GCC
-//! and Clang.
+//! and Clang, except that GCC lets a string initialize the member of a
+//! structure nested in a static object.
 
 use super::*;
 use crate::configuration::{
     CStandard,
     CompilerConfiguration,
+    CompilerIdentity,
     ExtensionPolicy,
 };
 
@@ -249,4 +251,112 @@ static struct S { int n; char t[]; } shorter = { .t = \"hello\", .t = \"x\" };";
             assert_eq!(size("shorter"), Some(6));
         },
     );
+}
+
+/// The errors of `source` and the storage size recorded for each object
+/// whose initializer fills a flexible array member, under `identity`.
+fn nested(source: &str, identity: CompilerIdentity) -> (Vec<SemanticErrorKind>, Vec<u64>) {
+    let mut result = (Vec::new(), Vec::new());
+    with_configuration(
+        source,
+        CompilerConfiguration::new(CStandard::C11, ExtensionPolicy::Allow)
+            .with_compiler_identity(identity),
+        |context, s| {
+            for error in context.take_pending_errors() {
+                if let TranslationError::Semantic(e) = error {
+                    result.0.push(e.kind);
+                }
+            }
+            result.1 = (0..s.bindings.len())
+                .filter_map(|binding| s.flexible_object_size(binding))
+                .collect();
+        },
+    );
+    result
+}
+
+/// GCC 14 lets a string initialize the flexible array member of a
+/// structure nested in a static object (gcc.c-torture/execute/pr28865.c)
+/// and writes it where the member begins; the object keeps its type's size
+/// where the string fits and extends to the string's end where it does
+/// not. Clang 23 refuses each of these.
+#[test]
+fn gcc_strings_initialize_nested_flexible_array_members() {
+    const PRELUDE: &str = "struct A { int a; char b[]; }; union B { struct A a; char b[36]; }; ";
+    for (object, size) in [
+        // In a union member, inside the union (pr28865) and past it.
+        (
+            "union B o = { { 1, \"123456789012345678901234567890\" } };",
+            36,
+        ),
+        (
+            "union { struct A a; int x; } o = { { 3, \"0123456789\" } };",
+            15,
+        ),
+        // Designated, by brace elision, and empty.
+        (
+            "union { int x; struct A a; } o = { .a = { 4, \"xyz\" } };",
+            8,
+        ),
+        ("union B o = { 9, \"elided\" };", 36),
+        ("union B o = { { 1, \"\" } };", 36),
+        // At the end of a structure, and through both.
+        (
+            "struct { int n; struct A a; } o = { 5, { 6, \"nested\" } };",
+            15,
+        ),
+        (
+            "struct { int w; union B u; } o = { 7, { { 8, \"wrapped\" } } };",
+            40,
+        ),
+        (
+            "void f(void) { static union B o = { { 1, \"local\" } }; (void)o; }",
+            36,
+        ),
+    ] {
+        let source = format!("{PRELUDE}{object}");
+        assert_eq!(
+            nested(&source, CompilerIdentity::Gcc),
+            (vec![], vec![size]),
+            "{source}"
+        );
+        assert_eq!(
+            nested(&source, CompilerIdentity::Clang),
+            (vec![SemanticErrorKind::FlexibleArrayInitializer], vec![]),
+            "{source}"
+        );
+    }
+}
+
+/// What GCC 14 refuses of a nested flexible array member ("initialization
+/// of flexible array member in a nested context", "non-static
+/// initialization of a flexible array member"), and a member that other
+/// members follow, where GCC writes the string over them.
+#[test]
+fn gcc_refuses_other_nested_flexible_array_initializers() {
+    const PRELUDE: &str = "struct A { int a; char b[]; }; union B { struct A a; char b[36]; }; \
+                           struct I { int a; int b[]; }; ";
+    for object in [
+        // A brace-enclosed list with elements.
+        "union { struct I a; char c[4]; } o = { { 1, { 2, 3, 4 } } };",
+        "union B o = { { 1, { 'a', 'b' } } };",
+        // An array of the objects.
+        "union B o[2] = { { { 1, \"abc\" } }, { { 2, \"def\" } } };",
+        // Automatic storage.
+        "void f(void) { union B o = { { 1, \"auto\" } }; (void)o; }",
+        // Members after the structure.
+        "struct { struct A a; int n; } o = { { 2, \"mid\" }, 3 };",
+        "struct { union B u; int n; } o = { { { 2, \"mid\" } }, 3 };",
+    ] {
+        let source = format!("{PRELUDE}{object}");
+        let (errors, sizes) = nested(&source, CompilerIdentity::Gcc);
+        assert!(
+            !errors.is_empty()
+                && errors
+                    .iter()
+                    .all(|&kind| kind == SemanticErrorKind::FlexibleArrayInitializer),
+            "{source}: {errors:?}"
+        );
+        assert_eq!(sizes, [0_u64; 0], "{source}");
+    }
 }

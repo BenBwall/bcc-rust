@@ -668,7 +668,20 @@ reaches replaces only that element. Lowering writes the initializer into a
 buffer of the written extent and cuts it to the storage size. An empty list may
 initialize any flexible array member, as in Clang; any other initializer of
 one, in an automatic object, a compound literal or a nested structure, is an
-error. A designator naming the member takes only a brace-enclosed list or a
+error, with one exception under the GCC identity: a string literal may
+initialize the member of a structure nested in a static object
+(`union { struct A a; char b[40]; } u = { { 1, "text" } };`,
+gcc.c-torture's `pr28865`), with or without the inner braces and through a
+designator. GCC's C front end refuses there only a structure held by an
+array and a brace-enclosed list with elements ("initialization of flexible
+array member in a nested context") and writes the string where the member
+begins; bcc also requires that no member follow the structure in the
+object, since GCC writes the string over what follows. `FlexibleArray`
+records the member's offset in the object, so the storage size is the
+larger of the object's size and the string's end: the union's own size in
+`pr28865`, more where the string runs past the object, where GCC emits the
+bytes but leaves the symbol's size at `sizeof`. Clang refuses each of
+these, as bcc does under its identity. A designator naming the member takes only a brace-enclosed list or a
 string literal ("flexible array requires brace-enclosed initializer"), and a
 designator into its elements is an error at that designator ("designator into
 flexible array member subobject"), both with Clang's note at the member.

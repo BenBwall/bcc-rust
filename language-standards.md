@@ -4131,6 +4131,31 @@ level, and Clang and bcc at `-O2` through LLVM, where at `-O0` both call
 the runtime, whose last bit differs. GCC also folds a constant call in a
 static initializer, which Clang and bcc refuse as no constant.
 
+## A string for a nested flexible array member (2026-12-07)
+
+GCC accepts a string literal as the initializer of a flexible array member
+below the outermost level of a static object; Clang accepts only the
+object's own member. Probed with GCC 14.4 and Clang 23.1.5, for
+`struct A { int a; char b[]; };`:
+
+| | GCC 14 | Clang 23 |
+| --- | --- | --- |
+| `union { struct A a; char b[36]; } u = { { 1, "text" } };` (pr28865) | accepted; `-Wpedantic` "initialization of a flexible array member" | "initialization of flexible array member is not allowed" |
+| the same by brace elision (`{ 1, "text" }`), by a designator (`.a = { 1, "text" }`), in a structure's last member, in a union in a union, in a `static` local | accepted | error |
+| a string longer than the enclosing object | accepted; the bytes are emitted past the symbol, whose size stays `sizeof` | error |
+| a brace-enclosed list with elements (`{ { 1, { 'a' } } }`) | "initialization of flexible array member in a nested context" | error |
+| an array of such objects | the same error | error |
+| an automatic object | "non-static initialization of a flexible array member" | error |
+| a structure that members follow (`struct { struct A a; int n; }`) | accepted, and the string overwrites what follows (the assembly has a negative `.zero`) | error |
+| a flexible array member directly in a union | error in GCC 14 ("flexible array member in union"), accepted from GCC 15 | accepted |
+
+Under the GCC identity bcc accepts the first three rows and gives the
+object the larger of its type's size and the string's end, so the symbol
+covers the bytes GCC emits past it; it refuses the others, including the
+structure that members follow. Under the other identities every row but
+the last stays an error. A flexible array member directly in a union is
+accepted under every identity, as before.
+
 ## Variably modified members (2026-10-31)
 
 GCC accepts a structure or union member of variably modified type in block
