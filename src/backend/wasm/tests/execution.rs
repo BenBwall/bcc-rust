@@ -35,7 +35,10 @@ use crate::{
         lower_translation_unit_with_locals,
         parse_translation_unit,
     },
-    target::Target,
+    target::{
+        CodeOptions,
+        Target,
+    },
     translation_phases::Context,
     util::bump::Bump,
 };
@@ -101,8 +104,8 @@ pub(crate) fn compile_configured<T: Send>(
         let link = |runtime: &[crate::ir::Module<'_>]| {
             let mut units = vec![&diagnosed.module];
             units.extend(runtime.iter());
-            let compiled =
-                wasm::compile(&units, 1, target, &arena).map_err(|error| error.to_string())?;
+            let compiled = wasm::compile(&units, 1, target, configuration.code_options(), &arena)
+                .map_err(|error| error.to_string())?;
             Ok(with(&compiled))
         };
         if target == Target::Wasm32Wasi {
@@ -665,6 +668,81 @@ int main(void) {
     }
 }
 
+/// `-fno-jump-tables` leaves a dense `switch` to the comparison chain, as
+/// the pinned Clang's WebAssembly code generator does, for `i32` and `i64`
+/// scrutinees alike, and the program computes what it does through
+/// `br_table`. GCC manual, "Code Gen Options".
+#[test]
+fn no_jump_tables_compares_the_cases_of_a_dense_switch() {
+    let source = r"
+int pick(int x) {
+    switch (x) {
+    case 0: return 10;
+    case 1: return 20;
+    case 2: return 31;
+    case 3: return 47;
+    default: return 5;
+    }
+}
+int wide(long long x) {
+    switch (x) {
+    case 0x100000000: return 1;
+    case 0x100000001: return 2;
+    case 0x100000002: return 3;
+    case 0x100000003: return 4;
+    default: return 0;
+    }
+}
+int main(void) {
+    int sum = 0;
+    for (int i = -2; i < 7; i++) sum += pick(i) + wide(0x100000000 + i);
+    return sum;
+}";
+    let configured = |target, no_jump_tables| {
+        CompilerConfiguration::default()
+            .with_target(target)
+            .with_gnu_extensions(true)
+            .with_code_options(CodeOptions {
+                no_jump_tables,
+                ..CodeOptions::default()
+            })
+    };
+    for optimize in [false, true] {
+        // Freestanding, so that the text holds no function of the runtime,
+        // whose tables the option leaves alone.
+        let tables = |no_jump_tables| {
+            let configuration = configured(Target::Wasm32Unknown, no_jump_tables);
+            compile_configured(source, configuration, optimize, |compiled| {
+                let mut text = String::new();
+                compiled.write_text(&mut text).unwrap();
+                text.matches("br_table").count()
+            })
+            .unwrap()
+        };
+        // One per function, and more where the optimizer copied one into
+        // `main`.
+        assert!(tables(false) >= 2, "optimize {optimize}");
+        assert_eq!(tables(true), 0, "optimize {optimize}");
+        if !node_available() {
+            eprintln!("note: node is not on the path; skipping the WebAssembly switch runs");
+            continue;
+        }
+        for no_jump_tables in [false, true] {
+            let configuration = configured(Target::Wasm32Wasi, no_jump_tables);
+            let bytes = compile_configured(source, configuration, optimize, |compiled| {
+                compiled.bytes.to_vec()
+            })
+            .unwrap();
+            let run = run("switches", &bytes);
+            assert_eq!(
+                run.status, 143,
+                "optimize {optimize}, no tables {no_jump_tables}: {}",
+                run.stderr
+            );
+        }
+    }
+}
+
 /// The runtime is compiled once per thread, and the kept modules link to
 /// the same module a fresh build of the runtime does.
 #[test]
@@ -686,10 +764,16 @@ fn cached_runtime_matches_a_fresh_build() {
         let program = compile_module(source, &arena);
         let mut units = vec![&program];
         units.extend(runtime.iter());
-        wasm::compile(&units, 1, Target::Wasm32Wasi, &arena)
-            .unwrap()
-            .bytes
-            .to_vec()
+        wasm::compile(
+            &units,
+            1,
+            Target::Wasm32Wasi,
+            CodeOptions::default(),
+            &arena,
+        )
+        .unwrap()
+        .bytes
+        .to_vec()
     });
     assert_eq!(cached, fresh);
 }
@@ -747,7 +831,8 @@ fn machine_entries_are_refused_by_name() {
         );
         let arena = Bump::new();
         let module = crate::ir::parse_module(&arena, &text).unwrap();
-        let error = super::super::compile(&[&module], 1, Target::Wasm32Wasi, &arena)
+        let code = CodeOptions::default();
+        let error = super::super::compile(&[&module], 1, Target::Wasm32Wasi, code, &arena)
             .err()
             .expect("the module must be refused")
             .to_string();

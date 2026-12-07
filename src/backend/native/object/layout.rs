@@ -324,10 +324,33 @@ impl<'a> Object<'a> {
             if let Some(base) = expression.subtract {
                 let base_id = self.symbol(base);
                 let base = self.symbols[base_id];
-                if symbol.section.is_none() || symbol.section != base.section {
+                if symbol.section.is_some() && symbol.section == base.section {
+                    value += i128::from(symbol.value) - i128::from(base.value);
+                } else if kind == 10
+                    && symbol.section.is_some()
+                    && base.section == Some(section)
+                    && self.sections[section].kind != 8
+                {
+                    // A jump table entry: a label of another section minus
+                    // one of this section. This field lies a known distance
+                    // from the subtracted label, so the difference is the
+                    // label's distance from the field plus that, which is a
+                    // PC-relative relocation, as MC resolves it
+                    // (`MCAssembler::evaluateFixup` for a fixup whose
+                    // subtracted symbol is in the fixup's section).
+                    value += i128::from(offset) - i128::from(base.value);
+                    self.sections[section].relocs.push(Reloc {
+                        offset,
+                        symbol: id,
+                        kind: 2,
+                        addend: i64::try_from(value)
+                            .map_err(|_| Error("relocation addend exceeds 64 bits"))?,
+                        named: false,
+                    });
+                    value = 0;
+                } else {
                     return Err(Error("label difference outside one section"));
                 }
-                value += i128::from(symbol.value) - i128::from(base.value);
             } else if matches!(kind, 2 | 4)
                 && resolvable(self.coff, symbol)
                 && !explicit_plt
