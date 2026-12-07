@@ -3198,7 +3198,12 @@ of many such functions builds its records in linear time.
 
 A direct call passes the record as the chain, last among the fixed
 arguments; a call through another type goes indirect with the chained
-signature. Taking a nested function's address gives a trampoline in the
+signature. GNU `noinline`, `noipa` and `always_inline` bind a nested
+function as they bind any other: lowering copies them to its IR function,
+whose calls bcc's inliner then keeps or LLVM's always-inliner expands, as
+GCC does (before 2026-12-07 they were dropped, and `--opt=bcc` expanded a
+`noinline` nested function into its caller). Taking a nested function's
+address gives a trampoline in the
 frame of the function that defines it, as GCC builds one, so it lives as long
 as that frame even when a sibling returns it. A function inside the definer
 uses the definer's trampoline area, which the definer fills on entry, once
