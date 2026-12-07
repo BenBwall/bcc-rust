@@ -1471,6 +1471,18 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     };
                     Some(Value::Integer(self.wide.convert(folded, bits, signed)))
                 },
+                | BuiltinOperation::UnsignedAbs => {
+                    let Value::Integer(value) = self.evaluate_value(*arguments.first()?, depth)?
+                    else {
+                        return None;
+                    };
+                    let result = self.signature_type(id.descriptor().signature.result);
+                    let TypeKind::Scalar(result) = self.types.nodes[result.index] else {
+                        return None;
+                    };
+                    let (bits, _) = self.types.target.integer(result)?;
+                    Some(Value::Integer(value.unsigned_abs(bits)))
+                },
                 | BuiltinOperation::Bswap(bits) => {
                     let Value::Integer(value) = self.evaluate_value(*arguments.first()?, depth)?
                     else {

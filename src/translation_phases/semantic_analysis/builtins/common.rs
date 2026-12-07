@@ -284,6 +284,20 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     info.constant = ConstantClass::Arithmetic;
                 }
             },
+            // GCC folds a constant operand; the result is the magnitude in
+            // the unsigned type, so the most negative value has one too.
+            | CommonBuiltin::UnsignedAbs => {
+                let value = self.expression_info(args[0]);
+                if value.constant == ConstantClass::Arithmetic
+                    && let Some(integer) = value.integer
+                    && let TypeKind::Scalar(scalar) = self.types.nodes[result.index]
+                    && let Some((bits, _)) = self.types.target.integer(scalar)
+                {
+                    info.integer = Some(integer.unsigned_abs(bits));
+                    info.ice = value.ice;
+                    info.constant = ConstantClass::Arithmetic;
+                }
+            },
             | CommonBuiltin::Constant => {
                 info.integer = Some(self.constant_query_integer(args[0]));
                 info.runtime_query = self.constant_query_differs_at_runtime(args[0]);

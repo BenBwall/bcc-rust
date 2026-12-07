@@ -50,14 +50,15 @@ pub(super) struct Contract {
 }
 
 /// A standard format function: its name, its kind, its format parameter,
-/// whether it takes `...` (or a `va_list` last) and whether its first
-/// parameter is a stream.
+/// whether it takes `...` (or a `va_list` last), whether its first
+/// parameter is a stream, and whether only GCC knows it.
 struct Library {
     name:     &'static str,
     kind:     FormatKind,
     format:   usize,
     variadic: bool,
     stream:   bool,
+    gcc:      bool,
 }
 
 const fn library(
@@ -73,6 +74,22 @@ const fn library(
         format,
         variadic,
         stream,
+        gcc: false,
+    }
+}
+
+/// A format function only GCC has as a builtin: glibc's `printf_unlocked`
+/// and `fprintf_unlocked` (`DEF_EXT_LIB_BUILTIN` with
+/// `ATTR_FORMAT_PRINTF_*` in GCC 14's `builtins.def`), which Clang 23 does
+/// not know.
+const fn gcc_library(name: &'static str, format: usize, stream: bool) -> Library {
+    Library {
+        name,
+        kind: FormatKind::Printf,
+        format,
+        variadic: true,
+        stream,
+        gcc: true,
     }
 }
 
@@ -96,6 +113,8 @@ const LIBRARY: &[Library] = &[
     library("vfscanf", FormatKind::Scanf, 1, false, true),
     library("vsscanf", FormatKind::Scanf, 1, false, false),
     library("strftime", FormatKind::Unchecked, 2, false, false),
+    gcc_library("printf_unlocked", 0, false),
+    gcc_library("fprintf_unlocked", 1, true),
 ];
 
 impl<'tu> Analyzer<'_, 'tu, '_> {
@@ -135,10 +154,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             }
             let name = self.context.string_cache.at(data.name.name);
             if let Some(name) = name.strip_prefix("__builtin_") {
-                return LIBRARY
-                    .iter()
-                    .find(|library| library.name == name)
-                    .map(library_contract);
+                return self.library_format(name).map(library_contract);
             }
             if data.linkage != Linkage::External
                 || !self.context.configuration.hosted()
@@ -150,7 +166,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             {
                 return None;
             }
-            let library = LIBRARY.iter().find(|library| library.name == name)?;
+            let library = self.library_format(name)?;
             return self
                 .library_shape(data.ty, library)
                 .then(|| library_contract(library));
@@ -165,10 +181,16 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             .string_cache
             .at(name.name)
             .strip_prefix("__builtin_")?;
+        self.library_format(name).map(library_contract)
+    }
+
+    /// The standard format function `name`, where the compiler bcc stands
+    /// for knows it.
+    fn library_format(&self, name: &str) -> Option<&'static Library> {
+        let gcc = self.context.configuration.compiler_identity() == CompilerIdentity::Gcc;
         LIBRARY
             .iter()
-            .find(|library| library.name == name)
-            .map(library_contract)
+            .find(|library| library.name == name && (gcc || !library.gcc))
     }
 
     /// The `format` attribute of the function pointer a call's callee

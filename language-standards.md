@@ -4528,3 +4528,36 @@ GCC's and Clang's other words for a constant of more than four characters; GCC's
 `int x = L'ab';`, which bcc refuses as Clang does; `_Decimal64 d = 1.0dd;`, whose
 constant bcc has no type for; Clang's `-Wunused-value` on a comma, which #284
 adds; and its `-Wdeprecated-non-prototype`.
+
+## Stream output and `uabs` builtins (2026-12-07)
+
+GCC 15's torture suite calls library builtins bcc had no descriptor for,
+so lowering refused them as unknown. Probed with GCC 14.4 and Clang 23.1.5:
+
+| | GCC 14 | Clang 23 |
+| --- | --- | --- |
+| `__builtin_fprintf`, `__builtin_vprintf`, `__builtin_vfprintf`, `__builtin_vsprintf`, `__builtin_vsnprintf` | builtins | builtins |
+| `__builtin_fputs`, `__builtin_fputc`, `__builtin_putc`, `__builtin_fwrite`, `__builtin_imaxabs`, and `__builtin_NAME_unlocked` for `printf`, `fprintf`, `puts`, `putchar`, `putc`, `fputc`, `fputs`, `fwrite` | builtins | "use of unknown builtin" |
+| `__builtin_uabs`, `__builtin_ulabs`, `__builtin_ullabs`, `__builtin_uimaxabs` | GCC 15 only; undeclared in GCC 14 | "use of unknown builtin" |
+| a stream parameter | `void *`: `__builtin_fprintf (0, "x")` needs no header, any object pointer converts | `FILE *`: an error before `FILE` is declared (`-Wbuiltin-requires-header`) |
+| undeclared `fprintf`, `vfprintf`, `fwrite` | implicit declaration with the builtin's type | with `FILE` declared, "call to undeclared library function"; without, an ordinary `int ()` |
+| undeclared `fputs`, `fputc`, `putc`, `imaxabs` | implicit declaration with the builtin's type | an ordinary `int ()` |
+| undeclared `fputs_unlocked` and the other `_unlocked` names | builtins in `gnu` modes (`DEF_EXT_LIB_BUILTIN`) | an ordinary `int ()` |
+| `-fno-builtin`, `-ffreestanding` | the ordinary names are plain identifiers; the `__builtin_` aliases stay | the same |
+| a conflicting or `static` declaration of one of the names | the declaration's own function (`-Wbuiltin-declaration-mismatch`) | the declaration's own function |
+| `-Wformat` | checks `printf_unlocked` and `fprintf_unlocked` too | does not know them |
+
+bcc follows each column under that identity. The GCC-only aliases are
+`Feature::GccOnlyBuiltins`; `builtins::gcc_name` keeps the ordinary names
+from being library functions under the other identities. The `uabs` family
+is registered although bcc claims GCC 14, since GCC 15's suite uses it and
+no program can define a reserved name; the ordinary names `uabs`, `ulabs`,
+`ullabs` and `uimaxabs` (C2y) stay the program's. Each alias is a call of
+the library function of its name, except the `uabs` family, which is
+computed inline and folds a constant operand; glibc has no
+`printf_unlocked`, `fprintf_unlocked` or `puts_unlocked`, so a call of
+those aliases links only where the program defines the function, as with
+GCC. Not reproduced: GCC's `-Wbuiltin-declaration-mismatch` and Clang's
+`-Wbuiltin-requires-header` and `-Wincompatible-library-redeclaration`
+warnings themselves, GCC's folding of `printf_unlocked ("")` and the like
+to nothing, and its `-Wnonnull` on a null stream.

@@ -63,6 +63,7 @@ pub(crate) use index::{
 };
 pub(crate) use library::{
     extension_name,
+    gcc_name,
     ordinary,
 };
 pub(crate) use math::computes_without_errno;

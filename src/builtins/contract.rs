@@ -137,6 +137,9 @@ pub(crate) struct Signature {
 pub(crate) enum SignatureType {
     Scalar(Scalar),
     Size,
+    /// The target's `intmax_t`, or `uintmax_t` when `true`.
+    /// C99: §7.18.1.5, p. 257; PDF p. 269.
+    IntMax(bool),
     Unsigned(u8),
     Pointer(Scalar, bool),
     /// The target's `__builtin_va_list` as a parameter: adjusted to a
@@ -350,6 +353,13 @@ pub(crate) enum BuiltinOperation {
     GenericBit(GenericBit),
     Float(FloatOperation, Option<Scalar>),
     Bswap(u32),
+    /// GCC 15's `__builtin_uabs`, `__builtin_ulabs`, `__builtin_ullabs` and
+    /// `__builtin_uimaxabs`: the absolute value of the signed operand in the
+    /// unsigned type of its width, which holds that of the most negative
+    /// value too. GNU extension: GCC manual, "Library Builtins";
+    /// the functions are C2y's.
+    /// <https://gcc.gnu.org/onlinedocs/gcc/Library-Builtins.html>
+    UnsignedAbs,
     /// GCC and Clang `__builtin_powi`, `__builtin_powif` and
     /// `__builtin_powil`: the base, of this type, raised to the `int`
     /// exponent by repeated squaring, as libgcc's `__powidf2` and LLVM's

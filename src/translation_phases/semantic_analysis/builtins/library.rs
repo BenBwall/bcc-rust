@@ -25,18 +25,19 @@ impl Analyzer<'_, '_, '_> {
         name: Identifier,
     ) -> Option<(TypeId, crate::util::string_cache::StringCacheId)> {
         let spelling = self.context.string_cache.at(name.name);
-        if !self.library_name(spelling)
-            || (crate::builtins::extension_name(spelling)
-                && !self.context.configuration.gnu_extensions())
-        {
-            return None;
-        }
-        let Some(descriptor) = crate::builtins::ordinary(spelling) else {
-            let sized = sized_atomic(spelling)?;
+        if !self.library_builtin_name(spelling) {
+            let sized = sized_atomic(spelling).filter(|_| self.library_name(spelling))?;
             let ty = self.sized_atomic_type(sized)?;
             let text = self.type_spelling(ty, false).unwrap_or_default();
             return Some((ty, self.context.string_cache.intern(text)));
-        };
+        }
+        let descriptor = crate::builtins::ordinary(spelling)?;
+        // Clang declares a stream function implicitly only once `FILE` is
+        // declared; before that the call declares `int ()`, as for any
+        // other undeclared name (`-Wbuiltin-requires-header`).
+        if !self.stream_prototype_available(descriptor) {
+            return None;
+        }
         let signature = descriptor.signature;
         let variadic = signature.variadic;
         let ty = self.descriptor_type(descriptor);
@@ -89,14 +90,19 @@ impl Analyzer<'_, '_, '_> {
 
     /// Whether a function declaration of the ordinary name `spelling` can
     /// declare a library builtin, as an implicit declaration of it would
-    /// ([`Self::implicit_library_type`]).
+    /// ([`Self::implicit_library_type`]): a hosted library name that the
+    /// options leave a builtin, in a GNU mode if it is a POSIX or BSD one,
+    /// and under GCC's identity if only GCC knows it
+    /// ([`crate::builtins::gcc_name`]).
     pub(in crate::translation_phases::semantic_analysis) fn library_builtin_name(
         &self,
         spelling: &str,
     ) -> bool {
+        let configuration = self.context.configuration;
         self.library_name(spelling)
-            && (!crate::builtins::extension_name(spelling)
-                || self.context.configuration.gnu_extensions())
+            && (!crate::builtins::extension_name(spelling) || configuration.gnu_extensions())
+            && (!crate::builtins::gcc_name(spelling)
+                || configuration.accepts(crate::configuration::Feature::GccOnlyBuiltins))
             && crate::builtins::ordinary(spelling).is_some()
     }
 
@@ -167,12 +173,18 @@ impl Analyzer<'_, '_, '_> {
         match pattern {
             | T::Scalar(scalar) => scalar.spelling(),
             | T::Size => self.types.target.size_t.spelling(),
+            | T::IntMax(false) => self.types.target.intmax_t.spelling(),
+            | T::IntMax(true) => self.types.target.uintmax_t.spelling(),
             | T::Pointer(Scalar::Char, false) => "char *",
             | T::Pointer(Scalar::Char, true) => "const char *",
             | T::Pointer(_, false) => "void *",
             | T::Pointer(_, true) => "const void *",
             | T::Unsigned(_) => "unsigned long long",
             | T::VaList => "va_list",
+            | T::File
+                if self.context.configuration.compiler_identity()
+                    == crate::configuration::CompilerIdentity::Gcc =>
+                "void *",
             | T::File => "FILE *",
             | T::Vector(..)
             | T::VectorPointer(..)

@@ -2467,7 +2467,20 @@ Lookup first respects a visible user binding. `BindingOrigin` then distinguishes
 `OpaqueIntrinsic` bindings.
 Unknown reserved names keep opaque signatures. Plain implicit alloca is GNU-only;
 ordinary implicit library names are hosted-only. Reserved library aliases keep
-their signatures in freestanding mode. The fabs/fabsf/fabsl aliases share the
+their signatures in freestanding mode. The stream output functions follow
+each compiler's own table: `__builtin_fprintf` and the `v*printf` aliases
+exist for both identities; `__builtin_fputs`, `__builtin_fputc`,
+`__builtin_putc`, `__builtin_fwrite`, `__builtin_imaxabs`, the `_unlocked`
+forms and GCC 15's `__builtin_uabs`, `__builtin_ulabs`, `__builtin_ullabs`
+and `__builtin_uimaxabs` (computed inline, since no C library has the
+functions yet) for GCC only. GCC types a stream parameter `void *`
+(`BT_FILEPTR`), so its aliases and its implicit declaration of `fprintf`
+need no `<stdio.h>`; Clang forms `FILE *` from the file-scope `FILE`
+typedef, rejects the alias without one ("requires inclusion of the header
+<stdio.h>") and then declares an undeclared `fprintf`, `vfprintf` or
+`fwrite` as `int ()` like any other name. `fputs`, `fputc`, `putc`,
+`imaxabs` and the `_unlocked` functions are library builtins of GCC alone
+(`builtins::gcc_name`), the last only in a GNU mode. The fabs/fabsf/fabsl aliases share the
 registry's double/float/long-double contracts; host implementations remain backend
 capabilities.
 

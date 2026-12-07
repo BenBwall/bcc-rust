@@ -236,6 +236,7 @@ pub(crate) struct DefaultHost<'a> {
 
 impl Host for DefaultHost<'_> {
     fn provides(&self, name: &str) -> bool {
+        let name = self.locking_name(name);
         HOST_FUNCTIONS.contains(&name)
             || complex::provides(name)
             || complex::basic_provides(name)
@@ -256,6 +257,10 @@ impl Host for DefaultHost<'_> {
         // Standard output written by any function follows a `freopen`; a
         // function that writes it implicitly fails when that write does.
         let before = self.output.len();
+        let call = HostCall {
+            name: self.locking_name(call.name),
+            ..call
+        };
         let mut result = self.dispatch(call, memory);
         // A `write` to the console put its bytes before what `stdout` holds,
         // and write-outs that went elsewhere left the output buffer.
@@ -334,6 +339,25 @@ impl Host for DefaultHost<'_> {
 }
 
 impl DefaultHost<'_> {
+    /// The function that does what `name` does here: glibc's and musl's
+    /// `_unlocked` stream functions are the locking ones in a program of
+    /// one thread. glibc has no `printf_unlocked`, `fprintf_unlocked` or
+    /// `puts_unlocked`, though GCC has builtins of those names.
+    /// POSIX.1-2017 `getc_unlocked`; glibc manual, "Streams and Threads".
+    fn locking_name<'n>(&self, name: &'n str) -> &'n str {
+        if matches!(self.target, Target::WindowsGnu | Target::WindowsMsvc) {
+            return name;
+        }
+        match name {
+            | "fputc_unlocked" => "fputc",
+            | "fputs_unlocked" => "fputs",
+            | "fwrite_unlocked" => "fwrite",
+            | "putc_unlocked" => "putc",
+            | "putchar_unlocked" => "putchar",
+            | _ => name,
+        }
+    }
+
     fn dispatch(
         &mut self,
         call: HostCall<'_>,
@@ -596,9 +620,9 @@ impl DefaultHost<'_> {
                     RuntimeValue::Int(value.unsigned_abs())
                 }
             },
-            // C99 §7.20.6.1: `labs` and `llabs` of the most negative value
-            // are undefined.
-            | "labs" | "llabs" => {
+            // C99 §7.20.6.1 and §7.8.2.1: `labs`, `llabs` and `imaxabs` of
+            // the most negative value are undefined.
+            | "labs" | "llabs" | "imaxabs" => {
                 let ty = call.result.unwrap_or(Type::I64);
                 let value = super::arithmetic::sext(ty, integer(arg(0))?);
                 if value == -(1_i128 << (ty.bits() - 1)) {
@@ -1059,8 +1083,9 @@ fn external_type(
         | T::Scalar(S::Short | S::UnsignedShort) => Type::I16,
         | T::Scalar(S::Int | S::UnsignedInt) => Type::I32,
         | T::Scalar(S::Long | S::UnsignedLong) if long_width == 32 => Type::I32,
-        | T::Scalar(S::Long | S::UnsignedLong | S::LongLong | S::UnsignedLongLong) | T::Size =>
-            Type::I64,
+        | T::Scalar(S::Long | S::UnsignedLong | S::LongLong | S::UnsignedLongLong)
+        | T::Size
+        | T::IntMax(_) => Type::I64,
         | T::Scalar(S::Int128 | S::UnsignedInt128) => Type::I128,
         | T::Scalar(S::Float) => Type::F32,
         | T::Scalar(S::Double) => Type::F64,

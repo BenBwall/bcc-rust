@@ -39,6 +39,15 @@ mod tests {
         matches_the_claimed_compiler("array_compound_literals.c");
     }
 
+    /// `__builtin_fprintf` and the `v*printf` builtins both compilers
+    /// have, and GCC's `__builtin_fputs`, `__builtin_fputc`,
+    /// `__builtin_putc`, `__builtin_fwrite`, `__builtin_imaxabs` and
+    /// `_unlocked` forms.
+    #[test]
+    fn stream_builtins_match_the_claimed_compiler() {
+        matches_the_claimed_compiler("stream_builtins.c");
+    }
+
     /// Floating constants converted out of an integer type's range in
     /// static initializers store each compiler's saturated value.
     #[test]

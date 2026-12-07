@@ -1065,6 +1065,18 @@ impl Integer {
         .cast_value(self.value)
     }
 
+    /// The absolute value of `self`, converted to the signed type of `bits`
+    /// bits, in the unsigned type of that width, which holds the magnitude
+    /// of the most negative value too (GCC 15's `__builtin_uabs`).
+    pub(super) fn unsigned_abs(self, bits: u32) -> Self {
+        let magnitude = self.cast(bits, true).value.unsigned_abs();
+        #[expect(
+            clippy::cast_possible_wrap,
+            reason = "A magnitude of at most 2^127 is reinterpreted, then cast to the width."
+        )]
+        Self::int(magnitude as i128).cast(bits, false)
+    }
+
     /// Whether this value belongs to a bit-precise type wider than 128
     /// bits, whose arithmetic takes [`super::WideIntegers`].
     pub(crate) const fn wide(self) -> bool {

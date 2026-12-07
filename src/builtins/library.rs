@@ -196,6 +196,96 @@ pub(super) const BUILTINS: &[BuiltinDescriptor] = &[
         &[A::value(C::Parameter(T::Scalar(S::Double)))],
     ),
     descriptor(
+        Id::LibraryFprintf,
+        "__builtin_fprintf",
+        "fprintf",
+        Signature {
+            result:     T::Scalar(S::Int),
+            parameters: &[T::File, T::Pointer(S::Char, true)],
+            prototype:  true,
+            variadic:   true,
+        },
+        &[
+            A::value(C::Parameter(T::File)),
+            A::value(C::Parameter(T::Pointer(S::Char, true))),
+        ],
+    ),
+    gcc_descriptor(
+        Id::LibraryFprintfUnlocked,
+        "__builtin_fprintf_unlocked",
+        "fprintf_unlocked",
+        Signature {
+            result:     T::Scalar(S::Int),
+            parameters: &[T::File, T::Pointer(S::Char, true)],
+            prototype:  true,
+            variadic:   true,
+        },
+        &[
+            A::value(C::Parameter(T::File)),
+            A::value(C::Parameter(T::Pointer(S::Char, true))),
+        ],
+    ),
+    gcc_descriptor(
+        Id::LibraryFputc,
+        "__builtin_fputc",
+        "fputc",
+        Signature {
+            result:     T::Scalar(S::Int),
+            parameters: &[T::Scalar(S::Int), T::File],
+            prototype:  true,
+            variadic:   false,
+        },
+        &[
+            A::value(C::Parameter(T::Scalar(S::Int))),
+            A::value(C::Parameter(T::File)),
+        ],
+    ),
+    gcc_descriptor(
+        Id::LibraryFputcUnlocked,
+        "__builtin_fputc_unlocked",
+        "fputc_unlocked",
+        Signature {
+            result:     T::Scalar(S::Int),
+            parameters: &[T::Scalar(S::Int), T::File],
+            prototype:  true,
+            variadic:   false,
+        },
+        &[
+            A::value(C::Parameter(T::Scalar(S::Int))),
+            A::value(C::Parameter(T::File)),
+        ],
+    ),
+    gcc_descriptor(
+        Id::LibraryFputs,
+        "__builtin_fputs",
+        "fputs",
+        Signature {
+            result:     T::Scalar(S::Int),
+            parameters: &[T::Pointer(S::Char, true), T::File],
+            prototype:  true,
+            variadic:   false,
+        },
+        &[
+            A::value(C::Parameter(T::Pointer(S::Char, true))),
+            A::value(C::Parameter(T::File)),
+        ],
+    ),
+    gcc_descriptor(
+        Id::LibraryFputsUnlocked,
+        "__builtin_fputs_unlocked",
+        "fputs_unlocked",
+        Signature {
+            result:     T::Scalar(S::Int),
+            parameters: &[T::Pointer(S::Char, true), T::File],
+            prototype:  true,
+            variadic:   false,
+        },
+        &[
+            A::value(C::Parameter(T::Pointer(S::Char, true))),
+            A::value(C::Parameter(T::File)),
+        ],
+    ),
+    descriptor(
         Id::LibraryFree,
         "__builtin_free",
         "free",
@@ -206,6 +296,52 @@ pub(super) const BUILTINS: &[BuiltinDescriptor] = &[
             variadic:   false,
         },
         &[A::value(C::Parameter(T::Pointer(S::Void, false)))],
+    ),
+    gcc_descriptor(
+        Id::LibraryFwrite,
+        "__builtin_fwrite",
+        "fwrite",
+        Signature {
+            result:     T::Size,
+            parameters: &[T::Pointer(S::Void, true), T::Size, T::Size, T::File],
+            prototype:  true,
+            variadic:   false,
+        },
+        &[
+            A::value(C::Parameter(T::Pointer(S::Void, true))),
+            A::value(C::Parameter(T::Size)),
+            A::value(C::Parameter(T::Size)),
+            A::value(C::Parameter(T::File)),
+        ],
+    ),
+    gcc_descriptor(
+        Id::LibraryFwriteUnlocked,
+        "__builtin_fwrite_unlocked",
+        "fwrite_unlocked",
+        Signature {
+            result:     T::Size,
+            parameters: &[T::Pointer(S::Void, true), T::Size, T::Size, T::File],
+            prototype:  true,
+            variadic:   false,
+        },
+        &[
+            A::value(C::Parameter(T::Pointer(S::Void, true))),
+            A::value(C::Parameter(T::Size)),
+            A::value(C::Parameter(T::Size)),
+            A::value(C::Parameter(T::File)),
+        ],
+    ),
+    gcc_descriptor(
+        Id::LibraryImaxabs,
+        "__builtin_imaxabs",
+        "imaxabs",
+        Signature {
+            result:     T::IntMax(false),
+            parameters: &[T::IntMax(false)],
+            prototype:  true,
+            variadic:   false,
+        },
+        &[A::value(C::Parameter(T::IntMax(false)))],
     ),
     descriptor(
         Id::LibraryIndex,
@@ -527,6 +663,48 @@ pub(super) const BUILTINS: &[BuiltinDescriptor] = &[
         },
         &[A::value(C::Parameter(T::Pointer(S::Char, true)))],
     ),
+    gcc_descriptor(
+        Id::LibraryPrintfUnlocked,
+        "__builtin_printf_unlocked",
+        "printf_unlocked",
+        Signature {
+            result:     T::Scalar(S::Int),
+            parameters: &[T::Pointer(S::Char, true)],
+            prototype:  true,
+            variadic:   true,
+        },
+        &[A::value(C::Parameter(T::Pointer(S::Char, true)))],
+    ),
+    gcc_descriptor(
+        Id::LibraryPutc,
+        "__builtin_putc",
+        "putc",
+        Signature {
+            result:     T::Scalar(S::Int),
+            parameters: &[T::Scalar(S::Int), T::File],
+            prototype:  true,
+            variadic:   false,
+        },
+        &[
+            A::value(C::Parameter(T::Scalar(S::Int))),
+            A::value(C::Parameter(T::File)),
+        ],
+    ),
+    gcc_descriptor(
+        Id::LibraryPutcUnlocked,
+        "__builtin_putc_unlocked",
+        "putc_unlocked",
+        Signature {
+            result:     T::Scalar(S::Int),
+            parameters: &[T::Scalar(S::Int), T::File],
+            prototype:  true,
+            variadic:   false,
+        },
+        &[
+            A::value(C::Parameter(T::Scalar(S::Int))),
+            A::value(C::Parameter(T::File)),
+        ],
+    ),
     descriptor(
         Id::LibraryPutchar,
         "__builtin_putchar",
@@ -539,10 +717,34 @@ pub(super) const BUILTINS: &[BuiltinDescriptor] = &[
         },
         &[A::value(C::Parameter(T::Scalar(S::Int)))],
     ),
+    gcc_descriptor(
+        Id::LibraryPutcharUnlocked,
+        "__builtin_putchar_unlocked",
+        "putchar_unlocked",
+        Signature {
+            result:     T::Scalar(S::Int),
+            parameters: &[T::Scalar(S::Int)],
+            prototype:  true,
+            variadic:   false,
+        },
+        &[A::value(C::Parameter(T::Scalar(S::Int)))],
+    ),
     descriptor(
         Id::LibraryPuts,
         "__builtin_puts",
         "puts",
+        Signature {
+            result:     T::Scalar(S::Int),
+            parameters: &[T::Pointer(S::Char, true)],
+            prototype:  true,
+            variadic:   false,
+        },
+        &[A::value(C::Parameter(T::Pointer(S::Char, true)))],
+    ),
+    gcc_descriptor(
+        Id::LibraryPutsUnlocked,
+        "__builtin_puts_unlocked",
+        "puts_unlocked",
         Signature {
             result:     T::Scalar(S::Int),
             parameters: &[T::Pointer(S::Char, true)],
@@ -959,6 +1161,79 @@ pub(super) const BUILTINS: &[BuiltinDescriptor] = &[
         },
         &[A::value(C::Parameter(T::Scalar(S::Int)))],
     ),
+    descriptor(
+        Id::LibraryVfprintf,
+        "__builtin_vfprintf",
+        "vfprintf",
+        Signature {
+            result:     T::Scalar(S::Int),
+            parameters: &[T::File, T::Pointer(S::Char, true), T::VaList],
+            prototype:  true,
+            variadic:   false,
+        },
+        &[
+            A::value(C::Parameter(T::File)),
+            A::value(C::Parameter(T::Pointer(S::Char, true))),
+            A::value(C::Parameter(T::VaList)),
+        ],
+    ),
+    descriptor(
+        Id::LibraryVprintf,
+        "__builtin_vprintf",
+        "vprintf",
+        Signature {
+            result:     T::Scalar(S::Int),
+            parameters: &[T::Pointer(S::Char, true), T::VaList],
+            prototype:  true,
+            variadic:   false,
+        },
+        &[
+            A::value(C::Parameter(T::Pointer(S::Char, true))),
+            A::value(C::Parameter(T::VaList)),
+        ],
+    ),
+    descriptor(
+        Id::LibraryVsnprintf,
+        "__builtin_vsnprintf",
+        "vsnprintf",
+        Signature {
+            result:     T::Scalar(S::Int),
+            parameters: &[
+                T::Pointer(S::Char, false),
+                T::Size,
+                T::Pointer(S::Char, true),
+                T::VaList,
+            ],
+            prototype:  true,
+            variadic:   false,
+        },
+        &[
+            A::value(C::Parameter(T::Pointer(S::Char, false))),
+            A::value(C::Parameter(T::Size)),
+            A::value(C::Parameter(T::Pointer(S::Char, true))),
+            A::value(C::Parameter(T::VaList)),
+        ],
+    ),
+    descriptor(
+        Id::LibraryVsprintf,
+        "__builtin_vsprintf",
+        "vsprintf",
+        Signature {
+            result:     T::Scalar(S::Int),
+            parameters: &[
+                T::Pointer(S::Char, false),
+                T::Pointer(S::Char, true),
+                T::VaList,
+            ],
+            prototype:  true,
+            variadic:   false,
+        },
+        &[
+            A::value(C::Parameter(T::Pointer(S::Char, false))),
+            A::value(C::Parameter(T::Pointer(S::Char, true))),
+            A::value(C::Parameter(T::VaList)),
+        ],
+    ),
 ];
 
 pub(crate) fn ordinary(name: &str) -> Option<&'static BuiltinDescriptor> {
@@ -979,8 +1254,16 @@ pub(crate) fn extension_name(name: &str) -> bool {
         "bcmp"
             | "bcopy"
             | "bzero"
+            | "fprintf_unlocked"
+            | "fputc_unlocked"
+            | "fputs_unlocked"
+            | "fwrite_unlocked"
             | "index"
             | "mempcpy"
+            | "printf_unlocked"
+            | "putc_unlocked"
+            | "putchar_unlocked"
+            | "puts_unlocked"
             | "rindex"
             | "stpcpy"
             | "stpncpy"
@@ -990,6 +1273,15 @@ pub(crate) fn extension_name(name: &str) -> bool {
             | "strndup"
             | "strnlen"
     )
+}
+
+/// Whether the ordinary name `name` is a library builtin of GCC alone:
+/// Clang 23's `Builtins.td` has no `fputc`, `fputs`, `putc` or `imaxabs`
+/// and none of the `_unlocked` stream functions, so an undeclared call of
+/// one is an ordinary implicit declaration there, of `int ()`.
+/// C99: §6.5.2.2p6, p. 71; PDF p. 83.
+pub(crate) fn gcc_name(name: &str) -> bool {
+    matches!(name, "fputc" | "fputs" | "imaxabs" | "putc") || name.ends_with("_unlocked")
 }
 
 /// A memory alias that executes as a copy or fill
@@ -1010,7 +1302,9 @@ const fn memory_descriptor(
 
 /// A library alias only GCC has: Clang 23 rejects `__builtin_aligned_alloc`,
 /// `__builtin_strnlen` and the `<ctype.h>` aliases as unknown builtins,
-/// though it knows the ordinary names as library functions.
+/// though it knows the ordinary names as library functions; of the stream
+/// functions it knows `fwrite` so, and the others not at all
+/// ([`gcc_name`]).
 const fn gcc_descriptor(
     id: Id,
     spelling: &'static str,
