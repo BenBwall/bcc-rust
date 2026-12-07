@@ -51,7 +51,12 @@ in each spelling, comments, macros, nested switches, labels, blocks with
 arrays, variable length arrays and `cleanup` objects) was compared, one body
 per unit, with GCC 14.2 and Clang 23.1.5: bcc's fallthrough diagnostics
 differ from GCC's in 43 bodies and from Clang's in 6 (1,087 and 77 before
-the GCC model followed GCC's folding, scopes and comment marks). What is left is a
+the GCC model followed GCC's folding, scopes and comment marks; the same 43
+and 6 on 2026-12-07 after the unit-wide value and the lowering order). 26 of
+the 43 are bodies GCC rejects with a syntax error (a comment or an empty
+macro as the only statement of an `if`) and still warns in after its
+recovery. What is left is a label inside a branch GCC would otherwise fold
+away (`if (1) ... else case 4:`), a
 declaration right after a `case` label in a block GCC ends in a `finally`
 (its labels are then inside the `try`), a `fallthrough` statement in a block
 with a variable length array, an `if` with a constant condition before the
