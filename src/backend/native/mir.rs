@@ -96,6 +96,8 @@ pub(crate) struct MFunction<'a> {
     /// Each IR block label with the block its address names: the labeled
     /// block, or a landing block that assigns its parameters first.
     pub(crate) labels:           ArenaVec<'a, (u32, MBlock)>,
+    /// The table of each [`MInst::JmpTable`], by its `table` index.
+    pub(crate) tables:           ArenaVec<'a, JumpTable<'a>>,
     /// The IR symbols the function reaches through their GOT entry or
     /// `.refptr` stub, possibly repeated.
     pub(crate) indirect_symbols: ArenaVec<'a, Symbol>,
@@ -128,6 +130,7 @@ impl<'a> MFunction<'a> {
             keep_frame_ptr:   false,
             indirect:         ArenaVec::new_in(arena),
             labels:           ArenaVec::new_in(arena),
+            tables:           ArenaVec::new_in(arena),
             indirect_symbols: ArenaVec::new_in(arena),
             asm:              ArenaVec::new_in(arena),
             tracks_sources:   false,
@@ -178,6 +181,7 @@ impl<'a> MFunction<'a> {
         let last = self.blocks[block.index()].insts.last();
         let indirect = match last {
             | Some(&MInst::JmpIndirect { dests, .. }) => &self.indirect[dests as usize][..],
+            | Some(&MInst::JmpTable { table, .. }) => &self.tables[table as usize].targets[..],
             | _ => &[],
         };
         last.into_iter()
@@ -271,6 +275,25 @@ impl<'a> MFunction<'a> {
         for (_, block) in &mut self.labels {
             *block = map(*block);
         }
+        // A table whose jump was in a block left out is left empty: its
+        // other blocks may be gone too, and nothing reads it.
+        let mut used = ArenaVec::with_capacity_in(self.tables.len(), arena);
+        used.resize(self.tables.len(), false);
+        for data in &self.blocks {
+            if let Some(&MInst::JmpTable { table, .. }) = data.insts.last() {
+                used[table as usize] = true;
+            }
+        }
+        for (table, used) in self.tables.iter_mut().zip(used) {
+            if used {
+                for block in &mut table.targets {
+                    *block = map(*block);
+                }
+            } else {
+                table.targets.clear();
+                table.entries.clear();
+            }
+        }
     }
 
     /// Records that `vreg` would like the register `other` has.
@@ -280,6 +303,23 @@ impl<'a> MFunction<'a> {
             *hint = Some(other);
         }
     }
+}
+
+/// The jump table of a dense `switch`: entry `i` leads where the scrutinee
+/// minus the table's lowest case is `i`. The emitter writes each entry as
+/// the 32-bit distance of its block from the table, which is what GCC and
+/// LLVM write for position-independent code, so the table needs no
+/// load-time relocation and lives in a read-only section.
+pub(crate) struct JumpTable<'a> {
+    /// The blocks the table leads to, each once when selection makes it.
+    /// These are the successors of the block the jump ends, and unlike an
+    /// [`MInst::JmpIndirect`]'s they may be replaced: an edge to one gets a
+    /// block of its own by naming that block here.
+    pub(crate) targets: ArenaVec<'a, MBlock>,
+    /// Each entry's block, as an index into `targets`. Empty once the
+    /// block that jumps through the table is dropped as unreachable
+    /// ([`MFunction::relayout`]); the table is then not written.
+    pub(crate) entries: ArenaVec<'a, u32>,
 }
 
 /// A block's instructions; the last is a terminator.
@@ -714,6 +754,8 @@ pub(crate) enum Base {
     /// The address of the function's IR block label with this index,
     /// `.LBA…(%rip)`. GNU extension: GCC "Labels as Values".
     Label(u32),
+    /// An entry of [`MFunction::tables`], `.LJTI…(%rip)`.
+    JumpTable(u32),
     /// `sym@GOTTPOFF(%rip)`: the GOT entry holding a thread-local symbol's
     /// offset from the thread pointer (ELF initial-exec model).
     GotTpoff(SymbolRef),
@@ -1346,6 +1388,12 @@ pub(crate) enum MInst {
         target: Reg,
         dests:  u32,
     },
+    /// `jmpq *target`, where `target` is the address of one of the blocks
+    /// of [`MFunction::tables`] entry `table`, read from that table.
+    JmpTable {
+        target: Reg,
+        table:  u32,
+    },
     /// `dst ←` the thread pointer: `%fs:0` on ELF, the TEB's
     /// `ThreadLocalStoragePointer` (`%gs:0x58`) on Windows.
     ThreadPointer {
@@ -1591,7 +1639,8 @@ impl MInst {
                 visit(base, Role::Use);
                 visit(dst, Role::Def);
             },
-            | Self::JmpIndirect { target, .. } => visit(target, Role::Use),
+            | Self::JmpIndirect { target, .. } | Self::JmpTable { target, .. } =>
+                visit(target, Role::Use),
             | Self::XStore { dst, src, .. } => {
                 memory(dst, &mut visit);
                 visit(src, Role::Use);
@@ -1774,7 +1823,7 @@ impl MInst {
     }
 
     /// The blocks a direct branch may transfer control to; an indirect
-    /// jump's are in [`MFunction::successors`].
+    /// jump's and a jump table's are in [`MFunction::successors`].
     pub(crate) fn successors(&self) -> impl Iterator<Item = MBlock> {
         let (first, second) = match *self {
             | Self::Jmp { target } => (Some(target), None),

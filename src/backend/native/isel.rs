@@ -50,6 +50,7 @@ mod half;
 mod memory;
 mod quad;
 mod stack;
+pub(in crate::backend::native) mod switch;
 mod vector;
 mod wide;
 mod x87;
@@ -133,6 +134,7 @@ pub(crate) fn select<'a>(
     selector.pic = options.pic;
     selector.indirect_returns_twice = options.indirect_returns_twice;
     selector.avx = options.avx;
+    selector.jump_tables = options.jump_tables;
     selector.func.tracks_sources = options.track_sources;
     for (_, slot) in body.stack_slots() {
         // An object aligned above the stack's 16 bytes gets room to round
@@ -307,8 +309,8 @@ fn lay_out_added_blocks<'a>(
 #[derive(Clone, Copy)]
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "Shared-library code, returns-twice calls, source notes and frame pointers are \
-              independent options."
+    reason = "Shared-library code, returns-twice calls, source notes, frame pointers and jump \
+              tables are independent options."
 )]
 pub(crate) struct SelectOptions {
     /// Whether the code is for a shared library (ELF `-fpic` or `-fPIC`),
@@ -326,6 +328,10 @@ pub(crate) struct SelectOptions {
     /// Whether the function's features include AVX, so that its 16-byte
     /// vector instructions take their VEX forms (`isel/vector.rs`).
     pub(crate) avx:                    bool,
+    /// Whether a dense `switch` may jump through a table
+    /// (`isel/switch.rs`); `-fno-jump-tables` clears it. GCC manual, "Code
+    /// Gen Options".
+    pub(crate) jump_tables:            bool,
 }
 
 /// How the selector represents an IR value.
@@ -355,6 +361,10 @@ pub(super) enum AddrBase {
 }
 
 /// The selection state of one function.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Each mirrors an independent option of `SelectOptions`."
+)]
 pub(super) struct Selector<'a, 'm, 'ir> {
     pub(super) module:                 &'m Module<'ir>,
     pub(super) function:               &'m Function<'ir>,
@@ -406,6 +416,15 @@ pub(super) struct Selector<'a, 'm, 'ir> {
     pub(super) bases:                  ArenaVec<'a, (Symbol, Reg)>,
     /// [`SelectOptions::avx`].
     pub(super) avx:                    bool,
+    /// [`SelectOptions::jump_tables`].
+    pub(super) jump_tables:            bool,
+    /// While a `switch` is selected, for each IR block the number of the
+    /// latest edge block made for an edge to it, plus one, or zero
+    /// (`switch.rs`). Empty until a switch passes arguments.
+    pub(super) switch_edges:           ArenaVec<'a, u32>,
+    /// While a jump table is made, for each machine block its index among
+    /// the table's targets, plus one, or zero (`switch.rs`).
+    pub(super) table_targets:          ArenaVec<'a, u32>,
 }
 
 impl<'a, 'm, 'ir> Selector<'a, 'm, 'ir> {
@@ -444,6 +463,9 @@ impl<'a, 'm, 'ir> Selector<'a, 'm, 'ir> {
             scratch: None,
             bases: ArenaVec::new_in(arena),
             avx: false,
+            jump_tables: true,
+            switch_edges: ArenaVec::new_in(arena),
+            table_targets: ArenaVec::new_in(arena),
         }
     }
 
