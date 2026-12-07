@@ -31,6 +31,7 @@ use super::{
     Termination,
     callbacks::Callback,
     host::Host,
+    machine::HostCaller,
     startup::Destructors,
     trap::{
         Fault,
@@ -202,10 +203,10 @@ impl Machine<'_, '_, '_> {
     ) -> Result<Outcome, Trap> {
         let mut termination = ended.termination;
         loop {
-            let handler = match self.exit.ending {
-                | Ending::Normal => self.exit.handlers.pop(),
-                | Ending::Quick => self.exit.quick.pop(),
-                | Ending::Immediate => None,
+            let (handler, plain) = match self.exit.ending {
+                | Ending::Normal => (self.exit.handlers.pop(), HostCaller::AtExit),
+                | Ending::Quick => (self.exit.quick.pop(), HostCaller::AtQuickExit),
+                | Ending::Immediate => (None, HostCaller::AtExit),
             };
             let Some(handler) = handler else {
                 break;
@@ -220,11 +221,13 @@ impl Machine<'_, '_, '_> {
                 // A destructor that exits ends the destructors, and glibc
                 // goes on with the handlers registered since.
                 | Handler::Destructors => self.run_destructors(destructors, host)?,
-                | Handler::Plain(func, chain) => self.call_handler(func, chain.as_slice(), host)?,
+                | Handler::Plain(func, chain) =>
+                    self.call_handler(func, chain.as_slice(), plain, host)?,
                 | Handler::WithStatus(func, argument, chain) => {
                     let status = RuntimeValue::int(Type::I32, u128::from(status.cast_unsigned()));
                     let args = [status, argument, chain.unwrap_or(RuntimeValue::Poison)];
-                    self.call_handler(func, &args[..2 + usize::from(chain.is_some())], host)?
+                    let args = &args[..2 + usize::from(chain.is_some())];
+                    self.call_handler(func, args, HostCaller::OnExit, host)?
                 },
             };
             match ended {
@@ -263,7 +266,7 @@ impl Machine<'_, '_, '_> {
             {
                 return Ok(Some(ended));
             }
-            if let Some(ended) = self.call_handler(func, &[], host)? {
+            if let Some(ended) = self.call_handler(func, &[], HostCaller::Destructors, host)? {
                 return Ok(Some(ended));
             }
         }
@@ -285,27 +288,31 @@ impl Machine<'_, '_, '_> {
             let Handler::Plain(func, chain) = self.exit.handlers.remove(index) else {
                 unreachable!("found a plain handler");
             };
-            if let Some(ended) = self.call_handler(func, chain.as_slice(), host)? {
+            if let Some(ended) =
+                self.call_handler(func, chain.as_slice(), HostCaller::AtExit, host)?
+            {
                 return Ok(Some(ended));
             }
         }
         Ok(None)
     }
 
-    /// Calls the exit handler or destructor `func` with `args` on top of the
-    /// frames still live, and runs it to its return: `None` then, or how
-    /// the program ended inside it.
+    /// Calls the exit handler or destructor `func` with `args`, as `caller`
+    /// does, on top of the frames still live, and runs it to its return:
+    /// `None` then, or how the program ended inside it.
     fn call_handler(
         &mut self,
         func: FuncId,
         args: &[RuntimeValue],
+        caller: HostCaller,
         host: &mut dyn Host,
     ) -> Result<Option<Termination>, Trap> {
         let module = self.module;
         let func = module.function_definition(func);
         let floor = self.frames.len();
         let outer = self.callback.replace(Callback::Waiting(floor));
-        let result = self.enter(module.function(func).name, args).and_then(|()| {
+        let entered = self.enter(module.function(func).name, args, caller);
+        let result = entered.and_then(|()| {
             loop {
                 if let Some(Callback::Returned(_)) = self.callback {
                     break Ok(None);

@@ -692,17 +692,23 @@ This runner makes no downloads and executes the top-level `execute/*.c` sources
 through the unoptimized and bcc-optimized interpreter, A0 native code, A1
 native code, and the native back end's arms B0 (`--backend=native`) and B1
 (`--opt=bcc --backend=native`); `--arms B0,B1` selects a subset, and the
-native back end's refusals are classified as `native-unsupported`. It targets `x86_64-w64-windows-gnu`; see the
+native back end's refusals are classified as `native-unsupported`. It targets `x86_64-w64-windows-gnu`
+unless `--target` names another triple the host can run, such as
+`x86_64-unknown-linux-gnu`; `--bcc-option` adds a compiler option to every arm
+(`--bcc-option=--compiler-identity=gcc` reads the suite as GCC does). See the
 [optimizer comparison harness](#optimizer-comparison-harness) for the native
-arm definitions. Each process has a deadline, and each test has its own working
-directory beneath `target/`. JSON Lines retain per-arm commands, source hashes,
+arm definitions. Each process has a deadline, each generated program on a POSIX
+host an address-space limit (`--memory-limit-mb`), and each test has its own
+working directory beneath `target/` (`--output-anywhere` lifts that rule). JSON Lines retain per-arm commands, source hashes,
 diagnostics, trap kinds, and program exit statuses; the Markdown summary records
 unsupported constructs, crashes, and every arm disagreement. Differences and
 wrong results produce a nonzero survey exit. `--match`, `--limit`, and
 `--recursive` select samples or include the nested `ieee/` and `builtins/` tests.
-GCC target skips and `dg-options` are recorded without applying them, so read
-the [execute results](docs/research/gcc-torture-execute-results.md) before treating
-a failure as a miscompile.
+GCC target skips are recorded without applying them, and only the `dg-options`
+bcc implements are applied, so read the
+[October 2026 execute results](docs/research/gcc-torture-execute-results.md) (Windows) and the
+[December 2026 Linux results](docs/research/gcc-torture-execute-linux-2026-12-06.md)
+before treating a failure as a miscompile.
 
 ### libc header survey
 

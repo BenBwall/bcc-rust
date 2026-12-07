@@ -2,6 +2,8 @@
 
 import unittest
 import os
+import signal
+import subprocess
 from pathlib import Path
 import sys
 import time
@@ -9,7 +11,8 @@ import tempfile
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from run_gcc_torture_execute import classify, disagreement, invoke, summary, source_options, supported_options, survey_file, ARMS
+from run_gcc_torture_execute import (classify, disagreement, invoke, summary, source_options, supported_options,
+                                     survey_file, target_option, ARMS, TARGET)
 
 
 def result(stderr="", exit_code=0, timeout=False, stdout=""):
@@ -18,9 +21,47 @@ def result(stderr="", exit_code=0, timeout=False, stdout=""):
 
 class SourceOptionsTests(unittest.TestCase):
     def test_supported_and_unsupported_options_are_separated(self):
-        options = source_options('/* { dg-options "-fgnu89-inline -std=gnu89 -w -fwrapv" } */')
+        options = source_options('/* { dg-options "-fgnu89-inline -std=gnu89 -w -ftree-vrp" } */')
         self.assertEqual(options["applied_options"], ["-fgnu89-inline", "-std=gnu89", "-w"])
-        self.assertEqual(options["unsupported_options"], ["-fwrapv"])
+        self.assertEqual(options["unsupported_options"], ["-ftree-vrp"])
+
+    def test_code_generation_contracts_are_applied(self):
+        flags = ["-fwrapv", "-fno-strict-overflow", "-fno-trapping-math", "-fno-common",
+                 "-fno-inline", "-fno-builtin", "-fno-builtin-abort"]
+        self.assertEqual(supported_options(flags), (flags, []))
+        self.assertEqual(supported_options(["-fno-builtin-", "-finstrument-functions"]),
+                         ([], ["-fno-builtin-", "-finstrument-functions"]))
+
+    def test_contradicting_options_pass_through_in_source_order(self):
+        # bcc takes the last of each pair, as GCC does. Dropping the second, or
+        # adding -Wno-error=implicit-int for -fpermissive, turned sources that
+        # must fail into passes.
+        for flags in (["-fpermissive", "-fno-permissive"], ["-fwrapv", "-fno-wrapv"],
+                      ["-fno-strict-overflow", "-fstrict-overflow"], ["-fno-inline", "-finline"],
+                      ["-fno-builtin", "-fbuiltin"], ["-fno-common", "-fcommon"],
+                      ["-fno-trapping-math", "-ftrapping-math"]):
+            self.assertEqual(supported_options(flags), (flags, []))
+            self.assertEqual(supported_options(flags[::-1]), (flags[::-1], []))
+        options = source_options('/* { dg-options "-fpermissive -fno-permissive -fwrapv -fno-wrapv" } */')
+        self.assertEqual(options["applied_options"], ["-fpermissive", "-fno-permissive", "-fwrapv", "-fno-wrapv"])
+
+    def test_no_option_is_added_to_the_ones_a_source_states(self):
+        self.assertEqual(supported_options(["-fpermissive"]), (["-fpermissive"], []))
+
+    def test_brace_quoted_options_are_read(self):
+        # 930529-1.c spells its directive this way.
+        options = source_options('/* { dg-options { "-fwrapv" } } */\nint main(void) { return 0; }')
+        self.assertEqual(options["applied_options"], ["-fwrapv"])
+        self.assertEqual(options["option_directives"][0]["text"], '"-fwrapv"')
+        self.assertNotIn("deferred_reason", options["option_directives"][0])
+        options = source_options('''/* { dg-options {-fwrapv -DX="a b"} { target { x86_64-*-* } } }
+            { dg-additional-options { -fno-inline -ftree-vrp } }
+            { dg-additional-options -w }
+            { dg-additional-options { -w */''')
+        self.assertEqual(options["applied_options"], ["-fno-inline"])
+        self.assertEqual(options["unsupported_options"], ["-ftree-vrp"])
+        self.assertEqual([item.get("deferred_reason") for item in options["option_directives"]],
+                         ["target selector not evaluated", None])
 
     def test_additional_options_and_replacement_preserve_order(self):
         options = source_options('''/* { dg-additional-options "-D X=1" }
@@ -52,18 +93,63 @@ class SourceOptionsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             source = root / "test.c"
-            source.write_text('/* { dg-options "-fgnu89-inline -fwrapv" } */\nint main(void) { return 0; }',
+            source.write_text('/* { dg-options "-fgnu89-inline -fno-dce" } */\nint main(void) { return 0; }',
                               encoding="utf-8")
-            args = SimpleNamespace(output=root / "output", bcc=Path("bcc"), timeout=1)
+            args = SimpleNamespace(output=root / "output", bcc=Path("bcc"), timeout=1, target=TARGET,
+                                   memory_limit_mb=0, bcc_option=[])
             with patch("run_gcc_torture_execute.ARMS", {"interpret": ["--interpret"]}), \
                     patch("run_gcc_torture_execute.invoke", return_value={**result(), "seconds": 0}) as call:
                 row = survey_file(source, root, args, {})
             self.assertEqual(row["applied_options"], ["-fgnu89-inline"])
-            self.assertEqual(row["unsupported_options"], ["-fwrapv"])
+            self.assertEqual(row["unsupported_options"], ["-fno-dce"])
             command = call.call_args.args[0]
             self.assertIn("-fgnu89-inline", command)
-            self.assertNotIn("-fwrapv", command)
+            self.assertNotIn("-fno-dce", command)
             self.assertEqual(row["arms"]["interpret"]["command"], command)
+
+    def test_every_arm_compiles_for_the_selected_target_and_caps_the_program(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "test.c"
+            source.write_text("int main(void) { return 0; }", encoding="utf-8")
+            args = SimpleNamespace(output=root / "output", bcc=Path("bcc"), timeout=1,
+                                   target="x86_64-unknown-linux-gnu", memory_limit_mb=64,
+                                   bcc_option=["--compiler-identity=gcc"])
+
+            def compiled(command, *rest):
+                if "-o" in command:
+                    Path(command[command.index("-o") + 1]).write_bytes(b"")
+                return {**result(), "seconds": 0}
+
+            with patch("run_gcc_torture_execute.invoke", side_effect=compiled) as call:
+                row = survey_file(source, root, args, {})
+            self.assertEqual(list(row["arms"]), list(ARMS))
+            for run in row["arms"].values():
+                self.assertEqual(run["command"][2:4],
+                                 ["--target=x86_64-unknown-linux-gnu", "--compiler-identity=gcc"])
+            compiles = [item.args for item in call.call_args_list if item.args[0][0] == "bcc"]
+            programs = [item.args for item in call.call_args_list if item.args[0][0] != "bcc"]
+            # Only generated programs are capped: the compiler reserves large arenas.
+            self.assertEqual({len(item) for item in compiles}, {4})
+            self.assertEqual([item[4] for item in programs], [64] * 4)
+
+
+    def test_an_extra_compiler_option_cannot_name_a_target(self):
+        for option in ("--target=x86_64-pc-windows-msvc", "--target", "-target", "-target=x86_64-pc-windows-msvc",
+                       "@options.rsp"):
+            self.assertEqual(target_option(["--compiler-identity=gcc", option]), option)
+        self.assertIsNone(target_option(["--compiler-identity=gcc", "-DTARGET=1", "--targets"]))
+        import run_gcc_torture_execute as survey
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "test.c").write_text("int main(void) { return 0; }", encoding="utf-8")
+            output = Path(directory) / "output"
+            argv = ["survey", "--source", directory, "--bcc", sys.executable, "--output", str(output),
+                    "--output-anywhere", "--target", "x86_64-unknown-linux-gnu",
+                    "--bcc-option=--target=x86_64-pc-windows-msvc"]
+            with patch.object(sys, "argv", argv), patch("sys.stderr"), self.assertRaises(SystemExit) as stopped:
+                survey.main()
+            self.assertEqual(stopped.exception.code, 2)
+            self.assertFalse(output.exists())
 
 
 class ExecuteClassifierTests(unittest.TestCase):
@@ -132,6 +218,87 @@ class ExecuteClassifierTests(unittest.TestCase):
         self.assertTrue(run["timeout"])
         self.assertIsNone(run["exit"])
         self.assertLess(time.perf_counter() - started, 2.5)
+
+    @unittest.skipIf(os.name == "nt", "sessions are a POSIX concept")
+    def test_timeout_bounds_a_descendant_that_left_the_process_group(self):
+        # The descendant survives the group kill and keeps the pipes open.
+        child = "import time; time.sleep(3)"
+        parent = ("import subprocess,sys,time; print('started', flush=True); subprocess.Popen([sys.executable, '-c', "
+                  + repr(child) + "], start_new_session=True); time.sleep(3)")
+        started = time.perf_counter()
+        run = invoke([sys.executable, "-c", parent], 0.5, os.environ, Path.cwd())
+        elapsed = time.perf_counter() - started
+        self.assertTrue(run["timeout"])
+        self.assertIsNone(run["exit"])
+        self.assertEqual(run["stdout"], "started\n")
+        self.assertLess(elapsed, 1.5)
+
+    def test_standard_input_is_inherited_on_windows_and_empty_elsewhere(self):
+        with patch("run_gcc_torture_execute.subprocess.Popen", wraps=subprocess.Popen) as popen:
+            run = invoke([sys.executable, "-c", "pass"], 20, os.environ, Path.cwd())
+        self.assertEqual(run["exit"], 0)
+        self.assertEqual(popen.call_args.kwargs["stdin"], None if os.name == "nt" else subprocess.DEVNULL)
+        if os.name != "nt":
+            read = "import sys; print(repr(sys.stdin.read()))"
+            self.assertEqual(invoke([sys.executable, "-c", read], 20, os.environ, Path.cwd())["stdout"], "''\n")
+
+    @unittest.skipIf(os.name == "nt", "address-space limits are POSIX resource limits")
+    def test_memory_limit_never_exceeds_an_inherited_one(self):
+        # Under an inherited hard limit below the survey's cap, raising the
+        # limit failed in the child and the survey stopped before any result.
+        import resource
+        report = ("import resource; print(*resource.getrlimit(resource.RLIMIT_AS), "
+                  "*resource.getrlimit(resource.RLIMIT_CORE))")
+        survey = ("import os, resource, sys; from pathlib import Path\n"
+                  "resource.setrlimit(resource.RLIMIT_AS, (768 << 20, 768 << 20))\n"
+                  "from run_gcc_torture_execute import invoke\n"
+                  f"run = invoke([sys.executable, '-c', {report!r}], 20, os.environ, Path.cwd(), 1024)\n"
+                  "print(run['exit'], run['stdout'], run['stderr'])")
+        outer = subprocess.run([sys.executable, "-c", survey], capture_output=True, text=True,
+                               cwd=Path(__file__).parent, timeout=60)
+        self.assertEqual(outer.stdout.split(), ["0", str(768 << 20), str(768 << 20), "0", "0"], outer.stderr)
+        run = invoke([sys.executable, "-c", report], 20, os.environ, Path.cwd(), 64)
+        inherited = [limit for limit in resource.getrlimit(resource.RLIMIT_AS) if limit != resource.RLIM_INFINITY]
+        self.assertEqual(run["stdout"].split()[:2], [str(min([64 << 20, *inherited]))] * 2)
+
+    @unittest.skipIf(os.name == "nt", "address-space limits are POSIX resource limits")
+    def test_memory_limit_is_applied_outside_the_runner_process(self):
+        # No preexec_fn: the runner starts programs from a thread pool.
+        with patch("run_gcc_torture_execute.subprocess.Popen", wraps=subprocess.Popen) as popen:
+            run = invoke(["true"], 20, os.environ, Path.cwd(), 64)
+        self.assertEqual(run["exit"], 0)
+        self.assertNotIn("preexec_fn", popen.call_args.kwargs)
+        missing = invoke(["/nonexistent/program"], 20, os.environ, Path.cwd(), 64)
+        self.assertEqual(missing["exit"], 1)
+        self.assertIn("cannot start /nonexistent/program", missing["stderr"])
+
+    @unittest.skipUnless(sys.platform == "linux", "reads the ignored-signal mask from /proc")
+    def test_memory_limit_starts_the_program_as_a_direct_launch_does(self):
+        # The launcher is Python, which ignores SIGPIPE and SIGXFSZ and adds
+        # LC_CTYPE under the C locale; a capped program that raised SIGPIPE
+        # went on to exit 0, a failure recorded as a pass.
+        plain = {"PATH": os.environ.get("PATH", ""), "LANG": "C"}
+        for limit in (0, 64):
+            with self.subTest(limit=limit):
+                run = invoke(["sh", "-c", "kill -PIPE $$; echo survived"], 20, plain, Path.cwd(), limit)
+                self.assertEqual((run["exit"], run["stdout"]), (-signal.SIGPIPE, ""))
+                run = invoke(["sh", "-c", "grep SigIgn /proc/$$/status; env | grep -c -e ^LC_ -e ^PYTHONCOERCE"],
+                             20, plain, Path.cwd(), limit)
+                _, ignored, variables = run["stdout"].split()
+                self.assertEqual(int(ignored, 16) & (1 << signal.SIGPIPE - 1 | 1 << signal.SIGXFSZ - 1), 0)
+                self.assertEqual(variables, "0", run["stdout"])
+        kept = invoke(["sh", "-c", "echo $PYTHONCOERCECLOCALE"], 20, {**plain, "PYTHONCOERCECLOCALE": "warn"},
+                      Path.cwd(), 64)
+        self.assertEqual(kept["stdout"], "warn\n")
+
+    @unittest.skipIf(os.name == "nt", "address-space limits are POSIX resource limits")
+    def test_memory_limit_stops_a_program_that_allocates_without_bound(self):
+        hog = "data = bytearray(512 * 1024 * 1024); print('allocated')"
+        run = invoke([sys.executable, "-c", hog], 20, os.environ, Path.cwd(), 256)
+        self.assertFalse(run["timeout"])
+        self.assertNotEqual(run["exit"], 0)
+        self.assertNotIn("allocated", run["stdout"])
+        self.assertIn("allocated", invoke([sys.executable, "-c", hog], 20, os.environ, Path.cwd())["stdout"])
 
     def test_link_error_and_invalid_llvm(self):
         for stderr, expected in (("error: cannot build `test.exe`: undefined symbol: foo\n", "link-error"),

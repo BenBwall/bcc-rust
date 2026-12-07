@@ -84,14 +84,59 @@ pub(super) struct Frame {
     pub(super) start:           u64,
     /// The value in the caller that receives this call's result.
     pub(super) caller_value:    Option<Value>,
+    /// Who entered the frame, when no call instruction of the frame below
+    /// did.
+    pub(super) host_caller:     Option<HostCaller>,
     /// Caller destination and private callee area for a register result.
     pub(super) register_result: Option<(RuntimeValue, Pointer)>,
 }
 
+/// The places outside the program that call its functions: the startup code
+/// and the C library. Each returns to code of its own, so a function sees a
+/// different return address from each of them, and from every call site of
+/// the program.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum HostCaller {
+    /// The caller of `main`, or of the entry function a test names.
+    Entry,
+    /// The startup code that runs constructors.
+    Constructors,
+    /// The exit code that runs destructors.
+    Destructors,
+    /// `exit`, calling an `atexit` handler.
+    AtExit,
+    /// `exit`, calling an `on_exit` handler.
+    OnExit,
+    /// `quick_exit`, calling an `at_quick_exit` handler.
+    AtQuickExit,
+    /// `qsort`, calling its comparison function.
+    Qsort,
+    /// `bsearch`, calling its comparison function.
+    Bsearch,
+}
+
+impl HostCaller {
+    /// How many there are: the first numbers of the return sites.
+    const COUNT: u64 = Self::Bsearch as u64 + 1;
+}
+
+/// The first return address, above every address memory hands out. The gap
+/// keeps an offset from a frame address just below the limit out of the
+/// range too.
+const RETURN_SITES: u64 = super::memory::ADDRESS_LIMIT + 0x1_0000;
+/// The distance between two return addresses, so that a small offset from
+/// one, as an unwinder's "address within the call" is, names no other.
+const RETURN_SITE_SPACING: u64 = 16;
+
 impl<'m, 'ir> Machine<'m, 'ir, '_> {
-    /// Calls `entry` with `args`: checks them against its signature and
-    /// pushes its frame.
-    pub(super) fn enter(&mut self, entry: &str, args: &[RuntimeValue]) -> Result<(), Trap> {
+    /// Calls `entry` with `args` as `caller` does: checks them against its
+    /// signature and pushes its frame.
+    pub(super) fn enter(
+        &mut self,
+        entry: &str,
+        args: &[RuntimeValue],
+        caller: HostCaller,
+    ) -> Result<(), Trap> {
         let Some(Symbol::Function(func)) = self.module.symbol(entry) else {
             return Err(Trap::BadEntry(EntryError::NotFound));
         };
@@ -125,7 +170,7 @@ impl<'m, 'ir> Machine<'m, 'ir, '_> {
             inst: body.block_insts(Block::new(0))[0],
         };
         self.check_arguments(signature)
-            .and_then(|()| self.push_frame(func, None))
+            .and_then(|()| self.push_frame(func, None, Some(caller)))
             .map_err(|fault| self.trap(fault, location))
     }
 
@@ -204,7 +249,7 @@ impl<'m, 'ir> Machine<'m, 'ir, '_> {
             self.check_argument(actual, index, arg)?;
         }
         if callee.body.is_some() {
-            self.push_frame(func, result)?;
+            self.push_frame(func, result, None)?;
             return Ok(None);
         }
         if let Some(contract) = crate::builtins::external_contract(callee.name) {
@@ -365,12 +410,14 @@ impl<'m, 'ir> Machine<'m, 'ir, '_> {
     /// Pushes a frame for the defined function `func`, binding the entry
     /// block's parameters to the fixed arguments, keeping the rest as
     /// variadic arguments, and allocating its stack slots and private byval
-    /// copies. C99: §6.5.2.2 paragraph 4, p. 71; PDF p. 83 (parameter
-    /// assignment).
+    /// copies. `host_caller` is `None` for a call instruction of the
+    /// executing frame. C99: §6.5.2.2 paragraph 4, p. 71; PDF p. 83
+    /// (parameter assignment).
     pub(super) fn push_frame(
         &mut self,
         func: FuncId,
         caller_value: Option<Value>,
+        host_caller: Option<HostCaller>,
     ) -> Result<(), Fault> {
         if self.frames.len() >= self.limits.stack_depth {
             return Err(Fault::StackDepthLimit);
@@ -452,6 +499,7 @@ impl<'m, 'ir> Machine<'m, 'ir, '_> {
             activation: self.activations,
             start: frame_address,
             caller_value,
+            host_caller,
             register_result,
         });
         self.activations += 1;
@@ -602,6 +650,34 @@ impl<'m, 'ir> Machine<'m, 'ir, '_> {
         self.frames.last().expect("a frame is executing")
     }
 
+    /// The return address of the executing frame, which names who called
+    /// it: the call instruction of the frame below, which every activation
+    /// entered from that call shares and no other call site has, or the
+    /// [`HostCaller`]. A handler `exit` calls after `main` returned
+    /// therefore differs from `main`, whose frame is gone by then.
+    ///
+    /// Return sites are numbered, the host callers first and then every
+    /// instruction of the module in function order; [`return_site_address`]
+    /// gives each its address.
+    /// GNU extension: GCC manual, "Getting the Return or Frame Address of a
+    /// Function" (`__builtin_return_address (0)`).
+    pub(super) fn return_address(&self) -> Result<u64, Fault> {
+        let site = match self.frame().host_caller {
+            | Some(caller) => Some(caller as u64),
+            | None => {
+                let caller = &self.frames[self.frames.len() - 2];
+                // The caller's `next` already names the instruction after
+                // its call.
+                let call = self.body(caller.func).block_insts(caller.block)[caller.next - 1];
+                self.call_sites[caller.func.index()]
+                    .checked_add(call.index() as u64)
+                    .and_then(|site| site.checked_add(HostCaller::COUNT))
+            },
+        };
+        site.and_then(return_site_address)
+            .ok_or(Fault::Unsupported(Unsupported::AddressSpace))
+    }
+
     /// Whether `address` lies in the two words at a frame address
     /// (`frame_address`) of an active frame, where a machine frame keeps its
     /// caller's frame address and its return address.
@@ -693,6 +769,12 @@ impl<'m, 'ir, 'a> Machine<'m, 'ir, 'a> {
         }
         for (func, _) in module.functions() {
             functions[func.index()] = functions[module.function_definition(func).index()];
+        }
+        let mut call_sites = ArenaVec::new_in(arena);
+        let mut sites = 0_u64;
+        for (_, function) in module.functions() {
+            call_sites.push(sites);
+            sites = sites.saturating_add(function.body.as_ref().map_or(0, Body::inst_count) as u64);
         }
         let mut labels = ArenaVec::new_in(arena);
         for (func, function) in module.functions() {
@@ -864,6 +946,7 @@ impl<'m, 'ir, 'a> Machine<'m, 'ir, 'a> {
             pending_chain: None,
             host_varargs: ArenaVec::new_in(arena),
             functions,
+            call_sites,
             labels,
             globals,
             steps: 0,
@@ -873,6 +956,17 @@ impl<'m, 'ir, 'a> Machine<'m, 'ir, 'a> {
             exit: super::exit::Exit::new_in(arena),
         })
     }
+}
+
+/// The address of return site `site`, or `None` past the last address:
+/// `RETURN_SITES + site * RETURN_SITE_SPACING`. Memory hands out no address
+/// from `RETURN_SITES` up, so a return address is nonnull and equals no
+/// pointer to an object, function, label or frame; a module with more
+/// sites than the range holds is refused rather than wrapped into another
+/// site's address.
+pub(super) fn return_site_address(site: u64) -> Option<u64> {
+    site.checked_mul(RETURN_SITE_SPACING)
+        .and_then(|offset| RETURN_SITES.checked_add(offset))
 }
 
 /// The alignment of a function's address object: its requested code
