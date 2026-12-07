@@ -669,7 +669,10 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
                             parameter.declaration_specifiers.type_specifiers,
                             TypeSpecifiers::Void | TypeSpecifiers::TypedefName(_)
                         );
+                    // A parameter recovered where no token could start one
+                    // has no place to report at.
                     if !void_singleton
+                        && parameter.source_vectors.length() != 0
                         && parameter
                             .declarator
                             .and_then(Declarator::identifier)
