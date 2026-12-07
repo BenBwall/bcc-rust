@@ -48,6 +48,13 @@ mod tests {
         matches_the_claimed_compiler("stream_builtins.c");
     }
 
+    /// A `__builtin_` library alias calls the internal function of its
+    /// library spelling that the unit keeps, on every back end.
+    #[test]
+    fn builtin_aliases_call_retained_internal_functions() {
+        matches_the_claimed_compiler("builtin_alias_statics.c");
+    }
+
     /// Floating constants converted out of an integer type's range in
     /// static initializers store each compiler's saturated value.
     #[test]

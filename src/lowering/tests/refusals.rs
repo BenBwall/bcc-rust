@@ -362,3 +362,38 @@ fn objects_of_four_gib_or_more_are_refused_rather_than_missing_facts() {
         "not yet supported by lowering: this static initializer"
     );
 }
+
+/// A `__builtin_` library alias names the symbol of its library function:
+/// where the unit keeps an internal function of that spelling, the call
+/// reaches it, as GCC's and Clang's `call strlen` binds to the local
+/// symbol. An internal function of another type cannot take the builtin's
+/// arguments, and stays refused.
+/// C99: §7.1.3p1, p. 166; PDF p. 178. GNU extension: GCC manual, "Other
+/// Builtins".
+#[test]
+fn builtin_aliases_call_the_internal_function_of_their_spelling() {
+    let text = lower(
+        "static __attribute__((used)) unsigned long strlen(const char *s) { return 70 + (s[0] == \
+         'h'); } unsigned long f(const char *s) { return __builtin_strlen(s); }",
+    )
+    .unwrap_or_else(|error| panic!("{error:?}"));
+    assert!(text.contains("function @strlen("), "{text}");
+    assert!(text.contains("internal"), "{text}");
+    let caller = text.split("function @f(").nth(1).expect("f is defined");
+    assert!(caller.contains("call @strlen("), "{text}");
+    assert_eq!(
+        refusal(
+            "static __attribute__((used)) int strlen(int x) { return x; } unsigned long f(const \
+             char *s) { return __builtin_strlen(s); }"
+        ),
+        "not yet supported by lowering: this builtin"
+    );
+    // An unused internal function is not kept: the call is the library's.
+    let text = lower(
+        "static unsigned long strlen(const char *s) { return 70 + (s[0] == 'h'); } unsigned long \
+         f(const char *s) { return __builtin_strlen(s); }",
+    )
+    .unwrap_or_else(|error| panic!("{error:?}"));
+    assert!(text.contains("function @strlen(ptr"), "{text}");
+    assert!(text.contains("external"), "{text}");
+}

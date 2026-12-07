@@ -799,10 +799,17 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
             .flatten();
         let name = runtime.unwrap_or(name);
         if let Some(Symbol::Function(func)) = self.module.symbol(name) {
-            // An internal C function can use a library spelling without
-            // being that library function. Do not redirect a builtin alias
-            // to that unrelated definition (C99 §7.1.3p1; GNU extension).
-            if runtime.is_some() && self.module.function(func).linkage == IrLinkage::Internal {
+            // A builtin alias names the symbol of its library function, so
+            // where the unit keeps an internal function of that spelling
+            // the call reaches it, as the assembler binds GCC's and Clang's
+            // `call fprintf_unlocked` to the local symbol (C99 §7.1.3p1;
+            // GNU extension: GCC manual, "Other Builtins"). The alias is
+            // called with the builtin's own type, which a definition of
+            // another one cannot take.
+            if runtime.is_some()
+                && self.module.function(func).linkage == IrLinkage::Internal
+                && self.signature_for_binding(binding)? != self.module.function(func).signature
+            {
                 return Err(LoweringErrorKind::Unsupported(Construct::Builtin));
             }
             // A `weakref` left this symbol weak, and this use is a reference
