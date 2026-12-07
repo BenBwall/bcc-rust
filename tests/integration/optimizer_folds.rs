@@ -298,7 +298,7 @@ int get(void) { return exposed; }
 int own(void) { return backing; }
 ",
         );
-        _ = write(
+        drop(write(
             "main.c",
             "#include <stdio.h>
 const int exposed = 23;
@@ -306,7 +306,7 @@ int get(void);
 int own(void);
 int main(void) { printf(\"%d %d %d\\n\", exposed, get(), own()); }
 ",
-        );
+        ));
         let library = write(
             "library.c",
             "const int data[] = {7, 8};
@@ -315,7 +315,7 @@ int get(void) { return data[1]; }
 int own(void) { return kept[1]; }
 ",
         );
-        _ = write(
+        drop(write(
             "program.c",
             "#include <stdio.h>
 const int data[] = {23, 24};
@@ -323,7 +323,7 @@ int get(void);
 int own(void);
 int main(void) { printf(\"%d %d %d\\n\", data[1], get(), own()); }
 ",
-        );
+        ));
         for backend in ["llvm", "native"] {
             for flags in [&["--opt=none"][..], &["--passes=gvn"], &["--opt=bcc"]] {
                 let what = format!("{flags:?} {backend}");
