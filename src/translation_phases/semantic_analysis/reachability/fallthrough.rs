@@ -185,6 +185,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             held:                  ArenaVec::new_in(scratch),
             statements:            ArenaVec::new_in(scratch),
             statement_expressions: marks.statement_expression(),
+            switch_exits:          ArenaVec::new_in(scratch),
         };
         self.clang_scan(&mut scan, body, &Before::Nothing);
         let Scan {
@@ -314,7 +315,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 body_statement,
             } => {
                 self.clang_scan_slot(scan, Some(condition_expression));
+                let after = clang_after(before, scan.switch_exits.last().copied().flatten());
+                scan.switch_exits.push(after);
                 self.clang_scan(scan, body_statement, &Before::Nothing);
+                _ = scan.switch_exits.pop();
                 // The label whose block holds the condition was made before
                 // the body's blocks, so Clang reports it after them.
                 let id = std::ptr::from_ref(statement).addr();
@@ -393,10 +397,21 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             | Before::Items { items, index, .. } => &items[index + 1..],
             | _ => &[],
         };
+        // Clang follows empty blocks from the label's, past the end of the
+        // `switch` body too.
+        let to_break = match first_executed(child, rest) {
+            | Some(kind) => matches!(kind, S::Break),
+            | None => match *before {
+                | Before::Items { outer, .. } =>
+                    clang_after(outer, scan.switch_exits.last().copied().flatten()),
+                | _ => None,
+            }
+            .unwrap_or(false),
+        };
         let report = Report {
-            site:     Context::first_token_vector(label.source_vectors),
-            notes:    !arrivals.annotated,
-            to_break: matches!(first_executed(child, rest), Some(S::Break)),
+            site: Context::first_token_vector(label.source_vectors),
+            notes: !arrivals.annotated,
+            to_break,
         };
         match led_switch(child, rest) {
             | Some(switch) => scan.held.push((std::ptr::from_ref(switch).addr(), report)),
@@ -697,29 +712,53 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             let BlockItem::Statement(statement) = *item else {
                 continue;
             };
-            match statement.kind {
-                | S::Attributed(attributed) if self.fallthrough_statement(attributed).is_some() => {
-                    if scan.facts().started(statement) {
-                        return Unreached::Ended;
-                    }
-                    arrivals.annotated = true;
-                    scan.read(statement);
-                    return Unreached::Found;
-                },
-                | S::Null | S::Attributed(_) => {},
-                | S::Expression(_) =>
-                    if !self.clang_passes(statement) {
-                        return Unreached::Ended;
-                    },
-                | S::Compound { items } =>
-                    match self.clang_unreached_in(scan, items.as_slice(), arrivals) {
-                        | Unreached::Through => {},
-                        | end => return end,
-                    },
-                | _ => return Unreached::Ended,
+            match self.clang_unreached_statement(scan, statement, arrivals) {
+                | Unreached::Through => {},
+                | end => return end,
             }
         }
         Unreached::Through
+    }
+
+    /// [`Self::clang_unreached_in`] for one statement.
+    fn clang_unreached_statement(
+        &mut self,
+        scan: &mut Scan<'_, 's>,
+        statement: &'tu Statement<'tu>,
+        arrivals: &mut Arrivals,
+    ) -> Unreached {
+        match statement.kind {
+            | S::Attributed(attributed) if self.fallthrough_statement(attributed).is_some() => {
+                if scan.facts().started(statement) {
+                    return Unreached::Ended;
+                }
+                arrivals.annotated = true;
+                scan.read(statement);
+                Unreached::Found
+            },
+            | S::Null | S::Attributed(_) => Unreached::Through,
+            | S::Expression(_) =>
+                if self.clang_passes(statement) {
+                    Unreached::Through
+                } else {
+                    Unreached::Ended
+                },
+            | S::Compound { items } => self.clang_unreached_in(scan, items.as_slice(), arrivals),
+            // A label begins a block: the block is what follows it, as
+            // after `case 0: { f(); [[fallthrough]]; }` with `f` one that
+            // does not return.
+            | S::Case(_, child) | S::Default(child) | S::Label(_, child) =>
+                match self.clang_unreached_statement(scan, child, arrivals) {
+                    | Unreached::Through => Unreached::Ended,
+                    | end => end,
+                },
+            | S::CaseRange(range) =>
+                match self.clang_unreached_statement(scan, range.statement, arrivals) {
+                    | Unreached::Through => Unreached::Ended,
+                    | end => end,
+                },
+            | _ => Unreached::Ended,
+        }
     }
 
     fn report_clang_fallthrough(&mut self, report: &Report, full: bool) {
@@ -1180,7 +1219,9 @@ impl FunctionMarks {
 }
 
 /// Whether evaluating `e` takes more than one block of Clang's graph:
-/// `&&`, `||`, `?:` and a statement expression begin blocks of their own.
+/// `&&`, `||` and `?:` begin blocks of their own, and so does a statement
+/// expression whose statements do; one of straight-line code adds them to
+/// the block it is in (`CFGBuilder::VisitStmtExpr`).
 fn splits_block(e: &Expression<'_>) -> bool {
     match e.kind {
         | E::Binary {
@@ -1188,8 +1229,8 @@ fn splits_block(e: &Expression<'_>) -> bool {
             ..
         }
         | E::Conditional(_)
-        | E::OmittedConditional(_)
-        | E::StatementExpression(_) => true,
+        | E::OmittedConditional(_) => true,
+        | E::StatementExpression(body) => statement_splits_block(body),
         | E::Parenthesized { expression }
         | E::Unary {
             operand_expression: expression,
@@ -1219,6 +1260,26 @@ fn splits_block(e: &Expression<'_>) -> bool {
             splits_block(function_expression)
                 || arguments.iter().any(|argument| splits_block(argument)),
         | _ => false,
+    }
+}
+
+/// [`splits_block`] of the statements of a statement expression: any but
+/// expression statements, declarations and blocks of those begins a block.
+fn statement_splits_block(statement: &Statement<'_>) -> bool {
+    match statement.kind {
+        | S::Null => false,
+        | S::Expression(slot) => slot_expression(slot).is_some_and(splits_block),
+        | S::Compound { items } => items.iter().any(|item| match *item {
+            | BlockItem::Statement(child) => statement_splits_block(child),
+            | BlockItem::Declaration(declaration) =>
+                declaration.init_declarators.iter().any(|init| {
+                    init.initializer.is_some_and(|initializer| {
+                        matches!(initializer.kind, InitializerType::AssignmentExpression(e) if splits_block(e))
+                    })
+                }),
+            | BlockItem::FunctionDefinition(_) => false,
+        }),
+        | _ => true,
     }
 }
 
@@ -1257,13 +1318,42 @@ fn first_executed<'tu>(child: &'tu Statement<'tu>, rest: &'tu [BlockItem<'tu>]) 
             | kind => Some(kind),
         }
     }
-    within(child).or_else(|| {
-        rest.iter().find_map(|item| match *item {
-            | BlockItem::Statement(statement) => within(statement),
-            | BlockItem::Declaration(declaration) => Some(S::Declaration(declaration)),
-            | BlockItem::FunctionDefinition(_) => None,
-        })
+    within(child).or_else(|| first_executed_in(rest))
+}
+
+/// [`first_executed`] of the items `items`.
+fn first_executed_in<'tu>(items: &'tu [BlockItem<'tu>]) -> Option<S<'tu>> {
+    items.iter().find_map(|item| match *item {
+        | BlockItem::Statement(statement) => first_executed(statement, &[]),
+        | BlockItem::Declaration(declaration) => Some(S::Declaration(declaration)),
+        | BlockItem::FunctionDefinition(_) => None,
     })
+}
+
+/// Whether the first statement Clang's graph runs after the statement whose
+/// start `before` describes, through blocks that hold nothing, is a
+/// `break`: what follows it in the blocks around it, and `at_end` (what
+/// follows the `switch`) after the last item of a `switch` body. `None`
+/// when the code after it is no straight-line code this can follow.
+fn clang_after(before: &Before<'_, '_>, at_end: Option<bool>) -> Option<bool> {
+    let mut before = before;
+    loop {
+        match *before {
+            | Before::Items {
+                items,
+                index,
+                outer,
+            } => {
+                if let Some(kind) = first_executed_in(&items[index + 1..]) {
+                    return Some(matches!(kind, S::Break));
+                }
+                before = outer;
+            },
+            | Before::Label { outer, .. } => before = outer,
+            | Before::Nothing => return at_end,
+            | Before::Edge(_) | Before::DoBody { .. } | Before::Case => return None,
+        }
+    }
 }
 
 /// The `switch` statement whose condition Clang's graph puts in the block
@@ -1461,6 +1551,9 @@ struct Scan<'f, 's> {
     statements:            ArenaVec<'s, (usize, SourceVectors, bool)>,
     /// Whether the function has a statement expression to look for.
     statement_expressions: bool,
+    /// For each `switch` being read, innermost last, whether the code
+    /// after it begins with a `break`, when that is known.
+    switch_exits:          ArenaVec<'s, Option<bool>>,
 }
 
 impl<'s> Scan<'_, 's> {
