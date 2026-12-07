@@ -3412,6 +3412,15 @@ array bounds, and every bound of an extern object's type. A file-scope literal h
 block-scope one automatic storage (C99 §6.5.2.5p6), so only the former's
 address is an address constant (§6.6p9), under both identities.
 
+These are the answers of the front end, which every constant expression
+and a compilation without the bcc optimizer use. With `--opt=bcc`, a query
+in function code whose operand is a real arithmetic expression without side
+effects and no constant yet is answered by the optimizer instead, after
+inlining and constant propagation, as GCC and Clang answer it when they
+optimize (`middle-end.md`, "Constant queries"): `__builtin_constant_p (x)`
+is 1 in a function inlined with a constant argument. The literal reads GCC
+answers 0 for stay 0 under its identity there too.
+
 The MSVC and TCC identities take the GCC identity's rules, the stricter
 ones; neither compiler was surveyed, since no `tcc` or `cl.exe` is
 available here. TCC implements the GNU dialect, so GCC's whole-literal

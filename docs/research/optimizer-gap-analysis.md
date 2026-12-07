@@ -363,3 +363,49 @@ In priority order:
 Expected outcome: items 1 to 4 bring the A1 geometric mean from about 1.19 to about 1.01 on this corpus, with item 1 and item 2
 together delivering most of it. Item 1 is the cheapest and enables three of the four benchmarks, so it should come first even
 though it shows its full effect only together with items 2 to 4.
+
+## Addendum, 2026-12-07: the folds GCC's execute tests demand
+
+Sections 1 to 7 measure speed. This addendum is about a different gap: `--opt=bcc` defines `__OPTIMIZE__`, and 15 sources of
+GCC 15.2.0's `gcc.c-torture/execute` then expect the compiler to have removed code (cause B3 of the 2026-12-06 Linux survey,
+`gcc-torture-execute-linux-2026-12-06.md` beside this note). They call a function nothing defines, or `abort`, in a branch
+GCC folds away, or test `__builtin_constant_p` of a value that only constant propagation makes a constant. Each was read, and
+built with host `gcc` 13.3.0 and the pinned `clang` 23.1.5 at `-O0`, `-O1` and `-O2`; "both" below means both remove the code
+at `-O1` and `-O2`.
+
+| Source | What the test needs | GCC, Clang | bcc now |
+| --- | --- | --- | --- |
+| `20020720-1.c` | `fabs (x) < 0.0` is false | both | `combine`: the result of the library's `fabs` is never less than zero |
+| `20041114-1.c` | `v <= 0 \|\| (unsigned long) (unsigned) (v - 1) < UINT_MAX` is true | both | `combine`: a zero extension compares as its operand, `x <u UINT_MAX` is `x != -1`, `x - 1 != -1` is `x != 0`, and `v <= 0 \|\| v != 0` accepts every relation |
+| `compare-3.c` | `x < y && x > y` and four more pairs are decided | both | `combine`: two comparisons of one operand pair |
+| `shiftopt-1.c` | `0 << x`, `0 >> x`, `-1 >> x` are their left operand | both | `fold`: shift identities |
+| `ieee/compare-fp-3.c` | the same pairs for `float`, with `isunordered` | Clang; GCC 13 only with `-fno-trapping-math` | `combine`: pairs over four relations, after `simplify-cfg` speculates the second comparison; `known-bits` decides `u \|\| !u` |
+| `ieee/fp-cmp-6.c`, `ieee/fp-cmp-9.c` | comparisons with a `const double` NaN object are decided | both | `gvn`: a load from a constant global is its initializer; `combine`: a NaN constant is unordered |
+| `builtin-constant.c` | `__builtin_constant_p (size)` for a local `size = sizeof (int)` | both | `is_constant`, answered by `fold` |
+| `bcp-1.c` | `__builtin_constant_p (x)` and `(x + 1)` in a function inlined with a constant, `"hi"[0]` | both | `is_constant`, answered after `inline`; the string element by the constant-global load |
+| `20030125-1.c` | `(float) floor ((double) f)` calls `floorf`, and `floor ((double) f)` too, where the test defines `floor` to abort | both | not done; see below |
+| `990208-1.c` | a function taking `&&label` is inlined into two callers, giving two addresses | GCC only; `clang -O1` aborts | not done; see below |
+| `fprintf-chk-1.c`, `printf-chk-1.c`, `vfprintf-chk-1.c`, `vprintf-chk-1.c` | a call of the test's own `__fprintf_chk` with a simple format becomes `fputs` or `fputc` | GCC only (GCC 13 fails `vfprintf-chk-1.c` too); `clang -O1` aborts all four | not done; see below |
+
+Soundness notes are in the passes (`optimizer/combine/compare.rs` for the relation algebra, with every pair of conditions
+checked against every pair of operands in `optimizer/tests/compare.rs`) and in
+[middle-end.md](../../middle-end.md#the-optimizer). In short: a comparison is poison exactly when an operand is, so two
+comparisons of one operand pair and their replacement are poison together; a shift of zero is zero or poison; a NaN is a
+fourth relation that the ordered conditions reject, so `x < y || x >= y` becomes `fcmp ord` and not `true`; and the floating
+rules do not apply in a module that keeps the floating exceptions.
+
+Left undone, in the survey's terms:
+
+- **`20030125-1.c`** is cause (a), like `20021127-1.c`: it defines `floor` and `sinf` itself, which C99 §7.1.3 leaves
+  undefined, and passes only if the compiler narrows `floor` on a `float` to `floorf`. The narrowing is exact and general, but
+  it is a library-call rewrite that introduces a call of a function the source never names; bcc's optimizer has no library-call
+  simplifier, and its `floor` is a call of the library function, not an operation. Clang passes because LLVM's `llvm.floor`
+  narrows and its remaining `floor` call is never reached.
+- **`990208-1.c`** is cause (a): bcc's inliner refuses a body with labels, as LLVM's does, and `clang -O1` aborts as bcc does.
+  Giving each inlined copy its own label address is observable and GCC-specific.
+- **The four `*printf-chk-1.c`** are cause (a): they define the reserved `__fprintf_chk` family and expect GCC's format
+  folding of those calls. Clang performs none of it, and GCC 13 does not fold `__vfprintf_chk (stdout, 1, "hello", ap)` either.
+  A `printf` simplifier belongs with the library builtins of cause B2.
+
+What `is_constant` does not reach, where GCC answers one: a callee the inliner refuses, a pointer operand, and an array bound
+(`int a[__builtin_constant_p (x) + 1]` has one element, as in Clang; GCC makes it variable length with two).
