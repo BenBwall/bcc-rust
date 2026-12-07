@@ -2,7 +2,11 @@
 # Clang 23 give each source under `-pedantic` and under `-pedantic-errors`
 # (`<warnings>w<errors>e/<warnings>w<errors>e`), which `--gcc-mode` and
 # `--clang-mode` must give too. `scripts/probe_extension_marks.py` rewrites
-# the two count columns from installed compilers.
+# the two count columns from installed compilers. The counts are those of
+# the target x86_64-unknown-linux-gnu, which the test and the script tell
+# bcc and Clang on every host: some follow the target (`%m` is a conversion
+# of glibc's `printf`, and Clang's MSVC targets take a typedef redefinition
+# silently).
 #
 # Columns, separated by tabs: case, form, -std, extra options (`-` for none),
 # GCC's counts, Clang's counts, source. The forms are the construct as it is

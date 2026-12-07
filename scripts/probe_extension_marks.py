@@ -12,6 +12,8 @@ match yet) as they are.
 GCC is `--gcc` (default `gcc-14`; a `cc1` works too, with `--gcc-arg=-quiet`),
 Clang is `--clang` (default the bundled `target/llvm/bin/clang`). `--bcc`
 names a bcc binary to print beside them under `--gcc-mode` and `--clang-mode`.
+The record is that of the target x86_64-unknown-linux-gnu, which Clang and bcc
+are told; GCC must be one for that target.
 """
 
 import argparse
@@ -24,6 +26,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parent.parent
 MATRIX = ROOT / "tests/fixtures/extension_marks/matrix.tsv"
 OPTIONS = ("-pedantic", "-pedantic-errors")
+TARGET = "--target=x86_64-unknown-linux-gnu"
 
 
 def counts(command, standard, extra, source):
@@ -47,10 +50,10 @@ def main():
     parser.add_argument("--bcc")
     parser.add_argument("--write", action="store_true")
     args = parser.parse_args()
-    compilers = {"gcc": [args.gcc, *args.gcc_arg], "clang": [args.clang]}
+    compilers = {"gcc": [args.gcc, *args.gcc_arg], "clang": [args.clang, TARGET]}
     if args.bcc:
-        compilers["bcc-gcc"] = [args.bcc, "--gcc-mode"]
-        compilers["bcc-clang"] = [args.bcc, "--clang-mode"]
+        compilers["bcc-gcc"] = [args.bcc, "--gcc-mode", TARGET]
+        compilers["bcc-clang"] = [args.bcc, "--clang-mode", TARGET]
     lines = MATRIX.read_text(encoding="utf-8").splitlines()
     differences = 0
     with tempfile.TemporaryDirectory() as directory:

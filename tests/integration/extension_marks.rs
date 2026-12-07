@@ -4,7 +4,10 @@
 //! many warnings and errors GCC 14 and Clang 23 give under `-pedantic` and
 //! `-pedantic-errors`. `--gcc-mode` and `--clang-mode` must give the same
 //! counts, and an installed `gcc-14` and the bundled Clang must still agree
-//! with the record.
+//! with the record. The record is that of one target, [`TARGET`], on every
+//! host: the counts follow the target (Clang's MSVC targets take a typedef
+//! redefinition silently, and `%m` is a conversion of glibc's `printf`
+//! alone).
 //! GNU extension: GCC manual, "Alternate Keywords". C99: §5.1.1.3 paragraph
 //! 1, p. 11; PDF p. 23.
 
@@ -27,6 +30,10 @@ mod tests {
     const MATRIX: &str = include_str!("../fixtures/extension_marks/matrix.tsv");
     const CLANG: &str = "target/llvm/bin/clang";
     const OPTIONS: [&str; 2] = ["-pedantic", "-pedantic-errors"];
+    /// The target of the record, which bcc and Clang are told and a GCC
+    /// must have.
+    const TARGET: &str = "x86_64-unknown-linux-gnu";
+    const TARGET_OPTION: &str = "--target=x86_64-unknown-linux-gnu";
 
     /// One source of the matrix, with each compiler's counts where they are
     /// checked.
@@ -140,7 +147,7 @@ mod tests {
                 name,
                 || {
                     let mut command = Command::new(env!("CARGO_BIN_EXE_bcc-rust"));
-                    _ = command.arg(mode);
+                    _ = command.args([mode, TARGET_OPTION]);
                     command
                 },
                 |row| {
@@ -169,7 +176,7 @@ mod tests {
         .unwrap();
         for (mode, accepted) in [("--gcc-mode", true), ("--clang-mode", false)] {
             let output = Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
-                .args([mode, "-fsyntax-only", "-std=gnu11"])
+                .args([mode, TARGET_OPTION, "-fsyntax-only", "-std=gnu11"])
                 .arg(&source)
                 .output()
                 .unwrap();
@@ -183,24 +190,42 @@ mod tests {
         drop(std::fs::remove_dir_all(&directory));
     }
 
-    /// The matrix is what the compilers give: the bundled Clang, and GCC 14
-    /// where `gcc-14` is installed. The cells bcc does not match yet are
-    /// not recorded, so they are not compared.
+    /// The matrix is what the compilers give for [`TARGET`]: the bundled
+    /// Clang, and GCC 14 where a `gcc-14` for that target is installed. The
+    /// cells bcc does not match yet are not recorded, so they are not
+    /// compared.
     #[test]
     fn the_matrix_records_the_installed_compilers() {
         let clang = Path::new(env!("CARGO_MANIFEST_DIR")).join(CLANG);
         if clang.exists() {
-            let found = mismatches("clang", || Command::new(&clang), |row| row.clang);
+            let found = mismatches(
+                "clang",
+                || {
+                    let mut command = Command::new(&clang);
+                    _ = command.arg(TARGET_OPTION);
+                    command
+                },
+                |row| row.clang,
+            );
             assert!(found.is_empty(), "{}:\n{found}", clang.display());
         } else {
             eprintln!("skipping Clang: no bundled {CLANG}");
         }
-        let version = Command::new("gcc-14").arg("-dumpversion").output();
-        if version.is_ok_and(|output| output.status.success()) {
+        // GCC has one target, which `-dumpmachine` names in its own
+        // spelling of the triple (`x86_64-linux-gnu`).
+        let machine = Command::new("gcc-14").arg("-dumpmachine").output();
+        let linux = machine.is_ok_and(|output| {
+            output.status.success()
+                && String::from_utf8_lossy(&output.stdout)
+                    .trim()
+                    .split('-')
+                    .all(|part| TARGET.split('-').any(|expected| expected == part))
+        });
+        if linux {
             let found = mismatches("gcc", || Command::new("gcc-14"), |row| row.gcc);
             assert!(found.is_empty(), "gcc-14:\n{found}");
         } else {
-            eprintln!("skipping GCC: no gcc-14");
+            eprintln!("skipping GCC: no gcc-14 for {TARGET}");
         }
     }
 }
