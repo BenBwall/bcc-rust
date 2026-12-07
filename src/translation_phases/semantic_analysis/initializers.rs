@@ -2410,11 +2410,14 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         cursor: &Current<'_>,
         initializer: &'tu Initializer<'tu>,
     ) -> bool {
-        let string = match initializer.kind {
-            | InitializerType::AssignmentExpression(e) => e,
+        // A bare string of the wrong character kind is still a string for
+        // the member, which reports it once; in braces it is the member's
+        // first element, like any other list.
+        let (string, braced) = match initializer.kind {
+            | InitializerType::AssignmentExpression(e) => (e, false),
             | InitializerType::InitializerList(list) => match list.elements.as_slice() {
                 | [element] if element.designation.is_none() => match element.initializer.kind {
-                    | InitializerType::AssignmentExpression(e) => e,
+                    | InitializerType::AssignmentExpression(e) => (e, true),
                     | InitializerType::InitializerList(_) => return false,
                 },
                 | _ => return false,
@@ -2423,7 +2426,17 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         cursor.at.trailing
             && self.context.configuration.compiler_identity()
                 == crate::configuration::CompilerIdentity::Gcc
-            && self.braced_string_fits(member, string)
+            && if braced {
+                self.braced_string_fits(member, string)
+            } else {
+                matches!(
+                    unparenthesized(string).kind,
+                    ExpressionType::StringLiteral(_)
+                ) && matches!(
+                    self.types.nodes[member.index],
+                    TypeKind::Array(element, _) if !self.aggregate(element)
+                )
+            }
     }
 
     /// Checks declaration initialization, completes array types and retains

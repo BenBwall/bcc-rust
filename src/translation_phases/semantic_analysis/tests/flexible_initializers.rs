@@ -363,8 +363,8 @@ fn gcc_refuses_other_nested_flexible_array_initializers() {
         "union { struct A a; struct A arr[1]; } o = { .arr[0] = { 1, \"abc\" } };",
         "union { struct A a; struct { struct A inner; int after; } b; } o = { .b.inner = { 1, \
          \"abcd\" } };",
-        // A string of another character kind, bare and in braces.
-        "union B o = { { 1, L\"wide\" } };",
+        // A string of another character kind in braces is a list of one
+        // element.
         "union B o = { { 1, { L\"wide\" } } };",
     ] {
         let source = format!("{PRELUDE}{object}");
@@ -378,6 +378,21 @@ fn gcc_refuses_other_nested_flexible_array_initializers() {
         );
         assert_eq!(sizes, [0_u64; 0], "{source}");
     }
+}
+
+/// A bare string of another character kind is reported once, as the
+/// invalid initializer of the array it is, not as a flexible array member
+/// that may not be initialized as well.
+#[test]
+fn gcc_nested_flexible_string_of_another_kind_is_one_error() {
+    assert_eq!(
+        nested(
+            "struct A { int a; char b[]; }; union { struct A a; char b[36]; } o = { { 1, \
+             L\"wide\" } };",
+            CompilerIdentity::Gcc
+        ),
+        (vec![SemanticErrorKind::InvalidInitializer], vec![])
+    );
 }
 
 /// C99 §6.7.8p14 lets braces enclose the string, as GCC 14 accepts them
