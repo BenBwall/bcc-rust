@@ -18,6 +18,7 @@ use super::{
         WIDE_FLOAT_PROGRAMS,
     },
     spilled_assembly,
+    switches::SWITCH_PROGRAM,
 };
 use crate::{
     abi::tests::programs::PROGRAMS as BY_VALUE_PROGRAMS,
@@ -863,7 +864,10 @@ block0:
 fn ir_programs_match_the_interpreter() {
     let directory = TempDir::new("native-ir");
     for (target, runner) in targets() {
-        for (index, program) in [IR_PROGRAM, LABEL_PROGRAM].into_iter().enumerate() {
+        for (index, program) in [IR_PROGRAM, LABEL_PROGRAM, SWITCH_PROGRAM]
+            .into_iter()
+            .enumerate()
+        {
             let arena = Bump::new();
             let module = crate::ir::parse_module(&arena, program).unwrap();
             let expected = interpret(&module, target).unwrap();
