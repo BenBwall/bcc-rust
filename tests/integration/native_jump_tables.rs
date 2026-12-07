@@ -4,7 +4,7 @@
 /// from the direct object, in a position-independent executable, a
 /// position-dependent one and a `-fPIC -shared` library, whose tables are
 /// read-only data no load-time relocation touches. `-fno-jump-tables`
-/// leaves the compare chains.
+/// leaves the compare chains, in the WebAssembly back end too.
 #[cfg(test)]
 #[expect(
     clippy::disallowed_types,
@@ -157,12 +157,12 @@ mod tests {
         drop(std::fs::remove_dir_all(&directory));
     }
 
-    /// The option reaches both back ends: the native listing loses its
-    /// tables and indirect jumps, and LLVM's functions get Clang's
-    /// `no-jump-tables` attribute. The last of the two options wins, as in
-    /// GCC.
+    /// The option reaches every back end: the native listing loses its
+    /// tables and indirect jumps, LLVM's functions get Clang's
+    /// `no-jump-tables` attribute, and the WebAssembly text loses its
+    /// `br_table`s. The last of the two options wins, as in GCC.
     #[test]
-    fn no_jump_tables_is_an_option_of_both_back_ends() {
+    fn no_jump_tables_is_an_option_of_every_back_end() {
         let listing = |flags: &[&str]| {
             let compiled = bcc(
                 SWITCHES,
@@ -208,6 +208,15 @@ mod tests {
         };
         assert!(llvm(&["-fno-jump-tables"]).contains("\"no-jump-tables\"=\"true\""));
         assert!(!llvm(&[]).contains("no-jump-tables"));
+        let wat = |flags: &[&str]| {
+            let target = ["--target=wasm32-unknown-unknown", "--emit=wat"];
+            let compiled = bcc(SWITCHES, &[&target, flags].concat());
+            assert!(compiled.status.success(), "{}", text(&compiled.stderr));
+            text(&compiled.stdout)
+        };
+        assert!(wat(&[]).contains("br_table"));
+        assert!(wat(&["-fno-jump-tables", "-fjump-tables"]).contains("br_table"));
+        assert!(!wat(&["-fno-jump-tables"]).contains("br_table"));
     }
 
     /// Runs the compiler on the inline `source` with `flags`.

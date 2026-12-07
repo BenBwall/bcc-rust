@@ -145,8 +145,8 @@ with file-scope or inline `asm`, or a listing the encoder cannot represent (such
 section name outside `[A-Za-z0-9_.$-]`), is assembled by default, and
 `--native-object` refuses it. The bundled clang links executables. A dense
 `switch` jumps through a position-independent table in read-only data, and
-`-fno-jump-tables` keeps compare chains (in the LLVM back end too). It
-compiles integer, pointer, `__int128`, `float`, `double`, x87 `long double`
+`-fno-jump-tables` keeps compare chains (in the LLVM and WebAssembly back ends
+too). It compiles integer, pointer, `__int128`, `float`, `double`, x87 `long double`
 and `__float128` (through libgcc's soft-float routines) code, variadic
 definitions and variable length arrays; a module that uses anything else is
 refused with `error: not yet supported by the native back end: ...` and status

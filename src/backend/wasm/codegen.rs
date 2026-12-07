@@ -80,6 +80,7 @@ pub(crate) fn generate<'a>(
     link: &Linked<'a, '_>,
     unit: usize,
     func: FuncId,
+    jump_tables: bool,
     arena: &'a Bump,
     scratch: &Bump,
 ) -> Result<Function<'a>, &'static str> {
@@ -121,6 +122,7 @@ pub(crate) fn generate<'a>(
         edge_starts: ArenaVec::new_in(scratch),
         block_labels: ArenaVec::new_in(scratch),
         dispatching: false,
+        jump_tables,
         error: None,
     };
     codegen.run(scratch)?;
@@ -174,6 +176,10 @@ pub(super) struct Codegen<'l, 'a, 'm, 'ir, 's> {
     /// Each block's label, for `indirect_br`.
     block_labels:   ArenaVec<'s, u32>,
     dispatching:    bool,
+    /// Whether a dense `switch` may become a `br_table`
+    /// (`codegen/control.rs`); `-fno-jump-tables` clears it. GCC manual,
+    /// "Code Gen Options".
+    jump_tables:    bool,
     /// The first construct the back end refused, reported after the walk.
     error:          Option<&'static str>,
 }

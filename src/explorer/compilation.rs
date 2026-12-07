@@ -634,8 +634,15 @@ fn link_wasm(
 ) -> Result<ExplorerWasm, Failure<'static>> {
     let mut units = vec![module];
     units.extend(runtime.iter());
-    let compiled = wasm::compile(&units, 1, target, arena)
-        .map_err(|error| Failure::Message(error.to_string()))?;
+    // The explorer takes no code generation options.
+    let compiled = wasm::compile(
+        &units,
+        1,
+        target,
+        crate::target::CodeOptions::default(),
+        arena,
+    )
+    .map_err(|error| Failure::Message(error.to_string()))?;
     let mut text = String::new();
     let mut lines = Vec::new();
     _ = compiled.write_text_with_lines(&mut text, &mut lines);
