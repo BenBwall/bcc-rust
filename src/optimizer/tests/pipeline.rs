@@ -617,3 +617,102 @@ fn independent_functions(count: usize) -> String {
     }
     text
 }
+
+/// The callee cannot tell on its own; the caller that passes a constant can.
+#[test]
+fn a_query_is_answered_after_inlining() {
+    let input = "\
+function @is_constant(i32 noundef) -> i32 internal {
+block0(v0: i32):
+    v1 = is_constant v0
+    v2 = zext.i32 v1
+    return v2
+}
+
+function @constant() -> i32 external {
+block0:
+    v0 = iconst.i32 1
+    v1 = call @is_constant(v0)
+    return v1
+}
+
+function @variable(i32 noundef) -> i32 external {
+block0(v0: i32):
+    v1 = call @is_constant(v0)
+    return v1
+}
+";
+    let expected = "\
+function @is_constant(i32 noundef) -> i32 internal {
+block0(v0: i32):
+    v1 = iconst.i32 0
+    return v1
+}
+
+function @constant() -> i32 external {
+block0:
+    v0 = iconst.i32 1
+    return v0
+}
+
+function @variable(i32 noundef) -> i32 external {
+block0(v0: i32):
+    v1 = iconst.i32 0
+    return v1
+}
+";
+    let arena = Bump::new();
+    let scratch = Bump::new();
+    let mut module = parse(&arena, input);
+    let options = OptimizerOptions {
+        verify_each: true,
+        ..OptimizerOptions::default()
+    };
+    _ = optimize(&mut module, &options, &scratch);
+    resolve_constant_queries(&mut module, &scratch);
+    assert_verifies(&module, "the output");
+    pretty_assertions::assert_eq!(module.to_string(), expected);
+}
+
+/// A query left in text, which only the optimizer could answer, is false
+/// in the interpreter, and closing the queries without any pass still
+/// answers a written constant.
+#[test]
+fn a_query_no_pass_answered_is_false_and_a_written_constant_true() {
+    use crate::{
+        backend::interpreter::RuntimeValue,
+        ir::Type,
+    };
+
+    let input = "\
+function @f(i32) -> i32 external {
+block0(v0: i32):
+    v1 = iconst.i32 5
+    v2 = is_constant v0
+    v3 = is_constant v1
+    v4 = zext.i32 v2
+    v5 = zext.i32 v3
+    v6 = iadd.i32 v5, v5
+    v7 = iadd.i32 v4, v6
+    return v7
+}
+";
+    let expected = "\
+function @f(i32) -> i32 external {
+block0(v0: i32):
+    v1 = iconst.i32 2
+    return v1
+}
+";
+    let argument = [RuntimeValue::int(Type::I32, 7)];
+    assert_eq!(
+        equivalence::returned(input, "f", &argument),
+        RuntimeValue::int(Type::I32, 0)
+    );
+    let arena = Bump::new();
+    let scratch = Bump::new();
+    let mut module = parse(&arena, input);
+    resolve_constant_queries(&mut module, &scratch);
+    assert_verifies(&module, "the output");
+    pretty_assertions::assert_eq!(module.to_string(), expected);
+}

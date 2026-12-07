@@ -74,8 +74,10 @@
 //! - Not a pass: `always_inline.rs` ([`resolve_inline_copies`]) makes LLVM's
 //!   always-inliner choices between inline definitions and external ones for
 //!   the interpreter and the native back end, after the pipeline if it runs.
-//!   `object_size.rs` ([`resolve_object_sizes`]) then answers the `object_size`
-//!   queries that expansion reveals, for every back end.
+//!   `constant_query.rs` ([`resolve_constant_queries`]) then closes the
+//!   `is_constant` queries no pass answered, and `object_size.rs`
+//!   ([`resolve_object_sizes`]) answers the `object_size` queries that
+//!   expansion reveals, both for every back end.
 //! - `tests.rs` and `tests/` exercise each pass on textual IR, the pipeline as
 //!   a whole, and run programs in the interpreter before and after
 //!   optimization.
@@ -104,6 +106,7 @@ mod memory;
 // Passes
 mod always_inline;
 mod combine;
+mod constant_query;
 mod dce;
 mod fold;
 mod gvn;
@@ -132,6 +135,7 @@ use std::fmt;
 use std::time::Instant;
 
 pub(crate) use always_inline::resolve_inline_copies;
+pub(crate) use constant_query::resolve_constant_queries;
 use draft::Draft;
 pub(crate) use object_size::resolve_object_sizes;
 pub(crate) use options::{

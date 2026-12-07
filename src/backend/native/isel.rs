@@ -551,10 +551,13 @@ impl<'a, 'm, 'ir> Selector<'a, 'm, 'ir> {
         }
         Some(match data {
             | InstData::Const { bits, .. } => ValueKind::Const(bits.get() & mask(ty)),
+            // An unanswered constant query is false, as in the other back
+            // ends (`optimizer::resolve_constant_queries`).
             | InstData::Nullary {
                 opcode: Opcode::Null | Opcode::Poison,
                 ..
-            } => ValueKind::Const(0),
+            }
+            | InstData::IsConstant { .. } => ValueKind::Const(0),
             // An over-aligned object's address is computed.
             | InstData::StackAddr { slot } if self.body.stack_slot(slot).align.bytes() > 16 =>
                 return None,

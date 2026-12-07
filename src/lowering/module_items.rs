@@ -113,6 +113,10 @@ pub(super) struct Unit<'a, 'tu, 'ir> {
     pub(super) reachable: ArenaSet<'a, usize>,
     /// Best-effort O0-only storage; required uses and `used` remain mandatory.
     pub(super) retain_local_statics: bool,
+    /// The optimizer will run on the module, so a `__builtin_constant_p`
+    /// that semantic analysis marked as answered late becomes an
+    /// `is_constant` of its operand's value instead of zero.
+    pub(super) late_constant_queries: bool,
     /// Whether instructions record the source line they came from: for the
     /// WebAssembly back end's source map.
     pub(super) source_lines: bool,
@@ -3028,6 +3032,7 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
         }
         Ok(Self {
             retain_local_statics: true,
+            late_constant_queries: false,
             source_lines: target.is_wasm(),
             debug_files: ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, tables),
             debug_columns: true,

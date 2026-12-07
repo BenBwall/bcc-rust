@@ -265,6 +265,7 @@ fn lower_unit<'tu, 'ir>(
         },
     };
     unit.retain_local_statics = options.retain_locals;
+    unit.late_constant_queries = options.late_constant_queries;
     unit.stack_locals = context.configuration.stack_locals();
     unit.begin_debug_info(syntax);
     // A freestanding program supplies its own library, so no library
@@ -742,15 +743,20 @@ struct Receiver {
     )
 )]
 pub(crate) struct LoweringOptions {
-    pub(crate) plain_inline:  bool,
+    pub(crate) plain_inline:          bool,
     /// Optional O0 local static storage; see [`lower_with_options`].
-    pub(crate) retain_locals: bool,
+    pub(crate) retain_locals:         bool,
+    /// The optimizer will run on the module: `__builtin_constant_p` of an
+    /// operand that is no constant yet becomes an `is_constant` for it to
+    /// answer. Without it the answer is zero, as GCC's and Clang's are
+    /// without optimization.
+    pub(crate) late_constant_queries: bool,
     #[cfg(feature = "recursive-lowering-study")]
-    pub(crate) recursive:     bool,
+    pub(crate) recursive:             bool,
     #[cfg(feature = "recursive-lowering-study")]
-    pub(crate) sample_stack:  bool,
+    pub(crate) sample_stack:          bool,
     #[cfg(feature = "recursive-lowering-study")]
-    pub(crate) stats:         recursive::Stats,
+    pub(crate) stats:                 recursive::Stats,
 }
 
 impl LoweringOptions {
@@ -758,6 +764,7 @@ impl LoweringOptions {
         Self {
             plain_inline,
             retain_locals: true,
+            late_constant_queries: false,
             #[cfg(feature = "recursive-lowering-study")]
             recursive: false,
             #[cfg(feature = "recursive-lowering-study")]

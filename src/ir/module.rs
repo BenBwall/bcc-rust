@@ -85,7 +85,9 @@ impl<'ir> Module<'ir> {
             | InstData::WideConst { ty, .. }
             | InstData::Nullary { ty, .. }
             | InstData::Load { ty, .. } => Some(ty),
-            | InstData::IntCompare { .. } | InstData::FloatCompare { .. } => Some(Type::I1),
+            | InstData::IntCompare { .. }
+            | InstData::FloatCompare { .. }
+            | InstData::IsConstant { .. } => Some(Type::I1),
             | InstData::Intrinsic { intrinsic, .. } => intrinsic.signature().result_type(),
 
             | InstData::Call { func, .. } => self

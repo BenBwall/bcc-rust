@@ -679,7 +679,8 @@ impl<'b, 's> Draft<'b, 's> {
                 | InstData::Unary { arg, .. }
                 | InstData::VaArgAggregate { list: arg, .. }
                 | InstData::DynAlloca { size: arg, .. }
-                | InstData::ObjectSize { ptr: arg, .. } => operand(arg),
+                | InstData::ObjectSize { ptr: arg, .. }
+                | InstData::IsConstant { arg } => operand(arg),
                 | InstData::Load { addr, .. } => operand(addr),
                 | InstData::Atomic { args, .. }
                 | InstData::Call { args, .. }

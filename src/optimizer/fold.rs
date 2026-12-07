@@ -16,6 +16,8 @@
 //! - `select` with a constant condition gives the chosen arm, with equal arms
 //!   gives that arm, and with a poison condition is poison; `icmp` of one value
 //!   with itself is decided; `freeze` of a constant is the constant;
+//! - `is_constant` of an integer or floating constant is `true`; of anything
+//!   else it stays, since a later round may still find the constant;
 //! - `brif` on a constant condition and `switch` on a constant become `jump`.
 //!   Branching on poison is undefined behaviour and is left alone.
 //!
@@ -155,6 +157,11 @@ fn fold_inst(draft: &Draft<'_, '_>, inst: Inst, signature: Signature<'_>) -> Opt
             args: [a, b],
         } if opcode.is_int_binary() => fold_binary(draft, opcode, ty, flags, a, b),
         | InstData::Unary { opcode, ty, arg } => fold_unary(draft, opcode, ty, arg),
+        // The query is true once its operand is a number the pipeline
+        // knows; it stays open otherwise, for a later round or for
+        // `resolve_constant_queries`. Poison is no constant.
+        | InstData::IsConstant { arg } =>
+            is_number(draft, arg).then_some(Outcome::Constant(Constant::Int(Type::I1, 1))),
         | InstData::IntCompare {
             cond,
             ty,
@@ -171,6 +178,28 @@ fn fold_inst(draft: &Draft<'_, '_>, inst: Inst, signature: Signature<'_>) -> Opt
         },
         | _ => None,
     }
+}
+
+/// Whether `value` is an integer constant, written or folded, or a
+/// floating constant.
+fn is_number(draft: &Draft<'_, '_>, value: Value) -> bool {
+    if matches!(draft.constant(value), Some(Constant::Int(..))) {
+        return true;
+    }
+    let ValueDef::Result(inst) = draft.value_def(draft.resolve(value)) else {
+        return false;
+    };
+    !draft.is_removed(inst)
+        && matches!(
+            *draft.inst(inst),
+            InstData::Const {
+                opcode: Opcode::Fconst,
+                ..
+            } | InstData::WideConst {
+                opcode: Opcode::Fconst,
+                ..
+            }
+        )
 }
 
 fn fold_binary(

@@ -262,6 +262,42 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             && !self.constant_query_value(operand, 0, QueryContext::Control)
     }
 
+    /// Whether an optimizing compilation answers the query late: GCC folds
+    /// `__builtin_constant_p` after inlining and constant propagation when
+    /// it optimizes, and Clang emits `llvm.is.constant` on the operand's
+    /// value, which LLVM folds as late. Both do so only for an operand
+    /// without side effects (it is evaluated for the query, where the
+    /// source evaluates nothing) whose type is a real arithmetic one: GCC
+    /// documents that a pointer passed through an inlined function is never
+    /// a constant, and Clang answers zero for one at once. The query must
+    /// be function code whose value is zero so far, and not one that GCC's
+    /// own rules answer zero for even when optimizing (a compound literal
+    /// read, an overflowed floating conversion). A comma, which GCC's
+    /// front end keeps and so answers zero for unoptimized, is answered
+    /// late like any other operand: `gcc -O2` answers one for `(x, 5)`.
+    /// Zero stays the answer in a constant expression and without the
+    /// optimizer.
+    /// GNU extension: GCC manual, "Other Builtins", `__builtin_constant_p`;
+    /// Clang `CGBuiltin` `BI__builtin_constant_p`.
+    pub(in crate::translation_phases::semantic_analysis) fn constant_query_answered_late(
+        &mut self,
+        operand: &'tu Expression<'tu>,
+    ) -> bool {
+        if self.initializing_static()
+            || !self.constant_query_operand_emitted(operand)
+            || self.constant_query_value(operand, 0, QueryContext::Runtime)
+        {
+            return false;
+        }
+        let configuration = self.context.configuration;
+        let overflowed = configuration.float_conversion_rules()
+            == crate::configuration::RuleSet::Gcc
+            && self.expression_info(operand).folding.overflowed();
+        let literal =
+            !configuration.folds_compound_literals() && self.reads_compound_literal(operand);
+        !overflowed && !literal
+    }
+
     /// The value of `expression` as Clang's evaluator computes it, if it
     /// does; memoized, since conditions nest (see [`Memo`]).
     fn evaluate_value(&mut self, expression: &'tu Expression<'tu>, depth: u32) -> Option<Value> {

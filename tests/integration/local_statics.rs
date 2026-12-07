@@ -194,14 +194,12 @@ mod tests {
         assert_runs_like_clang(
             "int g;int main(void){return __builtin_constant_p((g,__builtin_strlen(\"a\")));}",
         );
-        // Clang O0 emits a load; Clang O2 can optimize it to a constant.
-        // This compiler conservatively keeps the O0 answer on these arms.
+        // Clang O0 emits a load, which is no constant; Clang O2 optimizes it
+        // to one, as the arms that run the bcc optimizer do.
         for value in ["(int){1}", "(int[]){1}[0]", "(int){1}+0"] {
-            assert_run_arms(
-                &format!("int g;int main(void){{return __builtin_constant_p((g,{value}));}}"),
-                false,
-                Some(b""),
-            );
+            assert_runs_like_clang_at_each_level(&format!(
+                "int g;int main(void){{return __builtin_constant_p((g,{value}));}}"
+            ));
         }
     }
 
@@ -1467,7 +1465,9 @@ int main(void){
              main(void){f();return 0;}",
             false,
         );
-        assert_runs_like_clang(
+        // `__builtin_constant_p(x)` of the argument 2 is one where `f` is
+        // inlined into `main`, as at `clang -O2`.
+        assert_runs_like_clang_at_each_level(
             r#"
 int printf(const char*,...);
 static int q=__builtin_constant_p("abc");
@@ -1585,7 +1585,8 @@ int main(void){printf("%d %d\n",f(2),q);return 0;}
              ({static int q=__builtin_constant_p(h());0;}));} int main(void){return f();}",
             false,
         );
-        assert_runs_like_clang(
+        // The statement expression's value is a constant once optimized.
+        assert_runs_like_clang_at_each_level(
             "static int h(void){return 3;} static int x; int f(void){return \
              __builtin_constant_p(({static int (*p)(void)=h; static int *q=&x; 0;}));} int \
              main(void){return f()+__builtin_constant_p(h());}",
@@ -1667,11 +1668,31 @@ int main(void){printf("%d %d\n",f(2),q);return 0;}
         assert_run_arms(source, false, None);
     }
 
+    /// Like [`assert_runs_like_clang`], for a program whose
+    /// `__builtin_constant_p` the optimizer answers: the optimizing arms
+    /// run like `clang -O2`, which folds `llvm.is.constant` after its
+    /// passes, and the others like `clang -O0`.
+    fn assert_runs_like_clang_at_each_level(source: &str) {
+        assert_run_arms_at(source, false, None, true);
+    }
+
     fn assert_runs_like_clang_with_linker_symbols(source: &str) {
         assert_run_arms(source, true, None);
     }
 
     fn assert_run_arms(source: &str, linker_symbols: bool, expected_output: Option<&[u8]>) {
+        assert_run_arms_at(source, linker_symbols, expected_output, false);
+    }
+
+    /// Runs `source` through every arm and compares with `expected_output`,
+    /// or with Clang's program: built at `-O0` for every arm, or with
+    /// `per_level` at `-O2` for the arms that run the bcc optimizer.
+    fn assert_run_arms_at(
+        source: &str,
+        linker_symbols: bool,
+        expected_output: Option<&[u8]>,
+        per_level: bool,
+    ) {
         // The sources target the default Linux C library, which only a Linux
         // host can link and run; the static-emission checks still run.
         if !cfg!(target_os = "linux") {
@@ -1681,11 +1702,12 @@ int main(void){printf("%d %d\n",f(2),q);return 0;}
         let source_file = temporary("run.c");
         let executable = temporary("run.exe");
         std::fs::write(&source_file, source).unwrap();
-        let (expected_code, expected_stdout) = if let Some(output) = expected_output {
-            (Some(0), output.to_vec())
-        } else {
+        let reference = |level: &str| {
+            if let Some(output) = expected_output {
+                return (Some(0), output.to_vec());
+            }
             let reference = Command::new(clang())
-                .args(["-std=gnu99", "-O0"])
+                .args(["-std=gnu99", level])
                 .arg(&source_file)
                 .arg("-o")
                 .arg(&executable)
@@ -1695,6 +1717,12 @@ int main(void){printf("%d %d\n",f(2),q);return 0;}
             let expected = run_native(&mut Command::new(&executable)).unwrap();
             std::fs::remove_file(&executable).unwrap();
             (expected.status.code(), expected.stdout)
+        };
+        let unoptimized = reference("-O0");
+        let optimized = if per_level {
+            reference("-O2")
+        } else {
+            unoptimized.clone()
         };
         for flags in [
             &["-O0"][..],
@@ -1707,6 +1735,12 @@ int main(void){printf("%d %d\n",f(2),q);return 0;}
             &["--interpret", "--opt=bcc"][..],
         ] {
             let interpreted = flags.contains(&"--interpret");
+            let (expected_code, expected_stdout) =
+                if flags.contains(&"-O2") || flags.contains(&"--opt=bcc") {
+                    &optimized
+                } else {
+                    &unoptimized
+                };
             if linker_symbols && interpreted {
                 // The interpreter has no linker-synthesized section symbols.
                 continue;
@@ -1731,11 +1765,11 @@ int main(void){printf("%d %d\n",f(2),q);return 0;}
             };
             assert_eq!(
                 actual.status.code(),
-                expected_code,
+                *expected_code,
                 "{flags:?}: {}",
                 text(&actual.stderr)
             );
-            assert_eq!(actual.stdout, expected_stdout, "{flags:?}");
+            assert_eq!(actual.stdout, *expected_stdout, "{flags:?}");
         }
         std::fs::remove_file(source_file).unwrap();
     }

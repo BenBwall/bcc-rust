@@ -296,6 +296,65 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         Ok(())
     }
 
+    /// Whether `e` is a `__builtin_constant_p` that the optimizer answers:
+    /// semantic analysis found its operand free of side effects and no
+    /// constant yet, and the optimizer will run on this module.
+    /// GNU extension: GCC manual, "Other Builtins", `__builtin_constant_p`.
+    fn late_constant_query(
+        &self,
+        e: &'tu Expression<'tu>,
+        instance: &'tu BuiltinCallFacts<'tu>,
+    ) -> Result<bool, LoweringError> {
+        Ok(instance.operation == CommonBuiltin::Constant
+            && self.unit.late_constant_queries
+            && instance.operands.len() == 1
+            && matches!(instance.integer, Some(value) if value.is_zero())
+            && self.info(e)?.late_query)
+    }
+
+    /// Emits `is_constant` on the operand's value, widened to the `int`
+    /// the builtin returns. An operand that is not one integer or floating
+    /// value (a `_BitInt` wider than 128 bits) is no constant: zero.
+    fn finish_constant_query(
+        &mut self,
+        e: &'tu Expression<'tu>,
+        instance: &'tu BuiltinCallFacts<'tu>,
+    ) -> Result<(), LoweringError> {
+        let mut item = self
+            .operands
+            .pop()
+            .ok_or_else(|| LoweringError::missing("a query operand", e.source_vectors))?;
+        // The operand was typed unevaluated, so an lvalue has no recorded
+        // conversion: read it here. An atomic object's read is an
+        // operation of its own, which the query does not perform.
+        if let Operand::Place(place) = item.operand {
+            item = if matches!(self.unit.sema.types.kind(item.ty), TypeKind::Atomic(_)) {
+                Item {
+                    operand: Operand::Void,
+                    ty:      item.ty,
+                }
+            } else {
+                self.read(place, item.ty, item.ty, e.source_vectors)?
+            };
+        }
+        let item = self.settle(item);
+        let answer = match item.operand {
+            | Operand::Value(_) | Operand::Truth(_) => {
+                let arg = self.value(item, e.source_vectors)?;
+                let ty = self.draft.value_type(arg);
+                if ty.is_int() || ty.is_float() {
+                    let query = self.inst(InstData::IsConstant { arg }, Type::I1);
+                    self.extend(query, false, Type::I32)
+                } else {
+                    self.iconst(Type::I32, 0)
+                }
+            },
+            | _ => self.iconst(Type::I32, 0),
+        };
+        self.push_item(Operand::Value(answer), instance.result_type);
+        Ok(())
+    }
+
     /// An array parameter has already decayed to the caller's list address.
     /// Win64's pointer list instead requires the address of its cursor.
     /// C99: §7.15.1p1, p. 249; PDF p. 261.
@@ -467,6 +526,14 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             ));
         }
         self.tasks.push(Task::FinishBuiltin(e, instance));
+        // A query the optimizer answers needs its operand's value, which
+        // has no side effects.
+        if self.late_constant_query(e, instance)?
+            && let Some(operand) = instance.operands[0].expression
+        {
+            self.tasks.push(Task::Evaluate(operand));
+            return Ok(());
+        }
         for operand in instance.operands.iter().rev() {
             let Some(expression) = operand.expression else {
                 if operand.evaluation != ArgumentEvaluation::Type {
@@ -501,6 +568,9 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         let builtin = instance.operation;
         if matches!(builtin, CommonBuiltin::Varargs(_)) {
             return self.finish_varargs(e, instance);
+        }
+        if self.late_constant_query(e, instance)? {
+            return self.finish_constant_query(e, instance);
         }
         if builtin == CommonBuiltin::Offsetof {
             return self.finish_offsetof(e, instance);

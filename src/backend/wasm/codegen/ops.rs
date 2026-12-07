@@ -80,6 +80,11 @@ impl Codegen<'_, '_, '_, '_, '_> {
                 self.store_result(result);
             },
             | InstData::Nullary { opcode, ty } => self.nullary(opcode, ty, result),
+            | InstData::IsConstant { .. } => {
+                // An unanswered query is false, as in the other back ends.
+                self.constant_of(Type::I1, 0, false);
+                self.store_result(result);
+            },
             | InstData::ObjectSize { ty, query, .. } => {
                 // An unanswered query gets the unknown answer, as in the
                 // other back ends.

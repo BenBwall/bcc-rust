@@ -295,6 +295,7 @@ impl<'ir> Body<'ir> {
             | InstData::Unary { arg: value, .. }
             | InstData::Load { addr: value, .. }
             | InstData::ObjectSize { ptr: value, .. }
+            | InstData::IsConstant { arg: value }
             | InstData::VaArgAggregate { list: value, .. }
             | InstData::DynAlloca { size: value, .. } => visit(value),
             | InstData::Atomic { args, .. }

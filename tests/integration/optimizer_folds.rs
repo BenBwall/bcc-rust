@@ -1,8 +1,8 @@
 //! The folds an optimizing compilation performs where GCC's tests expect
 //! them (`gcc.c-torture/execute`: `20020720-1.c`, `20041114-1.c`,
 //! `compare-3.c`, `shiftopt-1.c`, `ieee/compare-fp-3.c`, `ieee/fp-cmp-6.c`,
-//! `ieee/fp-cmp-9.c`), on C programs: the code the folds remove is gone, and
-//! no fold changes a value.
+//! `ieee/fp-cmp-9.c`, `bcp-1.c`, `builtin-constant.c`), on C programs: the
+//! code the folds remove is gone, and no fold changes a value.
 #[cfg(test)]
 #[expect(
     clippy::disallowed_types,
@@ -120,6 +120,105 @@ void f(double x, double y, int a, int b) {
             for (what, printed) in compiled("values", flags, SOURCE) {
                 assert_eq!(printed, VALUES_EXPECTED, "{what}");
             }
+        }
+    }
+
+    /// `__builtin_constant_p` is answered after inlining and constant
+    /// propagation when the optimizer runs, and is zero without it, as in
+    /// GCC and Clang: bit by bit, a propagated local, an argument of an
+    /// inlined call and arithmetic on it are constants; an operand with
+    /// side effects, a pointer, a global and an argument that is not
+    /// inlined are not; `!`, `?:`, `&&`, `switch` and a loop condition see
+    /// the late answer; an array bound keeps the front end's zero (bit 9),
+    /// as in Clang (GCC makes the array variable length and answers one).
+    #[test]
+    fn constant_queries_are_answered_after_inlining_when_optimizing() {
+        const SOURCE: &str = BCP;
+        const UNOPTIMIZED: &str = "17024\n";
+        const OPTIMIZED: &str = "15111\n";
+        for identity in ["clang", "gcc"] {
+            let identity = format!("--compiler-identity={identity}");
+            for (opt, expected) in [("--opt=none", UNOPTIMIZED), ("--opt=bcc", OPTIMIZED)] {
+                let flags = [identity.as_str(), opt];
+                let interpreted = bcc(&[flags[0], flags[1], "--interpret"], SOURCE);
+                assert_eq!(
+                    interpreted.status.code(),
+                    Some(0),
+                    "{flags:?} {interpreted:?}"
+                );
+                assert_eq!(
+                    String::from_utf8_lossy(&interpreted.stdout),
+                    expected,
+                    "{flags:?}"
+                );
+                for (what, printed) in compiled("constant-p", &flags, SOURCE) {
+                    assert_eq!(printed, expected, "{what}");
+                }
+            }
+        }
+        // No query reaches a back end or the printed module.
+        let ir = bcc(&["--opt=bcc", "--emit=ir"], SOURCE);
+        assert!(!String::from_utf8_lossy(&ir.stdout).contains("is_constant"));
+    }
+
+    /// A late answer decides control flow like any other value: a loop
+    /// whose only exit is the query leaves when the answer is one, and the
+    /// code after it is there to run. The first line is for a constant
+    /// argument, the second for an unknown one.
+    #[test]
+    fn a_late_answer_can_be_a_loops_only_exit() {
+        const SOURCE: &str = LOOPS;
+        const UNOPTIMIZED: &str = "101 101 101 -4 5 6 0\n101 101 101 -4 5 6 0\n";
+        const OPTIMIZED: &str = "-1 -2 -3 101 -5 -6 3\n101 101 101 -4 5 6 0\n";
+        for identity in ["clang", "gcc"] {
+            let identity = format!("--compiler-identity={identity}");
+            for (opt, expected) in [("--opt=none", UNOPTIMIZED), ("--opt=bcc", OPTIMIZED)] {
+                let flags = [identity.as_str(), opt];
+                let interpreted = bcc(&[flags[0], flags[1], "--interpret"], SOURCE);
+                assert_eq!(
+                    interpreted.status.code(),
+                    Some(0),
+                    "{flags:?} {interpreted:?}"
+                );
+                assert_eq!(
+                    String::from_utf8_lossy(&interpreted.stdout),
+                    expected,
+                    "{flags:?}"
+                );
+                for (what, printed) in compiled("loops", &flags, SOURCE) {
+                    assert_eq!(printed, expected, "{what}");
+                }
+            }
+        }
+    }
+
+    /// A query's operand is computed only for the query: a read that would
+    /// trap is gone once the query is answered, at every bisect limit.
+    #[test]
+    fn a_constant_query_does_not_keep_its_operand() {
+        const SOURCE: &str = "int printf(const char *, ...);
+int far(const char *p) { return __builtin_constant_p(p[123456]); }
+int (*volatile indirect)(const char *) = far;
+int main(void) { printf(\"%d\\n\", indirect(\"hi\")); return 0; }
+";
+        for flags in [
+            &["--opt=bcc"][..],
+            &["--opt=bcc", "--opt-bisect-limit=0"],
+            &["--passes=fold"],
+        ] {
+            let mut arguments = flags.to_vec();
+            arguments.push("--interpret");
+            let interpreted = bcc(&arguments, SOURCE);
+            assert_eq!(
+                interpreted.status.code(),
+                Some(0),
+                "{flags:?} {interpreted:?}"
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&interpreted.stdout),
+                "0\n",
+                "{flags:?}"
+            );
         }
     }
 
@@ -271,4 +370,52 @@ int main(void) {
  862 862 86a 862 86a 886e 86a 862 8872 886e
  862 862 86a 862 86a 886e 86a 862 862 8872
 ";
+
+    const LOOPS: &str = r#"int printf(const char *, ...);
+static inline int spin(int x) { int n = 0; while (!__builtin_constant_p(x)) { n++; if (n > 100) return n; } return -1; }
+static inline int spin_for(int x) { int n = 0; for (;!__builtin_constant_p(x);) { n++; if (n > 100) return n; } return -2; }
+static inline int spin_do(int x) { int n = 0; do { n++; if (n > 100) return n; } while (!__builtin_constant_p(x)); return -3; }
+static inline int never(int x) { int n = 0; while (__builtin_constant_p(x)) { n++; if (n > 100) return n; } return -4; }
+static inline int cond_if(int x) { if (!__builtin_constant_p(x)) return 5; return -5; }
+static inline int tern(int x) { return !__builtin_constant_p(x) ? 6 : -6; }
+static inline int and_or(int x) { return (__builtin_constant_p(x) || 0) + 2 * (__builtin_constant_p(x) && 1); }
+volatile int v = 1;
+int main(void) {
+    printf("%d %d %d %d %d %d %d\n", spin(1), spin_for(1), spin_do(1), never(1), cond_if(1), tern(1), and_or(1));
+    printf("%d %d %d %d %d %d %d\n", spin(v), spin_for(v), spin_do(v), never(v), cond_if(v), tern(v), and_or(v));
+    return 0;
+}
+"#;
+
+    const BCP: &str = r#"int printf(const char *, ...);
+static inline int probe(int x) { return __builtin_constant_p(x); }
+static inline int probe_sum(int x) { return __builtin_constant_p(x + 1); }
+static inline int probe_side(int x) { return __builtin_constant_p(x++); }
+static inline int probe_pointer(const char *p) { return __builtin_constant_p(p); }
+static inline int probe_double(double x) { return __builtin_constant_p(x); }
+static int unknown(int x) { return __builtin_constant_p(x); }
+int (*volatile indirect)(int) = unknown;
+int global;
+int main(void) {
+    int size = sizeof(int);
+    int r = 0;
+    r |= __builtin_constant_p(size) << 0;
+    r |= probe(1) << 1;
+    r |= probe_sum(1) << 2;
+    r |= probe_side(1) << 3;
+    r |= probe_pointer("hi") << 4;
+    r |= __builtin_constant_p(global) << 5;
+    r |= indirect(1) << 6;
+    r |= !__builtin_constant_p(size) << 7;
+    r |= (__builtin_constant_p(size) ? 1 : 0) << 8;
+    int a[__builtin_constant_p(size) + 1];
+    r |= (int)(sizeof a / sizeof a[0]) << 9;
+    r |= probe_double(1.5) << 11;
+    if (__builtin_constant_p(size) && size == 4) r |= 1 << 12;
+    switch (__builtin_constant_p(size)) { case 1: r |= 1 << 13; break; default: break; }
+    while (!__builtin_constant_p(size)) { r |= 1 << 14; break; }
+    printf("%d\n", r);
+    return 0;
+}
+"#;
 }

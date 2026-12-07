@@ -145,55 +145,65 @@ fn folded_conditions_keep_their_side_effects() {
 
 /// `__builtin_constant_p` of what GCC's fold turns into an integer, or keeps
 /// as a comma, pinned to GCC 13 and Clang 23 at `-O0`. GCC also folds
-/// `i - i`, which bcc leaves to the evaluator Clang's rules share.
+/// `i - i`, which bcc leaves to the evaluator Clang's rules share. With the
+/// optimizer the query is answered late under both identities, pinned to
+/// both compilers at `-O1`: every operand without side effects that folds
+/// to a constant is one, the commas included. `i && 1` and `i * 1` are
+/// constants there only because GCC and Clang see that the static `i` is
+/// read from is never written, which bcc does not, so it answers zero.
 #[test]
 fn gcc_rules_answer_constant_queries_from_the_fold() {
-    // Each operand, then GCC's and Clang's answers.
-    const QUERIES: &[(&str, bool, bool)] = &[
-        ("i && 0", true, false),
-        ("i || 1", true, false),
-        ("!(i && 0)", true, false),
-        ("i * 0", true, false),
-        ("0 * i", true, false),
-        ("i & 0", true, false),
-        ("i && 0 ? i : 34", true, false),
-        ("i || 1 ? 34 : i", true, false),
-        ("(char)(i && 0)", true, false),
-        ("(1, 7)", false, true),
-        ("((1, 7))", false, true),
-        ("1 + (1, 7)", false, true),
-        ("(i, 0) && 1", false, false),
-        ("v && 0", false, false),
-        ("0 ? (1, 2) : 3", true, true),
-        ("i && 1", false, false),
-        ("i * 1", false, false),
-        ("1 + 2", true, true),
+    // Each operand, then GCC's and Clang's answers without optimization,
+    // then the answer of both with it.
+    const QUERIES: &[(&str, bool, bool, bool)] = &[
+        ("i && 0", true, false, true),
+        ("i || 1", true, false, true),
+        ("!(i && 0)", true, false, true),
+        ("i * 0", true, false, true),
+        ("0 * i", true, false, true),
+        ("i & 0", true, false, true),
+        ("i && 0 ? i : 34", true, false, true),
+        ("i || 1 ? 34 : i", true, false, true),
+        ("(char)(i && 0)", true, false, true),
+        ("(1, 7)", false, true, true),
+        ("((1, 7))", false, true, true),
+        ("1 + (1, 7)", false, true, true),
+        ("(i, 0) && 1", false, false, true),
+        ("v && 0", false, false, false),
+        ("0 ? (1, 2) : 3", true, true, true),
+        ("i && 1", false, false, false),
+        ("i * 1", false, false, false),
+        ("1 + 2", true, true, true),
     ];
     for identity in [CompilerIdentity::Gcc, CompilerIdentity::Clang] {
         use std::fmt::Write as _;
-        let mut checks = String::new();
-        for (index, &(operand, gcc, clang)) in QUERIES.iter().enumerate() {
-            let expected = if identity == CompilerIdentity::Gcc {
-                gcc
-            } else {
-                clang
-            };
-            writeln!(
-                checks,
-                "if (__builtin_constant_p({operand}) != {}) return {};",
-                i32::from(expected),
-                index + 1
-            )
-            .unwrap();
-        }
-        let source = format!(
-            "static int i_init = 3;\nstatic int s = __builtin_constant_p(i_init && 0);\nint \
-             main(void) {{\nint i = i_init; volatile int v = 1;\n(void)i; \
-             (void)v;\n{checks}return s != {};\n}}\n",
-            i32::from(identity == CompilerIdentity::Gcc)
-        );
         let target = Target::LinuxGnu;
         for (optimize, profile) in STAGES {
+            let mut checks = String::new();
+            for (index, &(operand, gcc, clang, optimized)) in QUERIES.iter().enumerate() {
+                let expected = if optimize {
+                    optimized
+                } else if identity == CompilerIdentity::Gcc {
+                    gcc
+                } else {
+                    clang
+                };
+                writeln!(
+                    checks,
+                    "if (__builtin_constant_p({operand}) != {}) return {};",
+                    i32::from(expected),
+                    index + 1
+                )
+                .unwrap();
+            }
+            // The static initializer is a constant expression: the front
+            // end's answer at every level.
+            let source = format!(
+                "static int i_init = 3;\nstatic int s = __builtin_constant_p(i_init && 0);\nint \
+                 main(void) {{\nint i = i_init; volatile int v = 1;\n(void)i; \
+                 (void)v;\n{checks}return s != {};\n}}\n",
+                i32::from(identity == CompilerIdentity::Gcc)
+            );
             with_configured_module(
                 &source,
                 target,
