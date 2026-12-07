@@ -491,6 +491,71 @@ fn an_unselected_union_member_costs_a_nested_flexible_string_nothing() {
     );
 }
 
+/// The plan work of resolving the extent GCC's string gives the nested
+/// member, of `source` under GCC's identity.
+fn gcc_plan_work(source: &str) -> usize {
+    let tu = Bump::new();
+    let scratch = Bump::new();
+    let source = tu.alloc_str(&format!("{source}\n"));
+    let mut context = Context::with_configuration(
+        &tu,
+        CompilerConfiguration::new(CStandard::C11, ExtensionPolicy::Allow)
+            .with_compiler_identity(CompilerIdentity::Gcc),
+    );
+    let unit = crate::pipeline::parse_translation_unit(
+        &mut context,
+        Path::new("<input>"),
+        source,
+        crate::headers::HeaderSearch::default(),
+    );
+    let mut analyzer = Analyzer::new(&mut context, &scratch);
+    for &root in unit.external_declarations().iter().rev() {
+        analyzer.work.push(Work::Root(root));
+    }
+    while let Some(work) = analyzer.work.pop() {
+        analyzer.step(work);
+    }
+    // Each later member warns as Clang's `-Winitializer-overrides` does.
+    let errors = analyzer
+        .context
+        .take_pending_errors()
+        .into_iter()
+        .filter(|error| error.severity() == ErrorSeverity::Error)
+        .count();
+    assert_eq!(errors, 0, "{source}");
+    analyzer.review_steps.get()[3]
+}
+
+/// Each union an initializer selects a member of is looked up by its offset
+/// and type, never searched for among the others: after a string fills
+/// `v0.a.s`, selecting a member of each of `n` distinct union types costs
+/// work in proportion to `n` (64k unions took 10 s when each selection
+/// scanned the earlier ones).
+#[test]
+fn selections_of_many_unions_resolve_a_nested_string_in_linear_work() {
+    let source = |n: usize| {
+        let mut source = String::from("struct A { int n; char s[]; };\n");
+        for i in 0..n {
+            writeln!(source, "union V{i} {{ struct A a; int n; }};").unwrap();
+        }
+        source.push_str("union U {\n");
+        for i in 0..n {
+            writeln!(source, "union V{i} v{i};").unwrap();
+        }
+        source.push_str("} u = { .v0.a.s = \"abc\",\n");
+        for i in 1..n {
+            writeln!(source, ".v{i}.n = 2,").unwrap();
+        }
+        source + "};"
+    };
+    let small = gcc_plan_work(&source(256));
+    let large = gcc_plan_work(&source(2_048));
+    assert!(
+        large <= 9 * small,
+        "{small} steps for 2^8 unions, {large} for 2^11"
+    );
+}
+
 /// A range designator inside the object's own member repeats its element
 /// from the range's first element, while the member's extent follows the
 /// last (GNU "Designated Initializers").

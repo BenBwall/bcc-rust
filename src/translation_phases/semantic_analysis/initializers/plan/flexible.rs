@@ -18,22 +18,20 @@
 //! <https://gcc.gnu.org/onlinedocs/gcc/Zero-Length.html>
 
 use super::PlanBuilder;
-use crate::{
-    translation_phases::{
-        SourceVectors,
-        semantic_analysis::{
-            Analyzer,
-            FlexibleArray,
-            InitOperation,
-            types::{
-                ArrayBound,
-                TagKind,
-                TypeId,
-                TypeKind,
-            },
+use crate::translation_phases::{
+    SourceVectors,
+    semantic_analysis::{
+        Analyzer,
+        FlexibleArray,
+        InitOperation,
+        UnionSelections,
+        types::{
+            ArrayBound,
+            TagKind,
+            TypeId,
+            TypeKind,
         },
     },
-    util::bump::ArenaVec,
 };
 
 impl<'tu, 's> Analyzer<'_, 'tu, 's> {
@@ -57,13 +55,17 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         if !plan.fills {
             return Ok(None);
         }
-        // Each union's selected member, by its offset and type.
-        let mut selected: ArenaVec<'_, ((u64, usize), u32)> = ArenaVec::new_in(self.scratch);
+        // Each union's selected member, as lowering's replay keeps them, so
+        // that a selection costs the same however many unions the object
+        // has.
+        let mut selected = UnionSelections::new_in(self.scratch);
         let mut live: Option<Filled> = None;
         // Where the bytes end that elements stored one by one, which no
         // retyped destination withholds.
         let mut stored = 0_u64;
         for position in 0..plan.tail.len() {
+            #[cfg(test)]
+            self.review_step(3);
             let next = match plan.tail[position] {
                 | TailStep::Replace(operation) => {
                     let replaces = match plan.operations[operation as usize] {
@@ -71,17 +73,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                             destination,
                             member,
                             ..
-                        } => {
-                            let union = (destination.offset, destination.ty.index);
-                            match selected.iter_mut().find(|(at, _)| *at == union) {
-                                | Some((_, previous)) =>
-                                    std::mem::replace(previous, member) != member,
-                                | None => {
-                                    selected.push((union, member));
-                                    false
-                                },
-                            }
-                        },
+                        } => selected
+                            .select(destination.offset, destination.ty.index, member)
+                            .is_some_and(|previous| previous != member),
                         | InitOperation::Copy {
                             destination,
                             enclosing_unions,
@@ -90,11 +84,15 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                             // The copy forgets the members selected inside it.
                             let size = self.types.layout(destination.ty).map_or(0, |l| l.size);
                             let end = destination.offset.saturating_add(size);
-                            selected.retain(|&((at, ty), _)| {
-                                at < destination.offset
-                                    || at >= end
-                                    || enclosing_unions.iter().any(|union| union.index == ty)
-                            });
+                            let work = selected.forget(destination.offset, end, enclosing_unions);
+                            #[cfg(test)]
+                            for _ in 0..work {
+                                self.review_step(3);
+                            }
+                            #[cfg(not(test))]
+                            {
+                                _ = work;
+                            }
                             true
                         },
                         | _ => true,
