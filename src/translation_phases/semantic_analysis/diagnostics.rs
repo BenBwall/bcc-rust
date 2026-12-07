@@ -177,7 +177,7 @@ impl Analyzer<'_, '_, '_> {
         previous: Option<SourceVectors>,
         settings_at: SourceVectors,
     ) {
-        if self.tainted {
+        if self.tainted || self.extension_silences(group) {
             return;
         }
         let Some(severity) =
@@ -398,6 +398,59 @@ impl Analyzer<'_, '_, '_> {
                     .classified_error(at, TranslationError::Semantic(error));
             }
         }
+    }
+
+    /// Reports `feature` under the extension policy unless an `__extension__`
+    /// operand or a declaration marked `__extension__` encloses the current
+    /// work ([`Self::under_extension`]), as GCC and Clang silence there what
+    /// only `-pedantic` reports: GCC's parser clears `pedantic` and
+    /// `warn_pointer_arith` while it reads the operand or the declaration
+    /// (`disable_extension_diagnostics` in `c-parser.cc`), and Clang ignores
+    /// an extension diagnostic that is off by default
+    /// (`DiagnosticIDs::getDiagnosticSeverity`). A report either compiler
+    /// makes once the marked syntax has ended, or that Clang makes by
+    /// default, goes to the context directly.
+    /// GNU extension: GCC manual, "Alternate Keywords"; C99 §4p6, p. 7; PDF
+    /// p. 19.
+    pub(super) fn report_extension(
+        &mut self,
+        feature: crate::configuration::Feature,
+        spelling: &str,
+        source: SourceVectors,
+    ) {
+        if !self.under_extension()
+            || self
+                .context
+                .gcc_pedantic_set_inside_mark(feature.origin(), source)
+        {
+            self.context.report_extension(feature, spelling, source);
+        }
+    }
+
+    /// [`Self::report_extension`] for syntax from `origin` that no feature
+    /// names.
+    /// GNU extension: GCC manual, "Alternate Keywords".
+    pub(super) fn report_extension_since(
+        &mut self,
+        spelling: &str,
+        origin: crate::configuration::FeatureOrigin,
+        source: SourceVectors,
+    ) {
+        if !self.under_extension() || self.context.gcc_pedantic_set_inside_mark(origin, source) {
+            self.context
+                .report_extension_since(spelling, origin, source);
+        }
+    }
+
+    /// Whether `__extension__` around the current work silences a diagnostic
+    /// of `group`: one only `-pedantic` reports, in the claimed compiler
+    /// ([`DiagnosticGroup::pedantic_only`]).
+    /// GNU extension: GCC manual, "Alternate Keywords".
+    ///
+    /// [`DiagnosticGroup::pedantic_only`]: crate::configuration::DiagnosticGroup::pedantic_only
+    fn extension_silences(&self, group: crate::configuration::DiagnosticGroup) -> bool {
+        self.under_extension()
+            && group.pedantic_only(self.context.configuration.compiler_identity().rules())
     }
 
     /// Reports a typed semantic extension without duplicating policy decisions.

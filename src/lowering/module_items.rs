@@ -81,6 +81,7 @@ use crate::{
             ConstantClass,
             Definition,
             DefinitionKind,
+            FlexibleArray,
             FunctionRecord,
             Inlining,
             Integer,
@@ -173,10 +174,17 @@ pub(super) struct Unit<'a, 'tu, 'ir> {
     /// initializers join the explicit queue, never recursively lower syntax.
     compound_literals: ArenaMap<'a, usize, GlobalId>,
     /// Static objects to define: global, type, initializer and, for a
-    /// flexible array member the initializer fills, the array type with
-    /// room for every element it writes
-    /// ([`FlexibleArray`](crate::translation_phases::semantic_analysis::FlexibleArray)).
-    static_initializers: ArenaVec<'a, (GlobalId, TypeId, &'tu Initializer<'tu>, Option<TypeId>)>,
+    /// flexible array member the initializer fills, where the member
+    /// begins and where the bytes the initializer writes end.
+    static_initializers: ArenaVec<
+        'a,
+        (
+            GlobalId,
+            TypeId,
+            &'tu Initializer<'tu>,
+            Option<FlexibleArray>,
+        ),
+    >,
     /// Next candidate for a string literal's internal symbol.
     next_string_suffix: u64,
     /// User names reserved before generating internal storage.
@@ -803,10 +811,17 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
             .flatten();
         let name = runtime.unwrap_or(name);
         if let Some(Symbol::Function(func)) = self.module.symbol(name) {
-            // An internal C function can use a library spelling without
-            // being that library function. Do not redirect a builtin alias
-            // to that unrelated definition (C99 §7.1.3p1; GNU extension).
-            if runtime.is_some() && self.module.function(func).linkage == IrLinkage::Internal {
+            // A builtin alias names the symbol of its library function, so
+            // where the unit keeps an internal function of that spelling
+            // the call reaches it, as the assembler binds GCC's and Clang's
+            // `call fprintf_unlocked` to the local symbol (C99 §7.1.3p1;
+            // GNU extension: GCC manual, "Other Builtins"). The alias is
+            // called with the builtin's own type, which a definition of
+            // another one cannot take.
+            if runtime.is_some()
+                && self.module.function(func).linkage == IrLinkage::Internal
+                && self.signature_for_binding(binding)? != self.module.function(func).signature
+            {
                 return Err(LoweringErrorKind::Unsupported(Construct::Builtin));
             }
             // A `weakref` left this symbol weak, and this use is a reference
@@ -834,7 +849,18 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
             let signature = self.signature_of([], result, true, vectors, self.tables)?;
             self.module.intern(signature)
         } else {
-            self.signature_for_binding(binding)?
+            // The symbol has its definition's signature, whichever binding
+            // declares it first: an inline-only body is not declared ahead
+            // of the calls, and a call through the `int ()` an implicit
+            // declaration gave passes the definition's parameters (C99
+            // §6.5.2.2p6, pp. 71-72; PDF pp. 83-84; §6.7.4p6, pp. 112-113;
+            // PDF pp. 124-125). An emitted definition declares it first.
+            let definition = self
+                .sema
+                .entity(binding)
+                .and_then(|entity| entity.function)
+                .unwrap_or(binding);
+            self.signature_for_binding(definition)?
         };
         let func = self
             .module
@@ -1511,7 +1537,7 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
                     global,
                     data.ty,
                     initializer,
-                    self.sema.flexible_array(binding).map(|array| array.written),
+                    self.sema.flexible_array(binding),
                 ));
                 self.define_static_initializers()?;
             },
@@ -1925,7 +1951,7 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
         ty: TypeId,
         size: u64,
         initializer: &'tu Initializer<'tu>,
-        flexible: Option<TypeId>,
+        flexible: Option<FlexibleArray>,
     ) -> Result<(ArenaVec<'a, u8>, ArenaVec<'a, Relocation>), LoweringError> {
         let tables = self.tables;
         let (leaves, _) =
@@ -1933,16 +1959,12 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
         let length = usize::try_from(size).map_err(|_| {
             LoweringError::unsupported(Construct::StaticInitializer, initializer.source_vectors)
         })?;
-        // GNU: an initializer of a flexible array member that a later list
-        // or string replaces may write past the storage the replacement
-        // gives the member (§6.7.8p19). Those bytes are written into a
-        // longer buffer, which the replacement zeroes, and cut off.
+        // GNU: elements of a flexible array member that a later list
+        // replaces may lie past the storage the replacement gives the
+        // member (§6.7.8p19). Those bytes are written into a longer buffer,
+        // which the replacement zeroes, and cut off.
         let written = flexible
-            .and_then(|array| {
-                let member = self.sema.types.tag(ty)?.members.get().last()?;
-                let array = self.sema.types.layout(array)?;
-                usize::try_from(member.offset.checked_add(array.size)?).ok()
-            })
+            .and_then(|flexible| usize::try_from(flexible.written).ok())
             .map_or(length, |written| written.max(length));
         // The initializer's bytes are held as one dense image, so an object
         // of 4 GiB or more is refused rather than exhausting memory.

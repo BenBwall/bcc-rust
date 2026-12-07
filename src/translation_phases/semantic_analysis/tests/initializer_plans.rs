@@ -217,15 +217,24 @@ fn arrays_of_unknown_size_and_flexible_members_are_completed() {
         ),
         "zero 0+4 end 6\nstore 0 v0\nzero 4+12 end 6\nstore 4 v1\nstore 8 v2\nstore 12 v3\n"
     );
-    // A later list replaces the member; its zero scope keeps room for every
-    // element written.
+    // A later list replaces the member: the replaced list's zero scope has
+    // no elements, and the last one's keeps room for every element written
+    // before it.
     assert_eq!(
         plan_of(
             "struct F { int n; int v[]; }; static struct F f = { .v = { 1, 2, 3 }, .v = { 4 } };",
             "f"
         ),
-        "zero 0+4 end 7\nzero 4+12 end 5\nstore 4 v0\nstore 8 v1\nstore 12 v2\nzero 4+12 end \
+        "zero 0+4 end 7\nzero 4+0 end 5\nstore 4 v0\nstore 8 v1\nstore 12 v2\nzero 4+12 end \
          7\nstore 4 v3\n"
+    );
+    // So does a later string, whose destination is its own extent.
+    assert_eq!(
+        plan_of(
+            "struct S { int n; char t[]; }; static struct S s = { .t = \"hello\", .t = \"x\" };",
+            "s"
+        ),
+        "zero 0+4 end 3\nstring 4+0\nstring 4+2\n"
     );
     // Another structure's flexible member takes only an empty list, which
     // stores nothing.

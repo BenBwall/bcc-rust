@@ -501,7 +501,13 @@ impl Machine<'_, '_, '_> {
             },
             | InstData::Return { value } => {
                 let value = value.map(|value| self.value(value));
-                return self.return_from(value);
+                let frame = self.frame();
+                let handler = (frame.host_caller == Some(super::machine::HostCaller::Signal))
+                    .then_some(frame.signal_mask);
+                return match (self.return_from(value)?, handler) {
+                    | (None, Some(mask)) => self.signal_handler_returned(mask, host),
+                    | (ended, _) => Ok(ended),
+                };
             },
             | InstData::IndirectBr { addr, dests } => {
                 let label = self.memory.label_at(self.value(addr), self.frame().func)?;

@@ -137,6 +137,9 @@ pub(crate) struct Signature {
 pub(crate) enum SignatureType {
     Scalar(Scalar),
     Size,
+    /// The target's `intmax_t`.
+    /// C99: §7.18.1.5, p. 257; PDF p. 269.
+    IntMax,
     Unsigned(u8),
     Pointer(Scalar, bool),
     /// The target's `__builtin_va_list` as a parameter: adjusted to a

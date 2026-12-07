@@ -1,0 +1,595 @@
+# What `__extension__` silences: the warning and error counts GCC 14.2 and
+# Clang 23 give each source under `-pedantic` and under `-pedantic-errors`
+# (`<warnings>w<errors>e/<warnings>w<errors>e`), which `--gcc-mode` and
+# `--clang-mode` must give too. `scripts/probe_extension_marks.py` rewrites
+# the two count columns from installed compilers. The counts are those of
+# the target x86_64-unknown-linux-gnu, which the test and the script tell
+# bcc and Clang on every host: some follow the target (`%m` is a conversion
+# of glibc's `printf`, and Clang's MSVC targets take a typedef redefinition
+# silently).
+#
+# Columns, separated by tabs: case, form, -std, extra options (`-` for none),
+# GCC's counts, Clang's counts, source. The forms are the construct as it is
+# (`plain`), inside an `__extension__` operand (`operand`), in a declaration
+# or function definition whose specifiers `__extension__` marks (`marked`),
+# and in a marked member or inner declaration (`inner`). A `-` in a count
+# column is a cell bcc does not match yet, for a reason other than
+# `__extension__` (language-standards.md, "Status and known gaps"); it is
+# not checked.
+#
+# The extra options follow `-pedantic` or `-pedantic-errors`, so a row with
+# `-Wno-pedantic` is one without either. A diagnostic pragma is written as
+# `_Pragma`, which keeps a source on one line.
+void-arith	plain	c99	-	1w0e/0w1e	1w0e/0w1e	void *f(void *p) { return p + 1; }
+void-arith	operand	c99	-	0w0e/0w0e	0w0e/0w0e	void *f(void *p) { return __extension__ (p + 1); }
+void-arith	marked	c99	-	0w0e/0w0e	0w0e/0w0e	__extension__ void *f(void *p) { return p + 1; }
+void-arith-local	plain	c99	-	1w0e/0w1e	1w0e/0w1e	void f(void *p) { void *q = p + 1; (void)q; }
+void-arith-local	operand	c99	-	0w0e/0w0e	0w0e/0w0e	void f(void *p) { void *q = __extension__ (p + 1); (void)q; }
+void-arith-local	marked	c99	-	0w0e/0w0e	0w0e/0w0e	void f(void *p) { __extension__ void *q = p + 1; (void)q; }
+void-increment	plain	c99	-	1w0e/0w1e	1w0e/0w1e	void f(void *p) { p++; }
+void-increment	operand	c99	-	0w0e/0w0e	0w0e/0w0e	void f(void *p) { __extension__ p++; }
+void-increment	marked	c99	-	0w0e/0w0e	0w0e/0w0e	__extension__ void f(void *p) { p++; }
+void-subtract	plain	c99	-	1w0e/0w1e	1w0e/0w1e	long f(void *p, void *q) { return p - q; }
+void-subtract	operand	c99	-	0w0e/0w0e	0w0e/0w0e	long f(void *p, void *q) { return __extension__ (p - q); }
+void-subtract	marked	c99	-	0w0e/0w0e	0w0e/0w0e	__extension__ long f(void *p, void *q) { return p - q; }
+function-arith	plain	c99	-	2w0e/0w2e	1w0e/0w1e	void g(void); void *f(void) { return (void *)(g + 1); }
+function-arith	operand	c99	-	0w0e/0w0e	0w0e/0w0e	void g(void); void *f(void) { return __extension__ (void *)(g + 1); }
+function-arith	marked	c99	-	0w0e/0w0e	0w0e/0w0e	void g(void); __extension__ void *f(void) { return (void *)(g + 1); }
+sizeof-void	plain	c99	-	1w0e/0w1e	1w0e/0w1e	unsigned long x = sizeof(void);
+sizeof-void	operand	c99	-	0w0e/0w0e	0w0e/0w0e	unsigned long x = __extension__ sizeof(void);
+sizeof-void	marked	c99	-	0w0e/0w0e	0w0e/0w0e	__extension__ unsigned long x = sizeof(void);
+sizeof-function	plain	c99	-	1w0e/0w1e	1w0e/0w1e	void g(void); unsigned long x = sizeof(g);
+sizeof-function	operand	c99	-	0w0e/0w0e	0w0e/0w0e	void g(void); unsigned long x = __extension__ sizeof(g);
+sizeof-function	marked	c99	-	0w0e/0w0e	0w0e/0w0e	void g(void); __extension__ unsigned long x = sizeof(g);
+conjugate	plain	c99	-	1w0e/0w1e	1w0e/0w1e	_Complex double f(_Complex double z) { return ~z; }
+conjugate	operand	c99	-	0w0e/0w0e	0w0e/0w0e	_Complex double f(_Complex double z) { return __extension__ ~z; }
+conjugate	marked	c99	-	0w0e/0w0e	0w0e/0w0e	__extension__ _Complex double f(_Complex double z) { return ~z; }
+sign-shift-enum	plain	c99	-	1w0e/0w1e	0w0e/0w0e	enum e { A = 1 << 31 };
+sign-shift-enum	operand	c99	-	1w0e/0w1e	0w0e/0w0e	enum e { A = __extension__ (1 << 31) };
+sign-shift-enum	marked	c99	-	0w0e/0w0e	0w0e/0w0e	__extension__ enum e { A = 1 << 31 };
+sign-shift-init	plain	c99	-	1w0e/0w1e	0w0e/0w0e	int x = 1 << 31;
+sign-shift-init	operand	c99	-	1w0e/0w1e	0w0e/0w0e	int x = __extension__ (1 << 31);
+sign-shift-init	marked	c99	-	0w0e/0w0e	0w0e/0w0e	__extension__ int x = 1 << 31;
+negative-shift-init	plain	c99	-	1w0e/0w1e	1w0e/1w0e	int x = -1 << 3;
+negative-shift-init	operand	c99	-	1w0e/0w1e	1w0e/1w0e	int x = __extension__ (-1 << 3);
+negative-shift-init	marked	c99	-	0w0e/0w0e	1w0e/1w0e	__extension__ int x = -1 << 3;
+one-void-conditional	plain	c99	-	1w0e/0w1e	1w0e/0w1e	void g(void); void f(int c) { c ? g() : 1; }
+one-void-conditional	operand	c99	-	0w0e/0w0e	0w0e/0w0e	void g(void); void f(int c) { __extension__ (c ? g() : 1); }
+one-void-conditional	marked	c99	-	0w0e/0w0e	0w0e/0w0e	void g(void); __extension__ void f(int c) { c ? g() : 1; }
+function-void-assign	plain	c99	-	1w0e/0w1e	1w0e/0w1e	void g(void); void f(void) { void *p; p = g; (void)p; }
+function-void-assign	operand	c99	-	0w0e/0w0e	0w0e/0w0e	void g(void); void f(void) { void *p; __extension__ (p = g); (void)p; }
+function-void-assign	marked	c99	-	0w0e/0w0e	0w0e/0w0e	void g(void); __extension__ void f(void) { void *p; p = g; (void)p; }
+function-void-init	plain	c99	-	1w0e/0w1e	1w0e/0w1e	void g(void); void *p = g;
+function-void-init	operand	c99	-	1w0e/0w1e	1w0e/0w1e	void g(void); void *p = __extension__ g;
+function-void-init	marked	c99	-	0w0e/0w0e	0w0e/0w0e	void g(void); __extension__ void *p = g;
+function-void-cast	plain	c99	-	1w0e/0w1e	0w0e/0w0e	void g(void); void *p = (void *)g;
+function-void-cast	operand	c99	-	0w0e/0w0e	0w0e/0w0e	void g(void); void *p = __extension__ (void *)g;
+function-void-cast	marked	c99	-	0w0e/0w0e	0w0e/0w0e	void g(void); __extension__ void *p = (void *)g;
+function-void-equality	plain	c99	-	1w0e/0w1e	1w0e/0w1e	void g(void); int f(void *p) { return p == g; }
+function-void-equality	operand	c99	-	0w0e/0w0e	0w0e/0w0e	void g(void); int f(void *p) { return __extension__ (p == g); }
+function-void-equality	marked	c99	-	0w0e/0w0e	0w0e/0w0e	void g(void); __extension__ int f(void *p) { return p == g; }
+function-void-conditional	plain	c99	-	1w0e/0w1e	1w0e/0w1e	void g(void); void *f(int c, void *p) { return c ? p : g; }
+function-void-conditional	operand	c99	-	0w0e/0w0e	1w0e/0w1e	void g(void); void *f(int c, void *p) { return __extension__ (c ? p : g); }
+function-void-conditional	marked	c99	-	0w0e/0w0e	1w0e/0w1e	void g(void); __extension__ void *f(int c, void *p) { return c ? p : g; }
+function-void-argument	plain	c99	-	1w0e/0w1e	1w0e/0w1e	void g(void); void h(void *); void f(void) { h(g); }
+function-void-argument	operand	c99	-	0w0e/0w0e	0w0e/0w0e	void g(void); void h(void *); void f(void) { __extension__ h(g); }
+function-void-argument	marked	c99	-	0w0e/0w0e	0w0e/0w0e	void g(void); void h(void *); __extension__ void f(void) { h(g); }
+function-void-return	plain	c99	-	1w0e/0w1e	1w0e/0w1e	void g(void); void *f(void) { return g; }
+function-void-return	operand	c99	-	1w0e/0w1e	1w0e/0w1e	void g(void); void *f(void) { return __extension__ g; }
+function-void-return	marked	c99	-	0w0e/0w0e	0w0e/0w0e	void g(void); __extension__ void *f(void) { return g; }
+pointer-zero-order	plain	c99	-	1w0e/0w1e	1w0e/0w1e	int f(int *p) { return p < 0; }
+pointer-zero-order	operand	c99	-	0w0e/0w0e	0w0e/0w0e	int f(int *p) { return __extension__ (p < 0); }
+pointer-zero-order	marked	c99	-	0w0e/0w0e	0w0e/0w0e	__extension__ int f(int *p) { return p < 0; }
+function-order	plain	c99	-	1w0e/0w1e	1w0e/0w1e	void g(void); void h(void); int f(void) { return g < h; }
+function-order	operand	c99	-	0w0e/0w0e	1w0e/0w1e	void g(void); void h(void); int f(void) { return __extension__ (g < h); }
+function-order	marked	c99	-	0w0e/0w0e	1w0e/0w1e	void g(void); void h(void); __extension__ int f(void) { return g < h; }
+builtin-complex-c89	plain	c89	-	1w0e/0w1e	0w0e/0w0e	double f(void) { return __real__ __builtin_complex(1.0, 2.0); }
+builtin-complex-c89	operand	c89	-	0w0e/0w0e	0w0e/0w0e	double f(void) { return __extension__ __real__ __builtin_complex(1.0, 2.0); }
+builtin-complex-c89	marked	c89	-	0w0e/0w0e	0w0e/0w0e	__extension__ double f(void) { return __real__ __builtin_complex(1.0, 2.0); }
+zero-array-folded	plain	c99	-	1w0e/0w1e	1w0e/0w1e	int a[1 - 1];
+zero-array-folded	operand	c99	-	1w0e/0w1e	1w0e/0w1e	int a[__extension__ (1 - 1)];
+zero-array-folded	marked	c99	-	0w0e/0w0e	0w0e/0w0e	__extension__ int a[1 - 1];
+zero-array-literal	plain	c99	-	1w0e/0w1e	1w0e/0w1e	int a[0];
+zero-array-literal	operand	c99	-	1w0e/0w1e	1w0e/0w1e	int a[__extension__ 0];
+zero-array-literal	marked	c99	-	0w0e/0w0e	0w0e/0w0e	__extension__ int a[0];
+zero-array-member	plain	c99	-	1w0e/0w1e	1w0e/0w1e	struct s { int n; int a[0]; };
+zero-array-member	operand	c99	-	1w0e/0w1e	1w0e/0w1e	struct s { int n; int a[__extension__ 0]; };
+zero-array-member	marked	c99	-	0w0e/0w0e	0w0e/0w0e	__extension__ struct s { int n; int a[0]; };
+zero-array-member	inner	c99	-	0w0e/0w0e	0w0e/0w0e	struct s { int n; __extension__ int a[0]; };
+zero-array-empty-init	plain	c99	-	1w1e/0w2e	2w0e/0w2e	int a[] = {};
+zero-array-empty-init	marked	c99	-	0w0e/0w0e	0w0e/0w0e	__extension__ int a[] = {};
+wide-enumerator	plain	c99	-	1w0e/0w1e	1w0e/0w1e	enum e { A = 0x100000000 };
+wide-enumerator	operand	c99	-	1w0e/0w1e	1w0e/0w1e	enum e { A = __extension__ 0x100000000 };
+wide-enumerator	marked	c99	-	0w0e/0w0e	0w0e/0w0e	__extension__ enum e { A = 0x100000000 };
+bitint-c17	plain	c17	-	1w0e/0w1e	1w0e/0w1e	_BitInt(8) x;
+bitint-c17	marked	c17	-	0w0e/0w0e	0w0e/0w0e	__extension__ _BitInt(8) x;
+typedef-redefinition	plain	c99	-	1w0e/0w1e	1w0e/0w1e	typedef int T; typedef int T;
+typedef-redefinition	marked	c99	-	0w0e/0w0e	1w0e/0w1e	typedef int T; __extension__ typedef int T;
+typedef-redefinition-block	plain	c99	-	1w0e/0w1e	1w0e/0w1e	void f(void) { typedef int T; typedef int T; }
+typedef-redefinition-block	marked	c99	-	0w0e/0w0e	1w0e/0w1e	void f(void) { typedef int T; __extension__ typedef int T; }
+typedef-redefinition-block	inner	c99	-	0w0e/0w0e	1w0e/0w1e	__extension__ void f(void) { typedef int T; typedef int T; }
+forward-enum	plain	c99	-	1w0e/0w1e	1w0e/0w1e	enum e *p;
+forward-enum	marked	c99	-	0w0e/0w0e	0w0e/0w0e	__extension__ enum e *p;
+forward-enum-body	plain	c99	-	1w0e/0w1e	1w0e/0w1e	void f(void) { enum e *p; (void)p; }
+forward-enum-body	marked	c99	-	0w0e/0w0e	0w0e/0w0e	__extension__ void f(void) { enum e *p; (void)p; }
+flexible-union	plain	c99	-	-	1w0e/0w1e	union u { int n; int a[]; };
+flexible-union	marked	c99	-	-	0w0e/0w0e	__extension__ union u { int n; int a[]; };
+flexible-union	inner	c99	-	-	1w0e/0w1e	union u { int n; __extension__ int a[]; };
+flexible-alone	plain	c99	-	-	1w0e/0w1e	struct s { int a[]; };
+flexible-alone	marked	c99	-	-	0w0e/0w0e	__extension__ struct s { int a[]; };
+flexible-alone	inner	c99	-	-	1w0e/0w1e	struct s { __extension__ int a[]; };
+flexible-nested	plain	c99	-	1w0e/0w1e	1w0e/0w1e	struct s { int n; int a[]; }; struct t { struct s s; int z; };
+flexible-nested	marked	c99	-	0w0e/0w0e	1w0e/0w1e	struct s { int n; int a[]; }; __extension__ struct t { struct s s; int z; };
+flexible-nested	inner	c99	-	1w0e/0w1e	1w0e/0w1e	struct s { int n; int a[]; }; struct t { __extension__ struct s s; int z; };
+flexible-array-of	plain	c99	-	1w0e/0w1e	1w0e/0w1e	struct s { int n; int a[]; }; struct s v[2];
+flexible-array-of	marked	c99	-	0w0e/0w0e	0w0e/0w0e	struct s { int n; int a[]; }; __extension__ struct s v[2];
+flexible-init	plain	c99	-	1w0e/0w1e	1w0e/0w1e	struct s { int n; int a[]; } s = { 1, { 2 } };
+flexible-init	marked	c99	-	0w0e/0w0e	0w0e/0w0e	__extension__ struct s { int n; int a[]; } s = { 1, { 2 } };
+unnamed-parameter	plain	c99	-	1w0e/0w1e	1w0e/0w1e	void f(int) {}
+unnamed-parameter	marked	c99	-	0w0e/0w0e	1w0e/0w1e	__extension__ void f(int) {}
+vla-c89	plain	c89	-	1w0e/0w1e	1w0e/0w1e	void f(int n) { int a[n]; (void)a; }
+vla-c89	marked	c89	-	0w0e/0w0e	0w0e/0w0e	void f(int n) { __extension__ int a[n]; (void)a; }
+vla-c89	inner	c89	-	0w0e/0w0e	0w0e/0w0e	__extension__ void f(int n) { int a[n]; (void)a; }
+vla-sizeof-c89	plain	c89	-	1w0e/0w1e	1w0e/0w1e	unsigned long f(int n) { return sizeof(int[n]); }
+vla-sizeof-c89	operand	c89	-	0w0e/0w0e	0w0e/0w0e	unsigned long f(int n) { return __extension__ sizeof(int[n]); }
+vla-sizeof-c89	marked	c89	-	0w0e/0w0e	0w0e/0w0e	__extension__ unsigned long f(int n) { return sizeof(int[n]); }
+for-non-variable	plain	c99	-	1w0e/0w1e	1w0e/0w1e	void f(void) { for (struct s { int x; }; ; ) break; }
+for-non-variable	marked	c99	-	0w0e/0w0e	0w0e/0w0e	__extension__ void f(void) { for (struct s { int x; }; ; ) break; }
+void-return	plain	c99	-	1w0e/0w1e	1w0e/0w1e	void g(void); void f(void) { return g(); }
+void-return	operand	c99	-	1w0e/0w1e	1w0e/0w1e	void g(void); void f(void) { return __extension__ g(); }
+void-return	marked	c99	-	0w0e/0w0e	0w0e/0w0e	void g(void); __extension__ void f(void) { return g(); }
+folded-enumerator	plain	gnu99	-	1w0e/0w1e	1w0e/0w1e	enum e { A = (int)(1.0 + 1) };
+folded-enumerator	operand	gnu99	-	1w0e/0w1e	1w0e/0w1e	enum e { A = __extension__ (int)(1.0 + 1) };
+folded-enumerator	marked	gnu99	-	0w0e/0w0e	0w0e/0w0e	__extension__ enum e { A = (int)(1.0 + 1) };
+folded-case	plain	gnu99	-	1w0e/0w1e	1w0e/0w1e	int f(int x) { switch (x) { case (int)(1.0 + 1): return 1; } return 0; }
+folded-case	operand	gnu99	-	1w0e/0w1e	1w0e/0w1e	int f(int x) { switch (x) { case __extension__ (int)(1.0 + 1): return 1; } return 0; }
+folded-case	marked	gnu99	-	0w0e/0w0e	0w0e/0w0e	__extension__ int f(int x) { switch (x) { case (int)(1.0 + 1): return 1; } return 0; }
+folded-bitfield	plain	gnu99	-	1w0e/0w1e	1w0e/0w1e	struct s { int b : (int)(1.0 + 1); };
+folded-bitfield	operand	gnu99	-	1w0e/0w1e	1w0e/0w1e	struct s { int b : __extension__ (int)(1.0 + 1); };
+folded-bitfield	marked	gnu99	-	0w0e/0w0e	0w0e/0w0e	__extension__ struct s { int b : (int)(1.0 + 1); };
+folded-bitfield	inner	gnu99	-	0w0e/0w0e	0w0e/0w0e	struct s { __extension__ int b : (int)(1.0 + 1); };
+folded-static-assert	plain	gnu11	-	1w0e/0w1e	1w0e/0w1e	_Static_assert((int)(1.0 + 1), "m");
+folded-static-assert	operand	gnu11	-	1w0e/0w1e	1w0e/0w1e	_Static_assert(__extension__ (int)(1.0 + 1), "m");
+folded-static-assert	marked	gnu11	-	0w0e/0w0e	0w0e/0w0e	__extension__ _Static_assert((int)(1.0 + 1), "m");
+folded-static-assert-member	plain	gnu11	-	1w0e/0w1e	1w0e/0w1e	struct s { int x; _Static_assert((int)(1.0 + 1), "m"); };
+folded-static-assert-member	operand	gnu11	-	1w0e/0w1e	1w0e/0w1e	struct s { int x; _Static_assert(__extension__ (int)(1.0 + 1), "m"); };
+folded-static-assert-member	marked	gnu11	-	0w0e/0w0e	0w0e/0w0e	__extension__ struct s { int x; _Static_assert((int)(1.0 + 1), "m"); };
+folded-static-assert-member	inner	gnu11	-	0w0e/0w0e	-	struct s { int x; __extension__ _Static_assert((int)(1.0 + 1), "m"); };
+folded-static-assert-block	plain	gnu11	-	1w0e/0w1e	1w0e/0w1e	void f(void) { _Static_assert((int)(1.0 + 1), "m"); }
+folded-static-assert-block	operand	gnu11	-	1w0e/0w1e	1w0e/0w1e	void f(void) { _Static_assert(__extension__ (int)(1.0 + 1), "m"); }
+folded-static-assert-block	marked	gnu11	-	0w0e/0w0e	0w0e/0w0e	__extension__ void f(void) { _Static_assert((int)(1.0 + 1), "m"); }
+folded-static-assert-block	inner	gnu11	-	0w0e/0w0e	0w0e/0w0e	void f(void) { __extension__ _Static_assert((int)(1.0 + 1), "m"); }
+folded-array-bound	plain	gnu99	-	1w0e/0w1e	1w0e/0w1e	int a[(int)(1.0 + 1)];
+folded-array-bound	operand	gnu99	-	1w0e/0w1e	1w0e/0w1e	int a[__extension__ (int)(1.0 + 1)];
+folded-array-bound	marked	gnu99	-	1w0e/0w1e	1w0e/0w1e	__extension__ int a[(int)(1.0 + 1)];
+address-enumerator	plain	c99	-	1w0e/0w1e	2w0e/1w1e	int x; enum e { A = &x != 0 };
+address-enumerator	operand	c99	-	1w0e/0w1e	2w0e/1w1e	int x; enum e { A = __extension__ (&x != 0) };
+address-enumerator	marked	c99	-	0w0e/0w0e	1w0e/1w0e	int x; __extension__ enum e { A = &x != 0 };
+comma-initializer	plain	c99	-	1w0e/0w1e	1w0e/1w0e	int x = (1, 2);
+comma-initializer	operand	c99	-	1w0e/0w1e	1w0e/1w0e	int x = __extension__ (1, 2);
+comma-initializer	marked	c99	-	0w1e/0w1e	1w0e/1w0e	__extension__ int x = (1, 2);
+compound-literal-static	plain	c99	-	1w0e/0w1e	0w0e/0w0e	struct s { int x; }; struct s v = (struct s){ 1 };
+compound-literal-static	operand	c99	-	1w0e/0w1e	0w0e/0w0e	struct s { int x; }; struct s v = __extension__ (struct s){ 1 };
+compound-literal-static	marked	c99	-	0w0e/0w0e	0w0e/0w0e	struct s { int x; }; __extension__ struct s v = (struct s){ 1 };
+union-cast	plain	c99	-	1w0e/0w1e	1w0e/0w1e	union u { int i; double d; }; union u f(int i) { return (union u)i; }
+union-cast	operand	c99	-	0w0e/0w0e	0w0e/0w0e	union u { int i; double d; }; union u f(int i) { return __extension__ (union u)i; }
+union-cast	marked	c99	-	0w0e/0w0e	0w0e/0w0e	union u { int i; double d; }; __extension__ union u f(int i) { return (union u)i; }
+same-type-cast	plain	c99	-	1w0e/0w1e	1w0e/0w1e	struct s { int x; }; struct s f(struct s v) { return (struct s)v; }
+same-type-cast	operand	c99	-	0w0e/0w0e	0w0e/0w0e	struct s { int x; }; struct s f(struct s v) { return __extension__ (struct s)v; }
+same-type-cast	marked	c99	-	0w0e/0w0e	0w0e/0w0e	struct s { int x; }; __extension__ struct s f(struct s v) { return (struct s)v; }
+function-name	plain	c99	-	1w0e/0w1e	0w0e/0w0e	const char *f(void) { return __FUNCTION__; }
+function-name	operand	c99	-	0w0e/0w0e	0w0e/0w0e	const char *f(void) { return __extension__ __FUNCTION__; }
+function-name	marked	c99	-	0w0e/0w0e	0w0e/0w0e	__extension__ const char *f(void) { return __FUNCTION__; }
+func-c89	plain	c89	-	1w0e/0w1e	0w0e/0w0e	const char *f(void) { return __func__; }
+func-c89	operand	c89	-	0w0e/0w0e	0w0e/0w0e	const char *f(void) { return __extension__ __func__; }
+func-c89	marked	c89	-	0w0e/0w0e	0w0e/0w0e	__extension__ const char *f(void) { return __func__; }
+array-qualifier	plain	c99	-	1w0e/0w1e	0w0e/0w0e	void f(int (*p)[2]) { const int (*q)[2] = p; (void)q; }
+array-qualifier	operand	c99	-	1w0e/0w1e	0w0e/0w0e	void f(int (*p)[2]) { const int (*q)[2] = __extension__ p; (void)q; }
+array-qualifier	marked	c99	-	0w0e/0w0e	0w0e/0w0e	__extension__ void f(int (*p)[2]) { const int (*q)[2] = p; (void)q; }
+void-array-qualifier	plain	c99	-	1w0e/0w1e	0w0e/0w0e	void f(const void *p) { const int (*q)[2] = p; (void)q; }
+void-array-qualifier	operand	c99	-	1w0e/0w1e	0w0e/0w0e	void f(const void *p) { const int (*q)[2] = __extension__ p; (void)q; }
+void-array-qualifier	marked	c99	-	0w0e/0w0e	0w0e/0w0e	__extension__ void f(const void *p) { const int (*q)[2] = p; (void)q; }
+format-m	plain	c99	-Wformat	1w0e/1w0e	0w0e/0w0e	int printf(const char *, ...); void f(void) { printf("%m\n"); }
+format-m	operand	c99	-Wformat	0w0e/0w0e	0w0e/0w0e	int printf(const char *, ...); void f(void) { __extension__ printf("%m\n"); }
+format-m	marked	c99	-Wformat	0w0e/0w0e	0w0e/0w0e	int printf(const char *, ...); __extension__ void f(void) { printf("%m\n"); }
+format-void-pointer	plain	c99	-Wformat	1w0e/1w0e	-	int printf(const char *, ...); void f(int *p) { printf("%p\n", p); }
+format-void-pointer	operand	c99	-Wformat	0w0e/0w0e	-	int printf(const char *, ...); void f(int *p) { __extension__ printf("%p\n", p); }
+format-void-pointer	marked	c99	-Wformat	0w0e/0w0e	-	int printf(const char *, ...); __extension__ void f(int *p) { printf("%p\n", p); }
+null-arith	plain	c99	-	-	1w0e/0w1e	char *f(void) { return (char *)0 + 1; }
+null-arith	operand	c99	-	-	0w0e/0w0e	char *f(void) { return __extension__ ((char *)0 + 1); }
+null-arith	marked	c99	-	-	0w0e/0w0e	__extension__ char *f(void) { return (char *)0 + 1; }
+empty-struct	plain	c99	-	1w0e/0w1e	1w0e/0w1e	struct s {};
+empty-struct	marked	c99	-	0w0e/0w0e	0w0e/0w0e	__extension__ struct s {};
+empty-initializer	plain	c99	-	1w0e/0w1e	1w0e/0w1e	struct s { int x; } v = {};
+empty-initializer	marked	c99	-	0w0e/0w0e	0w0e/0w0e	__extension__ struct s { int x; } v = {};
+enum-trailing-comma-c89	plain	c89	-	1w0e/0w1e	1w0e/0w1e	enum e { A, };
+enum-trailing-comma-c89	marked	c89	-	0w0e/0w0e	0w0e/0w0e	__extension__ enum e { A, };
+static-assert-no-message	plain	c11	-	1w0e/0w1e	1w0e/0w1e	_Static_assert(1);
+static-assert-no-message	marked	c11	-	0w0e/0w0e	1w0e/0w1e	__extension__ _Static_assert(1);
+label-address-init	plain	c99	-	1w0e/0w1e	1w0e/0w1e	void f(void) { static void *p = &&l; l: (void)p; }
+label-address-init	marked	c99	-	0w0e/0w0e	0w0e/0w0e	void f(void) { __extension__ static void *p = &&l; l: (void)p; }
+label-address-init	inner	c99	-	0w0e/0w0e	0w0e/0w0e	__extension__ void f(void) { static void *p = &&l; l: (void)p; }
+complex-integer	plain	c99	-	1w0e/0w1e	1w0e/0w1e	_Complex int z;
+complex-integer	marked	c99	-	0w0e/0w0e	0w0e/0w0e	__extension__ _Complex int z;
+implicit-complex	plain	c99	-	1w0e/0w1e	1w0e/0w1e	_Complex z;
+implicit-complex	marked	c99	-	0w0e/0w0e	1w0e/0w1e	__extension__ _Complex z;
+designator-range	plain	c99	-	1w0e/0w1e	1w0e/0w1e	int a[4] = { [0 ... 3] = 1 };
+designator-range	marked	c99	-	0w0e/0w0e	0w0e/0w0e	__extension__ int a[4] = { [0 ... 3] = 1 };
+function-pointer-cast-object	plain	c99	-	1w0e/0w1e	0w0e/0w0e	void g(void); int *p = (int *)g;
+function-pointer-cast-object	operand	c99	-	0w0e/0w0e	0w0e/0w0e	void g(void); int *p = __extension__ (int *)g;
+function-pointer-cast-object	marked	c99	-	0w0e/0w0e	0w0e/0w0e	void g(void); __extension__ int *p = (int *)g;
+overflow-init	plain	c99	-	2w0e/1w1e	1w0e/1w0e	int x = 2147483647 + 1;
+overflow-init	operand	c99	-	2w0e/1w1e	1w0e/1w0e	int x = __extension__ (2147483647 + 1);
+overflow-init	marked	c99	-	1w0e/1w0e	1w0e/1w0e	__extension__ int x = 2147483647 + 1;
+overflow-enum	plain	c99	-	2w0e/1w1e	2w0e/1w1e	enum e { A = 2147483647 + 1 };
+overflow-enum	operand	c99	-	2w0e/1w1e	2w0e/1w1e	enum e { A = __extension__ (2147483647 + 1) };
+overflow-enum	marked	c99	-	1w0e/1w0e	1w0e/1w0e	__extension__ enum e { A = 2147483647 + 1 };
+float-overflow-init	plain	c99	-	1w0e/0w1e	0w0e/0w0e	int x = (int)1e10;
+float-overflow-init	operand	c99	-	1w0e/0w1e	0w0e/0w0e	int x = __extension__ (int)1e10;
+float-overflow-init	marked	c99	-	0w0e/0w0e	0w0e/0w0e	__extension__ int x = (int)1e10;
+address-case	plain	c99	-	1w0e/0w1e	2w0e/1w1e	int v; int f(int x) { switch (x) { case &v != 0: return 1; } return 0; }
+address-case	operand	c99	-	1w0e/0w1e	2w0e/1w1e	int v; int f(int x) { switch (x) { case __extension__ (&v != 0): return 1; } return 0; }
+address-case	marked	c99	-	0w0e/0w0e	1w0e/1w0e	int v; __extension__ int f(int x) { switch (x) { case &v != 0: return 1; } return 0; }
+nested-function-marked	plain	c99	-	1w0e/0w1e	1w0e/0w1e	void f(void *p) { struct s { int a[sizeof(p + 1)]; }; }
+nested-function-marked	marked	c99	-	0w0e/0w0e	0w0e/0w0e	__extension__ void f(void *p) { struct s { int a[sizeof(p + 1)]; }; }
+nested-function-marked	inner	c99	-	0w0e/0w0e	0w0e/0w0e	void f(void *p) { struct s { __extension__ int a[sizeof(p + 1)]; }; }
+statement-expression-operand	plain	gnu99	-	2w0e/0w2e	2w0e/0w2e	void *f(void *p) { return ({ p + 1; }); }
+statement-expression-operand	operand	gnu99	-	0w0e/0w0e	0w0e/0w0e	void *f(void *p) { return __extension__ ({ p + 1; }); }
+statement-expression-operand	marked	gnu99	-	0w0e/0w0e	0w0e/0w0e	__extension__ void *f(void *p) { return ({ p + 1; }); }
+after-marked	plain	c99	-	1w0e/0w1e	1w0e/0w1e	void *f(void *p) { return p + 1; }
+after-marked	marked	c99	-	1w0e/0w1e	1w0e/0w1e	__extension__ int x = 1; void *f(void *p) { return p + 1; }
+after-marked	inner	c99	-	1w0e/0w1e	1w0e/0w1e	void *f(void *p) { __extension__ int x = 1; (void)x; return p + 1; }
+typedef-redefinition-first-marked	plain	c99	-	1w0e/0w1e	1w0e/0w1e	typedef int T; typedef int T;
+typedef-redefinition-first-marked	marked	c99	-	1w0e/0w1e	1w0e/0w1e	__extension__ typedef int T; typedef int T;
+flag-comma	plain	gnu11	-	1w0e/0w1e	1w0e/1w0e	int x = (1, 2);
+flag-comma	plain	gnu11	-Wno-pedantic	0w1e/0w1e	1w0e/1w0e	int x = (1, 2);
+flag-comma	plain	gnu11	-Wno-pedantic -Werror=pedantic	0w1e/0w1e	1w0e/1w0e	int x = (1, 2);
+flag-comma	plain	gnu11	-Wno-error=pedantic	1w0e/1w0e	1w0e/1w0e	int x = (1, 2);
+flag-comma-pragma-ignored	plain	gnu11	-	0w0e/0w0e	1w0e/1w0e	_Pragma("GCC diagnostic ignored \"-Wpedantic\"") int x = (1, 2);
+flag-comma-pragma-ignored	plain	gnu11	-Wno-pedantic	0w1e/0w1e	1w0e/1w0e	_Pragma("GCC diagnostic ignored \"-Wpedantic\"") int x = (1, 2);
+flag-comma-pragma-warning	plain	gnu11	-	1w0e/1w0e	1w0e/1w0e	_Pragma("GCC diagnostic warning \"-Wpedantic\"") int x = (1, 2);
+flag-comma-pragma-warning	plain	gnu11	-Wno-pedantic	1w0e/1w0e	1w0e/1w0e	_Pragma("GCC diagnostic warning \"-Wpedantic\"") int x = (1, 2);
+flag-comma-pragma-error	plain	gnu11	-	0w1e/0w1e	1w0e/1w0e	_Pragma("GCC diagnostic error \"-Wpedantic\"") int x = (1, 2);
+flag-comma-pragma-error	plain	gnu11	-Wno-pedantic	0w1e/0w1e	1w0e/1w0e	_Pragma("GCC diagnostic error \"-Wpedantic\"") int x = (1, 2);
+flag-comma-pragma-pop	plain	gnu11	-Wno-pedantic	0w0e/0w1e	1w0e/1w0e	_Pragma("GCC diagnostic push") _Pragma("GCC diagnostic warning \"-Wpedantic\"") _Pragma("GCC diagnostic pop") int x = (1, 2);
+flag-comma-pragma-pop	plain	gnu11	-	1w0e/0w1e	1w0e/1w0e	_Pragma("GCC diagnostic push") _Pragma("GCC diagnostic ignored \"-Wpedantic\"") _Pragma("GCC diagnostic pop") int x = (1, 2);
+flag-comma-pragma-warning-ignored	plain	gnu11	-Wno-pedantic	0w0e/0w0e	1w0e/1w0e	_Pragma("GCC diagnostic warning \"-Wpedantic\"") _Pragma("GCC diagnostic ignored \"-Wpedantic\"") int x = (1, 2);
+flag-empty-array	plain	gnu11	-	1w1e/0w2e	2w0e/0w2e	int a[] = {};
+flag-empty-array	plain	gnu11	-Wno-pedantic	0w0e/0w0e	0w0e/0w0e	int a[] = {};
+flag-empty-array	plain	gnu11	-Wno-pedantic -Werror=pedantic	0w2e/0w2e	0w2e/0w2e	int a[] = {};
+flag-empty-array	plain	gnu11	-Wno-error=pedantic	1w1e/1w1e	2w0e/2w0e	int a[] = {};
+flag-empty-array-pragma-ignored	plain	gnu11	-	0w1e/0w1e	0w0e/0w0e	_Pragma("GCC diagnostic ignored \"-Wpedantic\"") int a[] = {};
+flag-empty-array-pragma-ignored	plain	gnu11	-Wno-pedantic	0w0e/0w0e	0w0e/0w0e	_Pragma("GCC diagnostic ignored \"-Wpedantic\"") int a[] = {};
+flag-empty-array-pragma-warning	plain	gnu11	-	1w1e/1w1e	2w0e/2w0e	_Pragma("GCC diagnostic warning \"-Wpedantic\"") int a[] = {};
+flag-empty-array-pragma-warning	plain	gnu11	-Wno-pedantic	1w1e/1w1e	2w0e/2w0e	_Pragma("GCC diagnostic warning \"-Wpedantic\"") int a[] = {};
+flag-empty-array-pragma-error	plain	gnu11	-	0w2e/0w2e	0w2e/0w2e	_Pragma("GCC diagnostic error \"-Wpedantic\"") int a[] = {};
+flag-empty-array-pragma-error	plain	gnu11	-Wno-pedantic	0w2e/0w2e	0w2e/0w2e	_Pragma("GCC diagnostic error \"-Wpedantic\"") int a[] = {};
+flag-empty-array-pragma-pop	plain	gnu11	-Wno-pedantic	0w1e/0w2e	0w0e/0w0e	_Pragma("GCC diagnostic push") _Pragma("GCC diagnostic warning \"-Wpedantic\"") _Pragma("GCC diagnostic pop") int a[] = {};
+flag-empty-array-pragma-pop	plain	gnu11	-	1w1e/0w2e	2w0e/0w2e	_Pragma("GCC diagnostic push") _Pragma("GCC diagnostic ignored \"-Wpedantic\"") _Pragma("GCC diagnostic pop") int a[] = {};
+flag-empty-array-pragma-warning-ignored	plain	gnu11	-Wno-pedantic	0w1e/0w1e	0w0e/0w0e	_Pragma("GCC diagnostic warning \"-Wpedantic\"") _Pragma("GCC diagnostic ignored \"-Wpedantic\"") int a[] = {};
+comma-in-operand	plain	gnu11	-	2w0e/0w2e	2w0e/1w1e	int f(void) { return ({ static int n = (1, 2); n; }); }
+comma-in-operand	operand	gnu11	-	0w1e/0w1e	1w0e/1w0e	int f(void) { return __extension__ ({ static int n = (1, 2); n; }); }
+comma-in-operand	inner	gnu11	-	0w1e/0w1e	1w0e/1w0e	int f(void) { return __extension__ ({ static int n = __extension__ (1, 2); n; }); }
+comma-in-operand	marked	gnu11	-	0w1e/0w1e	1w0e/1w0e	__extension__ int f(void) { static int n = (1, 2); return n; }
+empty-array-in-operand	plain	gnu11	-	2w1e/0w3e	3w0e/0w3e	int f(void) { return ({ static int a[] = {}; sizeof a; }); }
+empty-array-in-operand	operand	gnu11	-	0w0e/0w0e	0w0e/0w0e	int f(void) { return __extension__ ({ static int a[] = {}; sizeof a; }); }
+empty-array-in-operand	marked	gnu11	-	0w0e/0w0e	0w0e/0w0e	__extension__ int f(void) { static int a[] = {}; return sizeof a; }
+comma-operand-forms	operand	gnu11	-	1w0e/0w1e	1w0e/1w0e	int x = (__extension__ (1, 2));
+comma-operand-forms	operand	gnu11	-	1w0e/0w1e	1w0e/1w0e	int x = __extension__ __extension__ ((1, 2));
+comma-operand-forms	operand	gnu11	-	0w1e/0w1e	1w0e/1w0e	int x = 0 + __extension__ (1, 2);
+comma-converted	plain	c99	-	0w1e/0w1e	1w0e/1w0e	long x = (1, 2);
+comma-converted	operand	c99	-	0w1e/0w1e	1w0e/1w0e	long x = __extension__ (1, 2);
+comma-converted	marked	c99	-	0w1e/0w1e	1w0e/1w0e	__extension__ long x = (1, 2);
+comma-same-type	plain	c99	-	1w0e/0w1e	1w0e/1w0e	long x = (1, 2L);
+comma-same-type	operand	c99	-	1w0e/0w1e	1w0e/1w0e	long x = __extension__ (1, 2L);
+comma-same-type	marked	c99	-	0w1e/0w1e	1w0e/1w0e	__extension__ long x = (1, 2L);
+comma-converted	plain	c89	-	0w1e/0w1e	1w0e/1w0e	long x = (1, 2);
+comma-converted	operand	c89	-	0w1e/0w1e	1w0e/1w0e	long x = __extension__ (1, 2);
+comma-converted	marked	c89	-	0w1e/0w1e	1w0e/1w0e	__extension__ long x = (1, 2);
+comma-same-type	plain	c89	-	1w0e/0w1e	1w0e/1w0e	long x = (1, 2L);
+comma-same-type	operand	c89	-	1w0e/0w1e	1w0e/1w0e	long x = __extension__ (1, 2L);
+comma-same-type	marked	c89	-	0w1e/0w1e	1w0e/1w0e	__extension__ long x = (1, 2L);
+comma-types	plain	c99	-	0w1e/0w1e	1w0e/1w0e	int x = (1, 2L);
+comma-types	plain	c99	-	0w1e/0w1e	1w0e/1w0e	char x = (1, 2);
+comma-types	plain	c99	-	0w1e/0w1e	1w0e/1w0e	unsigned x = (1, 2);
+comma-types	plain	c99	-	1w0e/0w1e	1w0e/1w0e	unsigned x = (1, 2u);
+comma-types	plain	c99	-	0w1e/0w1e	1w0e/1w0e	double x = (1, 2);
+comma-types	operand	c99	-	1w0e/0w1e	1w0e/1w0e	double x = __extension__ (1, 2.0);
+comma-types	plain	c99	-	0w1e/0w1e	1w0e/1w0e	_Bool x = (1, 2);
+comma-types	operand	c99	-	1w0e/0w1e	1w0e/1w0e	const int x = __extension__ (1, 2);
+comma-types	plain	c99	-	1w0e/0w1e	-	int *p = (1, (int *)0);
+comma-types	plain	c99	-	0w1e/0w1e	-	void *p = (1, (int *)0);
+comma-types	plain	c99	-	0w1e/0w1e	1w0e/1w0e	enum e { A }; enum e x = (1, 2);
+comma-types	plain	c99	-	1w0e/0w1e	1w0e/1w0e	enum e { A }; int x = (1, A);
+comma-types	plain	c99	-	1w0e/0w1e	1w0e/1w0e	typedef int T; T x = (1, 2);
+comma-types	plain	c99	-	0w1e/0w1e	2w0e/2w0e	int x = ((1, 2), 3L);
+comma-types	plain	c99	-	1w0e/0w1e	2w0e/2w0e	long x = ((1, 2), 3L);
+comma-types	plain	c99	-	0w1e/0w1e	1w0e/1w0e	void f(void) { static long n = (1, 2); (void)n; }
+comma-cast	plain	c99	-	1w0e/0w1e	1w0e/1w0e	long x = (long)(1, 2);
+comma-cast	operand	c99	-	1w0e/0w1e	1w0e/1w0e	long x = __extension__ (long)(1, 2);
+comma-cast	plain	c99	-	0w1e/0w1e	1w0e/1w0e	long x = (int)(1, 2);
+comma-cast	plain	c99	-	0w1e/0w1e	1w0e/1w0e	int x = (long)(1, 2);
+comma-cast	plain	c99	-	1w0e/0w1e	1w0e/1w0e	int x = (int)(long)(1, 2);
+comma-cast	plain	c99	-	1w0e/0w1e	1w0e/1w0e	double x = (double)(1, 2);
+comma-cast	plain	c99	-	1w0e/0w1e	1w0e/1w0e	int x = +(1, 2);
+comma-cast	plain	c99	-	0w1e/0w1e	1w0e/1w0e	int x = (1, 2) + 0;
+comma-deeper-c89	plain	c89	-	0w1e/0w1e	1w0e/1w0e	long x = 0 + (1, 2);
+comma-deeper-c89	plain	c89	-	1w0e/0w1e	1w0e/1w0e	int x = 0 + (1, 2);
+comma-deeper-c89	plain	c89	-	0w1e/0w1e	1w0e/1w0e	int x = (long)(1, 2);
+vla-option	plain	c89	-Wvla	1w0e/0w1e	1w0e/0w1e	void f(int n) { int a[n]; (void)a; }
+vla-option	inner	c89	-Wvla	1w0e/1w0e	0w0e/0w0e	void f(int n) { __extension__ int a[n]; (void)a; }
+vla-option	marked	c89	-Wvla	1w0e/1w0e	0w0e/0w0e	__extension__ void f(int n) { int a[n]; (void)a; }
+vla-option	operand	c89	-Wvla	1w0e/1w0e	0w0e/0w0e	unsigned long f(int n) { return __extension__ sizeof(int[n]); }
+vla-option	plain	c89	-Werror=vla	0w1e/0w1e	-	void f(int n) { int a[n]; (void)a; }
+vla-option	inner	c89	-Werror=vla	0w1e/0w1e	0w0e/0w0e	void f(int n) { __extension__ int a[n]; (void)a; }
+vla-option	marked	c89	-Werror=vla	0w1e/0w1e	0w0e/0w0e	__extension__ void f(int n) { int a[n]; (void)a; }
+vla-option	operand	c89	-Werror=vla	0w1e/0w1e	0w0e/0w0e	unsigned long f(int n) { return __extension__ sizeof(int[n]); }
+vla-option	plain	c89	-Wno-pedantic -Wvla	1w0e/1w0e	-	void f(int n) { int a[n]; (void)a; }
+vla-option	inner	c89	-Wno-pedantic -Wvla	1w0e/1w0e	0w0e/0w0e	void f(int n) { __extension__ int a[n]; (void)a; }
+vla-option	marked	c89	-Wno-pedantic -Wvla	1w0e/1w0e	0w0e/0w0e	__extension__ void f(int n) { int a[n]; (void)a; }
+vla-option	operand	c89	-Wno-pedantic -Wvla	1w0e/1w0e	0w0e/0w0e	unsigned long f(int n) { return __extension__ sizeof(int[n]); }
+vla-option	plain	c89	-Wno-pedantic -Werror=vla	0w1e/0w1e	-	void f(int n) { int a[n]; (void)a; }
+vla-option	inner	c89	-Wno-pedantic -Werror=vla	0w1e/0w1e	0w0e/0w0e	void f(int n) { __extension__ int a[n]; (void)a; }
+vla-option	marked	c89	-Wno-pedantic -Werror=vla	0w1e/0w1e	0w0e/0w0e	__extension__ void f(int n) { int a[n]; (void)a; }
+vla-option	operand	c89	-Wno-pedantic -Werror=vla	0w1e/0w1e	0w0e/0w0e	unsigned long f(int n) { return __extension__ sizeof(int[n]); }
+vla-option	plain	c89	-Wno-vla	0w0e/0w0e	-	void f(int n) { int a[n]; (void)a; }
+vla-option	inner	c89	-Wno-vla	0w0e/0w0e	0w0e/0w0e	void f(int n) { __extension__ int a[n]; (void)a; }
+vla-option	marked	c89	-Wno-vla	0w0e/0w0e	0w0e/0w0e	__extension__ void f(int n) { int a[n]; (void)a; }
+vla-option	operand	c89	-Wno-vla	0w0e/0w0e	0w0e/0w0e	unsigned long f(int n) { return __extension__ sizeof(int[n]); }
+vla-option	plain	c89	-Wvla -Werror	0w1e/0w1e	0w1e/0w1e	void f(int n) { int a[n]; (void)a; }
+vla-option	inner	c89	-Wvla -Werror	0w1e/0w1e	0w0e/0w0e	void f(int n) { __extension__ int a[n]; (void)a; }
+vla-option	marked	c89	-Wvla -Werror	0w1e/0w1e	0w0e/0w0e	__extension__ void f(int n) { int a[n]; (void)a; }
+vla-option	operand	c89	-Wvla -Werror	0w1e/0w1e	0w0e/0w0e	unsigned long f(int n) { return __extension__ sizeof(int[n]); }
+vla-option	plain	c89	-Werror=vla -Wno-error=vla	1w0e/1w0e	-	void f(int n) { int a[n]; (void)a; }
+vla-option	inner	c89	-Werror=vla -Wno-error=vla	1w0e/1w0e	0w0e/0w0e	void f(int n) { __extension__ int a[n]; (void)a; }
+vla-option	marked	c89	-Werror=vla -Wno-error=vla	1w0e/1w0e	0w0e/0w0e	__extension__ void f(int n) { int a[n]; (void)a; }
+vla-option	operand	c89	-Werror=vla -Wno-error=vla	1w0e/1w0e	0w0e/0w0e	unsigned long f(int n) { return __extension__ sizeof(int[n]); }
+vla-option	plain	c89	-Wvla -w	0w0e/0w0e	0w0e/0w0e	void f(int n) { int a[n]; (void)a; }
+vla-option	inner	c89	-Wvla -w	0w0e/0w0e	0w0e/0w0e	void f(int n) { __extension__ int a[n]; (void)a; }
+vla-option	marked	c89	-Wvla -w	0w0e/0w0e	0w0e/0w0e	__extension__ void f(int n) { int a[n]; (void)a; }
+vla-option	operand	c89	-Wvla -w	0w0e/0w0e	0w0e/0w0e	unsigned long f(int n) { return __extension__ sizeof(int[n]); }
+vla-pragma-ignored	plain	c89	-	0w0e/0w0e	-	_Pragma("GCC diagnostic ignored \"-Wvla\"") void f(int n) { int a[n]; (void)a; }
+vla-pragma-ignored	inner	c89	-	0w0e/0w0e	0w0e/0w0e	_Pragma("GCC diagnostic ignored \"-Wvla\"") void f(int n) { __extension__ int a[n]; (void)a; }
+vla-pragma-ignored	plain	c89	-Wno-pedantic	0w0e/0w0e	0w0e/0w0e	_Pragma("GCC diagnostic ignored \"-Wvla\"") void f(int n) { int a[n]; (void)a; }
+vla-pragma-ignored	inner	c89	-Wno-pedantic	0w0e/0w0e	0w0e/0w0e	_Pragma("GCC diagnostic ignored \"-Wvla\"") void f(int n) { __extension__ int a[n]; (void)a; }
+vla-pragma-ignored	plain	c89	-Wvla	0w0e/0w0e	-	_Pragma("GCC diagnostic ignored \"-Wvla\"") void f(int n) { int a[n]; (void)a; }
+vla-pragma-ignored	inner	c89	-Wvla	0w0e/0w0e	0w0e/0w0e	_Pragma("GCC diagnostic ignored \"-Wvla\"") void f(int n) { __extension__ int a[n]; (void)a; }
+vla-pragma-ignored	plain	c89	-Wno-vla	0w0e/0w0e	-	_Pragma("GCC diagnostic ignored \"-Wvla\"") void f(int n) { int a[n]; (void)a; }
+vla-pragma-ignored	inner	c89	-Wno-vla	0w0e/0w0e	0w0e/0w0e	_Pragma("GCC diagnostic ignored \"-Wvla\"") void f(int n) { __extension__ int a[n]; (void)a; }
+vla-pragma-warning	plain	c89	-	1w0e/1w0e	-	_Pragma("GCC diagnostic warning \"-Wvla\"") void f(int n) { int a[n]; (void)a; }
+vla-pragma-warning	inner	c89	-	1w0e/1w0e	0w0e/0w0e	_Pragma("GCC diagnostic warning \"-Wvla\"") void f(int n) { __extension__ int a[n]; (void)a; }
+vla-pragma-warning	plain	c89	-Wno-pedantic	1w0e/1w0e	-	_Pragma("GCC diagnostic warning \"-Wvla\"") void f(int n) { int a[n]; (void)a; }
+vla-pragma-warning	inner	c89	-Wno-pedantic	1w0e/1w0e	0w0e/0w0e	_Pragma("GCC diagnostic warning \"-Wvla\"") void f(int n) { __extension__ int a[n]; (void)a; }
+vla-pragma-warning	plain	c89	-Wvla	1w0e/1w0e	-	_Pragma("GCC diagnostic warning \"-Wvla\"") void f(int n) { int a[n]; (void)a; }
+vla-pragma-warning	inner	c89	-Wvla	1w0e/1w0e	0w0e/0w0e	_Pragma("GCC diagnostic warning \"-Wvla\"") void f(int n) { __extension__ int a[n]; (void)a; }
+vla-pragma-warning	plain	c89	-Wno-vla	1w0e/1w0e	-	_Pragma("GCC diagnostic warning \"-Wvla\"") void f(int n) { int a[n]; (void)a; }
+vla-pragma-warning	inner	c89	-Wno-vla	1w0e/1w0e	0w0e/0w0e	_Pragma("GCC diagnostic warning \"-Wvla\"") void f(int n) { __extension__ int a[n]; (void)a; }
+vla-pragma-error	plain	c89	-	0w1e/0w1e	-	_Pragma("GCC diagnostic error \"-Wvla\"") void f(int n) { int a[n]; (void)a; }
+vla-pragma-error	inner	c89	-	0w1e/0w1e	0w0e/0w0e	_Pragma("GCC diagnostic error \"-Wvla\"") void f(int n) { __extension__ int a[n]; (void)a; }
+vla-pragma-error	plain	c89	-Wno-pedantic	0w1e/0w1e	-	_Pragma("GCC diagnostic error \"-Wvla\"") void f(int n) { int a[n]; (void)a; }
+vla-pragma-error	inner	c89	-Wno-pedantic	0w1e/0w1e	0w0e/0w0e	_Pragma("GCC diagnostic error \"-Wvla\"") void f(int n) { __extension__ int a[n]; (void)a; }
+vla-pragma-error	plain	c89	-Wvla	0w1e/0w1e	-	_Pragma("GCC diagnostic error \"-Wvla\"") void f(int n) { int a[n]; (void)a; }
+vla-pragma-error	inner	c89	-Wvla	0w1e/0w1e	0w0e/0w0e	_Pragma("GCC diagnostic error \"-Wvla\"") void f(int n) { __extension__ int a[n]; (void)a; }
+vla-pragma-error	plain	c89	-Wno-vla	0w1e/0w1e	-	_Pragma("GCC diagnostic error \"-Wvla\"") void f(int n) { int a[n]; (void)a; }
+vla-pragma-error	inner	c89	-Wno-vla	0w1e/0w1e	0w0e/0w0e	_Pragma("GCC diagnostic error \"-Wvla\"") void f(int n) { __extension__ int a[n]; (void)a; }
+vla-pragma-pop	plain	c89	-	1w0e/0w1e	1w0e/0w1e	_Pragma("GCC diagnostic push") _Pragma("GCC diagnostic error \"-Wvla\"") _Pragma("GCC diagnostic pop") void f(int n) { int a[n]; (void)a; }
+vla-pragma-pop	inner	c89	-	1w0e/1w0e	0w0e/0w0e	_Pragma("GCC diagnostic push") _Pragma("GCC diagnostic error \"-Wvla\"") _Pragma("GCC diagnostic pop") void f(int n) { __extension__ int a[n]; (void)a; }
+vla-pragma-pop	plain	c89	-Wno-vla	0w0e/0w0e	-	_Pragma("GCC diagnostic push") _Pragma("GCC diagnostic error \"-Wvla\"") _Pragma("GCC diagnostic pop") void f(int n) { int a[n]; (void)a; }
+vla-pragma-pop	inner	c89	-Wno-vla	0w0e/0w0e	0w0e/0w0e	_Pragma("GCC diagnostic push") _Pragma("GCC diagnostic error \"-Wvla\"") _Pragma("GCC diagnostic pop") void f(int n) { __extension__ int a[n]; (void)a; }
+vla-pragma-pop	plain	c89	-Wno-pedantic	1w0e/1w0e	0w0e/0w0e	_Pragma("GCC diagnostic push") _Pragma("GCC diagnostic error \"-Wvla\"") _Pragma("GCC diagnostic pop") void f(int n) { int a[n]; (void)a; }
+vla-pragma-pop	inner	c89	-Wno-pedantic	1w0e/1w0e	0w0e/0w0e	_Pragma("GCC diagnostic push") _Pragma("GCC diagnostic error \"-Wvla\"") _Pragma("GCC diagnostic pop") void f(int n) { __extension__ int a[n]; (void)a; }
+vla-pragma-order	plain	c89	-	0w0e/0w0e	-	_Pragma("GCC diagnostic error \"-Wvla\"") _Pragma("GCC diagnostic ignored \"-Wvla\"") void f(int n) { int a[n]; (void)a; }
+vla-pragma-order	inner	c89	-	1w0e/1w0e	0w0e/0w0e	_Pragma("GCC diagnostic ignored \"-Wvla\"") _Pragma("GCC diagnostic warning \"-Wvla\"") void f(int n) { __extension__ int a[n]; (void)a; }
+vla-pragma-pedantic-ignored	plain	c89	-	1w0e/0w1e	0w0e/0w0e	_Pragma("GCC diagnostic ignored \"-Wpedantic\"") void f(int n) { int a[n]; (void)a; }
+vla-pragma-pedantic-ignored	inner	c89	-	0w0e/0w0e	0w0e/0w0e	_Pragma("GCC diagnostic ignored \"-Wpedantic\"") void f(int n) { __extension__ int a[n]; (void)a; }
+vla-pragma-pedantic-ignored	plain	c89	-Wno-pedantic	0w0e/0w0e	0w0e/0w0e	_Pragma("GCC diagnostic ignored \"-Wpedantic\"") void f(int n) { int a[n]; (void)a; }
+vla-pragma-pedantic-ignored	inner	c89	-Wno-pedantic	0w0e/0w0e	0w0e/0w0e	_Pragma("GCC diagnostic ignored \"-Wpedantic\"") void f(int n) { __extension__ int a[n]; (void)a; }
+vla-pragma-pedantic-ignored	plain	c89	-Wvla	1w0e/0w1e	0w0e/0w0e	_Pragma("GCC diagnostic ignored \"-Wpedantic\"") void f(int n) { int a[n]; (void)a; }
+vla-pragma-pedantic-ignored	inner	c89	-Wvla	1w0e/1w0e	0w0e/0w0e	_Pragma("GCC diagnostic ignored \"-Wpedantic\"") void f(int n) { __extension__ int a[n]; (void)a; }
+vla-pragma-pedantic-warning	plain	c89	-	1w0e/0w1e	1w0e/1w0e	_Pragma("GCC diagnostic warning \"-Wpedantic\"") void f(int n) { int a[n]; (void)a; }
+vla-pragma-pedantic-warning	inner	c89	-	0w0e/0w0e	0w0e/0w0e	_Pragma("GCC diagnostic warning \"-Wpedantic\"") void f(int n) { __extension__ int a[n]; (void)a; }
+vla-pragma-pedantic-warning	plain	c89	-Wno-pedantic	1w0e/0w1e	1w0e/1w0e	_Pragma("GCC diagnostic warning \"-Wpedantic\"") void f(int n) { int a[n]; (void)a; }
+vla-pragma-pedantic-warning	inner	c89	-Wno-pedantic	0w0e/0w0e	0w0e/0w0e	_Pragma("GCC diagnostic warning \"-Wpedantic\"") void f(int n) { __extension__ int a[n]; (void)a; }
+vla-pragma-pedantic-warning	plain	c89	-Wvla	1w0e/0w1e	1w0e/1w0e	_Pragma("GCC diagnostic warning \"-Wpedantic\"") void f(int n) { int a[n]; (void)a; }
+vla-pragma-pedantic-warning	inner	c89	-Wvla	1w0e/1w0e	0w0e/0w0e	_Pragma("GCC diagnostic warning \"-Wpedantic\"") void f(int n) { __extension__ int a[n]; (void)a; }
+vla-pragma-pedantic-error	plain	c89	-	1w0e/0w1e	0w1e/0w1e	_Pragma("GCC diagnostic error \"-Wpedantic\"") void f(int n) { int a[n]; (void)a; }
+vla-pragma-pedantic-error	inner	c89	-	0w0e/0w0e	0w0e/0w0e	_Pragma("GCC diagnostic error \"-Wpedantic\"") void f(int n) { __extension__ int a[n]; (void)a; }
+vla-pragma-pedantic-error	plain	c89	-Wno-pedantic	1w0e/0w1e	0w1e/0w1e	_Pragma("GCC diagnostic error \"-Wpedantic\"") void f(int n) { int a[n]; (void)a; }
+vla-pragma-pedantic-error	inner	c89	-Wno-pedantic	0w0e/0w0e	0w0e/0w0e	_Pragma("GCC diagnostic error \"-Wpedantic\"") void f(int n) { __extension__ int a[n]; (void)a; }
+vla-pragma-pedantic-error	plain	c89	-Wvla	1w0e/0w1e	0w1e/0w1e	_Pragma("GCC diagnostic error \"-Wpedantic\"") void f(int n) { int a[n]; (void)a; }
+vla-pragma-pedantic-error	inner	c89	-Wvla	1w0e/1w0e	0w0e/0w0e	_Pragma("GCC diagnostic error \"-Wpedantic\"") void f(int n) { __extension__ int a[n]; (void)a; }
+mixed-declarations	plain	c89	-	1w0e/0w1e	1w0e/0w1e	void f(void) { f(); int x; (void)x; }
+mixed-declarations	inner	c89	-	1w0e/0w1e	1w0e/0w1e	void f(void) { f(); __extension__ int x; (void)x; }
+mixed-declarations	marked	c89	-	0w0e/0w0e	0w0e/0w0e	__extension__ void f(void) { f(); int x; (void)x; }
+mixed-declarations	operand	c89	-	0w0e/0w0e	0w0e/0w0e	void f(void) { __extension__ ({ f(); int x; (void)x; }); }
+mixed-declarations	plain	c89	-Wdeclaration-after-statement	1w0e/0w1e	1w0e/0w1e	void f(void) { f(); int x; (void)x; }
+mixed-declarations	inner	c89	-Wdeclaration-after-statement	1w0e/0w1e	1w0e/0w1e	void f(void) { f(); __extension__ int x; (void)x; }
+mixed-declarations	marked	c89	-Wdeclaration-after-statement	1w0e/1w0e	0w0e/0w0e	__extension__ void f(void) { f(); int x; (void)x; }
+mixed-declarations	operand	c89	-Wdeclaration-after-statement	1w0e/1w0e	0w0e/0w0e	void f(void) { __extension__ ({ f(); int x; (void)x; }); }
+mixed-declarations	plain	c89	-Werror=declaration-after-statement	0w1e/0w1e	-	void f(void) { f(); int x; (void)x; }
+mixed-declarations	inner	c89	-Werror=declaration-after-statement	0w1e/0w1e	-	void f(void) { f(); __extension__ int x; (void)x; }
+mixed-declarations	marked	c89	-Werror=declaration-after-statement	0w1e/0w1e	0w0e/0w0e	__extension__ void f(void) { f(); int x; (void)x; }
+mixed-declarations	operand	c89	-Werror=declaration-after-statement	0w1e/0w1e	0w0e/0w0e	void f(void) { __extension__ ({ f(); int x; (void)x; }); }
+mixed-declarations	plain	c89	-Wno-pedantic -Wdeclaration-after-statement	1w0e/1w0e	-	void f(void) { f(); int x; (void)x; }
+mixed-declarations	inner	c89	-Wno-pedantic -Wdeclaration-after-statement	1w0e/1w0e	-	void f(void) { f(); __extension__ int x; (void)x; }
+mixed-declarations	marked	c89	-Wno-pedantic -Wdeclaration-after-statement	1w0e/1w0e	0w0e/0w0e	__extension__ void f(void) { f(); int x; (void)x; }
+mixed-declarations	operand	c89	-Wno-pedantic -Wdeclaration-after-statement	1w0e/1w0e	0w0e/0w0e	void f(void) { __extension__ ({ f(); int x; (void)x; }); }
+mixed-declarations	plain	c89	-Wno-declaration-after-statement	0w0e/0w0e	-	void f(void) { f(); int x; (void)x; }
+mixed-declarations	inner	c89	-Wno-declaration-after-statement	0w0e/0w0e	-	void f(void) { f(); __extension__ int x; (void)x; }
+mixed-declarations	marked	c89	-Wno-declaration-after-statement	0w0e/0w0e	0w0e/0w0e	__extension__ void f(void) { f(); int x; (void)x; }
+mixed-declarations	operand	c89	-Wno-declaration-after-statement	0w0e/0w0e	0w0e/0w0e	void f(void) { __extension__ ({ f(); int x; (void)x; }); }
+mixed-declarations-pragma-ignored	plain	c89	-	0w0e/0w0e	-	_Pragma("GCC diagnostic ignored \"-Wdeclaration-after-statement\"") void f(void) { f(); int x; (void)x; }
+mixed-declarations-pragma-ignored	marked	c89	-	0w0e/0w0e	0w0e/0w0e	_Pragma("GCC diagnostic ignored \"-Wdeclaration-after-statement\"") __extension__ void f(void) { f(); int x; (void)x; }
+mixed-declarations-pragma-ignored	plain	c89	-Wno-pedantic	0w0e/0w0e	0w0e/0w0e	_Pragma("GCC diagnostic ignored \"-Wdeclaration-after-statement\"") void f(void) { f(); int x; (void)x; }
+mixed-declarations-pragma-ignored	marked	c89	-Wno-pedantic	0w0e/0w0e	0w0e/0w0e	_Pragma("GCC diagnostic ignored \"-Wdeclaration-after-statement\"") __extension__ void f(void) { f(); int x; (void)x; }
+mixed-declarations-pragma-warning	plain	c89	-	1w0e/1w0e	-	_Pragma("GCC diagnostic warning \"-Wdeclaration-after-statement\"") void f(void) { f(); int x; (void)x; }
+mixed-declarations-pragma-warning	marked	c89	-	1w0e/1w0e	0w0e/0w0e	_Pragma("GCC diagnostic warning \"-Wdeclaration-after-statement\"") __extension__ void f(void) { f(); int x; (void)x; }
+mixed-declarations-pragma-warning	plain	c89	-Wno-pedantic	1w0e/1w0e	-	_Pragma("GCC diagnostic warning \"-Wdeclaration-after-statement\"") void f(void) { f(); int x; (void)x; }
+mixed-declarations-pragma-warning	marked	c89	-Wno-pedantic	1w0e/1w0e	0w0e/0w0e	_Pragma("GCC diagnostic warning \"-Wdeclaration-after-statement\"") __extension__ void f(void) { f(); int x; (void)x; }
+mixed-declarations-pragma-error	plain	c89	-	0w1e/0w1e	-	_Pragma("GCC diagnostic error \"-Wdeclaration-after-statement\"") void f(void) { f(); int x; (void)x; }
+mixed-declarations-pragma-error	marked	c89	-	0w1e/0w1e	0w0e/0w0e	_Pragma("GCC diagnostic error \"-Wdeclaration-after-statement\"") __extension__ void f(void) { f(); int x; (void)x; }
+mixed-declarations-pragma-error	plain	c89	-Wno-pedantic	0w1e/0w1e	-	_Pragma("GCC diagnostic error \"-Wdeclaration-after-statement\"") void f(void) { f(); int x; (void)x; }
+mixed-declarations-pragma-error	marked	c89	-Wno-pedantic	0w1e/0w1e	0w0e/0w0e	_Pragma("GCC diagnostic error \"-Wdeclaration-after-statement\"") __extension__ void f(void) { f(); int x; (void)x; }
+pointer-arith-option	plain	c99	-Wno-pedantic -Wpointer-arith	1w0e/0w1e	-	void *f(void *p) { return p + 1; }
+pointer-arith-option	operand	c99	-Wno-pedantic -Wpointer-arith	0w0e/0w0e	0w0e/0w0e	void *f(void *p) { return __extension__ (p + 1); }
+pointer-arith-option	marked	c99	-Wno-pedantic -Wpointer-arith	0w0e/0w0e	0w0e/0w0e	__extension__ void *f(void *p) { return p + 1; }
+pointer-arith-option	plain	c99	-Wno-pedantic -Werror=pointer-arith	0w1e/0w1e	-	void *f(void *p) { return p + 1; }
+pointer-arith-option	operand	c99	-Wno-pedantic -Werror=pointer-arith	0w0e/0w0e	0w0e/0w0e	void *f(void *p) { return __extension__ (p + 1); }
+pointer-arith-option	marked	c99	-Wno-pedantic -Werror=pointer-arith	0w0e/0w0e	0w0e/0w0e	__extension__ void *f(void *p) { return p + 1; }
+pointer-arith-pragma-error	plain	c99	-	-	-	_Pragma("GCC diagnostic error \"-Wpointer-arith\"") void *f(void *p) { return p + 1; }
+pointer-arith-pragma-error	operand	c99	-	0w0e/0w0e	0w0e/0w0e	_Pragma("GCC diagnostic error \"-Wpointer-arith\"") void *f(void *p) { return __extension__ (p + 1); }
+long-long-option	plain	c89	-Wno-pedantic -Wlong-long	1w0e/1w0e	-	long long x;
+long-long-option	marked	c89	-Wno-pedantic -Wlong-long	0w0e/0w0e	0w0e/0w0e	__extension__ long long x;
+long-long-option	operand	c89	-Wno-pedantic -Wlong-long	0w0e/0w0e	0w0e/0w0e	long x = __extension__ 1LL;
+long-long-option	plain	c89	-Wno-pedantic -Werror=long-long	0w1e/0w1e	-	long long x;
+long-long-option	marked	c89	-Wno-pedantic -Werror=long-long	0w0e/0w0e	0w0e/0w0e	__extension__ long long x;
+long-long-option	operand	c89	-Wno-pedantic -Werror=long-long	0w0e/0w0e	0w0e/0w0e	long x = __extension__ 1LL;
+format-m-option	plain	c99	-Werror=format	0w1e/0w1e	0w0e/0w0e	int printf(const char *, ...); void f(void) { printf("%m\n"); }
+format-m-option	operand	c99	-Werror=format	0w0e/0w0e	0w0e/0w0e	int printf(const char *, ...); void f(void) { __extension__ printf("%m\n"); }
+format-m-option	plain	c99	-Wno-pedantic -Werror=format	0w0e/0w0e	0w0e/0w0e	int printf(const char *, ...); void f(void) { printf("%m\n"); }
+format-m-option	operand	c99	-Wno-pedantic -Werror=format	0w0e/0w0e	0w0e/0w0e	int printf(const char *, ...); void f(void) { __extension__ printf("%m\n"); }
+overflow-option	plain	c99	-Werror=overflow	0w2e/0w2e	1w0e/1w0e	int x = 2147483647 + 1;
+overflow-option	operand	c99	-Werror=overflow	0w2e/0w2e	1w0e/1w0e	int x = __extension__ (2147483647 + 1);
+overflow-option	marked	c99	-Werror=overflow	0w1e/0w1e	1w0e/1w0e	__extension__ int x = 2147483647 + 1;
+pedantic-option	plain	c99	-Werror=pedantic	0w1e/0w1e	0w1e/0w1e	struct s {};
+pedantic-option	marked	c99	-Werror=pedantic	0w0e/0w0e	0w0e/0w0e	__extension__ struct s {};
+pedantic-option	operand	c99	-Werror=pedantic	0w0e/0w0e	0w0e/0w0e	void *f(void *p) { return __extension__ (p + 1); }
+pedantic-option	plain	c99	-Wno-pedantic -Werror=pedantic	0w1e/0w1e	0w1e/0w1e	struct s {};
+pedantic-option	marked	c99	-Wno-pedantic -Werror=pedantic	0w0e/0w0e	0w0e/0w0e	__extension__ struct s {};
+pedantic-option	operand	c99	-Wno-pedantic -Werror=pedantic	0w0e/0w0e	0w0e/0w0e	void *f(void *p) { return __extension__ (p + 1); }
+pedantic-pragma-error	plain	c99	-Wno-pedantic	0w1e/0w1e	0w1e/0w1e	_Pragma("GCC diagnostic error \"-Wpedantic\"") struct s {};
+pedantic-pragma-error	marked	c99	-Wno-pedantic	0w0e/0w0e	0w0e/0w0e	_Pragma("GCC diagnostic error \"-Wpedantic\"") __extension__ struct s {};
+main-return-option	marked	c99	-Werror=main	0w1e/0w1e	0w1e/0w1e	__extension__ void main(void) {}
+pointer-sign-option	operand	c99	-Werror=pointer-sign	0w1e/0w1e	0w1e/0w1e	void f(int *p, unsigned *q) { __extension__ (p = q); }
+# The rows from here on were probed on 7 December 2026 for the second
+# review: GCC restoring its `pedantic` flag where an `__extension__` ends,
+# the options GCC reports by name in every mode, and the forms of a comma in
+# a static initializer that GCC's folder keeps at the head, folds away or
+# leaves under an operator.
+flag-restored-empty-array	inner	gnu11	-Wno-pedantic	0w1e/0w1e	2w0e/2w0e	__extension__ void f(void) { _Pragma("GCC diagnostic warning \"-Wpedantic\"") int inside[] = {}; } int outside[] = {};
+flag-restored-empty-array	plain	gnu11	-Wno-pedantic	2w2e/2w2e	4w0e/4w0e	void f(void) { _Pragma("GCC diagnostic warning \"-Wpedantic\"") int inside[] = {}; } int outside[] = {};
+flag-restored-comma	inner	gnu11	-Wno-pedantic	1w1e/1w1e	2w0e/2w0e	__extension__ void f(void) { _Pragma("GCC diagnostic warning \"-Wpedantic\"") static int a = (1, 2); } int b = (1, 2);
+flag-restored-comma	operand	gnu11	-Wno-pedantic	-	2w0e/2w0e	int g(void) { return __extension__ ({ _Pragma("GCC diagnostic warning \"-Wpedantic\"") static int a = (1, 2); a; }); } int b = (1, 2);
+flag-restored-comma	inner	gnu11	-Wno-pedantic	2w2e/2w2e	4w0e/4w0e	__extension__ void f(void) { _Pragma("GCC diagnostic warning \"-Wpedantic\"") static int a = (1, 2); int q = __extension__ ({ static int b = (1, 2); b; }); static int c = (1, 2); } int d = (1, 2);
+flag-restored-comma	inner	gnu11	-Wno-pedantic	-	3w0e/3w0e	__extension__ void f(void) { int q = __extension__ ({ _Pragma("GCC diagnostic warning \"-Wpedantic\"") static int b = (1, 2); b; }); static int c = (1, 2); } int d = (1, 2);
+flag-restored-comma	marked	gnu11	-Wno-pedantic	1w1e/1w1e	2w0e/2w0e	_Pragma("GCC diagnostic warning \"-Wpedantic\"") __extension__ int a = (1, 2); int b = (1, 2);
+flag-restored-comma	marked	gnu11	-Wno-pedantic	0w1e/0w1e	1w0e/1w0e	__extension__ struct s { _Pragma("GCC diagnostic warning \"-Wpedantic\"") int m; } v; int b = (1, 2);
+flag-restored-comma	operand	gnu11	-Wno-pedantic	-	2w0e/2w0e	int g(void) { return __extension__ ({ _Pragma("GCC diagnostic push") _Pragma("GCC diagnostic warning \"-Wpedantic\"") _Pragma("GCC diagnostic pop") static int a = (1, 2); a; }); } int b = (1, 2);
+flag-restored-reports	inner	gnu11	-Wno-pedantic	0w0e/0w0e	2w0e/2w0e	__extension__ void f(void) { _Pragma("GCC diagnostic warning \"-Wpedantic\"") } void *g(void *p) { return p + 1; } int z[0];
+flag-restored-reports	inner	gnu11	-Wno-pedantic	3w0e/3w0e	1w1e/1w1e	__extension__ void f(void *p) { _Pragma("GCC diagnostic warning \"-Wpedantic\"") p + 1; int z[0]; goto *p; }
+flag-restored-reports	inner	gnu89	-Wno-pedantic	0w0e/0w0e	0w0e/0w0e	__extension__ void f(void) { _Pragma("GCC diagnostic warning \"-Wpedantic\"") enum e { A, B, }; long long ll; }
+flag-restored-format	inner	gnu11	-Wno-pedantic -Wformat	1w0e/1w0e	0w0e/0w0e	int printf(const char *, ...); __extension__ void f(void) { _Pragma("GCC diagnostic warning \"-Wpedantic\"") printf("%m"); } void g(void) { printf("%m"); }
+flag-pop-error-class	plain	gnu11	-Wno-pedantic	0w0e/0w2e	0w0e/0w0e	_Pragma("GCC diagnostic push") _Pragma("GCC diagnostic warning \"-Wpedantic\"") _Pragma("GCC diagnostic pop") void *f(void *p) { return p + 1; } int a[0];
+flag-pop-error-class	plain	gnu11	-Werror=pedantic -Wno-pedantic	0w2e/0w2e	0w0e/0w0e	_Pragma("GCC diagnostic push") _Pragma("GCC diagnostic warning \"-Wpedantic\"") _Pragma("GCC diagnostic pop") void *f(void *p) { return p + 1; } int a[0];
+flag-pop-error-class	plain	gnu11	-Wno-pedantic	2w0e/2w0e	2w0e/2w0e	_Pragma("GCC diagnostic warning \"-Wpedantic\"") void *f(void *p) { return p + 1; } int a[0];
+format-m-flag	plain	gnu11	-Wno-pedantic -Wformat	1w0e/1w0e	0w0e/0w0e	int printf(const char *, ...); void f(void) { _Pragma("GCC diagnostic warning \"-Wpedantic\"") printf("%m"); }
+format-m-flag	plain	gnu11	-Wno-pedantic -Wformat -Werror	0w1e/0w1e	0w0e/0w0e	int printf(const char *, ...); void f(void) { _Pragma("GCC diagnostic warning \"-Wpedantic\"") printf("%m"); }
+format-m-flag	plain	gnu11	-Wformat	1w0e/1w0e	0w0e/0w0e	int printf(const char *, ...); _Pragma("GCC diagnostic ignored \"-Wpedantic\"") void f(void) { printf("%m"); }
+format-m-flag	plain	gnu11	-Wno-pedantic -Wformat	1w0e/1w0e	0w0e/0w0e	int printf(const char *, ...); _Pragma("GCC diagnostic push") _Pragma("GCC diagnostic error \"-Wpedantic\"") _Pragma("GCC diagnostic pop") void f(void) { printf("%m"); }
+format-m-flag	operand	gnu11	-Wno-pedantic -Wformat	0w0e/0w0e	0w0e/0w0e	int printf(const char *, ...); _Pragma("GCC diagnostic warning \"-Wpedantic\"") void f(void) { __extension__ printf("%m"); }
+vla-option-c99	plain	gnu11	-Wno-pedantic -Wvla	1w0e/1w0e	-	void f(int n) { int a[n]; (void)a; }
+vla-option-c99	plain	c99	-Wno-pedantic -Wvla	1w0e/1w0e	-	void f(int n) { int a[n]; (void)a; }
+vla-option-c99	plain	gnu23	-Wno-pedantic -Wvla	1w0e/1w0e	-	void f(int n) { int a[n]; (void)a; }
+vla-option-c99	plain	gnu11	-Wvla	1w0e/1w0e	-	void f(int n) { int a[n]; (void)a; }
+vla-option-c99	plain	gnu11	-Werror=vla	0w1e/0w1e	-	void f(int n) { int a[n]; (void)a; }
+vla-option-c99	marked	gnu11	-Wno-pedantic -Werror=vla	0w1e/0w1e	-	__extension__ void f(int n) { int a[n]; (void)a; }
+vla-option-c99	inner	gnu11	-Wno-pedantic -Wvla	1w0e/1w0e	-	void f(int n) { __extension__ int a[n]; (void)a; }
+vla-option-c99	operand	gnu11	-Wno-pedantic -Wvla	1w0e/1w0e	-	unsigned long f(int n) { return __extension__ sizeof(int[n]); }
+vla-option-c99	plain	gnu11	-Wno-pedantic -Wvla -Werror	0w1e/0w1e	-	void f(int n) { int a[n]; (void)a; }
+vla-option-c99	plain	gnu11	-Wno-pedantic -Wvla -w	0w0e/0w0e	0w0e/0w0e	void f(int n) { int a[n]; (void)a; }
+vla-option-c99	plain	gnu11	-Wno-pedantic	0w0e/0w0e	0w0e/0w0e	void f(int n) { int a[n]; (void)a; }
+vla-pragma-c99	plain	gnu11	-Wno-pedantic	1w0e/1w0e	-	_Pragma("GCC diagnostic warning \"-Wvla\"") void f(int n) { int a[n]; (void)a; }
+vla-pragma-c99	plain	gnu11	-Wno-pedantic	0w1e/0w1e	-	_Pragma("GCC diagnostic error \"-Wvla\"") void f(int n) { int a[n]; (void)a; }
+vla-pragma-c99	marked	gnu11	-Wno-pedantic	0w1e/0w1e	-	_Pragma("GCC diagnostic error \"-Wvla\"") __extension__ void f(int n) { int a[n]; (void)a; }
+vla-pragma-c99	plain	gnu11	-Wno-pedantic -Wvla	0w0e/0w0e	0w0e/0w0e	_Pragma("GCC diagnostic ignored \"-Wvla\"") void f(int n) { int a[n]; (void)a; }
+vla-pragma-c99	plain	gnu11	-Wno-pedantic	1w0e/1w0e	0w0e/0w0e	_Pragma("GCC diagnostic push") _Pragma("GCC diagnostic error \"-Wvla\"") _Pragma("GCC diagnostic pop") void f(int n) { int a[n]; (void)a; }
+mixed-declarations-c99	plain	gnu11	-Wno-pedantic -Wdeclaration-after-statement	1w0e/1w0e	-	void f(void) { f(); int x; (void)x; }
+mixed-declarations-c99	plain	c99	-Wno-pedantic -Wdeclaration-after-statement	1w0e/1w0e	-	void f(void) { f(); int x; (void)x; }
+mixed-declarations-c99	plain	gnu23	-Wno-pedantic -Wdeclaration-after-statement	1w0e/1w0e	-	void f(void) { f(); int x; (void)x; }
+mixed-declarations-c99	plain	gnu11	-Wdeclaration-after-statement	1w0e/1w0e	-	void f(void) { f(); int x; (void)x; }
+mixed-declarations-c99	plain	gnu11	-Werror=declaration-after-statement	0w1e/0w1e	-	void f(void) { f(); int x; (void)x; }
+mixed-declarations-c99	marked	gnu11	-Wno-pedantic -Werror=declaration-after-statement	0w1e/0w1e	-	__extension__ void f(void) { f(); int x; (void)x; }
+mixed-declarations-c99	inner	gnu11	-Wno-pedantic -Wdeclaration-after-statement	1w0e/1w0e	-	void f(void) { f(); __extension__ int x; (void)x; }
+mixed-declarations-c99	operand	gnu11	-Wno-pedantic -Wdeclaration-after-statement	1w0e/1w0e	-	void f(void) { __extension__ ({ f(); int x; (void)x; }); }
+mixed-declarations-c99	plain	gnu11	-Wno-pedantic	0w0e/0w0e	0w0e/0w0e	void f(void) { f(); int x; (void)x; }
+mixed-declarations-c99	plain	gnu11	-Wno-pedantic	1w0e/1w0e	-	_Pragma("GCC diagnostic warning \"-Wdeclaration-after-statement\"") void f(void) { f(); int x; (void)x; }
+mixed-declarations-c99	plain	gnu11	-Wno-pedantic	0w1e/0w1e	-	_Pragma("GCC diagnostic error \"-Wdeclaration-after-statement\"") void f(void) { f(); int x; (void)x; }
+mixed-declarations-count	plain	c89	-	4w0e/0w4e	2w0e/0w2e	void f(void) { f(); int a; int b; f(); int c; { int d; f(); int e; f(); int g; } }
+mixed-declarations-count	plain	gnu11	-Wno-pedantic -Wdeclaration-after-statement	4w0e/4w0e	-	void f(void) { f(); int a; int b; f(); int c; { int d; f(); int e; f(); int g; } }
+comma-conversions	plain	gnu11	-	0w1e/0w1e	1w0e/1w0e	_Bool x = (_Bool)(1, 2);
+comma-conversions	plain	gnu11	-	1w0e/0w1e	1w0e/1w0e	_Bool x = (1, (_Bool)2);
+comma-conversions	plain	gnu11	-	1w0e/0w1e	1w0e/1w0e	int x = (_Bool)(1, 2);
+comma-conversions	plain	gnu11	-	1w0e/0w1e	1w0e/1w0e	long x = !(1, 2);
+comma-conversions	plain	gnu11	-	0w1e/0w1e	1w0e/1w0e	int x = !(1, 2);
+comma-conversions	plain	gnu11	-	0w1e/0w1e	1w0e/1w0e	_Bool x = !(1, 2);
+comma-conversions	plain	gnu11	-	1w0e/0w1e	1w0e/1w0e	double x = (double)(1, 2);
+comma-conversions	plain	gnu11	-	0w1e/0w1e	1w0e/1w0e	double x = (float)(1, 2);
+comma-conversions	plain	gnu11	-	1w0e/0w1e	1w0e/1w0e	enum e { A } x = (enum e)(1, 2);
+comma-conversions	plain	gnu11	-	1w0e/0w1e	1w0e/1w0e	unsigned x = (enum e { A })(1, 2);
+comma-conversions	plain	gnu11	-	1w0e/0w1e	1w0e/1w0e	short x = (short)(1, 2);
+comma-conversions	plain	gnu11	-	0w1e/0w1e	1w0e/1w0e	int x = (short)(1, 2);
+comma-conversions	plain	gnu11	-	1w0e/0w1e	1w0e/1w0e	int x = (const int)(1, 2);
+comma-conversions	plain	gnu11	-	1w0e/0w1e	1w0e/1w0e	int x = (int)(long)(1, 2);
+comma-conversions	plain	gnu11	-	1w0e/0w1e	1w0e/1w0e	long x = (long)(int)(1, 2);
+comma-conversions	plain	gnu11	-	1w0e/0w1e	1w0e/1w0e	_Complex double x = (_Complex double)(1, 2);
+comma-conversions	plain	gnu11	-	1w0e/0w1e	1w0e/1w0e	int x = (int)(1, 2.5);
+comma-conversions	plain	gnu11	-	1w0e/0w1e	-	int *p = (int *)(1, (int *)0);
+comma-conversions	plain	gnu11	-	1w0e/0w1e	-	void *p = (void *)(1, (int *)0);
+comma-conversions	plain	gnu11	-	1w0e/0w1e	1w0e/1w0e	long x = (long)!(1, 2);
+comma-conversions	plain	gnu11	-	1w0e/0w1e	1w0e/1w0e	double x = (double)!(1, 2);
+comma-conversions	plain	gnu11	-	0w1e/0w1e	1w0e/1w0e	double x = !(1, 2);
+comma-conversions	plain	gnu11	-	0w1e/0w1e	1w0e/1w0e	int x = (1, 2) + 0;
+comma-conversions	plain	gnu11	-	1w0e/0w1e	1w0e/1w0e	double x = (1, 2.0) + 0;
+comma-conversions	plain	gnu11	-	0w1e/0w1e	1w0e/1w0e	int x = 1 ? (1, 2) : 3;
+comma-conversions	plain	gnu11	-	0w0e/0w0e	-	int x = 1 || (1, 2);
+comma-conversions	plain	gnu11	-	0w1e/0w1e	1w0e/1w0e	int x = (1, 2) != 0;
+comma-conversions	plain	gnu11	-	1w0e/0w1e	1w0e/1w0e	long x = (1, 2) != 0;
+comma-conversions	plain	gnu11	-	0w1e/0w1e	1w0e/1w0e	int x = (1, 2) == 2;
+comma-conversions	plain	gnu11	-	0w1e/0w1e	1w1e/1w1e	int y; int x = (y, 2);
+comma-conversions	plain	gnu11	-	0w1e/0w1e	1w1e/1w1e	int y; int x = (1, y);
+comma-conversions	plain	gnu11	-	0w1e/0w1e	1w0e/1w0e	int x = !!(1, 2);
+comma-conversions	plain	gnu89	-	1w0e/0w1e	1w0e/1w0e	int x = (1, 2) + 0;
+comma-conversions	plain	gnu89	-	0w1e/0w1e	1w0e/1w0e	long x = (1, 2) + 0;
+comma-conversions	plain	gnu89	-	1w0e/0w1e	1w0e/1w0e	long x = !(1, 2);
+comma-conversions	plain	gnu89	-	1w0e/0w1e	1w0e/1w0e	int x = 1 ? (1, 2) : 3;
+comma-conversions	plain	gnu89	-	1w0e/0w1e	1w0e/1w0e	int x = (1, 2) == 2;
+comma-conversions	plain	gnu89	-	1w0e/0w1e	-	int x = 1 || (1, 2);
+comma-conversions	plain	gnu11	-Wno-pedantic	0w0e/0w0e	1w0e/1w0e	int x = (_Bool)(1, 2);
+comma-conversions	plain	gnu11	-Wno-pedantic	0w0e/0w0e	1w0e/1w0e	long x = !(1, 2);
+comma-conversions	plain	gnu11	-Wno-pedantic	0w1e/0w1e	1w0e/1w0e	_Bool x = (_Bool)(1, 2);
+comma-pointer	plain	gnu11	-	1w0e/0w1e	-	int *p = (1, (int *)0);
+comma-pointer	plain	gnu11	-	1w0e/0w1e	-	int y; int *p = (1, &y);
+comma-pointer	plain	gnu11	-	0w1e/0w1e	-	const char *p = (1, "a");
+comma-pointer	plain	gnu11	-	0w1e/0w1e	1w1e/1w1e	char a[] = (1, "a");
+comma-pointer	plain	gnu11	-	0w1e/0w1e	-	void *p = (1, (int *)0);
+comma-pointer	plain	gnu11	-	1w0e/0w1e	-	int y; int *p = (1, (2, &y));
+comma-pointer	plain	gnu11	-	1w0e/0w1e	-	int y; long p = (1, (long)&y);
+comma-pointer	operand	gnu11	-	1w0e/0w1e	-	int y; int *p = __extension__ (1, &y);
+comma-pointer	marked	gnu11	-	0w1e/0w1e	-	int y; __extension__ int *p = (1, &y);
+comma-pointer	plain	gnu11	-Wno-pedantic	0w1e/0w1e	-	int y; int *p = (1, &y);
+comma-braced	plain	gnu11	-	1w1e/0w1e	1w0e/1w0e	int x = {(1, 2)};
+comma-braced	plain	gnu11	-	1w1e/0w1e	1w0e/1w0e	int a[2] = {(1, 2), 3};
+comma-braced	plain	gnu11	-	2w2e/0w2e	2w0e/2w0e	struct s { int a; long b; } s = {(1, 2), (1, 2L)};
+comma-braced	plain	gnu11	-	1w1e/0w1e	1w0e/1w0e	int a[2][2] = {{(1, 2)}, {3}};
+comma-braced	plain	gnu11	-	1w1e/0w1e	1w0e/1w0e	int a[2] = {[1] = (1, 2)};
+comma-braced	plain	gnu11	-	1w1e/0w1e	1w0e/1w0e	struct s { int a; } s = {.a = (1, 2)};
+comma-braced	plain	gnu11	-	1w1e/0w1e	1w0e/1w0e	union u { int a; long b; } u = {(1, 2)};
+comma-braced	plain	gnu11	-	0w1e/0w1e	1w0e/1w0e	long x = {(1, 2)};
+comma-braced	plain	gnu11	-	1w1e/0w1e	1w0e/1w0e	int x = {3 + (1, 2)};
+comma-braced	plain	gnu11	-	1w1e/0w2e	1w0e/1w0e	int x = {!(1, 2)};
+comma-braced	plain	gnu11	-	1w1e/0w2e	1w0e/1w0e	long x = {!(1, 2)};
+comma-braced	plain	gnu11	-	1w1e/0w1e	-	int y; int *p = {(1, &y)};
+comma-braced	plain	gnu11	-	1w0e/0w1e	1w0e/1w0e	int x = {(long)!(1, 2)};
+comma-braced	operand	gnu11	-	1w1e/0w1e	1w0e/1w0e	int x = {__extension__ (1, 2)};
+comma-braced	marked	gnu11	-	0w1e/0w1e	1w0e/1w0e	__extension__ int x = {(1, 2)};
+comma-braced	plain	gnu11	-Wno-pedantic	0w1e/0w1e	1w0e/1w0e	int x = {(1, 2)};
+comma-braced	plain	gnu11	-Werror=pedantic	0w2e/0w1e	1w0e/1w0e	int x = {(1, 2)};
+comma-braced	plain	gnu89	-	1w1e/0w1e	1w0e/1w0e	int x = {(1, 2) + 0};
+comma-literal	plain	gnu11	-	-	1w0e/1w0e	struct s { int a; } s = (struct s){(1, 2)};
+comma-literal	plain	gnu11	-	-	1w0e/1w0e	int *p = (int[]){(1, 2)};
+comma-literal	plain	gnu11	-	2w0e/0w2e	1w0e/1w0e	void g(void) { static int x = (int){(1, 2)}; (void)x; }
+comma-literal	plain	gnu11	-	2w0e/0w2e	1w0e/1w0e	void g(void) { static long x = (long){(1, 2)}; (void)x; }
+comma-literal	plain	gnu11	-	2w0e/0w2e	1w0e/1w0e	void g(void) { static int x = (int){3 + (1, 2)}; (void)x; }
+comma-literal	plain	gnu11	-	-	1w0e/1w0e	void g(void) { static struct s { int a; } s = (struct s){(1, 2)}; (void)s; }
+comma-literal	plain	gnu11	-	1w0e/0w1e	0w0e/0w0e	int x = (int){__extension__ 2};
+comma-literal	plain	gnu11	-Wno-pedantic	0w1e/0w1e	1w0e/1w0e	void g(void) { static int x = (int){(1, 2)}; (void)x; }

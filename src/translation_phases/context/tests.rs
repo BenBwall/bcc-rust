@@ -405,6 +405,58 @@ fn diagnostic_pragmas_govern_anchors_for_missing_syntax() {
     assert_eq!(severity(&context, at_before), Some(ErrorSeverity::Warning));
 }
 
+/// A `warning` or `error` pragma turns on the variable of the GCC option it
+/// names, the `pedantic` flag among them, and neither `ignored` nor `pop`
+/// turns it off again: they change the option's classification alone
+/// (`control_warning_option` in GCC 14's `opts-common.cc`,
+/// `diagnostic_pop_diagnostics` in `diagnostic.cc`).
+#[test]
+fn gcc_pragmas_turn_on_option_variables_that_a_pop_keeps() {
+    use crate::configuration::{
+        CompilerIdentity,
+        ExtensionGroup,
+        PragmaClass,
+    };
+    let tu = crate::util::bump::Bump::new();
+    let mut context = Context::new(&tu);
+    context.configuration = context
+        .configuration
+        .with_compiler_identity(CompilerIdentity::Gcc);
+    let spelled = SourceVector {
+        length: 1,
+        ..SourceVector::default()
+    };
+    let token = |context: &mut Context<'_>| {
+        let source = context.push_source_vectors(std::slice::from_ref(&spelled));
+        context.retain_token_source(source)
+    };
+    let before = token(&mut context);
+    context.pragma_diagnostic_push();
+    context.pragma_diagnostic_class("pedantic", PragmaClass::Warning, false);
+    context.pragma_diagnostic_class("vla", PragmaClass::Error, false);
+    let raised = token(&mut context);
+    context.pragma_diagnostic_class("pedantic", PragmaClass::Ignored, false);
+    context.pragma_diagnostic_class("vla", PragmaClass::Ignored, false);
+    let ignored = token(&mut context);
+    assert!(context.pragma_diagnostic_pop());
+    let popped = token(&mut context);
+    let vla =
+        |context: &Context<'_>, source| context.gcc_option_pragmas_at(ExtensionGroup::Vla, source);
+    assert!(!context.gcc_pedantic_at(before, false));
+    assert_eq!(vla(&context, before), (false, None));
+    assert!(context.gcc_pedantic_at(raised, false));
+    assert_eq!(vla(&context, raised), (true, Some(PragmaClass::Error)));
+    assert!(context.gcc_pedantic_at(ignored, false));
+    assert_eq!(vla(&context, ignored), (true, Some(PragmaClass::Ignored)));
+    assert!(context.gcc_pedantic_at(popped, false));
+    assert_eq!(vla(&context, popped), (true, None));
+    // An option only `ignored` named stays as the command line left it.
+    assert_eq!(
+        context.gcc_option_pragmas_at(ExtensionGroup::DeclarationAfterStatement, popped),
+        (false, None)
+    );
+}
+
 #[test]
 fn expansion_locations_outlive_compaction_and_follow_copies() {
     let tu = crate::util::bump::Bump::new();
@@ -689,4 +741,135 @@ fn a_pasted_token_keeps_where_its_hash_hash_is_written() {
     assert_eq!(context.paste_site(merged), Some(&site));
     let begins_elsewhere = context.merge_vectors(later, pasted);
     assert_eq!(context.paste_site(begins_elsewhere), None);
+}
+
+/// `__extension__` saves GCC's `pedantic` flag, clears it over its operand
+/// or the construct it marks, and restores what it saved: a pragma inside
+/// a mark sets the flag up to the end of that mark alone, and one before a
+/// mark sets nothing inside it (`disable_extension_diagnostics` and
+/// `restore_extension_diagnostics` in GCC 14's `c-parser.cc`).
+#[test]
+fn gcc_extension_marks_save_and_restore_the_pedantic_flag() {
+    use crate::configuration::{
+        CompilerIdentity,
+        FeatureOrigin,
+        PragmaClass,
+    };
+    let tu = crate::util::bump::Bump::new();
+    let mut context = Context::new(&tu);
+    context.configuration = context
+        .configuration
+        .with_compiler_identity(CompilerIdentity::Gcc);
+    let spelled = SourceVector {
+        length: 1,
+        ..SourceVector::default()
+    };
+    let token = |context: &mut Context<'_>| {
+        let source = context.push_source_vectors(std::slice::from_ref(&spelled));
+        context.retain_token_source(source)
+    };
+    // file { outer [pragma] set { inner } restored } after [pragma] keyword {
+    // late } end
+    let file = token(&mut context);
+    let outer = token(&mut context);
+    assert!(!context.tracks_extension_marks());
+    context.pragma_diagnostic_class("pedantic", PragmaClass::Warning, false);
+    let set = token(&mut context);
+    let inner = token(&mut context);
+    let restored = token(&mut context);
+    let after = token(&mut context);
+    context.pragma_diagnostic_class("pedantic", PragmaClass::Error, false);
+    // The keyword of the second mark, which starts after it.
+    let keyword = token(&mut context);
+    let late = token(&mut context);
+    let end = token(&mut context);
+    assert!(context.tracks_extension_marks());
+    // The parser reads the marks once preprocessing has recorded the pragmas.
+    context.set_extension_marks(Some(outer), false, 0, 1);
+    context.set_extension_marks(Some(inner), false, 1, 2);
+    context.set_extension_marks(Some(restored), false, 2, 1);
+    context.set_extension_marks(Some(after), false, 1, 0);
+    context.set_extension_marks(Some(keyword), true, 0, 1);
+    context.set_extension_marks(Some(end), false, 1, 0);
+    let flag = |source| context.gcc_pedantic_at(source, false);
+    assert!(!flag(file));
+    assert!(!flag(outer));
+    assert!(flag(set), "a pragma inside the mark sets the flag there");
+    assert!(!flag(inner), "a nested mark clears it");
+    assert!(flag(restored), "and its end restores it");
+    assert!(
+        !flag(after),
+        "the end of the mark restores the cleared flag"
+    );
+    assert!(flag(keyword));
+    assert!(!flag(late), "a pragma before a mark sets nothing inside it");
+    assert!(flag(end), "and its flag is restored after the mark");
+    // The pragma's class is in force after the first mark, but GCC makes
+    // no `-Wpedantic` report while the flag is clear.
+    assert!(context.gcc_pedantic_restored_clear(after));
+    assert!(!context.gcc_pedantic_restored_clear(end));
+    // Inside a mark, a pragma there brings back what GCC reports by the
+    // flag alone.
+    assert!(context.gcc_pedantic_set_inside_mark(FeatureOrigin::Gnu, set));
+    assert!(!context.gcc_pedantic_set_inside_mark(FeatureOrigin::Gnu, inner));
+    assert!(!context.gcc_pedantic_set_inside_mark(FeatureOrigin::Gnu, end));
+}
+
+/// A lookup of GCC's `pedantic` flag reads no earlier pragma again: each
+/// pragma is placed once in the mark that holds it, so the lookups after a
+/// mark that holds many, and in a unit of many marks with one each, take
+/// work linear in the pragmas and lookups together.
+#[test]
+fn gcc_pedantic_flag_lookups_have_linear_work() {
+    use crate::configuration::{
+        CompilerIdentity,
+        PragmaClass,
+    };
+    for per_mark in [1, 64] {
+        let mut work = [0; 2];
+        for (work, n) in work.iter_mut().zip([256, 1024]) {
+            let tu = crate::util::bump::Bump::new();
+            let mut context = Context::new(&tu);
+            context.configuration = context
+                .configuration
+                .with_compiler_identity(CompilerIdentity::Gcc);
+            let spelled = SourceVector {
+                length: 1,
+                ..SourceVector::default()
+            };
+            let token = |context: &mut Context<'_>| {
+                let source = context.push_source_vectors(std::slice::from_ref(&spelled));
+                context.retain_token_source(source)
+            };
+            // Each mark: its first token, then a pragma before each of its
+            // other tokens; then a token after it.
+            let mut marks = Vec::new();
+            for _ in 0..n / per_mark {
+                let start = token(&mut context);
+                let mut inside = Vec::new();
+                for _ in 0..per_mark {
+                    context.pragma_diagnostic_class("pedantic", PragmaClass::Warning, false);
+                    inside.push(token(&mut context));
+                }
+                marks.push((start, inside, token(&mut context)));
+            }
+            let after: Vec<_> = (0..n).map(|_| token(&mut context)).collect();
+            for (start, inside, end) in &marks {
+                context.set_extension_marks(Some(*start), false, 0, 1);
+                // The parser asks while the mark is open, and after it.
+                for &source in inside {
+                    assert!(context.gcc_pedantic_at(source, true));
+                }
+                context.set_extension_marks(Some(*end), false, 1, 0);
+                assert!(!context.gcc_pedantic_at(*end, false));
+            }
+            for &source in &after {
+                assert!(!context.gcc_pedantic_at(source, false));
+                assert!(context.gcc_pedantic_restored_clear(source));
+            }
+            *work = context.diagnostic_pragmas.flag_steps.get();
+            assert!(*work <= 8 * n, "{work} steps for {n} pragmas");
+        }
+        assert!(work[1] <= 5 * work[0], "{work:?}");
+    }
 }

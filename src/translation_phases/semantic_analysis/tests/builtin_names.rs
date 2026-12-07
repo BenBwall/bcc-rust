@@ -139,7 +139,8 @@ fn call(name: &str) -> String {
                     "{} {}",
                     match binding.origin {
                         | BindingOrigin::User => "user",
-                        | BindingOrigin::ImplicitOrdinary => "implicit",
+                        | BindingOrigin::ImplicitOrdinary | BindingOrigin::ImplicitLibrary =>
+                            "implicit",
                         | origin if origin.is_intrinsic() => "intrinsic",
                         | _ => unreachable!(),
                     },

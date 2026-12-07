@@ -34,6 +34,10 @@ use super::{
     SemanticErrorKind,
     Subobject,
     WideStore,
+    comma_initializers::{
+        CommaSite,
+        GccComma,
+    },
     compiler_wording::VoidUse,
     errors::InitializedObject,
     expressions::{
@@ -219,9 +223,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             leaves,
             plan,
         } = buffers;
-        // The extents of the object's own flexible array member once an
-        // element of it is reached.
-        let mut flexible: Option<FlexibleExtent> = None;
+        // Whether an element has reached a flexible array member that the
+        // initializer may fill; its extent is read from the finished plan.
+        let mut filling = false;
         let mut count = 0;
         let before = self.semantic_errors;
         self.initializer_checks += 1;
@@ -264,13 +268,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                                 continue;
                             }
                             if let Some(extent) = self.initialize_string(target, e) {
-                                plan.string(e, destination, completion);
+                                plan.string(e, destination, completion, site.string_extent(extent));
                                 if std::ptr::eq(init, initializer) {
                                     count = count.max(extent);
-                                } else if let Some(flexible) = &mut flexible
-                                    && self.flexible_array_type(target, ty)
-                                {
-                                    flexible.extend(extent);
                                 }
                                 continue;
                             }
@@ -349,13 +349,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                             if let Some((e, extent)) =
                                 self.braced_string(target, list, writes, node)
                             {
-                                plan.string(e, destination, completion);
+                                plan.string(e, destination, completion, site.string_extent(extent));
                                 if std::ptr::eq(init, initializer) {
                                     count = count.max(extent);
-                                } else if let Some(flexible) = &mut flexible
-                                    && self.flexible_array_type(target, ty)
-                                {
-                                    flexible.extend(extent);
                                 }
                                 continue;
                             }
@@ -363,7 +359,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                             // part of it (§6.7.8p11): the scalar is its only
                             // subobject, with the outer pair's provenance.
                             let (zero, scalar) = if self.aggregate(target) {
-                                (plan.zero(destination, completion, site.source), None)
+                                (
+                                    plan.zero(destination, completion, site.trailing, site.source),
+                                    None,
+                                )
                             } else {
                                 if list.elements.as_slice().is_empty() {
                                     plan.empty_scalar(destination, init.source_vectors);
@@ -647,21 +646,20 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         // member at the outermost level.
                         let own =
                             infer && cursor.parent.is_none() && cursor.container.index == ty.index;
-                        own_flexible = own && static_object;
-                        let (empty, whole) = match element.initializer.kind {
-                            | InitializerType::InitializerList(list) =>
-                                (list.elements.as_slice().is_empty(), true),
-                            | InitializerType::AssignmentExpression(e) =>
-                                (false, self.whole_object_expression(target, e)),
-                        };
-                        self.enter_flexible_array(
-                            target,
-                            own_flexible,
-                            empty,
-                            whole,
-                            element.source_vectors,
-                            &mut flexible,
+                        own_flexible = static_object
+                            && (own
+                                || self.nested_flexible_string(
+                                    target,
+                                    &cursor,
+                                    element.initializer,
+                                ));
+                        filling |= own_flexible;
+                        let empty = matches!(
+                            element.initializer.kind,
+                            InitializerType::InitializerList(list)
+                                if list.elements.as_slice().is_empty()
                         );
+                        self.enter_flexible_array(own_flexible, empty, element.source_vectors);
                     } else if element.designation.is_none() {
                         self.plan_container_entry(plan, &cursor, zero, source);
                     }
@@ -679,14 +677,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                                 break;
                             };
                             if self.flexible_member(target, next_index).is_some() {
-                                self.enter_flexible_array(
-                                    child,
-                                    false,
-                                    false,
-                                    false,
-                                    element.source_vectors,
-                                    &mut flexible,
-                                );
+                                self.enter_flexible_array(false, false, element.source_vectors);
                             }
                             cursor = self.plan_descent(
                                 plan,
@@ -703,8 +694,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         work.push(next_task(self.scratch.alloc(next), repeats, None));
                         continue;
                     }
-                    if let Some(flexible) = &mut flexible {
-                        self.extend_flexible(flexible, &cursor, ty);
+                    if filling {
+                        self.plan_flexible_element(plan, &cursor, ty);
                     }
                     writes.abbreviate(repeats > 1);
                     let (node, context) =
@@ -741,14 +732,17 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         if unmodeled {
             return (self.types.unknown(), None);
         }
-        let (ty, flexible) =
-            match self.complete_initialized_type(ty, initializer, count, flexible, before) {
-                | Ok(completed) => completed,
-                | Err(rejected) => return rejected,
-            };
-        if self.semantic_errors == before
-            && let Some(plan) = plan.finish(self.types.tu, ty, flexible.map(|array| array.written))
-        {
+        let Some(ty) = self.complete_initialized_type(ty, initializer, count, before) else {
+            return (self.types.unknown(), None);
+        };
+        if self.semantic_errors != before {
+            return (ty, None);
+        }
+        // Only now is every overriding initializer known (§6.7.8p19).
+        let Ok(flexible) = self.resolve_flexible(plan, initializer.source_vectors) else {
+            return (self.types.unknown(), None);
+        };
+        if let Some(plan) = plan.finish(self.types.tu, ty) {
             _ = self
                 .initializers
                 .plans
@@ -796,6 +790,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 literal.unwrap_or(e),
                 destination,
                 self.enclosing_unions(site),
+                site.trailing,
             );
         } else {
             plan.store(
@@ -806,11 +801,16 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             );
         }
         if let Some(literal) = literal.or(converted) {
-            self.check_static_compound_literal(e, literal);
+            self.check_static_compound_literal(e, literal, root);
         } else if static_storage && let Some((cast, member)) = self.union_cast(e) {
             self.check_static_union_cast(e, cast, member);
         } else if static_storage {
-            self.check_static_initializer(target, info, e, site.bits);
+            let comma = if root {
+                CommaSite::Root
+            } else {
+                CommaSite::Element
+            };
+            self.check_static_initializer(target, info, e, site.bits, comma);
         }
     }
 
@@ -845,21 +845,35 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         info: super::ExpressionInfo<'tu>,
         e: &'tu Expression<'tu>,
         bits: Option<BitRange>,
+        site: CommaSite,
     ) {
         if self.named_constant_initializer(target, info, e) {
             return;
         }
         self.report_exceptional_initializer(e, info);
-        if self.gcc_refuses_comma_initializer(e) {
-            self.error(
+        match self.gcc_comma_initializer(target, info, e, site) {
+            | GccComma::Absent => self.check_static_value(target, info, e, bits),
+            | GccComma::Refused => self.error(
                 SemanticErrorKind::NonConstantInitializer,
                 e.source_vectors,
                 None,
                 None,
-            );
-            return;
+            ),
+            // GCC's report of the comma follows its check of the value.
+            | GccComma::Taken(value) => {
+                let errors = self.semantic_errors;
+                if let Some(value) = value {
+                    let info = self.expression_info(value);
+                    self.check_static_value(target, info, value, bits);
+                }
+                if self.semantic_errors == errors {
+                    self.gcc_pedantic_comma("initializer element is not constant", e);
+                }
+            },
+            | GccComma::Folded =>
+                self.gcc_pedantic_comma("initializer element is not a constant expression", e),
+            | GccComma::Reported => {},
         }
-        self.check_static_value(target, info, e, bits);
     }
 
     /// Checks the cast to a union type `cast`, inside the static
@@ -917,7 +931,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 None,
             );
         } else if literal {
-            self.check_static_compound_literal(operand, inner);
+            self.check_static_compound_literal(operand, inner, false);
         } else {
             let info = self.expression_info(operand);
             if !self.named_constant_initializer(member, info, operand) {
@@ -1399,19 +1413,38 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         &mut self,
         e: &'tu Expression<'tu>,
         literal: &'tu Expression<'tu>,
+        root: bool,
     ) {
+        // A literal whose list was refused has no plan, and GCC says no
+        // more about it.
+        let refused = matches!(
+            literal.kind,
+            ExpressionType::CompoundLiteral { initializer, .. }
+                if self.initializers.plan(initializer).is_none()
+        );
         // C23 §6.6p9: a `constexpr` literal is a compound literal constant.
-        if !self.context.configuration.folds_compound_literals()
+        if !refused
+            && !self.context.configuration.folds_compound_literals()
             && self.constant_place(literal).is_none()
         {
-            self.context.report_extension(
+            self.report_extension(
                 crate::configuration::Feature::ConstantCompoundLiteral,
                 "compound literal as a constant initializer",
                 e.source_vectors,
             );
         }
         if let ExpressionType::CompoundLiteral { initializer, .. } = literal.kind {
-            self.check_static_plan(initializer);
+            // GCC read a block's scalar literal as no constant, and judges
+            // its value as the static object's own initializer.
+            let block_scalar = root
+                && self.scopes[self.scope].kind != ScopeKind::File
+                && self.scalar_type(self.expression_info(literal).ty);
+            let site = if block_scalar {
+                CommaSite::BlockLiteral
+            } else {
+                CommaSite::Element
+            };
+            self.check_static_plan(initializer, site);
         }
     }
 
@@ -1449,14 +1482,14 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             };
             self.error(kind, e.source_vectors, None, None);
         } else if !gcc {
-            self.context.report_extension(
+            self.report_extension(
                 crate::configuration::Feature::ArrayCompoundLiteral,
                 "array initialized from a compound literal",
                 e.source_vectors,
             );
         }
         if static_storage {
-            self.check_static_compound_literal(e, literal);
+            self.check_static_compound_literal(e, literal, false);
         }
         let ty = match self.types.nodes[target.index] {
             | TypeKind::Array(element, ArrayBound::Incomplete) => self
@@ -1464,7 +1497,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 .intern(TypeKind::Array(element, ArrayBound::Constant(length))),
             | _ => target,
         };
-        plan.copy(literal, site.destination(ty), self.enclosing_unions(site));
+        plan.copy(
+            literal,
+            site.destination(ty),
+            self.enclosing_unions(site),
+            site.trailing,
+        );
         Some(length)
     }
 
@@ -1681,7 +1719,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// Whether values of types `a` and `b` have compatible types, atomic
     /// and other qualifiers aside.
     /// C99: §6.2.7 paragraph 1, p. 37; PDF p. 49.
-    fn compatible_value(&mut self, a: TypeId, b: TypeId) -> bool {
+    pub(super) fn compatible_value(&mut self, a: TypeId, b: TypeId) -> bool {
         let [a, b] = [a, b].map(|ty| self.types.non_atomic(ty).unqualified());
         self.types.composite(a, b).is_some()
     }
@@ -1853,7 +1891,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// of a compound literal's `initializer` stores, and descends into the
     /// compound literals it copies. A literal without a plan was rejected,
     /// with its own diagnostics, or is unmodeled and refused by lowering.
-    fn check_static_plan(&mut self, initializer: &'tu Initializer<'tu>) {
+    fn check_static_plan(&mut self, initializer: &'tu Initializer<'tu>, site: CommaSite) {
         let Some(&plan) = self.initializers.plan(initializer) else {
             return;
         };
@@ -1867,7 +1905,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 } => {
                     let e = plan.values[value.0 as usize].expression;
                     let info = self.expression_info(e);
-                    self.check_static_initializer(destination.ty, info, e, bit_field);
+                    self.check_static_initializer(destination.ty, info, e, bit_field, site);
                 },
                 | InitOperation::Copy {
                     value, destination, ..
@@ -1879,12 +1917,18 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         self.whole_compound_literal(destination.ty, e, Peel::Parentheses)
                         && let ExpressionType::CompoundLiteral { initializer, .. } = nested.kind
                     {
-                        self.check_static_plan(initializer);
+                        self.check_static_plan(initializer, CommaSite::Element);
                     } else if let Some((cast, member)) = self.union_cast(e) {
                         self.check_static_union_cast(e, cast, member);
                     } else {
                         let info = self.expression_info(e);
-                        self.check_static_initializer(destination.ty, info, e, None);
+                        self.check_static_initializer(
+                            destination.ty,
+                            info,
+                            e,
+                            None,
+                            CommaSite::Element,
+                        );
                     }
                 },
                 | InitOperation::Zero { .. }
@@ -1897,65 +1941,49 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
     }
 
-    /// The object type an initializer completes and the flexible array
-    /// member it fills; `Err` holds the result to return without a plan,
-    /// when the initializer left the type incomplete or too large.
+    /// The object type an initializer completes: an array of unknown size
+    /// gets `count` elements. `None` after an error that leaves the type
+    /// incomplete or too large, which retains no plan.
     /// C99: §6.7.8 paragraph 22, p. 127; PDF p. 139.
     fn complete_initialized_type(
         &mut self,
         ty: TypeId,
         initializer: &'tu Initializer<'tu>,
         count: u64,
-        flexible: Option<FlexibleExtent>,
         before: usize,
-    ) -> Result<(TypeId, Option<FlexibleArray>), (TypeId, Option<FlexibleArray>)> {
-        let flexible = match flexible {
-            | Some(extent) if self.semantic_errors == before => {
-                if extent.written > 0
-                    && !self.validate_array_size(
-                        extent.element,
-                        i128::from(extent.written),
-                        initializer.source_vectors,
-                    )
-                {
-                    return Err((self.types.unknown(), None));
-                }
-                let mut array = |elements| {
-                    self.types.intern(TypeKind::Array(
-                        extent.element,
-                        ArrayBound::Constant(elements),
-                    ))
-                };
-                Some(FlexibleArray {
-                    completed: array(extent.current),
-                    written:   array(extent.written),
-                })
-            },
-            | _ => None,
-        };
-        Ok(
+    ) -> Option<TypeId> {
+        Some(
             if let TypeKind::Array(element, ArrayBound::Incomplete) = self.types.nodes[ty.index] {
                 if count == 0 {
                     if self.semantic_errors > before {
-                        return Err((self.types.unknown(), None));
+                        return None;
                     }
                     // An empty list gives an array of unknown size no
                     // elements: GCC and Clang complete it as a zero-length
                     // array, which C forbids (C99 §6.7.5.2p1, p. 116; PDF
                     // p. 128; N3220 §6.7.11p4).
                     // GNU extension: GCC manual, "Arrays of Length Zero".
+                    // GCC refuses it only while its `pedantic` flag is set
+                    // (`complete_array_type` in `c-common.cc`), so neither
+                    // without `-pedantic` nor inside `__extension__`, which
+                    // clears the flag over its operand or the declaration
+                    // it marks. A pragma that silences the `-Wpedantic`
+                    // reports leaves the flag set, and the refusal with it.
                     if self.context.configuration.compiler_extensions()
                         && self.context.configuration.compiler_identity().rules()
                             == crate::configuration::RuleSet::Gcc
+                        && self
+                            .context
+                            .gcc_pedantic_at(initializer.source_vectors, self.under_extension())
                     {
                         // Though GCC 14's words here are its own.
                         self.compiler_refusal(
                             "zero or negative size array",
                             initializer.source_vectors,
                         );
-                        return Err((self.types.unknown(), None));
+                        return None;
                     }
-                    self.context.report_extension(
+                    self.report_extension(
                         crate::configuration::Feature::ZeroLengthArrays,
                         "zero-length array",
                         initializer.source_vectors,
@@ -1966,22 +1994,20 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 // bound.
                 if !self.validate_array_size(element, i128::from(count), initializer.source_vectors)
                 {
-                    return Err((self.types.unknown(), None));
+                    return None;
                 }
-                (
-                    self.types
-                        .intern(TypeKind::Array(element, ArrayBound::Constant(count))),
-                    None,
-                )
+                self.types
+                    .intern(TypeKind::Array(element, ArrayBound::Constant(count)))
             } else {
-                (ty, flexible)
+                ty
             },
         )
     }
 
-    /// Only the root array of unknown size (`root`) and the object's own
-    /// flexible array member are completed by their initializers; any other
-    /// flexible array member takes only an empty list, which stores nothing.
+    /// Only the root array of unknown size (`root`) and a flexible array
+    /// member the initializer may fill are completed by their initializers;
+    /// any other flexible array member takes only an empty list, which
+    /// stores nothing.
     /// GNU extension: GCC manual, "Arrays of Length Zero".
     fn completion(&self, target: TypeId, root: bool, site: &Site<'_>) -> Completion {
         if !matches!(
@@ -2151,14 +2177,23 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             )
     }
 
-    /// Brace elision may have descended into an element of the flexible
-    /// array member of an object of type `root`, so the member's own
-    /// position is on the cursor's path.
-    fn extend_flexible(&self, flexible: &mut FlexibleExtent, cursor: &Current<'_>, root: TypeId) {
+    /// Tells `plan` that an element is written at `cursor` if that is in a
+    /// flexible array member of an object of type `root`, which the member's
+    /// own list or brace elision reached: the member is then on the
+    /// cursor's path, and the element extends it.
+    fn plan_flexible_element(
+        &self,
+        plan: &mut PlanBuilder<'tu, 's>,
+        cursor: &Current<'s>,
+        root: TypeId,
+    ) {
         let mut path = Some(cursor);
         while let Some(current) = path {
-            if self.flexible_array_type(current.container, root) {
-                flexible.extend(current.index.saturating_add(1));
+            if current.container.index != root.index
+                && let TypeKind::Array(element, ArrayBound::Incomplete) =
+                    self.types.nodes[current.container.index]
+            {
+                plan.flexible_element(current.at.offset, element, current.index.saturating_add(1));
                 break;
             }
             path = current.parent;
@@ -2221,7 +2256,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             ty:     cursor.container.qualified(cursor.at.qualifiers),
         };
         if self.union_type(cursor.container) {
-            plan.select(destination, cursor.index, zero, source);
+            plan.select(destination, cursor.index, zero, cursor.at.trailing, source);
         }
     }
 
@@ -2381,27 +2416,18 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         (node, list)
     }
 
-    /// An initializer reached the flexible array member of type `member`.
-    /// A static object may initialize its own structure's member (`own`),
-    /// and an empty list may initialize any, which Clang accepts as an
-    /// extension (`-Wgnu-flexible-array-initializer`); anything else is an
-    /// error. Starts counting the own member's elements in `flexible`. A
-    /// list or string that initializes the whole member (`whole`) overrides
-    /// every earlier initializer of it (§6.7.8p19, p. 127; PDF p. 139), so
-    /// the member's extent restarts, as in GCC and Clang; an element that
-    /// brace elision reaches overrides only that element.
+    /// An initializer reached a flexible array member. A static object may
+    /// initialize its own structure's member, or under GCC's rules a nested
+    /// one with a string ([`Self::nested_flexible_string`]): it `fills` the
+    /// member then. An empty list may initialize any, which Clang accepts
+    /// as an extension (`-Wgnu-flexible-array-initializer`); anything else
+    /// is an error. The extent the member ends with is read from the
+    /// finished plan ([`Self::resolve_flexible`]).
     /// GNU extension: GCC manual, "Arrays of Length Zero".
     /// <https://gcc.gnu.org/onlinedocs/gcc/Zero-Length.html>
-    fn enter_flexible_array(
-        &mut self,
-        member: TypeId,
-        own: bool,
-        empty: bool,
-        whole: bool,
-        source: SourceVectors,
-        flexible: &mut Option<FlexibleExtent>,
-    ) {
-        if !own && !empty {
+    /// C99: §6.7.2.1 paragraph 16, p. 103; PDF p. 115.
+    fn enter_flexible_array(&mut self, fills: bool, empty: bool, source: SourceVectors) {
+        if !fills && !empty {
             self.error(
                 SemanticErrorKind::FlexibleArrayInitializer,
                 source,
@@ -2410,34 +2436,64 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             );
             return;
         }
-        self.context.report_extension(
+        self.report_extension(
             crate::configuration::Feature::FlexibleArrayInitializers,
             "flexible array initialization",
             source,
         );
-        if own && let TypeKind::Array(element, _) = self.types.nodes[member.index] {
-            let written = flexible.map_or(0, |extent| extent.written);
-            let current = match flexible {
-                | Some(extent) if !whole => extent.current,
-                | _ => 0,
-            };
-            *flexible = Some(FlexibleExtent {
-                element,
-                current,
-                written,
-            });
-        }
     }
 
-    /// Whether `container` is the flexible array member an initializer of an
-    /// object of type `root` is giving elements to: an array of unknown size
-    /// other than the object itself.
-    fn flexible_array_type(&self, container: TypeId, root: TypeId) -> bool {
-        container.index != root.index
-            && matches!(
-                self.types.nodes[container.index],
-                TypeKind::Array(_, ArrayBound::Incomplete)
-            )
+    /// Whether `initializer` is a string literal that GCC lets initialize
+    /// the flexible array member `member` below the outermost level of a
+    /// static object: the member of a structure that is itself a member,
+    /// at `cursor`. GCC's C front end checks only that no array holds the
+    /// structure (`process_init_element`: "initialization of flexible array
+    /// member in a nested context"), and refuses a brace-enclosed list of
+    /// elements there (`pop_init_level`), though not the optional braces
+    /// around the string (§6.7.8p14); it then emits the string where the
+    /// member begins. bcc also requires that nothing of the object follows
+    /// the structure, since GCC writes the string over what does. Both are
+    /// judged on the path the initializer took to the structure, which the
+    /// cursor's container records, never on the object's type: a union
+    /// member the initializer did not select says nothing about the one it
+    /// did. Clang refuses every nested initializer but an empty list.
+    /// GNU extension: GCC manual, "Arrays of Length Zero".
+    /// <https://gcc.gnu.org/onlinedocs/gcc/Zero-Length.html>
+    /// C99: §6.7.2.1 paragraph 16, p. 103; PDF p. 115; §6.7.8 paragraph 14,
+    /// p. 126; PDF p. 138.
+    fn nested_flexible_string(
+        &mut self,
+        member: TypeId,
+        cursor: &Current<'_>,
+        initializer: &'tu Initializer<'tu>,
+    ) -> bool {
+        // A bare string of the wrong character kind is still a string for
+        // the member, which reports it once; in braces it is the member's
+        // first element, like any other list.
+        let (string, braced) = match initializer.kind {
+            | InitializerType::AssignmentExpression(e) => (e, false),
+            | InitializerType::InitializerList(list) => match list.elements.as_slice() {
+                | [element] if element.designation.is_none() => match element.initializer.kind {
+                    | InitializerType::AssignmentExpression(e) => (e, true),
+                    | InitializerType::InitializerList(_) => return false,
+                },
+                | _ => return false,
+            },
+        };
+        cursor.at.trailing
+            && self.context.configuration.compiler_identity()
+                == crate::configuration::CompilerIdentity::Gcc
+            && if braced {
+                self.braced_string_fits(member, string)
+            } else {
+                matches!(
+                    unparenthesized(string).kind,
+                    ExpressionType::StringLiteral(_)
+                ) && matches!(
+                    self.types.nodes[member.index],
+                    TypeKind::Array(element, _) if !self.aggregate(element)
+                )
+            }
     }
 
     /// Checks declaration initialization, completes array types and retains
@@ -3044,26 +3100,6 @@ struct ListWork<'tu, 's> {
     pending:      Option<&'s Current<'s>>,
     /// The position of the last element written.
     last_written: usize,
-}
-
-/// The extents of the flexible array member a static object's own
-/// initializer gives elements: its element type, the extent the latest
-/// initializer of the whole member gives it, and the largest extent any
-/// initializer of it writes.
-/// GNU extension: GCC manual, "Arrays of Length Zero".
-#[derive(Clone, Copy)]
-struct FlexibleExtent {
-    element: TypeId,
-    current: u64,
-    written: u64,
-}
-
-impl FlexibleExtent {
-    /// An element of the member up to `extent` is initialized.
-    fn extend(&mut self, extent: u64) {
-        self.current = self.current.max(extent);
-        self.written = self.written.max(self.current);
-    }
 }
 
 /// The most elements of a GNU range designator whose writes are recorded

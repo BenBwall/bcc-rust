@@ -270,6 +270,17 @@ across a member access (`char *q = &p->a[1]`) that narrowed the subobject.
 Likewise a mode 1 or 3 query is emitted only in such a wrapper and of such a
 parameter expression; any other gets the unknown answer at once. GCC tracks
 the member there and answers more often; bcc never answers more.
+A flexible array member of a declared object has no size of its own, so a
+pointer into it is bounded by the object in the subobject modes too (under
+Clang's rules mode 3 keeps the member's declared size, none): by the storage
+the object's initializer extends through its own member, and by the object's
+type for a member nested deeper (GCC), whose longer string GCC emits past
+the symbol. `union { struct { int n; char s[]; } a; char r[16]; } u` answers
+12 for `u.a.s` in every mode. The object's own member is its structure's
+last member, of incomplete array type, never a nested one that begins at the
+same offset. A decayed row of the member (`z.s[1]` of
+`struct { int n; char s[][4]; } z`) is bounded by the object, as in GCC; an
+element of the row by the row.
 
 `optimizer::resolve_object_sizes` (`optimizer/object_size.rs`) answers every
 query before ABI lowering, for every back end and at every optimization
@@ -1015,7 +1026,22 @@ keyword scheduling still matches the keyword of a varargs, offsetof or
 source-ordered leaves at absolute offsets: a range `Repeat` runs once per
 element with an explicit cursor, a changed union `Select` becomes the reset
 zero leaf `CoverageIndex` expects, and a whole `Copy` forgets the selections
-inside it. Automatic emission keeps the coverage-indexed zero gaps and
+inside it. A static `Copy` that a `Select` follows in the plan then selects
+the members its value does (a compound literal's or whole named constant's
+own plan, replayed, or the member semantic analysis chose for a cast to a
+union, `SemanticTranslationUnit::union_cast_member`), as GCC folds it into
+the object's constant: in
+`struct { union { int n; struct { short lo, hi; } s; } j; } o =
+{ .j = (union J){ .n = 1 }, .j.s.hi = 5 }` the selection of `s` zeroes the
+copied `n`, and selecting the same member keeps the copy's bytes. An
+automatic copy keeps its bytes for any member, as in Clang. A range whose
+first element records a copy's members still copies that element to the
+others when no `Select` of the plan can reach the range's bytes
+(`SelectionReach`: each selection's union offset, spread over the ranges
+around it), since no selection then compares with them. Selections are
+looked up by offset and union type at once (`UnionSelections`), and also
+listed by offset, so a copy forgets those inside it by looking at no more
+offsets than it has bytes. Automatic emission keeps the coverage-indexed zero gaps and
 evaluates each ranged `InitValueId` once, remembering its converted value;
 static emission maps the same leaves to bytes and relocations. The second
 current-object machine (`Walker`, `leaves`, its field-name designator search,
@@ -1036,8 +1062,8 @@ automatic range of at least 16 elements whose run is the whole element and
 is not volatile becomes one `fill` of zero, or `copy` instructions that
 double the initialized elements (at most 64); shorter or volatile automatic
 ranges, ranges that select a union member, a whole copy that would forget a
-later element's selection, and partial-byte runs are still replayed element
-by element. Copied ranges keep exactly the bytes, relocations and effects
+later element's selection or whose value's members a later selection reads,
+and partial-byte runs are still replayed element by element. Copied ranges keep exactly the bytes, relocations and effects
 of element stores; `lowering/tests/ranges.rs` compares both forms and
 counts the replay work of 2^20-element ranges.
 
@@ -1296,8 +1322,9 @@ The default interpreter host bridges F32/F64 arithmetic helpers through real
 scalar inputs and host output temporaries and implements `crealf`/`creal` and
 `cimagf`/`cimag` extraction, including target ABI coercions. LLVM supports x87
 complex arithmetic and transport; the interpreter extracts x87 parts with
-`creall`/`cimagl` but refuses the `__mulxc3`/`__divxc3` and binary128
-`__multc3`/`__divtc3` helpers, and the native
+`creall`/`cimagl`, runs libgcc's `__mulxc3` and `__divxc3` on the software
+x87 model (the routine that folds a `long double _Complex` constant) and
+glibc's `cabsl` and `cargl` as `hypotl` and `atan2l` (with their `errno`), and the native
 backend retains its existing explicit F80 arithmetic limitation. This does not implement the
 complete complex math library or GNU complex conjugation
 and increment/decrement extensions. Atomic complex object operations retain an
@@ -1795,7 +1822,79 @@ its frame first. `quick_exit` runs the
 streams hold, `stdout` included, as glibc does. A handler must be a function
 the program defines, of its registration's type, checked when it is
 registered. `abort` is unchanged: no handlers, no write-out, and the command
-line still shows all of `stdout`.
+line still shows all of `stdout`, as it does for a program any fatal signal
+ends (`raise` at a default action that terminates): glibc loses what the
+streams hold then, and the interpreter keeps this one deviation so that a
+failing test's last output stays visible.
+
+`signal` sets a signal's disposition and returns the previous one
+(`host/signals.rs`), and `raise` and `abort` deliver by it (`signals.rs`).
+The model is synchronous and deterministic: the interpreter installs and
+raises no signal of its own process, only the program raises signals, and a
+computational exception (a division by zero, an invalid access) stays the
+undefined behaviour the interpreter reports rather than a `SIGFPE` or
+`SIGSEGV` handler's call. `sigaction`, `sigprocmask` and `kill` are not
+provided.
+
+`raise` makes the signal pending, and the machine then delivers every
+pending signal that is not blocked, as the kernel does when a system call
+returns. A handler gets a frame on top of the frames still live, as the
+kernel builds a handler's frame on the interrupted stack, with the return
+address of the C library's trampoline (one for every `raise`), and the
+machine's ordinary loop runs it: handlers nest as frames, without native
+recursion, up to the frame limit. `raise` has stored its zero by then, and
+execution continues after it when the handlers have returned. A handler
+may instead end the program or leave by `longjmp` to a frame below it,
+which discards its frame as any other.
+
+GNU/Linux follows glibc and musl, and Linux's `signal(7)`:
+
+- Signals 1 to 64 exist. `SIGKILL`, `SIGSTOP` and the real-time signals the
+  C library keeps (32 and 33 in glibc, 32 to 34 in musl) refuse a
+  disposition (`SIG_ERR`, `EINVAL`). `raise (0)` returns zero; glibc's
+  `raise` refuses 32 and 33 (`-1`, `EINVAL`).
+- A handler stays installed, and its signal is blocked while it runs. The
+  host keeps the signal mask as a value: a handler's call saves it and its
+  return restores it whole, so the return also unblocks the signal of a
+  handler that jumped back into this one.
+- A signal raised while blocked stays pending whatever its disposition
+  (`SIG_DFL` and `SIG_IGN` included; setting `SIG_IGN` discards it): once
+  for a standard signal, once per `raise` for a real-time one. When a mask
+  that no longer blocks it is restored it is delivered by the disposition
+  it then has. Of several signals unblocked at once the lowest of those a
+  fault raises synchronously (`SIGILL`, `SIGTRAP`, `SIGBUS`, `SIGFPE`,
+  `SIGSEGV`, `SIGSYS`) is taken first, then the lowest, and the handler
+  taken last runs first, with the others' signals blocked, since the kernel
+  builds every handler's frame before the program continues. Raising
+  `SIGCONT` discards the pending stop signals, and raising a stop signal a
+  pending `SIGCONT`, whatever their dispositions.
+- `_setjmp` and `__sigsetjmp (env, 0)` save no mask, so a handler left by
+  their `longjmp` leaves its signal blocked. `__sigsetjmp (env, 1)` and
+  glibc's function `setjmp` (BSD's; `<setjmp.h>` defines `setjmp` as
+  `_setjmp`, and musl's `setjmp` saves none) save the mask in the
+  environment, at glibc's and musl's own offset, and every `longjmp`
+  restores a saved one and delivers what that unblocks. glibc restores it
+  before the jump, so those handlers run on top of the frames the jump
+  discards and still see them; the jump goes on when they return. musl
+  restores it once the saving frame executes again, and they run on top of
+  that frame.
+- A signal at `SIG_DFL` ends the program (`--interpret` exits with 128
+  plus the signal, as a shell reports it), is ignored (`SIGCHLD`,
+  `SIGCONT`, `SIGURG`, `SIGWINCH`) or would stop the process, which traps
+  as unsupported.
+- `abort` raises `SIGABRT`, so a handler runs first, and an instance that
+  handler raised is delivered when it returns; the `abort` call runs again
+  when the handlers have returned and ends the program, as its `SIG_DFL`
+  and second `raise` do. On the glibc target `abort` unblocks `SIGABRT`
+  before raising it (delivering one that was pending first), which glibc
+  did up to 2.40; musl and glibc 2.41 or later raise it blocked, where it
+  stays pending and no handler runs.
+
+Windows follows the Universal CRT: `SIGINT`, `SIGILL`, `SIGFPE`, `SIGSEGV`,
+`SIGTERM`, `SIGBREAK` and both `SIGABRT` numbers (6 and 22, which share one
+disposition; the handler receives the number raised), no mask, a handler
+reset to `SIG_DFL` before its call, and a default action that exits with
+status 3. Its `abort` raises `SIGABRT` unless it is at `SIG_DFL`.
 
 The host's C library also covers streams and files: `stdin`, `stdout` and
 `stderr` are objects holding pointers to stream objects the program cannot
@@ -1893,7 +1992,7 @@ ASCII. It also provides string search and
 concatenation, `strtol` and its relatives, the "C" locale's character classes
 including the tables glibc's `<ctype.h>` reads through `__ctype_b_loc`, the
 wide-string basics at the target's `wchar_t` width, and `conj`, `cproj`,
-`cabs` and `carg` (which set no `errno`). `qsort` and `bsearch` run in the machine: each comparison
+`cabs` and `carg` (which set `errno` as glibc's `hypot` and `atan2` do, in every precision). `qsort` and `bsearch` run in the machine: each comparison
 pushes the comparison function's frame and steps until it returns, so its
 instructions count against the step limit and a trap inside it names it.
 `qsort` follows glibc's stable merge sort call for call, including its
@@ -2547,7 +2646,10 @@ other phase matches these spellings.
   A corrupted record traps the same way. `setjmp` accepts the three x86-64
   shapes of the family, `(env)`, `(env, int savemask)` and MinGW-w64's
   `(env, frame)`, since one spelling (`_setjmp`) has different arities
-  across C libraries; others are a signature mismatch.
+  across C libraries; others are a signature mismatch. On Linux a call
+  that saves the signal mask (`savemask` nonzero, or glibc's function
+  `setjmp`) also stores it in bytes 72 to 79, and `longjmp` restores it
+  (see the interpreter's signals).
   `mingw_getsp` returns the frame address. `vfork`, `getcontext`, `savectx`
   and attributed functions outside the catalog trap as unsupported.
 

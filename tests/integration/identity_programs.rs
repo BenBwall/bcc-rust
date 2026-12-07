@@ -39,6 +39,30 @@ mod tests {
         matches_the_claimed_compiler("array_compound_literals.c");
     }
 
+    /// `__builtin_fprintf` and the `v*printf` builtins both compilers
+    /// have, and GCC's `__builtin_fputs`, `__builtin_fputc`,
+    /// `__builtin_putc`, `__builtin_fwrite`, `__builtin_imaxabs` and
+    /// `_unlocked` forms.
+    #[test]
+    fn stream_builtins_match_the_claimed_compiler() {
+        matches_the_claimed_compiler("stream_builtins.c");
+    }
+
+    /// A `__builtin_` library alias calls the internal function of its
+    /// library spelling that the unit keeps, on every back end.
+    #[test]
+    fn builtin_aliases_call_retained_internal_functions() {
+        matches_the_claimed_compiler("builtin_alias_statics.c");
+    }
+
+    /// A library builtin called before its header declares it and an
+    /// inline-only body defines it is called with the signature its
+    /// external function is declared with, on every back end.
+    #[test]
+    fn implicit_builtin_calls_reach_inline_only_definitions() {
+        matches_the_claimed_compiler_in("implicit_builtin_definitions.c", "-std=gnu89", false);
+    }
+
     /// Floating constants converted out of an integer type's range in
     /// static initializers store each compiler's saturated value.
     #[test]
@@ -89,6 +113,14 @@ mod tests {
                 false,
             );
         }
+    }
+
+    /// A string that initializes the flexible array member of a structure
+    /// nested in a static object, which only GCC accepts
+    /// (gcc.c-torture/execute/pr28865.c).
+    #[test]
+    fn nested_flexible_strings_match_the_claimed_compiler() {
+        matches_the_claimed_compiler("nested_flexible_strings.c");
     }
 
     /// The C99 §7.12.14 comparison builtins glibc's `<math.h>` uses, with

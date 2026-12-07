@@ -369,7 +369,16 @@ int main(void) { int a[2]={7,9}; return f(a)-7; }";
         let source = "float (*f)(float)=__builtin_fabsf;
 long double (*l)(long double)=__builtin_fabsl;
 int main(void) { return f(-1.5f)!=1.5f || l(-2.5L)!=2.5L; }";
-        let output = bcc(source, &["--interpret", "--target=x86_64-pc-windows-msvc"]);
+        // GCC's aliases have the library functions' addresses; Clang's
+        // must be called directly.
+        let output = bcc(
+            source,
+            &[
+                "--interpret",
+                "--target=x86_64-pc-windows-msvc",
+                "--compiler-identity=gcc",
+            ],
+        );
         assert!(
             output.status.success(),
             "{}",

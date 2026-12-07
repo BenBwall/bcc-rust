@@ -266,6 +266,11 @@ pub(crate) enum Unsupported {
     /// An exit handler the program does not define, such as a library
     /// function.
     HostExitHandler,
+    /// A signal handler the program does not define.
+    HostSignalHandler,
+    /// A raised signal whose default action stops the process until
+    /// another process continues it.
+    StopSignal,
     /// A read of an empty pipe whose write end is open, or a write to a
     /// full one: no other process can drain or fill it, so the program
     /// would wait forever.
@@ -298,6 +303,8 @@ impl fmt::Display for Unsupported {
             | Self::CallbackEscape =>
                 "a longjmp out of a qsort or bsearch comparison or an exit handler",
             | Self::HostExitHandler => "an exit handler the program does not define",
+            | Self::HostSignalHandler => "a signal handler the program does not define",
+            | Self::StopSignal => "a raised signal that stops the process",
             | Self::PipeWait => "a pipe read or write that would wait forever for another process",
             | Self::PipeSignal => "a write to a pipe without a reader, which raises SIGPIPE",
             | Self::FrameChain =>

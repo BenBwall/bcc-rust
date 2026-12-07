@@ -47,7 +47,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         self.error(SemanticErrorKind::CompilerRefusal(text), source, None, None);
     }
 
-    fn gcc_personality(&self) -> bool {
+    pub(super) fn gcc_personality(&self) -> bool {
         self.context.configuration.compiler_extensions()
             && self.context.configuration.compiler_identity().rules() == RuleSet::Gcc
     }
@@ -133,8 +133,15 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     }
 
     /// A variable length array before C99, which both report under
-    /// `-pedantic`: Clang under `-Wpedantic`, and GCC under `-Wvla`.
-    /// C99: §6.7.5.2 paragraph 4, p. 116; PDF p. 128.
+    /// `-pedantic`: Clang under `-Wpedantic`, and GCC under `-Wvla`. An
+    /// `__extension__` operand or marked declaration silences what
+    /// `-pedantic` alone asked for in both: GCC's clears `pedantic` and
+    /// `warn_c90_c99_compat`, which `pedwarn_c90` asks. It leaves `-Wvla`
+    /// itself alone, so where that option is on by its own name (`-Wvla`,
+    /// `-Werror=vla`, or a `warning` or `error` pragma naming it) GCC still
+    /// reports the array there, as the context decides.
+    /// C99: §6.7.5.2 paragraph 4, p. 116; PDF p. 128. GNU extension: GCC
+    /// manual, "Alternate Keywords".
     pub(super) fn report_variable_length_array(&mut self, expression: &'tu Expression<'tu>) {
         if self.context.configuration.compiler_extensions() && !self.tainted {
             self.context.report_extension_under_gcc_option(
@@ -142,6 +149,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 FeatureOrigin::Standard(CStandard::C99),
                 expression.source_vectors,
                 crate::configuration::ExtensionGroup::Vla,
+                self.under_extension(),
             );
         }
     }
@@ -296,31 +304,5 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// bound with an address in it.
     pub(super) fn clang_folds_comma(&self, e: &'tu Expression<'tu>) -> bool {
         self.clang_personality() && self.evaluates_comma(e)
-    }
-
-    /// GCC takes a static initializer that is a comma expression itself,
-    /// with a report under `-pedantic`, and from C99 on refuses one that has
-    /// it deeper. Whether it refuses `e`.
-    /// C99: §6.6 paragraph 3, p. 95; PDF p. 107.
-    pub(super) fn gcc_refuses_comma_initializer(&mut self, e: &'tu Expression<'tu>) -> bool {
-        if !self.gcc_personality() || !self.evaluates_comma(e) {
-            return false;
-        }
-        let mut root = e;
-        while let ExpressionType::Parenthesized { expression } = root.kind {
-            root = expression;
-        }
-        let whole = matches!(
-            root.kind,
-            ExpressionType::Binary {
-                operator: BinaryOperator::Comma,
-                ..
-            }
-        );
-        if !whole && self.context.configuration.standard() >= CStandard::C99 {
-            return true;
-        }
-        self.report_pedantic_constant("initializer element is not constant", e.source_vectors);
-        false
     }
 }

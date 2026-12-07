@@ -515,11 +515,19 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     {
                         info
                     } else {
-                        analyzer.type_call(
+                        let mut info = analyzer.type_call(
                             e,
                             analyzer.expression_info(function_expression),
                             arguments,
-                        )
+                        );
+                        if intrinsic {
+                            analyzer.fold_absolute_value(
+                                &mut info,
+                                vector_callee,
+                                arguments.as_slice(),
+                            );
+                        }
+                        info
                     }
                 });
             },

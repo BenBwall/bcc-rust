@@ -108,6 +108,9 @@ pub(crate) struct SemanticTranslationUnit<'tu> {
     /// The C23 named constant subobject an expression designates, by the
     /// expression's identity; see [`Self::named_constant`].
     pub(super) named_constants:         ArenaMap<'tu, usize, super::ConstantPlace<'tu>>,
+    /// The member a cast to a union type initializes, by the cast's
+    /// identity; see [`Self::union_cast_member`].
+    pub(super) union_cast_members:      ArenaMap<'tu, usize, u32>,
     /// Error-severity diagnostics semantic analysis reported; warnings and
     /// diagnostics suppressed inside recovered syntax are not counted.
     pub(crate) errors:                  usize,
@@ -149,7 +152,9 @@ pub(crate) struct BoundSiteFacts<'tu> {
     pub(crate) operand_evaluations: &'tu [&'tu Expression<'tu>],
 }
 
-/// The flexible array member a static object's initializer gives elements.
+/// The flexible array member a static object's initializer leaves with
+/// elements, once each initializer has overridden the ones before it; read
+/// from the object's finished placement plan.
 /// GNU extension: GCC manual, "Arrays of Length Zero".
 /// <https://gcc.gnu.org/onlinedocs/gcc/Zero-Length.html>
 /// C99: §6.7.2.1 paragraph 16, p. 103; PDF p. 115; §6.7.8 paragraph 19,
@@ -161,10 +166,13 @@ pub(crate) struct FlexibleArray {
     /// reaches after it. The object's storage ends with it, as GCC and
     /// Clang allocate it.
     pub(crate) completed: TypeId,
-    /// An array type with room for every element any initializer of the
-    /// member writes, including those a later one overrides, at least as
-    /// long as `completed`.
-    pub(crate) written:   TypeId,
+    /// Where the member begins in the object: at the end of its own
+    /// structure or, under GCC's rules, of a structure nested in it.
+    pub(crate) offset:    u64,
+    /// Where the bytes the plan's operations write end, at or after the
+    /// completed member's end: elements a later list replaced may lie
+    /// beyond it.
+    pub(crate) written:   u64,
 }
 
 /// A resolved declaration occurrence, retained in lexical traversal order.
@@ -399,8 +407,8 @@ impl<'tu> SemanticTranslationUnit<'tu> {
     }
 
     /// The flexible array member that the initializer of static object
-    /// `binding` initializes. The object's storage extends to the end of its
-    /// completed array; its type and `sizeof` stay the structure's.
+    /// `binding` leaves initialized. The object's storage extends to the end of
+    /// its completed array; its type and `sizeof` stay the object's.
     /// GNU extension: GCC manual, "Arrays of Length Zero".
     /// <https://gcc.gnu.org/onlinedocs/gcc/Zero-Length.html>
     pub(crate) fn flexible_array(&self, binding: usize) -> Option<FlexibleArray> {
@@ -413,18 +421,11 @@ impl<'tu> SemanticTranslationUnit<'tu> {
     /// and Clang allocate it. `None` for every other object, whose storage
     /// is its type's size.
     pub(crate) fn flexible_object_size(&self, binding: usize) -> Option<u64> {
-        let array = self.flexible_array(binding)?.completed;
-        self.flexible_extent(binding, array)
-    }
-
-    /// The bytes static object `binding` needs to hold its flexible array
-    /// member as type `array`, or its structure if that is larger.
-    fn flexible_extent(&self, binding: usize, array: TypeId) -> Option<u64> {
+        let flexible = self.flexible_array(binding)?;
         let ty = self.bindings.get(binding)?.ty;
         let size = self.types.layout(ty)?.size;
-        let member = self.types.tag(ty)?.members.get().last()?;
-        let end = member.offset.checked_add(self.types.layout(array)?.size)?;
-        Some(size.max(end))
+        let array = self.types.layout(flexible.completed)?.size;
+        Some(size.max(flexible.offset.checked_add(array)?))
     }
 
     /// The ordinal of an expression's record, in expected O(1). Parentheses
@@ -464,6 +465,18 @@ impl<'tu> SemanticTranslationUnit<'tu> {
         }
         self.named_constants
             .get(&std::ptr::from_ref(expression).addr())
+            .copied()
+    }
+
+    /// The index of the member the cast to a union type `cast` initializes:
+    /// GCC's first member whose type is compatible with the operand's and
+    /// that is not a bit-field narrower than its declared type, or Clang's
+    /// first compatible member. `None` for any other expression.
+    /// GNU extension: GCC manual, "Cast to a Union Type".
+    /// <https://gcc.gnu.org/onlinedocs/gcc/Cast-to-Union.html>
+    pub(crate) fn union_cast_member(&self, cast: &Expression<'tu>) -> Option<u32> {
+        self.union_cast_members
+            .get(&std::ptr::from_ref(cast).addr())
             .copied()
     }
 
@@ -568,6 +581,11 @@ pub(crate) enum BindingOrigin {
     User,
     Intrinsic(crate::builtins::BuiltinId),
     ImplicitOrdinary,
+    /// The implicit declaration of a library builtin's ordinary name, such
+    /// as an undeclared `strlen`. The compilers declare the builtin, not
+    /// the program: a later declaration of another type replaces it.
+    /// C99: §7.1.4p2, p. 167; PDF p. 179.
+    ImplicitLibrary,
     /// Unknown reserved names retain opaque signatures and bounded refusals.
     OpaqueIntrinsic,
 }
