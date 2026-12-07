@@ -14,7 +14,10 @@ use crate::{
         CompilerIdentity,
         ExtensionPolicy,
     },
-    translation_phases::ErrorSeverity,
+    translation_phases::{
+        ErrorSeverity,
+        GetSeverity,
+    },
 };
 
 /// A diagnostic's kind, line and column, and those of the source it
