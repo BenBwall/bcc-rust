@@ -952,9 +952,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
 
     /// Reports `text` as `-pedantic` reports an extension. An `__extension__`
     /// operand silences it; a declaration marked `__extension__` does not,
-    /// since GCC 14 makes a folded array bound variable length there, and
-    /// refuses a comma in a static initializer before this is asked
-    /// ([`Self::gcc_refuses_comma_initializer`]).
+    /// since GCC 14 makes a folded array bound variable length there. A
+    /// comma in a static initializer is never asked inside either: GCC
+    /// refuses it there ([`Self::gcc_refuses_comma_initializer`]).
     pub(super) fn report_pedantic_constant(&mut self, text: &str, source: SourceVectors) {
         if self.extension_operands == 0 {
             self.pedantic_constant(text, source);

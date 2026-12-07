@@ -850,7 +850,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             return;
         }
         self.report_exceptional_initializer(e, info);
-        if self.gcc_refuses_comma_initializer(e) {
+        if self.gcc_refuses_comma_initializer(target, info, e) {
             self.error(
                 SemanticErrorKind::NonConstantInitializer,
                 e.source_vectors,
@@ -1681,7 +1681,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// Whether values of types `a` and `b` have compatible types, atomic
     /// and other qualifiers aside.
     /// C99: §6.2.7 paragraph 1, p. 37; PDF p. 49.
-    fn compatible_value(&mut self, a: TypeId, b: TypeId) -> bool {
+    pub(super) fn compatible_value(&mut self, a: TypeId, b: TypeId) -> bool {
         let [a, b] = [a, b].map(|ty| self.types.non_atomic(ty).unqualified());
         self.types.composite(a, b).is_some()
     }
@@ -1944,18 +1944,16 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     // array, which C forbids (C99 §6.7.5.2p1, p. 116; PDF
                     // p. 128; N3220 §6.7.11p4).
                     // GNU extension: GCC manual, "Arrays of Length Zero".
-                    // GCC refuses it only while it is pedantic
+                    // GCC refuses it only while its `pedantic` flag is set
                     // (`complete_array_type` in `c-common.cc`), so neither
-                    // without `-pedantic` nor in a declaration marked
-                    // `__extension__`.
+                    // without `-pedantic` nor inside `__extension__`, which
+                    // clears the flag over its operand or the declaration
+                    // it marks. A pragma that silences the `-Wpedantic`
+                    // reports leaves the flag set, and the refusal with it.
                     if self.context.configuration.compiler_extensions()
                         && self.context.configuration.compiler_identity().rules()
                             == crate::configuration::RuleSet::Gcc
-                        && self
-                            .context
-                            .configuration_at(initializer.source_vectors)
-                            .extension_policy()
-                            != crate::configuration::ExtensionPolicy::Allow
+                        && self.context.gcc_pedantic_at(initializer.source_vectors)
                         && !self.under_extension()
                     {
                         // Though GCC 14's words here are its own.

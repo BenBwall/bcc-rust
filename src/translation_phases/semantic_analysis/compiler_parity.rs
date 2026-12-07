@@ -9,6 +9,7 @@
 use super::{
     Analyzer,
     SemanticErrorKind,
+    TypeId,
     expressions::ExpressionInfo,
 };
 use crate::{
@@ -135,19 +136,22 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
 
     /// A variable length array before C99, which both report under
     /// `-pedantic`: Clang under `-Wpedantic`, and GCC under `-Wvla`. An
-    /// `__extension__` operand or marked declaration silences it in both:
-    /// GCC's clears `warn_c90_c99_compat`, which `pedwarn_c90` asks.
-    /// C99: §6.7.5.2 paragraph 4, p. 116; PDF p. 128.
+    /// `__extension__` operand or marked declaration silences what
+    /// `-pedantic` alone asked for in both: GCC's clears `pedantic` and
+    /// `warn_c90_c99_compat`, which `pedwarn_c90` asks. It leaves `-Wvla`
+    /// itself alone, so where that option is on by its own name (`-Wvla`,
+    /// `-Werror=vla`, or a `warning` or `error` pragma naming it) GCC still
+    /// reports the array there, as the context decides.
+    /// C99: §6.7.5.2 paragraph 4, p. 116; PDF p. 128. GNU extension: GCC
+    /// manual, "Alternate Keywords".
     pub(super) fn report_variable_length_array(&mut self, expression: &'tu Expression<'tu>) {
-        if self.context.configuration.compiler_extensions()
-            && !self.tainted
-            && !self.under_extension()
-        {
+        if self.context.configuration.compiler_extensions() && !self.tainted {
             self.context.report_extension_under_gcc_option(
                 "variable length array",
                 FeatureOrigin::Standard(CStandard::C99),
                 expression.source_vectors,
                 crate::configuration::ExtensionGroup::Vla,
+                self.under_extension(),
             );
         }
     }
@@ -305,26 +309,42 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     }
 
     /// GCC takes a static initializer that is a comma expression itself,
-    /// with a report, only while it is pedantic, and from C99 on refuses one
-    /// that has it deeper. Without `-pedantic`, and in a declaration marked
-    /// `__extension__`, which GCC reads with `pedantic` cleared, it refuses
-    /// both (`digest_init` in GCC 14's `c-typeck.cc` strips the comma only
-    /// `if (require_constant && pedantic)`). An `__extension__` operand
-    /// around the comma is no node of GCC's, and the report follows it.
-    /// Whether it refuses `e`.
+    /// with a report, only while its `pedantic` flag is set, and from C99
+    /// on refuses one that has it deeper (`digest_init` in GCC 14's
+    /// `c-typeck.cc` strips the comma only `if (require_constant &&
+    /// pedantic)`). The flag is the command line's or a pragma's, whatever
+    /// the pragmas made of the `-Wpedantic` reports
+    /// ([`Context::gcc_pedantic_at`]): after
+    /// `#pragma GCC diagnostic ignored "-Wpedantic"` GCC takes the comma
+    /// silently. `__extension__` clears the flag while GCC reads its operand
+    /// or the declaration it marks, so GCC refuses the comma in an
+    /// initializer that either encloses: in a marked declaration, and in a
+    /// statement expression that is such an operand. An `__extension__`
+    /// operand that is the initializer has ended by then; it is no node of
+    /// GCC's, and the report follows it.
+    ///
+    /// GCC strips the comma in the branch that initializes an object from
+    /// an expression of its own type, before any conversion, so it also
+    /// refuses an initializer whose type is not compatible with the
+    /// unqualified `target`: `long x = (1, 2);`, though not
+    /// `long x = (1, 2L);`. A cast or a unary `+` over the comma converts
+    /// its right operand (`convert_to_integer_1` in `convert.cc`), so the
+    /// comma still heads `long x = (long)(1, 2);`.
+    /// Whether it refuses `e`, whose value is `info`.
     /// C99: §6.6 paragraph 3, p. 95; PDF p. 107. GNU extension: GCC manual,
     /// "Alternate Keywords".
-    pub(super) fn gcc_refuses_comma_initializer(&mut self, e: &'tu Expression<'tu>) -> bool {
+    ///
+    /// [`Context::gcc_pedantic_at`]: crate::translation_phases::Context::gcc_pedantic_at
+    pub(super) fn gcc_refuses_comma_initializer(
+        &mut self,
+        target: TypeId,
+        info: ExpressionInfo<'tu>,
+        e: &'tu Expression<'tu>,
+    ) -> bool {
         if !self.gcc_personality() || !self.evaluates_comma(e) {
             return false;
         }
-        let pedantic = self.extension_declarations == 0
-            && self
-                .context
-                .configuration_at(e.source_vectors)
-                .extension_policy()
-                != crate::configuration::ExtensionPolicy::Allow;
-        if !pedantic {
+        if self.under_extension() || !self.context.gcc_pedantic_at(e.source_vectors) {
             return true;
         }
         let mut root = e;
@@ -332,8 +352,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             root = match root.kind {
                 | ExpressionType::Parenthesized { expression } => expression,
                 | ExpressionType::Unary {
-                    operator: UnaryOperator::Extension,
+                    operator: UnaryOperator::Extension | UnaryOperator::Plus,
                     operand_expression,
+                }
+                | ExpressionType::Cast {
+                    operand_expression, ..
                 } => operand_expression,
                 | _ => break,
             };
@@ -346,6 +369,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             }
         );
         if !whole && self.context.configuration.standard() >= CStandard::C99 {
+            return true;
+        }
+        if !self.compatible_value(target, info.ty) {
             return true;
         }
         self.report_pedantic_constant("initializer element is not constant", e.source_vectors);

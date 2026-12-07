@@ -82,6 +82,33 @@ impl<'tu> Context<'tu> {
         }
     }
 
+    /// [`Self::report_extension`] for syntax inside an `__extension__`
+    /// operand or a declaration `__extension__` marks, where GCC and Clang
+    /// are silent about what only `-pedantic` reports. GCC still reports
+    /// there what it files under an option that is on by its own name
+    /// ([`ExtensionGroup::gcc_outlasts_extension`]): mixed declarations and
+    /// code under `-Wdeclaration-after-statement`, also as `-Werror=` or a
+    /// pragma made it, as the plain warning `pedwarn_c90` gives while
+    /// `pedantic` is clear. Everything else is silent, and so is Clang.
+    /// GNU extension: GCC manual, "Alternate Keywords". C99: §5.1.1.3
+    /// paragraph 1, p. 11; PDF p. 23.
+    pub(crate) fn report_extension_inside_mark(
+        &mut self,
+        feature: Feature,
+        spelling: &str,
+        source: SourceVectors,
+    ) {
+        if !self.configuration.silent_extension(feature) {
+            let reach = ExtensionReach {
+                cleared: true,
+                ..self.reach(feature.origin(), Some(feature), ExtensionOption::Pedantic)
+            };
+            if self.gcc_option_decides(reach) {
+                self.report_extension_in(spelling, feature.origin(), source, reach);
+            }
+        }
+    }
+
     /// Reports syntax from `origin` under the extension policy. GNU/MSVC
     /// extensions remain non-ISO even when enabled; standard features cease
     /// being extensions in a revision that has them.
@@ -98,20 +125,28 @@ impl<'tu> Context<'tu> {
     /// [`Self::report_extension_since`] for syntax GCC files under an option
     /// of its own that `-Wpedantic` does not classify, which its tag names in
     /// place of `-Wpedantic`, as GCC 14 files a variable length array before
-    /// C99 under `-Wvla` (`pedwarn_c90` in `c-errors.cc`).
+    /// C99 under `-Wvla` (`pedwarn_c90` in `c-errors.cc`). `inside_mark`
+    /// says whether an `__extension__` operand or marked declaration
+    /// encloses the syntax, where only GCC reports it, and only for an
+    /// option that is on by its own name
+    /// ([`Self::report_extension_inside_mark`]).
     pub(crate) fn report_extension_under_gcc_option(
         &mut self,
         spelling: &str,
         origin: FeatureOrigin,
         source_vectors: SourceVectors,
         group: ExtensionGroup,
+        inside_mark: bool,
     ) {
         let mut reach = self.reach(origin, None, ExtensionOption::Pedantic);
         reach.gcc = GccFiling::Unclassified;
+        reach.cleared = inside_mark;
         if self.configuration.compiler_identity().rules() == RuleSet::Gcc {
             reach.group = group;
         }
-        self.report_extension_in(spelling, origin, source_vectors, reach);
+        if !inside_mark || self.gcc_option_decides(reach) {
+            self.report_extension_in(spelling, origin, source_vectors, reach);
+        }
     }
 
     /// [`Self::report_extension_since`] for a keyword, which GCC's C front
@@ -175,6 +210,7 @@ impl<'tu> Context<'tu> {
             gcc,
             group,
             feature,
+            cleared: false,
         }
     }
 
@@ -204,7 +240,11 @@ impl<'tu> Context<'tu> {
             return None;
         }
         let option = reach.option;
-        let severity = if self.command_line_classifies(reach, source) {
+        let severity = if self.gcc_option_decides(reach) {
+            self.gcc_option_severity(baseline, reach, source)?
+        } else if reach.cleared {
+            return None;
+        } else if self.command_line_classifies(reach, source) {
             self.command_line_extension_severity(baseline, reach)?
         } else {
             match self.everything_class_outside_pedantic(option, source) {
@@ -252,6 +292,60 @@ impl<'tu> Context<'tu> {
         configuration.gcc_pedantic_severity(enabled, reach.gcc, reach.group)
     }
 
+    /// Whether GCC's own option alone decides an extension diagnostic the
+    /// options reach as `reach` says: one GCC files under `-Wvla` or
+    /// `-Wdeclaration-after-statement`
+    /// ([`ExtensionGroup::gcc_outlasts_extension`]), which `pedwarn_c90`
+    /// reports by the option's variable, the `pedantic` flag and the
+    /// option's classification, the command line's or a pragma's
+    /// ([`Self::gcc_option_severity`]).
+    fn gcc_option_decides(&self, reach: ExtensionReach) -> bool {
+        self.configuration.compiler_identity() == CompilerIdentity::Gcc
+            && reach.gcc == GccFiling::Unclassified
+            && reach.group.gcc_outlasts_extension()
+    }
+
+    /// GCC's severity for a diagnostic its own option decides
+    /// ([`Self::gcc_option_decides`]) at `source`, as `pedwarn_c90` gives
+    /// it: nothing while the option is off; a report whenever its `-W` or
+    /// `-Werror=` form, or a `warning` or `error` pragma naming it, turned
+    /// it on; and otherwise one only while GCC is pedantic. The report is a
+    /// pedantic warning, which `-pedantic-errors` makes an error, only while
+    /// the `pedantic` flag is set, so not inside `__extension__`
+    /// (`reach.cleared`), where it is the plain warning `-Werror` alone
+    /// promotes. The flag is the command line's or a pragma's
+    /// ([`Self::gcc_pedantic_at`]); a pragma naming `-Wpedantic` classifies
+    /// none of these diagnostics. The severity is final.
+    /// GCC 14, `c-errors.cc` (`pedwarn_c90`) and `c-parser.cc`
+    /// (`disable_extension_diagnostics`). C99: §5.1.1.3 paragraph 1, p. 11;
+    /// PDF p. 23.
+    fn gcc_option_severity(
+        &self,
+        baseline: DiagnosticPolicy,
+        reach: ExtensionReach,
+        source: SourceVectors,
+    ) -> Option<ErrorSeverity> {
+        if matches!(baseline, DiagnosticPolicy::Error) {
+            return Some(ErrorSeverity::Error);
+        }
+        let pedantic = !reach.cleared && self.gcc_pedantic_at(source);
+        self.configuration.gcc_own_option_severity(
+            pedantic,
+            reach.gcc,
+            reach.group,
+            self.gcc_option_pragmas_at(reach.group, source),
+        )
+    }
+
+    /// Whether the options have settled the severity of an extension
+    /// diagnostic they reach as `reach` says at `source`, so that no pragma
+    /// classifies it again when it is queued: the command line's
+    /// ([`Self::command_line_classifies`]), or GCC's own option's
+    /// ([`Self::gcc_option_decides`]).
+    fn severity_is_settled(&self, reach: ExtensionReach, source: SourceVectors) -> bool {
+        self.gcc_option_decides(reach) || self.command_line_classifies(reach, source)
+    }
+
     /// Whether the command line alone classifies an extension diagnostic the
     /// options reach as `reach` says at `source`: where no pragma naming an
     /// option that reaches it governs it, under Clang's rules or GCC's, as
@@ -267,8 +361,8 @@ impl<'tu> Context<'tu> {
     }
 
     /// Queues an extension diagnostic the options reach as `reach` says: one
-    /// whose severity the command line settled is final
-    /// ([`Self::command_line_classifies`]); a pragma classifies the others.
+    /// whose severity the options settled is final
+    /// ([`Self::severity_is_settled`]); a pragma classifies the others.
     fn queue_extension(
         &mut self,
         source: SourceVectors,
@@ -276,7 +370,7 @@ impl<'tu> Context<'tu> {
         severity: ErrorSeverity,
         reach: ExtensionReach,
     ) {
-        if self.command_line_classifies(reach, source) {
+        if self.severity_is_settled(reach, source) {
             self.push_final_extension(error, severity);
         } else {
             self.classified_extension(source, error, reach.option);
@@ -296,7 +390,7 @@ impl<'tu> Context<'tu> {
         severity == ErrorSeverity::Error
             && self.configuration.compiler_identity() == CompilerIdentity::Gcc
             && !self.configuration.pedantic_errors()
-            && self.command_line_classifies(reach, source)
+            && self.severity_is_settled(reach, source)
     }
 
     /// Queues an extension diagnostic at the `severity` the command line's
@@ -458,6 +552,7 @@ impl<'tu> Context<'tu> {
             gcc:     GccFiling::Pedantic,
             group:   ExtensionGroup::C23Extensions,
             feature: Some(Feature::UnnamedDefinitionParameters),
+            cleared: false,
         };
         !self.command_line_classifies(reach, source)
             && self.extension_policy_at(reach.option, source) == ExtensionPolicy::Allow
@@ -500,6 +595,7 @@ impl<'tu> Context<'tu> {
             gcc:     GccFiling::Preprocessor,
             group:   ExtensionGroup::VariadicMacros,
             feature: None,
+            cleared: false,
         };
         let source = error.source_vectors;
         if self.configuration.compiler_identity().rules() != RuleSet::Clang
@@ -594,6 +690,11 @@ struct ExtensionReach {
     gcc:     GccFiling,
     group:   ExtensionGroup,
     feature: Option<Feature>,
+    /// Whether an `__extension__` operand or marked declaration encloses
+    /// the syntax, which GCC reads with `pedantic` cleared. Only a
+    /// diagnostic GCC still makes there is reported with it set
+    /// ([`Context::report_extension_inside_mark`]).
+    cleared: bool,
 }
 
 /// Baseline for a diagnostic controlled by the extension policy.

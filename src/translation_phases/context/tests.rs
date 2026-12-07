@@ -405,6 +405,58 @@ fn diagnostic_pragmas_govern_anchors_for_missing_syntax() {
     assert_eq!(severity(&context, at_before), Some(ErrorSeverity::Warning));
 }
 
+/// A `warning` or `error` pragma turns on the variable of the GCC option it
+/// names, the `pedantic` flag among them, and neither `ignored` nor `pop`
+/// turns it off again: they change the option's classification alone
+/// (`control_warning_option` in GCC 14's `opts-common.cc`,
+/// `diagnostic_pop_diagnostics` in `diagnostic.cc`).
+#[test]
+fn gcc_pragmas_turn_on_option_variables_that_a_pop_keeps() {
+    use crate::configuration::{
+        CompilerIdentity,
+        ExtensionGroup,
+        PragmaClass,
+    };
+    let tu = crate::util::bump::Bump::new();
+    let mut context = Context::new(&tu);
+    context.configuration = context
+        .configuration
+        .with_compiler_identity(CompilerIdentity::Gcc);
+    let spelled = SourceVector {
+        length: 1,
+        ..SourceVector::default()
+    };
+    let token = |context: &mut Context<'_>| {
+        let source = context.push_source_vectors(std::slice::from_ref(&spelled));
+        context.retain_token_source(source)
+    };
+    let before = token(&mut context);
+    context.pragma_diagnostic_push();
+    context.pragma_diagnostic_class("pedantic", PragmaClass::Warning, false);
+    context.pragma_diagnostic_class("vla", PragmaClass::Error, false);
+    let raised = token(&mut context);
+    context.pragma_diagnostic_class("pedantic", PragmaClass::Ignored, false);
+    context.pragma_diagnostic_class("vla", PragmaClass::Ignored, false);
+    let ignored = token(&mut context);
+    assert!(context.pragma_diagnostic_pop());
+    let popped = token(&mut context);
+    let vla =
+        |context: &Context<'_>, source| context.gcc_option_pragmas_at(ExtensionGroup::Vla, source);
+    assert!(!context.gcc_pedantic_at(before));
+    assert_eq!(vla(&context, before), (false, None));
+    assert!(context.gcc_pedantic_at(raised));
+    assert_eq!(vla(&context, raised), (true, Some(PragmaClass::Error)));
+    assert!(context.gcc_pedantic_at(ignored));
+    assert_eq!(vla(&context, ignored), (true, Some(PragmaClass::Ignored)));
+    assert!(context.gcc_pedantic_at(popped));
+    assert_eq!(vla(&context, popped), (true, None));
+    // An option only `ignored` named stays as the command line left it.
+    assert_eq!(
+        context.gcc_option_pragmas_at(ExtensionGroup::DeclarationAfterStatement, popped),
+        (false, None)
+    );
+}
+
 #[test]
 fn expansion_locations_outlive_compaction_and_follow_copies() {
     let tu = crate::util::bump::Bump::new();

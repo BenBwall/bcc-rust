@@ -117,6 +117,64 @@ struct PragmaState {
     /// line alone classifies the others, after any other pragma or a
     /// balanced `push` and `pop`.
     extensions:    ExtensionPragmas,
+    /// GCC's own option variables as the pragmas left them
+    /// ([`GccOptions`]).
+    gcc:           GccOptions,
+}
+
+/// What `#pragma GCC diagnostic` made of GCC's `pedantic` flag and of its
+/// own options, by [`ExtensionGroup`] (`Pedantic` for the flag). A `warning`
+/// or `error` naming an option also turns its variable on
+/// (`control_warning_option` in GCC 14's `opts-common.cc` calls
+/// `handle_generated_option`, as `-Werror=` implies the option), which no
+/// `ignored` and no `pop` undoes: those change how its diagnostics are
+/// classified (`diagnostic_classify_diagnostic` and
+/// `diagnostic_pop_diagnostics` in `diagnostic.cc`), not the variable the
+/// front end asks. So after
+/// `#pragma GCC diagnostic warning "-Wpedantic"`, GCC is pedantic to the
+/// end of the unit where it decides by the flag rather than by a
+/// diagnostic: whether a comma heads a static initializer, or
+/// `int a[] = {};` has a size.
+/// GCC: <https://gcc.gnu.org/onlinedocs/gcc/Diagnostic-Pragmas.html>.
+#[derive(Clone, Copy)]
+struct GccOptions {
+    /// One bit per variable a pragma turned on. A `pop` keeps it.
+    raised:  u16,
+    /// The class the latest pragma in force gave each option, two bits
+    /// each: none, then [`PragmaClass`] plus one. A `pop` restores it.
+    classes: u32,
+}
+
+impl GccOptions {
+    const NONE: Self = Self {
+        raised:  0,
+        classes: 0,
+    };
+
+    const fn with(self, group: ExtensionGroup, class: PragmaClass) -> Self {
+        let shift = group as u32 * 2;
+        let raised = match class {
+            | PragmaClass::Ignored => self.raised,
+            | PragmaClass::Warning | PragmaClass::Error => self.raised | 1 << group as u16,
+        };
+        Self {
+            raised,
+            classes: (self.classes & !(3 << shift)) | (class as u32 + 1) << shift,
+        }
+    }
+
+    const fn raised(self, group: ExtensionGroup) -> bool {
+        self.raised & 1 << group as u16 != 0
+    }
+
+    const fn class(self, group: ExtensionGroup) -> Option<PragmaClass> {
+        match self.classes >> (group as u32 * 2) & 3 {
+            | 0 => None,
+            | 1 => Some(PragmaClass::Ignored),
+            | 2 => Some(PragmaClass::Warning),
+            | _ => Some(PragmaClass::Error),
+        }
+    }
 }
 
 /// The extension diagnostics some pragma in force reaches: all of them, or
@@ -250,6 +308,34 @@ impl<'tu> Context<'tu> {
         self.pragma_state_at(source)
             .and_then(|state| state.pedantic)
             .is_some_and(|setting| setting.class == PragmaClass::Warning)
+    }
+
+    /// Whether GCC's `pedantic` flag is set where `source` is, which its
+    /// front end asks where it decides what a construct means rather than
+    /// whether to report it: the command line's `-Wpedantic`
+    /// ([`CompilerConfiguration::gcc_pedantic_flag`]), or a `warning` or
+    /// `error` pragma naming it anywhere before, whatever came after
+    /// ([`GccOptions`]). `__extension__` clears the flag over its operand or
+    /// marked declaration, which the caller knows.
+    /// GCC: <https://gcc.gnu.org/onlinedocs/gcc/Diagnostic-Pragmas.html>.
+    pub(crate) fn gcc_pedantic_at(&self, source: SourceVectors) -> bool {
+        self.configuration.gcc_pedantic_flag()
+            || self
+                .pragma_state_at(source)
+                .is_some_and(|state| state.gcc.raised(ExtensionGroup::Pedantic))
+    }
+
+    /// What the pragmas before `source` made of GCC's own option of
+    /// `group`: whether one turned its variable on, and the class the
+    /// latest one in force gave its diagnostics ([`GccOptions`]).
+    pub(crate) fn gcc_option_pragmas_at(
+        &self,
+        group: ExtensionGroup,
+        source: SourceVectors,
+    ) -> (bool, Option<PragmaClass>) {
+        self.pragma_state_at(source).map_or((false, None), |state| {
+            (state.gcc.raised(group), state.gcc.class(group))
+        })
     }
 
     /// The class Clang's `-Weverything` set where `source` is, if a pragma set
@@ -476,6 +562,11 @@ impl<'tu> Context<'tu> {
         if everything {
             state.everything = setting;
         }
+        if self.configuration.compiler_identity().rules() == crate::configuration::RuleSet::Gcc
+            && let Some(group) = gcc_option(name)
+        {
+            state.gcc = state.gcc.with(group, class);
+        }
         self.record_pragma_state(&state);
     }
 
@@ -616,13 +707,16 @@ impl<'tu> Context<'tu> {
     #[cold]
     #[inline(never)]
     pub(crate) fn pragma_diagnostic_pop(&mut self) -> bool {
-        let state = match self.diagnostic_pragmas.stack.pop() {
+        let mut state = match self.diagnostic_pragmas.stack.pop() {
             | Some(state) => *state,
             | None if self.configuration.compiler_identity().rules()
                 == crate::configuration::RuleSet::Clang =>
                 return false,
             | None => Self::initial_pragma_state(self.configuration),
         };
+        // GCC restores the classifications, not the option variables a
+        // pragma turned on ([`GccOptions`]).
+        state.gcc.raised |= self.current_pragma_state().gcc.raised;
         self.record_pragma_state(&state);
         true
     }
@@ -697,6 +791,7 @@ impl<'tu> Context<'tu> {
             pedantic: None,
             everything: None,
             extensions: ExtensionPragmas::NONE,
+            gcc: GccOptions::NONE,
         }
     }
 
@@ -773,4 +868,17 @@ impl<'tu> Context<'tu> {
             },
         }
     }
+}
+
+/// The variable of GCC's a pragma naming the warning option `name` (without
+/// its `-W`) sets, of those [`GccOptions`] follows: the `pedantic` flag, and
+/// the options GCC files its `pedwarn_c90` reports under and leaves alone
+/// inside `__extension__`.
+fn gcc_option(name: &str) -> Option<ExtensionGroup> {
+    Some(match name {
+        | "pedantic" => ExtensionGroup::Pedantic,
+        | "vla" => ExtensionGroup::Vla,
+        | "declaration-after-statement" => ExtensionGroup::DeclarationAfterStatement,
+        | _ => return None,
+    })
 }

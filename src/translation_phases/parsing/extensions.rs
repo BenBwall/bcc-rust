@@ -60,6 +60,12 @@ impl Parser<'_, '_, '_> {
     ) {
         if self.pedantic_suppression == 0 {
             self.context.report_extension(feature, spelling, source);
+        } else {
+            // GCC still reports there what an option of its own that is on
+            // asks for: mixed declarations and code in a marked function
+            // under `-Wdeclaration-after-statement`.
+            self.context
+                .report_extension_inside_mark(feature, spelling, source);
         }
     }
 
