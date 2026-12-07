@@ -184,7 +184,7 @@ pub(crate) fn run_main_with_limits(
     let mut machine = Machine::load(module, &arena, limits, &*host)?;
     let (constructors, destructors) = startup::order(module, &arena);
     for &func in &constructors {
-        machine.enter_function(func)?;
+        machine.enter_constructor(func)?;
         let outcome = machine.run(host)?;
         match outcome.termination {
             | Termination::Returned(_) => {},
@@ -229,7 +229,7 @@ pub(crate) fn run_with_limits(
 ) -> Result<Outcome, Trap> {
     let arena = Bump::new();
     let mut machine = Machine::load(module, &arena, limits, &*host)?;
-    machine.enter(entry, args)?;
+    machine.enter(entry, args, machine::HostCaller::Entry)?;
     machine.run(host)
 }
 
@@ -288,6 +288,10 @@ struct Machine<'m, 'ir, 'a> {
     host_varargs:   ArenaVec<'a, RuntimeValue>,
     /// The address of each function, by `FuncId`.
     functions:      ArenaVec<'a, Pointer>,
+    /// The number of instructions in the functions before each function,
+    /// by `FuncId` index, which numbers every call site of the module (see
+    /// `Machine::return_address`). It saturates.
+    call_sites:     ArenaVec<'a, u64>,
     /// The address of label 0 of each function that has labels, by
     /// `FuncId`; label `n` is `n` bytes further.
     labels:         ArenaVec<'a, Option<Pointer>>,

@@ -6,9 +6,16 @@ Arms A0/A1 build through LLVM; B0/B1 through bcc's own native back end
 native-unsupported. --arms selects a subset.
 
 No downloads or source rewrites. This is an exploratory single-file survey,
-not DejaGnu: supported unconditional dg-options/dg-additional-options are
-applied; target selectors and additional-source directives remain recorded.
+not DejaGnu: the unconditional dg-options/dg-additional-options bcc implements
+are passed to it as written and in source order; target selectors and
+additional-source directives remain recorded.
 Run after `cargo build --release`.
+
+--target selects the triple every arm compiles for (default
+x86_64-w64-windows-gnu); the native arms need a host that runs it. Generated
+programs run under the deadline and, on POSIX hosts, under --memory-limit-mb.
+--bcc-option adds a compiler option to every arm; it cannot name a target.
+--output-anywhere lifts the rule that output stays beneath target/.
 """
 
 import argparse
@@ -24,6 +31,7 @@ import re
 import signal
 import shlex
 import subprocess
+import sys
 import time
 
 import crash_dialogs
@@ -52,7 +60,7 @@ LOWERING = re.compile(r"not yet supported by lowering: (.*)")
 NATIVE = re.compile(r"not yet supported by the native back end: (.*?)(?: \(in @.*\))?$", re.M)
 TRAP = re.compile(r"the interpreter stopped the program: (.*)")
 PANIC = re.compile(r"panicked at|stack overflow|fatal runtime error")
-DG_OPTIONS = re.compile(r'\{\s*dg-(options|additional-options)\s+"((?:\\.|[^"\\])*)"')
+DG_OPTIONS = re.compile(r"\{\s*dg-(options|additional-options)\s+")
 STANDARDS = set("c89 c90 iso9899:1990 iso9899:199409 c99 c9x iso9899:1999 "
                 "iso9899:199x c11 c1x iso9899:2011 c17 c18 iso9899:2017 "
                 "iso9899:2018 c23 c2x iso9899:2024 c2y gnu89 gnu90 gnu99 "
@@ -61,7 +69,19 @@ LANGUAGE_FLAGS = {"-fgnu89-inline", "-fno-gnu89-inline", "-w", "--suppress-warni
                   "-pedantic", "-Wpedantic", "-pedantic-errors", "-ffreestanding", "-fhosted",
                   "-nostdinc", "-nostdlibinc", "-nobuiltininc",
                   "--nostdinc", "--nostdlibinc", "--nobuiltininc",
-                  "--no-repeated-specifier-warnings"}
+                  "--no-repeated-specifier-warnings",
+                  # Code-generation contracts a test states: without them the
+                  # test's signed overflow or implicit declarations are errors
+                  # in the program rather than in the compiler. Both polarities
+                  # of each pass through untranslated, so that bcc resolves a
+                  # later option against an earlier one as GCC does.
+                  # -fpermissive has an effect under the GCC identity only, as
+                  # Clang ignores it.
+                  "-fpermissive", "-fno-permissive", "-fwrapv", "-fno-wrapv",
+                  "-fstrict-overflow", "-fno-strict-overflow", "-ftrapv", "-fno-trapv",
+                  "-ftrapping-math", "-fno-trapping-math", "-ffast-math", "-fno-fast-math",
+                  "-fcommon", "-fno-common", "-finline", "-fno-inline",
+                  "-fbuiltin", "-fno-builtin", "-fomit-frame-pointer", "-fno-omit-frame-pointer"}
 MSVC_GROUPS = "extensions declspec int-types calling-conventions type-qualifiers inline seh asm pragma anonymous-structs va-args".split()
 LANGUAGE_FLAGS.update(f"-{prefix}{group}" for prefix in ("fms-", "fno-ms-") for group in MSVC_GROUPS)
 VALUE_FLAGS = {"-D", "-U", "-I", "-include", "-iquote", "-isystem", "-idirafter", "--sysroot",
@@ -77,9 +97,12 @@ def source_options(source):
     """
     base, additional, directives = [], [], []
     for match in DG_OPTIONS.finditer(source):
+        text, end = directive_word(source, match.end())
+        if text is None:
+            continue
         # Find the closing outer brace without confusing quoted strings or
         # nested target selector braces for the end of the directive.
-        depth, quoted, escaped, end = 1, False, False, match.end()
+        depth, quoted, escaped, start = 1, False, False, end
         while end < len(source) and depth:
             char = source[end]
             if escaped:
@@ -91,15 +114,15 @@ def source_options(source):
             elif not quoted:
                 depth += (char == "{") - (char == "}")
             end += 1
-        selector = source[match.end():end - 1].strip()
-        record = {"directive": match[1], "text": match[2], "selector": selector,
+        selector = source[start:end - 1].strip()
+        record = {"directive": match[1], "text": text, "selector": selector,
                   "applied_options": [], "unsupported_options": []}
         directives.append(record)
         if depth or selector:
             record["deferred_reason"] = "unterminated directive" if depth else "target selector not evaluated"
             continue
         try:
-            tokens = shlex.split(match[2])
+            tokens = shlex.split(text)
         except ValueError:
             record["deferred_reason"] = "malformed option quoting"
             continue
@@ -114,8 +137,36 @@ def source_options(source):
             "option_directives": directives}
 
 
+def directive_word(source, start):
+    """Read a directive's option list, which Tcl quotes with "" or with {}.
+
+    Returns the text between the delimiters and the offset after the closing
+    one, or (None, start) for an unquoted or unterminated word. A braced word
+    keeps its inner quotes (`{ "-fwrapv" }` in 930529-1.c), which the caller's
+    shell-style split then removes as the compiler driver's shell would.
+    """
+    if source[start:start + 1] == '"':
+        closing = re.compile(r'(?:\\.|[^"\\])*"').match(source, start + 1)
+        return (source[start + 1:closing.end() - 1], closing.end()) if closing else (None, start)
+    if source[start:start + 1] != "{":
+        return None, start
+    depth, end = 1, start + 1
+    while end < len(source) and depth:
+        if source[end] == "\\":
+            end += 1
+        else:
+            depth += (source[end] == "{") - (source[end] == "}")
+        end += 1
+    return (None, start) if depth else (source[start + 1:end - 1].strip(), end)
+
+
 def supported_options(tokens):
-    """Whitelist spellings/values accepted by cli/{arguments,search}.rs."""
+    """Whitelist spellings/values accepted by cli/{arguments,search}.rs.
+
+    An applied option keeps its spelling and its place among the others: bcc
+    takes the last of two contradicting options, as GCC does, so the runner
+    neither drops the second nor adds options the source did not state.
+    """
     applied, unsupported = [], []
     index = 0
     while index < len(tokens):
@@ -136,6 +187,8 @@ def supported_options(tokens):
         elif flag.startswith(("-std=", "--std=")):
             (applied if flag.split("=", 1)[1] in STANDARDS else unsupported).append(flag)
         elif flag.startswith(("-D", "-U", "-I")) and len(flag) > 2:
+            applied.append(flag)
+        elif flag.startswith("-fno-builtin-") and len(flag) > len("-fno-builtin-"):
             applied.append(flag)
         elif any(flag.startswith(prefix + "=") for prefix in VALUE_FLAGS if prefix.startswith("--")):
             applied.append(flag)
@@ -159,6 +212,16 @@ def main():
     parser.add_argument("--match", action="append", default=[], help="Repeatable execute-relative glob")
     parser.add_argument("--recursive", action="store_true", help="Also include ieee/ and builtins/")
     parser.add_argument("--arms", help=f"Comma-separated arms (default: all of {','.join(ARMS)})")
+    parser.add_argument("--target", default=TARGET,
+                        help="Target triple for every arm; the host must run its programs (default: %(default)s)")
+    parser.add_argument("--memory-limit-mb", type=int, default=1024,
+                        help="Address-space cap for each generated program on POSIX hosts; 0 disables it "
+                             "(default: %(default)s)")
+    parser.add_argument("--bcc-option", action="append", default=[], metavar="OPTION",
+                        help="Repeatable extra compiler option for every arm, before the source's own "
+                             "(for example --bcc-option=--compiler-identity=gcc)")
+    parser.add_argument("--output-anywhere", action="store_true",
+                        help="Allow --output outside this worktree's target/")
     args = parser.parse_args()
     if args.arms:
         unknown = [arm for arm in args.arms.split(",") if arm not in ARMS]
@@ -167,10 +230,14 @@ def main():
         select_arms(args.arms.split(","))
     if args.jobs < 1 or args.timeout <= 0 or (args.limit is not None and args.limit < 1):
         parser.error("jobs, timeout and limit must be positive")
+    if args.memory_limit_mb < 0:
+        parser.error("the memory limit cannot be negative")
+    if conflict := target_option(args.bcc_option):
+        parser.error(f"--bcc-option={conflict} would override the recorded target; use --target")
     args.bcc = args.bcc.resolve(strict=True)
     args.source = args.source.resolve(strict=True)
     args.output = args.output.resolve()
-    if not args.output.is_relative_to((ROOT / "target").resolve()):
+    if not args.output_anywhere and not args.output.is_relative_to((ROOT / "target").resolve()):
         parser.error("all output must be beneath this worktree's target/")
     if args.output.exists():
         parser.error("choose a fresh --output directory")
@@ -190,8 +257,9 @@ def main():
     metadata = {
         "utc": datetime.now(timezone.utc).isoformat(), "gcc_release": VERSION,
         "source": str(execute), "recursive": args.recursive,
-        "bcc": str(args.bcc), "bcc_sha512": sha512(args.bcc), "target": TARGET,
-        "arms": ARMS, "jobs": args.jobs, "timeout_seconds": args.timeout,
+        "bcc": str(args.bcc), "bcc_sha512": sha512(args.bcc), "target": args.target,
+        "memory_limit_mb": args.memory_limit_mb if os.name == "posix" else None,
+        "arms": ARMS, "bcc_options": args.bcc_option, "jobs": args.jobs, "timeout_seconds": args.timeout,
         "match": args.match, "limit": args.limit, "host": platform.platform(),
         "python_version": platform.python_version(),
         "git_head": invoke(["git", "rev-parse", "HEAD"], args.timeout, environment, ROOT)["stdout"].strip(),
@@ -226,6 +294,19 @@ def main():
                       "crashes": len(totals["crashes"])}, indent=2), flush=True)
     return int(bool(totals["crashes"] or totals["disagreements"] or any(
         run["status"] in {"wrong-result", "timeout"} for row in rows for run in row["arms"].values())))
+
+
+def target_option(options):
+    """The first --bcc-option that names a target, in any spelling bcc reads.
+
+    Every arm's command and the manifest take the target from --target; a
+    second one later on the command line would win in bcc and leave the
+    manifest describing a survey that did not run.
+    A response file (`@file`) is refused with it: bcc's Clang personality
+    reads its options, which may name a target the runner cannot see.
+    """
+    return next((option for option in options
+                 if re.fullmatch(r"--?target(?:=.*)?", option) or option.startswith("@")), None)
 
 
 def select_arms(names):
@@ -288,7 +369,7 @@ def survey_file(path, execute, args, environment):
         work.mkdir(parents=True)
         env = {**environment, "TMP": str(work), "TEMP": str(work), "TMPDIR": str(work)}
         exe = work / "test.exe"
-        command = [str(args.bcc), str(path), f"--target={TARGET}", *row["applied_options"], *flags]
+        command = [str(args.bcc), str(path), f"--target={args.target}", *args.bcc_option, *row["applied_options"], *flags]
         phase = "interpret" if arm.startswith("interpret") else "compile"
         if phase == "compile":
             command += ["-o", str(exe)]
@@ -299,7 +380,7 @@ def survey_file(path, execute, args, environment):
             if not exe.is_file():
                 run.update(status="compiler-crash", detail="compiler returned success without an executable")
             else:
-                result = invoke([str(exe)], args.timeout, env, work)
+                result = invoke([str(exe)], args.timeout, env, work, args.memory_limit_mb)
                 run.update(classify(result, "execute"))
                 run["execute"] = evidence(result, args.output / "logs" / relative / (arm + ".execute.log"))
         row["arms"][arm] = run
@@ -330,7 +411,7 @@ def summary(rows):
 
 
 def markdown_summary(totals, metadata):
-    lines = [f"GCC {VERSION} execute survey", "", f"{totals['files']} sources; target `{TARGET}`; "
+    lines = [f"GCC {VERSION} execute survey", "", f"{totals['files']} sources; target `{metadata['target']}`; "
              f"{metadata['elapsed_seconds']} seconds. See manifest.json for compiler identity and flags.", "",
              "| Class | " + " | ".join(ARMS) + " |", "| --- | " + " | ".join("---:" for _ in ARMS) + " |"]
     for status in CLASSES:
@@ -352,11 +433,29 @@ def source_directory(source):
     raise ValueError(f"no execute directory at {source}")
 
 
-def invoke(command, timeout, environment, cwd):
-    """Capture evidence and kill descendants too when a compiler deadline expires."""
+def invoke(command, timeout, environment, cwd, memory_limit_mb=0):
+    """Capture evidence and kill descendants too when a deadline expires.
+
+    A positive memory_limit_mb caps the address space of a generated program on
+    POSIX hosts; the compiler is never capped, because its arenas reserve far
+    more address space than they commit.
+
+    On POSIX the program reads an empty standard input, since it runs in a
+    session of its own and must not take the survey terminal's input; on
+    Windows it inherits the survey's, as it always has.
+    """
     started = time.perf_counter()
+    posix = os.name == "posix"
+    if posix and memory_limit_mb > 0:
+        # Python would add LC_CTYPE to a C-locale environment (PEP 538); the
+        # launcher restores the variable that turns that off before it execs.
+        coercion = environment.get("PYTHONCOERCECLOCALE")
+        environment = {**environment, "PYTHONCOERCECLOCALE": "0"}
+        command = [sys.executable, "-c", LIMIT_LAUNCHER, str(memory_limit_mb),
+                   "-" if coercion is None else "=" + coercion, *map(str, command)]
     process = subprocess.Popen(command, cwd=cwd, env=environment, stdout=subprocess.PIPE,
-                               stderr=subprocess.PIPE, start_new_session=os.name != "nt")
+                               stderr=subprocess.PIPE, stdin=subprocess.DEVNULL if posix else None,
+                               start_new_session=posix)
     close_job = windows_job(process) if os.name == "nt" else None
     timed_out = False
     try:
@@ -366,10 +465,12 @@ def invoke(command, timeout, environment, cwd):
         if os.name == "nt":
             close_job()
             close_job = None
+            process.kill()
+            stdout, stderr = process.communicate()
         else:
             os.killpg(process.pid, signal.SIGKILL)
-        process.kill()
-        stdout, stderr = process.communicate()
+            process.kill()
+            stdout, stderr = drain(process)
     finally:
         if close_job is not None:
             close_job()
@@ -377,6 +478,57 @@ def invoke(command, timeout, environment, cwd):
             "seconds": round(time.perf_counter() - started, 4),
             "stdout": stdout.decode("utf-8", errors="replace"),
             "stderr": ANSI.sub("", stderr.decode("utf-8", errors="replace"))}
+
+
+# How long a killed program's output pipes may stay open before the runner
+# stops reading them, as the differential test runner does (middle-end.md).
+DRAIN_GRACE_SECONDS = 0.25
+
+
+def drain(process):
+    """Collect a killed program's output without waiting on its descendants.
+
+    Killing the process group reaches every descendant that stayed in it. One
+    that moved to a session of its own survives and holds the pipes open, so
+    after the grace period the runner keeps what it has read and closes its
+    ends: the deadline bounds the call whatever the program started.
+    """
+    try:
+        return process.communicate(timeout=DRAIN_GRACE_SECONDS)
+    except subprocess.TimeoutExpired as partial:
+        process.stdout.close()
+        process.stderr.close()
+        process.wait()
+        return partial.stdout or b"", partial.stderr or b""
+
+
+# Runs in a process of its own between the runner and a generated program, so
+# the runner's worker threads never run code between fork and exec
+# (subprocess's preexec_fn can deadlock there). Torture programs may recurse or
+# allocate without bound: the address-space limit turns that into a failed
+# allocation or a fault in the program, and no core file is written for a
+# program that aborts. A limit the survey inherited is never raised. The
+# program must start as a direct launch would start it: Python ignores SIGPIPE
+# and SIGXFSZ, a disposition exec preserves, so both go back to their default
+# actions, and the environment is the caller's.
+LIMIT_LAUNCHER = """
+import os, resource, signal, sys
+size = int(sys.argv[1]) * 1024 * 1024
+inherited = [limit for limit in resource.getrlimit(resource.RLIMIT_AS) if limit != resource.RLIM_INFINITY]
+size = min([size, *inherited])
+resource.setrlimit(resource.RLIMIT_AS, (size, size))
+resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+signal.signal(signal.SIGXFSZ, signal.SIG_DFL)
+if sys.argv[2] == "-":
+    del os.environ["PYTHONCOERCECLOCALE"]
+else:
+    os.environ["PYTHONCOERCECLOCALE"] = sys.argv[2][1:]
+try:
+    os.execvp(sys.argv[3], sys.argv[3:])
+except OSError as error:
+    sys.exit(f"cannot start {sys.argv[3]}: {error}")
+"""
 
 
 def windows_job(process):
