@@ -1936,10 +1936,24 @@ checker on every function):
   middle end, as a PIE, as a position-dependent executable and with
   `-fno-jump-tables`; and with its switches in a `-fPIC -shared` library
   linked under `-z text`, called from an executable.
+- `benches/c`: all 17 programs pass their own checks in the native arms
+  (B0 and B1, assembled and direct objects, and B1 under
+  `-fno-jump-tables`). One of them has a switch dense enough for a table,
+  `switchvm`, whose eleven opcodes are one run.
 - Windows was not run. The COFF objects of the listings above are
   byte-equivalent to the pinned Clang's assembly of them
   (`object_coff::equivalent`), and the entries are `IMAGE_REL_AMD64_REL32`
   relocations against `.text` with Clang's in-place addends.
+
+Measured on 2026-12-06 on the development VM (8 virtual CPUs shared with
+other builds, no pinning; a debug build of the compiler, which does not
+change the code it generates): `switchvm` at B1, CPU time of 31 interleaved
+runs, 0.0927 s median (0.0910 s minimum) through the table against
+0.0939 s (0.0924 s) under `-fno-jump-tables`, and 0.0949 s (0.0914 s) for
+the LLVM back end on the same IR (`--opt=bcc --llvm-opt=O2`). The difference of about 1% is within
+that machine's noise; the table neither helps nor hurts this interpreter
+measurably, whose eleven cases a chain predicts well. No other program of
+`benches/c` changes.
 
 ## Machine entries
 

@@ -482,6 +482,50 @@ block8(v21: i64):
     }
 }
 
+/// A branch on a constant leaves its other side unselected, and the
+/// allocator drops the blocks nothing reaches any more: a `switch` there
+/// leaves no table behind, and the function's other table keeps its name.
+#[test]
+fn a_switch_no_path_reaches_leaves_no_table() {
+    let ir = "abi lowered
+function @f(i32) -> i32 external {
+block0(v0: i32):
+    v1 = iconst.i1 1
+    brif v1, block6, block5
+block5:
+    switch v0, block1, [10: block2, 11: block3, 12: block2, 14: block4, 16: block3]
+block6:
+    switch v0, block1, [1: block2, 2: block3, 3: block4, 4: block2]
+block1:
+    v2 = iconst.i32 0
+    return v2
+block2:
+    v3 = iconst.i32 2
+    return v3
+block3:
+    v4 = iconst.i32 3
+    return v4
+block4:
+    v5 = iconst.i32 4
+    return v5
+}
+";
+    for target in TARGETS {
+        let text = assembly(ir, target);
+        assert_eq!(text.matches("\tjmpq\t*").count(), 1, "{text}");
+        assert_eq!(text.matches(":\n\t.long\t.LBB0_").count(), 1, "{text}");
+        assert_eq!(text.matches("-.LJTI0_").count(), 4, "{text}");
+        let table = text
+            .lines()
+            .find(|line| line.starts_with(".LJTI0_"))
+            .unwrap_or_else(|| panic!("{text}"));
+        assert!(
+            text.contains(&format!("\tleaq\t{}(%rip), ", table.trim_end_matches(':'))),
+            "{text}"
+        );
+    }
+}
+
 /// A table refers to its function's code, so it is discarded with a
 /// COMDAT function: in the function's group on ELF, after the code in the
 /// function's own section on COFF.

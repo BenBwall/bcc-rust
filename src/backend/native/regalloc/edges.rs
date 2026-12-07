@@ -170,7 +170,7 @@ pub(super) fn thread_jumps<'a>(func: &mut MFunction<'a>, arena: &'a Bump) {
         }
     }
     for table in &mut func.tables {
-        for target in table.targets.iter_mut() {
+        for target in &mut table.targets {
             *target = destination(*target);
         }
     }

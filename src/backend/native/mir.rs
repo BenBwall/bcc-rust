@@ -275,9 +275,23 @@ impl<'a> MFunction<'a> {
         for (_, block) in &mut self.labels {
             *block = map(*block);
         }
-        for table in &mut self.tables {
-            for block in table.targets.iter_mut() {
-                *block = map(*block);
+        // A table whose jump was in a block left out is left empty: its
+        // other blocks may be gone too, and nothing reads it.
+        let mut used = ArenaVec::with_capacity_in(self.tables.len(), arena);
+        used.resize(self.tables.len(), false);
+        for data in &self.blocks {
+            if let Some(&MInst::JmpTable { table, .. }) = data.insts.last() {
+                used[table as usize] = true;
+            }
+        }
+        for (table, used) in self.tables.iter_mut().zip(used) {
+            if used {
+                for block in &mut table.targets {
+                    *block = map(*block);
+                }
+            } else {
+                table.targets.clear();
+                table.entries.clear();
             }
         }
     }
@@ -302,7 +316,9 @@ pub(crate) struct JumpTable<'a> {
     /// [`MInst::JmpIndirect`]'s they may be replaced: an edge to one gets a
     /// block of its own by naming that block here.
     pub(crate) targets: ArenaVec<'a, MBlock>,
-    /// Each entry's block, as an index into `targets`.
+    /// Each entry's block, as an index into `targets`. Empty once the
+    /// block that jumps through the table is dropped as unreachable
+    /// ([`MFunction::relayout`]); the table is then not written.
     pub(crate) entries: ArenaVec<'a, u32>,
 }
 

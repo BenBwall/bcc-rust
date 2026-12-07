@@ -62,6 +62,7 @@ use super::{
         DynamicTls,
         FrameObject,
         InstSource,
+        JumpTable,
         MBlock,
         MFunction,
         MInst,
@@ -426,7 +427,7 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
     /// (System V gABI, "Section Groups"), and on COFF it follows the code
     /// in the function's own section, where MSVC puts its tables.
     fn jump_tables(&mut self, id: FuncId, func: &MFunction<'_>) -> fmt::Result {
-        if func.tables.is_empty() {
+        if func.tables.iter().all(|table| table.entries.is_empty()) {
             return Ok(());
         }
         let function = self.module.function(id);
@@ -438,7 +439,8 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
             | (false, false) => writeln!(self.out, "\t.section\t.rdata,\"dr\"")?,
         }
         writeln!(self.out, "\t.p2align\t2")?;
-        for (index, table) in func.tables.iter().enumerate() {
+        let live = |(_, table): &(usize, &JumpTable<'_>)| !table.entries.is_empty();
+        for (index, table) in func.tables.iter().enumerate().filter(live) {
             let label = JumpTableLabel(id, u32::try_from(index).expect("jump tables fit u32"));
             writeln!(self.out, "{label}:")?;
             for &entry in &table.entries {

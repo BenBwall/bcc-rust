@@ -531,7 +531,7 @@ pub(in crate::backend::native) fn dense_runs<'a>(
     // No run spans a gap wider than a table of all the cases may be, and
     // between two such gaps the keys below cannot overflow.
     let widest = MAX_ENTRIES_PER_CASE.saturating_mul(offsets.len() as u128);
-    let mut least = ArenaVec::with_capacity_in(offsets.len(), arena);
+    let mut smallest = ArenaVec::with_capacity_in(offsets.len(), arena);
     let mut start = 0;
     while start < offsets.len() {
         let mut end = start + 1;
@@ -543,17 +543,17 @@ pub(in crate::backend::native) fn dense_runs<'a>(
         let key = |index: usize| {
             offsets[start + index] - offsets[start] + MAX_ENTRIES_PER_CASE * (count - index) as u128
         };
-        // `least[k]`: the smallest key from `k` on.
-        least.clear();
-        least.extend((0..count).map(key));
+        // `smallest[k]`: the smallest key from `k` on.
+        smallest.clear();
+        smallest.extend((0..count).map(key));
         for index in (0..count.saturating_sub(1)).rev() {
-            least[index] = least[index].min(least[index + 1]);
+            smallest[index] = smallest[index].min(smallest[index + 1]);
         }
         let mut first = 0;
         while first + MIN_TABLE_CASES <= count {
             let limit = key(first) + (MAX_ENTRIES_PER_CASE - 1);
             let shortest = first + MIN_TABLE_CASES - 1;
-            let dense = least[shortest..].partition_point(|&key| key <= limit);
+            let dense = smallest[shortest..].partition_point(|&key| key <= limit);
             if dense == 0 {
                 first += 1;
             } else {

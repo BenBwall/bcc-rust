@@ -361,6 +361,10 @@ pub(super) enum AddrBase {
 }
 
 /// The selection state of one function.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Each mirrors an independent option of `SelectOptions`."
+)]
 pub(super) struct Selector<'a, 'm, 'ir> {
     pub(super) module:                 &'m Module<'ir>,
     pub(super) function:               &'m Function<'ir>,
