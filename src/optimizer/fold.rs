@@ -96,6 +96,16 @@ pub(super) fn run(
     changed
 }
 
+/// Folds `inst` alone, uncounted, for `constant_query.rs`. Returns whether
+/// it did.
+pub(super) fn fold_one(draft: &mut Draft<'_, '_>, inst: Inst, signature: Signature<'_>) -> bool {
+    let Some(outcome) = fold_inst(draft, inst, signature) else {
+        return false;
+    };
+    apply(draft, inst, outcome);
+    true
+}
+
 /// What an instruction folds to.
 #[derive(Clone, Copy, Debug)]
 enum Outcome {
@@ -182,7 +192,7 @@ fn fold_inst(draft: &Draft<'_, '_>, inst: Inst, signature: Signature<'_>) -> Opt
 
 /// Whether `value` is an integer constant, written or folded, or a
 /// floating constant.
-fn is_number(draft: &Draft<'_, '_>, value: Value) -> bool {
+pub(super) fn is_number(draft: &Draft<'_, '_>, value: Value) -> bool {
     if matches!(draft.constant(value), Some(Constant::Int(..))) {
         return true;
     }
@@ -361,7 +371,7 @@ fn fold_compare(
 }
 
 /// Turns a `brif` or `switch` on a constant into a `jump`.
-fn fold_terminator(
+pub(super) fn fold_terminator(
     draft: &mut Draft<'_, '_>,
     block: Block,
     report: &mut OptimizationReport,

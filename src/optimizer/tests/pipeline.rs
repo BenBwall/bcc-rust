@@ -716,3 +716,95 @@ block0(v0: i32):
     assert_verifies(&module, "the output");
     pretty_assertions::assert_eq!(module.to_string(), expected);
 }
+
+/// Closing a query changes what its answer decides and nothing else: the
+/// query, the conversion and sum that use it, the branch on it, the block
+/// that branch no longer reaches, and the operand computed only for the
+/// query go. `v0 * 0`, which `fold` would make zero, and the unused
+/// `v0 - v0`, which `dce` would remove, were not decided by the answer and
+/// stay, as does the jump `simplify-cfg` would merge.
+#[test]
+fn closing_a_query_changes_only_what_its_answer_decides() {
+    let input = "\
+function @link_error() external
+
+function @g(i32) -> i32 external {
+block0(v0: i32):
+    v1 = iconst.i32 0
+    v2 = iadd.i32 v0, v0
+    v3 = is_constant v2
+    v4 = zext.i32 v3
+    v5 = imul.i32 v0, v1
+    v6 = iadd.i32 v4, v5
+    v7 = isub.i32 v0, v0
+    brif v3, block1, block2
+block1:
+    call @link_error()
+    jump block2
+block2:
+    return v6
+}
+";
+    let expected = "\
+function @link_error() external
+
+function @g(i32) -> i32 external {
+block0(v0: i32):
+    v1 = iconst.i32 0
+    v2 = imul.i32 v0, v1
+    v3 = isub.i32 v0, v0
+    jump block1
+block1:
+    return v2
+}
+";
+    let arena = Bump::new();
+    let scratch = Bump::new();
+    let mut module = parse(&arena, input);
+    assert_verifies(&module, "the input");
+    resolve_constant_queries(&mut module, &scratch);
+    assert_verifies(&module, "the output");
+    pretty_assertions::assert_eq!(module.to_string(), expected);
+}
+
+/// A query whose answer nothing but a branch reads leaves no constant
+/// behind, and one in a loop is closed where it stands.
+#[test]
+fn a_closed_query_leaves_nothing_of_itself() {
+    let input = "\
+function @f(i32, i32) -> i32 external {
+block0(v0: i32, v1: i32):
+    jump block1(v0)
+block1(v2: i32):
+    v3 = is_constant v2
+    brif v3, block3, block2
+block2:
+    v4 = iadd.i32 v2, v1
+    v5 = icmp.i32 slt v4, v1
+    brif v5, block1(v4), block3
+block3:
+    return v2
+}
+";
+    let expected = "\
+function @f(i32, i32) -> i32 external {
+block0(v0: i32, v1: i32):
+    jump block1(v0)
+block1(v2: i32):
+    jump block2
+block2:
+    v3 = iadd.i32 v2, v1
+    v4 = icmp.i32 slt v3, v1
+    brif v4, block1(v3), block3
+block3:
+    return v2
+}
+";
+    let arena = Bump::new();
+    let scratch = Bump::new();
+    let mut module = parse(&arena, input);
+    assert_verifies(&module, "the input");
+    resolve_constant_queries(&mut module, &scratch);
+    assert_verifies(&module, "the output");
+    pretty_assertions::assert_eq!(module.to_string(), expected);
+}
