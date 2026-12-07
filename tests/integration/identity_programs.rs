@@ -55,6 +55,14 @@ mod tests {
         matches_the_claimed_compiler("builtin_alias_statics.c");
     }
 
+    /// A library builtin called before its header declares it and an
+    /// inline-only body defines it is called with the signature its
+    /// external function is declared with, on every back end.
+    #[test]
+    fn implicit_builtin_calls_reach_inline_only_definitions() {
+        matches_the_claimed_compiler_in("implicit_builtin_definitions.c", "-std=gnu89", false);
+    }
+
     /// Floating constants converted out of an integer type's range in
     /// static initializers store each compiler's saturated value.
     #[test]

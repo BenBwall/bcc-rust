@@ -837,7 +837,18 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
             let signature = self.signature_of([], result, true, vectors, self.tables)?;
             self.module.intern(signature)
         } else {
-            self.signature_for_binding(binding)?
+            // The symbol has its definition's signature, whichever binding
+            // declares it first: an inline-only body is not declared ahead
+            // of the calls, and a call through the `int ()` an implicit
+            // declaration gave passes the definition's parameters (C99
+            // §6.5.2.2p6, pp. 71-72; PDF pp. 83-84; §6.7.4p6, pp. 112-113;
+            // PDF pp. 124-125). An emitted definition declares it first.
+            let definition = self
+                .sema
+                .entity(binding)
+                .and_then(|entity| entity.function)
+                .unwrap_or(binding);
+            self.signature_for_binding(definition)?
         };
         let func = self
             .module
