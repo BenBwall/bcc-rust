@@ -485,6 +485,8 @@ int main(void) { return check(); }
     /// `x % 1`, which folds to 0.
     #[test]
     fn a_query_of_a_division_by_any_constant_lowers() {
+        use std::fmt::Write as _;
+
         const TYPES: [&str; 12] = [
             "signed char",
             "unsigned char",
@@ -506,19 +508,23 @@ int main(void) { return check(); }
             for (divisor_index, divisor_type) in TYPES.iter().enumerate() {
                 for (constant_index, constant) in DIVISORS.iter().enumerate() {
                     let name = format!("q{dividend}_{divisor_index}_{constant_index}");
-                    source.push_str(&format!(
+                    writeln!(
+                        source,
                         "__attribute__((noinline)) int {name}({dividend_type} x) {{ return \
                          __builtin_constant_p(x / ({divisor_type})({constant})) + \
-                         __builtin_constant_p(x % ({divisor_type})({constant})); }}\n"
-                    ));
-                    calls.push_str(&format!("    sum += {name}(*volatile_seven);\n"));
+                         __builtin_constant_p(x % ({divisor_type})({constant})); }}"
+                    )
+                    .unwrap();
+                    writeln!(calls, "    sum += {name}(*volatile_seven);").unwrap();
                 }
             }
         }
-        source.push_str(&format!(
+        write!(
+            source,
             "static int seven = 7;\nint *volatile volatile_seven = &seven;\nint main(void) {{\n    \
              int sum = 0;\n{calls}    printf(\"%d\\n\", sum);\n    return 0;\n}}\n"
-        ));
+        )
+        .unwrap();
         // Too long for an `--input` argument.
         let path = std::env::temp_dir().join(format!("folds-divisions-{}.c", std::process::id()));
         std::fs::write(&path, source).unwrap();
