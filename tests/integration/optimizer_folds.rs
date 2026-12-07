@@ -343,7 +343,12 @@ int main(void) { printf(\"%d %d %d\\n\", data[1], get(), own()); }
                 );
                 assert_eq!(printed(&directory, "program"), "24 24 6\n", "{what}");
                 // The compiler linking the library itself (`-shared`)
-                // makes its definitions interposable without `-fpic`.
+                // makes its definitions interposable without `-fpic`: the
+                // LLVM back end reaches `data` through the GOT, and the
+                // optimizer folds no read of it. The native back end's
+                // executable code reaches it PC-relative and does not link
+                // into a library at any setting, as GCC's and Clang's does
+                // not.
                 let linked = Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
                     .args([
                         "--target=x86_64-unknown-linux-gnu",
@@ -358,6 +363,13 @@ int main(void) { printf(\"%d %d %d\\n\", data[1], get(), own()); }
                     .arg(directory.join("libreplaced.so"))
                     .output()
                     .unwrap();
+                if backend == "native" {
+                    assert!(
+                        String::from_utf8_lossy(&linked.stderr).contains("recompile with -fPIC"),
+                        "{what} -shared: {linked:?}"
+                    );
+                    continue;
+                }
                 assert!(
                     linked.status.success(),
                     "{what} -shared: {}",

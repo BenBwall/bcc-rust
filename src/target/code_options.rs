@@ -194,11 +194,13 @@ impl CodeOptions {
     /// symbol the code defines, so that a reference must bind to whichever
     /// definition comes first in symbol lookup: ELF code for a shared
     /// library, by `-fpic` or `-fPIC` or because the compiler links one
-    /// (`-shared`). The native back end then reaches such a symbol through
-    /// the GOT or PLT, and the optimizer reads no such definition's
+    /// (`-shared`). The optimizer then reads no such definition's
     /// initializer. LLVM-C cannot mark a definition `dso_local`, so the LLVM
-    /// back end always reaches it through the GOT, which the static linker
-    /// relaxes in an executable. Windows has no interposition.
+    /// back end reaches it through the GOT in either case, which the static
+    /// linker relaxes in an executable; the native back end does so only for
+    /// `-fpic` and `-fPIC`, and like GCC's and Clang's, its executable code
+    /// that refers to such a definition does not link into a library.
+    /// Windows has no interposition.
     /// System V gABI, "Symbol Table", symbol visibility; "Shared Object
     /// Dependencies", symbol lookup order.
     pub(crate) fn interposable_definitions(self, target: Target) -> bool {

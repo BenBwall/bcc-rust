@@ -665,23 +665,24 @@ and destructors are parameterless defined functions with a 16-bit priority,
 kept in registration order. See [GNU entity attributes](#gnu-entity-attributes-2026-10-14).
 
 A symbol is interposable when the linker or the loader may bind it to another
-definition than this module's, or to none (`Module::is_interposable`): a
-weak, select-any, link-once or common symbol, a declaration, and, in a module
-whose definitions are preemptible, an external definition of default
-visibility. Lowering calls `Module::set_preemptible_definitions` for ELF code a
-shared library can contain (`-fpic`, `-fPIC`) or that bcc links into one
-(`-shared`, whatever model compiled it), the same fact by which the native
-back end reaches symbols through the GOT and PLT
-(`CodeOptions::interposable_definitions`): the executable, or a library
-loaded earlier, may define the same name, and every reference then binds to
-that definition. The LLVM back end cannot mark a definition `dso_local` and
-always reaches it through the GOT. An ELF executable (`-fpie`, `-fno-pic`),
-COFF and WebAssembly bind a module's references to its own definitions. An
-alias is judged by its own linkage and visibility: it is one more symbol at its
-target's address. What the optimizer reads from a definition (a constant
-initializer, an object's size) it reads only through a symbol that is not
-interposable; the textual form does not carry the flag, which tests set on
-the parsed module. Relocations of an initializer are held in order of offset.
+definition than this module's, or to none (`Module::is_interposable`): a weak,
+select-any, link-once or common symbol, a declaration, and, in a module whose
+definitions are preemptible, an external definition of default visibility.
+Lowering calls `Module::set_preemptible_definitions` for ELF code a shared
+library can contain (`-fpic`, `-fPIC`) or that bcc links into one (`-shared`,
+whatever model compiled it; `CodeOptions::interposable_definitions`): the
+executable, or a library loaded earlier, may define the same name, and every
+reference then binds to that definition. The LLVM back end cannot mark a
+definition `dso_local` and always reaches it through the GOT; the native back
+end does only for `-fpic` and `-fPIC`, so its executable code that refers to
+such a definition does not link into a library, as GCC's and Clang's does not.
+An ELF executable (`-fpie`, `-fno-pic`), COFF and WebAssembly bind a module's
+references to its own definitions. An alias is judged by its own linkage and
+visibility: it is one more symbol at its target's address. What the optimizer
+reads from a definition (a constant initializer, an object's size) it reads
+only through a symbol that is not interposable; the textual form does not carry
+the flag, which tests set on the parsed module. Relocations of an initializer
+are held in order of offset.
 
 File-scope GNU basic assembly (`__asm__("...")` outside a function) is kept as
 module assembly: one text block per `asm`, in source order. It prints as
