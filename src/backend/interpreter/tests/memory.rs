@@ -451,7 +451,10 @@ fn objects_never_reach_the_return_site_addresses() {
     assert!(first.address + (1 << 62) < ADDRESS_LIMIT);
     let refused = memory.allocate(kind, 1 << 62, Align::BYTE);
     assert!(
-        matches!(refused, Err(Fault::Unsupported(what)) if what.to_string().contains("address")),
+        matches!(
+            refused,
+            Err(Fault::Unsupported(trap::Unsupported::AddressSpace))
+        ),
         "{refused:?}"
     );
     let small = memory.allocate(kind, 1 << 61, Align::BYTE).unwrap();

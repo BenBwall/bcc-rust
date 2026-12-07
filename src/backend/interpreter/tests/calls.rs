@@ -426,7 +426,7 @@ block2:
     // Three calls from the loop's site agree and lie above the limit (3),
     // the second site differs (10), and so does the indirect one (100).
     assert_eq!(returned(text, "same"), int(113));
-    let entry = super::super::machine::return_site_address(0).unwrap();
+    let entry = machine::return_site_address(0).unwrap();
     assert!(entry > super::super::memory::ADDRESS_LIMIT);
     assert_eq!(returned(text, "entry"), int(u128::from(entry)));
     assert_ne!(returned(text, "site"), int(0));
@@ -436,7 +436,7 @@ block2:
 /// refused, not wrapped onto an object's or another site's address.
 #[test]
 fn return_sites_past_the_address_space_are_refused() {
-    use super::super::machine::return_site_address;
+    use machine::return_site_address;
     let first = return_site_address(0).unwrap();
     let last = (u64::MAX - first) / 16;
     assert!(return_site_address(last).unwrap() > u64::MAX - 16);
