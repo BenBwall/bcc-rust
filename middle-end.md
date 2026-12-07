@@ -663,11 +663,15 @@ definition than this module's, or to none (`Module::is_interposable`): a
 weak, select-any, link-once or common symbol, a declaration, and, in a module
 whose definitions are preemptible, an external definition of default
 visibility. Lowering calls `Module::set_preemptible_definitions` for ELF code a
-shared library can contain (`-fpic`, `-fPIC`): the executable, or a library
+shared library can contain (`-fpic`, `-fPIC`) or that bcc links into one
+(`-shared`, whatever model compiled it), the same fact by which the native
+back end reaches symbols through the GOT and PLT
+(`CodeOptions::interposable_definitions`): the executable, or a library
 loaded earlier, may define the same name, and every reference then binds to
-that definition. An ELF executable (`-fpie`, `-fno-pic`), COFF and
-WebAssembly bind a module's references to its own definitions. An alias is
-judged by its own linkage and visibility: it is one more symbol at its
+that definition. The LLVM back end cannot mark a definition `dso_local` and
+always reaches it through the GOT. An ELF executable (`-fpie`, `-fno-pic`),
+COFF and WebAssembly bind a module's references to its own definitions. An
+alias is judged by its own linkage and visibility: it is one more symbol at its
 target's address. What the optimizer reads from a definition (a constant
 initializer, an object's size) it reads only through a symbol that is not
 interposable; the textual form does not carry the flag, which tests set on

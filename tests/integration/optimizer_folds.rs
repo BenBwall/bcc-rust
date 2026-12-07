@@ -342,6 +342,36 @@ int main(void) { printf(\"%d %d %d\\n\", data[1], get(), own()); }
                     &["program.c", "-L.", "-lreplaced", "-o", "program"],
                 );
                 assert_eq!(printed(&directory, "program"), "24 24 6\n", "{what}");
+                // The compiler linking the library itself (`-shared`)
+                // makes its definitions interposable without `-fpic`.
+                let linked = Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
+                    .args([
+                        "--target=x86_64-unknown-linux-gnu",
+                        "-w",
+                        "--backend",
+                        backend,
+                        "-shared",
+                    ])
+                    .args(flags)
+                    .arg(&library)
+                    .arg("-o")
+                    .arg(directory.join("libreplaced.so"))
+                    .output()
+                    .unwrap();
+                assert!(
+                    linked.status.success(),
+                    "{what} -shared: {}",
+                    String::from_utf8_lossy(&linked.stderr)
+                );
+                host_gcc(
+                    &directory,
+                    &["program.c", "-L.", "-lreplaced", "-o", "program"],
+                );
+                assert_eq!(
+                    printed(&directory, "program"),
+                    "24 24 6\n",
+                    "{what} -shared"
+                );
             }
         }
         // The loads the optimizer may fold are folded: the internal and the

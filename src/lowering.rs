@@ -293,11 +293,11 @@ fn lower_unit<'tu, 'ir>(
     };
     unit.module
         .set_floating_environment_access(context.fenv_access || trapping_math);
-    let code = context.configuration.code_options();
-    let target = context.configuration.target();
     unit.module.set_preemptible_definitions(
-        matches!(target, Target::LinuxGnu | Target::LinuxMusl)
-            && matches!(code.relocation(target), crate::target::Relocation::Pic(_)),
+        context
+            .configuration
+            .code_options()
+            .interposable_definitions(context.configuration.target()),
     );
     unit.module
         .set_fast_math(context.configuration.fast_math_flags());

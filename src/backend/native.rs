@@ -94,7 +94,6 @@ use crate::{
     },
     target::{
         CodeOptions,
-        Relocation,
         Target,
     },
     util::bump::Bump,
@@ -278,7 +277,9 @@ pub(crate) fn emit_assembly<'m>(
 /// models of `code`, or refuses it. Code for an executable (`-fpie`, the
 /// default, or `-fno-pic`) reaches the module's own definitions
 /// PC-relative; `-fpic` and `-fPIC` code, which a shared library can
-/// contain, reaches only the symbols that [`binds_locally`] so.
+/// contain, and code the compiler links into one (`-shared`) reach only the
+/// symbols that [`binds_locally`] so
+/// ([`CodeOptions::interposable_definitions`]).
 pub(crate) fn emit_assembly_with<'m>(
     module: &'m Module<'_>,
     target: Target,
@@ -324,8 +325,7 @@ fn emit<'m>(
     if target.is_wasm() {
         return Err(NativeError::WasmTarget);
     }
-    let pic = matches!(target, Target::LinuxGnu | Target::LinuxMusl)
-        && matches!(code.relocation(target), Relocation::Pic(_));
+    let pic = code.interposable_definitions(target);
     let stubs = Bump::new();
     let references = support::GlobalReferences::collect(module, &stubs);
     support::check_module(module, target, &references)?;
