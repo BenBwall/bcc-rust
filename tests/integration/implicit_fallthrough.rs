@@ -391,6 +391,10 @@ mod tests {
         "exit(1); __attribute__((fallthrough)); if (c || d) g(1); else case 3: g(3);",
         "exit(1); __attribute__((fallthrough)); if (c || d) case 3: g(3);",
         "exit(1); __attribute__((fallthrough)); if (c ? d : h()) g(1); else case 3: g(3);",
+        // An edge that a known truth removes leads nowhere.
+        "break; __attribute__((fallthrough)); if (1 && c) g(1);",
+        "exit(1); __attribute__((fallthrough)); if (0) g(1); else case 3: g(3);",
+        "exit(1); __attribute__((fallthrough)); if (1) g(1); else case 3: g(3);",
         "g(1); __attribute__((fallthrough)) int y = 0; g(y);",
         "g(1); int y __attribute__((fallthrough)) = 0; g(y);",
         "g(1); [[gnu::fallthrough(1)]];",

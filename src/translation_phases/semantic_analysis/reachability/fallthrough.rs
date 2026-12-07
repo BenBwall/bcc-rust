@@ -268,7 +268,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 else_statement,
             } => {
                 self.clang_scan_slot(scan, Some(condition_expression));
-                let (then_from, else_from) = condition_edges(condition_expression, before);
+                let (then_from, else_from) =
+                    self.clang_condition_edges(condition_expression, before);
                 let then = Before::Edge {
                     arm:       then_statement,
                     statement: Some((statement, then_from)),
@@ -549,7 +550,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             } => {
                 // The block before the condition leads into the branches
                 // its edges reach directly.
-                let (then_from, else_from) = condition_edges(condition_expression, before);
+                let (then_from, else_from) =
+                    self.clang_condition_edges(condition_expression, before);
                 let then_before = then_from.unwrap_or(&Before::Nothing);
                 let else_before = else_from.unwrap_or(&Before::Nothing);
                 self.clang_arm_end(scan, statement, then_statement, then_before, arrivals);
@@ -720,6 +722,52 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             }
             before = outer;
         }
+    }
+
+    /// Whether the block that ends in the evaluation of the condition in
+    /// `slot`, whose start `before` describes, leads straight into the
+    /// `then` branch and into what the false edge reaches: both when
+    /// nothing in the condition begins a block, and otherwise where its
+    /// first operand's edge leaves the whole condition, true out of a chain
+    /// of `||` and false out of a chain of `&&`; never by an edge a known
+    /// truth removes (`tryEvaluateBool`). `before` for each that it does.
+    fn clang_condition_edges<'a>(
+        &mut self,
+        slot: ExpressionSlot<'tu>,
+        before: &'a Before<'a, 'tu>,
+    ) -> (Option<&'a Before<'a, 'tu>>, Option<&'a Before<'a, 'tu>>) {
+        let Some(e) = slot_expression(slot) else {
+            return (None, None);
+        };
+        let (mut any_and, mut any_or) = (false, false);
+        let mut first = e;
+        if splits_block(e) {
+            loop {
+                match first.kind {
+                    | E::Parenthesized { expression } => first = expression,
+                    | E::Binary {
+                        operator: B::LogicalAnd,
+                        left_expression,
+                        ..
+                    } => (any_and, first) = (true, left_expression),
+                    | E::Binary {
+                        operator: B::LogicalOr,
+                        left_expression,
+                        ..
+                    } => (any_or, first) = (true, left_expression),
+                    | _ => break,
+                }
+            }
+            if splits_block(first) {
+                return (None, None);
+            }
+        }
+        let mut known = ArenaMap::with_hasher_in(FxBuildHasher, self.scratch);
+        let truth = self.known_condition_in(&mut known, first);
+        (
+            (!any_and && truth != Some(false)).then_some(before),
+            (!any_or && truth != Some(true)).then_some(before),
+        )
     }
 
     /// [`Self::clang_unreached_annotation`] over `items`, last first.
@@ -1237,46 +1285,6 @@ impl FunctionMarks {
     pub(super) const fn statement_expression(self) -> bool {
         self.0 & Self::STATEMENT_EXPRESSION != 0
     }
-}
-
-/// Whether the block that ends in the evaluation of the condition in
-/// `slot`, whose start `before` describes, leads straight into the `then`
-/// branch and into what the false edge reaches: both when nothing in the
-/// condition begins a block, and otherwise where its first operand's edge
-/// leaves the whole condition: true out of a chain of `||`, false out of a
-/// chain of `&&`. `before` for each that it does.
-fn condition_edges<'a, 'tu>(
-    slot: ExpressionSlot<'tu>,
-    before: &'a Before<'a, 'tu>,
-) -> (Option<&'a Before<'a, 'tu>>, Option<&'a Before<'a, 'tu>>) {
-    let Some(e) = slot_expression(slot) else {
-        return (None, None);
-    };
-    if !splits_block(e) {
-        return (Some(before), Some(before));
-    }
-    let (mut any_and, mut any_or) = (false, false);
-    let mut first = e;
-    loop {
-        match first.kind {
-            | E::Parenthesized { expression } => first = expression,
-            | E::Binary {
-                operator: B::LogicalAnd,
-                left_expression,
-                ..
-            } => (any_and, first) = (true, left_expression),
-            | E::Binary {
-                operator: B::LogicalOr,
-                left_expression,
-                ..
-            } => (any_or, first) = (true, left_expression),
-            | _ => break,
-        }
-    }
-    if splits_block(first) {
-        return (None, None);
-    }
-    ((!any_and).then_some(before), (!any_or).then_some(before))
 }
 
 /// Whether evaluating `e` takes more than one block of Clang's graph:
