@@ -3530,7 +3530,12 @@ and `tccdefs.h`: `expect`, `constant_p`, `frame_address`,
 the `ffs`/`clz`/`ctz`/`clrsb`/`popcount`/`parity` families) is an ordinary
 identifier outside a system header: a call declares it implicitly with
 TCC's warning, and the program may define it (`int __builtin_frob(int x)`),
-as TCC does. `__builtin_abs(0)` then fails to link, as with TCC.
+as TCC does. `__builtin_abs(0)` then fails to link, as with TCC. The same
+list answers `__has_builtin` (`builtins/identity.rs`), which advertises no
+other `__builtin_` name under TCC, so that a guarded call takes its fallback
+as it does with TCC 0.9.27, which has no `__has_builtin`; before 2026-12-07 it
+advertised 744 registry names (764 on Windows) whose calls then failed to
+link.
 
 ### Diagnostic parity follow-up (issues #49 and #54)
 

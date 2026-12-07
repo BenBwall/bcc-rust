@@ -211,3 +211,91 @@ pub(super) fn spell(
     };
     format!("{constant}{body}")
 }
+
+/// Under every compiler identity, `__has_builtin` advertises exactly the
+/// registry's ordinary call spellings whose undeclared call binds the
+/// builtin, so that a guarded call never falls through to an external
+/// symbol: TCC knows only its own builtins, Clang's own builtins only the
+/// Clang identities have, and GCC's own only GCC. A spelling `__has_builtin`
+/// never advertises by design (a plain library name, one only bcc's headers
+/// call) or one whose prototype needs the program's `FILE` is not compared.
+/// Clang Language Extensions, Feature Checking Macros:
+/// <https://clang.llvm.org/docs/LanguageExtensions.html#has-builtin>
+/// Extension to C99 §6.10.1p4, p. 148; PDF p. 160.
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    clippy::disallowed_macros,
+    reason = "Probe sources and names are outside compiler allocation measurements."
+)]
+fn has_builtin_agrees_with_calls_under_every_identity() {
+    use crate::{
+        builtins::{
+            NamingPolicy,
+            SignatureType,
+            SyntaxForm,
+        },
+        configuration::CompilerIdentity,
+    };
+    let names: Vec<String> = crate::builtins::test_descriptors()
+        .filter(|descriptor| {
+            descriptor.syntax == SyntaxForm::OrdinaryCall
+                && matches!(
+                    descriptor.availability.naming,
+                    NamingPolicy::Reserved | NamingPolicy::Microsoft
+                )
+                && !descriptor.signature.parameters.contains(&SignatureType::File)
+        })
+        .map(|descriptor| descriptor.spelling.to_owned())
+        .collect();
+    let gnu = CompilerConfiguration::default().with_gnu_extensions(true);
+    let windows = CompilerConfiguration::default()
+        .with_target(Target::WindowsMsvc)
+        .with_msvc_extensions(true);
+    let configurations = [
+        ("clang", gnu),
+        ("gcc", gnu.with_compiler_identity(CompilerIdentity::Gcc)),
+        ("msvc", windows.with_compiler_identity(CompilerIdentity::Msvc)),
+        ("clang-cl", windows.with_compiler_identity(CompilerIdentity::ClangCl)),
+        ("tcc", gnu.with_compiler_identity(CompilerIdentity::Tcc)),
+        (
+            "tcc windows",
+            gnu.with_target(Target::WindowsGnu)
+                .with_compiler_identity(CompilerIdentity::Tcc),
+        ),
+    ];
+    let mut mismatches = Vec::new();
+    for (label, configuration) in configurations {
+        let advertised = has_builtin(&names, configuration);
+        let mut source = String::new();
+        for (index, name) in names.iter().enumerate() {
+            // Parenthesized, the name escapes TCC's function-like macro
+            // `__builtin_extract_return_addr`.
+            writeln!(source, "void call_{index}(void) {{ (void)({name})(); }}").unwrap();
+        }
+        let mut bound = BTreeSet::new();
+        with_configuration(&source, configuration, |context, unit| {
+            for binding in unit.bindings {
+                if matches!(binding.origin, BindingOrigin::Intrinsic(_)) {
+                    let spelling = context.string_cache.at(binding.name.name);
+                    if let Some(index) = names.iter().position(|name| name == spelling) {
+                        _ = bound.insert(index);
+                    }
+                }
+            }
+            _ = context.take_pending_errors();
+        });
+        for (index, name) in names.iter().enumerate() {
+            let has = advertised.contains(&index);
+            if has != bound.contains(&index) {
+                mismatches.push(format!("{label}: {name} has={}", u8::from(has)));
+            }
+        }
+    }
+    assert!(
+        mismatches.is_empty(),
+        "{} mismatches:\n{}",
+        mismatches.len(),
+        mismatches.join("\n")
+    );
+}
