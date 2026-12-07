@@ -36,6 +36,15 @@ impl Analyzer<'_, '_, '_> {
                 {
                     return;
                 }
+                // A label a system header's macro writes is where the
+                // macro is invoked, as GCC places any location in a
+                // system macro
+                // (`expansion_point_location_if_in_system_header`).
+                let here = if self.context.in_system_macro(here) {
+                    self.context.file_location(here)
+                } else {
+                    here
+                };
                 self.with_gcc_extent(at.extent, |analyzer| {
                     analyzer.group_diagnostic(
                         G::ImplicitFallthrough,
