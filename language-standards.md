@@ -80,21 +80,46 @@ feature matrix, is implemented through the batch pipeline. These limits remain:
     constants (`(int)(1.0 + 1)`) that both compilers take with a `-pedantic`
     report.
   - Of the option and pragma rows, the unchecked cells are these. Under
-    GCC's rules: a pointer constant behind a comma that GCC takes
-    (`int *p = (1, (int *)0);`, `(1, &y)`, `(1, "a")`), which bcc refuses as
-    no constant after the report; a comma in a braced initializer, which GCC
-    reports and then refuses and bcc only reports; the `-Wpedantic` reports
-    after `-pedantic-errors -Wno-pedantic` (or `-Werror=pedantic
-    -Wno-pedantic`) and a popped `warning "-Wpedantic"`, which GCC makes
-    errors again and bcc leaves off; and a pragma naming `-Wpointer-arith`,
-    which bcc does not classify by. GCC's `-Wformat` pedantry follows the
-    `pedantic` flag a pragma set and a pragma naming `-Wformat`, which bcc's
-    does not. Under Clang's rules: Clang's own `-Wvla`,
-    `-Wdeclaration-after-statement`, `-Wpointer-arith` and `-Wlong-long`
-    options and pragmas, which bcc models under GCC's rules only, and its
-    refusal of a pointer behind a comma as a static initializer. From C99
-    on GCC also warns under `-Wvla` and `-Wdeclaration-after-statement`,
-    which bcc reports only before C99.
+    GCC's rules: a pragma naming `-Wpointer-arith`, which bcc does not
+    classify by, and a pragma naming `-Wformat`, which GCC's `-Wformat`
+    pedantry follows and bcc's does not. Under Clang's rules: Clang's own
+    `-Wvla`, `-Wdeclaration-after-statement`, `-Wpointer-arith` and
+    `-Wlong-long` options and pragmas, which bcc models under GCC's rules
+    only, and its refusal of a pointer behind a comma as a static
+    initializer.
+  - Where a pragma inside an `__extension__` sets GCC's `pedantic` flag,
+    bcc brings back the reports that go through its two extension reporters
+    and the parser's; the ones with words of their own stay silent there (a
+    structure with a flexible array member nested in a structure, a
+    qualified function type, GCC's folded constants), and so do the
+    preprocessor's (a binary constant), which GCC reports. The parser asks
+    the flag only for those reports: mixed declarations in a marked function
+    whose option is on by name are the plain warning there even after such
+    a pragma, where GCC makes them a pedantic one before C99.
+  - A comma in a static initializer follows GCC's folder
+    ([`__extension__`](#__extension__)) but for these, found by a generated
+    differential probe of 15,824 initializers against GCC 14.2: GCC takes
+    `char x = !(1, 2) + 0;` and `_Bool x = (1, 2) ? 3 : 4;`, where a
+    narrowing conversion folds an operator over the comma, and
+    `int x = (_Bool)!(1, 2);`, and bcc refuses all three; GCC replaces a
+    comma whose value is a compound literal by the literal
+    (`int x = (1, (int){2});`), which bcc refuses; and GCC refuses
+    `_Bool x = (_Complex double)!(1, 2);`, which bcc takes. The other
+    differences the probe leaves are not about the comma: GCC adds
+    "initializer element is not constant" after a refused conversion
+    (`int x = (1, &y);` gives two errors and bcc one), warns of braces
+    around a scalar initializer, reports "initializer element is not
+    computable at load time" for the elements of an automatic aggregate
+    before C99, and repeats its report of a compound literal used as a
+    static initializer for the literal and for its list, none of which bcc
+    has; and bcc refuses a pointer cast to an integer in a static
+    initializer (`int x[2] = {[1] = (void *)2};`), which GCC takes with its
+    conversion warning.
+  - GCC's `-Wvla` also warns of an array whose bound is a `const` object
+    with static storage or a constant that is no integer constant
+    expression ("array whose size cannot be evaluated"), which bcc folds
+    and does not call variable length; and its wording names the array
+    (`ISO C90 forbids variable length array 'a'`), which bcc's does not.
 - A preprocessing extension diagnostic raised in a macro expansion may
   underline the replacement in the macro definition. Parser and semantic
   extension diagnostics and warning-group diagnostics point at the outermost
@@ -1211,19 +1236,47 @@ default. Neither compiler silences an ordinary warning (`-Wpointer-sign`,
 `-Wcompare-distinct-pointer-types`, excess initializers, GCC's `-Wmain`).
 
 GCC clears the flags themselves, so an option it clears is silent there
-however it was turned on: `-Werror=pointer-arith`, `-Werror=long-long`,
-`-Werror=pedantic` and `#pragma GCC diagnostic error` naming any of them
-change nothing inside `__extension__`, and `-Wformat`'s pedantry asks
-`pedantic` too. It does not clear `-Wvla` or `-Wdeclaration-after-statement`,
-which `pedwarn_c90` reports whenever the option itself is on and otherwise
-only while GCC is pedantic. So inside `__extension__` a variable length
-array before C99, and mixed declarations and code in a marked function or an
-operand's statement expression, are silent under `-pedantic` alone and
-reported under `-Wvla` or `-Wdeclaration-after-statement`, under their
-`-Werror=` forms, and after a `warning` or `error` pragma naming them; the
-report is then the plain warning `pedwarn_c90` gives while `pedantic` is
-clear, which `-pedantic-errors` does not make an error and `-Werror` does.
-`-Wno-vla` and an `ignored` pragma silence it as they do outside.
+however it was turned on before: `-Werror=pointer-arith`,
+`-Werror=long-long`, `-Werror=pedantic` and `#pragma GCC diagnostic error`
+naming any of them ahead of the `__extension__` change nothing inside it,
+and `-Wformat`'s pedantry asks `pedantic` too. GCC saves the flags as it
+clears them and restores what it saved where the operand or the marked
+construct ends (`restore_extension_diagnostics`). A pragma inside it that
+sets a flag therefore sets it up to that end and no further:
+
+```c
+__extension__ void f(void) {
+#pragma GCC diagnostic warning "-Wpedantic"
+    int inside[] = {};      /* refused: the pragma set the flag */
+}
+int outside[] = {};         /* accepted: the flag is restored clear */
+```
+
+Between such a pragma and the end of its `__extension__`, GCC reports again
+what it reports by the flag alone (a zero-length array, `goto *`, arithmetic
+on `void *`), but not what it reports about an older standard (a trailing
+comma in an enumeration before C99, `long long`), since `__extension__` also
+cleared `-Wc90-c99-compat` and its kin, which no pragma sets. After the end
+it reports nothing under `-Wpedantic`, though the pragma's class is still in
+force, because the flag is clear. A nested `__extension__` saves and
+restores in the same way. bcc records the marks the parser reads in a unit
+where a pragma sets the flag, and decides by the place of each construct
+(`Context::gcc_pedantic_at`).
+
+GCC does not clear `-Wvla` or `-Wdeclaration-after-statement`, which
+`pedwarn_c90` reports in every mode whenever the option itself is on, and
+otherwise only while GCC is pedantic about C90. So a variable length array
+and mixed declarations and code are reported under `-Wvla` or
+`-Wdeclaration-after-statement`, under their `-Werror=` forms, and after a
+`warning` or `error` pragma naming them, from C99 on as before it and inside
+`__extension__` as outside, in GCC's words (`ISO C90 forbids variable length
+array`, `ISO C90 forbids mixed declarations and code`). The report is a
+pedantic warning, which `-pedantic-errors` makes an error, only before C99
+with `pedantic` set; from C99 on and inside `__extension__` it is the plain
+warning `-Werror` alone promotes. Under `-pedantic` alone both are reported
+before C99 and outside `__extension__` only. `-Wno-vla` and an `ignored`
+pragma silence the report everywhere. GCC reports each declaration that
+follows a statement directly, and Clang the first one in each block.
 
 Semantic analysis keeps one scope for both forms (`Analyzer::under_extension`):
 an operand lasts while its expression is analyzed, and a mark until its
@@ -1254,8 +1307,8 @@ construct is no expression.
 | A cast between a function pointer and an object pointer; `__FUNCTION__`, `__func__` before C99, `__builtin_complex` before C99 | silent | silent | none | none |
 | A conditional between `void *` and a function pointer | silent | silent | kept (`-Wpointer-type-mismatch`) | kept |
 | An ordered comparison of function pointers | silent | silent | kept (`-Wordered-compare-function-pointers`) | kept |
-| A variable length array before C99 | silent; reported where `-Wvla` is on by name | silent; reported where `-Wvla` is on by name | silent | silent |
-| Mixed declarations and code before C99 in a marked function or an operand's statement expression (a marked declaration after a statement is reported: the mark follows the report) | silent; reported where `-Wdeclaration-after-statement` is on by name | silent; reported where `-Wdeclaration-after-statement` is on by name | silent | silent |
+| A variable length array, in any mode | silent; reported where `-Wvla` is on by name | silent; reported where `-Wvla` is on by name | silent | silent |
+| Mixed declarations and code, in any mode, in a marked function or an operand's statement expression (a marked declaration after a statement is reported: the mark follows the report) | silent; reported where `-Wdeclaration-after-statement` is on by name | silent; reported where `-Wdeclaration-after-statement` is on by name | silent | silent |
 | `-Wformat` pedantry: `%p` with another pointer type, and GCC's `%m` | silent | silent | silent (`%m`: none) | silent |
 | Clang's arithmetic on a null pointer | none | none | silent | silent |
 | A zero-length array, an enumerator outside `int`, `return` of a `void` expression | kept | silent | kept | silent |
@@ -1279,24 +1332,69 @@ variable of `-Wpedantic`, not whether its reports are shown:
 - The command line sets the flag with `-pedantic`, `-Wpedantic`,
   `-pedantic-errors` and `-Werror=pedantic` and clears it with
   `-Wno-pedantic`, the last one winning.
-- `#pragma GCC diagnostic warning` or `error` naming `-Wpedantic` sets it for
-  the rest of the translation unit; `ignored` and `pop` change only how the
-  reports are classified. So after `ignored "-Wpedantic"` under `-pedantic`
-  GCC takes the comma silently and still refuses the empty array, and after
-  `push`, `warning "-Wpedantic"`, `pop` without `-pedantic` it does the same.
-  The same holds for `-Wvla` and `-Wdeclaration-after-statement`: a popped
-  `error "-Wvla"` leaves the option on and its report a warning.
-- `__extension__` clears the flag while GCC reads its operand or the
-  declaration it marks, so the two decisions follow whatever encloses the
-  initializer: a marked declaration, a marked function around it, or an
-  operand that is a statement expression holding the declaration. An operand
-  that is the initializer itself has ended when GCC checks the initializer.
+- `#pragma GCC diagnostic warning` or `error` naming `-Wpedantic` sets it;
+  `ignored` and `pop` change only how the reports are classified. So after
+  `ignored "-Wpedantic"` under `-pedantic` GCC takes the comma silently and
+  still refuses the empty array, and after `push`, `warning "-Wpedantic"`,
+  `pop` without `-pedantic` it does the same. The same holds for `-Wvla` and
+  `-Wdeclaration-after-statement`: a popped `error "-Wvla"` leaves the
+  option on and its report a warning.
+- The command line's `-pedantic-errors` and `-Werror=pedantic` also class
+  the reports as errors, which a later `-Wno-pedantic` does not undo. Once a
+  popped pragma has set the flag again, GCC makes the `-Wpedantic` reports
+  as those errors.
+- `__extension__` saves the flag, clears it while GCC reads its operand or
+  the declaration it marks, and restores it after. The two decisions follow
+  whatever encloses the initializer: a marked declaration, a marked function
+  around it, or an operand that is a statement expression holding the
+  declaration. An operand that is the initializer itself has ended when GCC
+  checks the initializer. A pragma inside the `__extension__` sets the flag
+  up to its end.
 
-GCC takes the comma only where the initializer has the object's own type,
-qualifiers aside, since it strips the comma before it converts
-(`digest_init`): `long x = (1, 2L);` and `long x = (long)(1, 2);` are taken
-with the report, `long x = (1, 2);` and `int x = (1, 2L);` are refused, with
-or without `__extension__` around the comma.
+Which initializers GCC takes for their comma follows the tree its folder
+leaves (`digest_init` in `c-typeck.cc`). It takes the initializer, with the
+report, where that tree is a comma expression itself, has the object's own
+type (qualifiers aside), holds only constants, and is not an element of a
+braced list:
+
+- A conversion moves into the comma, so a cast over it keeps it at the
+  head: `long x = (long)(1, 2);` is taken like `long x = (1, 2L);`, and
+  `long x = (1, 2);` and `int x = (1, 2L);` are refused, since GCC looks for
+  the comma before it converts. This holds for casts to integer, enumerated,
+  floating, complex and pointer types, for casts that change nothing, and
+  for unary `+`.
+- From C99 on GCC marks a comma of integer constants and then leaves every
+  operator over it unfolded: `int x = (1, 2) + 0;` and
+  `int x = 1 ? (1, 2) : 3;` are refused. Any other comma moves out of the
+  operator, so `double x = (1, 2.0) + 0;`, and before C99
+  `int x = (1, 2) + 0;`, are taken.
+- `!`, a comparison with zero and a cast to `_Bool` ask whether the comma is
+  nonzero, which is no comma: `_Bool x = (_Bool)(1, 2);` and
+  `int x = !(1, 2);` are refused, while `_Bool x = (1, (_Bool)2);` is taken.
+  GCC answers the question once a conversion to another arithmetic type
+  builds the comparison again, so `long x = !(1, 2);`,
+  `int x = (_Bool)(1, 2);` and `double x = (double)!(1, 2);` are taken
+  without `-pedantic` too, with "initializer element is not a constant
+  expression" under it. Over a comma it did not mark, GCC answers at once
+  where the value is a nonzero constant: `int x = !(y, 2);` is taken.
+- A pointer behind the comma is taken like any other constant:
+  `int *p = (1, (int *)0);`, `int *p = (1, &y);`.
+- An element of a braced list is refused whenever a comma is left in it,
+  after the report where GCC would take it unbraced: `int x = {(1, 2)};`
+  gives the warning and then the error, and under `-pedantic-errors` only
+  the error the warning became. GCC folds an element twice and finds the
+  comma unmarked the second time, so `int x = {3 + (1, 2)};` gets the report
+  too.
+- The value of a scalar compound literal in a block was folded when the
+  literal was read, as no constant, so `static int x = (int){(1, 2)};` in a
+  function is taken while pedantic, as `static long x = (long){(1, 2)};` is.
+
+bcc's `semantic_analysis/comma_initializers.rs` follows these rules. A
+generated probe compared it with GCC 14.2 on 15,824 static initializers
+(initializer shapes, destination types, casts, braces, compound literals,
+`__extension__` placements, five `-std` modes, pedantic options and
+pragmas): the two agreed on whether to accept all but 63 of them, and the
+gaps above list what the rest are.
 
 The rows for the options and pragmas above were probed on 7 December 2026
 with the same compilers. In the fixture a row's extra options follow
@@ -4615,7 +4713,7 @@ stands in for says. Measured on GCC 14.2 and Clang 23.1 at `-std=c89`, `c99`,
 | `int a[] = {};` | refused, only while GCC's `pedantic` flag is set: accepted silently without `-pedantic` and inside `__extension__` (a marked declaration or an enclosing operand); a pragma that silences `-Wpedantic` leaves it refused | reported |
 | `_Decimal64` and its kin | reported before C23 | refused |
 | A comma in an enumerator, `case`, `_Static_assert`, bit-field or file-scope bound | refused | folds, reported |
-| `int x = (1,2);`, `(1,2)+1` | reported; from C99 refuses the second. Refuses both where the `pedantic` flag is clear (without `-pedantic`, inside `__extension__`) and where the initializer's type is not the object's (`long x = (1,2);`) | accepted |
+| `int x = (1,2);`, `(1,2)+1` | reported; from C99 refuses the second. Refuses both where the `pedantic` flag is clear (without `-pedantic`, inside `__extension__`), where the initializer's type is not the object's (`long x = (1,2);`), and in a braced list ([`__extension__`](#__extension__) has the rules) | accepted |
 | `__float128` | silent | silent |
 | `__COUNTER__`, an empty macro argument, `, ## __VA_ARGS__` | silent | reported |
 | `$` in an identifier | reported only before C99 | reported |

@@ -3234,22 +3234,40 @@ Every extension report of the analyzer passes that scope:
   member nested in a structure.
 - Two of GCC's refusals depend on the same flag and so on the scope: a comma
   in a static initializer is taken only while GCC is pedantic
-  (`gcc_refuses_comma_initializer`), and an empty initializer for an array of
-  unknown size is refused only then. Both ask GCC's `pedantic` flag, not the
-  extension policy a pragma adjusts: `Context::gcc_pedantic_at` is the
+  (`gcc_comma_initializer` in `comma_initializers.rs`, which follows the
+  tree GCC's folder leaves: a comma at the head, one folded away, one left
+  under an operator, and the question whether it is nonzero), and an empty
+  initializer for an array of unknown size is refused only then. So does
+  the pedantry of GCC's `-Wformat`. All three ask GCC's `pedantic` flag, not
+  the extension policy a pragma adjusts: `Context::gcc_pedantic_at` is the
   command line's flag (`CompilerConfiguration::gcc_pedantic_flag`) or one a
   `warning` or `error` pragma naming `-Wpedantic` set, which `ignored` and
   `pop` leave set, and either scope clears it, an operand that encloses the
   declaration included.
+- GCC restores the flag it saved where an `__extension__` ends, so a pragma
+  inside one sets the flag up to that end only. In a unit where a pragma
+  sets the flag, the parser records where each of its `__extension__` scopes
+  starts and ends (`Parser::set_pedantic_suppression`,
+  `Context::set_extension_marks`), and `gcc_pedantic_at` decides by the
+  place of the source among those marks rather than by the analyzer's
+  counters: a pragma counts where it stands in the innermost mark that
+  holds the source, or at file scope when none does. Three things follow
+  the same record: no `-Wpedantic` report is made at file scope while the
+  flag is restored clear (`gcc_pedantic_restored_clear`); the reports GCC
+  makes by the flag alone come back inside a mark after a pragma there
+  (`gcc_pedantic_set_inside_mark`, for syntax of GNU origin); and a popped
+  pragma after `-pedantic-errors -Wno-pedantic` leaves the reports the
+  errors the command line asked for (`pragma_diagnostic_pop`).
 - GCC leaves `-Wvla` and `-Wdeclaration-after-statement` alone inside
-  `__extension__`, so the variable length array before C99 and the parser's
-  mixed declarations go to the context even there
+  `__extension__`, so the variable length array and the parser's mixed
+  declarations go to the context even there
   (`report_extension_under_gcc_option` with `inside_mark`,
   `report_extension_inside_mark`), which reports them only under the GCC
   identity and only where the option itself is on. For these two options the
   context follows GCC's option variable and classification through the
   pragmas as well (`gcc_option_severity`, `GccOptions` in
-  `context/diagnostic_pragmas.rs`).
+  `context/diagnostic_pragmas.rs`), in every mode: from C99 on the syntax is
+  the mode's own and only the option on by name reports it.
 
 A report made after the scope ends is not silenced, which is how both
 compilers behave: the conversion of an operand's value by an initialization
