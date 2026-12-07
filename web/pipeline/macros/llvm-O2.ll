@@ -8,16 +8,12 @@ target triple = "x86_64-unknown-linux-gnu"
 
 define i32 @main() {
 block0:
-  %v3 = load i32, ptr @counter, align 4
-  %v5 = add nsw i32 %v3, 1
-  store i32 %v5, ptr @counter, align 4
-  %v6 = add nsw i32 9, %v5
-  %v7 = load i8, ptr @.str, align 1
-  %v8 = sext i8 %v7 to i32
-  %v10 = icmp eq i32 %v8, 83
-  %v11 = zext i1 %v10 to i32
-  %v12 = add nsw i32 %v6, %v11
-  ret i32 %v12
+  %v2 = load i32, ptr @counter, align 4
+  %v4 = add nsw i32 %v2, 1
+  store i32 %v4, ptr @counter, align 4
+  %v5 = add nsw i32 9, %v4
+  %v6 = add nsw i32 %v5, 1
+  ret i32 %v6
 }
 
 !llvm.module.flags = !{!0, !1}
