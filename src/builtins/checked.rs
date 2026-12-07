@@ -236,6 +236,24 @@ pub(super) const BUILTINS: &[BuiltinDescriptor] = &[
         ],
         false,
     ),
+    descriptor(
+        Id::CheckedPrintf,
+        "__builtin___printf_chk",
+        "__printf_chk",
+        INT,
+        &[INT, CONST_CHAR],
+        &[value(INT), value(CONST_CHAR)],
+        true,
+    ),
+    descriptor(
+        Id::CheckedFprintf,
+        "__builtin___fprintf_chk",
+        "__fprintf_chk",
+        INT,
+        &[T::File, INT, CONST_CHAR],
+        &[value(T::File), value(INT), value(CONST_CHAR)],
+        true,
+    ),
 ];
 
 /// A library alias whose every written operand converts to its parameter,

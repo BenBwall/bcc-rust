@@ -604,13 +604,13 @@ fn only_a_cast_to_a_union_type_is_a_gnu_union_cast() {
 
 /// A declaration or function definition marked `__extension__` silences
 /// GCC's `-pedantic` reports of folded enumerators, case labels and bit-field
-/// widths, as GCC 14 does, but leaves the report of a folded array bound, of
-/// a value folded from an address, and of a comma in a static initializer as
-/// it is unmarked. GCC makes such an
+/// widths, from arithmetic or from an address, as GCC 14 does, but leaves
+/// the report of a folded array bound as it is unmarked. GCC makes such an
 /// array variable length, and whether it then accepts it depends on the
-/// array's storage and uses, and `-Wall` adds its `-Waddress` to an address
-/// compared with a null pointer; this report models neither, so only an
-/// `__extension__` operand enclosing the value silences it.
+/// array's storage and uses; this report does not model that, so only an
+/// `__extension__` operand enclosing the value silences it. A comma in a
+/// static initializer GCC takes only while it is pedantic, so a marked
+/// declaration refuses it.
 /// C99: §6.6 paragraph 6, p. 95; PDF p. 107; §6.7.5.2 paragraph 4, p. 116;
 /// PDF p. 128. GNU extension: GCC manual, "Alternate Keywords".
 #[test]
@@ -685,22 +685,35 @@ fn extension_declarations_leave_gcc_folded_array_bound_reports() {
             0,
         ),
         ("enum { A = (int)(1.0 + 1) };", 1),
-        // A comma in a static initializer is reported as it is unmarked:
-        // GCC 14 refuses it there whatever the mark.
-        ("__extension__ static int y = (1, 2);", 1),
-        (
-            "void f(void) { __extension__ static int y = (1, 2); (void)y; }",
-            1,
-        ),
-        (
-            "__extension__ int g(void) { static int y = (1, 2); return y; }",
-            1,
-        ),
-        // A value folded from an address is reported as it is unmarked.
-        ("int x; __extension__ enum { A = &x != 0 };", 1),
+        // A comma in a static initializer is reported unmarked, and under
+        // an `__extension__` operand, which is no node of GCC's.
+        ("static int y = (1, 2);", 1),
+        ("static int y = __extension__ (1, 2);", 1),
+        // A value folded from an address is silenced as one from arithmetic.
+        ("int x; enum { A = &x != 0 };", 1),
+        ("int x; __extension__ enum { A = &x != 0 };", 0),
         (
             "int x; __extension__ int g(int i) { switch (i) { case &x != 0: return 1; } return 0; \
              }",
+            0,
+        ),
+        // So are a marked member's bit-field width and a marked assertion,
+        // in a structure, a block or at file scope.
+        ("struct B { int b : (int)(1.5 * 2); };", 1),
+        ("struct B { __extension__ int b : (int)(1.5 * 2); };", 0),
+        (
+            "struct B { __extension__ int b : (int)(1.5 * 2); int c : (int)(1.5 * 2); };",
+            1,
+        ),
+        ("_Static_assert((int)(1.0 + 1), \"m\");", 1),
+        ("__extension__ _Static_assert((int)(1.0 + 1), \"m\");", 0),
+        (
+            "struct B { int b; __extension__ _Static_assert((int)(1.0 + 1), \"m\"); };",
+            0,
+        ),
+        (
+            "void f(void) { __extension__ _Static_assert((int)(1.0 + 1), \"m\"); \
+             _Static_assert((int)(1.0 + 1), \"m\"); }",
             1,
         ),
     ] {
@@ -732,6 +745,116 @@ fn extension_declarations_leave_gcc_folded_array_bound_reports() {
             );
         });
     }
+}
+
+/// GCC takes a comma in a static initializer only while it is pedantic,
+/// with a report, so it refuses one in a declaration marked `__extension__`,
+/// which it reads with `pedantic` cleared, and one without `-pedantic`
+/// (`digest_init` in GCC 14's `c-typeck.cc`).
+/// C99: §6.6 paragraph 3, p. 95; PDF p. 107. GNU extension: GCC manual,
+/// "Alternate Keywords".
+#[test]
+fn gcc_refuses_a_comma_initializer_unless_pedantic() {
+    use crate::configuration::CompilerIdentity;
+    for (source, policy, refused) in [
+        ("static int y = (1, 2);", ExtensionPolicy::Warn, false),
+        ("static int y = (1, 2);", ExtensionPolicy::Allow, true),
+        (
+            "__extension__ static int y = (1, 2);",
+            ExtensionPolicy::Warn,
+            true,
+        ),
+        (
+            "void f(void) { __extension__ static int y = (1, 2); (void)y; }",
+            ExtensionPolicy::Warn,
+            true,
+        ),
+        (
+            "__extension__ int g(void) { static int y = (1, 2); return y; }",
+            ExtensionPolicy::Warn,
+            true,
+        ),
+        // The mark ends with its declaration.
+        (
+            "__extension__ static int x = 1; static int y = (1, 2);",
+            ExtensionPolicy::Warn,
+            false,
+        ),
+    ] {
+        let configuration = CompilerConfiguration::new(CStandard::C11, policy)
+            .with_gnu_extensions(true)
+            .with_compiler_extensions(true)
+            .with_compiler_identity(CompilerIdentity::Gcc);
+        with_configuration(source, configuration, |context, _| {
+            let errors = context.take_pending_errors();
+            let refusals = errors
+                .iter()
+                .filter(|error| {
+                    matches!(
+                        error,
+                        TranslationError::Semantic(error)
+                            if error.kind == SemanticErrorKind::NonConstantInitializer
+                    )
+                })
+                .count();
+            assert_eq!(refusals, usize::from(refused), "{source}: {errors:?}");
+        });
+    }
+}
+
+/// GCC's reading of a comma chain in a static initializer asks each operand
+/// once whether it has a side effect, though every comma of the chain holds
+/// the commas before it in its left operand, in parentheses or not; and it
+/// reads the chain in a loop, so a chain no nesting limit counts needs no
+/// native stack of its length.
+/// C99: §6.6 paragraph 3, p. 95; PDF p. 107.
+#[test]
+fn gcc_comma_chain_initializers_have_linear_work() {
+    use crate::configuration::CompilerIdentity;
+    let configuration = CompilerConfiguration::new(CStandard::C11, ExtensionPolicy::Warn)
+        .with_gnu_extensions(true)
+        .with_compiler_extensions(true)
+        .with_compiler_identity(CompilerIdentity::Gcc)
+        .with_warning_option(
+            crate::configuration::DiagnosticGroup::UnusedValue,
+            crate::configuration::WarningOption::Enable(false),
+        );
+    let scans = |source: &str| {
+        let tu = Bump::new();
+        let scratch = Bump::new();
+        let mut context = Context::with_configuration(&tu, configuration);
+        let unit = crate::pipeline::parse_translation_unit(
+            &mut context,
+            Path::new("<input>"),
+            tu.alloc_str(source),
+            crate::headers::HeaderSearch::default(),
+        );
+        let mut analyzer = Analyzer::new(&mut context, &scratch);
+        for &root in unit.external_declarations().iter().rev() {
+            analyzer.work.push(Work::Root(root));
+        }
+        while let Some(work) = analyzer.work.pop() {
+            analyzer.step(work);
+        }
+        analyzer.finish_translation_unit();
+        // GCC takes the chain with its `-Wpedantic` report.
+        let errors = analyzer.context.take_pending_errors();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        analyzer.review_steps.get()[4]
+    };
+    // On the test thread's own stack, which a walk as deep as the chain
+    // would overflow.
+    for n in [128, 512, 100_000] {
+        let scans = scans(&format!("int x = ({}2);", "1, ".repeat(n)));
+        assert!(scans <= 4 * n, "{scans} scans for {n} commas");
+    }
+    crate::test_support::on_compilation_stack(|| {
+        for n in [128, 512] {
+            let source = format!("int x = {}1{};", "(".repeat(n), ", 1)".repeat(n));
+            let scans = scans(&source);
+            assert!(scans <= 4 * n, "{scans} scans for {n} nested commas");
+        }
+    });
 }
 
 /// A cast to a union type initializes a static object as if the member its

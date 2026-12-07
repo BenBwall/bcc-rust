@@ -2621,11 +2621,36 @@ semantic types, IR opcodes, checker/lowerer callbacks or diagnostic messages.
 Constraint identities adapt to the existing `SemanticErrorKind` catalog.
 
 Lookup first respects a visible user binding. `BindingOrigin` then distinguishes
-`User`, `Intrinsic(BuiltinId)`, `ImplicitOrdinary` and unknown reserved
-`OpaqueIntrinsic` bindings.
+`User`, `Intrinsic(BuiltinId)`, `ImplicitOrdinary`, `ImplicitLibrary` (the
+implicit declaration of a library builtin's ordinary name, which a later
+declaration replaces) and unknown reserved `OpaqueIntrinsic` bindings.
 Unknown reserved names keep opaque signatures. Plain implicit alloca is GNU-only;
 ordinary implicit library names are hosted-only. Reserved library aliases keep
-their signatures in freestanding mode. The fabs/fabsf/fabsl aliases share the
+their signatures in freestanding mode. The stream output functions follow
+each compiler's own table: `__builtin_fprintf` and the `v*printf` aliases
+exist for both identities; `__builtin_fputs`, `__builtin_fputc`,
+`__builtin_putc`, `__builtin_fwrite`, `__builtin_imaxabs` and the
+`_unlocked` forms for GCC only (GCC 15's `__builtin_uabs` family is not
+provided: the GCC identity claims GCC 14). GCC types a stream parameter `void *`
+(`BT_FILEPTR`), so its aliases and its implicit declaration of `fprintf`
+need no `<stdio.h>`; Clang forms `FILE *` from the latest `FILE`
+declared in the translation unit's context, a typedef or a tag
+(`Analyzer::declares_stdio_file`), rejects the alias without one
+("requires inclusion of the header <stdio.h>") and then declares an undeclared `fprintf`, `vfprintf` or
+`fwrite` as `int ()` like any other name. `fputs`, `fputc`, `putc`,
+`imaxabs` and the `_unlocked` functions are library builtins of GCC alone
+(`builtins::gcc_name`), the last only in a GNU mode. Under GCC's identity
+a strict ISO mode has an ordinary name only from the revision that has the
+function (`builtins::strict_revision`), so `imaxabs` and `vsnprintf` are a
+`-std=c89` program's own names; Clang has every name in every mode. The
+library type an undeclared call takes is the call's alone: a later
+declaration of another type replaces the builtin instead of conflicting
+with it (`Analyzer::implicit_builtin`). GCC's implicit declaration of a
+builtin whose type is compatible with `int ()` has that type, so a call
+passes its promoted arguments, of any number. `__builtin_abs`, `__builtin_labs`,
+`__builtin_llabs` and `__builtin_imaxabs` fold a constant operand
+(`Analyzer::fold_absolute_value`). Clang's `__builtin_` library aliases
+must be called directly; GCC's have the library function's address. The fabs/fabsf/fabsl aliases share the
 registry's double/float/long-double contracts; host implementations remain backend
 capabilities.
 
@@ -3382,3 +3407,79 @@ own initializer is checked against the stack of pending inferences
 may shadow it; an outer one, or none, is the self-reference C23 forbids,
 which only GCC's `__auto_type` allows. `language-standards.md` ("Type
 inference") lists each identity's constraints.
+
+## `__extension__` scopes (2026-12-06)
+
+GCC and Clang silence what only `-pedantic` reports inside an `__extension__`
+operand and inside a declaration whose specifiers it marks. The analyzer
+keeps both as one scope on two counters (`Analyzer::under_extension`):
+`enter_expression` counts an operand until `leave_expression`, and
+`enter_extension_chain` counts a marked declaration, member declaration,
+`_Static_assert` or function definition until its `Work::LeaveExtension`,
+which the work stack runs after the declaration's own work: a function's
+body, a member's declarators and bit-field width, an assertion's expression.
+Nothing feeds back into the parser, which keeps its own depth for the syntax
+it reports.
+
+Every extension report of the analyzer passes that scope:
+
+- `Analyzer::report_extension` and `report_extension_since` wrap the
+  context's reports of the same names, and the reports with words of their
+  own (`report_pedantic_extension`, the variable length array before C99,
+  GCC's `-Wformat` pedantry) ask `under_extension` themselves.
+- `group_diagnostic` drops a diagnostic whose group only `-pedantic` enables
+  (`DiagnosticGroup::pedantic_only`): the groups that are off by default,
+  and under GCC's rules the ordered comparison of function pointers.
+- Reports that Clang makes by default stay under its rules
+  (`gcc_under_extension`, and `flexible_extension`'s rule set): a typedef
+  redefinition, a qualified function type, a structure with a flexible array
+  member nested in a structure.
+- Two of GCC's refusals depend on the same flag and so on the scope: a comma
+  in a static initializer is taken only while GCC is pedantic
+  (`gcc_comma_initializer` in `comma_initializers.rs`, which follows the
+  tree GCC's folder leaves: a comma at the head, one folded away, one left
+  under an operator, and the question whether it is nonzero), and an empty
+  initializer for an array of unknown size is refused only then. So does
+  the pedantry of GCC's `-Wformat`. All three ask GCC's `pedantic` flag, not
+  the extension policy a pragma adjusts: `Context::gcc_pedantic_at` is the
+  command line's flag (`CompilerConfiguration::gcc_pedantic_flag`) or one a
+  `warning` or `error` pragma naming `-Wpedantic` set, which `ignored` and
+  `pop` leave set, and either scope clears it, an operand that encloses the
+  declaration included.
+- GCC restores the flag it saved where an `__extension__` ends, so a pragma
+  inside one sets the flag up to that end only. In a unit where a pragma
+  sets the flag, the parser records where each of its `__extension__` scopes
+  starts and ends (`Parser::set_pedantic_suppression`,
+  `Context::set_extension_marks`), and `gcc_pedantic_at` decides by the
+  place of the source among those marks rather than by the analyzer's
+  counters: a pragma counts where it stands in the innermost mark that
+  holds the source, or at file scope when none does. Three things follow
+  the same record: no `-Wpedantic` report is made at file scope while the
+  flag is restored clear (`gcc_pedantic_restored_clear`), but one an option
+  the command line turned on by its own name asks for (`-Wpointer-arith`,
+  `-Wlong-long`); the reports GCC
+  makes by the flag alone come back inside a mark after a pragma there
+  (`gcc_pedantic_set_inside_mark`, for syntax of GNU origin); and a popped
+  pragma after `-pedantic-errors -Wno-pedantic` leaves the reports the
+  errors the command line asked for (`pragma_diagnostic_pop`). Each pragma
+  that sets the flag is placed once in the mark that holds it, as the
+  parser starts and ends the marks (`DiagnosticPragmas::place_raises`), so
+  a lookup reads no earlier pragma again.
+- GCC leaves `-Wvla` and `-Wdeclaration-after-statement` alone inside
+  `__extension__`, so the variable length array and the parser's mixed
+  declarations go to the context even there
+  (`report_extension_under_gcc_option` with `inside_mark`,
+  `report_extension_inside_mark`), which reports them only under the GCC
+  identity and only where the option itself is on. For these two options the
+  context follows GCC's option variable and classification through the
+  pragmas as well (`gcc_option_severity`, `GccOptions` in
+  `context/diagnostic_pragmas.rs`), in every mode: from C99 on the syntax is
+  the mode's own and only the option on by name reports it.
+
+A report made after the scope ends is not silenced, which is how both
+compilers behave: the conversion of an operand's value by an initialization
+or `return`, an enumerator's value, an array bound, and a structure's
+flexible array forms under a marked member. `language-standards.md`
+("`__extension__`") holds the matrix, probed against GCC 14.2 and Clang 23.1,
+and `tests/fixtures/extension_marks/matrix.tsv` the sources, which
+`tests/integration/extension_marks.rs` runs under both identities.

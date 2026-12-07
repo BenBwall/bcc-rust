@@ -52,3 +52,36 @@ sema-extension-pedantic-gcc.c:31:50: warning: left shift count >= width of type 
 sema-extension-pedantic-gcc.c:36:30: warning: 'cast to union' is a GNU extension [-Wpedantic]
    36 | union cast_union loud_cast = (union cast_union)2.5f;
       |                              ^~~~~~~~~~~~~~~~~~~~~~
+sema-extension-pedantic-gcc.c: In function 'loud_arith':
+sema-extension-pedantic-gcc.c:40:36: warning: 'arithmetic on a pointer to void' is a GNU extension [-Wpointer-arith]
+   40 | void *loud_arith(void *p) { return p + 1; }
+      |                                    ^~~~~
+sema-extension-pedantic-gcc.c: In function 'loud_order':
+sema-extension-pedantic-gcc.c:43:61: warning: ordered comparison of function pointers [-Wordered-compare-function-pointers]
+   43 | int loud_order(void (*f)(void), void (*g)(void)) { return f < g; }
+      |                                                             ^
+sema-extension-pedantic-gcc.c: At top level:
+sema-extension-pedantic-gcc.c:47:25: warning: ISO C forbids initialization between function pointer and 'void *' [-Wpedantic]
+   47 | void *loud_conversion = __extension__ function;
+      |                         ^~~~~~~~~~~~~~~~~~~~~~
+sema-extension-pedantic-gcc.c:54:13: warning: 'typedef redefinition' is a C11 extension [-Wpedantic]
+   54 | typedef int loud_typedef;
+      |             ^~~~~~~~~~~~
+sema-extension-pedantic-gcc.c:57:77: warning: bit-field 'loud' width not an integer constant expression [-Wpedantic]
+   57 | struct member_widths { __extension__ int quiet : (int)(1.5 * 2); int loud : (int)(1.5 * 2); };
+      |                                                                             ^~~~~~~~~~~~~~
+sema-extension-pedantic-gcc.c:59:1: warning: '_Static_assert' is a C11 extension [-Wpedantic]
+   59 | _Static_assert((int)(1.0 + 1), "loud");
+      | ^~~~~~~~~~~~~~
+sema-extension-pedantic-gcc.c:59:16: warning: expression in static assertion is not an integer constant expression [-Wpedantic]
+   59 | _Static_assert((int)(1.0 + 1), "loud");
+      |                ^~~~~~~~~~~~~~
+sema-extension-pedantic-gcc.c:64:23: warning: enumerator value for 'loud_address' is not an integer constant expression [-Wpedantic]
+   64 | enum { loud_address = &object != 0 };
+      |                       ^~~~~~~~~~~~
+sema-extension-pedantic-gcc.c:67:25: warning: initializer element is not constant [-Wpedantic]
+   67 | static int loud_comma = __extension__ (1, 2);
+      |                         ^~~~~~~~~~~~~~~~~~~~
+sema-extension-pedantic-gcc.c:68:42: error: static-storage initializer requires a constant expression
+   68 | __extension__ static int refused_comma = (1, 2);
+      |                                          ^~~~~~

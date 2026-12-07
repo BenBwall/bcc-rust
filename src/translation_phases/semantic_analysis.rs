@@ -99,6 +99,7 @@ mod value_warnings;
 // Types and constant values
 mod address_truth;
 mod bool_operation;
+mod comma_initializers;
 mod compiler_parity;
 mod constants;
 mod exceptional_constants;
@@ -424,6 +425,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 );
                 if let Some(assertion) = d.assertion {
                     self.taint(assertion.recovered);
+                    // `__extension__ _Static_assert(...)` keeps its mark in
+                    // otherwise empty specifiers.
+                    self.enter_extension_declaration(d.declaration_specifiers);
                     self.work.push(Work::RequireConstant(
                         assertion.expression,
                         Some(assertion),
@@ -960,7 +964,18 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 if matches!(self.types.nodes[ty.index], TypeKind::Function { .. }) && !q.is_empty()
                 {
                     self.validate_qualifiers(ty.qualified(q), source);
-                    self.error(SemanticErrorKind::QualifiedFunction, source, None, None);
+                    // GCC's is a `-Wpedantic` report (`ISO C forbids
+                    // qualified function types`), which `__extension__`
+                    // silences, unless a pragma inside the mark set the
+                    // `pedantic` flag again; Clang warns by default.
+                    if !self.gcc_under_extension()
+                        || self.context.gcc_pedantic_set_inside_mark(
+                            crate::configuration::FeatureOrigin::Gnu,
+                            source,
+                        )
+                    {
+                        self.error(SemanticErrorKind::QualifiedFunction, source, None, None);
+                    }
                 } else {
                     ty = ty.qualified(q);
                     // C99 §6.7.3p2,p8: an array typedef qualifies its
@@ -1183,7 +1198,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         if !matches!(literal.kind, ExpressionType::Constant(Constant::Integer(_)))
                             && !self.tainted
                         {
-                            self.context.report_extension(
+                            self.report_extension(
                                 crate::configuration::Feature::ZeroLengthArrays,
                                 "zero-length array",
                                 expression.source_vectors,
@@ -1429,6 +1444,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 if let Some(&member) = list.as_slice().get(index) {
                     self.work
                         .push(Work::RecordMembers(tag, list, index + 1, members));
+                    // A marked member declaration ends before the next
+                    // member and before the record's own checks.
+                    self.enter_extension_chain(member.extensions);
                     if let Some(assertion) = member.assertion {
                         self.taint(assertion.recovered);
                         self.work.push(Work::RequireConstant(
@@ -1828,7 +1846,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 let wide =
                     value.is_some_and(|v| v.to_i128().is_none_or(|n| i32::try_from(n).is_err()));
                 if wide && !self.tainted && !self.types.tags[tag].tainted.get() {
-                    self.context.report_extension(
+                    self.report_extension(
                         crate::configuration::Feature::WideEnumerators,
                         "enumerator value outside the range of int",
                         item.source_vectors,
@@ -2291,10 +2309,10 @@ enum Work<'tu, 's> {
 struct Analyzer<'a, 'tu, 's> {
     references:              ArenaVec<'tu, EntityReference>,
     // Deterministic scaling-test counts: VM ancestors, offset members,
-    // initializer type nodes, initializer plan steps. They are absent from
-    // production compilation.
+    // initializer type nodes, initializer plan steps, expressions read for
+    // a side effect. They are absent from production compilation.
     #[cfg(test)]
-    review_steps:            Cell<[usize; 4]>,
+    review_steps:            Cell<[usize; 5]>,
     context:                 &'a mut Context<'tu>,
     scratch:                 &'s Bump,
     types:                   TypeInterner<'tu, 's>,
@@ -2414,6 +2432,10 @@ struct Analyzer<'a, 'tu, 's> {
     member_indices:          ArenaMap<'s, (usize, StringCacheId), usize>,
     member_names:            ArenaMap<'s, (usize, StringCacheId), SourceVectors>,
     tag_declarations:        ArenaVec<'tu, (usize, usize)>,
+    /// The type Clang's library builtins take a stream as: that of the
+    /// latest translation-unit declaration named `FILE`, a typedef or a
+    /// tag ([`Self::declares_stdio_file`]).
+    stdio_file:              Option<TypeId>,
     resolved_type_names:     ArenaMap<'s, usize, TypeId>,
     correspondence:          correspondence::CorrespondenceBuilder<'tu>,
     runtime_bounds:          ArenaVec<'tu, RuntimeBound<'tu>>,

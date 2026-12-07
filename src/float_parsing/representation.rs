@@ -131,6 +131,13 @@ impl LongDouble {
         carrier
     }
 
+    /// The x87 value the carrier holds, bit for bit.
+    pub(crate) fn to_x87(self) -> crate::x87::X87 {
+        let mut bits = [0; 16];
+        bits[..10].copy_from_slice(&self.value[..10]);
+        crate::x87::X87::from_bits(u128::from_le_bytes(bits))
+    }
+
     /// Constructs a quiet NaN with the target precision's low payload bits.
     /// The x87 carrier stores binary32/64 payloads in the corresponding high
     /// significand positions so narrowing preserves the requested bits.

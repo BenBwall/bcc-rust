@@ -14,6 +14,18 @@
 //! `volatile` one lives in memory. MinGW-w64's `mingw_getsp` returns the
 //! frame address, which its `_setjmp` ignores here.
 //!
+//! A `sigsetjmp` with a nonzero second argument, and glibc's function
+//! `setjmp` (BSD's, which `<setjmp.h>` hides behind a macro for `_setjmp`),
+//! also save the signal mask the host keeps: a flag in the depth word, and
+//! the mask in word 9, where glibc and musl keep theirs. Any `longjmp`
+//! restores a saved mask, as glibc's and musl's do, and the machine then
+//! delivers the pending signals that unblocks (`signals.rs`). glibc
+//! restores it before the jump, so their handlers run on top of the frames
+//! the jump discards and see them live, and the jump runs again when they
+//! return; musl restores it once the saving frame is the executing one
+//! again, and their handlers run on top of that frame before it continues.
+//! POSIX.1-2017 `sigsetjmp`, `siglongjmp`.
+//!
 //! GCC's `__builtin_setjmp` (`sjlj_setjmp`) keeps the same record in the
 //! three words of its five-word buffer that the frame address (word 0) and
 //! the stack position (word 2) leave free: word 1 holds the block and the
@@ -26,6 +38,9 @@
 
 use super::{
     Machine,
+    callbacks::Callback,
+    host::Host,
+    outcome::Termination,
     trap::{
         Fault,
         UbKind,
@@ -53,27 +68,44 @@ use crate::{
 /// position, dynamic-allocation mark. glibc's `jmp_buf` has 200 bytes and
 /// MinGW-w64's 256, so the record fits either.
 const JMP_BUF_WORDS: usize = 5;
+/// The bit of the depth word that says the signal mask was saved, and the
+/// word that holds it: byte 72, where `__saved_mask` lies in glibc's
+/// `jmp_buf` and `__ss` in musl's.
+const MASK_SAVED: u64 = 1 << 63;
+const MASK_WORD: usize = 9;
 
 impl Machine<'_, '_, '_> {
-    /// Runs the environment operation `contract` for a call whose arguments
-    /// are in `self.arguments`, whose callee declares `call_result`,
-    /// putting a returned value into `result`.
+    /// Runs the environment operation `contract` of the function `name`
+    /// for a call whose arguments are in `self.arguments`, whose callee
+    /// declares `call_result`, putting a returned value into `result`.
+    /// Returns how the program ended when a signal a restored mask
+    /// unblocked ended it.
     pub(super) fn environment_call(
         &mut self,
         contract: ExternalContract,
+        name: &str,
         call_result: Option<Type>,
         result: Option<Value>,
-    ) -> Result<(), Fault> {
+        host: &mut dyn Host,
+    ) -> Result<Option<Termination>, Fault> {
         match contract {
             | ExternalContract::SaveEnvironment => {
                 if call_result != Some(Type::I32) || !save_arguments(&self.argument_types) {
                     return Err(UbKind::SignatureMismatch.into());
                 }
-                self.save_environment(self.arguments[0])?;
+                let saves_mask = match (self.argument_types.as_slice(), self.arguments.get(1)) {
+                    | ([_, Type::I32], Some(RuntimeValue::Int(flag))) =>
+                        flag & u128::from(u32::MAX) != 0,
+                    | ([_, Type::I32], _) => return Err(UbKind::PoisonInHostCall.into()),
+                    | ([_], _) => name == "setjmp" && host.setjmp_saves_signal_mask(),
+                    | _ => false,
+                };
+                let mask = host.signal_mask().filter(|_| saves_mask);
+                self.save_environment(self.arguments[0], mask)?;
                 if let Some(result) = result {
                     self.set(result, RuntimeValue::Int(0));
                 }
-                Ok(())
+                Ok(None)
             },
             | ExternalContract::RestoreEnvironment => {
                 if call_result.is_some() || self.argument_types.as_slice() != [Type::Ptr, Type::I32]
@@ -83,7 +115,7 @@ impl Machine<'_, '_, '_> {
                 let RuntimeValue::Int(value) = self.arguments[1] else {
                     return Err(UbKind::PoisonInHostCall.into());
                 };
-                self.restore_environment(self.arguments[0], value)
+                self.restore_environment(self.arguments[0], value, host)
             },
             | ExternalContract::StackPointer => {
                 if call_result != Some(Type::Ptr) || !self.argument_types.is_empty() {
@@ -96,24 +128,27 @@ impl Machine<'_, '_, '_> {
                     };
                     self.set(result, RuntimeValue::Ptr(pointer));
                 }
-                Ok(())
+                Ok(None)
             },
             | ExternalContract::ReturnsTwice => Err(Fault::Unsupported(Unsupported::ReturnsTwice)),
         }
     }
 
     /// Records the executing frame and its position after the current call
-    /// in the buffer at `buffer`.
-    fn save_environment(&mut self, buffer: RuntimeValue) -> Result<(), Fault> {
+    /// in the buffer at `buffer`, and the signal mask `mask` when the call
+    /// saves it.
+    fn save_environment(&mut self, buffer: RuntimeValue, mask: Option<u64>) -> Result<(), Fault> {
         let frame = *self.frame();
+        let saved = if mask.is_some() { MASK_SAVED } else { 0 };
         let words: [u64; JMP_BUF_WORDS] = [
             frame.activation,
-            word(self.frames.len() - 1),
+            word(self.frames.len() - 1) | saved,
             word(frame.block.index()),
             word(frame.next),
             word(self.dynamic_slots.len()),
         ];
-        for (index, word) in words.into_iter().enumerate() {
+        let mask = mask.map(|mask| (MASK_WORD, mask));
+        for (index, word) in words.into_iter().enumerate().chain(mask) {
             let address = self.word(buffer, index);
             self.memory.store(
                 Type::I64,
@@ -126,23 +161,60 @@ impl Machine<'_, '_, '_> {
     }
 
     /// Returns from the `setjmp` that filled `buffer` again, with `value`
-    /// or 1 for 0, discarding the frames called since.
-    fn restore_environment(&mut self, buffer: RuntimeValue, value: u128) -> Result<(), Fault> {
+    /// or 1 for 0, discarding the frames called since. A saved signal mask
+    /// is restored before the jump or after it, as the host's C library
+    /// does, and the pending signals it unblocks are delivered: one may end
+    /// the program. Handlers entered before the jump leave the call to run
+    /// again when they return, as their frames return into `siglongjmp`.
+    fn restore_environment(
+        &mut self,
+        buffer: RuntimeValue,
+        value: u128,
+        host: &mut dyn Host,
+    ) -> Result<Option<Termination>, Fault> {
         let mut words = [0_usize; JMP_BUF_WORDS];
         for (index, word) in words.iter_mut().enumerate() {
             *word = self.load_word(buffer, index)?;
         }
         let [activation, depth, block, next, mark] = words;
+        let flag = usize::try_from(MASK_SAVED).expect("a 64-bit host");
+        let blocked = if depth & flag == 0 {
+            None
+        } else {
+            Some(self.load_word(buffer, MASK_WORD)?)
+        };
         let saved = Saved {
             activation,
-            depth,
+            depth: depth & !flag,
             block,
             next,
             mark,
         };
-        self.resume(saved, value, |inst| {
-            matches!(inst, InstData::Call { .. } | InstData::CallIndirect { .. })
-        })
+        if let Some(blocked) = blocked
+            && host.restores_signal_mask_before_jump()
+        {
+            let caller = self.frames.len() - 1;
+            if let Some(termination) = self.signal_handler_returned(word(blocked), host)? {
+                return Ok(Some(termination));
+            }
+            if self.frames.len() > caller + 1 {
+                self.frames[caller].next -= 1;
+                return Ok(None);
+            }
+            return self.resume(saved, value, saving_call).map(|()| None);
+        }
+        self.resume(saved, value, saving_call)?;
+        let Some(blocked) = blocked else {
+            return Ok(None);
+        };
+        // A jump out of a function the C library called is refused when
+        // that call notices it; a handler entered here would hide it.
+        if let Some(Callback::Waiting(floor)) = self.callback
+            && self.frames.len() <= floor
+        {
+            return Err(Fault::Unsupported(Unsupported::CallbackEscape));
+        }
+        self.signal_handler_returned(word(blocked), host)
     }
 
     /// Runs `sjlj_setjmp`: records the executing frame and its position
@@ -255,6 +327,8 @@ impl Machine<'_, '_, '_> {
         let frame = self.frames.last_mut().expect("the saving frame is live");
         frame.block = block;
         frame.next = next;
+        // An `abort` of this frame that waited for its handlers is over.
+        frame.abort_raised = false;
         let value = if value & u128::from(u32::MAX) == 0 {
             1
         } else {
@@ -290,6 +364,11 @@ struct Saved {
     block:      usize,
     next:       usize,
     mark:       usize,
+}
+
+/// Whether `inst` is a call, which a `setjmp`-family function's is.
+const fn saving_call(inst: &InstData) -> bool {
+    matches!(inst, InstData::Call { .. } | InstData::CallIndirect { .. })
 }
 
 /// Whether `types` are the arguments of a `setjmp`-family call on an x86-64

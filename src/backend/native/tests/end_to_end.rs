@@ -124,6 +124,7 @@ fn interpret(module: &Module<'_>, target: Target) -> Result<Run, String> {
         | Termination::Returned(_) => 0,
         | Termination::Exited(status) => status,
         | Termination::Aborted => 134,
+        | Termination::Signaled(signal) => 128 + signal,
     };
     Ok(Run {
         status,

@@ -1,0 +1,37 @@
+sema-extension-pedantic-clang.c:4:36: warning: 'arithmetic on a pointer to void' is a GNU extension [-Wpedantic]
+    4 | void *loud_arith(void *p) { return p + 1; }
+      |                                    ^~~~~
+sema-extension-pedantic-clang.c:8:44: warning: 'cast to union' is a GNU extension [-Wpedantic]
+    8 | union cast_union loud_cast(int i) { return (union cast_union)i; }
+      |                                            ^~~~~~~~~~~~~~~~~~~
+sema-extension-pedantic-clang.c:12:7: warning: 'conversion between function and void pointers' is a GNU extension [-Wpedantic]
+   12 | void *loud_conversion = __extension__ function;
+      |       ^~~~~~~~~~~~~~~
+sema-extension-pedantic-clang.c:16:77: warning: expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+   16 | struct member_widths { __extension__ int quiet : (int)(1.5 * 2); int loud : (int)(1.5 * 2); };
+      |                                                                             ^~~~~~~~~~~~~~
+sema-extension-pedantic-clang.c:18:1: warning: '_Static_assert' is a C11 extension [-Wc11-extensions]
+   18 | _Static_assert((int)(1.0 + 1), "loud");
+      | ^~~~~~~~~~~~~~
+sema-extension-pedantic-clang.c:18:16: warning: expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+   18 | _Static_assert((int)(1.0 + 1), "loud");
+      |                ^~~~~~~~~~~~~~
+sema-extension-pedantic-clang.c:22:39: warning: comparison of address of 'object' not equal to a null pointer is always true [-Wtautological-pointer-compare]
+   22 | __extension__ enum { quiet_address = &object != 0 };
+      |                                       ^~~~~~    ~
+sema-extension-pedantic-clang.c:26:76: warning: ordered comparison of function pointers [-Wordered-compare-function-pointers]
+   26 | int loud_order(void (*f)(void), void (*g)(void)) { return __extension__ (f < g); }
+      |                                                                          ~ ^ ~
+sema-extension-pedantic-clang.c:28:27: warning: 'typedef redefinition' is a C11 extension [-Wtypedef-redefinition]
+   28 | __extension__ typedef int loud_typedef;
+      |                           ^~~~~~~~~~~~
+sema-extension-pedantic-clang.c:30:52: warning: 'structure with a flexible array member nested in a structure' is a GNU extension [-Wpedantic]
+   30 | __extension__ struct loud_nested { struct flexible f; int z; };
+      |                                                    ^
+sema-extension-pedantic-clang.c:31:37: warning: expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+   31 | __extension__ static int loud_bound[(int)(1.0 + 1)];
+      |                                     ^~~~~~~~~~~~~~
+sema-extension-pedantic-clang.c:34:45: warning: 'flexible array member in a union' is a GNU extension [-Wpedantic]
+   34 | union loud_union { int n; __extension__ int a[]; };
+      |                                             ^
+12 warnings generated.

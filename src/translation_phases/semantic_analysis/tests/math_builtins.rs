@@ -34,9 +34,14 @@ fn math_builtins_have_all_c99_real_precision_signatures() {
         Target::WindowsGnu,
         Target::WindowsMsvc,
     ] {
+        // GCC's aliases designate the library functions; Clang's have
+        // no type outside a call ("builtin functions must be directly
+        // called", in `__typeof__` too).
         with_configuration(
             &source,
-            crate::configuration::CompilerConfiguration::default().with_target(target),
+            crate::configuration::CompilerConfiguration::default()
+                .with_target(target)
+                .with_compiler_identity(crate::configuration::CompilerIdentity::Gcc),
             |context, unit| {
                 assert_eq!(
                     unit.errors,

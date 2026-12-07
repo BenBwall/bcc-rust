@@ -799,10 +799,17 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
             .flatten();
         let name = runtime.unwrap_or(name);
         if let Some(Symbol::Function(func)) = self.module.symbol(name) {
-            // An internal C function can use a library spelling without
-            // being that library function. Do not redirect a builtin alias
-            // to that unrelated definition (C99 §7.1.3p1; GNU extension).
-            if runtime.is_some() && self.module.function(func).linkage == IrLinkage::Internal {
+            // A builtin alias names the symbol of its library function, so
+            // where the unit keeps an internal function of that spelling
+            // the call reaches it, as the assembler binds GCC's and Clang's
+            // `call fprintf_unlocked` to the local symbol (C99 §7.1.3p1;
+            // GNU extension: GCC manual, "Other Builtins"). The alias is
+            // called with the builtin's own type, which a definition of
+            // another one cannot take.
+            if runtime.is_some()
+                && self.module.function(func).linkage == IrLinkage::Internal
+                && self.signature_for_binding(binding)? != self.module.function(func).signature
+            {
                 return Err(LoweringErrorKind::Unsupported(Construct::Builtin));
             }
             // A `weakref` left this symbol weak, and this use is a reference
@@ -830,7 +837,18 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
             let signature = self.signature_of([], result, true, vectors, self.tables)?;
             self.module.intern(signature)
         } else {
-            self.signature_for_binding(binding)?
+            // The symbol has its definition's signature, whichever binding
+            // declares it first: an inline-only body is not declared ahead
+            // of the calls, and a call through the `int ()` an implicit
+            // declaration gave passes the definition's parameters (C99
+            // §6.5.2.2p6, pp. 71-72; PDF pp. 83-84; §6.7.4p6, pp. 112-113;
+            // PDF pp. 124-125). An emitted definition declares it first.
+            let definition = self
+                .sema
+                .entity(binding)
+                .and_then(|entity| entity.function)
+                .unwrap_or(binding);
+            self.signature_for_binding(definition)?
         };
         let func = self
             .module

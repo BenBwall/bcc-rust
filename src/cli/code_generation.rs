@@ -810,6 +810,8 @@ fn interpret(
             | Termination::Returned(_) => 0,
             | Termination::Exited(status) => status,
             | Termination::Aborted => ABORT_STATUS,
+            // As a shell reports a process a signal killed.
+            | Termination::Signaled(signal) => 128 + signal,
         },
         | Err(trap) => {
             report_stderr(format_args!(

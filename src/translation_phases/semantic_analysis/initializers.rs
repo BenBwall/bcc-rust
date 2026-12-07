@@ -34,6 +34,10 @@ use super::{
     SemanticErrorKind,
     Subobject,
     WideStore,
+    comma_initializers::{
+        CommaSite,
+        GccComma,
+    },
     compiler_wording::VoidUse,
     errors::InitializedObject,
     expressions::{
@@ -806,11 +810,16 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             );
         }
         if let Some(literal) = literal.or(converted) {
-            self.check_static_compound_literal(e, literal);
+            self.check_static_compound_literal(e, literal, root);
         } else if static_storage && let Some((cast, member)) = self.union_cast(e) {
             self.check_static_union_cast(e, cast, member);
         } else if static_storage {
-            self.check_static_initializer(target, info, e, site.bits);
+            let comma = if root {
+                CommaSite::Root
+            } else {
+                CommaSite::Element
+            };
+            self.check_static_initializer(target, info, e, site.bits, comma);
         }
     }
 
@@ -845,21 +854,35 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         info: super::ExpressionInfo<'tu>,
         e: &'tu Expression<'tu>,
         bits: Option<BitRange>,
+        site: CommaSite,
     ) {
         if self.named_constant_initializer(target, info, e) {
             return;
         }
         self.report_exceptional_initializer(e, info);
-        if self.gcc_refuses_comma_initializer(e) {
-            self.error(
+        match self.gcc_comma_initializer(target, info, e, site) {
+            | GccComma::Absent => self.check_static_value(target, info, e, bits),
+            | GccComma::Refused => self.error(
                 SemanticErrorKind::NonConstantInitializer,
                 e.source_vectors,
                 None,
                 None,
-            );
-            return;
+            ),
+            // GCC's report of the comma follows its check of the value.
+            | GccComma::Taken(value) => {
+                let errors = self.semantic_errors;
+                if let Some(value) = value {
+                    let info = self.expression_info(value);
+                    self.check_static_value(target, info, value, bits);
+                }
+                if self.semantic_errors == errors {
+                    self.gcc_pedantic_comma("initializer element is not constant", e);
+                }
+            },
+            | GccComma::Folded =>
+                self.gcc_pedantic_comma("initializer element is not a constant expression", e),
+            | GccComma::Reported => {},
         }
-        self.check_static_value(target, info, e, bits);
     }
 
     /// Checks the cast to a union type `cast`, inside the static
@@ -917,7 +940,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 None,
             );
         } else if literal {
-            self.check_static_compound_literal(operand, inner);
+            self.check_static_compound_literal(operand, inner, false);
         } else {
             let info = self.expression_info(operand);
             if !self.named_constant_initializer(member, info, operand) {
@@ -1399,19 +1422,38 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         &mut self,
         e: &'tu Expression<'tu>,
         literal: &'tu Expression<'tu>,
+        root: bool,
     ) {
+        // A literal whose list was refused has no plan, and GCC says no
+        // more about it.
+        let refused = matches!(
+            literal.kind,
+            ExpressionType::CompoundLiteral { initializer, .. }
+                if self.initializers.plan(initializer).is_none()
+        );
         // C23 §6.6p9: a `constexpr` literal is a compound literal constant.
-        if !self.context.configuration.folds_compound_literals()
+        if !refused
+            && !self.context.configuration.folds_compound_literals()
             && self.constant_place(literal).is_none()
         {
-            self.context.report_extension(
+            self.report_extension(
                 crate::configuration::Feature::ConstantCompoundLiteral,
                 "compound literal as a constant initializer",
                 e.source_vectors,
             );
         }
         if let ExpressionType::CompoundLiteral { initializer, .. } = literal.kind {
-            self.check_static_plan(initializer);
+            // GCC read a block's scalar literal as no constant, and judges
+            // its value as the static object's own initializer.
+            let block_scalar = root
+                && self.scopes[self.scope].kind != ScopeKind::File
+                && self.scalar_type(self.expression_info(literal).ty);
+            let site = if block_scalar {
+                CommaSite::BlockLiteral
+            } else {
+                CommaSite::Element
+            };
+            self.check_static_plan(initializer, site);
         }
     }
 
@@ -1449,14 +1491,14 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             };
             self.error(kind, e.source_vectors, None, None);
         } else if !gcc {
-            self.context.report_extension(
+            self.report_extension(
                 crate::configuration::Feature::ArrayCompoundLiteral,
                 "array initialized from a compound literal",
                 e.source_vectors,
             );
         }
         if static_storage {
-            self.check_static_compound_literal(e, literal);
+            self.check_static_compound_literal(e, literal, false);
         }
         let ty = match self.types.nodes[target.index] {
             | TypeKind::Array(element, ArrayBound::Incomplete) => self
@@ -1681,7 +1723,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// Whether values of types `a` and `b` have compatible types, atomic
     /// and other qualifiers aside.
     /// C99: §6.2.7 paragraph 1, p. 37; PDF p. 49.
-    fn compatible_value(&mut self, a: TypeId, b: TypeId) -> bool {
+    pub(super) fn compatible_value(&mut self, a: TypeId, b: TypeId) -> bool {
         let [a, b] = [a, b].map(|ty| self.types.non_atomic(ty).unqualified());
         self.types.composite(a, b).is_some()
     }
@@ -1853,7 +1895,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// of a compound literal's `initializer` stores, and descends into the
     /// compound literals it copies. A literal without a plan was rejected,
     /// with its own diagnostics, or is unmodeled and refused by lowering.
-    fn check_static_plan(&mut self, initializer: &'tu Initializer<'tu>) {
+    fn check_static_plan(&mut self, initializer: &'tu Initializer<'tu>, site: CommaSite) {
         let Some(&plan) = self.initializers.plan(initializer) else {
             return;
         };
@@ -1867,7 +1909,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 } => {
                     let e = plan.values[value.0 as usize].expression;
                     let info = self.expression_info(e);
-                    self.check_static_initializer(destination.ty, info, e, bit_field);
+                    self.check_static_initializer(destination.ty, info, e, bit_field, site);
                 },
                 | InitOperation::Copy {
                     value, destination, ..
@@ -1879,12 +1921,18 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         self.whole_compound_literal(destination.ty, e, Peel::Parentheses)
                         && let ExpressionType::CompoundLiteral { initializer, .. } = nested.kind
                     {
-                        self.check_static_plan(initializer);
+                        self.check_static_plan(initializer, CommaSite::Element);
                     } else if let Some((cast, member)) = self.union_cast(e) {
                         self.check_static_union_cast(e, cast, member);
                     } else {
                         let info = self.expression_info(e);
-                        self.check_static_initializer(destination.ty, info, e, None);
+                        self.check_static_initializer(
+                            destination.ty,
+                            info,
+                            e,
+                            None,
+                            CommaSite::Element,
+                        );
                     }
                 },
                 | InitOperation::Zero { .. }
@@ -1944,9 +1992,18 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     // array, which C forbids (C99 §6.7.5.2p1, p. 116; PDF
                     // p. 128; N3220 §6.7.11p4).
                     // GNU extension: GCC manual, "Arrays of Length Zero".
+                    // GCC refuses it only while its `pedantic` flag is set
+                    // (`complete_array_type` in `c-common.cc`), so neither
+                    // without `-pedantic` nor inside `__extension__`, which
+                    // clears the flag over its operand or the declaration
+                    // it marks. A pragma that silences the `-Wpedantic`
+                    // reports leaves the flag set, and the refusal with it.
                     if self.context.configuration.compiler_extensions()
                         && self.context.configuration.compiler_identity().rules()
                             == crate::configuration::RuleSet::Gcc
+                        && self
+                            .context
+                            .gcc_pedantic_at(initializer.source_vectors, self.under_extension())
                     {
                         // Though GCC 14's words here are its own.
                         self.compiler_refusal(
@@ -1955,7 +2012,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         );
                         return Err((self.types.unknown(), None));
                     }
-                    self.context.report_extension(
+                    self.report_extension(
                         crate::configuration::Feature::ZeroLengthArrays,
                         "zero-length array",
                         initializer.source_vectors,
@@ -2410,7 +2467,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             );
             return;
         }
-        self.context.report_extension(
+        self.report_extension(
             crate::configuration::Feature::FlexibleArrayInitializers,
             "flexible array initialization",
             source,

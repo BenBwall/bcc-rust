@@ -16,7 +16,6 @@ use super::{
     RuntimeValue,
     Type,
     UbKind,
-    Unsupported,
 };
 use crate::{
     float_parsing::{
@@ -47,16 +46,19 @@ pub(super) fn provides(name: &str) -> bool {
     )
 }
 
+/// Runs a complex function the host provides: what it returns and the
+/// `errno` it sets, or zero. Only `cabs` and `carg` set one.
 pub(super) fn call(
     call: HostCall<'_>,
     memory: &mut Memory<'_>,
     target: Target,
     long_double: Type,
-) -> Option<Result<HostReturn, Fault>> {
+) -> Option<Result<(HostReturn, i32), Fault>> {
     if let Some(operation) = basic(call.name, long_double) {
         return Some(evaluate_basic(call, memory, operation));
     }
-    provides(call.name).then(|| evaluate(call, memory, target, long_double))
+    provides(call.name)
+        .then(|| evaluate(call, memory, target, long_double).map(|returned| (returned, 0)))
 }
 
 /// A `<complex.h>` function of one complex argument.
@@ -93,7 +95,10 @@ fn basic(name: &str, long_double: Type) -> Option<(Basic, Type)> {
 
 /// `conj`, `cproj`, `cabs` and `carg` in each precision. The value arrives
 /// behind a pointer or as the target's scalar parts after the result area;
-/// a complex result is written to that area in memory order.
+/// a complex result is written to that area in memory order. glibc's
+/// `cabs` is its `hypot` and its `carg` its `atan2`, wrappers included, so
+/// they set `errno` as those do: `ERANGE` for a result that overflows, or
+/// an argument that underflows to zero.
 /// C99: §7.3.8.1, p. 178; PDF p. 190 (`cabs`); §7.3.9.1, p. 179; PDF p. 191
 /// (`carg`); §7.3.9.3-§7.3.9.4, pp. 179-180; PDF pp. 191-192 (`conj`,
 /// `cproj`).
@@ -101,7 +106,7 @@ fn evaluate_basic(
     call: HostCall<'_>,
     memory: &mut Memory<'_>,
     (operation, precision): (Basic, Type),
-) -> Result<HostReturn, Fault> {
+) -> Result<(HostReturn, i32), Fault> {
     if call.args.iter().any(|value| value.is_poison()) {
         return Err(UbKind::PoisonInHostCall.into());
     }
@@ -149,17 +154,31 @@ fn evaluate_basic(
         | ([Type::I64], [RuntimeValue::Int(bits)]) if precision == Type::F32 => split(*bits),
         | _ => return Err(UbKind::SignatureMismatch.into()),
     };
-    let value = match (operation, real, imaginary) {
-        | (Basic::Abs | Basic::Arg, RuntimeValue::F80(_), _) =>
-            return Err(Fault::Unsupported(Unsupported::WideFloat)),
-        | (Basic::Abs, RuntimeValue::F32(x), RuntimeValue::F32(y)) =>
-            RuntimeValue::F32(super::math::native::hypotf(x, y)),
-        | (Basic::Abs, RuntimeValue::F64(x), RuntimeValue::F64(y)) =>
-            RuntimeValue::F64(super::math::native::hypot(x, y)),
-        | (Basic::Arg, RuntimeValue::F32(x), RuntimeValue::F32(y)) =>
-            RuntimeValue::F32(super::math::native::atan2f(y, x)),
-        | (Basic::Arg, RuntimeValue::F64(x), RuntimeValue::F64(y)) =>
-            RuntimeValue::F64(super::math::native::atan2(y, x)),
+    let (value, errno) = match (operation, real, imaginary) {
+        | (Basic::Abs, RuntimeValue::F80(x), RuntimeValue::F80(y)) =>
+            super::math::extended_hypot(x, y, memory)?,
+        | (Basic::Arg, RuntimeValue::F80(x), RuntimeValue::F80(y)) =>
+            super::math::extended_atan2(y, x, memory)?,
+        | (Basic::Abs, RuntimeValue::F32(x), RuntimeValue::F32(y)) => {
+            let (value, errno) =
+                super::math::native::with_errno(|| super::math::native::hypotf(x, y));
+            (RuntimeValue::F32(value), errno)
+        },
+        | (Basic::Abs, RuntimeValue::F64(x), RuntimeValue::F64(y)) => {
+            let (value, errno) =
+                super::math::native::with_errno(|| super::math::native::hypot(x, y));
+            (RuntimeValue::F64(value), errno)
+        },
+        | (Basic::Arg, RuntimeValue::F32(x), RuntimeValue::F32(y)) => {
+            let (value, errno) =
+                super::math::native::with_errno(|| super::math::native::atan2f(y, x));
+            (RuntimeValue::F32(value), errno)
+        },
+        | (Basic::Arg, RuntimeValue::F64(x), RuntimeValue::F64(y)) => {
+            let (value, errno) =
+                super::math::native::with_errno(|| super::math::native::atan2(y, x));
+            (RuntimeValue::F64(value), errno)
+        },
         | (Basic::Abs | Basic::Arg, ..) => return Err(UbKind::SignatureMismatch.into()),
         | (Basic::Conj | Basic::Proj, real, imaginary) => {
             let infinite = |value: RuntimeValue| match value {
@@ -206,10 +225,10 @@ fn evaluate_basic(
             memory.store(precision, real, result, Align::BYTE)?;
             let second = memory.ptr_add(result, RuntimeValue::Int(stride), false);
             memory.store(precision, imaginary, second, Align::BYTE)?;
-            return Ok(HostReturn::Value(None));
+            return Ok((HostReturn::Value(None), 0));
         },
     };
-    Ok(HostReturn::Value(Some(value)))
+    Ok((HostReturn::Value(Some(value)), errno))
 }
 
 #[expect(
@@ -229,11 +248,6 @@ fn evaluate(
         | "__multc3" | "__divtc3" => Type::F128,
         | _ => long_double,
     };
-    // The x87 helpers' recovery of infinite results from NaN parts is not
-    // modelled; component extraction reads the parts directly.
-    if precision == Type::F80 && helper {
-        return Err(Fault::Unsupported(Unsupported::WideFloat));
-    }
     if call.args.iter().any(|value| value.is_poison()) {
         return Err(UbKind::PoisonInHostCall.into());
     }
@@ -277,6 +291,26 @@ fn evaluate(
                 );
                 [RuntimeValue::F64(pair[0]), RuntimeValue::F64(pair[1])]
             },
+            // libgcc's `__mulxc3` and `__divxc3`, as the software library
+            // folds a `long double _Complex` constant.
+            | (
+                [
+                    RuntimeValue::F80(a),
+                    RuntimeValue::F80(b),
+                    RuntimeValue::F80(c),
+                    RuntimeValue::F80(d),
+                ],
+                Type::F80,
+            ) => {
+                let part = crate::float_parsing::LongDouble::from_x87;
+                let pair = crate::float_parsing::LongDouble::complex_arithmetic(
+                    [part(*a), part(*b)],
+                    [part(*c), part(*d)],
+                    if call.name.starts_with("__div") { 3 } else { 2 },
+                    3,
+                );
+                pair.map(|part| RuntimeValue::F80(part.to_x87()))
+            },
             | (
                 [
                     RuntimeValue::F128(a),
@@ -298,9 +332,15 @@ fn evaluate(
             | _ => return Err(UbKind::SignatureMismatch.into()),
         };
         for (index, value) in pair.into_iter().enumerate() {
+            // x87 parts are 16 bytes apart in memory.
+            let stride = if precision == Type::F80 {
+                16
+            } else {
+                u128::from(precision.bytes())
+            };
             let address = memory.ptr_add(
                 call.args[0],
-                RuntimeValue::Int(index as u128 * u128::from(precision.bytes())),
+                RuntimeValue::Int(index as u128 * stride),
                 false,
             );
             memory.store(precision, value, address, Align::BYTE)?;

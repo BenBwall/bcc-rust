@@ -27,6 +27,10 @@ pub(crate) enum Termination {
     ///
     /// C99: §7.20.4.1, p. 315; PDF p. 327.
     Aborted,
+    /// The program raised this signal, whose default action ended it.
+    ///
+    /// C99: §7.14.2.1, p. 248; PDF p. 260.
+    Signaled(i32),
 }
 
 /// The bounds a run may not exceed.

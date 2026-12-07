@@ -96,7 +96,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 if self.context.configuration.folds_exceptional_constants() {
                     self.report_folded_constant(expression);
                 } else {
-                    self.context.report_extension(
+                    self.report_extension(
                         crate::configuration::Feature::ConstantFolding,
                         "folded integer constant expression",
                         expression.source_vectors,

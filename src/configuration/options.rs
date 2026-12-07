@@ -231,6 +231,27 @@ impl CompilerConfiguration {
         }
     }
 
+    /// Whether the command line sets GCC's `pedantic` flag, the variable of
+    /// its `-Wpedantic`: the last of `-pedantic`, `-Wpedantic`,
+    /// `-pedantic-errors` and `-Werror=pedantic`, which set it, and
+    /// `-Wno-pedantic`, which clears it. GCC's front end asks the flag
+    /// itself where it decides what a construct means: `digest_init` in
+    /// `c-typeck.cc` takes a comma that heads a static initializer only
+    /// while it is set, and `complete_array_type` in `c-common.cc` refuses
+    /// `int a[] = {};` only then.
+    pub(crate) const fn gcc_pedantic_flag(self) -> bool {
+        !matches!(self.extension_policy, ExtensionPolicy::Allow) || self.werror_pedantic().is_some()
+    }
+
+    /// Whether the command line classified GCC's `-Wpedantic` reports as
+    /// errors, by `-pedantic-errors` or `-Werror=pedantic` with no
+    /// `-Wno-error=pedantic` after it. A later `-Wno-pedantic` clears the
+    /// flag and leaves the class, which holds again once a pragma has set
+    /// the flag (`control_warning_option` in GCC 14's `opts-common.cc`).
+    pub(crate) const fn gcc_pedantic_error_class(self) -> bool {
+        self.pedantic_as_error || matches!(self.werror_pedantic, Some(true))
+    }
+
     /// Whether `-pedantic-errors` appeared on the command line.
     pub(crate) const fn pedantic_errors(self) -> bool {
         self.pedantic_errors
