@@ -54,37 +54,54 @@ impl Lexer<'_, '_, '_, '_> {
 /// is lexed as a line of its own, so a comment on one marks only a token
 /// of the same line, and the `#` of a directive takes the mark of a
 /// comment before it. Sorted, as `comments` is.
+///
+/// One pass: the line a comment is on is read once, and a comment that a
+/// search before it already passed over shares its token, so a run of
+/// comments costs no more than the entries it spans.
 pub(in crate::translation_phases::preprocessor_tokenizer) fn marked_entries(
     entries: &[Entry],
     comments: &[u32],
     mut mark: impl FnMut(u32),
 ) {
     use PreprocessorTokenType as T;
+    // Entries before `read` are read: whether the line so far began with
+    // a token, and whether that token is a directive's `#`.
+    let mut read = 0;
+    let mut line_begun = false;
+    let mut directive = false;
+    // The latest search in each mode, outside a directive and in one:
+    // from where, and the entry it stopped at (`entries.len()` at the
+    // end). Every entry between the two is one the search skips.
+    let mut searches = [None::<(usize, usize)>; 2];
     let mut last = None;
     for &comment in comments {
         let comment = comment as usize;
-        // The first token of the comment's line says whether a directive
-        // holds it.
-        let line = entries[..comment]
-            .iter()
-            .rposition(|entry| entry.kind == Some(T::Newline))
-            .map_or(0, |newline| newline + 1);
-        let directive = entries[line..comment]
-            .iter()
-            .find(|entry| !matches!(entry.kind, None | Some(T::Whitespace)))
-            .is_some_and(|entry| entry.kind == Some(T::Hash));
-        let next = entries[comment..]
-            .iter()
-            .position(|entry| match entry.kind {
-                | None | Some(T::Whitespace) => false,
-                | Some(T::Newline) => directive,
-                | Some(_) => true,
-            })
-            .map(|offset| comment + offset)
-            .filter(|&next| entries[next].kind != Some(T::Newline));
-        if let Some(next) = next
-            && last != Some(next)
-        {
+        for entry in &entries[read..comment] {
+            match entry.kind {
+                | Some(T::Newline) => (line_begun, directive) = (false, false),
+                | None | Some(T::Whitespace) => {},
+                | Some(kind) if !line_begun => (line_begun, directive) = (true, kind == T::Hash),
+                | Some(_) => {},
+            }
+        }
+        read = comment;
+        let search = &mut searches[usize::from(directive)];
+        let next = match *search {
+            | Some((from, to)) if (from..=to).contains(&comment) => to,
+            | _ => {
+                let to = entries[comment..]
+                    .iter()
+                    .position(|entry| match entry.kind {
+                        | None | Some(T::Whitespace) => false,
+                        | Some(T::Newline) => directive,
+                        | Some(_) => true,
+                    })
+                    .map_or(entries.len(), |offset| comment + offset);
+                *search = Some((comment, to));
+                to
+            },
+        };
+        if next < entries.len() && entries[next].kind != Some(T::Newline) && last != Some(next) {
             last = Some(next);
             mark(u32::try_from(next).expect("entry indices fit u32"));
         }
