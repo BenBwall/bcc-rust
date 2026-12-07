@@ -392,7 +392,7 @@ fn x86(inst: MInst) -> (Vec<(Reg, Access)>, Flags) {
         | MInst::Int3
         | MInst::Mfence => Flags::Untouched,
         | MInst::Jcc { .. } => Flags::Read,
-        | MInst::JmpIndirect { target, .. } => {
+        | MInst::JmpIndirect { target, .. } | MInst::JmpTable { target, .. } => {
             at.reg(target, Read);
             Flags::Untouched
         },
@@ -779,6 +779,7 @@ fn forms() -> Vec<MInst> {
             not_taken: MBlock::new(2),
         }),
         JmpIndirect => [MInst::JmpIndirect { target: v(), dests: 0 }],
+        JmpTable => [MInst::JmpTable { target: v(), table: 0 }],
         ThreadPointer => [MInst::ThreadPointer { dst: v() }],
         TlsLea => [TlsOffset::Thread, TlsOffset::Module].map(|offset| MInst::TlsLea {
             dst: v(),

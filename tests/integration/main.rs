@@ -47,6 +47,7 @@ mod math_builtins_cli;
 mod mingw_target_macros;
 mod ms_bitfields;
 mod msvc;
+mod native_jump_tables;
 mod native_runner;
 mod native_section_parity;
 mod native_shared_libraries;

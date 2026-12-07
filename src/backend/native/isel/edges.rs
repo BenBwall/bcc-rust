@@ -12,8 +12,7 @@
 //! Efficiency", CGO 2009, Algorithm 1). Constant and address arguments are
 //! materialized last, since they read no register.
 //!
-//! A `switch` becomes a chain of compares, one block per case; on an
-//! `i128` each case compares the low half and then the high half.
+//! `switch` is in `switch.rs`.
 //!
 //! An `indirect_br` (GNU extension: GCC "Labels as Values") becomes
 //! `jmpq *reg`. Its edges cannot get blocks of their own, since the
@@ -29,20 +28,14 @@
 use super::{
     Selector,
     ValueKind,
-    immediate,
-    mask,
-    width,
 };
 use crate::{
     backend::native::{
         mir::{
-            Cond,
             MBlock,
             MInst,
-            Operand,
             Reg,
             VReg,
-            Width,
         },
         support::Construct,
     },
@@ -189,14 +182,14 @@ impl Selector<'_, '_, '_> {
     }
 
     /// The copies of an edge, then a `jmp` to its block.
-    fn jump(&mut self, dest: BlockCall) {
+    pub(super) fn jump(&mut self, dest: BlockCall) {
         self.edge_copies(dest);
         let target = self.target_block(dest);
         self.emit(MInst::Jmp { target });
     }
 
     /// The machine block an edge's IR block starts.
-    fn target_block(&self, dest: BlockCall) -> MBlock {
+    pub(super) fn target_block(&self, dest: BlockCall) -> MBlock {
         let (block, _) = self.body.block_call(dest);
         self.block_map[block.index()].expect("an edge from reachable code reaches its target")
     }
@@ -218,7 +211,7 @@ impl Selector<'_, '_, '_> {
     }
 
     /// Fills the edge blocks [`Self::edge_target`] created.
-    fn fill_edges(&mut self, pending: &[(MBlock, BlockCall)]) {
+    pub(super) fn fill_edges(&mut self, pending: &[(MBlock, BlockCall)]) {
         let current = self.current;
         for &(block, dest) in pending {
             self.current = block;
@@ -296,115 +289,6 @@ impl Selector<'_, '_, '_> {
             },
         }
     }
-
-    /// A `switch` as a chain of compares against each case, one block per
-    /// case, ending in a jump to the default.
-    fn switch(&mut self, value: Value, default: BlockCall, cases: crate::ir::CaseList) {
-        let ty = self.ty(value);
-        let body = self.body;
-        if ty == Type::I128 {
-            self.wide_switch(value, default, cases);
-            return;
-        }
-        if let ValueKind::Const(bits) = self.kind(value) {
-            let dest = body
-                .switch_cases(cases)
-                .find(|&(case, _)| case_bits(case, ty) == bits)
-                .map_or(default, |(_, dest)| dest);
-            self.jump(dest);
-            return;
-        }
-        let width = width(ty);
-        let scrutinee = self.reg(value);
-        let mut pending = ArenaVec::new_in(self.arena);
-        for (case, dest) in body.switch_cases(cases) {
-            let taken = self.edge_target(dest, &mut pending);
-            let next = self.func.block(self.arena);
-            let bits = case_bits(case, ty);
-            let rhs = match immediate(bits, width) {
-                | Some(imm) => Operand::Imm(imm),
-                | None => {
-                    let reg = self.vreg();
-                    self.constant(reg, bits, ty);
-                    Operand::Reg(reg)
-                },
-            };
-            self.emit(MInst::Cmp {
-                width,
-                lhs: scrutinee,
-                rhs,
-            });
-            self.emit(MInst::Jcc {
-                cond: Cond::E,
-                taken,
-                not_taken: next,
-            });
-            self.current = next;
-        }
-        let otherwise = self.edge_target(default, &mut pending);
-        self.emit(MInst::Jmp { target: otherwise });
-        self.fill_edges(&pending);
-    }
-}
-
-impl Selector<'_, '_, '_> {
-    /// A `switch` on an `i128`: per case, a compare of each half.
-    fn wide_switch(&mut self, value: Value, default: BlockCall, cases: crate::ir::CaseList) {
-        let body = self.body;
-        if let ValueKind::Wide(bits) = self.kind(value) {
-            let dest = body
-                .switch_cases(cases)
-                .find(|&(case, _)| case == bits)
-                .map_or(default, |(_, dest)| dest);
-            self.jump(dest);
-            return;
-        }
-        let (low, high) = self.pair(value);
-        let mut pending = ArenaVec::new_in(self.arena);
-        for (case, dest) in body.switch_cases(cases) {
-            let taken = self.edge_target(dest, &mut pending);
-            let next = self.func.block(self.arena);
-            #[expect(
-                clippy::cast_possible_truncation,
-                reason = "The halves are split here."
-            )]
-            let halves = [(low, case as u64), (high, (case >> 64) as u64)];
-            for (index, (half, bits)) in halves.into_iter().enumerate() {
-                let rhs = match immediate(bits, Width::B64) {
-                    | Some(imm) => Operand::Imm(imm),
-                    | None => {
-                        let reg = self.vreg();
-                        self.constant(reg, bits, Type::I64);
-                        Operand::Reg(reg)
-                    },
-                };
-                self.emit(MInst::Cmp {
-                    width: Width::B64,
-                    lhs: half,
-                    rhs,
-                });
-                if index == 0 {
-                    let high_half = self.func.block(self.arena);
-                    self.emit(MInst::Jcc {
-                        cond:      Cond::Ne,
-                        taken:     next,
-                        not_taken: high_half,
-                    });
-                    self.current = high_half;
-                } else {
-                    self.emit(MInst::Jcc {
-                        cond: Cond::E,
-                        taken,
-                        not_taken: next,
-                    });
-                }
-            }
-            self.current = next;
-        }
-        let otherwise = self.edge_target(default, &mut pending);
-        self.emit(MInst::Jmp { target: otherwise });
-        self.fill_edges(&pending);
-    }
 }
 
 /// Where a labeled block's address leads.
@@ -415,13 +299,4 @@ pub(in crate::backend::native) struct LabelTarget {
     /// The first of the block's incoming registers in
     /// [`Selector::incoming`].
     pub(super) incoming: u32,
-}
-
-/// A case constant's bits at the scrutinee's width.
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "The masked value has at most 64 bits; i128 is refused."
-)]
-fn case_bits(case: u128, ty: Type) -> u64 {
-    (case as u64) & mask(ty)
 }

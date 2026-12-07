@@ -46,7 +46,7 @@ pub(super) fn prepare<'ir>(
     if (target.is_wasm()
         || options.backend == BackEnd::Wasm
         || matches!(options.emit, Some(Emit::Wasm | Emit::Wat)))
-        && let Some(prepared) = wasm(diagnosed, context, arena, target, options)?
+        && let Some(prepared) = wasm(diagnosed, context, arena, target, code, options)?
     {
         return Ok(prepared);
     }
@@ -268,6 +268,7 @@ fn wasm<'ir>(
     context: &Context<'_>,
     arena: &'ir Bump,
     target: Target,
+    code: CodeOptions,
     options: &CodeGeneration,
 ) -> Result<Option<Prepared<'ir>>, Failure<'ir>> {
     let module = &diagnosed.module;
@@ -314,7 +315,7 @@ fn wasm<'ir>(
     }
     let output = if target == Target::Wasm32Wasi {
         wasm::runtime::with_modules(target, |runtime| match runtime {
-            | Ok(runtime) => link_wasm(module, runtime, arena, target, options),
+            | Ok(runtime) => link_wasm(module, runtime, arena, target, code, options),
             | Err(text) => Err(message(
                 arena,
                 format_args!("error: internal error: {text}"),
@@ -322,7 +323,7 @@ fn wasm<'ir>(
             )),
         })
     } else {
-        link_wasm(module, &[], arena, target, options)
+        link_wasm(module, &[], arena, target, code, options)
     }?;
     Ok(Some(Prepared {
         output,
@@ -338,12 +339,13 @@ fn link_wasm<'ir>(
     runtime: &[crate::ir::Module<'_>],
     arena: &'ir Bump,
     target: Target,
+    code: CodeOptions,
     options: &CodeGeneration,
 ) -> Result<Output<'ir>, Failure<'ir>> {
     let mut units = ArenaVec::with_capacity_in(1 + runtime.len(), arena);
     units.push(module);
     units.extend(runtime.iter());
-    let compiled = wasm::compile(&units, 1, target, arena)
+    let compiled = wasm::compile(&units, 1, target, code, arena)
         .map_err(|e| message(arena, format_args!("error: {e}"), FAILURE_STATUS))?;
     Ok(match (options.emit, &options.output_path) {
         | (Some(Emit::Wasm), _) => Output::Binary(arena.alloc_slice_copy(&compiled.bytes)),

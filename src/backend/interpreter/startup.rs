@@ -72,10 +72,11 @@ pub(super) fn order<'a>(
 }
 
 impl Machine<'_, '_, '_> {
-    /// Enters a parameterless constructor or destructor, or the definition
-    /// an alias names.
-    pub(super) fn enter_function(&mut self, func: FuncId) -> Result<(), Trap> {
+    /// Enters a parameterless constructor, or the definition an alias
+    /// names.
+    pub(super) fn enter_constructor(&mut self, func: FuncId) -> Result<(), Trap> {
         let module = self.module;
-        self.enter(module.function(module.function_definition(func)).name, &[])
+        let name = module.function(module.function_definition(func)).name;
+        self.enter(name, &[], super::machine::HostCaller::Constructors)
     }
 }

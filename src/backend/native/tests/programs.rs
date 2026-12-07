@@ -212,6 +212,10 @@ int main(void) {
 }"#,
     },
     Program {
+        name:   "jump_tables",
+        source: concat!(include_str!("switches.c"), include_str!("switches_main.c")),
+    },
+    Program {
         name:   "switches",
         source: r#"int printf(const char *, ...);
 int dense(int x) {

@@ -13,6 +13,7 @@ pub(crate) mod object_coff;
 mod operands;
 mod programs;
 mod selection;
+mod switches;
 
 #[test]
 fn global_reference_collection_has_linear_work() {
@@ -153,6 +154,7 @@ fn with_selection<R>(
             track_sources:          false,
             keep_frame_pointer:     false,
             avx:                    false,
+            jump_tables:            true,
         },
         &scratch,
     )

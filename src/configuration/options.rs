@@ -1182,6 +1182,7 @@ impl CompilerConfiguration {
                 intel_syntax:               false,
                 function_sections:          false,
                 data_sections:              false,
+                no_jump_tables:             false,
             },
             standard,
             gnu: false,
