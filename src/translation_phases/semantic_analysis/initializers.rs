@@ -264,7 +264,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                                 continue;
                             }
                             if let Some(extent) = self.initialize_string(target, e) {
-                                plan.string(e, destination, completion, extent);
+                                plan.string(e, destination, completion, site.string_extent(extent));
                                 if std::ptr::eq(init, initializer) {
                                     count = count.max(extent);
                                 }
@@ -345,7 +345,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                             if let Some((e, extent)) =
                                 self.braced_string(target, list, writes, node)
                             {
-                                plan.string(e, destination, completion, extent);
+                                plan.string(e, destination, completion, site.string_extent(extent));
                                 if std::ptr::eq(init, initializer) {
                                     count = count.max(extent);
                                 }

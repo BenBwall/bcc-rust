@@ -377,6 +377,12 @@ impl<'tu, 's> PlanBuilder<'tu, 's> {
 /// C99: §6.7.3 paragraph 8, p. 109; PDF p. 121 (a subobject has its
 /// containers' qualifiers).
 #[derive(Clone, Copy)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Independent facts of the subobject's place: a flexible array member the initializer \
+              fills, below a subobject of no size, at the end of the object, in its container's \
+              own list; none is a state transition."
+)]
 pub(super) struct Site<'s> {
     /// Absolute byte offset, at the checker's position: the last element of
     /// an open range.
@@ -393,6 +399,10 @@ pub(super) struct Site<'s> {
     /// The subobject is a flexible array member the initializer may fill:
     /// the object's own or, under GCC's rules, a nested one a string fills.
     pub(super) own_flexible:  bool,
+    /// A subobject on the path from the object to this one, this one
+    /// included, has no size ([`Container::empty`]); never for the object
+    /// or its own flexible array member.
+    pub(super) empty:         bool,
     /// Nothing of the object follows the subobject
     /// ([`Analyzer::ends_container`]).
     pub(super) trailing:      bool,
@@ -418,10 +428,22 @@ impl Site<'_> {
             source,
             scalar_source: None,
             own_flexible: false,
+            empty: false,
             trailing: true,
             braced: false,
             context: SourceVectors::default(),
             cl_target: ClTarget::Unknown,
+        }
+    }
+
+    /// The elements a string of `extent` elements fills at the subobject:
+    /// none for a nested flexible array member below a subobject of no
+    /// size, whose string GCC emits none of ([`Container::empty`]).
+    pub(super) fn string_extent(&self, extent: u64) -> u64 {
+        if self.own_flexible && self.empty {
+            0
+        } else {
+            extent
         }
     }
 
@@ -441,8 +463,9 @@ pub(super) struct UnionLink<'s> {
 }
 
 /// A container's position in the plan: its absolute offset, its qualifiers
-/// with its containers', the unions among it and its containers, and whether
-/// nothing of the object follows it.
+/// with its containers', the unions among it and its containers, whether
+/// nothing of the object follows it, and whether it lies in a subobject of
+/// no size.
 #[derive(Clone, Copy)]
 pub(super) struct Container<'s> {
     pub(super) offset:     u64,
@@ -450,6 +473,14 @@ pub(super) struct Container<'s> {
     pub(super) unions:     Option<&'s UnionLink<'s>>,
     pub(super) cl_target:  ClTarget,
     pub(super) trailing:   bool,
+    /// A subobject on the path from the object to the container, the
+    /// container included, has no size. GCC emits no bytes for a subobject
+    /// of size zero (`output_constant` in `varasm.cc`), so a string for a
+    /// nested flexible array member inside one is dropped: in
+    /// `struct O { char h; struct S { char z[0]; char a[]; } s; } x =
+    /// { .h = 1, .s.a = "abc" };` GCC's `x` is the one byte of `h`.
+    /// GNU extension: GCC manual, "Arrays of Length Zero".
+    pub(super) empty:      bool,
 }
 
 impl<'tu, 's> Analyzer<'_, 'tu, 's> {
@@ -463,6 +494,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             unions: self.union_link(ty.qualified(site.qualifiers), site.unions),
             cl_target: site.cl_target,
             trailing: site.trailing,
+            empty: site.empty,
         }
     }
 
@@ -482,6 +514,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             unions:     self.union_link(child.qualified(at.qualifiers), at.unions),
             cl_target:  self.cl_subobject(container, at.cl_target, index),
             trailing:   at.trailing && self.ends_container(container, index),
+            empty:      at.empty
+                || self
+                    .types
+                    .layout(child)
+                    .is_some_and(|layout| layout.size == 0),
         })
     }
 
@@ -502,6 +539,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             source,
             scalar_source: None,
             own_flexible: false,
+            empty: at.empty
+                || self
+                    .subobject(container, index)
+                    .and_then(|child| self.types.layout(child))
+                    .is_some_and(|layout| layout.size == 0),
             trailing: at.trailing && self.ends_container(container, index),
             braced: false,
             context: SourceVectors::default(),

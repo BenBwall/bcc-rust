@@ -403,6 +403,51 @@ fn gcc_nested_flexible_string_of_another_kind_is_refused() {
     assert_eq!(sizes, [0_u64; 0]);
 }
 
+/// GCC emits no bytes for a subobject of size zero (`output_constant`), so
+/// it drops a string for a nested member below one, braced or not: the
+/// object keeps its type's size, as GCC 13 and 14 emit it. The object's own
+/// member, and a nested one below no such subobject, keep their string.
+#[test]
+fn gcc_drops_a_nested_string_below_a_subobject_of_no_size() {
+    const PRELUDE: &str = "struct S { char z[0]; char a[]; }; struct A { int n; char a[]; }; ";
+    for (object, size) in [
+        (
+            "struct { char h; struct S s; } o = { .h = 1, .s.a = \"abc\" };",
+            1,
+        ),
+        (
+            "struct { char h; struct S s; } o = { 1, { .a = { \"abc\" } } };",
+            1,
+        ),
+        (
+            "struct { char h; union { struct S s; int alt; } u; } o = { .h = 1, .u.s.a = \"abc\" \
+             };",
+            8,
+        ),
+        (
+            "struct { int h; struct { int k; struct S in; } w; } o = { .h = 1, .w.in.a = \
+             \"abcdef\" };",
+            8,
+        ),
+        (
+            "struct { int h; struct { struct S in; } w; } o = { .h = 1, .w.in.a = \"abcdef\" };",
+            4,
+        ),
+        (
+            "struct { char h; struct A s; } o = { .h = 1, .s.a = \"abc\" };",
+            12,
+        ),
+        ("struct S o = { .a = \"abc\" };", 4),
+    ] {
+        let source = format!("{PRELUDE}{object}");
+        assert_eq!(
+            nested(&source, CompilerIdentity::Gcc),
+            (vec![], vec![size]),
+            "{source}"
+        );
+    }
+}
+
 /// C99 §6.7.8p14 lets braces enclose the string, as GCC 14 accepts them
 /// around a nested member's too, positional or designated.
 #[test]

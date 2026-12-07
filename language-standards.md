@@ -4204,6 +4204,16 @@ Neighbouring behaviours follow GCC 13.3 and 14.2 under every identity, for
   answers it (8 for three rows); the elements of a row, `&z.s[1][1]`, by the
   row. Under Clang's rules mode 3 keeps the row's size (4) where Clang
   answers 0.
+- **A cast to a union selects GCC's member.** A static copy of a cast to a
+  union selects the member GCC initializes: the first whose type, qualifiers
+  and typedefs aside, is the operand's and that is not a bit-field narrower
+  than its declared type, which has a type of its own in GCC.
+  `.u = (union U)0x11223344u, .u.b = 1` for `union U { unsigned b:1; unsigned n; }`
+  selects `n` and then `b`, which replaces the cast's bytes: `u.n` is 1, as in
+  GCC 13.3 (and Clang 23, which drops the cast once a designator reaches
+  inside it). Under Clang's identity the cast selects `b`, as Clang's cast
+  does, so `b` keeps the cast's bytes and `u.n` stays `0x11223345`; bcc does
+  not model Clang's dropping of the cast.
 
 ## Variably modified members (2026-10-31)
 
