@@ -137,7 +137,7 @@ fn short_or_volatile_automatic_ranges_store_each_element() {
 #[test]
 fn million_element_ranges_lower_in_constant_work() {
     type Shape = fn(u64) -> String;
-    let shapes: [(&str, Shape); 5] = [
+    let shapes: [(&str, Shape); 6] = [
         ("static", |n| {
             format!("int a[{n}] = {{[0 ... {}] = 1}};", n - 1)
         }),
@@ -145,6 +145,14 @@ fn million_element_ranges_lower_in_constant_work() {
         ("static union copies", |n| {
             format!(
                 "union U {{ int n; short h[2]; }} a[{n}] = {{[0 ... {}] = (union U){{ .n = 1 }}}};",
+                n - 1
+            )
+        }),
+        // A later designator reads members, but none of the range's.
+        ("static union copies, then a designator elsewhere", |n| {
+            format!(
+                "union U {{ int n; short h[2]; }}; struct {{ union U a[{n}]; union U other; }} x \
+                 = {{.a[0 ... {}] = (union U){{ .n = 9 }}, .other.n = 7}};",
                 n - 1
             )
         }),

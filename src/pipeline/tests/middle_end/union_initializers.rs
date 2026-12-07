@@ -3,9 +3,10 @@
 //! A static copy of a union value selects the member the value does, so a
 //! later designator for another member replaces the copied bytes, as GCC
 //! 13 and 14 store them (`switched`, `cast`, `nested`, `copies`, `literal`);
-//! one for the same member keeps them (`same`). Clang refuses such static
-//! initializers, and an automatic copy keeps its bytes as Clang does
-//! (`holder`).
+//! one for the same member keeps them (`same`). A range of such copies
+//! keeps its bytes where no later designator reaches it (`ranged`). Clang
+//! refuses such static initializers, and an automatic copy keeps its bytes as
+//! Clang does (`holder`).
 //! C99: §6.7.8 paragraphs 17 and 19, pp. 126-127; PDF pp. 138-139.
 
 use super::*;
@@ -27,6 +28,8 @@ struct O cast = { .j = (union J)0x11223344, .j.s.hi = 5 };
 struct P { struct O o; } nested_copy = {
     .o = (struct O){ .j = (union J){ .n = 0x11223344 }, .t = 1 }, .o.j.s.hi = 5 };
 union J copies[3] = { [0 ... 2] = (union J){ .n = 0x11223344 }, [1].s.hi = 5 };
+struct R { union J a[3]; union J other; } ranged = {
+    .a[0 ... 2] = (union J){ .n = 0x11223344 }, .other.s.hi = 5 };
 struct O *literal = &(struct O){ .j = (union J){ .n = 0x11223344 }, .j.s.hi = 5 };
 int main(void) {
     union U local = { .old = -1, .next.x = 1 };
@@ -56,6 +59,8 @@ int main(void) {
     if (copies[0].n != 0x11223344 || copies[1].s.lo != 0 || copies[1].s.hi != 5 ||
         copies[2].n != 0x11223344) return 11;
     if (literal->j.s.lo != 0 || literal->j.s.hi != 5) return 12;
+    if (ranged.a[0].n != 0x11223344 || ranged.a[2].n != 0x11223344 ||
+        ranged.other.s.lo != 0 || ranged.other.s.hi != 5) return 13;
     return 0;
 }
 ";

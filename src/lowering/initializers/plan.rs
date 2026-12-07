@@ -72,19 +72,22 @@ pub(super) fn plan_leaves<'tu, 's>(
         .iter()
         .rposition(|operation| matches!(operation, InitOperation::Select { .. }))
         .unwrap_or(0);
-    replay(sema, plan, storage, last_select, arena).map(|(leaves, _)| leaves)
+    let reach = SelectionReach::new_in(plan.operations, arena);
+    replay(sema, plan, storage, (last_select, Some(&reach)), arena).map(|(leaves, _)| leaves)
 }
 
 /// [`plan_leaves`], with the member of each union the plan leaves selected.
 /// A static copy at an operation before `last_select` records the members
 /// its value selects ([`copied_selections`]); one after it leaves them
 /// unknown, as no selection reads them, so that its range may still copy
-/// its first element.
+/// its first element. So may a range whose elements no selection of the
+/// plan reaches (`reach`); without `reach`, every element's selections are
+/// read, as an enclosing plan reads those of a copied compound literal's.
 fn replay<'tu, 's>(
     sema: &SemanticTranslationUnit<'tu>,
     plan: &InitializerPlan<'tu>,
     storage: Storage,
-    last_select: usize,
+    (last_select, reach): (usize, Option<&SelectionReach<'_>>),
     arena: &'s Bump,
 ) -> Result<(ArenaVec<'s, Leaf<'tu>>, UnionSelections<'s>), LoweringError> {
     let operations = plan.operations;
@@ -96,8 +99,10 @@ fn replay<'tu, 's>(
     let mut open: ArenaVec<'_, (usize, usize)> = ArenaVec::new_in(arena);
     let mut repeats: ArenaVec<'_, Repeat> = ArenaVec::new_in(arena);
     let mut selected = UnionSelections::new_in(arena);
-    // Union selections and whole copies replayed so far.
+    // Union selections, static copies that recorded the members their value
+    // selects, and whole copies replayed so far.
     let mut selections = 0_usize;
+    let mut recorded_copies = 0_usize;
     let mut copies = 0_usize;
     let mut shift = 0_u64;
     let mut index = 0;
@@ -110,13 +115,20 @@ fn replay<'tu, 's>(
             close(&mut leaves, &mut open, repeat.open);
             if repeat.position == 0 && repeat.count > 1 {
                 let first = Element {
-                    leaves:   repeat.leaves,
-                    selected: selections != repeat.selections,
-                    copied:   copies != repeat.copies,
+                    leaves:        repeat.leaves,
+                    selected:      selections != repeat.selections,
+                    copy_selected: recorded_copies != repeat.recorded_copies,
+                    copied:        copies != repeat.copies,
                 };
-                if let Some(rest) =
-                    replication(sema, &leaves, first, repeat, &selected, storage, arena)
-                {
+                if let Some(rest) = replication(
+                    sema,
+                    &leaves,
+                    first,
+                    repeat,
+                    (&selected, reach),
+                    storage,
+                    arena,
+                ) {
                     if let Rest::Copied(leaf) = rest {
                         leaves.push(leaf);
                     }
@@ -255,9 +267,9 @@ fn replay<'tu, 's>(
                 }
                 // A static copy selects the members its constant value does,
                 // so a later designator for another member replaces them, as
-                // GCC folds the copy into the object's constant. Like a
-                // selection, this keeps a range's elements from being copied
-                // from its first.
+                // GCC folds the copy into the object's constant. This keeps a
+                // range's elements from being copied from its first where a
+                // selection may reach them.
                 if storage == Storage::Static
                     && index - 1 < last_select
                     && copied_selections(
@@ -268,7 +280,7 @@ fn replay<'tu, 's>(
                         arena,
                     )?
                 {
-                    selections += 1;
+                    recorded_copies += 1;
                 }
                 leaves.push(Leaf::Copy {
                     offset,
@@ -310,6 +322,7 @@ fn replay<'tu, 's>(
                         open: open.len(),
                         leaves: leaves.len(),
                         selections,
+                        recorded_copies,
                         copies,
                     });
                 } else {
@@ -415,7 +428,7 @@ fn copied_selections<'tu, 's>(
     else {
         return Ok(false);
     };
-    let (_, inner) = replay(sema, plan, Storage::Static, usize::MAX, arena)?;
+    let (_, inner) = replay(sema, plan, Storage::Static, (usize::MAX, None), arena)?;
     for (at, union, member) in inner.iter() {
         let at = at.checked_add(offset).ok_or_else(|| {
             LoweringError::unsupported(Construct::Initializer, expression.source_vectors)
@@ -423,6 +436,60 @@ fn copied_selections<'tu, 's>(
         _ = selected.select(at, union, member);
     }
     Ok(!inner.is_empty())
+}
+
+/// The offsets at which a plan's union selections may select a member: each
+/// [`InitOperation::Select`]'s union offset, shifted by every element of the
+/// ranges around it. A static copy's recorded members matter to a range
+/// only where a selection may compare with them (§6.7.8p19).
+struct SelectionReach<'s> {
+    /// The first and last offset of each selection, sorted by the first,
+    /// with the last raised to the largest last offset so far.
+    spans: ArenaVec<'s, (u64, u64)>,
+}
+
+impl<'s> SelectionReach<'s> {
+    fn new_in(operations: &[InitOperation<'_>], arena: &'s Bump) -> Self {
+        let mut spans = ArenaVec::new_in(arena);
+        // The open ranges: their end, and how far their later elements
+        // together with the ranges around them shift an operation.
+        let mut open: ArenaVec<'_, (usize, u64)> = ArenaVec::new_in(arena);
+        for (index, operation) in operations.iter().enumerate() {
+            while open.last().is_some_and(|&(end, _)| end <= index) {
+                _ = open.pop();
+            }
+            let spread = open.last().map_or(0, |&(_, spread)| spread);
+            match *operation {
+                | InitOperation::Repeat {
+                    count,
+                    stride,
+                    length,
+                } => open.push((
+                    index + 1 + length as usize,
+                    spread.saturating_add(count.saturating_sub(1).saturating_mul(stride)),
+                )),
+                | InitOperation::Select { destination, .. } => spans.push((
+                    destination.offset,
+                    destination.offset.saturating_add(spread),
+                )),
+                | _ => {},
+            }
+        }
+        spans.sort_unstable();
+        let mut last = 0;
+        for span in &mut spans {
+            last = last.max(span.1);
+            span.1 = last;
+        }
+        Self { spans }
+    }
+
+    /// Whether a selection may select a member of a union at an offset in
+    /// `start..end`.
+    fn any_within(&self, start: u64, end: u64) -> bool {
+        let before = self.spans.partition_point(|&(first, _)| first < end);
+        before > 0 && self.spans[before - 1].1 >= start
+    }
 }
 
 /// Where the object an initializer stores into lives.
@@ -435,12 +502,14 @@ pub(in crate::lowering) enum Storage {
 }
 
 /// What a range's first element replayed: its first leaf, and whether it
-/// selected a union member or copied a whole structure or union.
+/// selected a union member, recorded the members a static copy's value
+/// selects, or copied a whole structure or union.
 #[derive(Clone, Copy)]
 struct Element {
-    leaves:   usize,
-    selected: bool,
-    copied:   bool,
+    leaves:        usize,
+    selected:      bool,
+    copy_selected: bool,
+    copied:        bool,
 }
 
 /// The fewest elements an automatic range copies its first element into;
@@ -455,8 +524,10 @@ const AUTOMATIC_REPLICATION: u64 = 16;
 /// every element the same bytes and relocations, whatever it held before,
 /// when:
 /// - they select no union member, since a selection resets the member depending
-///   on the element's earlier selection, and later selections compare with it
-///   (nor does a static copy record its value's members for them);
+///   on the element's earlier selection, and later selections compare with it;
+/// - no selection of the plan reaches the elements if a static copy among them
+///   records its value's members, which such a selection would compare with
+///   ([`SelectionReach`]);
 /// - any whole copy among them, which forgets the selections inside it, finds
 ///   none recorded in a later element;
 /// - they write one run of whole bytes, which includes every byte whose
@@ -472,7 +543,7 @@ fn replication<'tu>(
     leaves: &[Leaf<'tu>],
     first: Element,
     repeat: &Repeat,
-    selected: &UnionSelections<'_>,
+    (selected, reach): (&UnionSelections<'_>, Option<&SelectionReach<'_>>),
     storage: Storage,
     arena: &Bump,
 ) -> Option<Rest<'tu>> {
@@ -546,6 +617,9 @@ fn replication<'tu>(
     // The later elements lie between the run's end and the last element's.
     let end = offset.checked_add(repeat.count.checked_mul(stride)?)?;
     if first.copied && selected.any_within(offset + size, end) {
+        return None;
+    }
+    if first.copy_selected && reach.is_none_or(|reach| reach.any_within(offset, end)) {
         return None;
     }
     Some(Rest::Copied(Leaf::Replicate {
@@ -686,19 +760,21 @@ thread_local! {
 /// A range repeat being emitted: its operations, its elements, and the
 /// state to restore after it.
 struct Repeat {
-    start:      usize,
-    end:        usize,
-    count:      u64,
-    stride:     u64,
-    position:   u64,
+    start:           usize,
+    end:             usize,
+    count:           u64,
+    stride:          u64,
+    position:        u64,
     /// The shift before the repeat.
-    shift:      u64,
+    shift:           u64,
     /// The open brace pairs before the repeat.
-    open:       usize,
-    /// The leaves, union selections and whole copies before the repeat.
-    leaves:     usize,
-    selections: usize,
-    copies:     usize,
+    open:            usize,
+    /// The leaves, union selections, static copies that recorded their
+    /// value's selections, and whole copies before the repeat.
+    leaves:          usize,
+    selections:      usize,
+    recorded_copies: usize,
+    copies:          usize,
 }
 
 /// Ends every brace pair above the first `keep`.

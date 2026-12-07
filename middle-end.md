@@ -923,7 +923,11 @@ the object's constant: in
 `struct { union { int n; struct { short lo, hi; } s; } j; } o =
 { .j = (union J){ .n = 1 }, .j.s.hi = 5 }` the selection of `s` zeroes the
 copied `n`, and selecting the same member keeps the copy's bytes. An
-automatic copy keeps its bytes for any member, as in Clang. Selections are
+automatic copy keeps its bytes for any member, as in Clang. A range whose
+first element records a copy's members still copies that element to the
+others when no `Select` of the plan can reach the range's bytes
+(`SelectionReach`: each selection's union offset, spread over the ranges
+around it), since no selection then compares with them. Selections are
 looked up by offset and union type at once (`UnionSelections`), and also
 listed by offset, so a copy forgets those inside it by looking at no more
 offsets than it has bytes. Automatic emission keeps the coverage-indexed zero gaps and
