@@ -165,8 +165,8 @@ No cause in this group is wrong native code or a compiler crash.
 
 | | Cause | Sources | Status |
 | --- | --- | --- | --- |
-| B1 | Interpreter: `__builtin_return_address (0)` is a different value in each activation, so two calls from one call site disagree | pr17377 (W/W/P/P/P/P) | Fixed separately (see the pull request list in the survey's PR) |
-| B2 | Lowering refuses library builtins it has no descriptor for: `__builtin_imaxabs`, `__builtin_uabs`, `__builtin_fprintf`, `__builtin_fputs`, `__builtin_printf_unlocked` | builtins/abs-3, uabs-3, fprintf, fputs, printf | Open; small (a descriptor each; the `FILE *` ones need a pointer-to-incomplete-structure signature type) |
+| B1 | Interpreter: `__builtin_return_address (0)` is a different value in each activation, so two calls from one call site disagree | pr17377 (W/W/P/P/P/P) | Fixed in #476 |
+| B2 | Lowering refuses library builtins it has no descriptor for: `__builtin_imaxabs`, `__builtin_uabs`, `__builtin_fprintf`, `__builtin_fputs`, `__builtin_printf_unlocked` | builtins/abs-3, uabs-3, fprintf, fputs, printf | Open; small to medium. Probing the family shows more of it: bcc also refuses `__builtin_vprintf`, `__builtin_vfprintf`, `__builtin_vsprintf` and `__builtin_vsnprintf`, which GCC and Clang both have, and GCC's `__builtin_fputc`, `__builtin_fwrite`, `__builtin_putc` and the `_unlocked` forms. Each needs a library descriptor; a descriptor also makes the ordinary name an implicitly declared library function, so the `FILE *` ones change what an undeclared `fprintf` means and need that settled first |
 | B3 | `--opt=bcc` defines `__OPTIMIZE__` but does not perform folds GCC's tests then demand | 15 sources, above | Open; each fold is small, the set is open-ended |
 | B4 | Native back end: inline assembly with x87 stack operands (`t`, `u`, `f` constraints) | 990413-2 (N in B0/B1) | Open; medium |
 | B5 | The address of an enclosing function's label taken in a nested function (`&&lab` across functions, with a non-local `goto *`) | 920415-1, 920721-4 (GCC id) | Open; medium to large (non-local goto through the static chain) |
