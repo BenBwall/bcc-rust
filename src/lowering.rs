@@ -281,6 +281,21 @@ fn lower_unit<'tu, 'ir>(
         .set_null_pointer_is_valid(context.code_assumptions.null_pointer_is_valid);
     unit.module
         .set_signaling_nans(context.configuration.signaling_nans());
+    // Clang's `-ftrapping-math` is strict exception behavior, and GCC
+    // documents the option as keeping user-visible traps and flags.
+    let trapping_math = {
+        use crate::configuration::RelaxedFloatingPoint::NoTrappingMath;
+        context.configuration.gives_floating_point(NoTrappingMath)
+            && !context.configuration.relaxes_floating_point(NoTrappingMath)
+    };
+    unit.module
+        .set_floating_environment_access(context.fenv_access || trapping_math);
+    let code = context.configuration.code_options();
+    let target = context.configuration.target();
+    unit.module.set_preemptible_definitions(
+        matches!(target, Target::LinuxGnu | Target::LinuxMusl)
+            && matches!(code.relocation(target), crate::target::Relocation::Pic(_)),
+    );
     unit.module
         .set_fast_math(context.configuration.fast_math_flags());
     unit.module

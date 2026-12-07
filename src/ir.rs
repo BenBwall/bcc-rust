@@ -242,6 +242,12 @@ pub(crate) struct Module<'ir> {
     /// Signaling NaNs are kept apart from quiet ones (`-fsignaling-nans`),
     /// so a back end keeps floating operations with their exceptions.
     signaling_nans:        bool,
+    /// The program may read the floating exception flags or change the
+    /// rounding mode; see [`Module::floating_environment_access`].
+    floating_environment:  bool,
+    /// Another module may define the default-visibility symbols this one
+    /// defines; see [`Module::preemptible_definitions`].
+    preemptible:           bool,
     /// The parts of IEC 60559 semantics the program gives up
     /// (`-ffast-math` and its relatives), which the LLVM back end gives
     /// LLVM as fast-math flags; the other back ends keep the semantics.
