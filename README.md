@@ -1,13 +1,17 @@
 # bcc-rust
 
-`bcc-rust` is an experimental Rust implementation of a C compiler front end
+`bcc-rust` is an experimental Rust implementation of a C compiler
 supporting C89/C90, C95, C99, C11, C17/C18, C23 and a documented C2y draft
-subset, plus GNU and opt-in MSVC extensions. Its non-recursive language parser
-builds syntax trees; semantic analysis covers declarations, expressions,
-initializers, statements and functions. A prototype middle end lowers a subset
-of C (integers, pointers, arrays, structures, calls and the C statements) to its
-own IR, optimizes it, interprets it, and builds executables through LLVM-C and the bundled
-linker; see [middle-end.md](middle-end.md).
+subset, plus GNU and opt-in MSVC extensions. Its recursive descent language
+parser builds syntax trees; semantic analysis covers declarations, expressions,
+initializers, statements and functions. The middle end lowers the analyzed
+program to its own IR, optimizes it and lowers the target's calling convention
+(x86-64 System V, Win64 and WebAssembly). An interpreter runs the IR, and three
+back ends compile it: LLVM through LLVM-C, bcc's own x86-64 code generator, and
+bcc's own WebAssembly code generator. The bundled clang links native
+executables. Lowering refuses what it does not translate (decimal floating
+types, atomic complex objects and MSVC `__asm` blocks, among others) with a
+diagnostic; see [middle-end.md](middle-end.md).
 
 See [language-standards.md](language-standards.md) for language modes, extension
 flags, shared configuration, implementation details and remaining semantic
@@ -123,7 +127,7 @@ the GCC and Clang personalities read `-Ofast` as `-O3 -ffast-math`
 runs no LLVM IR passes, so `--opt=bcc --llvm-opt=O2
 --llvm-codegen-only` is comparison arm A1 of
 [middle-end.md](middle-end.md#comparison-arms). Errors, constructs lowering
-does not support yet (such as variable length arrays) and clang failures exit
+does not support yet (such as decimal floating types) and clang failures exit
 with status 1.
 
 As in Clang, Linux code is position-independent executable code by default
@@ -194,8 +198,9 @@ literals, GNU macros/keywords/imaginary constants, and MSVC macro pragmas and
 empty variadic calls through the CLI. Semantic analysis follows parsing in the default CLI mode;
 `--semantic-types` inspects resolved declaration types, linkage and duration.
 See [semantic-analysis.md](semantic-analysis.md) for implemented boundaries and
-validation gaps. Code generation covers the prototype subset of
-[middle-end.md](middle-end.md), with ABI lowering for x86-64 System V and Win64.
+validation gaps. [middle-end.md](middle-end.md) describes code generation,
+with ABI lowering for x86-64 System V, Win64 and WebAssembly; lowering and
+each back end refuse the constructs they do not translate.
 This is not yet a production-ready or conforming C99 compiler.
 
 ### Driver personalities
@@ -689,17 +694,23 @@ This runner makes no downloads and executes the top-level `execute/*.c` sources
 through the unoptimized and bcc-optimized interpreter, A0 native code, A1
 native code, and the native back end's arms B0 (`--backend=native`) and B1
 (`--opt=bcc --backend=native`); `--arms B0,B1` selects a subset, and the
-native back end's refusals are classified as `native-unsupported`. It targets `x86_64-w64-windows-gnu`; see the
+native back end's refusals are classified as `native-unsupported`. It targets `x86_64-w64-windows-gnu`
+unless `--target` names another triple the host can run, such as
+`x86_64-unknown-linux-gnu`; `--bcc-option` adds a compiler option to every arm
+(`--bcc-option=--compiler-identity=gcc` reads the suite as GCC does). See the
 [optimizer comparison harness](#optimizer-comparison-harness) for the native
-arm definitions. Each process has a deadline, and each test has its own working
-directory beneath `target/`. JSON Lines retain per-arm commands, source hashes,
+arm definitions. Each process has a deadline, each generated program on a POSIX
+host an address-space limit (`--memory-limit-mb`), and each test has its own
+working directory beneath `target/` (`--output-anywhere` lifts that rule). JSON Lines retain per-arm commands, source hashes,
 diagnostics, trap kinds, and program exit statuses; the Markdown summary records
 unsupported constructs, crashes, and every arm disagreement. Differences and
 wrong results produce a nonzero survey exit. `--match`, `--limit`, and
 `--recursive` select samples or include the nested `ieee/` and `builtins/` tests.
-GCC target skips and `dg-options` are recorded without applying them, so read
-the [execute results](docs/research/gcc-torture-execute-results.md) before treating
-a failure as a miscompile.
+GCC target skips are recorded without applying them, and only the `dg-options`
+bcc implements are applied, so read the
+[October 2026 execute results](docs/research/gcc-torture-execute-results.md) (Windows) and the
+[December 2026 Linux results](docs/research/gcc-torture-execute-linux-2026-12-06.md)
+before treating a failure as a miscompile.
 
 ### libc header survey
 
@@ -939,7 +950,7 @@ describes the layout.
 | [`src/headers.rs`](src/headers.rs) and [`src/headers/`](src/headers/) | Embed the resource headers and configure header search. |
 | [`src/float_parsing.rs`](src/float_parsing.rs) and [`build_support/`](build_support/) | Convert floating constants and print host `long double` values through the native C helper, which the build script compiles with the pinned Clang. |
 | [`src/lib.rs`](src/lib.rs), [`src/cli.rs`](src/cli.rs), and [`src/pipeline.rs`](src/pipeline.rs) | Wire the CLI to semantic analysis by default, to the syntax views with `--syntax-tree` and `--raw-syntax`, to the token dump with `--tokens`, and to the middle end and back ends with `--emit`, `--interpret` and `-o`; create each phase's arenas in order; and report diagnostics. |
-| [`src/lowering.rs`](src/lowering.rs), [`src/ir.rs`](src/ir.rs), [`src/optimizer.rs`](src/optimizer.rs), [`src/backend.rs`](src/backend.rs), and their directories | Lower the analyzed unit to the bcc IR, optimize it, and interpret it or print it as LLVM IR for the bundled clang; [middle-end.md](middle-end.md) is the plan and IR specification. |
+| [`src/lowering.rs`](src/lowering.rs), [`src/ir.rs`](src/ir.rs), [`src/optimizer.rs`](src/optimizer.rs), [`src/backend.rs`](src/backend.rs), and their directories | Lower the analyzed unit to the bcc IR, optimize it, and interpret it or compile it through LLVM-C, the native x86-64 back end, or the WebAssembly back end, after [`src/abi.rs`](src/abi.rs) lowers the target's calling convention; [middle-end.md](middle-end.md) is the design and IR specification. |
 
 ## Parser direction
 
@@ -970,9 +981,10 @@ for canonical terms.
 
 ## Parser roadmap
 
-All five syntax-parser phases are complete. Phase 05 audited the full grammar
+All six syntax-parser phases are complete. Phase 05 audited the full grammar
 and closed cross-family recovery, provenance, inspection, phase-7 totality,
-diagnostics, and translation limits.
+diagnostics, and translation limits. Phase 06 replaced the explicit frame
+machine of the earlier phases with the recursive descent parser.
 
 The [language parser roadmap](parser-roadmap.md) records the completed phase
 boundaries, ongoing maintenance contracts, and remaining compiler work. The
@@ -983,7 +995,7 @@ grammar ownership, supported behavior, and evidence.
 
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) — commit-message format and hook setup.
 - [`GLOSSARY.md`](GLOSSARY.md) — canonical compiler-domain and parser vocabulary.
-- [`parser-roadmap.md`](parser-roadmap.md) — authoritative Phase 01–05 language-parser sequence and exit gates.
+- [`parser-roadmap.md`](parser-roadmap.md) — authoritative Phase 01–06 language-parser sequence and exit gates.
 - [`c99-parser-compliance-checklist.md`](c99-parser-compliance-checklist.md) — C99 grammar, ownership, and regression evidence.
 - [`semantic-analysis.md`](semantic-analysis.md) — semantic analysis interfaces, implementation choices, validation, and roadmap.
 - [`language-standards.md`](language-standards.md) — language modes, the extension feature matrix, and target macro exclusions.

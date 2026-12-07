@@ -1,16 +1,17 @@
 # Native x86-64 back end
 
-Status: design, with stages 1, 2 and 3, most of stage 4, and stage 5
-ELF/COFF object emission (the default for Windows targets, opt-in for Linux)
-implemented in `src/backend/native/` (2026-10-20); see "Implementation
-status" at the end.
+Status: design, with stages 1 to 5 (ELF/COFF object emission, the default
+for Windows targets and opt-in for Linux) and stage 6's DWARF on ELF
+implemented in `src/backend/native/`; CodeView is open. See the "Staged
+roadmap" table and "Implementation status" at the end.
 
 This document designs bcc-rust's own code generator for x86-64: the path from
-the post-ABI bcc IR to assembly and, later, to object files, without LLVM. It
+the post-ABI bcc IR to assembly and to object files, without LLVM. It
 complements [middle-end.md](../../middle-end.md), which specifies the IR, the
-optimizer, ABI lowering and the two existing back ends (LLVM through the C API,
-and the interpreter). Sections marked **Stage 1** describe what the prototype
-implements; everything else is the plan.
+optimizer, ABI lowering and the other back ends (LLVM through the C API, the
+interpreter, and WebAssembly). Sections marked **Stage 1** describe what the
+prototype implemented; the roadmap table says which of the later stages'
+plans are implemented.
 
 ## Goals and non-goals
 

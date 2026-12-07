@@ -2,7 +2,7 @@
 
 ## Purpose and citation convention
 
-This document is the implementation inventory for the non-recursive language
+This document is the implementation inventory for the recursive descent language
 parser implemented as `Parser`. It covers the C99 language-parser surface after
 preprocessing, not preprocessing directives or later code generation. The
 primary source is the repository-local
@@ -58,8 +58,8 @@ The standard requires at least one diagnostic when a preprocessing translation u
 | Initializers | `parse_initializer` / semantic analysis | Parser-supported; semantic handoff | Assignment expression, recursive brace lists, trailing comma, and chained designators | Current-object, brace-elision, type, and constant-expression rules | [S-HANDOFF](./GLOSSARY.md#compiler-boundaries) | §6.7.8, pp. 125-130; PDF pp. 137-142 |
 | Statements | `parse_statement` / semantic analysis | Parser-supported; semantic handoff | All six statement families and mixed block items | Label, jump, switch, return, and controlling-expression constraints | [S-HANDOFF](./GLOSSARY.md#compiler-boundaries) | §6.8-§6.8.6.4, pp. 131-139; PDF pp. 143-151 |
 | Typedef/scope ambiguity | parser `ScopeState` | Parser-supported | Contextual typedef-name classification at every decision point | Ordinary/tag/member/label namespaces and precise scope transitions | [P-COMPAT](./tests/fixtures/parser/compatibility/manifest.md) | §6.2.1-§6.2.3, pp. 29-31; PDF pp. 41-43; §6.7.5.3 paragraph 11, p. 119; PDF p. 131 |
-| Diagnostics/recovery | parser diagnostic and recovery state | Parser-supported | Diagnose malformed syntax without recursion or nonprogress loops | Constraint diagnostics may be produced by later passes | [P-RECOVERY](./src/translation_phases/parsing.rs) | §5.1.1.3, p. 11; PDF p. 23 |
-| Deep nesting | parser control/value stacks | Parser-supported | Meet every parser-relevant minimum translation limit without relying on the Rust call stack | Stable, documented resource-limit diagnostic beyond supported limits | [P-LIMITS](./src/translation_phases/parsing.rs) | §5.2.4.1, pp. 20-21; PDF pp. 32-33 |
+| Diagnostics/recovery | parser diagnostic and recovery state | Parser-supported | Diagnose malformed syntax without nonprogress loops; `Parser::recover` scans to a synchronization point in a loop | Constraint diagnostics may be produced by later passes | [P-RECOVERY](./src/translation_phases/parsing.rs) | §5.1.1.3, p. 11; PDF p. 23 |
+| Deep nesting | `Parser::enter_production` and the reserved compilation stack | Parser-supported | Meet every parser-relevant minimum translation limit by native recursion counted against `--max-nesting-depth` | Stable, documented resource-limit diagnostic beyond supported limits | [P-LIMITS](./src/translation_phases/parsing.rs) | §5.2.4.1, pp. 20-21; PDF pp. 32-33 |
 
 ## Parser input contract: lexical categories
 
@@ -255,7 +255,7 @@ These rows inventory the implemented production families. Productions are recurs
 
 The standard's list is a minimum capability floor: the implementation must be able to translate and execute at least one program containing an instance of every listed limit. Implementations should avoid fixed limits when possible. (`ParserMachine` tests need only translate/analyze at this stage.) (§5.2.4.1 paragraph 1 and footnote 13, pp. 20-21; PDF pp. 32-33)
 
-- **Status: Parser-supported · Owner: language parser · Evidence: [P-LIMITS](./src/translation_phases/parsing.rs)** — Support at least 127 nesting levels of blocks with explicit control/scope stacks and no Rust call-stack recursion. (§5.2.4.1, p. 20; PDF p. 32)
+- **Status: Parser-supported · Owner: language parser · Evidence: [P-LIMITS](./src/translation_phases/parsing.rs)** — Support at least 127 nesting levels of blocks; each level is a production entry counted against the nesting limit, with block scopes on `ScopeStack`. (§5.2.4.1, p. 20; PDF p. 32)
 - **Status: Parser-supported · Owner: language parser · Evidence: [P-LIMITS](./src/translation_phases/parsing.rs)** — Support at least 12 pointer, array, and function declarators in any combination modifying an arithmetic, structure, union, or incomplete type. (§5.2.4.1, p. 20; PDF p. 32)
 - **Status: Parser-supported · Owner: language parser · Evidence: [P-LIMITS](./src/translation_phases/parsing.rs)** — Support at least 63 nesting levels of parenthesized declarators within one full declarator. (§5.2.4.1, p. 20; PDF p. 32)
 - **Status: Parser-supported · Owner: language parser · Evidence: [P-LIMITS](./src/translation_phases/parsing.rs)** — Support at least 63 nesting levels of parenthesized expressions within one full expression. (§5.2.4.1, p. 20; PDF p. 32)
@@ -275,7 +275,7 @@ The standard's list is a minimum capability floor: the implementation must be ab
 - **Status: Parser-supported · Owner: language parser · Evidence: [P-GRAMMAR](./src/translation_phases/parsing.rs)** — Statement golden tests cover every production, dangling `else`, declaration-form and expression-form `for`, mixed block items, labels plus null statements, and context diagnostics for jumps/switch labels. (§6.8-§6.8.6.4, pp. 131-139; PDF pp. 143-151)
 - **Status: Parser-supported · Owner: language parser · Evidence: [P-GRAMMAR](./src/translation_phases/parsing.rs)** — Typedef ambiguity tests update scope after each declarator and cover declaration-vs-expression, cast-vs-grouping, `sizeof(type)`-vs-operand, compound-literal-vs-cast, parameter typedef preference, shadowing, member names, tag names, labels, and implicit selection/iteration scopes. (§6.2.1-§6.2.3, pp. 29-31; PDF pp. 41-43; §6.7.5.3 paragraph 11, p. 119; PDF p. 131)
 - **Status: Parser-supported · Owner: language parser · Evidence: [P-RECOVERY](./src/translation_phases/parsing.rs)** — Constraint-invalid but grammatical fixtures reach a complete AST plus diagnostics rather than being rejected as unknown syntax; syntax-invalid fixtures produce explicitly recovered nodes (or provenance-only error nodes when recovery cannot retain meaningful syntax) and deterministic recovery. (§5.1.1.3, p. 11; PDF p. 23)
-- **Status: Parser-supported · Owner: language parser · Evidence: [P-LIMITS](./src/translation_phases/parsing.rs)** — The deep-nesting/large-list suite meets every parser-relevant C99 minimum translation limit listed above under sanitizers or equivalent panic detection, with no recursive parser call path. (§5.2.4.1, pp. 20-21; PDF pp. 32-33)
+- **Status: Parser-supported · Owner: language parser · Evidence: [P-LIMITS](./src/translation_phases/parsing.rs)** — The deep-nesting/large-list suite meets every parser-relevant C99 minimum translation limit listed above under sanitizers or equivalent panic detection, with every recursive production entry counted by `Parser::enter_production`. (§5.2.4.1, pp. 20-21; PDF pp. 32-33)
 
 ## ISO revision extensions to the completed baseline
 

@@ -368,3 +368,82 @@ block0:
 ";
     assert_eq!(undefined(text, "main"), UbKind::DanglingPointer);
 }
+
+/// `return_address` names the caller: the host for the entry function, and
+/// the call instruction otherwise, so one site returns one address and two
+/// sites two. Every one lies above the addresses memory hands out.
+#[test]
+fn return_addresses_name_their_call_sites_above_every_object() {
+    let text = "\
+function @site() -> i64 internal {
+block0:
+    v0 = return_address
+    v1 = ptrtoint.i64 v0
+    return v1
+}
+
+function @entry() -> i64 external {
+block0:
+    v0 = return_address
+    v1 = ptrtoint.i64 v0
+    return v1
+}
+
+function @same() -> i32 external {
+block0:
+    v0 = iconst.i32 0
+    jump block1(v0, v0)
+block1(v1: i32, v2: i32):
+    v3 = call @site()
+    v4 = iconst.i64 -9223372036854775808
+    v5 = icmp.i64 uge v3, v4
+    v6 = zext.i32 v5
+    v7 = iadd.i32 v2, v6
+    v8 = iconst.i32 1
+    v9 = iadd.i32 v1, v8
+    v10 = iconst.i32 3
+    v11 = icmp.i32 ult v9, v10
+    brif v11, block1(v9, v7), block2
+block2:
+    v12 = call @site()
+    v13 = icmp.i64 ne v12, v3
+    v14 = zext.i32 v13
+    v15 = iconst.i32 10
+    v16 = imul.i32 v14, v15
+    v17 = iadd.i32 v7, v16
+    v18 = func_addr @site
+    v19 = call_indirect v18() : () -> i64
+    v20 = icmp.i64 ne v19, v3
+    v21 = icmp.i64 ne v19, v12
+    v22 = and.i1 v20, v21
+    v23 = zext.i32 v22
+    v24 = iconst.i32 100
+    v25 = imul.i32 v23, v24
+    v26 = iadd.i32 v17, v25
+    return v26
+}
+";
+    // Three calls from the loop's site agree and lie above the limit (3),
+    // the second site differs (10), and so does the indirect one (100).
+    assert_eq!(returned(text, "same"), int(113));
+    let entry = machine::return_site_address(0).unwrap();
+    assert!(entry > super::super::memory::ADDRESS_LIMIT);
+    assert_eq!(returned(text, "entry"), int(u128::from(entry)));
+    assert_ne!(returned(text, "site"), int(0));
+}
+
+/// The return sites end at the top of the address space: a site past it is
+/// refused, not wrapped onto an object's or another site's address.
+#[test]
+fn return_sites_past_the_address_space_are_refused() {
+    use machine::return_site_address;
+    let first = return_site_address(0).unwrap();
+    let last = (u64::MAX - first) / 16;
+    assert!(return_site_address(last).unwrap() > u64::MAX - 16);
+    assert_eq!(return_site_address(last + 1), None);
+    assert_eq!(return_site_address(u64::MAX), None);
+    assert_eq!(
+        return_site_address(1).unwrap() - return_site_address(0).unwrap(),
+        16
+    );
+}
