@@ -269,6 +269,13 @@ across a member access (`char *q = &p->a[1]`) that narrowed the subobject.
 Likewise a mode 1 or 3 query is emitted only in such a wrapper and of such a
 parameter expression; any other gets the unknown answer at once. GCC tracks
 the member there and answers more often; bcc never answers more.
+A flexible array member of a declared object has no size of its own, so a
+pointer into it is bounded by the object in the subobject modes too (under
+Clang's rules mode 3 keeps the member's declared size, none): by the storage
+the object's initializer extends through its own member, and by the object's
+type for a member nested deeper (GCC), whose longer string GCC emits past
+the symbol. `union { struct { int n; char s[]; } a; char r[16]; } u` answers
+12 for `u.a.s` in every mode.
 
 `optimizer::resolve_object_sizes` (`optimizer/object_size.rs`) answers every
 query before ABI lowering, for every back end and at every optimization

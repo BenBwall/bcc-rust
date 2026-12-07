@@ -74,11 +74,24 @@ static void nested(void) {
            (int)sizeof wrapped);
     printf("copied: %d %s %d %s %d %s\n", copied.i.a.a, copied.i.a.b, copied_same.i.a.a,
            copied_same.i.a.b, copied_cast.i.a.a, copied_cast.i.a.b);
+    /* A nested member is bounded by the object's type, past which GCC
+     * emits a longer string. */
+    printf("object sizes: %d %d %d %d | %d %d | %d %d\n", (int)__builtin_object_size(b.a.b, 0),
+           (int)__builtin_object_size(b.a.b, 1), (int)__builtin_object_size(&b.a.b[2], 2),
+           (int)__builtin_object_size(b.a.b, 3), (int)__builtin_object_size(past.a.b, 1),
+           (int)__builtin_dynamic_object_size(past.a.b, 3),
+           (int)__builtin_object_size(last.a.b, 1), (int)__builtin_object_size(&last.a, 1));
 }
 #endif
 
 int main(void) {
     printf("own: %d %s %d\n", own.a, own.b, (int)sizeof own);
+    /* The object's own member is bounded by its storage through the
+     * string, in every mode but Clang's mode 3. */
+    printf("own sizes: %d %d %d %d %d %d\n", (int)__builtin_object_size(own.b, 0),
+           (int)__builtin_object_size(own.b, 1), (int)__builtin_object_size(&own.b[1], 2),
+           (int)__builtin_object_size(own.b, 3), (int)__builtin_dynamic_object_size(own.b, 1),
+           (int)__builtin_object_size(&own, 1));
 #ifndef __clang__
     nested();
 #endif

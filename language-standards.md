@@ -4190,6 +4190,13 @@ Neighbouring behaviours follow GCC 13.3 and 14.2 under every identity, for
   object keeps the copied bytes for any member, as Clang does; GCC there
   drops the whole earlier expression once a designator reaches inside it, for
   a structure too, which bcc does not model.
+- **Object sizes of a flexible array member.** A pointer into the member of a
+  declared object is bounded by the object in every mode of
+  `__builtin_object_size` and `__builtin_dynamic_object_size`: by the storage
+  through the initializer's elements for the object's own member (as in GCC
+  and Clang, whose mode 3 keeps the member's size, none), and by the object's
+  type for a nested member: `union I u = { .a = { 1, "abc" } };` answers 12
+  for `u.a.s`.
 
 ## Variably modified members (2026-10-31)
 

@@ -231,6 +231,77 @@ int main(void) {
 }
 "#;
 
+/// A pointer into a flexible array member of a declared object is bounded
+/// by the object in every `__builtin_object_size` and
+/// `__builtin_dynamic_object_size` mode: the object's own member by its
+/// storage through the initializer's elements, as in GCC and Clang, and,
+/// under GCC's rules, a member nested in it by the object's type, past which
+/// GCC emits a longer string (`past`). Clang keeps the member's declared
+/// size, none, for mode 3. The values are those of GCC 13 at `-O2` and of
+/// Clang 23; GCC at `-O0` answers a runtime offset's subobject modes as
+/// unknown.
+/// GNU extension: GCC manual, "Object Size Checking".
+const OBJECT_SIZES: &str = r#"
+struct A { int n; char s[]; };
+struct B { int n; char c; char s[]; };
+union U { struct A a; char reserve[16]; };
+struct A own = { 1, "abcdef" };
+struct B padded = { 1, 'c', "a" };
+struct A none;
+#ifdef __clang__
+#define MODE3(size) 0
+#else
+#define MODE3(size) (size)
+union U nested = { .a = { 1, "abc" } };
+union L { struct A a; char reserve[6]; } past = { .a = { 1, "abcdefghij" } };
+#endif
+#define SIZES(e, size) (__builtin_object_size(e, 0) == (size) && __builtin_object_size(e, 1) == (size) \
+    && __builtin_object_size(e, 2) == (size) && __builtin_object_size(e, 3) == MODE3(size))
+#define DYNAMIC(e, size) (__builtin_dynamic_object_size(e, 0) == (size) \
+    && __builtin_dynamic_object_size(e, 1) == (size) && __builtin_dynamic_object_size(e, 2) == (size) \
+    && __builtin_dynamic_object_size(e, 3) == MODE3(size))
+#define BOTH(e, size) (SIZES(e, size) && DYNAMIC(e, size))
+int main(void) {
+    volatile int two = 2;
+    int i = two;
+    union U local;
+    if (!BOTH(own.s, 7) || !BOTH(&own.s[1], 6) || !DYNAMIC(own.s + i, 5)) return 1;
+    if (!BOTH(padded.s, 3) || !BOTH(none.s, 0)) return 2;
+    if (!BOTH(local.a.s, 12) || !DYNAMIC(local.a.s + i, 10)) return 3;
+    if (__builtin_object_size(&local.a, 1) != 4 || __builtin_object_size(&local.a, 0) != 16) return 4;
+    if (__builtin_object_size(&own, 0) != 11 || __builtin_object_size(&own, 3) != 11) return 5;
+#ifndef __clang__
+    if (!BOTH(nested.a.s, 12) || !DYNAMIC(nested.a.s + i, 10) || !BOTH(past.a.s, 4)) return 6;
+#endif
+    return 0;
+}
+"#;
+
+#[test]
+fn flexible_array_members_bound_object_sizes_by_their_object_in_all_stages() {
+    for target in [Target::LinuxGnu, Target::WindowsGnu, Target::WindowsMsvc] {
+        for identity in [CompilerIdentity::Gcc, CompilerIdentity::Clang] {
+            let configuration = CompilerConfiguration::default()
+                .with_target(target)
+                .with_compiler_identity(identity);
+            for (optimize, profile) in STAGES {
+                let actual = with_configured_module(
+                    OBJECT_SIZES,
+                    target,
+                    optimize,
+                    profile,
+                    configuration,
+                    interpret,
+                );
+                assert_eq!(
+                    actual.0, 0,
+                    "{target:?} {identity:?} {optimize} {profile:?}"
+                );
+            }
+        }
+    }
+}
+
 fn gcc(target: Target) -> CompilerConfiguration {
     CompilerConfiguration::default()
         .with_target(target)
@@ -321,7 +392,11 @@ fn gcc_nested_flexible_array_strings_match_native_execution() {
     let Some(target) = host() else { return };
     let _toolchain = Toolchain::bundled(target).expect("the bundled LLVM toolchain");
     let directory = TempDir::new("nested-flexible-initializers");
-    for (name, source) in [("nested", NESTED), ("overridden", OVERRIDDEN)] {
+    for (name, source) in [
+        ("nested", NESTED),
+        ("overridden", OVERRIDDEN),
+        ("object-sizes", OBJECT_SIZES),
+    ] {
         for arm in ARMS {
             let executable = directory.join(format!("{name}-flexible-{}.exe", arm.name));
             with_configured_module(
