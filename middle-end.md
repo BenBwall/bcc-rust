@@ -275,7 +275,11 @@ Clang's rules mode 3 keeps the member's declared size, none): by the storage
 the object's initializer extends through its own member, and by the object's
 type for a member nested deeper (GCC), whose longer string GCC emits past
 the symbol. `union { struct { int n; char s[]; } a; char r[16]; } u` answers
-12 for `u.a.s` in every mode.
+12 for `u.a.s` in every mode. The object's own member is its structure's
+last member, of incomplete array type, never a nested one that begins at the
+same offset. A decayed row of the member (`z.s[1]` of
+`struct { int n; char s[][4]; } z`) is bounded by the object, as in GCC; an
+element of the row by the row.
 
 `optimizer::resolve_object_sizes` (`optimizer/object_size.rs`) answers every
 query before ABI lowering, for every back end and at every optimization

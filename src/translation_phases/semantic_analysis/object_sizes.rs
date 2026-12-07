@@ -76,6 +76,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         // to the end of the complete object, which then bounds it in the
         // subobject modes too ([`Self::flexible_member_spans_object`]).
         let mut spans_object = false;
+        // Whether the current array was reached as a subscript's operand,
+        // whose element the pointer designates, not by the pointer's own
+        // decay.
+        let mut subscripted = false;
         loop {
             node = self.selected_designator(node);
             let info = self.expression_info(node);
@@ -280,10 +284,20 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     // `&a[i]` of `char a[2][10]` designates an element of `a`,
                     // whose closest subobject is `a` itself; the decayed
                     // `a[i]` designates the inner array's first element.
+                    // A row of a flexible array member that spans the object,
+                    // decayed itself, is no subobject of its own: GCC answers
+                    // `z.s[1]` of `struct { int n; char s[][4]; } z` from `z`,
+                    // as for `z.s`, and `&z.s[1][1]` from the row.
                     if mode & 1 != 0
                         && !spans_object
                         && decayed
                         && matches!(self.types.nodes[info.ty.index], TypeKind::Array(..))
+                        && (subscripted
+                            || !self.row_of_spanning_member(
+                                left_expression,
+                                right_expression,
+                                mode,
+                            ))
                     {
                         if runtime_offset {
                             return ObjectSize::Unknown;
@@ -319,6 +333,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                             runtime_offset = true;
                             node = pointer.expression;
                             lvalue = false;
+                            subscripted = true;
                             continue;
                         }
                         return ObjectSize::Unknown;
@@ -335,6 +350,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     offset = next;
                     node = pointer.expression;
                     lvalue = false;
+                    subscripted = true;
                 },
                 | ExpressionType::Unary {
                     operator: UnaryOperator::Indirection,
@@ -369,6 +385,28 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 == crate::configuration::RuleSet::Gcc)
     }
 
+    /// Whether the subscript `left[right]` (either operand the array)
+    /// selects a row of a flexible array member that answers a query in
+    /// subobject `mode` from the complete object
+    /// ([`Self::flexible_member_spans_object`]).
+    /// GNU extension: GCC manual, "Object Size Checking".
+    fn row_of_spanning_member(
+        &self,
+        left: &'tu Expression<'tu>,
+        right: &'tu Expression<'tu>,
+        mode: u8,
+    ) -> bool {
+        [left, right].into_iter().any(|mut array| {
+            while let ExpressionType::Parenthesized { expression } = array.kind {
+                array = expression;
+            }
+            matches!(
+                array.kind,
+                ExpressionType::DirectMember { .. } | ExpressionType::IndirectMember { .. }
+            ) && self.flexible_member_spans_object(self.expression_info(array).ty, mode)
+        })
+    }
+
     /// The bytes of the declared object `binding` of type `ty`, or of a
     /// string literal (`None`), that a pointer into it is bounded by: its
     /// type's size or, when a static object's initializer gives the
@@ -385,13 +423,22 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let TypeKind::Tag(id) = self.types.nodes[ty.index] else {
             return Some(size);
         };
+        // The structure's own member is its last, of incomplete array type.
+        // A nested member that ends the object lies inside the last member,
+        // so where the last member is the structure's own flexible array
+        // member no nested one is filled, and the filled member is the own
+        // one. An offset alone does not tell them apart: in
+        // `struct O { char h; struct S { char z[0]; char a[]; } s; }` the
+        // nested `s.a` begins where `s` does.
         let tag = &self.types.tags[id];
         let own = tag.kind == super::TagKind::Struct
-            && tag
-                .members
-                .get()
-                .last()
-                .is_some_and(|member| member.offset == flexible.offset);
+            && tag.members.get().last().is_some_and(|member| {
+                member.offset == flexible.offset
+                    && matches!(
+                        self.types.nodes[member.ty.index],
+                        TypeKind::Array(_, super::types::ArrayBound::Incomplete)
+                    )
+            });
         if !own {
             return Some(size);
         }

@@ -236,9 +236,12 @@ int main(void) {
 /// `__builtin_dynamic_object_size` mode: the object's own member by its
 /// storage through the initializer's elements, as in GCC and Clang, and,
 /// under GCC's rules, a member nested in it by the object's type, past which
-/// GCC emits a longer string (`past`). Clang keeps the member's declared
-/// size, none, for mode 3. The values are those of GCC 13 at `-O2` and of
-/// Clang 23; GCC at `-O0` answers a runtime offset's subobject modes as
+/// GCC emits a longer string (`past`), and which it drops below a member
+/// of no size (`zero`, whose nested member begins where the object's last
+/// member does). A row of the object's own member is bounded by the object
+/// too (`rows`), an element of a row by the row. Clang keeps the member's
+/// declared size, none, for mode 3. The values are those of GCC 13 at `-O2` and
+/// of Clang 23; GCC at `-O0` answers a runtime offset's subobject modes as
 /// unknown.
 /// GNU extension: GCC manual, "Object Size Checking".
 const OBJECT_SIZES: &str = r#"
@@ -254,6 +257,9 @@ struct A none;
 #define MODE3(size) (size)
 union U nested = { .a = { 1, "abc" } };
 union L { struct A a; char reserve[6]; } past = { .a = { 1, "abcdefghij" } };
+struct Z { char z[0]; char a[]; };
+struct ZO { char h; struct Z s; } zero = { .h = 1, .s.a = "abc" };
+struct Rows { int h; char a[][4]; } rows = { 1, { "ABC", "DEF", "GHI" } }, row = { 1, { "ABC" } };
 #endif
 #define SIZES(e, size) (__builtin_object_size(e, 0) == (size) && __builtin_object_size(e, 1) == (size) \
     && __builtin_object_size(e, 2) == (size) && __builtin_object_size(e, 3) == MODE3(size))
@@ -272,6 +278,10 @@ int main(void) {
     if (__builtin_object_size(&own, 0) != 11 || __builtin_object_size(&own, 3) != 11) return 5;
 #ifndef __clang__
     if (!BOTH(nested.a.s, 12) || !DYNAMIC(nested.a.s + i, 10) || !BOTH(past.a.s, 4)) return 6;
+    if (!BOTH(zero.s.a, 0) || !BOTH((char *)&zero, 1) || sizeof zero != 1) return 7;
+    if (!BOTH(rows.a[1], 8) || !BOTH(rows.a[0], 12) || !BOTH(row.a[1], 0)) return 8;
+    if (__builtin_object_size(&rows.a[1][1], 1) != 3 || __builtin_object_size(&rows.a[1][1], 0) != 7)
+        return 9;
 #endif
     return 0;
 }

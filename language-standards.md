@@ -4196,7 +4196,14 @@ Neighbouring behaviours follow GCC 13.3 and 14.2 under every identity, for
   through the initializer's elements for the object's own member (as in GCC
   and Clang, whose mode 3 keeps the member's size, none), and by the object's
   type for a nested member: `union I u = { .a = { 1, "abc" } };` answers 12
-  for `u.a.s`.
+  for `u.a.s`. The object's own member is its last, of incomplete array type;
+  a nested member that begins where the last member does stays nested:
+  `x.s.a` of `struct O { char h; struct S { char z[0]; char a[]; } s; } x`
+  answers 0. A decayed row of the member, `z.s[1]` of
+  `struct { int n; char s[][4]; } z`, is bounded by the object too, as GCC
+  answers it (8 for three rows); the elements of a row, `&z.s[1][1]`, by the
+  row. Under Clang's rules mode 3 keeps the row's size (4) where Clang
+  answers 0.
 
 ## Variably modified members (2026-10-31)
 
