@@ -14,8 +14,15 @@ the class counts are. Host: Linux 6.8.0 x86-64, glibc 2.39, 8 CPUs; host
 `gcc` 13.3.0 and the pinned `target/llvm/bin/clang` 23.1.5 are the reference
 compilers in the triage.
 
-No native arm miscompiles a conforming program and no arm crashes the
-compiler in any of the runs. Every non-pass is triaged below.
+No arm crashes the compiler in any of the runs, and no failure of a native
+arm was traced to wrong code generated for a conforming program: every
+non-pass is triaged below. That is a statement about the failures only. A
+test passes when its program exits with status 0, which does not establish
+that the program was compiled correctly.
+
+The counts and signatures are from a rerun on 2026-12-07 with the same
+compiler binary, after review changed which options the runner passes (see
+"The runner" below); the runs they replace are kept beside them.
 
 ## Commands
 
@@ -29,10 +36,10 @@ print(prepare_corpus(Path(sys.argv[1]) / "corpus"))' "$d"   # download, SHA-512 
 run() { name=$1; shift; python3 scripts/run_gcc_torture_execute.py \
     --source "$d/corpus/gcc-15.2.0" --bcc "$d/bin/bcc-rust" \
     --output "$d/execute-$name" --output-anywhere \
-    --target x86_64-unknown-linux-gnu --jobs 6 --timeout 60 "$@"; }
-run top3                                              # top level, default (Clang) identity
-run top3-gcc --bcc-option=--compiler-identity=gcc     # top level, GCC identity
-run rec3 --recursive                                  # with ieee/ and builtins/
+    --target x86_64-unknown-linux-gnu --jobs 4 --timeout 60 "$@"; }
+run top5                                              # top level, default (Clang) identity
+run top5-gcc --bcc-option=--compiler-identity=gcc     # top level, GCC identity
+run rec5 --recursive                                  # with ieee/ and builtins/
 ```
 
 `prepare_corpus` extracts `gcc.c-torture` only. Five execute sources include a
@@ -47,76 +54,100 @@ own process group under a 1 GiB address-space limit with core files off. Every
 survey command exits 1, because wrong results and arm disagreements remain in
 the raw output even where the triage explains them.
 
+The reruns used four workers while other builds ran on the host. A bcc binary
+finds its linker at `target/llvm/bin/clang` of the checkout it was built in,
+so that path has to exist for the compiled arms; without it every one of them
+is a link error.
+
+### The runner
+
 The runner changed with this survey: `--target`, `--memory-limit-mb`,
-`--bcc-option` and `--output-anywhere` are new, and it now applies the
-`dg-options` that state a code-generation contract bcc implements
-(`-fwrapv`, `-fno-strict-overflow`, `-fno-trapping-math`, `-fno-common`,
-`-fno-inline`, `-fno-builtin[-name]`, `-fpermissive`). bcc honours
-`-fpermissive` under the GCC identity only, as Clang ignores it, so the runner
-also passes Clang's spelling (`-Wno-error=implicit-int` and the other GCC 14
-permerror groups). A first run without these options is kept as `execute-top`:
-it has 84 front-end errors instead of 47 (32 `-fpermissive` sources and the five
-`gcc.dg` includes) and five more A1 wrong results (the `-fwrapv` sources).
+`--bcc-option` and `--output-anywhere` are new, and it now passes on the
+`dg-options` that state a code-generation contract bcc implements: both
+polarities of `-fwrapv`, `-fstrict-overflow`, `-ftrapv`, `-ftrapping-math`,
+`-ffast-math`, `-fcommon`, `-finline`, `-fbuiltin`, `-fomit-frame-pointer` and
+`-fpermissive`, and `-fno-builtin-name`. Each is passed as the source writes
+it and in the source's order, so bcc resolves `-fwrapv -fno-wrapv` as GCC
+does, and the runner adds no option of its own. It reads an option list
+quoted with braces as well as with quotation marks; 930529-1 states `-fwrapv`
+that way.
+
+bcc honours `-fpermissive` under the GCC identity only, as Clang ignores it.
+The 32 sources that state it therefore fail in the front end under the default
+identity, on the implicit `int` and implicit function declarations Clang
+rejects too (the pinned `clang -fpermissive` rejects all 32), and pass under
+the GCC identity.
+
+Earlier runs are kept for comparison. `execute-top` applied none of these
+options: it has the same 79 front-end errors, five more for the `gcc.dg`
+includes, which were not yet extracted, and five more A1 wrong results (the
+`-fwrapv` sources). `execute-top3`, `execute-top3-gcc` and `execute-rec3` are
+the runs this record first reported: there the runner also turned
+`-fpermissive` into Clang's `-Wno-error=implicit-int` and the other GCC 14
+permerror groups, which let those 32 sources pass under the default identity,
+dropped the negative form of each option, and did not read 930529-1's
+directive.
 
 ## Counts per arm
 
-Top-level `execute/*.c`, 1,677 sources, default identity (`execute-top3`,
-148 s):
+Top-level `execute/*.c`, 1,677 sources, default identity (`execute-top5`,
+193 s):
 
 | Class | interpret | interpret-bcc | A0 | A1 | B0 | B1 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| pass | 1568 | 1564 | 1620 | 1607 | 1619 | 1607 |
-| frontend-error | 47 | 47 | 47 | 47 | 47 | 47 |
+| pass | 1537 | 1533 | 1588 | 1575 | 1587 | 1575 |
+| frontend-error | 79 | 79 | 79 | 79 | 79 | 79 |
 | lowering-unsupported | 1 | 1 | 1 | 1 | 1 | 1 |
 | abi-unsupported | 0 | 0 | 0 | 0 | 0 | 0 |
 | native-unsupported | 0 | 0 | 0 | 0 | 1 | 1 |
 | compiler-crash | 0 | 0 | 0 | 0 | 0 | 0 |
-| interpreter-trap | 51 | 47 | 0 | 0 | 0 | 0 |
+| interpreter-trap | 50 | 46 | 0 | 0 | 0 | 0 |
 | wrong-result | 10 | 18 | 9 | 18 | 9 | 17 |
 | timeout | 0 | 0 | 0 | 0 | 0 | 0 |
 | link-error | 0 | 0 | 0 | 4 | 0 | 4 |
 
-1,556 sources pass in all six arms and 1,606 in all four native arms; 65
-sources have an arm disagreement.
+1,525 sources pass in all six arms and 1,574 in all four native arms; 64
+sources have an arm disagreement. 32 of the 79 front-end errors are the
+sources that state `-fpermissive`.
 
-The same sources with `--compiler-identity=gcc` (`execute-top3-gcc`, 109 s),
+The same sources with `--compiler-identity=gcc` (`execute-top5-gcc`, 171 s),
 which is the fairer reading of a GCC test suite: under its default Clang
 identity bcc rejects, as Clang does, the GNU C that only GCC accepts.
 
 | Class | interpret | interpret-bcc | A0 | A1 | B0 | B1 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| pass | 1609 | 1605 | 1664 | 1651 | 1663 | 1651 |
+| pass | 1610 | 1606 | 1664 | 1651 | 1663 | 1651 |
 | frontend-error | 8 | 8 | 8 | 8 | 8 | 8 |
 | lowering-unsupported | 3 | 3 | 3 | 3 | 3 | 3 |
 | abi-unsupported | 0 | 0 | 0 | 0 | 0 | 0 |
 | native-unsupported | 0 | 0 | 0 | 0 | 1 | 1 |
 | compiler-crash | 0 | 0 | 0 | 0 | 0 | 0 |
-| interpreter-trap | 53 | 49 | 0 | 0 | 0 | 0 |
+| interpreter-trap | 52 | 48 | 0 | 0 | 0 | 0 |
 | wrong-result | 4 | 12 | 2 | 11 | 2 | 10 |
 | timeout | 0 | 0 | 0 | 0 | 0 | 0 |
 | link-error | 0 | 0 | 0 | 4 | 0 | 4 |
 
-1,597 sources pass in all six arms and 1,650 in all four native arms.
+1,598 sources pass in all six arms and 1,650 in all four native arms.
 
 For comparison, the last October table (2026-10-13, Windows, release build,
 default identity, ten-second deadline) had, for interpret / interpret-bcc / A0 /
 A1: 1277 / 1283 / 1340 / 1330 passes, 137 front-end refusals, 176 lowering
 refusals, 4 ABI refusals, 68 / 61 traps, 15 / 16 / 15 / 25 wrong results, one
 native timeout and 4 link errors. The B arms did not exist. The lowering
-refusals (176 to 1), ABI refusals (4 to 0) and front-end refusals (137 to 47)
-account for nearly all of the 280 additional A0 passes.
+refusals (176 to 1), ABI refusals (4 to 0) and front-end refusals (137 to 79)
+account for nearly all of the 248 additional A0 passes.
 
-Recursive run, 1,890 sources (`execute-rec3`, 165 s):
+Recursive run, 1,890 sources (`execute-rec5`, 193 s):
 
 | Class | interpret | interpret-bcc | A0 | A1 | B0 | B1 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| pass | 1633 | 1629 | 1688 | 1672 | 1687 | 1672 |
-| frontend-error | 47 | 49 | 47 | 49 | 47 | 49 |
+| pass | 1602 | 1598 | 1656 | 1640 | 1655 | 1640 |
+| frontend-error | 79 | 81 | 79 | 81 | 79 | 81 |
 | lowering-unsupported | 6 | 6 | 6 | 6 | 6 | 6 |
 | abi-unsupported | 0 | 0 | 0 | 0 | 0 | 0 |
 | native-unsupported | 0 | 0 | 0 | 0 | 1 | 1 |
 | compiler-crash | 0 | 0 | 0 | 0 | 0 | 0 |
-| interpreter-trap | 194 | 188 | 0 | 0 | 0 | 0 |
+| interpreter-trap | 193 | 187 | 0 | 0 | 0 | 0 |
 | wrong-result | 10 | 18 | 9 | 18 | 9 | 17 |
 | timeout | 0 | 0 | 0 | 0 | 0 | 0 |
 | link-error | 0 | 0 | 140 | 145 | 140 | 145 |
@@ -124,8 +155,13 @@ Recursive run, 1,890 sources (`execute-rec3`, 165 s):
 `ieee/` has 69 sources: 65 / 65 / 68 / 65 / 68 / 65 pass. `builtins/` has 144
 sources (116 tests, `lib/` and the `-lib.c` companions) and none passes: GCC's
 `builtins.exp` links every test with its `-lib.c` file and `lib/main.c`, which
-a single-file survey does not do, so 137 sources fail to link (the interpreter
-finds no `main`), and five stop in lowering (cause B2 below).
+a single-file survey does not do. For want of that harness 139 sources fail in
+the unoptimized arms (the interpreter finds no `main`, and the compiled arms
+do not link) and 137 in the optimized arms. The other two, `lib/bfill.c` and
+`lib/bzero.c`, are front-end errors in the optimized arms: under
+`__OPTIMIZE__` they call `abort` without declaring it, which the default
+identity rejects. Five sources stop in lowering in every arm (cause B2
+below).
 
 ## Triage
 
@@ -140,6 +176,7 @@ result under `--compiler-identity=gcc` where it differs.
 | --- | --- | --- | --- |
 | Nested functions; Clang has none, and bcc accepts them under the GCC identity only | 20000822-1, 20010209-1, 20010605-1, 20030501-1, 20040520-1, 20090219-1, 920428-2, 920501-7, 920612-2, 921017-1, 921215-1, 931002-1, comp-goto-2, nest-align-1, nest-stdar-1, nestfunc-1, nestfunc-2, nestfunc-5, nestfunc-7, pr103405, pr22061-3, pr22061-4, pr24135, pr71494 | F | pass |
 | Same, and the nested function then meets another cause | 20061220-1 (inline assembly in the interpreter), nestfunc-3 (signed overflow: `sum` doubles 1,000 times), nestfunc-6 (`longjmp` out of a `qsort` comparison in the interpreter), 920415-1 and 920721-4 (B5), pr51447 (B6) | F | T, T, T, U, U, F |
+| The source states `-fpermissive` for its implicit `int` or implicit function declarations. Clang has no such option and rejects them, as bcc does under its identity | 20000412-3, 20010605-2, 20020314-1, 20020819-1, 20031211-2, 20040223-1, 20041019-1, 20120427-1, 20120427-2, 920908-2, 921110-1, 930111-1, 930208-1, 930702-1, 930818-1, 931017-1, 931018-1, 931208-1, 941101-1, 941110-1, 950322-1, 950426-1, 950512-1, 950621-1, 960218-1, 960402-1, cmpsf-1, cmpsi-1, cmpsi-2, divmod-1, pr22061-1, pr55875 | F | pass |
 | Variably modified structure members (GCC only) | 20020412-1, 20040308-1, 20040423-1, 20041218-2, 20070919-1, align-nest, pr41935, pr82210 | F | pass |
 | `__builtin_shuffle` (GCC only) | pr85331, pr94591 | F | pass |
 | Address of a vector element (GCC only) | pr108292 | F | pass |
@@ -152,8 +189,8 @@ result under `--compiler-identity=gcc` where it differs.
 | `-finstrument-functions` is not implemented, so the profiling hooks are never called | eeprof-1 | W in all arms; fails with gcc and clang without the option too | same |
 | Requires an optimization GCC performs when `__OPTIMIZE__` is defined, which `--opt=bcc` defines: see B3 | 20020720-1, 20041114-1, compare-3, shiftopt-1, ieee/compare-fp-3, ieee/fp-cmp-6, ieee/fp-cmp-9 (link errors); 20030125-1, 990208-1, bcp-1, builtin-constant, fprintf-chk-1, printf-chk-1, vfprintf-chk-1, vprintf-chk-1 (aborts) | P/P/P/L/P/L and P/W/P/W/P/W | same |
 | Calls `link_error` unless the compiler optimizes; fails to link with `gcc -O0` and `clang -O0` too | ieee/fp-cmp-7 | P/P/L/L/L/L | same |
-| `__builtin_return_address` in a function LLVM inlines at `-O2`; `clang -O2` aborts too | 20010122-1 | T/T/P/W/P/P | same |
-| Undefined behaviour the interpreter reports and compiled code tolerates: signed overflow (920730-1, loop-3b, arith-rand, arith-rand-ll, 930529-1 whose `dg-options { "-fwrapv" }` spelling the runner does not read), pointers outside their object (920922-1, 991014-1, loop-2e, pr103255, pr34176, ptr-arith-1, 20011121-1, pr79286, return-addr), uninitialized reads (20030404-1, 20090527-1, 20100430-1, pr101188), a call that does not match the old-style definition (20001101, 20051012-1, 920501-1, 921202-1, 921208-2, pr67037), `memcpy (p, p, n)` (string-opt-18) | 27 sources | T/T/P/P/P/P or T/P/P/P/P/P | same |
+| `__builtin_return_address (1)` walks the frame-pointer chain, and LLVM's `-O2` code omits frame pointers. The A1 code keeps every call to the test's `noinline` functions; the program aborts as built, and exits 0 when `-fno-omit-frame-pointer` is added to the A1 options. `clang -O2` aborts too, with or without that option; `gcc -O2` does not. The interpreter refuses a return address above level 0 | 20010122-1 | T/T/P/W/P/P | same |
+| Undefined behaviour the interpreter reports and compiled code tolerates: signed overflow (920730-1, loop-3b, arith-rand, arith-rand-ll), pointers outside their object (920922-1, 991014-1, loop-2e, pr103255, pr34176, ptr-arith-1, 20011121-1, pr79286, return-addr), uninitialized reads (20030404-1, 20090527-1, 20100430-1, pr101188), a call that does not match the old-style definition (20001101, 20051012-1, 920501-1, 921202-1, 921208-2, pr67037), `memcpy (p, p, n)` (string-opt-18) | 24 sources | T/T/P/P/P/P or T/P/P/P/P/P | same |
 | Inline assembly, which the interpreter cannot run | 20020107-1, 20030222-1, 20071220-1, 20071220-2, 990130-1, pr103376, pr110252-2, pr38533, pr40657, pr41239, pr43385, pr43560, pr45695, pr49279, pr49390, pr52286, pr65053-2, pr65956, pr84524, pr85156, stkalign | T/T/P/P/P/P | same |
 | `main (int)` with a GNU alias; the interpreter enters `main` with no or two arguments | alias-4 | T/T/P/P/P/P | same |
 | Compares the stack pointer after `__builtin_longjmp` with `alloca (0)` results; interpreter objects are distinct allocations | pr64242 | W/W/P/P/P/P | same |
@@ -246,7 +283,12 @@ int main (void) { signal (SIGINT, SIG_IGN); return 0; }
 
 - The six-arm counts come from each run's `summary.md` and `results.json`;
   the per-source signatures above were generated from `results.json` of
-  `execute-top3`, `execute-top3-gcc` and `execute-rec3`.
+  `execute-top5`, `execute-top5-gcc` and `execute-rec5`, the reruns of
+  2026-12-07 with the binary of the first runs (same SHA-512 in each
+  manifest). Between the runs, the 32 `-fpermissive` sources changed under
+  the default identity and 930529-1 under both; `-ffast-math` (pr39501) and
+  `-fomit-frame-pointer` (pr84521) are now passed on and both sources still
+  pass in every arm. No other source changed class in any arm.
 - Every source that fails in every arm, or fails in a compiled arm, was built
   with host `gcc` and the pinned `clang` at `-O0` and `-O2` and run under the
   same 1 GiB limit; where the table says Clang or GCC fails too, that run is the
