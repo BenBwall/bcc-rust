@@ -2084,9 +2084,9 @@ int main(void) { wchar_t a[2] = {1, 2}, b[2]; wmemcpy(b, a, 1ULL << 62); return 
 
     /// The interpreter computes the x87 `long double` functions, including
     /// the transcendental ones (and `tgammal`, built on them) on an x86-64
-    /// host, and refuses those it does not implement, such as `cabsl`.
+    /// host, and `cabsl` and `cargl` as `hypotl` and `atan2l`.
     #[test]
-    fn host_math_runs_x87_functions_and_refuses_the_rest() {
+    fn host_math_runs_x87_functions() {
         for target in [
             "--target=x86_64-w64-windows-gnu",
             "--target=x86_64-unknown-linux-gnu",
@@ -2112,16 +2112,12 @@ int main(void) { wchar_t a[2] = {1, 2}, b[2]; wmemcpy(b, a, 1ULL << 62); return 
                 assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
             }
             let output = bcc(
-                "long double cabsl(long double _Complex); int main(void) { long double _Complex z \
-                 = 3.0L; return cabsl(z) > 0; }",
+                "long double cabsl(long double _Complex); long double cargl(long double \
+                 _Complex); int main(void) { long double _Complex z = 3.0L; __imag__ z = 4.0L; \
+                 return cabsl(z) != 5.0L || cargl(z) <= 0.92L || cargl(z) >= 0.93L; }",
                 &["--interpret", target],
             );
-            assert_eq!(output.status.code(), Some(70), "{}", text(&output.stderr));
-            assert!(
-                text(&output.stderr).contains("f80 or f128 library function"),
-                "{}",
-                text(&output.stderr)
-            );
+            assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
         }
     }
 
