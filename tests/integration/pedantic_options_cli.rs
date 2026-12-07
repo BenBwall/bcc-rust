@@ -2111,6 +2111,114 @@ mod tests {
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
+    /// A diagnostic pragma governs what follows it alone, and GCC's
+    /// `pedantic` flag does not decide a report an option of its own asks
+    /// for: a `-Wpedantic` pragma at the end of the unit, with no
+    /// `__extension__` in it, leaves `-Werror=pointer-arith` and
+    /// `-Werror=long-long` their errors. Inside a marked function a pragma
+    /// that sets the flag again brings back what GCC reports by the flag
+    /// alone, plain `_Complex` and `_Alignof` applied to an expression
+    /// among it, and the end of the mark leaves the options their reports
+    /// after it. Recorded from GCC 14.2 on 7 December 2026.
+    #[test]
+    fn gcc_pragmas_leave_earlier_reports_and_restore_the_flag_in_a_mark() {
+        let directory: PathBuf =
+            std::env::temp_dir().join(format!("bcc-pragma-marks-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(
+            directory.join("options.c"),
+            "void *f(void *p) { return p + 1; }\nlong long x;\n#pragma GCC diagnostic warning \
+             \"-Wpedantic\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            directory.join("complex.c"),
+            "__extension__ void f(void) {\n#pragma GCC diagnostic error \"-Wpedantic\"\n    \
+             _Complex x;\n    (void)x;\n}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            directory.join("after.c"),
+            "__extension__ void g(void) {\n#pragma GCC diagnostic warning \"-Wpedantic\"\n}\nvoid \
+             *f(void *p) { return p + 1; }\nlong long x;\n",
+        )
+        .unwrap();
+        std::fs::write(
+            directory.join("alignof.c"),
+            "__extension__ int f(int x) {\n#pragma GCC diagnostic warning \"-Wpedantic\"\n    \
+             return _Alignof(x);\n}\n",
+        )
+        .unwrap();
+        let run = |source: &str, options: &[&str]| {
+            let output = Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
+                .arg("--gcc-mode")
+                .args(options)
+                .args(["-fsyntax-only", "-fno-diagnostics-show-caret", source])
+                .current_dir(&directory)
+                .env("NO_COLOR", "1")
+                .output()
+                .unwrap();
+            (
+                output.status.code(),
+                String::from_utf8_lossy(&output.stderr).into_owned(),
+            )
+        };
+        let (status, stderr) = run(
+            "options.c",
+            &["-std=c89", "-Werror=pointer-arith", "-Werror=long-long"],
+        );
+        assert!(
+            status == Some(1)
+                && stderr.lines().any(|line| line.starts_with("options.c:1:")
+                    && line.ends_with("[-Werror=pointer-arith]"))
+                && stderr
+                    .lines()
+                    .any(|line| line.starts_with("options.c:2:6: error: ")
+                        && line.ends_with("[-Werror=long-long]")),
+            "{status:?}: {stderr}"
+        );
+        // Without the options the pragma, which follows both, reports
+        // neither.
+        let (status, stderr) = run("options.c", &["-std=c89"]);
+        assert!(
+            status == Some(0) && stderr.is_empty(),
+            "{status:?}: {stderr}"
+        );
+        let (status, stderr) = run("complex.c", &["-std=gnu11"]);
+        assert!(
+            status == Some(1)
+                && stderr
+                    .lines()
+                    .any(|line| line.starts_with("complex.c:3:5: error: ")),
+            "{status:?}: {stderr}"
+        );
+        // Both are reported after the mark; GCC makes them errors, which
+        // bcc leaves warnings under the pragma in force, as it did before
+        // it tracked the marks.
+        let (_, stderr) = run(
+            "after.c",
+            &["-std=c89", "-Werror=pointer-arith", "-Werror=long-long"],
+        );
+        for (line, option) in [(4, "pointer-arith]"), (5, "long-long]")] {
+            assert!(
+                stderr
+                    .lines()
+                    .any(|text| text.starts_with(&format!("after.c:{line}:"))
+                        && text.ends_with(option)),
+                "{stderr}"
+            );
+        }
+        let (status, stderr) = run("alignof.c", &["-std=gnu11"]);
+        assert!(
+            status == Some(0)
+                && stderr
+                    .lines()
+                    .any(|line| line.starts_with("alignof.c:3:") && line.ends_with("[-Wpedantic]")),
+            "{status:?}: {stderr}"
+        );
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
     /// bcc's own command line says which options it applies only in part,
     /// under the rules of its identity: Clang's `-Wgnu`, of which it models
     /// an omitted variadic argument alone, and GCC's `-Wvla`, which also

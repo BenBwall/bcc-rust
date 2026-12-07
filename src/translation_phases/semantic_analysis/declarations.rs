@@ -2979,10 +2979,15 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         source: SourceVectors,
         silenced_under: Option<RuleSet>,
     ) {
+        // A pragma inside the mark that set GCC's `pedantic` flag again
+        // brings its report back.
         let silenced = self.under_extension()
             && silenced_under.is_none_or(|rules| {
                 rules == self.context.configuration.compiler_identity().rules()
-            });
+            })
+            && !self
+                .context
+                .gcc_pedantic_set_inside_mark(crate::configuration::FeatureOrigin::Gnu, source);
         if !self.tainted && !silenced {
             self.context.report_extension(
                 crate::configuration::Feature::FlexibleArrayExtensions,

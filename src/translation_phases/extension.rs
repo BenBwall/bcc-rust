@@ -246,10 +246,13 @@ impl<'tu> Context<'tu> {
         // GCC makes no `-Wpedantic` report where an `__extension__` that
         // held the pragmas setting its `pedantic` flag has ended and
         // restored the flag clear, though their class is still in force.
+        // The end restores an option the command line turned on by its
+        // own name on, so its reports stay.
         if !matches!(baseline, DiagnosticPolicy::Error)
             && option != ExtensionOption::None
             && self.configuration.compiler_identity() == CompilerIdentity::Gcc
             && !self.gcc_option_decides(reach)
+            && !self.gcc_option_on_by_name(reach)
             && self.gcc_pedantic_restored_clear(source)
         {
             return None;
@@ -317,6 +320,24 @@ impl<'tu> Context<'tu> {
         self.configuration.compiler_identity() == CompilerIdentity::Gcc
             && reach.gcc == GccFiling::Unclassified
             && reach.group.gcc_outlasts_extension()
+    }
+
+    /// Whether the command line turned on, by its own name, the GCC option
+    /// an extension diagnostic the options reach as `reach` says is filed
+    /// under (`-Wpointer-arith`, `-Wlong-long`), so that GCC reports it
+    /// while its `pedantic` flag is clear: the option's variable is on at
+    /// file scope, where the end of an `__extension__` restores it
+    /// (`restore_extension_diagnostics` in GCC 14's `c-parser.cc`). The
+    /// preprocessor's reports under `-Wvariadic-macros` need the flag too
+    /// ([`CompilerConfiguration::gcc_own_option_severity`]).
+    ///
+    /// [`CompilerConfiguration::gcc_own_option_severity`]: crate::configuration::CompilerConfiguration::gcc_own_option_severity
+    fn gcc_option_on_by_name(&self, reach: ExtensionReach) -> bool {
+        reach.group != ExtensionGroup::Pedantic
+            && self
+                .configuration
+                .gcc_own_option_severity(false, reach.gcc, reach.group, (false, None))
+                .is_some()
     }
 
     /// GCC's severity for a diagnostic its own option decides

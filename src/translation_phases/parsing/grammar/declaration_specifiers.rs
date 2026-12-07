@@ -1042,10 +1042,17 @@ impl<'tu> SpecifierList<'tu> {
             }
             // GCC's is a `-Wpedantic` report (`ISO C does not support plain
             // 'complex' meaning 'double complex'`), which `__extension__`
-            // silences; Clang warns of it by default.
+            // silences, unless a pragma inside the mark set the `pedantic`
+            // flag again; Clang warns of it by default.
             if parser.pedantic_suppression == 0
                 || parser.context.configuration.compiler_identity().rules()
                     != crate::configuration::RuleSet::Gcc
+                || self.complex_token.is_some_and(|token| {
+                    parser.context.gcc_pedantic_set_inside_mark(
+                        crate::configuration::FeatureOrigin::Gnu,
+                        token.source_vectors,
+                    )
+                })
             {
                 parser.report(
                     ParserErrorType::IncompleteComplexTypeSpecifier,

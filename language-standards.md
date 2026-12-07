@@ -89,10 +89,12 @@ feature matrix, is implemented through the batch pipeline. These limits remain:
     initializer.
   - Where a pragma inside an `__extension__` sets GCC's `pedantic` flag,
     bcc brings back the reports that go through its two extension reporters
-    and the parser's; the ones with words of their own stay silent there (a
-    structure with a flexible array member nested in a structure, a
-    qualified function type, GCC's folded constants), and so do the
-    preprocessor's (a binary constant), which GCC reports. The parser asks
+    and the parser's, plain `_Complex`, `_Alignof` applied to an
+    expression, a qualified function type (which
+    stays bcc's warning where the pragma says `error`) and a structure with
+    a flexible array member nested in a structure; GCC's folded constants
+    stay silent there, and so do the preprocessor's reports (a binary
+    constant), which GCC makes. The parser asks
     the flag only for those reports: mixed declarations in a marked function
     whose option is on by name are the plain warning there even after such
     a pragma, where GCC makes them a pedantic one before C99.

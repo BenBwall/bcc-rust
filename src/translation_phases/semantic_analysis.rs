@@ -966,8 +966,14 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     self.validate_qualifiers(ty.qualified(q), source);
                     // GCC's is a `-Wpedantic` report (`ISO C forbids
                     // qualified function types`), which `__extension__`
-                    // silences; Clang warns by default.
-                    if !self.gcc_under_extension() {
+                    // silences, unless a pragma inside the mark set the
+                    // `pedantic` flag again; Clang warns by default.
+                    if !self.gcc_under_extension()
+                        || self.context.gcc_pedantic_set_inside_mark(
+                            crate::configuration::FeatureOrigin::Gnu,
+                            source,
+                        )
+                    {
                         self.error(SemanticErrorKind::QualifiedFunction, source, None, None);
                     }
                 } else {

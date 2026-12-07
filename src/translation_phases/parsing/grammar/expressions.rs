@@ -1861,7 +1861,15 @@ pub(in crate::translation_phases::parsing) fn report_alignof_expression(
 ) {
     let gnu_spelling = KeywordTokenType::classify(keyword.contents, parser.context.configuration)
         .is_some_and(|x| x.spelling.starts_with("__"));
-    if gnu_spelling || parser.pedantic_suppression != 0 {
+    // GCC's is a `-Wpedantic` report, which `__extension__` silences unless
+    // a pragma inside the mark set the `pedantic` flag again.
+    if gnu_spelling
+        || (parser.pedantic_suppression != 0
+            && !parser.context.gcc_pedantic_set_inside_mark(
+                Feature::AlignofExpression.origin(),
+                keyword.source_vectors,
+            ))
+    {
         return;
     }
     let spelling = if parser

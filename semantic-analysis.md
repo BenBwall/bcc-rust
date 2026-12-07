@@ -3253,11 +3253,16 @@ Every extension report of the analyzer passes that scope:
   counters: a pragma counts where it stands in the innermost mark that
   holds the source, or at file scope when none does. Three things follow
   the same record: no `-Wpedantic` report is made at file scope while the
-  flag is restored clear (`gcc_pedantic_restored_clear`); the reports GCC
+  flag is restored clear (`gcc_pedantic_restored_clear`), but one an option
+  the command line turned on by its own name asks for (`-Wpointer-arith`,
+  `-Wlong-long`); the reports GCC
   makes by the flag alone come back inside a mark after a pragma there
   (`gcc_pedantic_set_inside_mark`, for syntax of GNU origin); and a popped
   pragma after `-pedantic-errors -Wno-pedantic` leaves the reports the
-  errors the command line asked for (`pragma_diagnostic_pop`).
+  errors the command line asked for (`pragma_diagnostic_pop`). Each pragma
+  that sets the flag is placed once in the mark that holds it, as the
+  parser starts and ends the marks (`DiagnosticPragmas::place_raises`), so
+  a lookup reads no earlier pragma again.
 - GCC leaves `-Wvla` and `-Wdeclaration-after-statement` alone inside
   `__extension__`, so the variable length array and the parser's mixed
   declarations go to the context even there
