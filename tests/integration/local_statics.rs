@@ -194,12 +194,16 @@ mod tests {
         assert_runs_like_clang(
             "int g;int main(void){return __builtin_constant_p((g,__builtin_strlen(\"a\")));}",
         );
-        // Clang O0 emits a load, which is no constant; Clang O2 optimizes it
-        // to one, as the arms that run the bcc optimizer do.
+        // Clang O0 emits a load; Clang O2 can optimize it to a constant.
+        // This compiler keeps the O0 answer on every arm: the operand reads
+        // a compound literal and an object with external linkage, which the
+        // optimizer is not asked about (`emission/late_query.rs`).
         for value in ["(int){1}", "(int[]){1}[0]", "(int){1}+0"] {
-            assert_runs_like_clang_at_each_level(&format!(
-                "int g;int main(void){{return __builtin_constant_p((g,{value}));}}"
-            ));
+            assert_run_arms(
+                &format!("int g;int main(void){{return __builtin_constant_p((g,{value}));}}"),
+                false,
+                Some(b""),
+            );
         }
     }
 
@@ -1585,8 +1589,9 @@ int main(void){printf("%d %d\n",f(2),q);return 0;}
              ({static int q=__builtin_constant_p(h());0;}));} int main(void){return f();}",
             false,
         );
-        // The statement expression's value is a constant once optimized.
-        assert_runs_like_clang_at_each_level(
+        // The query never runs a statement expression, so its answer is
+        // the front end's on every arm; `clang -O2` answers one.
+        assert_runs_like_clang(
             "static int h(void){return 3;} static int x; int f(void){return \
              __builtin_constant_p(({static int (*p)(void)=h; static int *q=&x; 0;}));} int \
              main(void){return f()+__builtin_constant_p(h());}",
