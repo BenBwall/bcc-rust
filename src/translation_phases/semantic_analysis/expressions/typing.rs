@@ -1602,7 +1602,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             // <https://gcc.gnu.org/onlinedocs/gcc/Cast-to-Union.html>
             let gcc = self.context.configuration.compiler_identity().rules()
                 == crate::configuration::RuleSet::Gcc;
-            let member = self.types.tags[id].members.get().iter().find(|member| {
+            let members = self.types.tags[id].members.get();
+            let index = members.iter().position(|member| {
                 !(gcc
                     && member.width.is_some_and(|width| {
                         self.integer_type(member.ty)
@@ -1613,9 +1614,16 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                         .composite(member.ty.unqualified(), from.unqualified())
                         .is_some()
             });
-            let Some(member) = member else {
+            let Some((index, member)) =
+                index.and_then(|index| Some((u32::try_from(index).ok()?, members[index])))
+            else {
                 return self.invalid_expression(e, SemanticErrorKind::InvalidCast);
             };
+            // Lowering replays the member a static copy of the union
+            // selects; another of the same type may precede it.
+            _ = self
+                .union_cast_members
+                .insert(std::ptr::from_ref(e).addr(), index);
             self.report_extension(
                 crate::configuration::Feature::UnionCasts,
                 "cast to union",

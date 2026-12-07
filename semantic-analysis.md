@@ -658,17 +658,55 @@ Unions initialize one selected member; unnamed bit-fields do not consume
 ordinary initializer positions. As a GNU extension (`FlexibleArrayInitializers`),
 a static object's own list may give its flexible array member elements: the
 binding records a `FlexibleArray` (`SemanticTranslationUnit::flexible_array`)
-with the member's completed array type and an array type with room for every
-element any initializer of it writes, and its storage size
-(`flexible_object_size`), the larger of the structure's size and the completed
-member's end, while its type and `sizeof` stay the structure's. A later list or
-string for the whole member overrides the earlier ones (§6.7.8p19), so the
-object ends with the last one's extent as in Clang; an element brace elision
-reaches replaces only that element. Lowering writes the initializer into a
-buffer of the written extent and cuts it to the storage size. An empty list may
-initialize any flexible array member, as in Clang; any other initializer of
-one, in an automatic object, a compound literal or a nested structure, is an
-error. A designator naming the member takes only a brace-enclosed list or a
+with the member's completed array type, where the member begins and where the
+bytes the plan writes end, and its storage size (`flexible_object_size`), the
+larger of the object's size and the completed member's end, while its type and
+`sizeof` stay the object's. A later list or string for the whole member
+overrides the earlier ones (§6.7.8p19), so the object ends with the last one's
+extent as in Clang; an element brace elision reaches replaces only that
+element. An empty list may initialize any flexible array member, as in Clang;
+any other initializer of one, in an automatic object, a compound literal or a
+nested structure, is an error, with one exception under the GCC identity: a
+string literal, with or without the braces §6.7.8p14 allows around it, may
+initialize the member of a structure nested in a static object
+(`union { struct A a; char b[40]; } u = { { 1, "text" } };`,
+gcc.c-torture's `pr28865`), with or without the inner braces and through a
+designator. GCC's C front end refuses there only a structure held by an
+array and a brace-enclosed list of elements ("initialization of flexible
+array member in a nested context") and writes the string where the member
+begins. Both conditions are judged on the path the initializer took to the
+structure, which each cursor's container carries as `trailing` (nothing of
+the object follows it: reached through last members and union members only,
+never an array's element); the object's type is not searched, so a union
+member the initializer did not select neither vouches for the one it did nor
+costs anything. Clang refuses each of these, as bcc does under its identity.
+
+The extent is not counted while the checker walks: the plan builder only
+notes, in operation order, each operation that replaces a subobject ending
+the object, each list or string for a whole flexible array member, and each
+element stored into one, and `initializers/plan/flexible.rs` reads the
+member off the finished plan (`Analyzer::resolve_flexible`). A brace pair
+or a whole-structure copy at such a subobject, and the selection of another
+member of a union there, replace the member with the subobject that holds it
+(§6.7.8p17 and p19), bytes past the subobject's own size included; a list or
+string for the member replaces the earlier ones. The destination of a
+replaced list or string becomes an array of no elements, so that it stores
+nothing for any reader of the plan, and the one that holds at the end gets
+its extent. `{ .a = { 1, "abcdef" }, .n = 2 }` therefore leaves a union of
+`a` and `n` its own four bytes, `{ .a = { 1, "abcdef" }, .a = { 2 } }` leaves
+no string, and `{ .a = { 1, "abcdef" }, .b = { 2, { 3, "x" } } }` ends with
+`"x"` where `b.a`'s member begins. Lowering writes the initializer into a
+buffer of the written extent and cuts it to the storage size, which matters
+only for elements a later list of the object's own member replaced.
+
+bcc differs from GCC here in two ways, both deliberate. It requires that no
+member follow the structure in the object, since GCC writes the string over
+what follows. And its storage size, hence the symbol's, covers the string:
+the union's own size in `pr28865`, more where the string runs past the
+object, where GCC emits the bytes but leaves the symbol's size at `sizeof`
+(and allocates none of them when the object's image is all zero, as for an
+empty string in an otherwise zero object).
+A designator naming the member takes only a brace-enclosed list or a
 string literal ("flexible array requires brace-enclosed initializer"), and a
 designator into its elements is an error at that designator ("designator into
 flexible array member subobject"), both with Clang's note at the member.
@@ -711,9 +749,11 @@ searched again. A plan lists, in source order:
 
 Values are `InitValueId`s of the initializer occurrence; a value inside a
 repeat with more than one element is marked `repeated`, so it is evaluated
-once. A root array of unknown size and the object's own flexible array member
-get their completed (respectively written) array types when the checker
-finishes; another flexible array member's empty list stores nothing. Rejected
+once. A root array of unknown size gets its completed type when the checker
+finishes, and each list or string for a flexible array member the extent
+`resolve_flexible` reads off the finished plan ("Initializer current
+objects"): none for one a later initializer replaced. Another flexible array
+member's empty list stores nothing. Rejected
 or unmodeled initializers retain no plan. A plan's size follows the written
 initializer and its designators, never an array's extent or a range's length
 (lowering copies a range's first element into the rest where it can; see

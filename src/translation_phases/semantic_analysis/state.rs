@@ -164,6 +164,7 @@ impl<'c, 'tu, 's> Analyzer<'c, 'tu, 's> {
             constexpr_objects: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             named_objects: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             named_constants: ArenaMap::with_hasher_in(FxBuildHasher, tu),
+            union_cast_members: ArenaMap::with_hasher_in(FxBuildHasher, tu),
             underspecified: 0,
         };
         analyzer.scopes.push(Scope {

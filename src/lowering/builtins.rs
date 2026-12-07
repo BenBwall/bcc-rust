@@ -1210,7 +1210,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         let (size, offset) = match size {
             | ObjectSize::Constant(value) => return Ok(self.iconst(Type::I64, i128::from(value))),
             | ObjectSize::Dynamic { ty, offset, .. } => (self.runtime_size(ty, source)?, offset),
-            | ObjectSize::Remainder { base, ty } => {
+            | ObjectSize::Remainder { base, ty, extended } => {
                 let info = *self.info(base)?;
                 let item = if matches!(base.kind, ExpressionType::StringLiteral(_)) {
                     let global = self.unit.string(base)?;
@@ -1234,7 +1234,10 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 let pointer = self.convert(Opcode::Ptrtoint, Type::I64, pointer);
                 let base = self.convert(Opcode::Ptrtoint, Type::I64, base);
                 let offset = self.binary_inst(Opcode::Isub, InstFlags::empty(), pointer, base);
-                let size = self.runtime_size(ty, source)?;
+                let size = match extended {
+                    | Some(size) => self.iconst(Type::I64, i128::from(size)),
+                    | None => self.runtime_size(ty, source)?,
+                };
                 let remainder = self.binary_inst(Opcode::Isub, InstFlags::empty(), size, offset);
                 let within = self.icmp(IntCC::Ule, offset, size);
                 let zero = self.iconst(Type::I64, 0);

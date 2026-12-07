@@ -4350,6 +4350,103 @@ level, and Clang and bcc at `-O2` through LLVM, where at `-O0` both call
 the runtime, whose last bit differs. GCC also folds a constant call in a
 static initializer, which Clang and bcc refuse as no constant.
 
+## A string for a nested flexible array member (2026-12-07)
+
+GCC accepts a string literal as the initializer of a flexible array member
+below the outermost level of a static object; Clang accepts only the
+object's own member. Probed with GCC 14.2 and Clang 23.1.5, for
+`struct A { int a; char b[]; };`:
+
+| | GCC 14 | Clang 23 |
+| --- | --- | --- |
+| `union { struct A a; char b[36]; } u = { { 1, "text" } };` (pr28865) | accepted; `-Wpedantic` "initialization of a flexible array member" | "initialization of flexible array member is not allowed" |
+| the same by brace elision (`{ 1, "text" }`), by a designator (`.a = { 1, "text" }`, `.a.b = "text"`), in a structure's last member, in a union in a union, in a `static` local | accepted | error |
+| the string in braces of its own (`{ { 1, { "text" } } }`, `.a.b = { "text" }`; C99 §6.7.8p14) | accepted | error |
+| a string longer than the enclosing object | accepted; the bytes are emitted past the symbol, whose size stays `sizeof` | error |
+| a later initializer that replaces the structure or selects another union member (`{ .a = { 1, "text" }, .a = { 2 } }`, `{ .a = { 1, "text" }, .x = 2 }`) | accepted; the string is discarded with the structure (§6.7.8p19) | error |
+| a later string, for the same member or one that begins elsewhere (`{ .a = { 1, "text" }, .b = { 2, { 3, "x" } } }`) | accepted; only the last is emitted, where its member begins | error |
+| a brace-enclosed list with elements (`{ { 1, { 'a' } } }`) | "initialization of flexible array member in a nested context" | error |
+| an array of such objects, or an array member of a union beside an accepted one (`union { struct A a; struct A v[1]; } u = { .v[0] = { 1, "text" } }`) | the same error | error |
+| an automatic object | "non-static initialization of a flexible array member" | error |
+| a structure that members follow (`struct { struct A a; int n; }`) | accepted, and the string overwrites what follows (the assembly has a negative `.zero`) | error |
+| a flexible array member directly in a union | error in GCC 14 ("flexible array member in union"), accepted from GCC 15 | accepted |
+
+Under the GCC identity bcc accepts the rows GCC accepts, with two deliberate
+differences:
+
+- **A structure that members follow is refused**, where GCC writes the string
+  over them. Whether members follow is decided on the path the initializer
+  takes: in `union { struct A a; struct { struct A inner; int after; } b; }`,
+  `.a` may take a string and `.b.inner` may not.
+- **The symbol's size covers the string.** The object gets the larger of its
+  type's size and the end of the string the last initializer leaves, so the
+  symbol covers the bytes GCC emits past it. GCC allocates none of them when
+  the object's image is all zero (`{ .a.b = { "" } }` is `sizeof` bytes of
+  `.bss`); bcc keeps the terminator.
+
+GCC emits no bytes for a subobject of size zero, so it drops a string for a
+nested member below one, and bcc does too: in
+`struct O { char h; struct S { char z[0]; char a[]; } s; } x = { .h = 1, .s.a = "abc" };`
+`x` is the one byte of `h` in both (GCC 13.3 and 14.2), and the member has no
+elements. A differential probe of 647 generated initializers of the shapes
+below with a zero-length array before the member, or a one-byte member before
+the structure, found no difference in the emitted bytes of the 201 both
+accept; in 11 of them, whose string was dropped, GCC keeps the all-zero
+object in `.data` where bcc places it in `.bss`. Initializers where GCC's brace
+elision keeps an element for a zero-length array inside it ("excess elements
+in array initializer", then the string for that array) were left out: bcc
+moves on to the next member.
+
+The bytes and `sizeof` are otherwise GCC's: a differential probe of 13,520
+generated initializers (nesting to three levels, anonymous members, arrays,
+trailing members, unions of several such members; braced, brace-elided,
+designated, repeated and overriding designators, optional braces, empty, wide
+and concatenated strings; file scope, `static` locals, `const` and
+thread-local objects) found no other
+difference in what is accepted, in the emitted bytes, or in program output
+on the interpreter, LLVM and native arms. Under the other identities every
+row but the last stays an error. A flexible array member directly in a union
+is accepted under every identity, as before. A designator into the elements
+of the object's own member (`struct A a = { .b[0] = 'q' }`), which GCC
+accepts, stays Clang's error under every identity.
+
+Neighbouring behaviours follow GCC 13.3 and 14.2 under every identity, for
+`union I { struct A a; int n; char r[16]; };`:
+
+- **A static copy keeps its union's member.** GCC folds a copy into the
+  object's constant, so selecting another member of a union a copy
+  initialized replaces the copied bytes:
+  `struct { union I i; } o = { .i = (union I){ .n = 11 }, .i.a.b = "abc" };`
+  leaves `o.i.a.a` 0; the same member keeps them. Clang refuses such a static
+  initializer ("cannot compile this static initializer yet"). An automatic
+  object keeps the copied bytes for any member, as Clang does; GCC there
+  drops the whole earlier expression once a designator reaches inside it, for
+  a structure too, which bcc does not model.
+- **Object sizes of a flexible array member.** A pointer into the member of a
+  declared object is bounded by the object in every mode of
+  `__builtin_object_size` and `__builtin_dynamic_object_size`: by the storage
+  through the initializer's elements for the object's own member (as in GCC
+  and Clang, whose mode 3 keeps the member's size, none), and by the object's
+  type for a nested member: `union I u = { .a = { 1, "abc" } };` answers 12
+  for `u.a.s`. The object's own member is its last, of incomplete array type;
+  a nested member that begins where the last member does stays nested:
+  `x.s.a` of `struct O { char h; struct S { char z[0]; char a[]; } s; } x`
+  answers 0. A decayed row of the member, `z.s[1]` of
+  `struct { int n; char s[][4]; } z`, is bounded by the object too, as GCC
+  answers it (8 for three rows); the elements of a row, `&z.s[1][1]`, by the
+  row. Under Clang's rules mode 3 keeps the row's size (4) where Clang
+  answers 0.
+- **A cast to a union selects GCC's member.** A static copy of a cast to a
+  union selects the member GCC initializes: the first whose type, qualifiers
+  and typedefs aside, is the operand's and that is not a bit-field narrower
+  than its declared type, which has a type of its own in GCC.
+  `.u = (union U)0x11223344u, .u.b = 1` for `union U { unsigned b:1; unsigned n; }`
+  selects `n` and then `b`, which replaces the cast's bytes: `u.n` is 1, as in
+  GCC 13.3 (and Clang 23, which drops the cast once a designator reaches
+  inside it). Under Clang's identity the cast selects `b`, as Clang's cast
+  does, so `b` keeps the cast's bytes and `u.n` stays `0x11223345`; bcc does
+  not model Clang's dropping of the cast.
+
 ## Variably modified members (2026-10-31)
 
 GCC accepts a structure or union member of variably modified type in block
