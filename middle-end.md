@@ -360,6 +360,7 @@ late (is_constant)                         early (the front end's answer)
   * + - << >> < > <= >= == != & ^ |          a variably modified type (`sizeof (int[n])`)
   / % by a constant not 0 or -1,             a pointer, complex, 16-bit floating, `_Float128` or
     or of floating operands                    wider-than-128-bit operand
+                                             a `weakref` object, whose address may be null
   a comma of two such operands               any floating type where the floating environment is
                                                observable; everything under `-ftrapv`
 ```

@@ -446,6 +446,36 @@ int main(void) {
         }
     }
 
+    /// A `weakref` object's address may be null, so reading it is no
+    /// speculatable query operand: with `missing` undefined, the program
+    /// reads `x` only behind `if (&x)` and exits 0, interpreted and
+    /// compiled, optimized or not.
+    #[test]
+    fn a_weak_reference_is_not_read_for_a_query() {
+        const SOURCE: &str = "static int x __attribute__((weakref(\"missing\")));
+__attribute__((noinline)) int check(void) {
+    int q = __builtin_constant_p(x);
+    if (&x)
+        return q + x;
+    return q;
+}
+int main(void) { return check(); }
+";
+        for flags in [&["--opt=none"][..], &["--passes=gvn"], &["--opt=bcc"]] {
+            let mut arguments = flags.to_vec();
+            arguments.push("--interpret");
+            let interpreted = bcc(&arguments, SOURCE);
+            assert_eq!(
+                interpreted.status.code(),
+                Some(0),
+                "{flags:?} {interpreted:?}"
+            );
+            for (what, printed) in compiled("weakref", flags, SOURCE) {
+                assert_eq!(printed, "", "{what}");
+            }
+        }
+    }
+
     /// Which operands the optimizer is asked about, each in a function
     /// inlined with a constant: arithmetic on parameters, the unit's own
     /// objects and their members is answered late (1); an operand whose

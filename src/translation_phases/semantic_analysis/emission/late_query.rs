@@ -81,7 +81,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// §6.6 paragraph 6, p. 95; PDF p. 107 (integer constant expressions);
     /// §7.6.1 paragraph 2, p. 187; PDF p. 199 (`FENV_ACCESS`).
     pub(in crate::translation_phases::semantic_analysis) fn speculatable_query_operand(
-        &self,
+        &mut self,
         operand: &'tu Expression<'tu>,
     ) -> bool {
         let configuration = self.context.configuration;
@@ -94,7 +94,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 && configuration.gives_floating_point(
                     crate::configuration::RelaxedFloatingPoint::NoTrappingMath,
                 );
-        let mut work = ArenaVec::new_in(self.scratch);
+        let scratch = self.scratch;
+        let mut work = ArenaVec::new_in(scratch);
         work.push(operand);
         while let Some(expression) = work.pop() {
             let info = self.expression_info(expression);
@@ -194,16 +195,19 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// has, so that reading it cannot trap: a parameter, an automatic
     /// object that is no register variable, or a static object without
     /// external linkage, which no other unit can define, replace or leave
-    /// undefined (a `weak` declaration's address may be null). A
-    /// thread-local object is reached through its thread's block.
+    /// undefined, and which is no `weakref` (GCC's other name for a weak
+    /// symbol of another unit, whose address may be null). A thread-local
+    /// object is reached through its thread's block.
     /// C99: §6.2.2 paragraphs 3 and 6, p. 30; PDF p. 42; §6.2.4, p. 32;
-    /// PDF p. 44.
-    fn own_object(&self, binding: usize) -> bool {
+    /// PDF p. 44. GNU extension: GCC manual, "Common Variable Attributes",
+    /// `weakref`.
+    fn own_object(&mut self, binding: usize) -> bool {
         let data = self.bindings[binding];
         match (data.kind, data.duration) {
             | (BindingKind::Parameter, _) | (BindingKind::Object, Duration::Automatic) =>
                 !self.register_variables.contains_key(&binding),
-            | (BindingKind::Object, Duration::Static) => data.linkage != Linkage::External,
+            | (BindingKind::Object, Duration::Static) =>
+                data.linkage != Linkage::External && !self.declared_weak(binding),
             | _ => false,
         }
     }
@@ -212,7 +216,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// ([`Self::own_object`]), or a member of one that is itself a
     /// structure or union, none of them volatile or atomic, so that
     /// reading a member of it cannot trap.
-    fn own_aggregate(&self, mut base: &'tu Expression<'tu>) -> bool {
+    fn own_aggregate(&mut self, mut base: &'tu Expression<'tu>) -> bool {
         loop {
             let info = self.expression_info(base);
             if info.ty.qualifiers.contains(TypeQualifiers::VOLATILE)
