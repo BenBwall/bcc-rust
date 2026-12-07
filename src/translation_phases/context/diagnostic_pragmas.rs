@@ -73,6 +73,19 @@ pub(crate) struct DiagnosticPragmas<'tu> {
     /// has changes: where the copy starts, and the parser-token index its
     /// first vector came from. Retained ranges only grow, so this is sorted.
     retained:     ArenaVec<'tu, (u32, u32)>,
+    /// The value GCC's pragmas left `-Wimplicit-fallthrough=` for the whole
+    /// unit ([`Context::gcc_fallthrough_off_in_unit`]).
+    fallthrough:  GccFallthroughValue,
+}
+
+/// What GCC's pragmas made of the value of `-Wimplicit-fallthrough=`: a
+/// `warning` or `error` that names the option sets it (to 3 for the
+/// unnumbered form), and one that names `-Wextra` gives it 3 while nothing
+/// of its own set it. `ignored`, `push` and `pop` change no value.
+#[derive(Clone, Copy, Default)]
+struct GccFallthroughValue {
+    level: Option<u8>,
+    extra: bool,
 }
 
 /// `cl`'s warning `code`, which `suppress` withholds on lines `first` to
@@ -189,6 +202,7 @@ impl<'tu> DiagnosticPragmas<'tu> {
             stack:        ArenaVec::new_in(tu),
             held:         ArenaVec::new_in(tu),
             retained:     ArenaVec::new_in(tu),
+            fallthrough:  GccFallthroughValue::default(),
         }
     }
 }
@@ -453,6 +467,11 @@ impl<'tu> Context<'tu> {
     #[cold]
     #[inline(never)]
     pub(crate) fn pragma_diagnostic_class(&mut self, name: &str, class: PragmaClass, fatal: bool) {
+        if class != PragmaClass::Ignored
+            && self.configuration.compiler_identity() == crate::configuration::CompilerIdentity::Gcc
+        {
+            self.gcc_pragma_fallthrough_value(name);
+        }
         let name = self.configuration.pragma_option_name(name);
         let mut state = self.current_pragma_state();
         state.configuration = state.configuration.with_pragma_class(name, class);
@@ -478,6 +497,43 @@ impl<'tu> Context<'tu> {
             state.everything = setting;
         }
         self.record_pragma_state(&state);
+    }
+
+    /// The value a GCC pragma that is not `ignored` gives
+    /// `-Wimplicit-fallthrough=` when it names `name`. GCC sets an option's
+    /// value as the pragma is read and asks it of no place: the warning
+    /// reads the value the unit ends with, so `#pragma GCC diagnostic error
+    /// "-Wimplicit-fallthrough=0"` silences the functions before it too.
+    /// GCC 14, `control_warning_option` in `opts-common.cc` and
+    /// `maybe_warn_implicit_fallthrough` in `gimplify.cc`.
+    fn gcc_pragma_fallthrough_value(&mut self, name: &str) {
+        let value = &mut self.diagnostic_pragmas.fallthrough;
+        match name.strip_prefix("implicit-fallthrough") {
+            | Some("") => value.level = Some(3),
+            | Some(level) => {
+                if let Some(level) = level
+                    .strip_prefix('=')
+                    .and_then(|level| level.parse::<u8>().ok())
+                {
+                    value.level = Some(level);
+                }
+            },
+            | None if name == "extra" => value.extra = true,
+            | None => {},
+        }
+    }
+
+    /// Whether GCC reports no `-Wimplicit-fallthrough` in the unit, since
+    /// the value its command line and pragmas left the option is 0
+    /// ([`Self::gcc_pragma_fallthrough_value`]).
+    pub(crate) fn gcc_fallthrough_off_in_unit(&self) -> bool {
+        let value = self.diagnostic_pragmas.fallthrough;
+        match value.level {
+            | Some(level) => level == 0,
+            | None =>
+                self.configuration.implicit_fallthrough_level() == 0
+                    && (!value.extra || self.configuration.implicit_fallthrough_level_named()),
+        }
     }
 
     /// One number of `#pragma warning(<specifier>: <number>)` under the `cl`

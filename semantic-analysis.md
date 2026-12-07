@@ -1481,9 +1481,11 @@ All of it is the middle end's, so it waits for the end of the unit and
 function and an external definition; never a C99 inline definition or GNU's
 `extern inline`; and a `static inline` function only when something it emits
 uses it, in an evaluated operand that no constant condition removes. The
-order is GCC's too: the functions it always emits in the order of their
-definitions, each followed by the `static inline` functions it is first to
-use, depth first. This is the `-O0` rule; with optimization GCC also drops an
+order is GCC's too (`analyze_functions`): the symbols it always emits (the
+functions above, an inline definition a later declaration made external, and
+the static objects, whose initializers may name a function) in the order of
+their definitions, each followed by the `static inline` functions it is first
+to use, depth first, wherever they are defined. This is the `-O0` rule; with optimization GCC also drops an
 unused `static` function and emits an inline definition it inlines, which is
 not modeled.
 
@@ -1501,17 +1503,25 @@ operand's, and a macro name that is replaced loses it. Phase 7 records the
 marked tokens it hands the parser, and a label is exempt when its first token
 is one. No source text is read again, and a unit that reads no such comment
 (another identity, level 0 or 5, or `-E`) lexes as before. A pragma that
-turns the warning on sets no level: GCC hands its preprocessor the command
-line's once, so no comment counts in a unit the command line left the
-warning off in. Clang reads no comment.
+turns the warning on sets no comment level: GCC hands its preprocessor the
+command line's once, so no comment counts in a unit the command line left the
+warning off in. It does set the option's value, which GCC reads once the unit
+has ended: a unit whose last value is 0 reports no label
+(`Context::gcc_fallthrough_off_in_unit`). Clang reads no comment.
 
 Known differences: Clang's note names `__attribute__((fallthrough))` or, from
 C23 on, `[[fallthrough]]`, and never the user's macro that spells it
 (`getLastMacroWithSpelling`); Clang's `-Wunreachable-code-fallthrough` is not
 reported. Of GCC's `-Wattributes` checks of the attribute's form, the
 parameter and the attribute on a declaration are reported, and a repeat or a
-missing `;` is not; its hard errors for arguments in the `[[...]]` spelling
-are not reported. GCC also keeps an object whose address is taken in memory,
+missing `;` is not (GCC's `'fallthrough' attribute not followed by ';'` before
+it ignores the attribute on a declaration, and on a member, which it ignores
+too); its hard errors for arguments in the `[[...]]` spelling are not
+reported, nor those of a GNU attribute before a statement that is not `;`,
+which GCC's parser takes for the start of a declaration
+(`__attribute__((fallthrough)) g();` is a syntax error there). A label a
+macro wrote has its `note: here` where the macro spells it, without GCC's
+`in expansion of macro` note. GCC also keeps an object whose address is taken in memory,
 which is not modeled: a block that holds one and no array or structure warns
 at its last statement rather than at its `{`. An expression statement with no
 side effect lowers to nothing, where GCC still loads a global operand (`*p;`,

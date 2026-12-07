@@ -4478,9 +4478,14 @@ the two analyses.
 `#pragma GCC diagnostic` and `#pragma clang diagnostic` name the option as any
 other, read at the statement GCC reports and at the label Clang reports; a
 pragma naming `-Wextra` reaches it in GCC. GCC's pragma may name the option
-with a level (`"-Wimplicit-fallthrough=2"`), which classifies the warning and
-sets no level: the comments that count are those of the command line's level,
-and none when the command line left the warning off. A system header's labels
+with a level (`"-Wimplicit-fallthrough=2"`), which classifies the warning at
+the places after it. The comments that count are those of the command line's
+level, and none when the command line left the warning off. A `warning` or
+`error` pragma that names the option also sets its value (3 for the unnumbered
+form; a `-Wextra` pragma gives 3 while no option of its own set one), which
+`push` and `pop` do not restore and which GCC reads only once the unit has
+ended: when the last value is 0, no label of the unit warns, so `error
+"-Wimplicit-fallthrough=0"` silences the functions before it too. A system header's labels
 are quiet unless `-Wsystem-headers` asks for the warnings of system headers,
 as it does for every warning under both identities. GCC's misplaced-statement
 warning is a `pedwarn` with no option: `-Werror` makes it an error tagged

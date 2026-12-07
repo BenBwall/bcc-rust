@@ -53,6 +53,7 @@ pub(super) use completion::{
     Nested,
 };
 pub(super) use gcc_fallthrough::{
+    EmittedFunction,
     HeldFunction,
     LateFallthrough,
 };

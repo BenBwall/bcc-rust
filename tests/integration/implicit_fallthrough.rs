@@ -709,6 +709,105 @@ mod tests {
                 pragmas.clone(),
             ));
         }
+        // A pragma that names the option sets its value for the whole unit,
+        // which GCC reads once the unit has ended.
+        for (name, pragmas, flag_sets) in [
+            (
+                "error =0",
+                &["error \"-Wimplicit-fallthrough=0\""][..],
+                &[&[][..], &["-Wextra"]][..],
+            ),
+            (
+                "ignored =2, warning =2",
+                &[
+                    "ignored \"-Wimplicit-fallthrough=2\"",
+                    "warning \"-Wimplicit-fallthrough=2\"",
+                ],
+                &[&[], &["-Wextra"]],
+            ),
+            (
+                "error =0, warning",
+                &[
+                    "error \"-Wimplicit-fallthrough=0\"",
+                    "warning \"-Wimplicit-fallthrough\"",
+                ],
+                &[&[], &["-Wextra"]],
+            ),
+            (
+                "error =0, warning -Wextra",
+                &["error \"-Wimplicit-fallthrough=0\"", "warning \"-Wextra\""],
+                &[&[], &["-Wextra"]],
+            ),
+            (
+                "push, error =0, pop",
+                &["push", "error \"-Wimplicit-fallthrough=0\"", "pop"],
+                &[&["-Wextra"]],
+            ),
+            (
+                "warning -Wextra",
+                &["warning \"-Wextra\""],
+                &[&[], &["-Wno-implicit-fallthrough"], &["-Wno-extra"]],
+            ),
+            (
+                "warning -Wno-implicit-fallthrough",
+                &["warning \"-Wno-implicit-fallthrough\""],
+                &[&["-Wextra"]],
+            ),
+        ] {
+            let mut source = String::from(
+                "void g(int);\nvoid a(int x) { switch (x) { case 1: g(1);\n case 2: g(2); } }\n",
+            );
+            for pragma in pragmas {
+                writeln!(source, "#pragma GCC diagnostic {pragma}").unwrap();
+            }
+            source.push_str("void b(int x) { switch (x) { case 1: g(1);\n case 2: g(2); } }\n");
+            for &flags in flag_sets {
+                cases.push((
+                    format!("pragma value: {name}: {}", flags.join(" ")),
+                    flags.to_vec(),
+                    source.clone(),
+                ));
+            }
+        }
+        // GCC lowers the symbols it emits in the order of their
+        // definitions, each followed by the `static inline` functions it
+        // uses.
+        let falls = "(int x) { switch (x) { case 1: g(1);\n case 2: g(2); } }\n";
+        for (name, unit) in [
+            (
+                "a use before the definition",
+                "static inline void b(int);\nvoid use(void) { b(1); }\nstatic inline void b@void \
+                 after@",
+            ),
+            (
+                "an inline definition made external",
+                "inline void c@void d@extern void c(int);\n",
+            ),
+            (
+                "an inline definition between two",
+                "void d@inline void c@void e@extern void c(int);\n",
+            ),
+            (
+                "a static object's initializer",
+                "static inline void b@void d@static void (*p)(int) = b;\nvoid e@",
+            ),
+            (
+                "a chain of uses",
+                "static inline void b(int);\nstatic inline void c(int x) { b(x); }\nvoid d(int x) \
+                 { c(x); }\nstatic inline void b@void e@",
+            ),
+            (
+                "inline functions of each kind",
+                "static inline void a@static inline void b@inline void c@extern void \
+                 c(int);\nstatic void d@void use(void) { b(1); }\n",
+            ),
+        ] {
+            cases.push((
+                format!("order: {name}"),
+                vec!["-Wextra"],
+                format!("void g(int);\n{}", unit.replace('@', falls)),
+            ));
+        }
         cases.push((
             "a label that ends its switch".to_owned(),
             vec!["-Wimplicit-fallthrough"],
@@ -861,8 +960,8 @@ mod tests {
     /// fixture too.
     #[test]
     fn gcc_cases_match_the_pinned_gcc_14() {
-        let path =
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fallthrough/gcc-14.expected");
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/fallthrough/gcc-14.expected");
         let bless = std::env::var_os("BLESS").is_some_and(|value| value == "1");
         let text = fs::read_to_string(&path).unwrap_or_default();
         // Each entry is a line `== name` and then what GCC said.

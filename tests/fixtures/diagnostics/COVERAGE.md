@@ -27,7 +27,7 @@ the words and place of the unknown attribute warning in the placement one.
 the options that enable and promote the warning, and GCC's comments at each
 level from 0 to 5, with the bundled Clang and, where the host has it, GCC 14
 (`gcc-14`, or a `gcc` of that version; GCC 13 reads repeated `fallthrough`
-statements another way, so it is not compared). What GCC 14.2 says of 195
+statements another way, so it is not compared). What GCC 14.2 says of 214
 further cases is pinned in `tests/fixtures/fallthrough/gcc-14.expected`, which bcc
 is held to on every host and GCC 14 wherever it runs (`BLESS=1` rewrites it
 from GCC 14): 77 forms GCC's front end folds or ends in a `finally`
@@ -36,11 +36,14 @@ structures, variable length arrays and `cleanup` objects in a block;
 statement expressions; repeated and parameterized attributes), 16 units
 where a comment's mark travels through a macro's replacement list or
 argument, a `##`, an included file or a trigraph, 25 option sets for a label
-after a level 3 comment, any comment and none, 21 units on which functions
+after a level 3 comment, any comment and none, 27 units on which functions
 GCC lowers (`static`, `inline`, `extern inline`, `gnu_inline`,
-`always_inline`, nested, and the order it reports them in), a system header
-with and without `-Wsystem-headers`, pragmas that name a level, and a label
-that ends its `switch`.
+`always_inline`, nested, and the order it reports them in: a use before the
+definition, an inline definition made external, a static object's
+initializer), a system header with and without `-Wsystem-headers`, pragmas
+that name a level, 13 units in which a pragma sets the option's value for
+the whole unit (`error "-Wimplicit-fallthrough=0"` silences the functions
+before it), and a label that ends its `switch`.
 
 A differential corpus of 8,000 generated `switch` bodies (two seeds of
 `rand.py`: statement shapes, constant and variable conditions, annotations

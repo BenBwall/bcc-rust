@@ -492,6 +492,81 @@ sys.h:2:44: note: here
 
 == pragmas: -Wimplicit-fallthrough=1
 
+== pragma value: error =0: 
+
+== pragma value: error =0: -Wextra
+
+== pragma value: ignored =2, warning =2: 
+6:38: warning: this statement may fall through [-Wimplicit-fallthrough=]
+7:2: note: here
+== pragma value: ignored =2, warning =2: -Wextra
+2:38: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+6:38: warning: this statement may fall through [-Wimplicit-fallthrough=]
+7:2: note: here
+== pragma value: error =0, warning: 
+6:38: warning: this statement may fall through [-Wimplicit-fallthrough=]
+7:2: note: here
+== pragma value: error =0, warning: -Wextra
+2:38: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+6:38: warning: this statement may fall through [-Wimplicit-fallthrough=]
+7:2: note: here
+== pragma value: error =0, warning -Wextra: 
+
+== pragma value: error =0, warning -Wextra: -Wextra
+
+== pragma value: push, error =0, pop: -Wextra
+
+== pragma value: warning -Wextra: 
+5:38: warning: this statement may fall through [-Wimplicit-fallthrough=]
+6:2: note: here
+== pragma value: warning -Wextra: -Wno-implicit-fallthrough
+
+== pragma value: warning -Wextra: -Wno-extra
+5:38: warning: this statement may fall through [-Wimplicit-fallthrough=]
+6:2: note: here
+== pragma value: warning -Wno-implicit-fallthrough: -Wextra
+2:38: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+5:38: warning: this statement may fall through [-Wimplicit-fallthrough=]
+6:2: note: here
+== order: a use before the definition
+4:52: warning: this statement may fall through [-Wimplicit-fallthrough=]
+5:2: note: here
+6:42: warning: this statement may fall through [-Wimplicit-fallthrough=]
+7:2: note: here
+== order: an inline definition made external
+2:45: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+4:38: warning: this statement may fall through [-Wimplicit-fallthrough=]
+5:2: note: here
+== order: an inline definition between two
+2:38: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+4:45: warning: this statement may fall through [-Wimplicit-fallthrough=]
+5:2: note: here
+6:38: warning: this statement may fall through [-Wimplicit-fallthrough=]
+7:2: note: here
+== order: a static object's initializer
+4:38: warning: this statement may fall through [-Wimplicit-fallthrough=]
+5:2: note: here
+2:52: warning: this statement may fall through [-Wimplicit-fallthrough=]
+3:2: note: here
+7:38: warning: this statement may fall through [-Wimplicit-fallthrough=]
+8:2: note: here
+== order: a chain of uses
+5:52: warning: this statement may fall through [-Wimplicit-fallthrough=]
+6:2: note: here
+7:38: warning: this statement may fall through [-Wimplicit-fallthrough=]
+8:2: note: here
+== order: inline functions of each kind
+6:45: warning: this statement may fall through [-Wimplicit-fallthrough=]
+7:2: note: here
+9:45: warning: this statement may fall through [-Wimplicit-fallthrough=]
+10:2: note: here
+4:52: warning: this statement may fall through [-Wimplicit-fallthrough=]
+5:2: note: here
 == a label that ends its switch
 2:92: warning: this statement may fall through [-Wimplicit-fallthrough=]
 2:97: note: here

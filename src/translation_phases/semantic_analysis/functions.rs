@@ -1067,6 +1067,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             });
             if !usage.sizeof.is_some_and(|s| ignored[s]) && !ignored_reference {
                 if let Some(owner) = owner {
+                    // GCC's order of lowering asks where each use was.
+                    if !self.unused.late_when_used.is_empty() {
+                        self.unused.reference_uses.push(i);
+                    }
                     self.references.push(super::EntityReference {
                         owner,
                         binding: usage.binding,
@@ -3654,6 +3658,11 @@ impl<'s> State<'_, 's> {
             #[cfg(test)]
             condition_reference_steps: 0,
         }
+    }
+
+    /// How many uses of names were recorded so far, in the order written.
+    pub(super) fn use_count(&self) -> usize {
+        self.uses.len()
     }
 }
 

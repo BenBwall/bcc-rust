@@ -218,10 +218,14 @@ pub(super) struct UnusedState<'s> {
     /// [`Self::late_when_used_entries`].
     pub(super) late_when_used: ArenaVec<'s, super::reachability::HeldFunction>,
     pub(super) late_when_used_entries: ArenaVec<'s, Late>,
-    /// The functions GCC always lowers that ended while one of those was
-    /// held, by identity, each with the length of
-    /// [`Self::late_return_flow`] at its end.
-    pub(super) late_emitted: ArenaVec<'s, (StringCacheId, usize)>,
+    /// Each function definition GCC's rules analyzed, in the order they
+    /// end, by binding, with the lengths of [`Self::late_return_flow`] and
+    /// of the references at its end: GCC lowers the functions it emits in
+    /// that order, with what they use.
+    pub(super) late_emitted: ArenaVec<'s, super::reachability::EmittedFunction>,
+    /// The use each reference came from, while
+    /// [`Self::late_when_used`] holds something.
+    pub(super) reference_uses: ArenaVec<'s, usize>,
     /// What `cl`'s code generator says of the same: the function's binding,
     /// its closing brace, and whether it has no `return` with a value
     /// (C4716).
@@ -360,6 +364,7 @@ impl<'s> UnusedState<'s> {
             late_when_used: ArenaVec::new_in(scratch),
             late_when_used_entries: ArenaVec::new_in(scratch),
             late_emitted: ArenaVec::new_in(scratch),
+            reference_uses: ArenaVec::new_in(scratch),
             cl_return_flow: ArenaVec::new_in(scratch),
             tcc_inline: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             tcc_deferred: ArenaVec::new_in(scratch),

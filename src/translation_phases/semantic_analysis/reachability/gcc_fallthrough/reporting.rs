@@ -23,6 +23,9 @@ impl Analyzer<'_, '_, '_> {
     ) {
         match entry {
             | LateFallthrough::Falls { at, here } => {
+                if self.context.gcc_fallthrough_off_in_unit() {
+                    return;
+                }
                 let name = self
                     .context
                     .string_cache

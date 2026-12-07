@@ -383,6 +383,12 @@ impl CompilerConfiguration {
         self.system_header_warnings
     }
 
+    /// Whether an option of the command line that names
+    /// `-Wimplicit-fallthrough` set its level, which `-Wextra` then leaves.
+    pub(crate) const fn implicit_fallthrough_level_named(self) -> bool {
+        self.implicit_fallthrough_level & FALLTHROUGH_LEVEL_SET != 0
+    }
+
     /// The level an option of the command line that names
     /// `-Wimplicit-fallthrough` gives it: 3 for the unnumbered forms and 0
     /// for `-Wno-implicit-fallthrough`.
@@ -603,9 +609,10 @@ impl CompilerConfiguration {
     }
 
     /// The option a pragma that names `name` classifies. GCC's
-    /// `-Wimplicit-fallthrough=N` is its option whatever the level, which
-    /// a pragma does not set: `error "-Wimplicit-fallthrough=0"` makes the
-    /// warning an error.
+    /// `-Wimplicit-fallthrough=N` is its option whatever the level: here
+    /// `error "-Wimplicit-fallthrough=0"` makes the warning an error, and
+    /// the level is the unit's value
+    /// (`Context::gcc_fallthrough_off_in_unit`).
     pub(crate) fn pragma_option_name(self, name: &str) -> &str {
         match name.strip_prefix("implicit-fallthrough=") {
             | Some(level)

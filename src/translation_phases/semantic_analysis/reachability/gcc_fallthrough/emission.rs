@@ -1,7 +1,7 @@
 //! Which function definitions GCC lowers, and in what order: it gimplifies
 //! a body, and gives the fallthrough warnings, only for a function it
-//! emits, and takes the `static inline` functions something uses from a
-//! stack as it reaches them.
+//! emits, in the order of the definitions, and puts the `static inline`
+//! functions something uses at the front of its queue as it reaches them.
 //! GCC: `cgraph_node::finalize_function` and `analyze_functions` in
 //! `cgraphunit.cc`.
 //! C99: §6.7.4 paragraphs 6-7, pp. 112-113; PDF pp. 124-125; §6.9
@@ -26,14 +26,14 @@ use crate::{
 };
 
 impl<'s> Analyzer<'_, '_, 's> {
-    /// What GCC held for the end of the unit, in the order it says it:
-    /// the functions it always lowers in the order of their definitions,
-    /// and after each the `static inline` functions it uses that nothing
-    /// before it did, each followed by those it uses in turn
-    /// (`analyze_functions` takes them from a stack). One that only a
-    /// static object's initializer names, or a function defined before
-    /// any of these held a warning, comes after the rest, and so does an
-    /// inline definition a later declaration made external; one that
+    /// What GCC held for the end of the unit, in the order it says it.
+    /// `analyze_functions` queues the symbols it must emit in the order
+    /// they were defined (at `-O0` every function not declared `inline`,
+    /// an inline definition the unit made external, and every static
+    /// object) and lowers them from the front, each followed by the
+    /// `static inline` functions it uses that nothing before it did, the
+    /// first use first, each followed by those it uses in turn: it puts
+    /// the functions a symbol uses at the front of the queue. One that
     /// nothing lowered uses is not lowered, and says nothing. The second
     /// list names the functions lowered.
     pub(in crate::translation_phases::semantic_analysis) fn gcc_late_order(
@@ -47,16 +47,23 @@ impl<'s> Analyzer<'_, '_, 's> {
         // other one a use names.
         let mut node_of = ArenaMap::with_hasher_in(FxBuildHasher, scratch);
         let mut held: ArenaVec<'s, Option<usize>> = ArenaVec::new_in(scratch);
+        // The inline definitions that hold something, by binding.
+        let mut external_of = ArenaMap::with_hasher_in(FxBuildHasher, scratch);
         for index in 0..self.unused.late_when_used.len() {
             let function = &self.unused.late_when_used[index];
-            if function.emission == Emission::WhenUsed {
-                _ = node_of.insert(function.identity, held.len());
-                held.push(Some(index));
+            match function.emission {
+                | Emission::WhenUsed => {
+                    _ = node_of.insert(function.identity, held.len());
+                    held.push(Some(index));
+                },
+                | Emission::IfExternal => _ = external_of.insert(function.binding, index),
+                | Emission::Always | Emission::Never => {},
             }
         }
         // Each use of one of them, in the order written, by its user: a
-        // function lowered when used, or anything GCC always lowers.
-        let mut uses: ArenaVec<'s, (User, usize)> = ArenaVec::new_in(scratch);
+        // function lowered when used, or anything GCC always lowers, with
+        // the use's place among the uses.
+        let mut uses: ArenaVec<'s, (User, usize, usize)> = ArenaVec::new_in(scratch);
         for at in 0..self.references.len() {
             let reference = self.references[at];
             if reference.dead
@@ -77,6 +84,8 @@ impl<'s> Analyzer<'_, '_, 's> {
                 let identity = self.function_identity(reference.owner);
                 match self.gcc_emission(Some(reference.owner)) {
                     | Emission::WhenUsed => User::Function(node(identity)),
+                    // An inline definition the unit made external is
+                    // `Always` by now.
                     | Emission::Always => User::Lowered(Some(identity)),
                     // One GCC does not lower uses nothing.
                     | Emission::Never | Emission::IfExternal => continue,
@@ -84,11 +93,11 @@ impl<'s> Analyzer<'_, '_, 's> {
             } else {
                 User::Lowered(None)
             };
-            uses.push((by, target));
+            uses.push((by, target, self.unused.reference_uses[at]));
         }
         // The uses by user, each user's in the order written.
         let mut by_user: ArenaVec<'s, (u64, usize, usize)> = ArenaVec::new_in(scratch);
-        for (at, &(user, target)) in uses.iter().enumerate() {
+        for (at, &(user, target, _)) in uses.iter().enumerate() {
             if let Some(key) = user.key() {
                 by_user.push((key, at, target));
             }
@@ -104,13 +113,51 @@ impl<'s> Analyzer<'_, '_, 's> {
         done.resize(held.len(), false);
         let mut stack: ArenaVec<'s, usize> = ArenaVec::new_in(scratch);
         let mut next = 0;
-        for at in 0..self.unused.late_emitted.len() {
-            let (identity, length) = self.unused.late_emitted[at];
-            for index in next..length {
+        // The next use that is a static object's.
+        let mut object_use = 0;
+        for at in 0..=self.unused.late_emitted.len() {
+            let emitted = self.unused.late_emitted.get(at).copied();
+            // The static objects defined before the function ends, each a
+            // symbol of its own.
+            let before = emitted.map_or(usize::MAX, |emitted| emitted.uses);
+            while let Some(&(user, target, place)) = uses.get(object_use)
+                && place < before
+            {
+                object_use += 1;
+                if user == User::Lowered(None) {
+                    stack.push(target);
+                    self.gcc_take_used(
+                        &held,
+                        &by_user,
+                        &mut stack,
+                        &mut done,
+                        &mut order,
+                        &mut lowered,
+                    );
+                }
+            }
+            let Some(emitted) = emitted else {
+                break;
+            };
+            for index in next..emitted.held {
                 order.push(self.unused.late_return_flow[index]);
             }
-            next = next.max(length);
+            next = next.max(emitted.held);
+            // An inline definition that held something is lowered if the
+            // unit made it external, which `gcc_emission` now answers.
+            let lowers = match self.gcc_emission(Some(emitted.binding)) {
+                | Emission::Always => {
+                    let index = external_of.get(&emitted.binding).copied();
+                    self.gcc_take_held(index, &mut order, &mut lowered);
+                    true
+                },
+                | Emission::IfExternal | Emission::WhenUsed | Emission::Never => false,
+            };
+            if !lowers {
+                continue;
+            }
             // The first use is taken first: push in reverse.
+            let identity = self.function_identity(emitted.binding);
             for index in used_by(&by_user, User::Lowered(Some(identity))).rev() {
                 stack.push(by_user[index].2);
             }
@@ -125,30 +172,6 @@ impl<'s> Analyzer<'_, '_, 's> {
         }
         for index in next..self.unused.late_return_flow.len() {
             order.push(self.unused.late_return_flow[index]);
-        }
-        // Those a function without a record here uses, or an initializer.
-        for &(user, target) in uses.iter().rev() {
-            if matches!(user, User::Lowered(_)) {
-                stack.push(target);
-            }
-        }
-        self.gcc_take_used(
-            &held,
-            &by_user,
-            &mut stack,
-            &mut done,
-            &mut order,
-            &mut lowered,
-        );
-        // An inline definition is lowered if the unit made it external.
-        for index in 0..self.unused.late_when_used.len() {
-            let function = &self.unused.late_when_used[index];
-            if function.emission == Emission::IfExternal {
-                let binding = function.binding;
-                if !self.is_inline_definition(binding) {
-                    self.gcc_take_held(Some(index), &mut order, &mut lowered);
-                }
-            }
         }
         (order, lowered)
     }
@@ -198,22 +221,18 @@ impl<'s> Analyzer<'_, '_, 's> {
     }
 
     /// Notes the end of the current function for the order GCC lowers the
-    /// functions in, once one it lowers only when used holds a warning: a
-    /// function it always lowers is where those it uses follow.
+    /// functions in ([`Self::gcc_late_order`]).
     pub(in crate::translation_phases::semantic_analysis::reachability) fn gcc_note_emitted_function(
         &mut self,
     ) {
-        if self.unused.late_when_used.is_empty() {
-            return;
-        }
         let Some(binding) = self.functions.current.and_then(|function| function.binding) else {
             return;
         };
-        if self.gcc_emission(Some(binding)) == Emission::Always {
-            let identity = self.function_identity(binding);
-            let held = self.unused.late_return_flow.len();
-            self.unused.late_emitted.push((identity, held));
-        }
+        self.unused.late_emitted.push(EmittedFunction {
+            binding,
+            held: self.unused.late_return_flow.len(),
+            uses: self.functions.use_count(),
+        });
     }
 
     /// Whether GCC lowers the definition of `binding`, which is when it
@@ -256,6 +275,17 @@ pub(in crate::translation_phases::semantic_analysis) enum Emission {
     /// When a declaration of the unit makes the definition external.
     IfExternal,
     Never,
+}
+
+/// A function definition, where it ends among what GCC held and among the
+/// uses of names.
+#[derive(Clone, Copy)]
+pub(in crate::translation_phases::semantic_analysis) struct EmittedFunction {
+    binding: usize,
+    /// The length of the warnings held for functions GCC always lowers.
+    held:    usize,
+    /// The number of uses of names, which the references come from.
+    uses:    usize,
 }
 
 /// A function GCC may not lower, with what was held for it.

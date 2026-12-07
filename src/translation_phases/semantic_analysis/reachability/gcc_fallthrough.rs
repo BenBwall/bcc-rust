@@ -58,7 +58,10 @@ mod emission;
 mod reporting;
 
 use emission::Emission;
-pub(in crate::translation_phases::semantic_analysis) use emission::HeldFunction;
+pub(in crate::translation_phases::semantic_analysis) use emission::{
+    EmittedFunction,
+    HeldFunction,
+};
 pub(in crate::translation_phases::semantic_analysis) use reporting::LateFallthrough;
 use sequence::{
     Gimple,
