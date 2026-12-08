@@ -213,14 +213,22 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// types are one but for qualifiers and `typedef` names
     /// (`TYPE_MAIN_VARIANT`), which `block_may_fallthru` asks of the
     /// assignment of a call that does not return; an atomic object is
-    /// stored by a call of its own.
+    /// stored by a call of its own, and a bit-field narrower than its
+    /// declared type has a type of its width, to which GCC converts the
+    /// value (`finish_struct` in `c-decl.cc`).
+    /// C99: §6.7.2.1p9, p. 102; PDF p. 114.
     pub(super) fn gcc_assigns_call_unconverted(
         &self,
         target: &'tu Expression<'tu>,
         call: &'tu Expression<'tu>,
     ) -> bool {
-        let ty = self.types.non_atomic(self.expression_info(target).ty);
-        !self.gcc_atomic_store(target)
+        let info = self.expression_info(Self::without_parentheses(target));
+        let ty = self.types.non_atomic(info.ty);
+        let narrow = info
+            .bit_field
+            .is_some_and(|width| self.integer_type(ty).is_none_or(|(bits, _)| bits != width));
+        !narrow
+            && !self.gcc_atomic_store(target)
             && self.types.non_atomic(self.expression_info(call).ty).index == ty.index
     }
 
