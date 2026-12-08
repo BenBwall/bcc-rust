@@ -179,8 +179,11 @@ mod tests {
     /// `noinline`, `noipa` and `always_inline` bind a nested function as
     /// they bind any other: bcc's inliner keeps the calls of the first two,
     /// which once lost the attribute and expanded both calls, and the third
-    /// is marked for LLVM's always-inliner. GNU extension: GCC manual,
-    /// "Common Function Attributes", `noinline`, `noipa`, `always_inline`.
+    /// is marked for LLVM's always-inliner. Like an ordinary internal
+    /// `always_inline` function, that one keeps its calls at -O0 on the
+    /// native back end and the interpreter, so only `noinline` runs here.
+    /// GNU extension: GCC manual, "Common Function Attributes", `noinline`,
+    /// `noipa`, `always_inline`.
     #[test]
     fn inline_attributes_bind_nested_functions() {
         for (attribute, calls, marker) in [
