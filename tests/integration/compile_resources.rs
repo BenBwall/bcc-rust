@@ -332,6 +332,44 @@ mod tests {
         }
     }
 
+    /// GCC's check compared the operands of a conditional expression
+    /// statement for equality, which asked each operation of an operand
+    /// whether the rest of it had a side effect: 9.9 s for operands of
+    /// 8,000 additions, against 0.31 s with the warning off. Conditional
+    /// expressions nested in an operand are the other long shape.
+    #[test]
+    fn conditional_operands_stay_linear() {
+        let count = 100_000;
+        let sum = vec!["v"; count].join(" + ");
+        let nested = "c ? g() : ".repeat(count);
+        for body in [
+            format!("(void)(die() ? ({sum}) : ({sum}));"),
+            format!("(void)(c ? ({sum}) : ({sum}));"),
+            format!("{nested}g();"),
+        ] {
+            let source = format!(
+                "_Noreturn int die(void); void g(void); extern int c;
+void f(int x, unsigned v)                  {{
+ switch (x) {{
+ case 0: {body}
+ break;
+ case 1: g();
+ }}
+}}
+"
+            );
+            run_within(
+                &source,
+                &["--compiler-identity=gcc", "-Wextra", "--semantic-types"],
+                false,
+                Budget {
+                    megabytes: 2500,
+                    seconds:   60,
+                },
+            );
+        }
+    }
+
     /// GCC's condition folding asked each `&&` of a chain about the whole
     /// chain on its left, and an unrelated diagnostic pragma turned the
     /// check on: 9 s for 10,000 operands under `-Wall`. The semantic view
