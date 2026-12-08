@@ -312,6 +312,7 @@ fn ordinary_symbol(attributes: &EntityAttributes<'_>) -> bool {
             weak_reference:        false,
             section:               None,
             used:                  false,
+            pure:                  _,
             code_alignment:        0,
             visibility:            None,
             returns_twice:         false,
