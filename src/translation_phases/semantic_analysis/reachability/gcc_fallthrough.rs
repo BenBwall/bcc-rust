@@ -24,6 +24,15 @@
 //! folded first, as GCC's front end folds it. The lowering is GCC 14's at
 //! `-O0`.
 //!
+//! A label warns only where that answer is certain. Where the lowering
+//! approximates a step of GCC's (folding beyond integer constant
+//! expressions, the operands of a conditional expression statement, a call
+//! that does not return inside an expression, a `const` or `pure` call, a
+//! statement expression, the `break` GCC drops), it notes where the step's
+//! statements end ([`Lowering::approximate`]), and a label after it stays
+//! quiet unless plain statements follow: bcc may miss a warning GCC gives,
+//! but gives none GCC would not, which would fail a `-Wextra -Werror` build.
+//!
 //! Read [`Analyzer::gcc_fallthrough`] first, then `lowering.rs` for the
 //! statements and `checking.rs` for what is asked of them.
 //!

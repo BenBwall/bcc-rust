@@ -322,7 +322,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// operand it keeps for a side effect (`f() || 1`) is approximated.
     /// GCC's folding of what is no constant in C at all, as `x == x`, is
     /// not modelled.
-    /// C99: §6.6p6, p. 96; PDF p. 108.
+    /// C99: §6.6p6, p. 95; PDF p. 107.
     pub(super) fn gcc_condition_certain(
         &self,
         l: &mut Lowering<'s>,
