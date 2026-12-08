@@ -22,6 +22,7 @@ use crate::{
         FuncId,
         InlineControl,
         InstData,
+        Linkage,
         Module,
         Opcode,
         Type,
@@ -47,12 +48,10 @@ use crate::{
 /// back end and this walk both follow
 /// ([`Unit::declare_items`](crate::lowering)), so all three agree.
 ///
-/// A module with an `always_inline` body runs the walk: an inline copy with
-/// an external function, a weak definition, which LLVM expands although the
-/// linker may choose another definition, and an internal function, ordinary
-/// or nested, whose expansion shows in the frame and return addresses its
-/// body takes, as GCC expands it at -O0 too. A module with only plain
-/// inline copies just loses them.
+/// Only a module whose choice can differ runs the walk: it has an
+/// `always_inline` copy with an external function, or a weak `always_inline`
+/// definition, which LLVM expands although the linker may choose another
+/// definition. A module with only plain inline copies just loses them.
 /// C99: §6.7.4p6, pp. 112-113; PDF pp. 124-125 (a call may use the inline or
 /// the external definition). GNU extension: GCC manual, "Common Function
 /// Attributes", `always_inline`.
@@ -64,8 +63,11 @@ pub(crate) fn resolve_inline_copies(module: &mut Module<'_>, scratch: &Bump) {
     for (func, function) in module.functions() {
         if let Some(external) = module.inline_copy_target(func) {
             copies[external.index()] = Some(func);
+            expand |= function.inlining == InlineControl::Always;
         }
-        expand |= function.inlining == InlineControl::Always && function.body.is_some();
+        expand |= function.inlining == InlineControl::Always
+            && function.linkage == Linkage::Weak
+            && function.body.is_some();
     }
     if expand {
         expand_always_inline(module, &copies, |_| true, scratch);
@@ -94,8 +96,9 @@ pub(crate) fn resolve_inline_copies(module: &mut Module<'_>, scratch: &Bump) {
 /// to LLVM's always-inliner, which expands them all the same, but after
 /// bcc answered the queries: expanding them first lets
 /// [`super::resolve_object_sizes`] see the caller's object, and every back
-/// end then gets the same answers. The copies stay for LLVM. The other
-/// back ends had every call expanded already ([`resolve_inline_copies`]).
+/// end then gets the same answers. The copies stay for LLVM. For the other
+/// back ends, which had the calls expanded already, this expands only the
+/// internal `always_inline` functions of a module without inline copies.
 /// GNU extension: GCC manual, "Object Size Checking".
 pub(super) fn expand_object_size_wrappers(module: &mut Module<'_>, scratch: &Bump) {
     let count = module.functions().count();

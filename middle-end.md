@@ -879,12 +879,7 @@ order, with a copy in its external function's place, and inline viability
 rechecked as each expansion can make a body call itself) and points every
 call that still names a copy at the external function, so every back end
 reaches the same definition: a recursive `__forceinline` function calls the
-external definition at O0 on all of them (#109). The walk expands every
-internal `always_inline` function as well, ordinary or nested, as LLVM's
-always-inliner and GCC do at -O0, so the frame and return addresses such a
-body takes are its caller's on every back end (before 2026-12-07 the walk
-ran only in a module with an `always_inline` copy or weak definition, and
-the native back end and the interpreter kept these calls). The interpreter links
+external definition at O0 on all of them (#109). The interpreter links
 nothing else, so such a call stops it with an undefined-function trap, as
 the program alone fails to link with Clang; it stops plain inline-only
 calls the same way. A plain inline-only body (without inline assembly,
