@@ -72,8 +72,7 @@ impl BuiltinDescriptor {
                     crate::target::Target::Wasm32Unknown | crate::target::Target::Wasm32Wasi
                 ))
             && !(self.id == super::BuiltinId::FrobReturnAddr
-                && configuration.compiler_identity()
-                    == crate::configuration::CompilerIdentity::Tcc)
+                && configuration.compiler_identity() == crate::configuration::CompilerIdentity::Tcc)
     }
 
     /// Whether only an x86 target has the builtin: an x86 instruction, and
