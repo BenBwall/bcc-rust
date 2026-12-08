@@ -251,11 +251,7 @@ impl Unit<'_, '_, '_> {
             if attributes.code_alignment > 1 {
                 function.align = Align::from_bytes(u64::from(attributes.code_alignment));
             }
-            function.inlining = match attributes.inlining {
-                | Inlining::Default => InlineControl::Default,
-                | Inlining::Never => InlineControl::Never,
-                | Inlining::Always => InlineControl::Always,
-            };
+            function.inlining = inline_control(attributes.inlining);
             function.no_stack_protector = attributes.no_stack_protector;
             function.no_instrument = attributes.no_instrument;
             function.no_sanitize = crate::ir::NoSanitize {
@@ -341,3 +337,15 @@ impl Unit<'_, '_, '_> {
 /// bytes; on the MSVC target an object whose type needs more is no common
 /// symbol, as Clang's `isVarDeclStrongDefinition` decides.
 const MSVC_COMMON_ALIGNMENT: u64 = 32;
+
+/// The IR's inline control for a function's GNU `noinline`, `noipa` or
+/// `always_inline`, ordinary or nested alike.
+/// GNU extension: GCC manual, "Common Function Attributes", `noinline`,
+/// `noipa`, `always_inline`.
+pub(super) fn inline_control(inlining: Inlining) -> InlineControl {
+    match inlining {
+        | Inlining::Default => InlineControl::Default,
+        | Inlining::Never => InlineControl::Never,
+        | Inlining::Always => InlineControl::Always,
+    }
+}

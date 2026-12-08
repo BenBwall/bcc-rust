@@ -410,6 +410,10 @@ impl<'tu> Unit<'_, 'tu, '_> {
             .declare_function(name, signature, crate::ir::Linkage::Internal);
         if let Some(attributes) = self.sema.entity_attributes(binding) {
             let function = self.module.function_mut(func);
+            // `noinline`, `noipa` and `always_inline` bind a nested function
+            // as they bind any other; `nonlocal_goto` may still forbid
+            // inlining one that jumps out.
+            function.inlining = super::symbols::inline_control(attributes.inlining);
             function.no_stack_protector = attributes.no_stack_protector;
             function.no_instrument = attributes.no_instrument;
             function.no_sanitize = crate::ir::NoSanitize {

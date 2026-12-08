@@ -176,6 +176,62 @@ mod tests {
         std::fs::remove_file(input).unwrap();
     }
 
+    /// `noinline`, `noipa` and `always_inline` bind a nested function as
+    /// they bind any other: bcc's inliner keeps the calls of the first two,
+    /// which once lost the attribute and expanded both calls, and the third
+    /// is marked for LLVM's always-inliner. Like an ordinary internal
+    /// `always_inline` function, that one keeps its calls at -O0 on the
+    /// native back end and the interpreter, so only `noinline` runs here.
+    /// GNU extension: GCC manual, "Common Function Attributes", `noinline`,
+    /// `noipa`, `always_inline`.
+    #[test]
+    fn inline_attributes_bind_nested_functions() {
+        for (attribute, calls, marker) in [
+            ("", 0, None),
+            ("noinline", 2, Some("noinline")),
+            ("noipa", 2, Some("noinline")),
+            ("always_inline", 0, Some("alwaysinline")),
+        ] {
+            let source = format!(
+                "void *g(void *, void *);\nvoid *f(void) {{ __attribute__(({attribute})) void \
+                 *where(void) {{ return __builtin_return_address(0); }} return g(where(), \
+                 where()); }}\n"
+            );
+            let output = check(&[GCC, "--emit=ir", "--opt=bcc"], &source);
+            assert!(output.status.success(), "{}", text(&output.stderr));
+            let module = text(&output.stdout);
+            assert_eq!(
+                module.matches("call @where.0(").count(),
+                calls,
+                "{attribute}\n{module}"
+            );
+            let declared = module
+                .lines()
+                .find(|line| line.starts_with("function @where.0("))
+                .unwrap_or_default();
+            let marked = ["noinline", "alwaysinline"]
+                .into_iter()
+                .find(|word| declared.split_whitespace().any(|w| w == *word));
+            assert_eq!(marked, marker, "{attribute}\n{module}");
+        }
+        if !linux_host() {
+            eprintln!("skipping: the program runs on an x86-64 GNU/Linux host");
+            return;
+        }
+        // Not expanded, the nested function has a frame of its own at
+        // every optimization level, as with GCC.
+        let input = temporary("noinline.c");
+        std::fs::write(
+            &input,
+            "#include <stdio.h>\nint main(void) {\n  __attribute__((noinline)) void *frame(void) \
+             { return __builtin_frame_address(0); }\n  void *own = __builtin_frame_address(0);\n  \
+             puts(frame() != own ? \"own frame\" : \"parent frame\");\n  return 0;\n}\n",
+        )
+        .unwrap();
+        prints_on_every_back_end(input.to_str().unwrap(), "own frame\n");
+        std::fs::remove_file(input).unwrap();
+    }
+
     /// A module whose trampolines run on the stack marks it executable, as
     /// GCC's does; one without keeps it non-executable.
     #[test]

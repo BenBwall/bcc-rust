@@ -216,6 +216,7 @@ __builtin_free has=1111 intrinsic void(void*) [TooFewArguments] +0
 __builtin_frexp has=1111 intrinsic double(double,int*) [TooFewArguments] +0
 __builtin_frexpf has=1111 intrinsic float(float,int*) [TooFewArguments] +0
 __builtin_frexpl has=1111 intrinsic long double(long double,int*) [TooFewArguments] +0
+__builtin_frob_return_addr has=1111 intrinsic void*(void*) [InvalidArgumentCount] +0
 __builtin_fwrite has=0000 intrinsic ?(unprototyped) [UndeclaredIdentifier] +0
 __builtin_fwrite_unlocked has=0000 intrinsic ?(unprototyped) [UndeclaredIdentifier] +0
 __builtin_huge_val has=1111 intrinsic double() [] +0

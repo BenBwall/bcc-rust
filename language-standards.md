@@ -2810,7 +2810,8 @@ and lower level 0 (MinGW-w64's Clang `setjmp` passes the frame address), and
 levels 1 to 64 outside Windows by walking the frame-pointer chain as GCC does,
 which unoptimized Linux code and `-fno-omit-frame-pointer` keep (see
 [middle-end.md](middle-end.md#outer-frame-addresses-2026-11-08));
-`__builtin_extract_return_addr` is the identity.
+`__builtin_extract_return_addr` and its inverse `__builtin_frob_return_addr`,
+which GCC and Clang both take as `void *(void *)`, are the identity.
 GCC's `__builtin_setjmp (void *)` and `__builtin_longjmp (void *, 1)`
 ([Nonlocal Gotos](https://gcc.gnu.org/onlinedocs/gcc/Nonlocal-Gotos.html))
 take GCC's `void *` buffer and require an integer constant that converts
@@ -3529,7 +3530,13 @@ and `tccdefs.h`: `expect`, `constant_p`, `frame_address`,
 the `ffs`/`clz`/`ctz`/`clrsb`/`popcount`/`parity` families) is an ordinary
 identifier outside a system header: a call declares it implicitly with
 TCC's warning, and the program may define it (`int __builtin_frob(int x)`),
-as TCC does. `__builtin_abs(0)` then fails to link, as with TCC.
+as TCC does. `__builtin_abs(0)` then fails to link, as with TCC. A known
+difference remains: `__has_builtin`, which TCC 0.9.27 lacks, still answers
+from the registry there, so it advertises names such as `__builtin_abs`
+whose calls declare an ordinary function (744 on Linux; answering 0 for them
+sends glibc 2.39's `<stdbit.h>` to fallbacks that miscompute `_BitInt`
+operands), and only `__builtin_frob_return_addr`, which bcc's TCC identity
+lacks entirely, answers 0.
 
 ### Diagnostic parity follow-up (issues #49 and #54)
 

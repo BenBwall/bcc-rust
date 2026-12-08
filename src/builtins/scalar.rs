@@ -864,6 +864,23 @@ pub(super) const BUILTINS: &[BuiltinDescriptor] = &[
         )],
         1,
     ),
+    // The inverse of `__builtin_extract_return_addr`, which GCC and Clang
+    // take with the same types; on x86-64 both are the identity.
+    // GNU extension: GCC manual, "Return Address".
+    // <https://gcc.gnu.org/onlinedocs/gcc/Return-Address.html>
+    descriptor(
+        Id::FrobReturnAddr,
+        "__builtin_frob_return_addr",
+        B::ExtractReturnAddress,
+        Signature {
+            result:     T::Pointer(S::Void, false),
+            parameters: &[T::Pointer(S::Void, false)],
+            prototype:  true,
+            variadic:   false,
+        },
+        &[A::value(C::Parameter(T::Pointer(S::Void, false)))],
+        1,
+    ),
     descriptor(
         Id::Isfinite,
         "__builtin_isfinite",

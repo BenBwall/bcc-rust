@@ -2243,7 +2243,8 @@ printf(\"%f %f %F\\n\",1e100,-0.0,1.0/0.0); return 0; }",
 
     /// glibc's Clang path implements `fpclassify`, `isfinite`, `isnormal`,
     /// `isnan` and `isinf` with these builtins; MinGW's passes the frame
-    /// address to `_setjmp`.
+    /// address to `_setjmp`. `__builtin_extract_return_addr` and
+    /// `__builtin_frob_return_addr` are identities on x86-64.
     #[test]
     fn classification_and_frame_address_builtins_run_in_both_back_ends() {
         let Some(target) = host() else {
@@ -2267,7 +2268,7 @@ printf(\"%f %f %F\\n\",1e100,-0.0,1.0/0.0); return 0; }",
                 "int main(void) {\n  int failures = -20;\n  void *frame = \
                  __builtin_frame_address(0);\n  void *ret = \
                  __builtin_extract_return_addr(__builtin_return_address(0));\n  if (!frame || \
-                 !ret) return 100;\n",
+                 !ret || __builtin_frob_return_addr(ret) != ret) return 100;\n",
             );
             source.push_str(&check("float", "1e-40f"));
             source.push_str(&check("double", "1e-310"));
