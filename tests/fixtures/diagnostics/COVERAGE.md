@@ -81,6 +81,21 @@ end of a scope, and Clang's reading of unreachable blocks that an operator
 splits. GCC's torture `execute` and `compile` sources (3,878 files) give the
 same fallthrough diagnostics as GCC 14.2 and as Clang 23.1.5 in every file.
 
+Since 2026-12-08 the GCC identity warns only where its model is certain
+(semantic-analysis.md, "Implicit fallthrough"). Compared label by label with
+GCC 14.2 under `-Wextra -Werror` over 47,000 generated bodies (the seeds
+above, two `rand_store.py` seeds built around stores of calls that do not
+return, and two new seeds of each generator), 274 units from a review and
+the 3,392 torture sources GCC compiles, bcc notes no label GCC does not in a
+unit GCC accepts, where it noted 81 before (112 in all); one remains in a
+unit GCC rejects for a misplaced `fallthrough` statement. It leaves out
+12,162 of GCC's 27,910 labels (81 before): about 4 percent with `rand.py`,
+whose bodies are ordinary statements, and 59 to 77 percent with the
+generators of side-effecting conditions and calls that do not return inside
+expressions, which are the steps the model approximates. The torture
+sources give the same 56 labels as GCC, and the Clang identity's answers did
+not change.
+
 Clang's queue of warnings about code that runs (2026-12-02): Clang reports
 what it gives through `DiagRuntimeBehavior` in a function as the function
 ends, after what it reports at once, in the order it queued them, and only
