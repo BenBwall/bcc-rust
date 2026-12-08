@@ -4803,7 +4803,24 @@ the two analyses.
 | Annotation | `__attribute__((fallthrough));`, `[[fallthrough]];`, `[[gnu::fallthrough]];`, or a comment | the same statements; `[[clang::fallthrough]]` is unknown in C, and no comment counts |
 | Misplaced statement | warning `attribute 'fallthrough' not preceding a case label or default label`, under no option; outside any `switch`, the error `invalid use of attribute 'fallthrough'` | errors `fallthrough annotation does not directly precede switch label` and `fallthrough annotation is outside switch statement` |
 | `-fsyntax-only` | says nothing: the middle end gives the warnings | unaffected |
+| Certainty | warns only where bcc's model of GCC's lowering is certain: may miss a warning GCC gives, never gives one GCC does not (a deliberate deviation) | follows Clang's graph |
 | Partly annotated functions | no such option | `-Wimplicit-fallthrough-per-function` alone warns only in a function that has a `fallthrough` statement |
+
+The GCC identity deviates from GCC on purpose. GCC enables the warning with
+`-Wextra`, so a warning GCC does not give would fail a `-Wextra -Werror` build
+that GCC accepts, while a missed one loses only the diagnostic. bcc models the
+statement sequence GCC's gimplifier leaves, and where that sequence rests on a
+step it only approximates (folding beyond integer constant expressions,
+conditional expression statements whose operands GCC may fold or drop, calls
+that do not return inside an expression, calls of `const` and `pure`
+builtins, GNU builtin forms, statement expressions with more than
+declarations and expression statements, and the `break` GCC drops after a
+statement that cannot fall through), the label after it stays quiet unless
+plain statements follow. On the generated and torture corpora this leaves no
+warning GCC 14.2 does not give; the cost is a share of GCC's warnings in
+code built from those constructs, while `case 0: g(); case 1:`, `if (c)
+g();`, loops and calls of ordinary functions warn as in GCC
+([semantic-analysis.md](semantic-analysis.md#implicit-fallthrough)).
 
 `#pragma GCC diagnostic` and `#pragma clang diagnostic` name the option as any
 other, read at the statement GCC reports and at the label Clang reports; a

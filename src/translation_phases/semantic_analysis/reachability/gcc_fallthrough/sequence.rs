@@ -150,6 +150,90 @@ impl Lowering<'_> {
         }
     }
 
+    /// Notes that the statements so far depend on a step of GCC's front
+    /// end or gimplifier that the lowering only approximates, so that a
+    /// label after them does not warn unless plain statements come between
+    /// ([`Self::approximated`]). A step is noted once its statements are
+    /// in the sequence, or at their start and again by [`Self::settle`].
+    pub(super) fn approximate(&mut self) {
+        let at = self.sequence.len();
+        if self.approximated.last() != Some(&at) {
+            self.approximated.push(at);
+        }
+    }
+
+    /// Notes that the statements from here on, approximated, may begin
+    /// with a jump in GCC's sequence or be left out, so that a label right
+    /// before them does not warn ([`Self::starts_approximated`]).
+    pub(super) fn approximate_start(&mut self) {
+        let at = self.sequence.len();
+        if self.approximated_starts.last() != Some(&at) {
+            self.approximated_starts.push(at);
+        }
+    }
+
+    /// The count of approximated steps so far, for [`Self::settle_since`].
+    pub(super) fn approximations(&self) -> usize {
+        self.approximated.len()
+    }
+
+    /// [`Self::settle`] after a statement or expression if a step since
+    /// `count` ([`Self::approximations`]) was approximated.
+    pub(super) fn settle_since(&mut self, count: usize) {
+        if self.approximated.len() != count {
+            self.settle();
+        }
+    }
+
+    /// Whether what falls to the label at `label` from the statements after
+    /// `start` rests on an approximated step: one was taken from `start` on,
+    /// and the statements after the last of them are not plain statements
+    /// alone, whose last is the statement before the label whatever came
+    /// before it.
+    pub(super) fn approximated(&self, start: usize, label: usize) -> bool {
+        let after = self.approximated.partition_point(|&at| at <= label);
+        self.approximated[..after]
+            .last()
+            .is_some_and(|&last| last >= start && !self.plain(last, label))
+    }
+
+    /// Notes, after a statement whose lowering approximated a step, that
+    /// its end depends on that step too, unless plain statements follow
+    /// the last approximated one ([`Self::approximated`]); so a statement
+    /// around it is approximated as far as it ends in it.
+    fn settle(&mut self) {
+        let end = self.sequence.len();
+        if let Some(&last) = self.approximated.last()
+            && last != end
+            && !self.plain(last, end)
+        {
+            self.approximated.push(end);
+        }
+    }
+
+    /// Whether the statements from `start` to `end` are plain ones whose
+    /// place is known, jumps, `return`s and `fallthrough` statements, and
+    /// not none.
+    fn plain(&self, start: usize, end: usize) -> bool {
+        let statements = &self.sequence[start..end];
+        statements
+            .iter()
+            .any(|statement| !matches!(statement, Gimple::Removed))
+            && statements.iter().all(|statement| match *statement {
+                | Gimple::Statement { at, .. } => at.caret.length() != 0,
+                | Gimple::Goto { .. }
+                | Gimple::Return
+                | Gimple::Fallthrough { .. }
+                | Gimple::Removed => true,
+                | _ => false,
+            })
+    }
+
+    /// Whether the statements from `at` begin with approximated ones.
+    pub(super) fn starts_approximated(&self, at: usize) -> bool {
+        self.approximated_starts.binary_search(&at).is_ok()
+    }
+
     /// The statements a step from `at` passes: a scope's count with it.
     pub(super) fn step(&self, at: usize) -> usize {
         match self.sequence[at] {

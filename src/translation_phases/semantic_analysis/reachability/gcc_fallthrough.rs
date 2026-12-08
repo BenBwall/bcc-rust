@@ -123,6 +123,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             folded:                ArenaMap::with_hasher_in(FxBuildHasher, self.scratch),
             generic_falls:         ArenaMap::with_hasher_in(FxBuildHasher, self.scratch),
             scope_ends:            ArenaMap::with_hasher_in(FxBuildHasher, self.scratch),
+            approximated:          ArenaVec::new_in(self.scratch),
+            approximated_starts:   ArenaVec::new_in(self.scratch),
         };
         self.gcc_lower(&mut lowering, body);
         // What is left outside every `switch` reaches GCC's expansion,
@@ -186,4 +188,12 @@ struct Lowering<'s> {
     generic_falls:         ArenaMap<'s, usize, bool>,
     /// What ends each closed scope, by its index ([`Lowering::close`]).
     scope_ends:            ArenaMap<'s, usize, Option<(sequence::Previous, Option<GccLocation>)>>,
+    /// Where the sequence reached when its statements came to depend on a
+    /// step of GCC's that the lowering only approximates, in order
+    /// ([`Lowering::approximate`]).
+    approximated:          ArenaVec<'s, usize>,
+    /// Those of [`Self::approximated`] where the approximated statements
+    /// begin, which GCC may begin with a jump or leave out
+    /// ([`Lowering::approximate_start`]).
+    approximated_starts:   ArenaVec<'s, usize>,
 }

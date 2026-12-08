@@ -177,6 +177,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 let entity = self.entity_of(binding);
                 self.attributes.entity(entity).weak_reference = true;
             }
+            if matches!(attribute.name, "const" | "pure")
+                && let Subject::Function { binding, .. } = subject
+            {
+                let entity = self.entity_of(binding);
+                self.attributes.entity(entity).pure = true;
+            }
             match rule {
                 | Rule::CallDiagnostic => self.apply_call_diagnostic(subject, specifier, attribute),
                 | Rule::Aligned => match subject {

@@ -1,6 +1,8 @@
 //! What GCC asks of a `switch` body's statements: at each label, whether
 //! the statement left before it may fall through, and of each
-//! `fallthrough` statement, whether a `case` label follows it.
+//! `fallthrough` statement, whether a `case` label follows it. A label
+//! warns only where the answer is certain: not after statements whose
+//! lowering approximates GCC's ([`Lowering::approximate`]).
 //! GCC: `warn_implicit_fallthrough_r`, `collect_fallthrough_labels`,
 //! `should_warn_for_implicit_fallthrough` and `expand_FALLTHROUGH_r` in
 //! `gimplify.cc`.
@@ -72,6 +74,7 @@ impl<'s> Analyzer<'_, '_, 's> {
         if cursor >= end {
             return end;
         }
+        let first = cursor;
         let mut entries: ArenaVec<'s, (u32, GccLocation)> = ArenaVec::new_in(self.scratch);
         let (previous, place) = collect(l, &mut cursor, end, &mut entries);
         if cursor >= end {
@@ -90,7 +93,10 @@ impl<'s> Analyzer<'_, '_, 's> {
         let (Some(previous), true) = (previous, located) else {
             return cursor + 1;
         };
-        let warned = if quiet || !should_warn(l, cursor, end) {
+        // Where what falls to the label rests on a step of GCC's that the
+        // lowering approximates, the label does not warn: bcc's GCC may
+        // miss this warning, but does not give one GCC would not.
+        let warned = if quiet || !should_warn(l, cursor, end) || l.approximated(first, cursor) {
             None
         } else {
             match previous {
@@ -325,6 +331,11 @@ fn should_warn(l: &Lowering<'_>, at: usize, end: usize) -> bool {
         cursor += 1;
     }
     // A label with nothing after it in its sequence, as the last of a
-    // `switch`, is left alone too.
-    cursor < end && !matches!(l.sequence[cursor], Gimple::Goto { .. } | Gimple::Return)
+    // `switch` or of the statements a `finally` follows (whose own
+    // statement has no place), is left alone too, and so is one before
+    // statements that GCC may begin with a jump or leave out.
+    cursor < end
+        && !matches!(l.sequence[cursor], Gimple::Goto { .. } | Gimple::Return)
+        && !matches!(l.sequence[cursor], Gimple::Statement { at, .. } if at.caret.length() == 0)
+        && !l.starts_approximated(cursor)
 }

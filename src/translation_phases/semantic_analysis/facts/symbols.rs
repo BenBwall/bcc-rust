@@ -97,6 +97,9 @@ pub(crate) struct EntityAttributes<'tu> {
     pub(crate) section:               Option<&'tu str>,
     /// GNU `used`: emit the definition even if nothing references it.
     pub(crate) used:                  bool,
+    /// GNU `const` or `pure` on a function: GCC gives its calls no side
+    /// effect of their own, which its fallthrough check reads.
+    pub(crate) pure:                  bool,
     /// GNU `aligned` on a function: the alignment of its code, in bytes.
     pub(crate) code_alignment:        u32,
     /// GNU `visibility`, from the declaration that wrote it.

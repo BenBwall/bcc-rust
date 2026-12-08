@@ -1,194 +1,33 @@
-//! Two questions GCC asks of an expression with no side effect: whether
-//! folding takes two operands for one (`operand_equal_p`), which turns
-//! `c ? e : e` into `(c, e)`, and whether evaluating it for nothing leaves
-//! a statement, which only reading memory into a temporary does:
+//! What GCC leaves of an expression with no side effect: whether a call
+//! of a builtin folds to a constant, and whether evaluating it for nothing
+//! leaves a statement, which only reading memory into a temporary does:
 //!
 //! ```c
-//! (void)(c ? 0.0 : 0.0);    /* `c` alone: one operand, the other folded  */
-//! (void)(c ? 0.0 : -0.0);   /* `if (c) ; else ;`: the zeros differ       */
 //! (void)-y;                 /* nothing: `y` is a register's value        */
 //! (void)-s;                 /* `_1 = s;`: a static object is in memory   */
 //! ```
 //!
-//! GCC: `operand_compare::operand_equal_p` and `fold_ternary_loc` in
-//! `fold-const.cc`; `gimplify_expr` and `gimplify_compound_lval` in
-//! `gimplify.cc`; `is_gimple_val` and `is_gimple_min_invariant` in
-//! `gimple-expr.cc`.
-//! C99: §6.5.15, pp. 90-91; PDF pp. 102-103; §6.8.3p2, p. 132; PDF p. 144.
+//! GCC: `gimplify_expr` and `gimplify_compound_lval` in `gimplify.cc`;
+//! `is_gimple_val` and `is_gimple_min_invariant` in `gimple-expr.cc`.
+//! C99: §6.8.3p2, p. 132; PDF p. 144.
 
-use crate::{
-    float_parsing::LongDouble,
-    translation_phases::{
-        parsing::syntax::Expression,
-        preprocessing::StringTokenType,
-        semantic_analysis::{
-            Analyzer,
-            ConstantClass,
-            ExpressionInfo,
-            ExpressionType as E,
-            Scalar,
-            TagKind,
-            TypeId,
-            TypeKind,
-            UnaryOperator,
-            constants::Floating,
-            reachability::B,
-            unused::GccLocation,
-        },
+use crate::translation_phases::{
+    parsing::syntax::Expression,
+    semantic_analysis::{
+        Analyzer,
+        ConstantClass,
+        ExpressionType as E,
+        Scalar,
+        TagKind,
+        TypeId,
+        TypeKind,
+        UnaryOperator,
+        reachability::B,
+        unused::GccLocation,
     },
 };
 
 impl<'tu> Analyzer<'_, 'tu, '_> {
-    /// Whether GCC's folding takes `a` and `b`, the operands of a
-    /// conditional expression of type `ty` that have no side effect, for
-    /// one: constants of one value in `ty`, a floating one bit for bit, so
-    /// that `0.0` and `-0.0` differ and a NaN equals only itself; one
-    /// string; names of one object or function; and the same operation on
-    /// such operands, a commutative one in either order.
-    pub(super) fn gcc_operands_equal(
-        &self,
-        a: &'tu Expression<'tu>,
-        b: &'tu Expression<'tu>,
-        ty: TypeId,
-    ) -> bool {
-        let (a, b) = (Self::without_parentheses(a), Self::without_parentheses(b));
-        if let Some(equal) = self.gcc_constants_equal(a, b, ty) {
-            return equal;
-        }
-        if self.computes_more(a, true) || self.computes_more(b, true) {
-            return false;
-        }
-        // Operands below the arms keep their own types.
-        let same = |a: &'tu Expression<'tu>, b: &'tu Expression<'tu>| {
-            self.gcc_operands_equal(a, b, self.expression_info(a).ty)
-        };
-        match (a.kind, b.kind) {
-            | (E::Identifier(_), E::Identifier(_)) => {
-                let binding = self.expression_info(a).binding;
-                binding.is_some() && binding == self.expression_info(b).binding
-            },
-            | (E::StringLiteral(a), E::StringLiteral(b)) => self.gcc_strings_equal(a, b),
-            | (
-                E::Unary {
-                    operator: operator_a,
-                    operand_expression: operand_a,
-                },
-                E::Unary {
-                    operator: operator_b,
-                    operand_expression: operand_b,
-                },
-            ) => operator_a == operator_b && same(operand_a, operand_b),
-            | (
-                E::Binary {
-                    operator: operator_a,
-                    left_expression: left_a,
-                    right_expression: right_a,
-                },
-                E::Binary {
-                    operator: operator_b,
-                    left_expression: left_b,
-                    right_expression: right_b,
-                },
-            ) if operator_a == operator_b
-                && !Self::is_assignment(operator_a)
-                && !matches!(operator_a, B::Comma | B::LogicalAnd | B::LogicalOr) =>
-                (same(left_a, left_b) && same(right_a, right_b))
-                    || (commutative(operator_a) && same(left_a, right_b) && same(right_a, left_b)),
-            | (
-                E::DirectMember {
-                    base_expression: base_a,
-                    member: member_a,
-                },
-                E::DirectMember {
-                    base_expression: base_b,
-                    member: member_b,
-                },
-            )
-            | (
-                E::IndirectMember {
-                    base_expression: base_a,
-                    member: member_a,
-                },
-                E::IndirectMember {
-                    base_expression: base_b,
-                    member: member_b,
-                },
-            ) => member_a.name == member_b.name && same(base_a, base_b),
-            | (
-                E::Cast {
-                    operand_expression: operand_a,
-                    ..
-                },
-                E::Cast {
-                    operand_expression: operand_b,
-                    ..
-                },
-            ) =>
-                self.expression_info(a).ty.index == self.expression_info(b).ty.index
-                    && same(operand_a, operand_b),
-            | (E::Conditional(a), E::Conditional(b)) =>
-                same(a.condition_expression, b.condition_expression)
-                    && same(a.then_expression, b.then_expression)
-                    && same(a.else_expression, b.else_expression),
-            | _ => false,
-        }
-    }
-
-    /// [`Self::gcc_operands_equal`] of `a` and `b` if either is an
-    /// arithmetic or null pointer constant.
-    fn gcc_constants_equal(
-        &self,
-        a: &'tu Expression<'tu>,
-        b: &'tu Expression<'tu>,
-        ty: TypeId,
-    ) -> Option<bool> {
-        let (a, b) = (self.expression_info(a), self.expression_info(b));
-        let constant = |info: &ExpressionInfo<'tu>| {
-            !info.runtime_query
-                && (info.integer.is_some()
-                    || info.floating().is_some()
-                    || info.binary128().is_some())
-        };
-        match (constant(&a), constant(&b)) {
-            | (false, false) => return None,
-            | (true, true) => {},
-            | _ => return Some(false),
-        }
-        if let (Some(a), Some(b)) = (a.binary128(), b.binary128()) {
-            return Some(a == b);
-        }
-        if a.binary128().is_some() || b.binary128().is_some() {
-            return Some(false);
-        }
-        let floating = match self.types.nodes[self.types.non_atomic(ty).index] {
-            | TypeKind::Scalar(scalar) => scalar.floating(),
-            | _ => false,
-        };
-        if floating {
-            let value = |info: &ExpressionInfo<'tu>| {
-                info.floating().or_else(|| {
-                    #[expect(
-                        clippy::cast_precision_loss,
-                        reason = "GCC converts an integer arm to the floating type"
-                    )]
-                    let value = info.integer?.to_i128()? as f64;
-                    Some(Floating::real(LongDouble::from_double(value)))
-                })
-            };
-            return Some(match (value(&a), value(&b)) {
-                | (Some(a), Some(b)) => identical(a.real, b.real) && identical(a.imag, b.imag),
-                | _ => false,
-            });
-        }
-        let (Some(a), Some(b)) = (a.integer, b.integer) else {
-            return Some(false);
-        };
-        Some(match self.integer_type(ty) {
-            | Some((bits, signed)) if bits <= 128 => a.cast(bits, signed) == b.cast(bits, signed),
-            | _ => a.to_i128().is_some() && a.to_i128() == b.to_i128(),
-        })
-    }
-
     /// Whether `e` is a call of a builtin GCC folds to an arithmetic
     /// constant, with arguments that have no side effect, or a sign or a
     /// conversion of one, which folding makes a constant too.
@@ -216,20 +55,6 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 | _ => return false,
             };
         }
-    }
-
-    /// Whether two string literals hold the same units of one kind.
-    fn gcc_strings_equal(&self, a: StringTokenType, b: StringTokenType) -> bool {
-        let (a, b) = match (a, b) {
-            | (StringTokenType::String(a), StringTokenType::String(b))
-            | (StringTokenType::WideString(a), StringTokenType::WideString(b)) => (a, b),
-            | (
-                StringTokenType::EncodedString(a, encoding_a),
-                StringTokenType::EncodedString(b, encoding_b),
-            ) if encoding_a == encoding_b => (a, b),
-            | _ => return false,
-        };
-        self.context.literal_units(a) == self.context.literal_units(b)
     }
 
     /// Whether evaluating `e`, which has no side effect, for nothing leaves
@@ -481,26 +306,4 @@ impl Discarded {
             | left => left,
         }
     }
-}
-
-/// Whether two floating values are one bit for bit (`real_identical`).
-fn identical(a: LongDouble, b: LongDouble) -> bool {
-    match (a.x87_parts(), b.x87_parts()) {
-        | (Some(a), Some(b)) => a == b,
-        | _ => a.value == b.value,
-    }
-}
-
-/// Whether `left operator right` is `right operator left`.
-const fn commutative(operator: B) -> bool {
-    matches!(
-        operator,
-        B::Addition
-            | B::Multiplication
-            | B::BitwiseAnd
-            | B::BitwiseOr
-            | B::BitwiseXor
-            | B::Equal
-            | B::NotEqual
-    )
 }

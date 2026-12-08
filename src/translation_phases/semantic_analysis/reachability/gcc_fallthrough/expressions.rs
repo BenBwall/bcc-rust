@@ -20,7 +20,9 @@ use crate::{
     translation_phases::{
         parsing::syntax::{
             BlockItem,
+            ConditionalExpression,
             Expression,
+            Statement,
         },
         semantic_analysis::{
             Analyzer,
@@ -42,7 +44,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// no side effect, and otherwise those of its last evaluated part,
     /// whose place is the tree's.
     pub(super) fn gcc_lower_expression(&mut self, l: &mut Lowering<'s>, e: &'tu Expression<'tu>) {
+        let approximations = l.approximations();
         self.gcc_lower_expression_at(l, e, None);
+        l.settle_since(approximations);
     }
 
     /// [`Self::gcc_lower_expression`] for a tree GCC's folding moved to
@@ -56,9 +60,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     ) {
         let inner = self.gcc_relocated_operand(e);
         // Folding moves a conditional expression converted to `void` into
-        // the conversion, at its place, and its operands lose their values
-        // (`fold_unary_loc`).
-        let (inner, place, voided) = match inner.kind {
+        // the conversion, at its place (`fold_unary_loc`).
+        let (inner, place) = match inner.kind {
             | E::Cast {
                 operand_expression, ..
             } if self.is_void_or_unknown(inner) => {
@@ -68,12 +71,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         let cast = self
                             .gcc_location(inner)
                             .unwrap_or_else(|| GccLocation::point(first_token(inner)));
-                        (operand, place.or(Some(cast)), true)
+                        (operand, place.or(Some(cast)))
                     },
-                    | _ => (operand, place, false),
+                    | _ => (operand, place),
                 }
             },
-            | _ => (inner, place, false),
+            | _ => (inner, place),
         };
         match inner.kind {
             | E::Binary {
@@ -94,11 +97,18 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             } if self.gcc_condition_truth(l, left_expression).is_some()
                 || self.gcc_condition_truth(l, right_expression).is_some() =>
             {
+                let certain = self.gcc_condition_certain(l, inner);
+                if !certain {
+                    l.approximate_start();
+                }
                 let decided = operator == B::LogicalOr;
                 match self.gcc_condition_truth(l, left_expression) {
                     | Some(left) if left == decided => {},
                     | Some(_) => self.gcc_lower_expression(l, right_expression),
                     | None => self.gcc_lower_expression(l, left_expression),
+                }
+                if !certain {
+                    l.approximate();
                 }
             },
             // Any other `&&` or `||` computes its truth value by branches
@@ -107,78 +117,64 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 operator: B::LogicalAnd | B::LogicalOr,
                 ..
             } => {
+                let certain = self.gcc_condition_certain(l, inner);
                 self.gcc_lower_operands(l, inner);
                 let at = place.unwrap_or_else(|| self.gcc_operator_place(e));
                 l.sequence.push(Gimple::Statement { at, falls: true });
                 let end = l.label();
                 l.push_label(end, false);
+                if !certain {
+                    l.approximate();
+                }
             },
             | E::StatementExpression(body) => {
+                let approximated = self.gcc_approximate_statement_expression(l, body);
                 let bind = l.open(GccLocation::point(first_token(body)), false);
                 self.gcc_lower(l, body);
                 l.close(bind);
+                if approximated {
+                    l.approximate();
+                }
             },
+            // What GCC's folding leaves of a conditional expression is
+            // approximated unless its condition is certain and no constant,
+            // and each operand surely has a side effect or is a constant:
+            // folding takes operands it finds equal for one
+            // (`fold_ternary_loc`), and the gimplifier drops one with no
+            // side effect (`TREE_SIDE_EFFECTS`). An approximated one is one
+            // statement, which keeps nested ones linear.
             | E::Conditional(conditional) => {
-                let own = self.gcc_operator_place(inner);
-                if let Some(taken) = self.gcc_condition_truth(l, conditional.condition_expression) {
+                let at = place.unwrap_or_else(|| self.gcc_operator_place(inner));
+                // A certain constant condition selects its operand, at the
+                // conditional's place.
+                if let Some(taken) = self.gcc_condition_truth(l, conditional.condition_expression)
+                    && self.gcc_condition_certain(l, conditional.condition_expression)
+                {
                     let operand = if taken {
                         conditional.then_expression
                     } else {
                         conditional.else_expression
                     };
-                    self.gcc_lower_expression_at(l, operand, place.or(Some(own)));
+                    self.gcc_lower_expression_at(l, operand, Some(at));
                     return;
                 }
-                let condition = conditional.condition_expression;
-                // Equal operands fold to the condition, if it has a side
-                // effect, and then the operand (`fold_ternary_loc`,
-                // `omit_one_operand_loc`).
-                if self.gcc_operands_equal(
-                    conditional.then_expression,
-                    conditional.else_expression,
-                    self.expression_info(inner).ty,
-                ) {
-                    if self.computes_more(condition, true) {
-                        self.gcc_lower_expression(l, condition);
-                    }
-                    self.gcc_lower_expression_at(l, conditional.then_expression, place);
+                let Some(effects) = self.gcc_conditional_effects(l, conditional) else {
+                    l.approximate_start();
+                    self.gcc_lower_operands(l, inner);
+                    l.sequence.push(Gimple::Statement { at, falls: true });
+                    l.approximate();
                     return;
-                }
+                };
                 // One whose value is not used is an `if`, without the
                 // operand that has no side effect.
-                let at = place.unwrap_or(own);
+                let condition = conditional.condition_expression;
                 let then = Branch::Expression(conditional.then_expression);
                 let otherwise = Branch::Expression(conditional.else_expression);
-                // A builtin folded to a constant is one.
-                let effects = |e| self.computes_more(e, true) && !self.gcc_constant_call(e);
-                match (
-                    effects(conditional.then_expression),
-                    effects(conditional.else_expression),
-                ) {
+                match effects {
                     | (true, true) =>
                         self.gcc_lower_if(l, at, Some(condition), then, Some(otherwise)),
                     | (true, false) => self.gcc_lower_if(l, at, Some(condition), then, None),
-                    | (false, true) => self.gcc_lower_unless(l, at, condition, otherwise),
-                    // Others are stored in a temporary, the second one at
-                    // the conditional's place, unless they have no value.
-                    | (false, false) =>
-                        if voided || self.is_void_or_unknown(inner) {
-                            self.gcc_lower_if(
-                                l,
-                                at,
-                                Some(condition),
-                                Branch::Empty,
-                                Some(Branch::Empty),
-                            );
-                        } else {
-                            self.gcc_lower_if(
-                                l,
-                                at,
-                                Some(condition),
-                                Branch::Store(conditional.then_expression),
-                                Some(Branch::Store(inner)),
-                            );
-                        },
+                    | (false, _) => self.gcc_lower_unless(l, at, condition, otherwise),
                 }
             },
             // GCC folds a builtin to the constant it gives, as
@@ -188,6 +184,19 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 function_expression,
                 ..
             } => {
+                // GCC folds some calls of its `const` and `pure` builtins
+                // to what is no call (`abs (x)`, `strlen ("ab")`), which
+                // this lowering does not model.
+                let approximations = l.approximations();
+                let pure = self.gcc_pure_callee(function_expression);
+                if pure {
+                    l.approximate_start();
+                }
+                let noreturn = matches!(
+                    inner.kind,
+                    E::Call { arguments, .. }
+                        if arguments.iter().any(|&argument| self.gcc_calls_noreturn(l, argument))
+                );
                 self.gcc_lower_operands(l, inner);
                 let falls = !self.gcc_callee_does_not_return(l, function_expression);
                 l.sequence.push(Gimple::Statement {
@@ -197,21 +206,41 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     }),
                     falls,
                 });
+                if pure || noreturn || l.approximations() != approximations {
+                    l.approximate();
+                }
             },
             // Without a side effect, only reading memory into a temporary
             // is a statement.
+            // Whether GCC reads memory for one is approximated.
             | _ if !self.computes_more(inner, true) => match self.gcc_discarded_statement(inner) {
                 | Discarded::Nothing => {},
-                | Discarded::At(at) => l.sequence.push(Gimple::Statement { at, falls: true }),
+                | Discarded::At(at) => {
+                    l.approximate_start();
+                    l.sequence.push(Gimple::Statement { at, falls: true });
+                    l.approximate();
+                },
                 | Discarded::Around => {
+                    l.approximate_start();
                     let at = place.unwrap_or_else(|| {
                         self.gcc_location(e)
                             .unwrap_or_else(|| GccLocation::point(first_token(inner)))
                     });
                     l.sequence.push(Gimple::Statement { at, falls: true });
+                    l.approximate();
                 },
             },
             | _ => {
+                // What GCC makes of a GNU builtin form or a generic
+                // selection (`__builtin_types_compatible_p`, which folds to
+                // a constant) is approximated, as is a call that does not
+                // return inside the expression.
+                let approximations = l.approximations();
+                let builtin = matches!(inner.kind, E::Builtin(_) | E::Generic(_));
+                if builtin {
+                    l.approximate_start();
+                }
+                let noreturn = !builtin && self.gcc_calls_noreturn(l, inner);
                 self.gcc_lower_operands(l, inner);
                 let at = place.unwrap_or_else(|| {
                     self.gcc_location(e)
@@ -219,6 +248,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 });
                 let falls = self.gcc_last_effect(l, inner, true) != Some(false);
                 l.sequence.push(Gimple::Statement { at, falls });
+                if builtin || noreturn || l.approximations() != approximations {
+                    l.approximate();
+                }
             },
         }
     }
@@ -235,6 +267,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         let mut bodies = ArenaVec::new_in(self.scratch);
         self.statement_expressions(e, &mut bodies);
         for body in bodies {
+            let approximated = self.gcc_approximate_statement_expression(l, body);
             let place = GccLocation::point(first_token(body));
             let bind = l.open(place, false);
             self.gcc_lower(l, body);
@@ -248,6 +281,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 });
             }
             l.close(bind);
+            if approximated {
+                l.approximate();
+            }
         }
     }
 
@@ -272,6 +308,236 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         } else {
             self.gcc_leaf_truth(l, inner)
         }
+    }
+
+    /// Whether GCC's front end surely leaves the condition `e` as
+    /// [`Self::gcc_condition_truth`] and [`Self::gcc_folded_condition`]
+    /// say: each operand of its `&&`, `||` and `!` operators is an integer
+    /// constant expression, which folding always reduces, or one that
+    /// folding leaves alone because it has no constant in it to fold. An
+    /// operand that folds by other rules (an address, a floating constant,
+    /// `x | 1`, `x * 0`, a conditional or comma expression) or beside an
+    /// operand it keeps for a side effect (`f() || 1`) is approximated.
+    /// GCC's folding of what is no constant in C at all, as `x == x`, is
+    /// not modelled.
+    /// C99: §6.6p6, p. 96; PDF p. 108.
+    pub(super) fn gcc_condition_certain(
+        &self,
+        l: &mut Lowering<'s>,
+        e: &'tu Expression<'tu>,
+    ) -> bool {
+        let mut work = ArenaVec::new_in(self.scratch);
+        work.push(e);
+        while let Some(e) = work.pop() {
+            let inner = Self::without_parentheses(e);
+            match inner.kind {
+                | E::Binary {
+                    operator: B::LogicalAnd | B::LogicalOr,
+                    left_expression,
+                    right_expression,
+                } => {
+                    if self.gcc_kept_truth(l, inner).is_some() {
+                        return false;
+                    }
+                    work.push(right_expression);
+                    work.push(left_expression);
+                },
+                | E::Unary {
+                    operator: UnaryOperator::LogicalNot,
+                    operand_expression,
+                } => work.push(operand_expression),
+                // The left operands of a comma are statements before the
+                // condition, lowered as such.
+                | E::Binary {
+                    operator: B::Comma,
+                    right_expression,
+                    ..
+                } => {
+                    if self.gcc_kept_truth(l, inner).is_some() {
+                        return false;
+                    }
+                    work.push(right_expression);
+                },
+                | E::Conditional(_) | E::OmittedConditional(_) | E::StatementExpression(_) =>
+                    return false,
+                | _ => {
+                    let info = self.expression_info(inner);
+                    if info.integer.is_some() && !info.runtime_query {
+                        continue;
+                    }
+                    if self.gcc_leaf_truth(l, inner).is_some()
+                        || self.gcc_kept_truth(l, inner).is_some()
+                        || self.gcc_same_operands(inner)
+                    {
+                        return false;
+                    }
+                },
+            }
+        }
+        true
+    }
+
+    /// Which operands of the conditional expression statement `conditional`
+    /// have a side effect, where GCC surely lowers it as
+    /// [`Self::gcc_lower_expression`] does: its condition is certain
+    /// ([`Self::gcc_condition_certain`]) and folds to no constant, and of
+    /// its operands one surely has a side effect and the other surely has
+    /// one too or is a constant. `None` where that is approximated.
+    fn gcc_conditional_effects(
+        &self,
+        l: &mut Lowering<'s>,
+        conditional: &'tu ConditionalExpression<'tu>,
+    ) -> Option<(bool, bool)> {
+        let condition = conditional.condition_expression;
+        if self.gcc_condition_truth(l, condition).is_some()
+            || self.gcc_kept_truth(l, condition).is_some()
+            || !self.gcc_condition_certain(l, condition)
+        {
+            return None;
+        }
+        let (then, otherwise) = (conditional.then_expression, conditional.else_expression);
+        let effects = (
+            self.gcc_surely_effects(then),
+            self.gcc_surely_effects(otherwise),
+        );
+        let certain = match effects {
+            | (true, true) => true,
+            | (true, false) => self.gcc_constant_arm(otherwise),
+            | (false, true) => self.gcc_constant_arm(then),
+            | (false, false) => false,
+        };
+        certain.then_some(effects)
+    }
+
+    /// Whether GCC surely gives the operand `e` a side effect
+    /// (`TREE_SIDE_EFFECTS`): it has one, and no call or form in it is one
+    /// GCC may find has none (a `const` or `pure` builtin, a call through
+    /// what is no name, a GNU builtin form) or folds (a nested conditional
+    /// expression, a statement expression). The walk stops at the first such
+    /// operand, so nested conditional expressions cost linear time.
+    pub(super) fn gcc_surely_effects(&self, e: &'tu Expression<'tu>) -> bool {
+        let mut work = ArenaVec::new_in(self.scratch);
+        work.push(e);
+        while let Some(e) = work.pop() {
+            match e.kind {
+                | E::Parenthesized { expression }
+                | E::Unary {
+                    operand_expression: expression,
+                    ..
+                }
+                | E::Cast {
+                    operand_expression: expression,
+                    ..
+                }
+                | E::DirectMember {
+                    base_expression: expression,
+                    ..
+                }
+                | E::IndirectMember {
+                    base_expression: expression,
+                    ..
+                } => work.push(expression),
+                | E::Binary {
+                    left_expression,
+                    right_expression,
+                    ..
+                } => {
+                    work.push(right_expression);
+                    work.push(left_expression);
+                },
+                | E::Call {
+                    function_expression,
+                    arguments,
+                } => {
+                    if !matches!(
+                        Self::without_parentheses(function_expression).kind,
+                        E::Identifier(_)
+                    ) || self.gcc_pure_callee(function_expression)
+                    {
+                        return false;
+                    }
+                    work.extend(arguments.iter().copied());
+                },
+                | E::Conditional(_)
+                | E::OmittedConditional(_)
+                | E::StatementExpression(_)
+                | E::Builtin(_)
+                | E::Generic(_) => return false,
+                | _ => {},
+            }
+        }
+        self.computes_more(e, true)
+    }
+
+    /// Whether the operand `e` is an arithmetic constant, or one converted
+    /// to `void`, which has no side effect for any compiler.
+    fn gcc_constant_arm(&self, e: &'tu Expression<'tu>) -> bool {
+        let mut e = Self::without_parentheses(e);
+        while let E::Cast {
+            operand_expression, ..
+        } = e.kind
+        {
+            e = Self::without_parentheses(operand_expression);
+        }
+        matches!(e.kind, E::Constant(_))
+    }
+
+    /// Whether what GCC makes of the statement expression `body` is
+    /// approximated: GCC leaves one without declarations without its scope
+    /// (`c_finish_stmt_expr`), so that one whose first statement is a jump
+    /// begins with that jump, which is noted ([`Lowering::approximate_start`]),
+    /// and one whose statements are more than declarations and expression
+    /// statements is approximated.
+    /// GNU extension: GCC manual, "Statements and Declarations in
+    /// Expressions".
+    fn gcc_approximate_statement_expression(
+        &self,
+        l: &mut Lowering<'s>,
+        body: &'tu Statement<'tu>,
+    ) -> bool {
+        let S::Compound { items } = body.kind else {
+            l.approximate_start();
+            return true;
+        };
+        let mut items = items.iter().filter(|item| {
+            !matches!(**item, BlockItem::Statement(statement) if matches!(statement.kind, S::Null))
+        });
+        if let Some(BlockItem::Statement(first)) = items.clone().next()
+            && matches!(
+                first.kind,
+                S::Return(_) | S::Goto(_) | S::ComputedGoto(_) | S::Break | S::Continue
+            )
+        {
+            l.approximate_start();
+            return true;
+        }
+        !items.all(|item| match *item {
+            | BlockItem::Declaration(_) => true,
+            | BlockItem::Statement(statement) => matches!(statement.kind, S::Expression(_)),
+            | BlockItem::FunctionDefinition(_) => false,
+        })
+    }
+
+    /// Whether `e` operates on one object twice, as `x == x` or `x - x`,
+    /// which GCC's folding may reduce to a constant.
+    fn gcc_same_operands(&self, e: &'tu Expression<'tu>) -> bool {
+        let E::Binary {
+            left_expression,
+            right_expression,
+            ..
+        } = e.kind
+        else {
+            return false;
+        };
+        let (left, right) = (
+            Self::without_parentheses(left_expression),
+            Self::without_parentheses(right_expression),
+        );
+        matches!(
+            (left.kind, right.kind),
+            (E::Identifier(_), E::Identifier(_))
+        ) && self.expression_info(left).binding.is_some()
+            && self.expression_info(left).binding == self.expression_info(right).binding
     }
 
     /// [`Self::gcc_condition_truth`] of the `&&` or `||` expression `e`,
@@ -567,10 +833,19 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         loop {
             e = Self::without_parentheses(e);
             let first = match e.kind {
+                // A call that does not return inside an expression ends
+                // GCC's statements only as far as the lowering
+                // approximates the conversions and stores after it.
                 | E::Call {
                     function_expression,
                     ..
-                } => return Some(!self.gcc_callee_does_not_return(l, function_expression)),
+                } => {
+                    let falls = !self.gcc_callee_does_not_return(l, function_expression);
+                    if !falls {
+                        l.approximate();
+                    }
+                    return Some(falls);
+                },
                 | E::Cast {
                     operand_expression, ..
                 }
@@ -652,6 +927,83 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
     }
 
+    /// Whether evaluating `e` calls a function that does not return, whose
+    /// value GCC may convert or store in statements after the call.
+    fn gcc_calls_noreturn(&mut self, l: &mut Lowering<'s>, e: &'tu Expression<'tu>) -> bool {
+        let mut work = ArenaVec::new_in(self.scratch);
+        work.push(e);
+        while let Some(e) = work.pop() {
+            match e.kind {
+                | E::Parenthesized { expression }
+                | E::Unary {
+                    operand_expression: expression,
+                    ..
+                }
+                | E::Cast {
+                    operand_expression: expression,
+                    ..
+                }
+                | E::DirectMember {
+                    base_expression: expression,
+                    ..
+                }
+                | E::IndirectMember {
+                    base_expression: expression,
+                    ..
+                } => work.push(expression),
+                | E::Binary {
+                    left_expression,
+                    right_expression,
+                    ..
+                } => {
+                    work.push(right_expression);
+                    work.push(left_expression);
+                },
+                | E::Conditional(conditional) | E::OmittedConditional(conditional) => {
+                    work.push(conditional.condition_expression);
+                    work.push(conditional.else_expression);
+                    // The omitted operand is the condition's value.
+                    if matches!(e.kind, E::Conditional(_)) {
+                        work.push(conditional.then_expression);
+                    }
+                },
+                | E::Call {
+                    function_expression,
+                    arguments,
+                } => {
+                    if self.gcc_callee_does_not_return(l, function_expression) {
+                        return true;
+                    }
+                    work.extend(arguments.iter().copied());
+                    work.push(function_expression);
+                },
+                | _ => {},
+            }
+        }
+        false
+    }
+
+    /// Whether `callee` names a function GCC declares `const` or `pure`,
+    /// whose calls have no side effect of their own for it and which its
+    /// folding may turn into what is no call: one the program declares so,
+    /// a builtin Clang declares so too, one of the builtins that only read
+    /// strings and memory, or a query GCC answers with a constant.
+    /// GCC: `builtins.def`; `fold_builtin_n` in `builtins.cc`;
+    /// `build_call_expr_loc_array` in `tree.cc`.
+    fn gcc_pure_callee(&self, callee: &'tu Expression<'tu>) -> bool {
+        let callee = Self::without_parentheses(callee);
+        let E::Identifier(identifier) = callee.kind else {
+            return false;
+        };
+        let name = self.context.string_cache.at(identifier.name);
+        crate::builtins::clang_purity(name).is_some()
+            || GCC_PURE_BUILTINS.contains(&name.strip_prefix("__builtin_").unwrap_or(name))
+            || self
+                .expression_info(callee)
+                .binding
+                .is_some_and(|binding| self.declared_pure(binding))
+    }
+
     /// Whether GCC knows a call through `callee` not to return: a function
     /// that does not, one of its builtins, or a conditional between two
     /// such, whose type GCC makes of both.
@@ -661,6 +1013,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         callee: &'tu Expression<'tu>,
     ) -> bool {
         if let E::Conditional(conditional) = Self::without_parentheses(callee).kind {
+            l.approximate();
             return match self.gcc_condition_truth(l, conditional.condition_expression) {
                 | Some(true) => self.gcc_callee_does_not_return(l, conditional.then_expression),
                 | Some(false) => self.gcc_callee_does_not_return(l, conditional.else_expression),
@@ -682,6 +1035,32 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         )
     }
 }
+
+/// Builtins GCC declares `pure` or folds to a constant that Clang declares
+/// neither `const` nor `pure`, without their `__builtin_` prefix.
+const GCC_PURE_BUILTINS: [&str; 21] = [
+    "bcmp",
+    "classify_type",
+    "constant_p",
+    "dynamic_object_size",
+    "index",
+    "memchr",
+    "memcmp",
+    "object_size",
+    "rindex",
+    "strcasecmp",
+    "strchr",
+    "strcmp",
+    "strcspn",
+    "strlen",
+    "strncasecmp",
+    "strncmp",
+    "strnlen",
+    "strpbrk",
+    "strrchr",
+    "strspn",
+    "strstr",
+];
 
 /// The builtins GCC declares `noreturn` beside those every compiler does.
 const GCC_NORETURN_BUILTINS: [&str; 4] = [

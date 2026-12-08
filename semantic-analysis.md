@@ -1518,14 +1518,14 @@ call a statement and each read of memory (a static or volatile object, an
 aggregate, through a pointer) one that falls through, so `(void)(die() * 0)`
 and `y = die()` with `y` a register cannot fall through while
 `(void)(die() + c)` and `c = die()` can. A conditional expression statement
-stores its value in a temporary on each branch unless its operands are equal
-constants, and is no statement at all as the body of an `if` or a loop when
-it has no side effect. GCC's parser drops a `break` or `continue` after a
-statement that cannot fall through as it parses it (`c_finish_bc_stmt` asks
-`block_may_fallthru`, for which the assignment of a call that does not return
-does not), so `c = die(); break;` warns at the assignment. The false label
-of a constant true condition is one no branch reaches only when no `else`
-with a side effect follows it. A
+is an `if` without the operand that has no side effect, and no statement at
+all as the body of an `if` or a loop when it has none. GCC's parser drops a
+`break` or `continue` after a statement that cannot fall through as it parses
+it (`c_finish_bc_stmt` asks `block_may_fallthru`, for which the assignment of
+a call that does not return does not, unless the value is converted first, as
+for a bit-field narrower than its type). The false label of a constant true
+condition is one no branch reaches only when no `else` with a side effect
+follows it. A
 scope GCC ends in a `finally` ends in a statement with no place but the
 scope's: one that declares an array, a structure or a union (whose storage
 GCC marks dead there), a variable length array (after which it restores the
@@ -1540,8 +1540,38 @@ condition falls to (`checking.rs`), at that statement's or condition's place,
 with a note at the label where it is spelled; never when the label's
 statements begin with a jump (a `break`, a `goto`, a `return` without a
 value, a `while` or `for` loop) or when nothing follows it in its sequence,
-as the last label of a `switch`, and code that cannot run counts like any
-other. GCC then checks that each `fallthrough` statement comes right before a
+as the last label of a `switch` or of the statements a `finally` follows, and
+code that cannot run counts like any other.
+
+The GCC identity warns only where that answer is certain: a deliberate
+deviation, so that it may miss a warning GCC gives, which loses only the
+diagnostic, but does not give one GCC would not, which would fail a
+`-Wextra -Werror` build GCC accepts. The lowering approximates some of GCC's
+steps, and notes each where its statements end (`Lowering::approximate`):
+folding a condition by any rule but that of an integer constant expression
+(an address, a floating constant, `x | 1`, `x * 0`, `x == x`, a conditional
+operand, an operand kept for its side effect as in `f() || 1`); a conditional
+expression statement unless its condition is such a certain one and each
+operand surely has a side effect or is a constant (equal operands GCC folds
+to one, and which side effects it sees, `TREE_SIDE_EFFECTS`, which a call of
+a `const` or `pure` builtin lacks); a call that does not return inside a
+larger expression, whose value GCC may convert or store after it; the side
+effects GCC sees in the `else` of an always-true condition; an expression
+statement GCC may reduce to a read of memory or to nothing (a call of a
+`const` or `pure` builtin such as `abs` or `strlen`, a GNU builtin form, a
+discarded read); a statement expression that holds more than declarations and
+expression statements; and the `break` GCC's parser drops after a statement
+that cannot fall through. A label does not warn when such a step was taken
+since the label before it, unless plain statements (calls, stores, jumps)
+follow the last one: those decide what falls to the label whatever came
+before them (`Lowering::settle` notes the end of a statement that ends in an
+approximated one). Nor does a label right before statements GCC may begin
+with a jump or leave out: a statement expression that begins with one, a loop
+or an expression statement whose folding is approximated. The common cases
+keep their warnings: `case 0: g(); case 1:`, `if (c) g();`, an `if` without
+an `else`, an `if` and `else` on a variable condition, loops on one,
+`do ... while (0)`, constant conditions that are integer constant
+expressions, and calls of ordinary functions. GCC then checks that each `fallthrough` statement comes right before a
 `case` label, which no option controls: GCC 14 reads every one, where GCC 13
 stepped over the statement after one it removed and rejected a second in a
 row. It rejects one outside every `switch` once it expands the functions.
@@ -1598,8 +1628,10 @@ which is not modeled: a block that holds one and no array or structure warns
 at its last statement rather than at its `{`. An expression statement with no
 side effect lowers to nothing, where GCC still loads a global operand (`*p;`,
 `c && 1;`) and warns at it, and a compound literal's initialization is no
-statement. GCC folds a few more conditions than `gcc_condition_truth`
-(`c - c`, `c == c`). A `cleanup` object a `case` label jumps past is
+statement. GCC folds a few more conditions than bcc knows to approximate,
+as `u >= 0` for an unsigned `u` (which `-Wtype-limits` reports under
+`-Wextra` anyway), so that a label after such an `if` may still warn where
+GCC's does not. A `cleanup` object a `case` label jumps past is
 rejected under every identity, as Clang does (`cannot jump from switch
 statement to this case label`), where GCC accepts it and runs the cleanup at
 the scope's end: lowering lets a jump enter a cleanup region only from its

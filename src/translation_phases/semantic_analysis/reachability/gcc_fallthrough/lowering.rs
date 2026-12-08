@@ -59,8 +59,15 @@ use crate::{
 };
 
 impl<'tu, 's> Analyzer<'_, 'tu, 's> {
-    /// Appends GCC's statements for `statement`.
+    /// Appends GCC's statements for `statement`, noting at its end when
+    /// that end depends on an approximated step ([`Lowering::approximate`]).
     pub(super) fn gcc_lower(&mut self, l: &mut Lowering<'s>, statement: &'tu Statement<'tu>) {
+        let approximations = l.approximations();
+        self.gcc_lower_statement(l, statement);
+        l.settle_since(approximations);
+    }
+
+    fn gcc_lower_statement(&mut self, l: &mut Lowering<'s>, statement: &'tu Statement<'tu>) {
         match statement.kind {
             | S::Compound { items } => {
                 let items = items.as_slice();
@@ -82,12 +89,18 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 // so that the answer for one inside it is at hand.
                 let mut falls = true;
                 for item in items {
+                    let approximations = l.approximations();
                     let declared = match *item {
                         // GCC's parser drops a jump out after a statement
-                        // that cannot fall through (`c_finish_bc_stmt`).
+                        // that cannot fall through (`c_finish_bc_stmt`),
+                        // which `block_may_fallthru` answers of trees the
+                        // lowering only approximates.
                         | BlockItem::Statement(child)
                             if !falls && matches!(child.kind, S::Break | S::Continue) =>
-                            Declared::default(),
+                        {
+                            l.approximate();
+                            Declared::default()
+                        },
                         // A label may stand before a declaration.
                         | BlockItem::Statement(child) => {
                             l.declared = Declared::default();
@@ -103,6 +116,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         },
                         | BlockItem::FunctionDefinition(_) => Declared::default(),
                     };
+                    l.settle_since(approximations);
                     effects.in_memory |= declared.in_memory;
                     if declared.cleanup {
                         cleanups.push(l.open(place, false));
@@ -420,6 +434,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             // The initialization stores the value; a call that it is
             // stores its own.
             let mut falls = true;
+            let approximations = l.approximations();
             if automatic
                 && let Some(initializer) = init.initializer
                 && let InitializerType::AssignmentExpression(value) = initializer.kind
@@ -438,6 +453,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             if bounds || (automatic && init.initializer.is_some()) {
                 l.sequence.push(Gimple::Statement { at, falls });
             }
+            // Whether GCC converts the value of a call that does not return
+            // first is approximated.
+            if !falls {
+                l.approximate();
+            }
+            l.settle_since(approximations);
             if let (true, Some(binding), Some(ty)) = (automatic, binding, ty) {
                 let record = matches!(
                     self.types.nodes[self.types.non_atomic(ty).index],
@@ -485,6 +506,22 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         then: Branch<'_, 'tu>,
         otherwise: Option<Branch<'_, 'tu>>,
     ) {
+        let approximations = l.approximations();
+        self.gcc_lower_if_unsettled(l, at, condition, then, otherwise);
+        l.settle_since(approximations);
+    }
+
+    fn gcc_lower_if_unsettled(
+        &mut self,
+        l: &mut Lowering<'s>,
+        at: GccLocation,
+        condition: Option<&'tu Expression<'tu>>,
+        then: Branch<'_, 'tu>,
+        otherwise: Option<Branch<'_, 'tu>>,
+    ) {
+        if condition.is_some_and(|e| !self.gcc_condition_certain(l, e)) {
+            l.approximate();
+        }
         let condition = condition.map(|e| self.gcc_condition_operand(l, e));
         // A condition that folds to a constant beside an operand it keeps
         // evaluates that operand first.
@@ -505,9 +542,18 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             return;
         }
         // The false label of a condition that is always true is one no
-        // branch reaches, unless an `else` with side effects follows it.
+        // branch reaches, unless an `else` with side effects follows it;
+        // which side effects GCC sees there (`TREE_SIDE_EFFECTS`, which a
+        // call of a `const` function or a folded builtin lacks) is
+        // approximated.
         let nonzero = value == Some(true)
             && otherwise.is_none_or(|otherwise| self.gcc_branch_is_empty(otherwise));
+        if value == Some(true)
+            && !nonzero
+            && !otherwise.is_some_and(|otherwise| self.gcc_branch_surely_effects(otherwise))
+        {
+            l.approximate();
+        }
         let no = l.label();
         l.sequence.push(Gimple::Cond { no, at });
         let yes = l.label();
@@ -541,14 +587,6 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         match branch {
             | Branch::Statement(statement) => self.gcc_lower_substatement(l, statement),
             | Branch::Expression(e) => self.gcc_lower_expression(l, e),
-            | Branch::Store(e) => {
-                let at = if let E::Conditional(_) = e.kind {
-                    self.gcc_operator_place(e)
-                } else {
-                    GccLocation::point(first_token(e))
-                };
-                l.sequence.push(Gimple::Statement { at, falls: true });
-            },
             | Branch::Nothing | Branch::Empty => {},
             | Branch::Else(branch) => self.gcc_lower_if(
                 l,
@@ -567,8 +605,39 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             | Branch::Statement(statement) => self.gcc_statement_is_empty(statement),
             | Branch::Expression(e) => !self.computes_more(e, true),
             | Branch::Nothing | Branch::Empty => true,
-            | Branch::Store(_) | Branch::Else(_) => false,
+            | Branch::Else(_) => false,
         }
+    }
+
+    /// Whether GCC surely gives `branch` a side effect: one of its
+    /// statements, or of those of a block it is, is a jump or an expression
+    /// statement that surely has one ([`Self::gcc_surely_effects`]). The
+    /// statements inside others are not asked, which keeps a chain of
+    /// `else if` linear.
+    fn gcc_branch_surely_effects(&self, branch: Branch<'_, 'tu>) -> bool {
+        let Branch::Statement(statement) = branch else {
+            return false;
+        };
+        let mut work = ArenaVec::new_in(self.scratch);
+        work.push(statement);
+        while let Some(statement) = work.pop() {
+            match statement.kind {
+                | S::Return(_) | S::Goto(_) | S::ComputedGoto(_) | S::Break | S::Continue =>
+                    return true,
+                | S::Expression(slot) =>
+                    if slot_expression(slot).is_some_and(|e| self.gcc_surely_effects(e)) {
+                        return true;
+                    },
+                | S::Compound { items } =>
+                    for item in items {
+                        if let BlockItem::Statement(child) = *item {
+                            work.push(child);
+                        }
+                    },
+                | _ => {},
+            }
+        }
+        false
     }
 
     /// [`Self::gcc_branch_is_empty`] of a statement: a null one, an
@@ -717,6 +786,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             && let E::Conditional(_) = self.gcc_relocated_operand(e).kind
             && !self.computes_more(e, true)
         {
+            l.approximate();
             return;
         }
         self.gcc_lower(l, statement);
@@ -877,6 +947,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         condition_first: bool,
     ) {
         let written = condition.and_then(slot_expression);
+        // A condition folded in a way the lowering approximates may leave
+        // GCC's loop without the jump it begins with, or with one.
+        if written.is_some_and(|e| !self.gcc_condition_certain(l, e)) {
+            l.approximate_start();
+            l.approximate();
+        }
         let condition = written.map(|e| self.gcc_folded_condition(l, e));
         let value = condition.and_then(|e| self.gcc_condition_truth(l, e));
         let never = value == Some(false);
@@ -1078,10 +1154,6 @@ pub(super) enum Branch<'a, 'tu> {
     Statement(&'tu Statement<'tu>),
     /// An operand of a conditional expression whose value is not used.
     Expression(&'tu Expression<'tu>),
-    /// The store of a conditional expression's value in its temporary:
-    /// at the conditional's place for the conditional, and at the first
-    /// token of an operand for that operand.
-    Store(&'tu Expression<'tu>),
     /// No branch: the condition jumps past the other one itself.
     Nothing,
     /// A branch that holds nothing, after which GCC still jumps over the
