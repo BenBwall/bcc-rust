@@ -128,7 +128,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 }
             },
             | E::StatementExpression(body) => {
-                let approximated = self.gcc_approximate_statement_expression(l, body);
+                let approximated = Self::gcc_approximate_statement_expression(l, body);
                 let bind = l.open(GccLocation::point(first_token(body)), false);
                 self.gcc_lower(l, body);
                 l.close(bind);
@@ -187,17 +187,19 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 // GCC folds some calls of its `const` and `pure` builtins
                 // to what is no call (`abs (x)`, `strlen ("ab")`), which
                 // this lowering does not model.
-                let approximations = l.approximations();
                 let pure = self.gcc_pure_callee(function_expression);
                 if pure {
                     l.approximate_start();
                 }
+                // The statement expressions among the operands note their
+                // own steps.
+                self.gcc_lower_operands(l, inner);
+                let approximations = l.approximations();
                 let noreturn = matches!(
                     inner.kind,
                     E::Call { arguments, .. }
                         if arguments.iter().any(|&argument| self.gcc_calls_noreturn(l, argument))
                 );
-                self.gcc_lower_operands(l, inner);
                 let falls = !self.gcc_callee_does_not_return(l, function_expression);
                 l.sequence.push(Gimple::Statement {
                     at: place.unwrap_or(GccLocation {
@@ -235,13 +237,13 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 // selection (`__builtin_types_compatible_p`, which folds to
                 // a constant) is approximated, as is a call that does not
                 // return inside the expression.
-                let approximations = l.approximations();
                 let builtin = matches!(inner.kind, E::Builtin(_) | E::Generic(_));
                 if builtin {
                     l.approximate_start();
                 }
-                let noreturn = !builtin && self.gcc_calls_noreturn(l, inner);
                 self.gcc_lower_operands(l, inner);
+                let approximations = l.approximations();
+                let noreturn = !builtin && self.gcc_calls_noreturn(l, inner);
                 let at = place.unwrap_or_else(|| {
                     self.gcc_location(e)
                         .unwrap_or_else(|| GccLocation::point(first_token(inner)))
@@ -267,7 +269,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         let mut bodies = ArenaVec::new_in(self.scratch);
         self.statement_expressions(e, &mut bodies);
         for body in bodies {
-            let approximated = self.gcc_approximate_statement_expression(l, body);
+            let approximated = Self::gcc_approximate_statement_expression(l, body);
             let place = GccLocation::point(first_token(body));
             let bind = l.open(place, false);
             self.gcc_lower(l, body);
@@ -402,8 +404,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         );
         let certain = match effects {
             | (true, true) => true,
-            | (true, false) => self.gcc_constant_arm(otherwise),
-            | (false, true) => self.gcc_constant_arm(then),
+            | (true, false) => Self::gcc_constant_arm(otherwise),
+            | (false, true) => Self::gcc_constant_arm(then),
             | (false, false) => false,
         };
         certain.then_some(effects)
@@ -471,7 +473,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
 
     /// Whether the operand `e` is an arithmetic constant, or one converted
     /// to `void`, which has no side effect for any compiler.
-    fn gcc_constant_arm(&self, e: &'tu Expression<'tu>) -> bool {
+    fn gcc_constant_arm(e: &'tu Expression<'tu>) -> bool {
         let mut e = Self::without_parentheses(e);
         while let E::Cast {
             operand_expression, ..
@@ -491,7 +493,6 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// GNU extension: GCC manual, "Statements and Declarations in
     /// Expressions".
     fn gcc_approximate_statement_expression(
-        &self,
         l: &mut Lowering<'s>,
         body: &'tu Statement<'tu>,
     ) -> bool {
