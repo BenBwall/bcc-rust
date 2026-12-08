@@ -20,7 +20,10 @@ it leaves out when a branch is annotated, and its error for a statement
 before a user's label. The `-pragma-` pair pins `ignored`, `error` and
 `warning` under `push` and `pop`. The seven GCC snapshots match GCC 14.2 byte
 for byte in C's locale (checked 2026-12-07 with its `cc1`; GCC 13.3 gives the
-same text for them). The Clang ones match Clang 23.1.5 byte for byte but
+same text for them), but for one warning bcc's GCC identity leaves out by
+design (2026-12-08): GCC warns at `c && (g(1), 1);` in `sema-fallthrough-gcc`,
+whose `c` it reads, and bcc warns only where its model of GCC is certain,
+which a discarded read is not (semantic-analysis.md, "Implicit fallthrough"). The Clang ones match Clang 23.1.5 byte for byte but
 for the ranges of a `-Wunused-value` warning in `sema-fallthrough-clang` and
 the words and place of the unknown attribute warning in the placement one.
 `tests/integration/implicit_fallthrough.rs` compares 170 single forms,
@@ -33,7 +36,8 @@ label's block, a statement expression or a condition's edge leads on from.
 What GCC 14.2 says of 276
 further cases is pinned in `tests/fixtures/fallthrough/gcc-14.expected`, which bcc
 is held to on every host and GCC 14 wherever it runs (`BLESS=1` rewrites it
-from GCC 14): 127 forms GCC's front end folds or ends in a `finally`
+from GCC 14, and `gcc-14.misses` beside it, which lists the cases where bcc
+says only a part of what GCC says, and never more): 127 forms GCC's front end folds or ends in a `finally`
 (constant conditions in `?:`, `&&`, `||`, `if` and the loops, and the
 operands folding keeps beside them, as `if (h() || 1)`; calls that do not
 return inside expressions, as `(void)(die() + c)` and `c = die()`; a

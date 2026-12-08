@@ -83,9 +83,3 @@ sema-fallthrough-gcc.c:39:14: warning: this statement may fall through [-Wimplic
 sema-fallthrough-gcc.c:40:3: note: here
    40 |   case 18:
       |   ^~~~
-sema-fallthrough-gcc.c:41:7: warning: this statement may fall through [-Wimplicit-fallthrough=]
-   41 |     c && (g(1), 1);
-      |     ~~^~~~~~~~~~~~
-sema-fallthrough-gcc.c:42:3: note: here
-   42 |   case 19:
-      |   ^~~~

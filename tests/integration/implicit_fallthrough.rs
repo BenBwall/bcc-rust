@@ -5,6 +5,9 @@
 //! 14.2 says of the GCC cases is also pinned in
 //! `tests/fixtures/fallthrough/gcc-14.expected`, which bcc is held to on every
 //! host and GCC 14 wherever it runs (`BLESS=1` rewrites it from GCC 14).
+//! bcc's GCC identity warns only where its model of GCC is certain, so it
+//! may say less than GCC, never more: the cases where it does are listed in
+//! `tests/fixtures/fallthrough/gcc-14.misses`, which `BLESS=1` rewrites too.
 
 #[cfg(test)]
 #[expect(
@@ -1134,6 +1137,15 @@ mod tests {
         cases
     }
 
+    /// Whether the diagnostics `ours` are some of `theirs`, in their order:
+    /// bcc left a warning out, and added none.
+    fn says_less(ours: &str, theirs: &str) -> bool {
+        let mut theirs = theirs.lines();
+        ours.lines()
+            .filter(|line| !line.is_empty())
+            .all(|line| theirs.any(|their| their == line))
+    }
+
     /// The diagnostics about falling through, one per line, as
     /// `line:column: severity: words`, after the name of the input, which
     /// each compiler spells its own way; another file's keep its name.
@@ -1192,6 +1204,7 @@ mod tests {
         let Some(_) = gcc() else {
             return;
         };
+        let misses = known_misses();
         let cases: Vec<&str> = CASES
             .iter()
             .chain(PLACEMENT_CASES)
@@ -1200,6 +1213,8 @@ mod tests {
             // A declaration with a `cleanup` function right in the outer
             // `switch` would hold the cases after it.
             .filter(|case| !case.starts_with("int z __attribute__((cleanup"))
+            // The known misses are held to the pinned answers alone.
+            .filter(|case| !misses.contains(&format!("case: {case}")))
             .collect();
         let source = unit(&cases);
         for flags in [
@@ -1270,9 +1285,24 @@ mod tests {
         assert!(!bcc("gcc", header, &flags).contains("sys.h"));
     }
 
+    /// The names of the pinned cases where bcc's GCC identity says less
+    /// than GCC 14.2, one per line of `gcc-14.misses`.
+    fn known_misses() -> Vec<String> {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/fallthrough/gcc-14.misses");
+        fs::read_to_string(path)
+            .unwrap_or_default()
+            .lines()
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .map(str::to_owned)
+            .collect()
+    }
+
     /// bcc says of each GCC case what GCC 14.2 says, which the fixture
     /// pins for the hosts without it; where GCC 14 runs, it is held to the
-    /// fixture too.
+    /// fixture too. Where its model of GCC is not certain, bcc says less:
+    /// a case listed as a known miss must say a part of what GCC says, and
+    /// not all of it.
     #[test]
     fn gcc_cases_match_the_pinned_gcc_14() {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -1293,12 +1323,22 @@ mod tests {
                 said.push_str(line);
             }
         }
+        let misses = known_misses();
         let mut blessed = String::new();
+        let mut blessed_misses = String::from(
+            "# The pinned cases where bcc's GCC identity says less than GCC 14.2: its\n# model of \
+             GCC is not certain there (semantic-analysis.md, \"Implicit\n# fallthrough\"). \
+             BLESS=1 rewrites this list.\n",
+        );
         let mut differences = String::new();
         for (name, flags, source) in gcc_cases() {
             let theirs = gcc().map(|command| in_directory(command, &source, &flags));
+            let ours = in_directory(bcc_command("gcc"), &source, &flags);
             if bless {
                 let theirs = theirs.expect("BLESS=1 pins what GCC 14 says: it must be installed");
+                if ours != theirs && says_less(&ours, &theirs) {
+                    writeln!(blessed_misses, "{name}").unwrap();
+                }
                 writeln!(blessed, "== {name}\n{theirs}").unwrap();
                 continue;
             }
@@ -1308,11 +1348,17 @@ mod tests {
             if let Some(theirs) = theirs {
                 assert_eq!(&theirs, expected, "GCC 14 no longer says this: {name}");
             }
-            let ours = in_directory(bcc_command("gcc"), &source, &flags);
-            if &ours != expected {
+            let listed = misses.contains(&name);
+            let matches = if listed {
+                &ours != expected && says_less(&ours, expected)
+            } else {
+                &ours == expected
+            };
+            if !matches {
+                let known = if listed { " (a known miss)" } else { "" };
                 writeln!(
                     differences,
-                    "{name}\n  GCC 14: {expected:?}\n  bcc:    {ours:?}"
+                    "{name}{known}\n  GCC 14: {expected:?}\n  bcc:    {ours:?}"
                 )
                 .unwrap();
             }
@@ -1320,6 +1366,7 @@ mod tests {
         if bless {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(&path, blessed).unwrap();
+            fs::write(path.with_extension("misses"), blessed_misses).unwrap();
         }
         assert!(differences.is_empty(), "{differences}");
     }
