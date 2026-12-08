@@ -48,21 +48,19 @@ fn bit_builtins_fold_in_constant_expressions_under_each_identity() {
 
 #[test]
 fn gcc_only_bit_builtins_exist_for_the_gcc_identity() {
-    // TCC knows neither family, and a call declares the name implicitly.
-    for (identity, expected, generic) in [
-        (CompilerIdentity::Gcc, 1, 1),
-        (CompilerIdentity::Clang, 0, 1),
-        (CompilerIdentity::ClangCl, 0, 1),
-        (CompilerIdentity::Tcc, 0, 0),
-        (CompilerIdentity::Msvc, 0, 1),
+    for (identity, expected) in [
+        (CompilerIdentity::Gcc, 1),
+        (CompilerIdentity::Clang, 0),
+        (CompilerIdentity::ClangCl, 0),
+        (CompilerIdentity::Tcc, 0),
+        (CompilerIdentity::Msvc, 0),
     ] {
         let source = format!(
             "_Static_assert(__has_builtin(__builtin_parityg) == {expected}); \
              _Static_assert(__has_builtin(__builtin_ffsg) == {expected}); \
              _Static_assert(__has_builtin(__builtin_clrsbg) == {expected}); \
-             _Static_assert(__has_builtin(__builtin_popcountg) == {generic}); \
-             _Static_assert(__has_builtin(__builtin_stdc_rotate_right) == {generic}); int \
-             following;"
+             _Static_assert(__has_builtin(__builtin_popcountg)); \
+             _Static_assert(__has_builtin(__builtin_stdc_rotate_right)); int following;"
         );
         assert_eq!(errors(&source, identity), [], "{identity:?}");
     }

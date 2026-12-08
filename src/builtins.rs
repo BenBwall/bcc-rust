@@ -16,8 +16,6 @@
 //! executable implementations. `external.rs` is the external-symbol contract:
 //! the library functions that return twice or restore an environment, which
 //! every phase reads from there instead of matching spellings itself.
-//! `identity.rs` lists the few `__builtin_` names TCC knows, which calls
-//! and `__has_builtin` both consult.
 //! `clang_purity.rs`, generated from Clang's builtin tables, lists the
 //! builtins Clang declares `const` or `pure`. No syntax, semantic type IDs
 //! or IR types belong here.
@@ -35,7 +33,6 @@ mod bits;
 mod checked;
 mod clang_purity;
 mod external;
-mod identity;
 mod index;
 mod library;
 mod math;
@@ -58,7 +55,6 @@ pub(crate) use external::{
     external_signature,
     returns_twice,
 };
-pub(crate) use identity::identity_knows;
 #[cfg(test)]
 pub(crate) use index::descriptors as test_descriptors;
 pub(crate) use index::{

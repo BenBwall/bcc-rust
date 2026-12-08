@@ -1732,11 +1732,10 @@ pub(super) fn overridable_gnu_builtin(name: &str) -> bool {
 }
 
 /// Queries the builtin registry, independently of local bindings and of
-/// backend support, for a builtin the compiler identity knows, as a call
-/// takes it ([`crate::builtins::identity_knows`]). A keyword form is advertised
-/// where the keyword is active; a reserved call spelling always, a Microsoft
-/// one with Microsoft compatibility, and a plain GNU library name or a spelling
-/// only bcc's headers call never.
+/// backend support. A keyword form is advertised where the keyword is
+/// active; a reserved call spelling always, a Microsoft one with Microsoft
+/// compatibility, and a plain GNU library name or a spelling only bcc's
+/// headers call never.
 /// Clang Language Extensions, Feature Checking Macros:
 /// <https://clang.llvm.org/docs/LanguageExtensions.html#has-builtin>
 /// Extension to C99 §6.10.1p4, p. 148; PDF p. 160.
@@ -1745,10 +1744,9 @@ fn has_builtin(context: &mut Context<'_>, spelling: &str) -> bool {
         NamingPolicy,
         SyntaxForm,
     };
-    let Some(descriptor) = crate::builtins::lookup(spelling).filter(|descriptor| {
-        descriptor.accepted(context.configuration)
-            && crate::builtins::identity_knows(spelling, context.configuration)
-    }) else {
+    let Some(descriptor) = crate::builtins::lookup(spelling)
+        .filter(|descriptor| descriptor.accepted(context.configuration))
+    else {
         return false;
     };
     // Clang says it has no processor queries on WebAssembly, and refuses a call
