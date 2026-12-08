@@ -58,9 +58,9 @@ impl Availability {
 
 impl BuiltinDescriptor {
     /// Whether the builtin exists under the configuration: its feature is
-    /// accepted, and an x86 instruction's target is x86, so that
+    /// accepted, an x86 instruction's target is x86, so that
     /// `__has_builtin` sends a WebAssembly build to its fallback, as Clang's
-    /// does.
+    /// does, and TCC has `__builtin_frob_return_addr` not at all.
     pub(crate) fn accepted(
         &self,
         configuration: crate::configuration::CompilerConfiguration,
@@ -71,6 +71,8 @@ impl BuiltinDescriptor {
                     configuration.target(),
                     crate::target::Target::Wasm32Unknown | crate::target::Target::Wasm32Wasi
                 ))
+            && !(self.id == super::BuiltinId::FrobReturnAddr
+                && configuration.compiler_identity() == crate::configuration::CompilerIdentity::Tcc)
     }
 
     /// Whether only an x86 target has the builtin: an x86 instruction, and
@@ -382,7 +384,9 @@ pub(crate) enum BuiltinOperation {
     /// GNU frame (`false`) or return (`true`) address of a constant frame
     /// level. <https://gcc.gnu.org/onlinedocs/gcc/Return-Address.html>
     Address(bool),
-    /// GNU: the return address as an address; the identity on x86-64.
+    /// GNU `__builtin_extract_return_addr` (the return address as an
+    /// address) and `__builtin_frob_return_addr` (its inverse); the identity
+    /// on x86-64.
     ExtractReturnAddress,
     Overflow(OverflowOperation, Option<Scalar>, bool),
     /// GNU and Clang `__builtin_addc` (`false`) and `__builtin_subc`

@@ -924,7 +924,16 @@ liveness walk runs at every optimization level, so dead code GCC keeps at
 -O0 (and then fails to link or diagnoses) is dropped. Functions carry
 their inline control in IR (`noinline` for GNU `noinline`/`noipa`,
 `alwaysinline`), which the inliner and the LLVM back end honor. Plain GNU89 `inline` and `static inline` bodies are lowered normally.
-The interpreter and LLVM therefore share the same decision. Internal functions
+The interpreter and LLVM therefore share the same decision. One -O0 difference
+between the back ends remains: LLVM's always-inliner expands an internal
+`always_inline` function, ordinary or nested, at every level, as GCC does,
+while without `--opt=bcc` the native back end and the interpreter keep its
+calls (the walk in `optimizer/always_inline.rs` runs only in a module with an
+`always_inline` inline copy or weak definition), so a body that takes its
+frame or return address sees its own frame there and its caller's with LLVM
+and GCC. Running the walk for every such function would cost native `-O0 -g`
+output the inlined frame's variables, and copy a block tail per call in code
+that calls many intrinsics. Internal functions
 and objects are planned in `lowering/module_items/reachability.rs`: external
 definitions seed an explicit worklist over retained semantic entity references,
 as do constructors, destructors, aliases and their targets, and `used`
@@ -3198,7 +3207,20 @@ of many such functions builds its records in linear time.
 
 A direct call passes the record as the chain, last among the fixed
 arguments; a call through another type goes indirect with the chained
-signature. Taking a nested function's address gives a trampoline in the
+signature. GNU `noinline`, `noipa` and `always_inline` bind a nested
+function as they bind any other: lowering copies them to its IR function,
+whose calls bcc's inliner then keeps or expands, and LLVM's always-inliner
+expands at every level, as GCC does with the calls it can inline (before
+2026-12-07 they were dropped, and `--opt=bcc` expanded a `noinline` nested
+function into its caller). At -O0 the native back end and the interpreter
+keep an `always_inline` nested function's calls, as they keep an ordinary
+internal one's (see [Inputs](#inputs)). One difference predates them: an
+`always_inline` function that cannot be expanded, because it calls itself,
+starts a variadic argument list or jumps to a label of its definer, keeps
+its calls in bcc, as in LLVM, while GCC 13.3 refuses the program even at
+-O0 (`inlining failed in call to 'always_inline'`, `can never be inlined
+because it uses variable argument lists` or `non-local goto`). Taking a
+nested function's address gives a trampoline in the
 frame of the function that defines it, as GCC builds one, so it lives as long
 as that frame even when a sibling returns it. A function inside the definer
 uses the definer's trampoline area, which the definer fills on entry, once

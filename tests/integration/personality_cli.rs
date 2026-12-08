@@ -7102,7 +7102,8 @@ mod tests {
     /// TCC knows only its own few `__builtin_` names (TCC mob `tcctok.h`
     /// and `tccdefs.h`): a call to any other is an implicit declaration of
     /// an ordinary function, which the program may define. Its builtins
-    /// keep their meaning.
+    /// keep their meaning. `__builtin_frob_return_addr`, which TCC lacks
+    /// entirely, is not advertised by `__has_builtin` either.
     #[test]
     fn tcc_unknown_builtins_are_ordinary_functions() {
         let directory = Directory::new();
@@ -7116,6 +7117,12 @@ mod tests {
                 "int main(void){return __builtin_frob(2);}\nint __builtin_frob(int x){return \
                  x-2;}\n",
                 "__builtin_frob",
+            ),
+            (
+                "int main(void){return __has_builtin(__builtin_frob_return_addr) + \
+                 __builtin_frob_return_addr(2);}\nint __builtin_frob_return_addr(int x){return \
+                 x-2;}\n",
+                "__builtin_frob_return_addr",
             ),
         ] {
             directory.write("b.c", source);
