@@ -1560,6 +1560,35 @@ load elimination, load motion or type-based aliasing is attempted. Later
 pipeline rounds let removed arm loads enable select formation in sorts-style
 diamonds.
 
+**Compile time.** A pass costs about the size of the function, so that a
+generated function or one with many inlined calls (1,024 `_mm_add_epi32`
+calls leave 3,000 stack slots) compiles in proportion to its length. The
+passes keep to this by working per item only on what the item touches:
+
+- `sroa` files every use under its slot's component in one scan and places
+  the instructions it adds once, when all components are rewritten
+  (`sroa/place.rs`). `promote` visits, for a slot, only the blocks that access
+  it, the joins that get a parameter and the sources of their edges, in
+  preorder of the dominator tree.
+- `optimizer/addresses.rs` remembers where each pointer's chain of `ptr_add`s
+  starts, for `sroa` and `gvn`, so a pointer stepped `n` times is followed
+  once. GVN's write log (`memory.rs`) indexes the last write of each kind and
+  of each byte of each object, so a load does not read the log back to its
+  fact.
+- `licm` walks the blocks whose innermost loop is the loop at hand; `sccp`
+  revisits one parameter when one edge argument drops; `sccp` and `dce` drop
+  the dead parameters of a block together; `known-bits` finds a block's edge
+  from a `switch` in a table; and `combine`, `known-bits` and `sccp` queue the
+  constants they add (`Draft::queue_constant`) instead of inserting each into
+  the entry block's list.
+
+`optimizer/tests/scaling.rs` bounds each of these on a function built for
+it. Two costs remain above linear: select formation in `simplify-cfg`
+recomputes the predecessors of the whole function after every branch it
+converts, and the inliner inserts into block lists as it expands a call
+(1,024 expansions in one caller take 0.15 s, 2,048 take 0.6 s, in an
+unoptimized build).
+
 ## ABI lowering
 
 `abi::lower_abi(module, target, scratch)` turns a verified pre-ABI module into a
