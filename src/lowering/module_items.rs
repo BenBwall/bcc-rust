@@ -245,6 +245,7 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
     ) -> ArenaVec<'a, (&'tu FunctionRecord<'tu>, Option<FuncId>)> {
         self.reachable = self.reachable_items();
         self.check_extensions(errors);
+        self.fix_global_registers(errors);
         self.file_scope_asm(syntax, errors);
         // Reserve every user spelling before any initializer or body creates
         // internal storage (GNU labels extend C99 §6.2.2p2).
@@ -271,10 +272,13 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
         // the alias's C identifier differs (GNU extension to C99 §6.2.2p2).
         for definition in self.sema.definitions {
             let binding = self.sema.bindings[definition.binding];
+            // An initialized global register variable, which Clang
+            // accepts, defines no object.
             if matches!(
                 definition.kind,
                 DefinitionKind::Object | DefinitionKind::Tentative
             ) && binding.linkage != Linkage::None
+                && self.sema.entities.global_register(binding).is_none()
             {
                 if definition.kind == DefinitionKind::Tentative {
                     _ = self
@@ -331,6 +335,7 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
                 DefinitionKind::Object | DefinitionKind::Tentative
             ) || binding.linkage == Linkage::None
                 || !self.reachable.contains(&definition.binding)
+                || self.sema.entities.global_register(binding).is_some()
             {
                 continue;
             }

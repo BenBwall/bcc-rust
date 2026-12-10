@@ -599,7 +599,11 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
             let binding = match capture {
                 | Capture::Object(binding) => binding,
                 | Capture::Receiver => {
-                    let receiver = self.fresh_object(RECEIVER_BYTES, RECEIVER_ALIGN, source)?;
+                    // A word for each global register variable follows
+                    // the `jmp_buf` (`global_registers.rs`).
+                    let registers = self.unit.module.fixed_registers().iter().count() as u64;
+                    let receiver =
+                        self.fresh_object(RECEIVER_BYTES + 8 * registers, RECEIVER_ALIGN, source)?;
                     let at = self.offset_address(record, 8 * u64::from(word));
                     self.store_pointer(receiver, at);
                     self.receiver = Some(super::Receiver {
@@ -871,6 +875,7 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
             }),
             None,
         );
+        self.carry_registers(receiver, RECEIVER_BYTES, true);
         let buffer = self.offset_address(receiver, RECEIVER_BUFFER);
         let one = self.iconst(Type::I32, 1);
         let args = self.scratch.alloc_slice_copy(&[buffer, one]);
@@ -953,6 +958,7 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
             return;
         };
         self.draft.switch_to(receiver.dispatch);
+        self.carry_registers(receiver.buffer, RECEIVER_BYTES, false);
         let index = self.inst(
             InstData::Load {
                 ty:    Type::I64,

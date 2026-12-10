@@ -163,6 +163,11 @@ pub(crate) enum Construct {
     FloatingWithoutSse,
     /// An assignment to a local register variable in the stack pointer.
     StackPointerVariableWrite,
+    /// A GNU global register variable in a register a call may change, in
+    /// the frame pointer or outside the general registers, of a type that
+    /// is no integer or pointer of at most 64 bits, or on a target without
+    /// the x86-64 registers.
+    GlobalRegisterVariable,
     /// An interrupt handler with variable arguments.
     VariadicHandler,
     /// An `asm` operand that is a GNU local register variable whose
@@ -285,7 +290,10 @@ impl Construct {
                 "inline assembly operands of this register class or type",
             | Self::FloatingWithoutSse => "floating-point values under -mgeneral-regs-only",
             | Self::StackPointerVariableWrite =>
-                "an assignment to a local register variable in the stack pointer",
+                "an assignment to a register variable in the stack pointer",
+            | Self::GlobalRegisterVariable =>
+                "a global register variable other than an integer or a pointer in %rbx or %r12 to \
+                 %r15 on x86-64, or one read from %rsp",
             | Self::VariadicHandler => "an interrupt service routine with variable arguments",
             | Self::RegisterVariableOperand =>
                 "an asm operand in this local register variable's register",
