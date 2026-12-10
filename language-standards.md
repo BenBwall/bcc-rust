@@ -1208,7 +1208,8 @@ refuses an initializer and an x87 register, and warns for a register a call
 may change or two variables name; the bundled Clang 23 takes only `rsp`,
 `esp`, `rbp` and `ebp`, of an integer or pointer type of the register's size,
 and reports any other register as unsuitable. What is compiled is narrower
-(integers and pointers in `%rbx` and `%r12` to `%r15`, and reads of `%rsp`);
+(integers and pointers in `%rbx` and `%r12` to `%r15`, and reads of `%rsp`;
+a local register variable in a register a global one fixes is refused);
 see [middle-end.md](middle-end.md#gnu-global-register-variables-2026-12-10).
 Builtins keep their type/expression operands and `__builtin_offsetof`
 member paths. Statement expressions, local labels, label addresses, computed

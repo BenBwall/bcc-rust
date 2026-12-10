@@ -4242,9 +4242,10 @@ identity):
 | `&x`, an `m` operand | error | error |
 | a later `extern long x;` or `long x;` | the same variable, read from the register; `&x` through it is an internal compiler error | n/a |
 | the variable as an `asm` operand (`"r"`, `"=r"`, `"+r"`) | the operand is the register | n/a |
-| that operand beside a clobber of the register | error: "'asm' specifier for variable 'x' conflicts with 'asm' clobber list" | n/a |
+| that operand, or an input tied to an output (`"0"`), beside a clobber of the register | error: "'asm' specifier for variable 'x' conflicts with 'asm' clobber list", also when the declaration that names the register follows the statement | n/a |
+| the variable as two inputs (`"r" (x), "r" (x)`) | both are the register | n/a |
 | a constraint that names the register for another value (`"b"` with a variable in `%rbx`) | the variable keeps its value over the statement (`-O0` saves and restores the register); with goto labels GCC 13.3 never finishes compiling | n/a |
-| a local register variable in the same register | shares the register | n/a |
+| a local register variable in the same register | shares the register (bcc refuses the local variable) | n/a |
 | a clobber of the register alone | accepted; `-O0` reads what the template left, `-O2` may read the value from before | n/a |
 | two variables in one register | warning, and they share it | (unsuitable) |
 | a later `register long x;` without a label | the same variable | error (illegal storage class) |
@@ -4267,11 +4268,16 @@ gets no tentative definition and no symbol request. An identifier of any of
 its declarations is a `register` object (`Analyzer::global_register_of`), so
 `&x` and a memory operand are the existing errors through `extern long x;`
 too, and an `asm` operand in its register conflicts with a clobber of the
-register as a local register variable's does. An address taken before the
-declaration that names the register cannot be rejected there; lowering
-refuses it ("the address of a global register variable, taken before the
-declaration that names its register"), so no global or relocation stands in
-for the register. GCC's two warnings are reported when the unit ends, since
+register as a local register variable's does, as does an input tied to an
+output under the GCC identity (Clang 18 accepts that for a local register
+variable). The declaration that names the register may follow the
+expression. The clobber conflict is then decided when the unit ends
+(`Analyzer::check_late_register_clobbers`, from the operands recorded for
+linked objects without a register). An address or a memory operand cannot
+be rejected before the declaration is seen; lowering refuses it ("the
+address of a global register variable, taken before the declaration that
+names its register"), so no global or relocation stands in for the
+register. GCC's two warnings are reported when the unit ends, since
 a diagnostic inside a declaration discards its occurrence.
 
 **IR.** A module lists the registers it fixes, and two intrinsics read and
@@ -4318,7 +4324,9 @@ register in a word after the receiver's `jmp_buf` and the dispatch block
 writes them back.
 
 **Assembly statements** (`lowering/assembly.rs`, `FunctionLowerer::pinned`).
-A global register variable that is an operand is its register: the
+A global register variable that is an operand is its register, decided
+from the unit's completed facts so that a declaration after the statement
+binds the operand too: the
 operand's constraint becomes that register alone, for an input, an output
 and both, so `asm ("movq $11, %0; movq %%r12, %1" : "+&r" (x), "=r" (out))`
 gives `out` 11. A constraint that excludes the register (`"a"`) takes a copy
@@ -4334,14 +4342,21 @@ the variable still gets the statement's. `b` is the only such constraint,
 since `%r12`-`%r15` have no letter. bcc does the same with goto labels,
 where the selector makes the statement fall through. A clobber is the
 template's own assignment and nothing is restored: the variable reads what
-the template left, as at GCC's `-O0`. A local register variable in a fixed
-register is `Local::Register`, the register itself, read and written
-through the same intrinsics, so the two variables share it as in GCC; one
-that is no integer or pointer is refused ("a local register variable other
-than an integer or a pointer in the register of a global register
-variable"). What the global variable reads between an assignment to the
-local one and the next statement differs between GCC's `-O0` and `-O2`;
-bcc reads the register.
+the template left, as at GCC's `-O0`. Inputs that are the variable more
+than once (`"r" (x), "r" (x)`) are one value in the register, which the
+native selector accepts for one value only.
+
+**Local register variables in a fixed register** are not implemented. GCC
+keeps a local register variable and the global one in the same register,
+so each reads what the other was assigned, a byte-sized local one changes
+only the register's low byte, and a nested function reads the local one
+from the register. A local variable in bcc is a value of its own, and
+treating it as the register produced wrong code in those cases, so
+`Unit::fix_global_registers` refuses every local register variable that
+names a register a global register variable of the unit fixes, at its
+declaration and under every back end: "a local register variable in the
+register of a global register variable". A local register variable in
+any other register is unchanged.
 
 **Back ends.**
 
@@ -4397,7 +4412,7 @@ prints what `gcc -O0` and `gcc -O2` print in the interpreter, through LLVM
 and through the native back end, with and without each optimizer
 (`tests/integration/global_register_variables.rs`), and in `%rbx` in the
 interpreter and natively. `global_register_asm.c` uses a variable as each
-kind of `asm` operand and beside a local register variable in its register,
+kind of `asm` operand, twice as an input among them,
 through LLVM and natively, and with `-DBORROW` borrows `%rbx` through `b`,
 natively; its expected output is GCC's at both levels. The same test file
 runs the statements GCC does not settle (goto labels, a clobber) and reads
