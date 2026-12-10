@@ -4124,14 +4124,19 @@ writes them back.
   registers leave the allocator's order, the prologue's saves and the `asm`
   operand choice of every function, in both conventions; an access is a
   `mov`.
-- *LLVM*: LLVM names a register only if it never allocates it, and x86-64
-  has target features to reserve `%r8`-`%r15` alone (`+reserve-r12`, what
-  Clang's `-ffixed-r12` sets). Every defined function gets them in its
+- *LLVM*: a register is the program's only if LLVM never allocates it, and
+  x86-64 has target features to reserve `%r8`-`%r15` alone (`+reserve-r12`,
+  what Clang's `-ffixed-r12` sets). Every defined function gets them in its
   `target-features`, after the command line's features, which a function's
-  own list replaces; an access is `llvm.read_register` or
-  `llvm.write_register`. A module that fixes `%rbx` is refused ("a global
-  register variable in %rbx, which LLVM cannot reserve on x86-64"), never
-  compiled with the register allocatable.
+  own list replaces. An access is a `mov` in assembly with side effects
+  (`asm sideeffect "movq %r12, $0"`), which LLVM keeps in place. Clang calls
+  `llvm.read_register` and `llvm.write_register` instead, and those are not
+  sound above `-O0`: LLVM's coalescer joins the copy from a reserved
+  register with the value read, so `long a = x; bump(); return a;` returns
+  what `bump` assigned (bcc did so through them, and `clang -ffixed-r12 -O2`
+  does). A module that fixes `%rbx` is refused ("a global register variable
+  in %rbx, which LLVM cannot reserve on x86-64"), never compiled with the
+  register allocatable.
 - *Interpreter*: a cell per register in the machine, zero at the start;
   which register it is cannot be observed. `setjmp` saves the fixed
   registers in words 10 and up of the `jmp_buf` and `longjmp` restores them,
@@ -4151,8 +4156,9 @@ to the whole register; GCC leaves the bits above it unspecified (`movl %edi,
 own bits.
 
 **Evidence.** `tests/fixtures/programs/global_register.c` defines a function
-before the declarations, assigns a variable in a callee, saves and restores
-one in a `qsort` callback, and crosses `longjmp` and a non-local goto; it
+before the declarations, assigns a variable in a callee, reads one on both
+sides of a call, saves and restores one in a `qsort` callback, and crosses
+`longjmp` and a non-local goto; it
 prints what `gcc -O0` and `gcc -O2` print in the interpreter, through LLVM
 and through the native back end, with and without each optimizer
 (`tests/integration/global_register_variables.rs`), and in `%rbx` in the
@@ -4160,7 +4166,8 @@ interpreter and natively. With `global_register_other.c` a second unit
 assigns the variables: both by bcc, and each compiled by the host GCC with
 the other by bcc. `pr51447.c` under the GCC identity went from a front-end
 error on all six arms to a pass on `interpret`, `interpret-bcc`, B0 and B1,
-and a named refusal on A0 and A1. Unit tests pin the diagnostics of both
+and a named refusal on A0 and A1 (which `scripts/run_gcc_torture_execute.py`
+counts as a link error). Unit tests pin the diagnostics of both
 identities (`semantic_analysis/tests/assembly.rs`), the IR and its refusals
 (`lowering/tests/extensions.rs`), the textual form and the verifier
 (`ir/tests/intrinsics.rs`), and the allocator's pools, the prologue and the
