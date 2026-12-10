@@ -844,3 +844,111 @@ fn builtin_longjmp_values_must_be_the_constant_one() {
         });
     }
 }
+
+/// GCC's untyped calls, typed as GCC 14's `builtins.def` types them:
+/// `void *__builtin_apply_args ()`, `void *__builtin_apply (void (*) (),
+/// void *, size_t)` and `void __builtin_return (void *)`, whose call ends
+/// the function like a `return`. Clang has none of the three, so its
+/// identities do not know the names.
+/// GNU extension: GCC manual, "Constructing Calls".
+#[test]
+fn untyped_call_builtins_are_typed_as_gcc_types_them() {
+    let prefix = "void target(int); long other(void); int *p; struct s { int x; } v;\nvoid f(void \
+                  *q, unsigned long n){";
+    let gcc = crate::configuration::CompilerConfiguration::default()
+        .with_gnu_extensions(true)
+        .with_compiler_identity(crate::configuration::CompilerIdentity::Gcc);
+    for call in [
+        "void *a = __builtin_apply_args()",
+        // GCC's prototype is `void *(...)`: arguments are evaluated and
+        // their values ignored.
+        "void *a = __builtin_apply_args(1)",
+        "void *a = __builtin_apply_args(n++, v, target, \"s\", 1.5f)",
+        // A function whose parameters no default promotion changes is
+        // compatible with `void ()` (C99 §6.7.5.3p15).
+        "void *r = __builtin_apply(target, __builtin_apply_args(), 16)",
+        "void *r = __builtin_apply((void (*)(void))other, q, n)",
+        "void *r = __builtin_apply(0, p, 'a')",
+        "unsigned long size = sizeof __builtin_apply(0, q, n)",
+        "__builtin_return(q)",
+        "__builtin_return(p)",
+    ] {
+        let source = format!("{prefix}{call};}}");
+        with_configuration(&source, gcc, |context, unit| {
+            let errors = context.take_pending_errors();
+            assert_eq!(unit.errors, 0, "{call}: {errors:?}");
+        });
+        with_source(&source, |context, unit| {
+            let errors = context.take_pending_errors();
+            assert_ne!(unit.errors, 0, "{call}: {errors:?}");
+        });
+    }
+    for (call, expected) in [
+        (
+            "__builtin_apply(target, q)",
+            Some(SemanticErrorKind::InvalidArgumentCount),
+        ),
+        (
+            "__builtin_apply(target, q, n, n)",
+            Some(SemanticErrorKind::InvalidArgumentCount),
+        ),
+        (
+            "__builtin_return()",
+            Some(SemanticErrorKind::InvalidArgumentCount),
+        ),
+        // The byte count converts as any `size_t` argument does: GCC 14
+        // refuses a pointer under `-Wint-conversion`.
+        (
+            "__builtin_apply(target, q, q)",
+            Some(SemanticErrorKind::PointerConstraint(
+                crate::configuration::DiagnosticGroup::IntConversion,
+            )),
+        ),
+        // GCC 14 refuses these under `-Wint-conversion` and
+        // `-Wincompatible-pointer-types`, whose function pointers have
+        // Clang's group of their own.
+        (
+            "__builtin_apply(5, q, n)",
+            Some(SemanticErrorKind::PointerConstraint(
+                crate::configuration::DiagnosticGroup::IntConversion,
+            )),
+        ),
+        (
+            "__builtin_return(5)",
+            Some(SemanticErrorKind::PointerConstraint(
+                crate::configuration::DiagnosticGroup::IntConversion,
+            )),
+        ),
+        (
+            "__builtin_apply((void (*)(int, ...))0, q, n)",
+            Some(SemanticErrorKind::PointerConstraint(
+                crate::configuration::DiagnosticGroup::IncompatibleFunctionPointerTypes,
+            )),
+        ),
+        ("__builtin_return(v)", None),
+        ("double d = __builtin_apply(target, q, n)", None),
+        ("void *(*g)(void) = __builtin_apply_args", None),
+    ] {
+        with_configuration(&format!("{prefix}{call};}}"), gcc, |context, unit| {
+            let errors = context.take_pending_errors();
+            assert_ne!(unit.errors, 0, "{call}: {errors:?}");
+            if let Some(expected) = expected {
+                assert!(
+                    errors.iter().any(|error| matches!(
+                        error,
+                        TranslationError::Semantic(SemanticError { kind, .. }) if *kind == expected
+                    )),
+                    "{call}: {errors:?}"
+                );
+            }
+        });
+    }
+    // GCC reports no missing return after `__builtin_return`, and does
+    // after a path that skips it.
+    let returns = "int f(void *r){ __builtin_return(r); }";
+    with_configuration(returns, gcc, |context, unit| {
+        let errors = context.take_pending_errors();
+        assert_eq!(unit.errors, 0, "{errors:?}");
+        assert!(errors.is_empty(), "{errors:?}");
+    });
+}

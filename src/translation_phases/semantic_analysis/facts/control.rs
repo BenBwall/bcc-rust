@@ -313,6 +313,11 @@ pub(crate) struct LabelFacts<'tu> {
     /// The label's position among its function's address-taken labels, if
     /// some `&&label` names it.
     pub(crate) address:    Option<u32>,
+    /// Whether some `&&label` naming it is evaluated, so that an object or
+    /// a value may hold its address: one in an operand of `sizeof` whose
+    /// result is constant is not.
+    /// C99: §6.5.3.4p2, p. 80; PDF p. 92.
+    pub(crate) evaluated:  bool,
 }
 
 #[derive(Debug, Clone, Copy)]

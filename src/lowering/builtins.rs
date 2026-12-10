@@ -61,6 +61,7 @@ use crate::{
         semantic_analysis::{
             BuiltinCallFacts,
             BuiltinOperand,
+            Inlining,
             Integer,
             TypeId,
             TypeKind,
@@ -666,7 +667,10 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             operand: Operand::Void,
             ty:      instance.result_type,
         }; 6];
-        items[..count].copy_from_slice(&self.operands[start..]);
+        // Only a variadic builtin that ignores its arguments' values has
+        // more (`__builtin_apply_args (...)`): they are evaluated already.
+        let count = count.min(items.len());
+        items[..count].copy_from_slice(&self.operands[start..start + count]);
         self.operands.truncate(start);
         for item in &mut items[..count] {
             *item = self.settle(*item);
@@ -886,6 +890,8 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 let buffer = self.value(items[0], source)?;
                 Operand::Value(self.builtin_setjmp(buffer))
             },
+            | CommonBuiltin::ApplyArgs | CommonBuiltin::Apply | CommonBuiltin::ApplyReturn =>
+                self.untyped_call(builtin, &items, source)?,
             // The value operand is the constant 1, which the resumed
             // `__builtin_setjmp` returns.
             | CommonBuiltin::Longjmp => {
@@ -1665,5 +1671,80 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
             },
             Type::I32,
         ))
+    }
+}
+
+// GCC's untyped calls
+
+impl FunctionLowerer<'_, '_, '_, '_, '_> {
+    /// Lowers `__builtin_apply_args`, `__builtin_apply` or
+    /// `__builtin_return` to `apply_args`, `apply` or `apply_return`. The
+    /// blocks hold the System V x86-64 argument and result registers
+    /// (`abi::apply`), so the other targets refuse the three by name.
+    /// GNU extension: GCC manual, "Constructing Calls".
+    /// <https://gcc.gnu.org/onlinedocs/gcc/Constructing-Calls.html>
+    fn untyped_call(
+        &mut self,
+        builtin: CommonBuiltin,
+        items: &[Item],
+        source: crate::translation_phases::SourceVectors,
+    ) -> Result<Operand, LoweringError> {
+        if !matches!(
+            self.unit.target,
+            crate::target::Target::LinuxGnu | crate::target::Target::LinuxMusl
+        ) {
+            return Err(LoweringError::unsupported(
+                super::Construct::ApplyTarget,
+                source,
+            ));
+        }
+        // GCC refuses an `always_inline` function with either of the two
+        // that belong to its own activation, in the code it emits (not
+        // under `-fsyntax-only`, nor for a function it drops).
+        if builtin != CommonBuiltin::Apply
+            && let Some(binding) = self.record.binding
+            && self
+                .unit
+                .sema
+                .entity_attributes(binding)
+                .is_some_and(|attributes| attributes.inlining == Inlining::Always)
+        {
+            let name = self.unit.sema.bindings[binding].name;
+            return Err(super::module_items::at(
+                super::LoweringErrorKind::NeverInlined(name.name),
+                name.source_vectors,
+            ));
+        }
+        Ok(match builtin {
+            | CommonBuiltin::ApplyArgs => Operand::Value(self.nullary(Opcode::ApplyArgs)),
+            | CommonBuiltin::Apply => {
+                let callee = self.value(items[0], source)?;
+                let block = self.value(items[1], source)?;
+                let size = self.value(items[2], source)?;
+                let size = self.extend(size, false, Type::I64);
+                Operand::Value(self.inst(
+                    InstData::Apply {
+                        args: [callee, block, size],
+                    },
+                    Type::Ptr,
+                ))
+            },
+            // Returns whatever the function's type: no value is converted,
+            // and nothing after it runs.
+            | _ => {
+                let block = self.value(items[0], source)?;
+                _ = self.draft.push(
+                    Op::Inst(InstData::Unary {
+                        opcode: Opcode::ApplyReturn,
+                        ty:     Type::Ptr,
+                        arg:    block,
+                    }),
+                    None,
+                );
+                self.draft
+                    .terminate_and_continue_dead(Terminator::Unreachable);
+                Operand::Void
+            },
+        })
     }
 }

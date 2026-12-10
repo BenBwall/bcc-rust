@@ -697,3 +697,33 @@ fn expanding_the_calls_of_one_block_is_linear() {
         "24,000 calls took {many:?} and 6,000 took {few:?}"
     );
 }
+
+/// GCC never copies a function that reads its own incoming registers
+/// (`apply_args`), makes an untyped call (`apply`) or returns through
+/// `apply_return` into another, and nor does the inliner; their direct
+/// wrappers stay calls too, like those of a `setjmp` frame.
+/// GNU extension: GCC manual, "Constructing Calls".
+#[test]
+fn untyped_call_frames_are_refused() {
+    for body in [
+        "    v1 = apply_args\n    v2 = load.i64 v1, align 8\n    return v2\n",
+        "    v1 = null\n    v2 = apply v1, v1, v0\n    return v0\n",
+        "    v1 = null\n    apply_return v1\n    unreachable\n",
+    ] {
+        let text = format!(
+            "\
+function @forward(i64) -> i64 internal {{
+block0(v0: i64):
+{body}}}
+
+function @main(i64) -> i64 external {{
+block0(v0: i64):
+    v1 = call @forward(v0)
+    return v1
+}}
+"
+        );
+        let (output, report) = optimize_text(&text, &only(&[Pass::Inline]));
+        assert_eq!(report.stats(Pass::Inline).changes, 0, "{output}");
+    }
+}

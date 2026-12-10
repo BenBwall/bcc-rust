@@ -1,5 +1,5 @@
 //! Text and verifier coverage of dynamic stack positions, GCC's builtin
-//! non-local jumps, and aggregate fetches.
+//! non-local jumps and untyped calls, and aggregate fetches.
 use super::*;
 
 #[test]
@@ -266,4 +266,139 @@ fn slot_scopes_decide_which_slots_may_share() {
     assert!(!allowed(one, second));
     assert!(!allowed(one, one.inlined(8)));
     assert_eq!(temporary.inlined(4), temporary);
+}
+
+/// GCC's `__builtin_apply_args`, `__builtin_apply` and `__builtin_return`
+/// as `apply_args`, `apply` and `apply_return`. LLVM has no intrinsic for
+/// them: the argument block is filled from the parameters and the frame
+/// address, the call goes through the assembly routine the module carries,
+/// and the return is a `ret` of the function's own type from the result
+/// block. GNU extension: GCC manual, "Constructing Calls".
+#[test]
+fn untyped_calls_round_trip_verify_and_reach_llvm() {
+    let text = "function @callee(i64, f64) -> f64 external {
+block0(v0: i64, v1: f64):
+    return v1
+}
+
+function @f(i64, f64, i64, i64, i64, i64, i64, i64) -> f64 internal {
+block0(v0: i64, v1: f64, v2: i64, v3: i64, v4: i64, v5: i64, v6: i64, v7: i64):
+    v8 = apply_args
+    v9 = func_addr @callee
+    v10 = iconst.i64 8
+    v11 = apply v9, v8, v10
+    apply_return v11
+    unreachable
+}
+";
+    assert_round_trip(text);
+    assert_eq!(verify_text(text), Vec::<String>::new());
+    for bad in [
+        text.replace("apply v9, v8, v10", "apply v10, v8, v10"),
+        text.replace("apply v9, v8, v10", "apply v9, v0, v10"),
+        text.replace("apply_return v11", "apply_return v10"),
+    ] {
+        assert!(verify_text(&bad).iter().any(|e| e.contains("ptr")), "{bad}");
+    }
+    let bad = text.replace("apply v9, v8, v10", "apply v9, v8, v8");
+    assert!(verify_text(&bad).iter().any(|e| e.contains("i64")), "{bad}");
+    let arena = Bump::new();
+    let module = parse(&arena, text);
+    let mut llvm = String::new();
+    crate::backend::llvm::emit_module(&module, crate::target::Target::LinuxGnu, &mut llvm).unwrap();
+    for expected in [
+        // The routine, once, and its hidden declaration.
+        "module asm\n",
+        "    \"__bcc_builtin_apply:\"\n",
+        // In a COMDAT group of its own, so a link of several objects
+        // keeps one copy of the code.
+        "    \"\\09.pushsection \
+         .text.__bcc_builtin_apply,\\22axG\\22,@progbits,__bcc_builtin_apply,comdat\"\n",
+        "    \"\\09.weak\\09__bcc_builtin_apply\"\n",
+        "    \"\\09.hidden\\09__bcc_builtin_apply\"\n",
+        "    \"\\09callq\\09*%r11\"\n",
+        "declare hidden ptr @__bcc_builtin_apply(ptr, ptr, i64, ptr)",
+        // The block: cleared, the register parameters at GCC's offsets
+        // (%rdi at 40, %xmm0 at 48, %rsi at 32), the seventh general
+        // parameter left on the stack but kept in use, and the address of
+        // the stack arguments, 16 bytes above the frame address.
+        "%v8 = alloca [192 x i8], align 16",
+        "store [192 x i8] zeroinitializer, ptr %v8, align 16",
+        "getelementptr inbounds i8, ptr %v8, i64 40\n  store i64 %v0,",
+        "getelementptr inbounds i8, ptr %v8, i64 48\n  store double %v1,",
+        "getelementptr inbounds i8, ptr %v8, i64 32\n  store i64 %v2,",
+        "call void (...) @llvm.fake.use(i64 %v7)",
+        "call ptr @llvm.frameaddress.p0(i32 0)",
+        "call ptr @__bcc_builtin_apply(ptr @callee, ptr %v8, i64 8, ptr %",
+        // `%xmm0` of the result block.
+        "getelementptr inbounds i8, ptr %v11, i64 64",
+        "ret double %",
+        "@llvm.compiler.used = appending global [1 x ptr] [ptr @f]",
+        "noinline",
+        "\"disable-tail-calls\"=\"true\"",
+    ] {
+        assert!(llvm.contains(expected), "{expected}: {llvm}");
+    }
+    assert_eq!(
+        llvm.matches("\"__bcc_builtin_apply:\"").count(),
+        1,
+        "{llvm}"
+    );
+    assert!(!llvm.contains("fake.use(i64 %v6)"), "{llvm}");
+}
+
+/// LLVM IR names only a function's own parameters and returns only a value
+/// of its own type, so the LLVM back end refuses by name the two functions
+/// whose blocks it could not make what GCC and the native back end make
+/// them: an `apply_args` in a function defined without a prototype
+/// (`unprototyped`, which a caller may pass anything), and an
+/// `apply_return` in a function that returns nothing.
+/// GNU extension: GCC manual, "Constructing Calls".
+#[test]
+fn llvm_refuses_the_untyped_calls_it_cannot_keep_faithful() {
+    use crate::backend::llvm::EmitError;
+    let unprototyped = "function @wrap() -> i64 internal unprototyped {
+block0:
+    v0 = apply_args
+    v1 = iconst.i64 0
+    return v1
+}
+";
+    let void = "function @leave(ptr) internal {
+block0(v0: ptr):
+    apply_return v0
+    unreachable
+}
+";
+    for text in [unprototyped, void] {
+        assert_round_trip(text);
+        assert_eq!(verify_text(text), Vec::<String>::new());
+    }
+    let emit = |text: &str| {
+        let arena = Bump::new();
+        let module = parse(&arena, text);
+        let mut llvm = String::new();
+        crate::backend::llvm::emit_module(&module, crate::target::Target::LinuxGnu, &mut llvm)
+            .map_err(|error| error.to_string())
+    };
+    assert_eq!(
+        emit(unprototyped),
+        Err(EmitError::ApplyArgsUnprototyped("wrap").to_string())
+    );
+    assert_eq!(
+        emit(void),
+        Err(EmitError::ApplyReturnVoid("leave").to_string())
+    );
+    assert!(emit(unprototyped).unwrap_err().starts_with(
+        "not yet supported by the LLVM back end: __builtin_apply_args in a function without a \
+         prototype (@wrap)"
+    ));
+    assert!(emit(void).unwrap_err().starts_with(
+        "not yet supported by the LLVM back end: __builtin_return in a function returning void \
+         (@leave)"
+    ));
+    // With a prototype, and with a result, both are emitted.
+    assert_eq!(emit(&unprototyped.replace(" unprototyped", "")), Ok(()));
+    let typed = void.replace("(ptr) internal", "(ptr) -> f64 internal");
+    assert_eq!(emit(&typed), Ok(()));
 }

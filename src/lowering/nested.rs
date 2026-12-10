@@ -28,6 +28,17 @@
 //! to the label; the jump stores the index and calls `longjmp`
 //! ([`FunctionLowerer::nonlocal_goto`], [`FunctionLowerer::save_receiver`]).
 //!
+//! `&&label` in a nested function, for a label of a function around it, is
+//! that label's address, which the nested function may return or store for
+//! a `goto *` in the label's function. `block_addr` names only labels of
+//! the function it is in, so that function stores the address in a word of
+//! its record on entry, and the nested function reads it there
+//! ([`FunctionLowerer::outer_label_address`]). No object outside the
+//! function's code refers to the label, so nothing has to follow the code
+//! into a section of its own or a COMDAT. A `goto *` runs in the function
+//! it is written in and reaches that function's labels only: GCC has no
+//! non-local computed goto.
+//!
 //! For `int f(int n) { int g(void) { return n; } return g(); }`, `g` reads
 //! `n` through word 2 of `f`'s record, and `f`'s call of `g` passes the
 //! record as `g`'s last argument.
@@ -139,6 +150,9 @@ pub(super) struct NestedFunctions<'a> {
     nonlocal_labels:      ArenaVec<'a, (LabelId, u32)>,
     /// The index of each of those labels in its function's receiver.
     label_indexes:        ArenaMap<'a, LabelId, u32>,
+    /// The record word that holds the address of each label a function
+    /// inside its own takes ([`FunctionLowerer::outer_label_address`]).
+    label_words:          ArenaMap<'a, LabelId, u32>,
     /// The function scope of each function definition, by its control
     /// identity.
     function_scopes:      ArenaMap<'a, FunctionId, usize>,
@@ -162,6 +176,9 @@ enum Capture {
     /// The value of a runtime bound the function saved, by bound index:
     /// an array extent of a variably modified type a nested function uses.
     Bound(usize),
+    /// The address of a label of the function that a function inside it
+    /// takes.
+    Label(LabelId),
 }
 
 /// The heads and lengths of one function scope's lists in
@@ -223,6 +240,7 @@ impl<'a> NestedFunctions<'a> {
             trampoline_indexes: ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, arena),
             nonlocal_labels: ArenaVec::new_in(arena),
             label_indexes: ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, arena),
+            label_words: ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, arena),
             function_scopes,
             outermost,
         }
@@ -253,6 +271,17 @@ impl<'a> NestedFunctions<'a> {
         }
         let word = self.add_word(owner, Capture::Bound(bound));
         _ = self.bound_words.insert((owner, bound), word);
+        word
+    }
+
+    /// The record word that holds the address of `label`, a label of the
+    /// function scope `owner`, assigned on first use.
+    fn label_word(&mut self, owner: usize, label: LabelId) -> u32 {
+        if let Some(&word) = self.label_words.get(&label) {
+            return word;
+        }
+        let word = self.add_word(owner, Capture::Label(label));
+        _ = self.label_words.insert(label, word);
         word
     }
 
@@ -486,8 +515,11 @@ impl<'tu> Unit<'_, 'tu, '_> {
     }
 
     /// Whether `record` is a nested function inside a reachable function
-    /// at file scope, whose body may reach it however deeply it is
-    /// nested.
+    /// at file scope whose body is lowered, which may reach it however
+    /// deeply it is nested. An inline definition whose body is not lowered
+    /// takes its nested functions with it: nothing else calls them, and
+    /// they name its static objects and labels, which are not lowered
+    /// either. C99: §6.7.4p6, pp. 112-113; PDF pp. 124-125.
     pub(super) fn nested_reachable(&self, record: &FunctionRecord<'tu>) -> bool {
         let mut scope = record.scope;
         let mut nested = false;
@@ -496,11 +528,13 @@ impl<'tu> Unit<'_, 'tu, '_> {
             scope = outer;
         }
         nested
-            && self
-                .nested
-                .outermost
-                .get(&scope)
-                .is_some_and(|binding| self.reachable.contains(binding))
+            && self.nested.outermost.get(&scope).is_some_and(|&binding| {
+                self.emits_function(binding)
+                    || (self.reachable.contains(&binding)
+                        && self
+                            .pack_function(binding)
+                            .is_some_and(|record| self.copies_only(record)))
+            })
     }
 
     /// The external C library function `name`, declared with `params` and
@@ -610,6 +644,12 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
                 },
                 // Stored when the bound is evaluated.
                 | Capture::Bound(_) => continue,
+                | Capture::Label(label) => {
+                    let address = self.label_address(label, source)?;
+                    let at = self.offset_address(record, 8 * u64::from(word));
+                    self.store_pointer(address, at);
+                    continue;
+                },
             };
             let source = self.unit.sema.bindings[binding].name.source_vectors;
             // A parameter is in place already, where it arrived or in a
@@ -736,6 +776,31 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
             })?;
         let word = self.unit.nested.word(owner, binding);
         _ = self.unit.address_taken.insert(binding);
+        let record = self.record_of(owner, source)?;
+        let at = self.offset_address(record, 8 * u64::from(word));
+        Ok(self.load_pointer(at))
+    }
+
+    /// The address of `label`, a label of a function around this nested
+    /// one, read from the record of that function, which stored its
+    /// `block_addr` there on entry. Every activation stores the same
+    /// address, as GCC gives a label one address.
+    /// GNU extension: GCC manual, "Labels as Values" and "Nested
+    /// Functions".
+    pub(super) fn outer_label_address(
+        &mut self,
+        label: LabelId,
+        source: SourceVectors,
+    ) -> Result<Value, LoweringError> {
+        let function = self.unit.sema.control.labels[label.0].function;
+        let owner = self
+            .unit
+            .nested
+            .function_scopes
+            .get(&function)
+            .copied()
+            .ok_or_else(|| LoweringError::missing("a label's function has no scope", source))?;
+        let word = self.unit.nested.label_word(owner, label);
         let record = self.record_of(owner, source)?;
         let at = self.offset_address(record, 8 * u64::from(word));
         Ok(self.load_pointer(at))

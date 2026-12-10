@@ -234,6 +234,9 @@ stack_save                     → ptr     (opaque current stack position)
 stack_restore position                   (releases later dynamic objects)
 sjlj_setjmp buf                → i32     (GCC __builtin_setjmp's resume point)
 sjlj_longjmp buf                         (__builtin_longjmp; then unreachable)
+apply_args                     → ptr     (GCC __builtin_apply_args: the frame's argument block)
+apply fn, args, size_i64       → ptr     (__builtin_apply: an untyped call; its result block)
+apply_return block                       (__builtin_return; then unreachable)
 object_size.i64 [dynamic] ptr, mode → i64 (GCC object size, mode 0-3)
 subobject   ptr, size_i64        → ptr     (ptr, naming a subobject)
 ```
@@ -2536,7 +2539,7 @@ lowering maps them without reading attribute tokens (`lowering/symbols.rs`,
 `lowering/cleanup.rs`):
 
 - **Textual form.** Function headers end in
-  `linkage [align N] [returns_twice] [noinline|alwaysinline] [inline_copy_of @name] [interrupt|preserve_registers|naked] [target "+f,-g,arch=cpu,tune=cpu"] [hidden|protected] [section "name"] [used] [alias @target]`,
+  `linkage [align N] [returns_twice] [unprototyped] [noinline|alwaysinline] [inline_copy_of @name] [interrupt|preserve_registers|naked] [target "+f,-g,arch=cpu,tune=cpu"] [hidden|protected] [section "name"] [used] [alias @target]`,
   global headers in `linkage [thread_local] [constant] size N, align N
   [hidden|protected] [section "name"] [used] [alias @target]`. Module lines `constructor @f priority N` and
   `destructor @f priority N` follow the globals. The verifier checks alias
@@ -2649,8 +2652,24 @@ function, whose `indirect_br` lists all address-taken labels, so `n` gotos
 and `m` labels make `n + m` edges rather than `n * m`. A computed goto is a
 jump with an empty transition: like Clang, it releases no VLA storage it
 leaves before the function returns. GNU local labels lower as ordinary
-labels; a nested function's jump to one is a non-local goto ("GNU nested
-functions"). `void *` arithmetic steps by one byte with byte alignment.
+labels; a nested function's jump to one is a non-local goto, and its
+`&&label` of one reads the address from the record of the label's function
+("GNU nested functions"). `void *` arithmetic steps by one byte with byte
+alignment.
+
+A label address in a static table names the function that holds the body
+(`Unit::label_target`): for an `always_inline` inline definition that is the
+private copy, not the external function it stands in for. A definition with
+a label whose address is evaluated (`LabelFacts::evaluated`: one in an
+operand of `sizeof` with a constant result is not, and leaves the definition
+as it would be without it) is never an `available_externally` copy
+(`Unit::addressed_labels`): the private copy of an `always_inline` one stays
+an ordinary internal function that its direct calls call, and a plain
+inline-only one is not lowered for LLVM's inliner, which expands no function
+whose labels have addresses (GCC: "function can never be inlined because it
+contains a computed goto"). The nested functions of a definition whose body
+is not lowered are not lowered either, `used` ones included, as GCC emits
+none: their static tables would name labels of no body (2026-12-10).
 
 **Evidence.** The conformance reproducer `computed_goto_table.c` interprets
 and runs natively in every arm. Of the 18 GCC 15.2.0 execute sources that use
@@ -3076,6 +3095,205 @@ and link on every compiled arm; at O0 their checks do not run, and at
 `--opt=bcc` they stop before their first `__builtin_setjmp` on fortify
 folding, as GCC -O2 does outside the DejaGnu harness.
 
+## GCC's untyped calls: `__builtin_apply` (2026-12-10)
+
+GCC's `__builtin_apply_args ()`, `__builtin_apply (fn, args, size)` and
+`__builtin_return (result)` ([Constructing
+Calls](https://gcc.gnu.org/onlinedocs/gcc/Constructing-Calls.html)) pass a
+function's own arguments on to another function and return whatever that
+returns, without either type: the first saves the argument registers and
+the address of the stack arguments in a block, the second copies `size`
+bytes of stack arguments, reloads the registers and calls, saving every
+register a result may come back in, and the third reloads those and
+returns. GCC's `pr47237.c` and nine `gcc.dg` run tests use them. They are
+implemented for the GCC identity on System V x86-64, on every back end
+but WebAssembly's.
+
+**Blocks.** GCC documents both blocks as opaque. bcc lays them out as GCC
+13 does on x86-64 (`apply_args_size` and `apply_result_size` in GCC's
+`builtins.cc`, read off `gcc -S`), in `src/abi/apply.rs`, so that the
+three operations agree in every back end:
+
+```text
+argument block, 192 bytes, aligned to 16
+  0  the address of the stack arguments   48 .. 176  %xmm0 .. %xmm7
+  8  %rax    16  %rdx    24  %rcx        176  %r8
+ 32  %rsi    40  %rdi                    184  %r9
+
+result block, 96 bytes, aligned to 16
+  0  %rax     8  %rdx    16  %rsi    24  %rdi
+ 32  %st(0)  48  %st(1)  64  %xmm0   80  %xmm1
+```
+
+- **Semantic analysis.** Three GNU builtins of GCC alone
+  (`Feature::GccOnlyBuiltins`, `builtins/scalar.rs`), typed as GCC 14's
+  `builtins.def` types them; see
+  [semantic-analysis.md](semantic-analysis.md#retained-builtin-contracts-and-checked-instances).
+  Clang has none, so its identities report the names as unknown.
+- **IR.** `apply_args` (a `ptr`), `apply fn, args, size` (a `ptr`, with its
+  own instruction format of three operands) and `apply_return block`, which
+  leaves the function whatever its signature's result, so `unreachable`
+  follows it, as after `sjlj_longjmp`. Every `apply_args` of one activation
+  is the same block, filled on entry. A function with an `apply_args` whose
+  C definition has no prototype (`f () { ... }` or an identifier list
+  before C23) is marked `unprototyped`: a correct call may pass it
+  arguments its signature does not name (C99 §6.5.2.2p6), which only the
+  machine's registers show. ABI lowering passes the three through
+  unchanged and refuses them, before anything changes, for every convention
+  but System V's (`AbiErrorKind::ApplyConvention`); C lowering refuses the
+  builtins by name on those targets first ("... on this target: only the
+  System V x86-64 argument and result registers are implemented"). It also
+  gives GCC's error for an emitted `always_inline` function that calls
+  `__builtin_apply_args` or `__builtin_return` ("function 'g' can never be
+  inlined because it uses '__builtin_return' or '__builtin_apply_args'",
+  at the function's name): GCC reports it from its inliner, so not under
+  `-fsyntax-only`, nor for an unused `static` function it drops, nor for
+  `__builtin_apply` alone (probed with GCC 13.3 at `-O0` and `-O2`).
+- **Optimizer.** `apply` and `apply_return` have side effects (`dce`) and
+  are full memory barriers (`memory_write`): the callee is unknown. A
+  function with any of the three has an unsafe frame, so `inline` and the
+  always-inliner refuse it and its direct wrappers, as GCC never copies
+  such a function. An address passed to `apply` escapes (`sroa`, `promote`,
+  the native back end's slot sharing).
+- **Native back end** (`isel/apply.rs`): the registers themselves, as GCC
+  expands the builtins. A function with an `apply_args` stores the six
+  general argument registers, `%rax`, the eight vector registers and the
+  address of its stack arguments into a 192-byte frame slot before its
+  entry sequence touches a register. `apply` lowers `%rsp` by `size`
+  rounded up to 16 (so the frame is addressed from `%rbp`, as with a
+  `dyn_alloca`), copies the bytes with `rep movsb`, reloads the argument
+  registers, sets `%al` to 8 and calls; then it stores `%rax`, `%rdx`, both
+  x87 results (two pops, as GCC emits them: the second pops an empty
+  register when the callee returned at most one, which raises the x87
+  invalid flag in GCC's code as well), `%xmm0` and `%xmm1` into a 96-byte
+  slot of its own and restores `%rsp`. `apply_return` reloads `%rax`,
+  `%rdx`, `%xmm0` and `%xmm1` whatever the function's type and pushes the
+  x87 registers its own result uses, which is what GCC's register-stack
+  pass leaves of its `fldt` pair.
+- **LLVM back end** (`llvm/apply.rs`). Clang does not implement the
+  builtins and LLVM has no intrinsic for them, so the choice was between
+  inline assembly in the calling function and a routine of its own:
+  - `apply` calls `__bcc_builtin_apply (fn, args, size, result)`, an
+    assembly routine the module carries as `module asm` (hidden and weak,
+    in a COMDAT group section of its own name, so that a link of several
+    objects keeps one copy of its 170 bytes, as of a C++ inline function;
+    appended at the first use): GCC's expansion,
+    without its shadow-stack and stack-probe code. To LLVM it is an
+    ordinary C function, so the caller's frame, stack alignment and red
+    zone need no care, which inline assembly that moves `%rsp` and calls
+    would. `--emit=llvm` shows the routine.
+  - `apply_args` cannot read registers in LLVM IR. The entry block
+    fills the block from what the function knows it received: each
+    parameter the convention passes in a register goes to that register's
+    word (`abi::apply::Assigner`, the System V assignment over the
+    post-ABI signature; a narrow integer extended as it arrived), a
+    variadic function copies its `va_list`'s register save area first,
+    and the stack arguments are where the caller left them, 16 bytes above
+    `llvm.frameaddress(0)`, which also keeps a frame pointer. An
+    `unprototyped` function has no parameters to fill the block from, so
+    it is refused by name ("not yet supported by the LLVM back end:
+    __builtin_apply_args in a function without a prototype (@f) ...")
+    rather than given a block of zeros.
+  - `apply_return` is a `ret` of the function's own LLVM type, loaded
+    from the result block words its registers are. A function returning
+    `void` has no such type: LLVM would emit `ret void` and leave the
+    caller whatever the code before it left in the registers, so it is
+    refused by name too ("... __builtin_return in a function returning
+    void (@f) ..."). A function returning a structure in memory returns
+    its hidden pointer, which is what the block's `%rax` holds after a
+    callee of the same type.
+  - The function is `noinline`, has `"disable-tail-calls"`, and is listed
+    in `llvm.compiler.used`, and each stack parameter gets an
+    `llvm.fake.use`: the routine reads the stack behind LLVM's back, and
+    without these LLVM's interprocedural passes fold constant arguments
+    into an internal forwarder or call a stack parameter dead, and the
+    callers then pass nothing (found with LLVM's `default<O2>`). A store
+    to an `alloca` is no substitute for the fake use: LLVM's argument copy
+    elision makes the incoming slot that `alloca`'s storage.
+- **Interpreter** (`interpreter/apply.rs`). No registers either: it fills
+  and reads the same blocks, byte for byte, as the convention places the
+  values of a post-ABI signature. `apply_args` stores each parameter and
+  variadic argument in its register's word or in an object standing for
+  the stack arguments; `apply` reads each parameter of the callee's own
+  signature back the same way and pushes its frame (a variadic callee's
+  `va_list` areas are the block's register words and the rest of the stack
+  object). That frame was entered with everything the block holds, so its
+  own `apply_args` is a copy of the block, made at the call: a forwarder
+  of a forwarder passes on every register and stack argument, the
+  anonymous ones and those its signature does not name, any number of
+  times. The frame's return fills a fresh result block, which
+  `apply_return` reads by the returning function's signature. `size` is
+  not used.
+
+What differs from GCC (probed with a parameterless definition called with
+two `long`s, a `void` function returning a `double`, and a forwarder of a
+forwarder of a variadic function, all of which GCC and the native back
+end serve). The LLVM back end refuses what it can tell it cannot forward;
+what is left is a function whose own type does not say what it was
+called with or what it returns:
+
+| | GCC and native | LLVM | Interpreter |
+| --- | --- | --- | --- |
+| A function defined without a prototype (`f () { ... }`) taking its argument block | the registers its caller loaded | refused by name | stops at the call through the other type, as for any such call |
+| `__builtin_return` in a function returning `void` | `%rax`, `%rdx`, `%xmm0`, `%xmm1` reloaded | refused by name, also for a `void` forwarder of a `void` function (write it without `__builtin_return`) | returns; a call through another type stops |
+| A register that carried no parameter the prototype declares: a prototyped, non-variadic function called with more arguments than it names (through another type, or by `__builtin_apply` with a block of a function taking more) and forwarding them | what the caller left | zero: only the declared parameters, and all of a variadic function's, are forwarded | forwarded when entered by `__builtin_apply`; a call through another type stops |
+| `__builtin_return` in a function whose declared result uses other registers than the block's callee did (`long f ()` forwarding a `double` function) | `%rax`, `%rdx`, `%xmm0`, `%xmm1` reloaded | only the declared result's registers are reloaded | the declared result's words of the block |
+| A `size` larger than the stack arguments received | copies what is above them | the same | no copy; a callee reading past them stops |
+| A callee the program does not define, or a nested function | called | called | refused |
+
+Vectors in YMM registers are not in GCC's block either.
+`__builtin_apply_args` is `void *(...)` as in GCC: arguments are evaluated
+and their values ignored.
+
+Evidence: `tests/fixtures/programs/builtin_apply.c` (27 lines of output:
+integers and pointers in all six registers, `double` and `float` in the
+vector registers, `long double` on the stack and in `%st(0)`, nine
+integers and ten doubles, structures in INTEGER+SSE, two SSE, two INTEGER
+registers and in memory with the hidden pointer, `__int128`, the three
+complex results, a variadic callee reached from a variadic and from a
+prototyped forwarder with 18 arguments, a variadic forwarder of a
+prototyped callee, the block handed to another function, a forwarder of a
+forwarder, variadic forwarders two and three deep, two calls from one
+block, and `__builtin_return` in functions of ten result types) and `builtin_apply_frames.c` (100,000 calls from
+one frame, a variable-length array and a `va_list` beside the call, a
+function calling itself through its own block after changing a stack
+argument in it, and 8 kB of stack arguments) print what GCC 13.3 prints at
+`-O0` and `-O2` in the interpreter with and without `--opt=bcc`, through
+LLVM at O0, with `default<O2>`, with O2 code generation alone, after
+`--opt=bcc` with each, with `-fPIC` and with `-g`, and through the native
+back end with and without the bcc optimizer and frame pointers
+(`code_generation_cli.rs`). A second test there
+(`untyped_call_forwarders_chain_and_refuse_what_llvm_cannot_forward`)
+holds what an independent review found: the forwarder chain through a
+wrapper that names one parameter (interpreter and native), the evaluated
+arguments of `__builtin_apply_args`, a pointer as the byte count, the two
+LLVM refusals with the native back end's answers (42 and 12.5, as GCC),
+GCC's `always_inline` error, and two objects linking to one copy of the
+routine. Unit tests:
+`ir/tests/stack.rs` (text, verifier, the LLVM module), `abi/tests/
+rewrite.rs`, `lowering/tests/extensions.rs`, `optimizer/tests/{inline,
+dce}.rs`, `backend/interpreter/tests/nonlocal.rs`, `backend/native/tests/
+selection.rs` and `semantic_analysis/tests/scalar_builtins.rs`. GCC
+torture (Linux, six arms): `pr47237.c` passes on every arm, up from
+lowering-unsupported on every arm. Of GCC 15.2's `gcc.dg` tests of the
+builtins, the run tests `builtin-apply2.c`, `builtin-apply3.c`,
+`builtin-apply4.c`, `builtin-return-1.c` and `torture/stackalign/
+builtin-apply-{2,3,4}.c` exit 0 on the two interpreter arms, three LLVM
+arms and two native arms, and the compile tests `builtin-apply1.c`,
+`builtin-apply5.c`, `torture/stackalign/builtin-apply-1.c` and
+`gcc.c-torture/compile/930623-1.c` compile on the five compiled arms;
+`torture/stackalign/builtin-return-{1,2}.c` stop in semantic analysis at
+their `__asm__ ("" : : "" (dummy))`, whose empty constraint bcc refuses,
+before any of this. `i?86` and MMX tests (`gcc.target/i386/
+builtin-apply-mmx.c`) and the `strub` ones do not apply.
+
+Remaining: Win64 (GCC's MinGW port has the builtins, with other registers
+and the home area; bcc refuses them there by name) and WebAssembly; the
+LLVM refusals and differences in the table, which need the registers
+themselves (an entry sequence LLVM IR cannot express); GCC's
+`-Wattributes` warning "'always_inline' function might not be inlinable"
+beside its error.
+
 ## WebAssembly back end (2026-10-27)
 
 `--target=wasm32-wasip1` (also spelled `wasm32-wasi`) and
@@ -3148,7 +3366,14 @@ cases are dense and a comparison chain otherwise, or always under
 `-fno-jump-tables`, as in Clang (the option is the program's: the bundled
 runtime keeps its tables, and so does the dispatch loop, which is not a
 `switch`); `indirect_br` compares
-the label values (`block_addr` of label *n* is *n* + 1 in its function).
+the label values: `block_addr` of a label is the address of a byte of
+linear memory the linker reserves for it after the data, one for each label
+of every linked function (`Linked::label_address`), so a label's address is
+not null, no object's, no function's (a table index, which the linker keeps
+below the reserved bytes) and no other label's, in whichever function, as
+GCC's are (2026-12-10; each function numbered its own from 1 before, and the
+first label of one compared equal to the first of another and to the
+function with table index 1).
 Stack slots, call temporaries and the variadic buffer live in a frame on
 the shadow stack below global 0, `__stack_pointer`, which is restored on
 every return; `dyn_alloca` and `stack_save`/`stack_restore` move it.
@@ -3452,8 +3677,40 @@ it. A result of variable size is returned in memory: the caller allocates
 its run-time size and passes the address first, as GCC returns it, and the
 callee copies its value there.
 
-Not yet supported, and refused: the address of a label of a function
-around a nested function.
+`&&label` in a nested function, for a `__label__` of a function around it,
+is that label's address (2026-12-10), which the nested function may return
+or store and the label's function may jump to with `goto *`. Semantic
+analysis numbers such a label among the address-taken labels of the function
+it belongs to, so that function's label table and the `indirect_br` of its
+computed gotos list it even when the function itself never writes `&&`.
+`block_addr` names a label of the function it is in, so that function
+stores the `block_addr` of each such label in a word of its chain record on
+entry, and the nested function reads it there through its static chain
+(`FunctionLowerer::outer_label_address`); no back end needed a new form.
+Nothing outside the function's code refers to the label, so there is no
+object to keep with the code: a COMDAT copy of the function that the linker
+discards (a Microsoft inline function on MinGW) leaves no reference behind,
+and a function in a section of its own (`-ffunction-sections`, a `section`
+attribute) is collected by `--gc-sections` with what it alone refers to. A
+static table in the nested function (`static void *const t[] = { &&a, &&b
+};`) and a difference of two such labels hold the `blockaddress(@f, labelN)`
+relocations that static tables of the function itself hold, with the same
+limits: such a table is an internal object outside the function's COMDAT or
+section, as Clang's is. None of this depends on the target: it compiles
+wherever nested functions do, MinGW and WebAssembly included, unlike the
+non-local `goto`.
+
+A `goto *` runs in the function it is written in and reaches that
+function's labels only. GCC has no non-local computed goto: for a nested
+function's `goto *p` with the address of its definer's label, GCC 13.3
+emits a plain indirect jump that crashes at `-O0` and `-O2`, or stops with
+an internal error (`goto *&&out;` at `-O0`). bcc compiles it as GCC does,
+with undefined behaviour, and the interpreter stops with "computed goto to
+an address that is not a label of the executing function". One difference
+from GCC remains: the difference of a label of the nested function and a
+label of its definer (`&&mine - &&outer`), which GCC accepts in a static
+initializer and assembles as the distance between two functions, is not a
+constant in bcc, whose `labeldiff` names one function.
 
 The 11 GCC 13 survey tests that stopped at a nested function's use of a
 variably modified object or type of its definer (`921017-1.c`,
@@ -3473,7 +3730,11 @@ stopped at non-local gotos (`920428-2.c`, `920501-7.c`, `comp-goto-2.c`,
 `non-local-goto-2.c`, `pr85397-1.c`) pass on LLVM at `-O0` and `-O2` and on
 the native back end, and all but `nestfunc-6.c` in the interpreter, with
 and without bcc's optimizer; `nested_gotos.c` prints what GCC 13 prints at
-`-O0` and `-O2` on every arm.
+`-O0` and `-O2` on every arm. The 2 that stopped at label addresses across
+functions (`920415-1.c`, `920721-4.c`) pass in the interpreter with and
+without bcc's optimizer, on LLVM at `-O0` and `-O2` and on the native back
+end with and without it (2026-12-10); `nested_label_addresses.c` prints
+what GCC 13 prints at `-O0` and `-O2` on every arm.
 
 ## GNU records with members of variable size (2026-11-02)
 

@@ -2792,6 +2792,32 @@ disabled stays an opaque reserved name. Two header calls of the x86 generator,
 `__builtin_popcount` and `__builtin_popcountll`, are merged into the scalar
 descriptor after a test checks that the signatures agree.
 
+GCC's untyped calls ([Constructing
+Calls](https://gcc.gnu.org/onlinedocs/gcc/Constructing-Calls.html), added
+2026-12-10) are three scalar descriptors under `Feature::GccOnlyBuiltins`
+with the fixed type rule, typed as GCC 14's `builtins.def` types them:
+`void *__builtin_apply_args (...)`, whose arguments are evaluated and
+ignored, `void *__builtin_apply (void (*) (), void *, size_t)` and `void
+__builtin_return (void *)`. The callee's type is the
+new `SignatureType::UntypedFunction`, a pointer to a function of
+unspecified parameters returning `void`, which a pointer to any function
+whose parameters undergo no default promotion is compatible with (C99
+§6.7.5.3p15), so `__builtin_apply (foo, ...)` needs no cast for `void foo
+(int)`. The operands convert as prototyped arguments: an `int` for either
+pointer and a pointer for the byte count are GCC 14's `-Wint-conversion`
+error (allowed by `-Wno-int-conversion`), and a pointer to a variadic
+function its `-Wincompatible-pointer-types` error; a `void *` callee is
+accepted, as GCC accepts it outside `-pedantic`. A call of
+`__builtin_return` does not return to its caller (`emission/noreturn.rs`)
+and is a return from the function (`reachability.rs`,
+`Exits::live_apply`): a non-void function that ends with one has no
+missing `return`, and a `noreturn` function that control reaches one in
+gets GCC's "'noreturn' function does return" at the first such call,
+which GCC's middle end prefers to the closing brace and to a `return`
+statement (`sema-builtin-return-gcc.c`). Clang has none of the three: under its identities the names are
+unknown builtins. Lowering and the back ends are in
+[middle-end.md](middle-end.md#gccs-untyped-calls-__builtin_apply-2026-12-10).
+
 `tests/fixtures/semantic/builtin-names.snap` pins every recognized spelling's
 `__has_builtin` answer in four configurations and the binding origin, type and
 diagnostics of an undeclared call; the snapshot keeps its own names under test.
@@ -3124,6 +3150,17 @@ The first `&&` of a label numbers it among its function's address-taken labels:
 `LabelFacts::address` holds each position, and `ControlFacts::label_address`
 maps every `&&label` expression to its `LabelId`. Lowering uses the position as
 the IR label number, so static initializers lowered before the body agree.
+`LabelFacts::evaluated` says whether some `&&label` naming the label is
+evaluated (2026-12-10): each use records its `sizeof` and reference contexts,
+resolved at the end of the unit as references are, so `sizeof(&&a)` takes no
+address and lowering treats the function as it would without it.
+A GNU nested function names a label of a function around it that
+`__label__` declares (2026-12-10): the label is numbered among the
+address-taken labels of the function it belongs to, not of the nested
+function that writes `&&`, so that function's computed gotos are checked
+against it and reach it. Without `__label__` the name is a label of the
+nested function, and one never defined there is `UndefinedLabel`, GCC's
+"label used but not defined".
 
 `goto *e` records a jump to `ControlTarget::IndirectGoto(function)` with an
 empty transition (like Clang, it releases no VLA storage it leaves) and
@@ -3145,7 +3182,8 @@ preorder, are collected once, so the work is O(gotos + labels) plus one check
 per goto and protected label; plain dispatch tables need no pairwise check
 at all.
 
-`&&a - &&b` for two labels of one function is `ConstantClass::LabelDifference`:
+`&&a - &&b` for two labels of one function, in that function or in a nested
+function that sees both, is `ConstantClass::LabelDifference`:
 a constant with no folded value whose two labels `ControlFacts::label_difference`
 retains. It survives parentheses and conversions to an integer of 32 to 64
 bits no wider than the converted value, which static initializers accept

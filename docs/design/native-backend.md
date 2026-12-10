@@ -968,6 +968,27 @@ Values defined again after the call, block parameters of a loop around
 are indeterminate after the second return (C99 §7.13.2.1p3), as with
 LLVM's `returns_twice`.
 
+GCC's untyped calls (`apply_args`, `apply`, `apply_return`; `isel/apply.rs`)
+use the registers themselves on System V. A function with an `apply_args`
+stores the six general argument registers, `%rax`, `%xmm0` to `%xmm7` and
+the address of its stack arguments into a 192-byte frame slot as the first
+instructions of its entry block, before the static chain and the parameters
+are copied out of their registers, as a variadic function fills its
+register save area. `apply` is a dynamic allocation and a call in one: it
+lowers `%rsp` by the byte count rounded up to 16, so the function
+addresses its frame from `%rbp` (`MFunction::dynamic`), copies the stack
+arguments to the new `%rsp` with `rep movsb`, loads the vector and general
+argument registers from the block (the operands are copied into fresh
+virtual registers first, which stay live across the physical-register
+definitions), sets `%al` to 8 and calls through a register with every
+argument register in the call's uses; it then stores `%rax`, `%rdx`,
+`%rsi`, `%rdi`, two x87 pops, `%xmm0` and `%xmm1` into a 96-byte slot of
+its own and restores `%rsp`. `apply_return` loads `%xmm0`, `%xmm1`, `%rdx`
+and `%rax` from the block, pushes `%st(1)` and `%st(0)` only as far as the
+function's own result uses them, and is a `Ret` reading those registers.
+Win64, handlers and naked functions are refused (middle-end.md, "GCC's
+untyped calls").
+
 GCC's `__builtin_setjmp` (`sjlj_setjmp`) saves no register at all:
 `__builtin_longjmp` (`sjlj_longjmp`) restores only `%rbp` and `%rsp` from
 words 0 and 2 of the buffer and jumps to the resume address in word 1

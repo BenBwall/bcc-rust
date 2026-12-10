@@ -429,6 +429,26 @@ impl<'u, 'a, 'tu, 'ir, 's> FunctionLowerer<'u, 'a, 'tu, 'ir, 's> {
             ..
         } = lowerer;
         emit::emit(draft, &mut unit.module, func, &mut unit.call_diagnostics)?;
+        // An `apply_args` of a definition without a prototype may hold
+        // arguments the signature does not name, which the LLVM back end
+        // cannot save (`Function::unprototyped`).
+        // C99: §6.5.2.2 paragraph 6, p. 71; PDF p. 83.
+        let function = unit.module.function(func);
+        if record.binding.is_some_and(|binding| {
+            matches!(
+                unit.sema.types.kind(unit.sema.bindings[binding].ty),
+                crate::translation_phases::semantic_analysis::TypeKind::Function {
+                    prototype: false,
+                    ..
+                }
+            )
+        }) && function
+            .body
+            .as_ref()
+            .is_some_and(|body| body.uses_opcode(&[crate::ir::Opcode::ApplyArgs]))
+        {
+            unit.module.function_mut(func).unprototyped = true;
+        }
         unit.lend_features(func, borrowed);
         let calling = record.binding;
         unit.inlined_calls

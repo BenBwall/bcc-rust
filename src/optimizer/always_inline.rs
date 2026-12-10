@@ -385,7 +385,12 @@ fn viable(
                 | InstData::Call { func, .. } =>
                     !names_callee(func) && (returns_twice || !module.returns_twice(func)),
                 | InstData::CallIndirect { .. } => returns_twice || !indirect_returns_twice,
-                | ref data => data.opcode() != Opcode::VaStart,
+                // GCC never copies a function that reads its own incoming
+                // registers or returns through `__builtin_return`.
+                | ref data => !matches!(
+                    data.opcode(),
+                    Opcode::VaStart | Opcode::ApplyArgs | Opcode::Apply | Opcode::ApplyReturn
+                ),
             })
     })
 }

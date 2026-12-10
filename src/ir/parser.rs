@@ -157,6 +157,7 @@ fn declare_items<'t>(
                 module.function_mut(func).returns_twice = header.returns_twice
                     || (header.linkage != Linkage::Internal
                         && crate::builtins::returns_twice(name.text_name(scratch)?));
+                module.function_mut(func).unprototyped = header.unprototyped;
                 module.function_mut(func).inlining = header.inlining;
                 module.function_mut(func).no_stack_protector = header.no_stack_protector;
                 module.function_mut(func).no_instrument = header.no_instrument;
@@ -547,7 +548,7 @@ fn parse_relocation_target<'t>(
 }
 
 /// `function @name(params) [-> ty] linkage [align N] [returns_twice]
-/// [noinline | alwaysinline] [inline_copy_of @name]
+/// [unprototyped] [noinline | alwaysinline] [inline_copy_of @name]
 /// [interrupt | preserve_registers | naked] [target "+f,-g,arch=cpu,tune=cpu"]`
 /// and its symbol attributes, up to the body.
 fn parse_function_header<'t, 's>(
@@ -564,6 +565,7 @@ fn parse_function_header<'t, 's>(
         None
     };
     let returns_twice = cursor.eat(TokenKind::Ident("returns_twice"));
+    let unprototyped = cursor.eat(TokenKind::Ident("unprototyped"));
     let inlining = [InlineControl::Never, InlineControl::Always]
         .into_iter()
         .find(|control| {
@@ -607,6 +609,7 @@ fn parse_function_header<'t, 's>(
         linkage,
         align,
         returns_twice,
+        unprototyped,
         inlining,
         no_stack_protector,
         no_instrument,
@@ -635,12 +638,17 @@ fn parse_code_features<'t>(cursor: &mut Cursor<'_, 't>) -> Result<CodeFeatures, 
     Ok(target)
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Each flag is an independent keyword of the header."
+)]
 struct FunctionHeader<'t, 's> {
     name:               Token<'t>,
     signature:          Signature<'s>,
     linkage:            Linkage,
     align:              Option<Align>,
     returns_twice:      bool,
+    unprototyped:       bool,
     inlining:           InlineControl,
     no_stack_protector: bool,
     no_instrument:      bool,
@@ -882,6 +890,7 @@ impl<'t, 's> BodyParser<'_, '_, 't, '_, '_, 's> {
                         | Opcode::VaEnd
                         | Opcode::StackRestore
                         | Opcode::SjljLongjmp
+                        | Opcode::ApplyReturn
                 ) =>
                 InstData::Unary {
                     opcode,
@@ -962,6 +971,9 @@ impl<'t, 's> BodyParser<'_, '_, 't, '_, '_, 's> {
                 ty,
                 args: self.values::<3>()?,
             },
+            | Opcode::Apply => InstData::Apply {
+                args: self.values::<3>()?,
+            },
             | Opcode::Iconst => {
                 let bits = self.cursor.int_bits(ty)?;
                 self.builder.constant(opcode, ty, bits)
@@ -986,7 +998,8 @@ impl<'t, 's> BodyParser<'_, '_, 't, '_, '_, 's> {
             | Opcode::DebugTrap
             | Opcode::StackSave
             | Opcode::FrameAddress
-            | Opcode::ReturnAddress => InstData::Nullary {
+            | Opcode::ReturnAddress
+            | Opcode::ApplyArgs => InstData::Nullary {
                 opcode,
                 ty: Type::Ptr,
             },

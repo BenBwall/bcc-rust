@@ -206,10 +206,10 @@ No cause in this group is wrong native code or a compiler crash.
 | B2 | Lowering refuses library builtins it has no descriptor for: `__builtin_imaxabs`, `__builtin_uabs`, `__builtin_fprintf`, `__builtin_fputs`, `__builtin_printf_unlocked` | builtins/abs-3, uabs-3, fprintf, fputs, printf | Open; small to medium. Probing the family shows more of it: bcc also refuses `__builtin_vprintf`, `__builtin_vfprintf`, `__builtin_vsprintf` and `__builtin_vsnprintf`, which GCC and Clang both have, and GCC's `__builtin_fputc`, `__builtin_fwrite`, `__builtin_putc` and the `_unlocked` forms. Each needs a library descriptor; a descriptor also makes the ordinary name an implicitly declared library function, so the `FILE *` ones change what an undeclared `fprintf` means and need that settled first |
 | B3 | `--opt=bcc` defines `__OPTIMIZE__` but does not perform folds GCC's tests then demand | 15 sources, above | Open; each fold is small, the set is open-ended |
 | B4 | Native back end: inline assembly with x87 stack operands (`t`, `u`, `f` constraints) | 990413-2 (N in B0/B1) | Open; medium. Note 2026-12-10: implemented on `agent/native-x87-asm` (GCC's register-stack rules in the native selector, per-register x87 clobbers in the IR); 990413-2 then passes in B0 and B1. The counts above are as recorded on 2026-12-06 |
-| B5 | The address of an enclosing function's label taken in a nested function (`&&lab` across functions, with a non-local `goto *`) | 920415-1, 920721-4 (GCC id) | Open; medium to large (non-local goto through the static chain) |
+| B5 | The address of an enclosing function's label taken in a nested function (`&&lab` across functions, with a non-local `goto *`) | 920415-1, 920721-4 (GCC id) | Fixed on 2026-12-10: both sources pass in all six arms under the GCC identity (they were U in each). Neither needs a non-local `goto *`, which GCC does not have: the nested function returns the address and the label's own function jumps (`middle-end.md`, "GNU nested functions") |
 | B6 | Global register variables (`register void *p asm ("rbx");`) | pr51447 (GCC id) | Open; large in both back ends |
 | B7 | `scalar_storage_order` | 20230630-2, 20230630-4, pr86659-1, pr87623 | Open; large |
-| B8 | `__builtin_apply`, `__builtin_apply_args`, `__builtin_return` | pr47237 | Open; large and rarely used |
+| B8 | `__builtin_apply`, `__builtin_apply_args`, `__builtin_return` | pr47237 | Fixed 2026-12-10: implemented for the GCC identity on the Linux targets (middle-end.md, "GCC's untyped calls"); pr47237 goes from lowering-unsupported on all six arms (U/U/U/U/U/U) to pass on all six |
 | B9 | Decimal floating point (`0.DD`, `_Decimal64`) | pr80692 | Open; large |
 | B10 | A static initializer for a flexible array member of a structure that is itself a union member (`union B { struct A a; char b[...]; } b = { { 1, "..." } };`); GCC accepts it, Clang and bcc reject it under both identities | pr28865 | Open; small to medium |
 | B11 | Interpreter host: no `signal` | 20101011-1, ieee/fp-cmp-1, ieee/fp-cmp-2, ieee/fp-cmp-3 | Open; medium (needs asynchronous delivery of `SIGFPE` and `SIGILL`) |
@@ -248,7 +248,8 @@ int main (void) { return f (4.0) != 2.0; }
 ```
 
 ```c
-/* B5, --compiler-identity=gcc: "not yet supported by lowering: label addresses". */
+/* B5, --compiler-identity=gcc: "not yet supported by lowering: label addresses"
+   in the survey's binary; it exits 0 since 2026-12-10. */
 int main (void) {
   __label__ out;
   void *target (void) { return &&out; }

@@ -2,7 +2,8 @@
 //! frames, the value 0 delivered as 1, buffers whose frame has returned,
 //! MinGW-w64's `mingw_getsp`, corrupted buffers, dynamic objects across a
 //! jump, the accepted `setjmp` shapes, returns-twice functions without
-//! a model, and GCC's `__builtin_setjmp` and `__builtin_longjmp`.
+//! a model, GCC's `__builtin_setjmp` and `__builtin_longjmp`, and GCC's
+//! untyped calls (`apply_args`, `apply`, `apply_return`).
 //! C99: §7.13.2.1 paragraphs 2-4, p. 244; PDF p. 256.
 
 use super::*;
@@ -404,4 +405,115 @@ block0:
         undefined(&builtin.replace("VALUE", "1"), "main"),
         UbKind::InvalidJmpBuf
     );
+}
+
+/// GCC's untyped calls in a module lowered for System V: `@forward` hands
+/// its registers and its one stack argument on to `@callee`, which reads
+/// them as its own signature places them, and returns what that returns;
+/// `@swapped` names the same registers in another parameter order, so the
+/// values arrive by register, not by position. Both `apply_args` of one
+/// activation are one block.
+/// GNU extension: GCC manual, "Constructing Calls".
+const APPLY: &str = "\
+target triple = \"x86_64-unknown-linux-gnu\"
+abi lowered
+
+function @callee(i64, f64, i64, i64, i64, i64, i64, i64) -> i64 internal {
+block0(v0: i64, v1: f64, v2: i64, v3: i64, v4: i64, v5: i64, v6: i64, v7: i64):
+    v8 = fptosi.i64 v1
+    v9 = iconst.i64 10
+    v10 = imul.i64 v7, v9
+    v11 = iadd.i64 v0, v10
+    v12 = iadd.i64 v11, v8
+    v13 = imul.i64 v6, v9
+    v14 = imul.i64 v13, v9
+    v15 = iadd.i64 v12, v14
+    return v15
+}
+
+function @swapped(i64, i64, i64, i64, i64, i64, f64, i64) -> i64 internal {
+block0(v0: i64, v1: i64, v2: i64, v3: i64, v4: i64, v5: i64, v6: f64, v7: i64):
+    v8 = call @callee(v0, v6, v1, v2, v3, v4, v5, v7)
+    return v8
+}
+
+function @forward(i64, f64, i64, i64, i64, i64, i64, i64) -> i64 internal {
+block0(v0: i64, v1: f64, v2: i64, v3: i64, v4: i64, v5: i64, v6: i64, v7: i64):
+    v8 = apply_args
+    v9 = apply_args
+    v10 = iconst.i64 8
+    v11 = func_addr @TARGET
+    v12 = apply v11, v8, v10
+    v13 = icmp.ptr eq v8, v9
+    brif v13, block1, block2
+block1:
+    apply_return v12
+    unreachable
+block2:
+    v14 = iconst.i64 0
+    return v14
+}
+
+function @relay(i64) -> i64 internal {
+block0(v0: i64):
+    v1 = apply_args
+    v2 = iconst.i64 8
+    v3 = func_addr @callee
+    v4 = apply v3, v1, v2
+    apply_return v4
+    unreachable
+}
+
+function @relay_twice(i64) -> i64 internal {
+block0(v0: i64):
+    v1 = apply_args
+    v2 = iconst.i64 8
+    v3 = func_addr @relay
+    v4 = apply v3, v1, v2
+    apply_return v4
+    unreachable
+}
+
+function @main() -> i64 external {
+block0:
+    v0 = iconst.i64 3
+    v1 = fconst.f64 0x4014000000000000
+    v2 = iconst.i64 0
+    v3 = iconst.i64 9
+    v4 = iconst.i64 7
+    v5 = call @forward(v0, v1, v2, v2, v2, v2, v3, v4)
+    return v5
+}
+";
+
+#[test]
+fn untyped_calls_forward_registers_and_stack_arguments() {
+    // 3 in `%rdi`, 5.0 in `%xmm0`, 9 in `%r9` and 7 on the stack:
+    // 3 + 5 + 100 * 9 + 10 * 7, whichever order the callee names them in.
+    for target in ["callee", "swapped"] {
+        let text = APPLY.replace("TARGET", target);
+        assert_eq!(returned(&text, "main"), int(978), "{target}");
+    }
+}
+
+/// A function entered through `apply` has the registers and the stack
+/// arguments of the block it was called with, whatever its own signature
+/// names, so its `apply_args` hands all of them on: `@relay` names one
+/// parameter and forwards eight, and `@relay_twice` forwards to it.
+#[test]
+fn untyped_calls_forward_through_any_number_of_forwarders() {
+    for target in ["relay", "relay_twice"] {
+        let text = APPLY.replace("TARGET", target);
+        assert_eq!(returned(&text, "main"), int(978), "{target}");
+    }
+}
+
+#[test]
+fn untyped_calls_need_a_system_v_post_abi_module() {
+    let text = "function @main() -> i32 external {\nblock0:\n    v0 = apply_args\n    v1 = \
+                iconst.i32 0\n    return v1\n}\n";
+    match run_text(text, "main").result {
+        | Err(Trap::Unsupported(trap::Unsupported::ApplyConvention, _)) => {},
+        | other => panic!("{other:?}"),
+    }
 }

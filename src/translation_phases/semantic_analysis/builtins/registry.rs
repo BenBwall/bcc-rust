@@ -83,6 +83,16 @@ impl Analyzer<'_, '_, '_> {
                 }
                 buffer
             },
+            | SignatureType::UntypedFunction => {
+                let result = self.types.scalar(Scalar::Void);
+                let function = self.types.intern(TypeKind::Function {
+                    result,
+                    parameters: &[],
+                    prototype: false,
+                    variadic: false,
+                });
+                self.types.intern(TypeKind::Pointer(function))
+            },
             | SignatureType::File => self.file_parameter(),
             | SignatureType::Vector(scalar, count) => self.signature_vector(scalar, count),
             | SignatureType::VectorPointer(scalar, count, constant) => {

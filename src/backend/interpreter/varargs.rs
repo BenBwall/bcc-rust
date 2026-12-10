@@ -389,7 +389,7 @@ impl Machine<'_, '_, '_> {
     /// until the executing frame returns. Win64 indirect arguments already
     /// point to aligned caller copies; only their pointer slots need eight.
     /// C99: §7.15.1.1p2, pp. 249-250; PDF pp. 261-262.
-    fn frame_object(&mut self, size: u64, align: Align) -> Result<Pointer, Fault> {
+    pub(super) fn frame_object(&mut self, size: u64, align: Align) -> Result<Pointer, Fault> {
         let pointer = self.memory.allocate(ObjectKind::Stack, size, align)?;
         self.memory.initialize(pointer, &[]);
         self.slots.push(pointer);
