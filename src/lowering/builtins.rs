@@ -900,6 +900,24 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                     super::Construct::ApplyTarget,
                     source,
                 )),
+            // GCC refuses an `always_inline` function with either of the
+            // two that belong to its own activation, in the code it emits
+            // (not under `-fsyntax-only`, nor for a function it drops).
+            | CommonBuiltin::ApplyArgs | CommonBuiltin::ApplyReturn
+                if let Some(binding) = self.record.binding
+                    && self
+                        .unit
+                        .sema
+                        .entity_attributes(binding)
+                        .is_some_and(|attributes| attributes.inlining
+                            == crate::translation_phases::semantic_analysis::Inlining::Always) =>
+            {
+                let name = self.unit.sema.bindings[binding].name;
+                return Err(super::module_items::at(
+                    super::LoweringErrorKind::NeverInlined(name.name),
+                    name.source_vectors,
+                ));
+            },
             | CommonBuiltin::ApplyArgs => Operand::Value(self.nullary(Opcode::ApplyArgs)),
             | CommonBuiltin::Apply => {
                 let callee = self.value(items[0], source)?;

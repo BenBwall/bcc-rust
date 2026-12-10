@@ -690,6 +690,60 @@ block0(v0: i64, v1: f64):
 function @target(i64 noundef, f64 noundef) -> i64 external
 "
     );
+    // A definition without a prototype may be passed anything, which only
+    // the machine's registers show: the function says so for the LLVM back
+    // end (C99 §6.5.2.2p6). One with a prototype, or without the block,
+    // does not.
+    for (definition, unprototyped) in [
+        ("long wrap() { return (long)__builtin_apply_args(); }", true),
+        (
+            "long wrap(a, b) long a, b; { return (long)__builtin_apply_args(); }",
+            true,
+        ),
+        (
+            "long wrap(void) { return (long)__builtin_apply_args(); }",
+            false,
+        ),
+        ("long wrap() { return 0; }", false),
+        (
+            "long wrap(void *p) { __builtin_return(p); }",
+            false,
+        ),
+    ] {
+        let text =
+            lower_with(definition, gcc(Target::LinuxGnu)).unwrap_or_else(|e| panic!("{e:?}"));
+        assert_eq!(
+            text.contains(" external unprototyped {"),
+            unprototyped,
+            "{definition}: {text}"
+        );
+    }
+    // GCC: "function 'g' can never be inlined because it uses
+    // '__builtin_return' or '__builtin_apply_args'", for an emitted
+    // `always_inline` function; `__builtin_apply` alone is no reason.
+    let always = "__attribute__((always_inline)) inline";
+    for (body, refused) in [
+        ("return __builtin_apply_args();", true),
+        ("__builtin_return(p);", true),
+        ("return __builtin_apply(0, p, 0);", false),
+    ] {
+        let source = format!("{always} void *g(void *p) {{ {body} }}\nvoid *(*use)(void *) = g;");
+        let result = lower_with(&source, gcc(Target::LinuxGnu));
+        if refused {
+            let errors = result.expect_err(&source);
+            assert!(
+                errors.iter().any(|e| e.contains(
+                    "an always_inline function uses '__builtin_return' or '__builtin_apply_args'"
+                )),
+                "{body}: {errors:?}"
+            );
+        } else {
+            assert!(result.is_ok(), "{body}: {result:?}");
+        }
+    }
+    // A function nothing emits is not refused, as GCC drops it unread.
+    let unused = format!("static {always} void *g(void *p) {{ __builtin_return(p); }}");
+    assert!(lower_with(&unused, gcc(Target::LinuxGnu)).is_ok());
     for target in [Target::WindowsGnu, Target::WindowsMsvc, Target::Wasm32Wasi] {
         for call in [
             "__builtin_apply_args()",
