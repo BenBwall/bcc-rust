@@ -102,6 +102,7 @@ pub(crate) fn generate<'a>(
         link,
         unit,
         module,
+        func,
         body,
         signature,
         arena,
@@ -142,6 +143,7 @@ pub(super) struct Codegen<'l, 'a, 'm, 'ir, 's> {
     link:           &'l Linked<'a, 'ir>,
     unit:           usize,
     module:         &'m Module<'ir>,
+    func:           FuncId,
     body:           &'m Body<'ir>,
     signature:      Signature<'ir>,
     arena:          &'a Bump,
@@ -173,7 +175,7 @@ pub(super) struct Codegen<'l, 'a, 'm, 'ir, 's> {
     /// `edge_calls[edge_starts[b]..edge_starts[b + 1]]`.
     edge_calls:     ArenaVec<'s, BlockCall>,
     edge_starts:    ArenaVec<'s, u32>,
-    /// Each block's label, for `indirect_br`.
+    /// The address of each block's label, for `indirect_br`.
     block_labels:   ArenaVec<'s, u32>,
     dispatching:    bool,
     /// Whether a dense `switch` may become a `br_table`
@@ -197,10 +199,11 @@ impl Codegen<'_, '_, '_, '_, '_> {
         };
         if self.body.has_indirect_control() {
             // An `indirect_br` selects among its listed edges like a
-            // switch; the label values are numbered per function.
+            // switch, by the address of each edge's label.
             self.block_labels.resize(self.body.block_count(), u32::MAX);
             for (label, block) in self.body.labels() {
-                self.block_labels[block.index()] = label.as_u32();
+                self.block_labels[block.index()] =
+                    self.link.label_address(self.unit, self.func, label);
             }
         }
         self.dispatching = stackify::stackify(&graph, self, scratch);

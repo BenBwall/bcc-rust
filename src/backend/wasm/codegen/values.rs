@@ -251,7 +251,10 @@ impl Codegen<'_, '_, '_, '_, '_> {
                     self.num(crate::backend::wasm::instr::op::I32_ADD);
                 }
             },
-            | InstData::BlockAddr { label } => self.i32_const(label.as_u32() as i32 + 1),
+            | InstData::BlockAddr { label } => {
+                let address = self.link.label_address(self.unit, self.func, label);
+                self.i32_const(address as i32);
+            },
             | _ => unreachable!("only constants and addresses are recomputed"),
         }
     }

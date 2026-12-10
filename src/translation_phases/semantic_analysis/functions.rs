@@ -8,6 +8,7 @@ use super::{
     Analyzer,
     BindingKind,
     Duration,
+    LabelId,
     Linkage,
     ScopeKind,
     SemanticErrorKind,
@@ -910,6 +911,16 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             } = self.functions.argument_pack_uses[i];
             if self.context_evaluated(sizeof, reference_context) {
                 self.function_records[function].va_arg_pack = true;
+            }
+        }
+        for i in 0..self.functions.label_address_uses.len() {
+            let LabelAddressUse {
+                label,
+                sizeof,
+                reference_context,
+            } = self.functions.label_address_uses[i];
+            if self.context_evaluated(sizeof, reference_context) {
+                self.control.labels[label.0].evaluated = true;
             }
         }
         let mut entities = ArenaVec::new_in(self.scratch);
@@ -2731,6 +2742,19 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
     }
 
+    /// Records a use of `&&label` in the current evaluation contexts, which
+    /// marks the label (`LabelFacts::evaluated`) at the end of the unit if
+    /// the use is evaluated: an operand of `sizeof` with a constant
+    /// result computes no address. GNU extension: GCC manual, "Labels as
+    /// Values"; C99: §6.5.3.4p2, p. 80; PDF p. 92.
+    pub(super) fn label_address_use(&mut self, label: LabelId) {
+        self.functions.label_address_uses.push(LabelAddressUse {
+            label,
+            sizeof: self.functions.sizeof,
+            reference_context: self.functions.reference_context,
+        });
+    }
+
     /// A generated `break` gives its innermost switch or loop an exit edge.
     /// A nested target's break cannot make an enclosing infinite loop exit.
     /// C99: §6.8.6.3p2, p. 138; PDF p. 150.
@@ -3486,6 +3510,15 @@ struct ArgumentPackUse {
     reference_context: Option<usize>,
 }
 
+/// A use of `&&label`, by label and evaluation contexts
+/// ([`Analyzer::label_address_use`]).
+#[derive(Clone, Copy)]
+struct LabelAddressUse {
+    label:             LabelId,
+    sizeof:            Option<usize>,
+    reference_context: Option<usize>,
+}
+
 #[derive(Clone, Copy)]
 struct SizeofContext<'tu> {
     expression: &'tu Expression<'tu>,
@@ -3610,6 +3643,7 @@ pub(super) struct State<'tu, 's> {
     /// and references remain independent of this code-generation fact.
     generated_breaks: ArenaVec<'s, GeneratedBreak>,
     argument_pack_uses: ArenaVec<'s, ArgumentPackUse>,
+    label_address_uses: ArenaVec<'s, LabelAddressUse>,
     inline_objects: ArenaVec<'s, InlineObject>,
     /// The `__func__` and `__PRETTY_FUNCTION__` objects of file scope.
     pub(super) outside: [Option<usize>; 2],
@@ -3660,6 +3694,7 @@ impl<'s> State<'_, 's> {
             arm_ends: ArenaVec::new_in(scratch),
             generated_breaks: ArenaVec::new_in(scratch),
             argument_pack_uses: ArenaVec::new_in(scratch),
+            label_address_uses: ArenaVec::new_in(scratch),
             inline_objects: ArenaVec::new_in(scratch),
             outside: [None; 2],
             generic_marks: ArenaMap::with_hasher_in(FxBuildHasher, scratch),

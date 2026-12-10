@@ -1562,6 +1562,35 @@ load elimination, load motion or type-based aliasing is attempted. Later
 pipeline rounds let removed arm loads enable select formation in sorts-style
 diamonds.
 
+**Compile time.** A pass costs about the size of the function, so that a
+generated function or one with many inlined calls (1,024 `_mm_add_epi32`
+calls leave 3,000 stack slots) compiles in proportion to its length. The
+passes keep to this by working per item only on what the item touches:
+
+- `sroa` files every use under its slot's component in one scan and places
+  the instructions it adds once, when all components are rewritten
+  (`sroa/place.rs`). `promote` visits, for a slot, only the blocks that access
+  it, the joins that get a parameter and the sources of their edges, in
+  preorder of the dominator tree.
+- `optimizer/addresses.rs` remembers where each pointer's chain of `ptr_add`s
+  starts, for `sroa` and `gvn`, so a pointer stepped `n` times is followed
+  once. GVN's write log (`memory.rs`) indexes the last write of each kind and
+  of each byte of each object, so a load does not read the log back to its
+  fact.
+- `licm` walks the blocks whose innermost loop is the loop at hand; `sccp`
+  revisits one parameter when one edge argument drops; `sccp` and `dce` drop
+  the dead parameters of a block together; `known-bits` finds a block's edge
+  from a `switch` in a table; and `combine`, `known-bits` and `sccp` queue the
+  constants they add (`Draft::queue_constant`) instead of inserting each into
+  the entry block's list.
+
+`optimizer/tests/scaling.rs` bounds each of these on a function built for
+it. Two costs remain above linear: select formation in `simplify-cfg`
+recomputes the predecessors of the whole function after every branch it
+converts, and the inliner inserts into block lists as it expands a call
+(1,024 expansions in one caller take 0.15 s, 2,048 take 0.6 s, in an
+unoptimized build).
+
 ## ABI lowering
 
 `abi::lower_abi(module, target, scratch)` turns a verified pre-ABI module into a
@@ -2589,8 +2618,24 @@ function, whose `indirect_br` lists all address-taken labels, so `n` gotos
 and `m` labels make `n + m` edges rather than `n * m`. A computed goto is a
 jump with an empty transition: like Clang, it releases no VLA storage it
 leaves before the function returns. GNU local labels lower as ordinary
-labels; a nested function's jump to one is a non-local goto ("GNU nested
-functions"). `void *` arithmetic steps by one byte with byte alignment.
+labels; a nested function's jump to one is a non-local goto, and its
+`&&label` of one reads the address from the record of the label's function
+("GNU nested functions"). `void *` arithmetic steps by one byte with byte
+alignment.
+
+A label address in a static table names the function that holds the body
+(`Unit::label_target`): for an `always_inline` inline definition that is the
+private copy, not the external function it stands in for. A definition with
+a label whose address is evaluated (`LabelFacts::evaluated`: one in an
+operand of `sizeof` with a constant result is not, and leaves the definition
+as it would be without it) is never an `available_externally` copy
+(`Unit::addressed_labels`): the private copy of an `always_inline` one stays
+an ordinary internal function that its direct calls call, and a plain
+inline-only one is not lowered for LLVM's inliner, which expands no function
+whose labels have addresses (GCC: "function can never be inlined because it
+contains a computed goto"). The nested functions of a definition whose body
+is not lowered are not lowered either, `used` ones included, as GCC emits
+none: their static tables would name labels of no body (2026-12-10).
 
 **Evidence.** The conformance reproducer `computed_goto_table.c` interprets
 and runs natively in every arm. Of the 18 GCC 15.2.0 execute sources that use
@@ -3088,7 +3133,14 @@ cases are dense and a comparison chain otherwise, or always under
 `-fno-jump-tables`, as in Clang (the option is the program's: the bundled
 runtime keeps its tables, and so does the dispatch loop, which is not a
 `switch`); `indirect_br` compares
-the label values (`block_addr` of label *n* is *n* + 1 in its function).
+the label values: `block_addr` of a label is the address of a byte of
+linear memory the linker reserves for it after the data, one for each label
+of every linked function (`Linked::label_address`), so a label's address is
+not null, no object's, no function's (a table index, which the linker keeps
+below the reserved bytes) and no other label's, in whichever function, as
+GCC's are (2026-12-10; each function numbered its own from 1 before, and the
+first label of one compared equal to the first of another and to the
+function with table index 1).
 Stack slots, call temporaries and the variadic buffer live in a frame on
 the shadow stack below global 0, `__stack_pointer`, which is restored on
 every return; `dyn_alloca` and `stack_save`/`stack_restore` move it.
@@ -3391,8 +3443,40 @@ it. A result of variable size is returned in memory: the caller allocates
 its run-time size and passes the address first, as GCC returns it, and the
 callee copies its value there.
 
-Not yet supported, and refused: the address of a label of a function
-around a nested function.
+`&&label` in a nested function, for a `__label__` of a function around it,
+is that label's address (2026-12-10), which the nested function may return
+or store and the label's function may jump to with `goto *`. Semantic
+analysis numbers such a label among the address-taken labels of the function
+it belongs to, so that function's label table and the `indirect_br` of its
+computed gotos list it even when the function itself never writes `&&`.
+`block_addr` names a label of the function it is in, so that function
+stores the `block_addr` of each such label in a word of its chain record on
+entry, and the nested function reads it there through its static chain
+(`FunctionLowerer::outer_label_address`); no back end needed a new form.
+Nothing outside the function's code refers to the label, so there is no
+object to keep with the code: a COMDAT copy of the function that the linker
+discards (a Microsoft inline function on MinGW) leaves no reference behind,
+and a function in a section of its own (`-ffunction-sections`, a `section`
+attribute) is collected by `--gc-sections` with what it alone refers to. A
+static table in the nested function (`static void *const t[] = { &&a, &&b
+};`) and a difference of two such labels hold the `blockaddress(@f, labelN)`
+relocations that static tables of the function itself hold, with the same
+limits: such a table is an internal object outside the function's COMDAT or
+section, as Clang's is. None of this depends on the target: it compiles
+wherever nested functions do, MinGW and WebAssembly included, unlike the
+non-local `goto`.
+
+A `goto *` runs in the function it is written in and reaches that
+function's labels only. GCC has no non-local computed goto: for a nested
+function's `goto *p` with the address of its definer's label, GCC 13.3
+emits a plain indirect jump that crashes at `-O0` and `-O2`, or stops with
+an internal error (`goto *&&out;` at `-O0`). bcc compiles it as GCC does,
+with undefined behaviour, and the interpreter stops with "computed goto to
+an address that is not a label of the executing function". One difference
+from GCC remains: the difference of a label of the nested function and a
+label of its definer (`&&mine - &&outer`), which GCC accepts in a static
+initializer and assembles as the distance between two functions, is not a
+constant in bcc, whose `labeldiff` names one function.
 
 The 11 GCC 13 survey tests that stopped at a nested function's use of a
 variably modified object or type of its definer (`921017-1.c`,
@@ -3412,7 +3496,11 @@ stopped at non-local gotos (`920428-2.c`, `920501-7.c`, `comp-goto-2.c`,
 `non-local-goto-2.c`, `pr85397-1.c`) pass on LLVM at `-O0` and `-O2` and on
 the native back end, and all but `nestfunc-6.c` in the interpreter, with
 and without bcc's optimizer; `nested_gotos.c` prints what GCC 13 prints at
-`-O0` and `-O2` on every arm.
+`-O0` and `-O2` on every arm. The 2 that stopped at label addresses across
+functions (`920415-1.c`, `920721-4.c`) pass in the interpreter with and
+without bcc's optimizer, on LLVM at `-O0` and `-O2` and on the native back
+end with and without it (2026-12-10); `nested_label_addresses.c` prints
+what GCC 13 prints at `-O0` and `-O2` on every arm.
 
 ## GNU records with members of variable size (2026-11-02)
 

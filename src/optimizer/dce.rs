@@ -29,11 +29,15 @@
 //! accesses, file writes and interactive I/O are observable).
 
 use super::{
-    draft::Draft,
+    draft::{
+        Draft,
+        IncomingEdges,
+    },
     report::OptimizationReport,
 };
 use crate::{
     ir::{
+        Block,
         Entity,
         Inst,
         InstData,
@@ -49,7 +53,7 @@ use crate::{
 /// whether it removed anything.
 pub(super) fn run(draft: &mut Draft<'_, '_>, report: &mut OptimizationReport) -> bool {
     let mut counts = draft.use_counts();
-    let predecessors = draft.predecessors();
+    let mut params = Params::of(draft);
     let mut worklist: ArenaVec<'_, Candidate> = ArenaVec::new_in(draft.scratch);
     for block in draft.alive_blocks() {
         for &inst in draft.block(block).insts.iter().rev() {
@@ -65,8 +69,7 @@ pub(super) fn run(draft: &mut Draft<'_, '_>, report: &mut OptimizationReport) ->
     while let Some(candidate) = worklist.pop() {
         let released = match candidate {
             | Candidate::Inst(inst) => remove_inst(draft, &mut counts, inst, report),
-            | Candidate::Param(param) =>
-                remove_param(draft, &predecessors, &mut counts, param, report),
+            | Candidate::Param(param) => params.remove(draft, &mut counts, param, report),
         };
         let Some(released) = released else {
             if report.limit_reached() {
@@ -86,6 +89,7 @@ pub(super) fn run(draft: &mut Draft<'_, '_>, report: &mut OptimizationReport) ->
         }
     }
     if changed {
+        params.sweep(draft);
         draft.sweep();
     }
     changed
@@ -128,43 +132,104 @@ fn remove_inst<'s>(
     Some(released)
 }
 
-/// Removes the block parameter `param` if it is unused, with the matching
-/// argument of every edge into its block. Returns the arguments it released,
-/// or `None` if the parameter stays.
-fn remove_param<'s>(
-    draft: &mut Draft<'_, 's>,
-    predecessors: &super::draft::Predecessors<'_>,
-    counts: &mut [u32],
-    param: Value,
-    report: &mut OptimizationReport,
-) -> Option<ArenaVec<'s, Value>> {
-    let ValueDef::Param(block, _) = draft.value_def(param) else {
-        return None;
-    };
-    let position = draft.block(block).params.iter().position(|&p| p == param)?;
-    if !draft.block(block).alive
-        || block == Draft::entry()
-        || counts[param.index()] != 0
-        || !report.allow()
-    {
-        return None;
-    }
-    _ = draft.block_mut(block).params.remove(position);
-    let mut released = ArenaVec::new_in(draft.scratch);
-    for &predecessor in predecessors.of(block) {
-        // This pass adds no edges, so the predecessors computed up front are
-        // still exactly the blocks with an edge into this one.
-        for edge in draft.block_mut(predecessor).term.edges_mut() {
-            if edge.target == block {
-                released.push(edge.args.remove(position));
+/// The block parameters of a function while dead ones are found. A dead
+/// parameter is only marked, and [`Params::sweep`] drops the marked ones of
+/// each block together with their arguments: a join that loses most of its
+/// parameters would otherwise shift the rest once for each.
+struct Params<'s> {
+    /// Each parameter's position in its block, by value index; `u32::MAX`
+    /// for the values that are not parameters of a live block.
+    positions: ArenaVec<'s, u32>,
+    /// Whether the parameter was found dead, by value index.
+    dead:      ArenaVec<'s, bool>,
+    /// The blocks with a dead parameter, and whether each block is one.
+    blocks:    ArenaVec<'s, Block>,
+    listed:    ArenaVec<'s, bool>,
+    /// This pass adds no edges, so the edges listed up front are still
+    /// exactly the edges into each block.
+    incoming:  IncomingEdges<'s>,
+}
+
+impl<'s> Params<'s> {
+    fn of(draft: &Draft<'_, 's>) -> Self {
+        let values = draft.value_count();
+        let mut positions = ArenaVec::with_capacity_in(values, draft.scratch);
+        positions.resize(values, u32::MAX);
+        for block in draft.alive_blocks() {
+            for (position, &param) in draft.block(block).params.iter().enumerate() {
+                positions[param.index()] =
+                    u32::try_from(position).expect("a block has fewer than 2^32 parameters");
             }
         }
+        let mut dead = ArenaVec::with_capacity_in(values, draft.scratch);
+        dead.resize(values, false);
+        let mut listed = ArenaVec::with_capacity_in(draft.blocks.len(), draft.scratch);
+        listed.resize(draft.blocks.len(), false);
+        Self {
+            positions,
+            dead,
+            blocks: ArenaVec::new_in(draft.scratch),
+            listed,
+            incoming: draft.incoming_edges(),
+        }
     }
-    for arg in &mut released {
-        *arg = draft.resolve(*arg);
-        counts[arg.index()] -= 1;
+
+    /// Marks the block parameter `param` dead if it is unused. Returns the
+    /// matching argument of every edge into its block, which it releases, or
+    /// `None` if the parameter stays.
+    fn remove(
+        &mut self,
+        draft: &Draft<'_, 's>,
+        counts: &mut [u32],
+        param: Value,
+        report: &mut OptimizationReport,
+    ) -> Option<ArenaVec<'s, Value>> {
+        let ValueDef::Param(block, _) = draft.value_def(param) else {
+            return None;
+        };
+        let position = self.positions[param.index()];
+        if position == u32::MAX
+            || self.dead[param.index()]
+            || block == Draft::entry()
+            || counts[param.index()] != 0
+            || !report.allow()
+        {
+            return None;
+        }
+        if !self.listed[block.index()] {
+            self.listed[block.index()] = true;
+            self.blocks.push(block);
+        }
+        self.dead[param.index()] = true;
+        let mut released = ArenaVec::new_in(draft.scratch);
+        for &(source, edge) in self.incoming.of(block) {
+            let edge = draft
+                .block(source)
+                .term
+                .edge(edge as usize)
+                .expect("the edge was listed from this terminator");
+            let arg = draft.resolve(edge.args[position as usize]);
+            counts[arg.index()] -= 1;
+            released.push(arg);
+        }
+        Some(released)
     }
-    Some(released)
+
+    /// Drops the parameters marked dead and their arguments.
+    fn sweep(&self, draft: &mut Draft<'_, 's>) {
+        let mut dead = ArenaVec::new_in(draft.scratch);
+        for &block in &self.blocks {
+            dead.clear();
+            dead.extend(
+                draft
+                    .block(block)
+                    .params
+                    .iter()
+                    .map(|&param| self.dead[param.index()]),
+            );
+            draft.remove_params(&self.incoming, block, &dead);
+        }
+    }
 }
 
 /// Whether removing the instruction would change what the program does besides

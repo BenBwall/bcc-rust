@@ -9,11 +9,21 @@
 //! or a full barrier when that region is too large to scan.
 //! The scoped table restores overwritten facts as well as removing new ones,
 //! and truncates the log on leaving a subtree, so siblings see the same input.
+//!
+//! Whether a write since a fact's generation may alias a location is not
+//! answered by reading the log from there, which would cost its length for
+//! every load: [`WriteLog`] keeps, for each kind of write and for each byte
+//! of each object written, the last write of it, and the alias rules of
+//! [`AliasCheck::may_alias`] say which of those a location has to ask for.
 //! This is an IR transformation; no C type-based alias assumptions are used.
 
 use rustc_hash::FxBuildHasher;
 
 use super::{
+    addresses::{
+        Addresses,
+        Origin,
+    },
     draft::{
         Constant,
         Draft,
@@ -40,6 +50,7 @@ use crate::{
     util::bump::{
         ArenaMap,
         ArenaVec,
+        Bump,
     },
 };
 
@@ -47,8 +58,13 @@ use crate::{
 pub(super) struct MemoryFacts<'s, 'm, 'ir> {
     table:   ArenaMap<'s, Key, Available>,
     undo:    ArenaVec<'s, (Key, Option<Available>)>,
-    writes:  ArenaVec<'s, Option<Location>>,
+    writes:  WriteLog<'s>,
     aliases: AliasCheck<'s, 'm, 'ir>,
+    /// Where the addresses of the instructions numbered so far come from.
+    /// GVN replaces a value and folds a load only as it numbers them, and an
+    /// instruction is numbered after everything its address is computed from,
+    /// so what is remembered for a numbered instruction's address stays true.
+    origins: Addresses<'s>,
 }
 
 impl<'s, 'm, 'ir> MemoryFacts<'s, 'm, 'ir> {
@@ -61,7 +77,8 @@ impl<'s, 'm, 'ir> MemoryFacts<'s, 'm, 'ir> {
         report: &mut OptimizationReport,
     ) -> bool {
         let data = *draft.inst(inst);
-        self.log(memory_write(draft, data));
+        let write = memory_write(draft, data, |addr| self.origins.origin(draft, addr));
+        self.log(write);
         if data.flags().contains(InstFlags::VOLATILE) {
             return false;
         }
@@ -72,7 +89,7 @@ impl<'s, 'm, 'ir> MemoryFacts<'s, 'm, 'ir> {
                     ty,
                 };
                 let result = draft.inst_result(inst).expect("a load defines a value");
-                let location = location(draft, key.addr, ty);
+                let location = location(draft, self.origins.origin(draft, key.addr), ty);
                 if let Some(bits) = self.aliases.initial_value(location, ty)
                     && report.allow()
                 {
@@ -92,9 +109,9 @@ impl<'s, 'm, 'ir> MemoryFacts<'s, 'm, 'ir> {
                     return true;
                 }
                 let available = self.table.get(&key).copied().filter(|fact| {
-                    self.writes[fact.generation..].iter().all(|write| {
-                        write.is_some_and(|write| !self.aliases.may_alias(location, write))
-                    })
+                    !self
+                        .writes
+                        .written_since(fact.generation, location, &self.aliases)
                 });
                 if let Some(fact) = available
                     && report.allow()
@@ -142,13 +159,13 @@ impl<'s, 'm, 'ir> MemoryFacts<'s, 'm, 'ir> {
     }
 
     pub(super) fn barrier(&mut self) {
-        self.writes.push(None);
+        self.writes.push(None, &self.aliases);
     }
 
     fn log(&mut self, write: MemoryWrite) {
         match write {
             | MemoryWrite::None => {},
-            | MemoryWrite::At(location) => self.writes.push(Some(location)),
+            | MemoryWrite::At(location) => self.writes.push(Some(location), &self.aliases),
             | MemoryWrite::Unknown => self.barrier(),
         }
     }
@@ -165,7 +182,12 @@ impl<'s, 'm, 'ir> MemoryFacts<'s, 'm, 'ir> {
         for &block in region {
             for &inst in &draft.block(block).insts {
                 if !draft.is_removed(inst) {
-                    self.log(memory_write(draft, *draft.inst(inst)));
+                    // The region's blocks may be numbered later, when their
+                    // addresses may have changed: nothing is remembered.
+                    let write = memory_write(draft, *draft.inst(inst), |addr| {
+                        self.origins.peek(draft, addr)
+                    });
+                    self.log(write);
                 }
             }
         }
@@ -186,8 +208,9 @@ impl<'s, 'm, 'ir> MemoryFacts<'s, 'm, 'ir> {
         Self {
             table:   ArenaMap::with_hasher_in(FxBuildHasher, draft.scratch),
             undo:    ArenaVec::new_in(draft.scratch),
-            writes:  ArenaVec::new_in(draft.scratch),
+            writes:  WriteLog::new(draft.scratch),
             aliases: AliasCheck::compute(draft, module),
+            origins: Addresses::new(draft, true, draft.scratch),
         }
     }
 }
@@ -211,7 +234,11 @@ enum MemoryWrite {
 /// jump (`sjlj_setjmp`, `sjlj_longjmp`) is a full barrier.
 /// A new instruction that
 /// may write memory or synchronize must be added here.
-fn memory_write(draft: &Draft<'_, '_>, data: InstData) -> MemoryWrite {
+fn memory_write(
+    draft: &Draft<'_, '_>,
+    data: InstData,
+    origin: impl FnOnce(Value) -> Origin,
+) -> MemoryWrite {
     if data.flags().contains(InstFlags::VOLATILE) {
         return MemoryWrite::Unknown;
     }
@@ -220,7 +247,7 @@ fn memory_write(draft: &Draft<'_, '_>, data: InstData) -> MemoryWrite {
             args: [_, addr],
             ty,
             ..
-        } => MemoryWrite::At(location(draft, draft.resolve(addr), ty)),
+        } => MemoryWrite::At(location(draft, origin(addr), ty)),
         | InstData::Nullary {
             opcode: Opcode::DebugTrap | Opcode::ReadTimestamp,
             ..
@@ -247,6 +274,186 @@ fn memory_write(draft: &Draft<'_, '_>, data: InstData) -> MemoryWrite {
             ..
         } => MemoryWrite::Unknown,
         | _ => MemoryWrite::None,
+    }
+}
+
+/// The writes on the current dominator path, oldest first, with an index
+/// that finds the last write that may alias a location without reading the
+/// log.
+///
+/// [`AliasCheck::may_alias`] makes a location alias a write for one of three
+/// reasons, and the index keeps the last write of each kind:
+///
+/// - the write is a full barrier, or the two objects differ and one of them may
+///   be reached through the other's pointer (an opaque pointer against a
+///   global, an escaped slot or another opaque pointer): [`Summary`], kept for
+///   every prefix of the log, so truncating the log restores it;
+/// - both are in one object and share a byte: `last` maps each byte of each
+///   object to the last write that covers it;
+/// - both are in one object and the extent of either is unknown: `last` also
+///   maps each object to its last write and to its last write of unknown
+///   extent.
+struct WriteLog<'s> {
+    writes:    ArenaVec<'s, Option<Location>>,
+    /// The summary of the log up to and including each write.
+    summaries: ArenaVec<'s, Summary>,
+    /// One more than the index of the last write of each extent.
+    last:      ArenaMap<'s, Extent, usize>,
+    /// What `last` held before each change, newest last, and the length of
+    /// this list before each write.
+    undo:      ArenaVec<'s, (Extent, Option<usize>)>,
+    marks:     ArenaVec<'s, usize>,
+}
+
+/// One more than the index of the last write of each kind in a prefix of
+/// the log; zero where there is none.
+#[derive(Clone, Copy, Default)]
+struct Summary {
+    barrier:         usize,
+    global:          usize,
+    escaped_slot:    usize,
+    /// The last write through an opaque pointer, and that pointer.
+    opaque:          usize,
+    opaque_base:     Option<Value>,
+    /// The last write through an opaque pointer other than `opaque_base`.
+    opaque_distinct: usize,
+}
+
+/// What a write covers in one object, as the index files it.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Extent {
+    /// Any part of the object.
+    Any(Base),
+    /// A part of the object whose offsets are unknown.
+    Unknown(Base),
+    /// The byte of the object at an offset.
+    Byte(Base, i64),
+}
+
+impl<'s> WriteLog<'s> {
+    fn new(scratch: &'s Bump) -> Self {
+        Self {
+            writes:    ArenaVec::new_in(scratch),
+            summaries: ArenaVec::new_in(scratch),
+            last:      ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            undo:      ArenaVec::new_in(scratch),
+            marks:     ArenaVec::new_in(scratch),
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.writes.len()
+    }
+
+    /// Whether a write logged at `generation` or later is a barrier or may
+    /// alias `location`.
+    fn written_since(
+        &self,
+        generation: usize,
+        location: Location,
+        aliases: &AliasCheck<'_, '_, '_>,
+    ) -> bool {
+        let written = self.last_alias(location, aliases) > generation;
+        // The index must agree with the alias rules it restates; a short
+        // stretch of the log is cheap to read as well.
+        debug_assert!(
+            self.writes.len() - generation > 64
+                || written
+                    != self.writes[generation..]
+                        .iter()
+                        .all(|write| write.is_some_and(|write| !aliases.may_alias(location, write))),
+            "the write index disagrees with the alias check"
+        );
+        written
+    }
+
+    /// One more than the index of the last barrier or write that may alias
+    /// `location`; zero if there is none.
+    fn last_alias(&self, location: Location, aliases: &AliasCheck<'_, '_, '_>) -> usize {
+        let Some(summary) = self.summaries.last() else {
+            return 0;
+        };
+        let location = aliases.canonical(location);
+        let other_objects = match location.base {
+            | Base::Stack(slot) if aliases.escaped[slot.index()] => summary.opaque,
+            | Base::Stack(_) => 0,
+            | Base::Global(_) => summary.opaque,
+            | Base::Other(pointer) => {
+                let opaque = if summary.opaque_base == Some(pointer) {
+                    summary.opaque_distinct
+                } else {
+                    summary.opaque
+                };
+                opaque.max(summary.global).max(summary.escaped_slot)
+            },
+        };
+        let last = |extent| self.last.get(&extent).copied().unwrap_or(0);
+        let same_object = match location.bytes() {
+            | Some(bytes) => bytes
+                .map(|offset| last(Extent::Byte(location.base, offset)))
+                .fold(last(Extent::Unknown(location.base)), usize::max),
+            | None => last(Extent::Any(location.base)),
+        };
+        summary.barrier.max(other_objects).max(same_object)
+    }
+
+    /// Logs a write of `location`, or a full barrier.
+    fn push(&mut self, write: Option<Location>, aliases: &AliasCheck<'_, '_, '_>) {
+        let end = self.writes.len() + 1;
+        let mut summary = self.summaries.last().copied().unwrap_or_default();
+        self.marks.push(self.undo.len());
+        match write.map(|location| aliases.canonical(location)) {
+            | None => summary.barrier = end,
+            | Some(location) => {
+                match location.base {
+                    | Base::Stack(slot) =>
+                        if aliases.escaped[slot.index()] {
+                            summary.escaped_slot = end;
+                        },
+                    | Base::Global(_) => summary.global = end,
+                    | Base::Other(pointer) => {
+                        if summary.opaque_base != Some(pointer) {
+                            summary.opaque_distinct = summary.opaque;
+                            summary.opaque_base = Some(pointer);
+                        }
+                        summary.opaque = end;
+                    },
+                }
+                self.set_last(Extent::Any(location.base), end);
+                match location.bytes() {
+                    | Some(bytes) =>
+                        for offset in bytes {
+                            self.set_last(Extent::Byte(location.base, offset), end);
+                        },
+                    | None => self.set_last(Extent::Unknown(location.base), end),
+                }
+            },
+        }
+        self.writes.push(write);
+        self.summaries.push(summary);
+    }
+
+    fn set_last(&mut self, extent: Extent, end: usize) {
+        let previous = self.last.insert(extent, end);
+        self.undo.push((extent, previous));
+    }
+
+    /// Forgets the writes from `generation` on.
+    fn truncate(&mut self, generation: usize) {
+        let Some(&mark) = self.marks.get(generation) else {
+            return;
+        };
+        while self.undo.len() > mark {
+            let (extent, previous) = self.undo.pop().expect("the write has an undo entry");
+            if let Some(previous) = previous {
+                _ = self.last.insert(extent, previous);
+            } else {
+                _ = self.last.remove(&extent);
+            }
+        }
+        self.marks.truncate(generation);
+        self.writes.truncate(generation);
+        self.summaries.truncate(generation);
     }
 }
 
@@ -375,9 +582,12 @@ impl<'s, 'm, 'ir> AliasCheck<'s, 'm, 'ir> {
     fn compute(draft: &Draft<'_, 's>, module: &'m Module<'ir>) -> Self {
         let mut escaped = ArenaVec::new_in(draft.scratch);
         escaped.resize(draft.stack_slot_count(), false);
+        // The draft does not change during this scan.
+        let mut origins = Addresses::new(draft, true, draft.scratch);
         let mut escape = |value| {
             if draft.value_type(value) == Type::Ptr
-                && let Base::Stack(slot) = location(draft, value, Type::Ptr).base
+                && let Base::Stack(slot) =
+                    location(draft, origins.origin(draft, value), Type::Ptr).base
             {
                 escaped[slot.index()] = true;
             }
@@ -422,46 +632,39 @@ struct Location {
     size:   u32,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+impl Location {
+    /// The offsets of the bytes the location covers, or `None` if its offset
+    /// is unknown or its end is past the range of `i64`: then it may share a
+    /// byte with anything in its object.
+    fn bytes(self) -> Option<std::ops::Range<i64>> {
+        let start = self.offset?;
+        Some(start..start.checked_add(i64::from(self.size))?)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Base {
     Stack(StackSlot),
     Global(GlobalId),
     Other(Value),
 }
 
-/// Follows pointer derivations iteratively. Variable or overflowing offsets
-/// retain the object identity but prevent range proofs. Unsupported pointer
-/// producers are opaque; their operand uses make any source slots escape.
-fn location(draft: &Draft<'_, '_>, addr: Value, ty: Type) -> Location {
-    let mut value = draft.resolve(addr);
-    let mut offset = Some(0_i64);
-    let base = loop {
-        let ValueDef::Result(inst) = draft.value_def(value) else {
-            break Base::Other(value);
-        };
-        match *draft.inst(inst) {
-            | InstData::StackAddr { slot } => break Base::Stack(slot),
-            | InstData::GlobalAddr { global } => break Base::Global(global),
-            | InstData::Binary {
-                opcode: Opcode::PtrAdd,
-                args: [base, delta],
-                ..
-            } => {
-                offset = match (offset, draft.constant(delta)) {
-                    | (Some(offset), Some(Constant::Int(Type::I64, bits))) =>
-                        u64::try_from(bits).ok().and_then(|bits| {
-                            offset.checked_add(i64::from_ne_bytes(bits.to_ne_bytes()))
-                        }),
-                    | _ => None,
-                };
-                value = draft.resolve(base);
-            },
-            | _ => break Base::Other(value),
-        }
+/// The object and offset a pointer with the origin `origin` addresses.
+/// Variable or overflowing offsets retain the object identity but prevent
+/// range proofs. Unsupported pointer producers are opaque; their operand
+/// uses make any source slots escape.
+fn location(draft: &Draft<'_, '_>, origin: Origin, ty: Type) -> Location {
+    let base = match draft.value_def(origin.root) {
+        | ValueDef::Result(inst) => match *draft.inst(inst) {
+            | InstData::StackAddr { slot } => Base::Stack(slot),
+            | InstData::GlobalAddr { global } => Base::Global(global),
+            | _ => Base::Other(origin.root),
+        },
+        | ValueDef::Param(..) => Base::Other(origin.root),
     };
     Location {
         base,
-        offset,
+        offset: origin.offset(),
         size: ty.bytes(),
     }
 }

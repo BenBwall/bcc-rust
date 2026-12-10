@@ -82,6 +82,7 @@ use crate::{
             Definition,
             DefinitionKind,
             FlexibleArray,
+            FunctionId,
             FunctionRecord,
             Inlining,
             Integer,
@@ -205,6 +206,22 @@ pub(super) struct Unit<'a, 'tu, 'ir> {
     /// that the LLVM back end emits as `available_externally` bodies
     /// ([`Unit::lower_plain_inline_bodies`]).
     plain_inline: ArenaSet<'a, usize>,
+    /// The IR function that holds the body of each function definition
+    /// declared for lowering, by its control identity: the private copy of
+    /// an inline definition, not the external function it stands in for.
+    /// A label's address names this function ([`Self::label_target`]).
+    bodies: ArenaMap<'a, FunctionId, FuncId>,
+    /// The function definitions with a label whose address is evaluated
+    /// (`LabelFacts::evaluated`); an address in an operand of `sizeof`
+    /// names no label. Static tables, of the function or of functions
+    /// nested in it, may hold those addresses, so its body has to be
+    /// emitted where its labels are named: it is no
+    /// `available_externally` copy, whose body the
+    /// back ends drop, and no inliner expands a function whose labels
+    /// have addresses anyway (GCC: "function can never be inlined because
+    /// it contains a computed goto"). GNU extension: GCC manual, "Labels
+    /// as Values".
+    addressed_labels: ArenaSet<'a, FunctionId>,
     /// Symbols whose entity names a visibility, which `-fvisibility=`
     /// leaves alone.
     pub(super) explicit_visibility: ArenaSet<'a, Symbol>,
@@ -305,12 +322,23 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
         }
         let mut functions = ArenaVec::with_capacity_in(self.sema.functions.len(), self.tables);
         let mut bodies = ArenaSet::with_hasher_in(rustc_hash::FxBuildHasher, self.tables);
+        let mut omitted = ArenaSet::with_hasher_in(rustc_hash::FxBuildHasher, self.tables);
         for record in self.declaration_order() {
-            if record
-                .binding
-                .is_some_and(|binding| !self.reachable.contains(&binding))
-                && !self.nested_reachable(record)
-            {
+            // A nested function is emitted with the body around it or not
+            // at all, `used` or not, as in GCC: its static objects may
+            // name that body's labels, so they go with it.
+            // GNU extension: GCC manual, "Nested Functions".
+            let emitted = if self.enclosing_function(record.scope).is_some() {
+                self.nested_reachable(record)
+            } else {
+                record
+                    .binding
+                    .is_none_or(|binding| self.reachable.contains(&binding))
+            };
+            if !emitted {
+                if let Some(binding) = record.binding {
+                    _ = omitted.insert(binding);
+                }
                 continue;
             }
             let mut func = self.declare_definition(record).unwrap_or_else(|error| {
@@ -325,6 +353,9 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
                     record.syntax.source_vectors,
                 ));
                 func = None;
+            }
+            if let Some(id) = func {
+                _ = self.bodies.insert(record.control.id, id);
             }
             functions.push((record, func));
         }
@@ -388,6 +419,11 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
             let Some(owner) = owners[binding.scope] else {
                 continue;
             };
+            // A `used` nested function that is not emitted reaches its
+            // static objects all the same.
+            if omitted.contains(&owner) {
+                continue;
+            }
             let name = self.symbol_name(owner);
             let initializer = self
                 .sema
@@ -504,7 +540,8 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
     }
 
     /// Lowers every plain inline-only definition without inline assembly,
-    /// attribute refusals or `noinline` as well, as a copy that nothing calls:
+    /// attribute refusals, `noinline` or address-taken labels
+    /// ([`Self::addressed_labels`]), as a copy that nothing calls:
     /// the LLVM back end emits it as the external function's
     /// `available_externally` body, as Clang does when it optimizes, so
     /// LLVM can expand calls where Clang does; the other back ends drop it.
@@ -517,6 +554,9 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
             let Some(binding) = record.binding else {
                 continue;
             };
+            if self.addressed_labels.contains(&record.control.id) {
+                continue;
+            }
             let refused = self
                 .sema
                 .symbols
@@ -651,8 +691,11 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
         // `available_externally` form. A symbol clash keeps the plain
         // private copy, as does a wrapper of its own symbol (glibc's
         // fortify wrappers before 2.40): as that body, its call to the
-        // symbol would call itself.
-        if let Ok(external) = self.function(binding) {
+        // symbol would call itself. So does a body with address-taken
+        // labels, which is never expanded ([`Self::addressed_labels`]).
+        if !self.addressed_labels.contains(&record.control.id)
+            && let Ok(external) = self.function(binding)
+        {
             let name = self.module.function(external).name;
             if !self.calls_own_symbol(binding, name) {
                 self.module.set_inline_copy_of(func, name);
@@ -2625,7 +2668,8 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
 
     /// The IR function and label of an address-taken C label: the label's
     /// position among its function's address-taken labels, which that
-    /// function's body numbers its IR labels by.
+    /// function's body numbers its IR labels by. The function is the one
+    /// that holds the definition's body.
     /// GNU extension: GCC "Labels as Values".
     fn label_target(
         &mut self,
@@ -2637,10 +2681,20 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
             self.sema.functions.get(facts.function.0).ok_or_else(|| {
                 LoweringError::missing("a label's function has no record", source)
             })?;
-        let binding = record
-            .binding
-            .ok_or_else(|| LoweringError::missing("a label's function has no binding", source))?;
-        let func = self.function(binding).map_err(|kind| at(kind, source))?;
+        // The function that holds the body, where the label is: an inline
+        // definition's private copy has it, and the external function the
+        // binding names has none (C99 §6.7.4p6, pp. 112-113; PDF
+        // pp. 124-125). A body lowered only as copies for its calls
+        // (`argument_pack.rs`) has no one function to name.
+        let func = match self.bodies.get(&facts.function) {
+            | Some(&func) => func,
+            | None => {
+                let binding = record.binding.ok_or_else(|| {
+                    LoweringError::missing("a label's function has no binding", source)
+                })?;
+                self.function(binding).map_err(|kind| at(kind, source))?
+            },
+        };
         let index = facts.address.ok_or_else(|| {
             LoweringError::missing("an addressed label has no address index", source)
         })?;
@@ -3033,6 +3087,14 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
     ) -> Result<Self, LoweringError> {
         let address_taken = address_taken::find(sema, tables)?;
         let addressed_functions = address_taken::addressed_functions(sema, tables);
+        let mut addressed_labels = ArenaSet::with_hasher_in(rustc_hash::FxBuildHasher, tables);
+        addressed_labels.extend(
+            sema.control
+                .labels
+                .iter()
+                .filter(|facts| facts.evaluated)
+                .map(|facts| facts.function),
+        );
         let mut module = Module::new(arena);
         module.set_target(target.triple(), types::data_layout(target));
         for (index, binding) in sema.bindings.iter().enumerate() {
@@ -3103,6 +3165,8 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
             next_name_suffix: ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, tables),
             private_bodies: ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, tables),
             plain_inline: ArenaSet::with_hasher_in(rustc_hash::FxBuildHasher, tables),
+            bodies: ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, tables),
+            addressed_labels,
             explicit_visibility: ArenaSet::with_hasher_in(rustc_hash::FxBuildHasher, tables),
             pack_functions,
             pack_copies: ArenaVec::new_in(tables),

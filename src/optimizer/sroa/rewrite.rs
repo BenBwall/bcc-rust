@@ -1,20 +1,23 @@
 //! Rewriting one planned component: new field slots, loads and stores moved
 //! to them, and copies and fills expanded field by field.
+//!
+//! A component's rewrite reads only the uses [`Uses`] filed under it, and
+//! the instructions it adds are placed by [`Placement`] when every
+//! component is done, so the pass costs the size of the function however
+//! many components it splits.
 
 use super::{
     MoveKind,
     Plan,
-    plan::{
-        Uses,
-        derive,
-    },
+    place::Placement,
+    plan::Uses,
 };
 use crate::{
     ir::{
         Align,
         Bits64,
-        Block,
         Entity,
+        Inst,
         InstData,
         InstFlags,
         Opcode,
@@ -27,43 +30,29 @@ use crate::{
         Constant,
         Draft,
     },
-    util::bump::ArenaVec,
+    util::bump::{
+        ArenaVec,
+        Bump,
+    },
 };
 
 /// Splits the component `plan` describes.
-pub(super) fn rewrite(draft: &mut Draft<'_, '_>, uses: &Uses<'_>, plan: &Plan<'_>) {
-    let fields = Fields::create(draft, plan);
-    let mut blocks = ArenaVec::new_in(draft.scratch);
-    blocks.extend(draft.alive_blocks());
-    move_accesses(draft, plan, &fields, &blocks);
-    for mv in &uses.moves {
-        if fields.local(mv.kind.slot()).is_some() {
-            expand(draft, plan, &fields, *mv);
-        }
+pub(super) fn rewrite(
+    draft: &mut Draft<'_, '_>,
+    uses: &Uses<'_>,
+    plan: &Plan<'_>,
+    fields: &mut Fields<'_>,
+    placement: &mut Placement<'_>,
+) {
+    fields.create(draft, plan, placement);
+    move_accesses(draft, uses, plan, fields, placement);
+    for &mv in uses.moves(plan.root) {
+        expand(draft, plan, fields, placement, mv);
     }
     // The split slots' addresses and offsets are unused now.
-    for &block in &blocks {
-        for index in 0..draft.block(block).insts.len() {
-            let inst = draft.block(block).insts[index];
-            if draft.is_removed(inst) || draft.inst_constant(inst).is_some() {
-                continue;
-            }
-            let slot = match *draft.inst(inst) {
-                | InstData::StackAddr { slot } => Some(slot),
-                | InstData::Binary {
-                    opcode: Opcode::PtrAdd,
-                    args: [base, _],
-                    ..
-                } => derive(draft, base).map(|(slot, _)| slot),
-                | _ => None,
-            };
-            if let Some(slot) = slot
-                && fields
-                    .local(slot)
-                    .is_some_and(|local| !plan.slots[local].retained)
-            {
-                draft.remove_inst(inst);
-            }
+    for &(slot, inst) in uses.addresses(plan.root) {
+        if !plan.slots[fields.local(slot).expect("planned")].retained {
+            draft.remove_inst(inst);
         }
     }
     for slot_plan in &plan.slots {
@@ -71,83 +60,62 @@ pub(super) fn rewrite(draft: &mut Draft<'_, '_>, uses: &Uses<'_>, plan: &Plan<'_
             draft.remove_stack_slot(slot_plan.slot);
         }
     }
+    fields.clear(plan);
 }
 
 /// Points every load of a planned slot, and every store to a split one, at
 /// the field's slot; a store to a retained slot also stores the shadow.
 fn move_accesses(
     draft: &mut Draft<'_, '_>,
+    uses: &Uses<'_>,
     plan: &Plan<'_>,
     fields: &Fields<'_>,
-    blocks: &[Block],
+    placement: &mut Placement<'_>,
 ) {
-    for &block in blocks {
-        let mut index = 0;
-        while index < draft.block(block).insts.len() {
-            let inst = draft.block(block).insts[index];
-            index += 1;
-            if draft.is_removed(inst) || draft.inst_constant(inst).is_some() {
-                continue;
-            }
-            let data = *draft.inst(inst);
-            let (InstData::Load { addr, .. }
-            | InstData::Store {
-                args: [_, addr], ..
-            }) = data
-            else {
-                continue;
-            };
-            let Some((slot, Some(offset))) = derive(draft, addr) else {
-                continue;
-            };
-            let Some(local) = fields.local(slot) else {
-                continue;
-            };
-            let offset = u32::try_from(offset).expect("the access is inside the slot");
-            let (field, field_align) = fields.address(plan, local, offset);
-            match data {
-                | InstData::Load {
+    for access in uses.accesses(plan.root) {
+        let inst = access.inst;
+        let local = fields.local(access.slot).expect("planned");
+        let (field, field_align) = fields.address(plan, local, access.offset);
+        match *draft.inst(inst) {
+            | InstData::Load {
+                ty,
+                flags,
+                align,
+                tag,
+                ..
+            } => draft.replace_inst(
+                inst,
+                InstData::Load {
                     ty,
                     flags,
                     align,
                     tag,
-                    ..
-                } => draft.replace_inst(
-                    inst,
-                    InstData::Load {
-                        ty,
-                        flags,
-                        align,
-                        tag,
-                        addr: field,
-                    },
-                ),
-                | InstData::Store {
-                    ty,
-                    args: [value, _],
-                    ..
-                } if plan.slots[local].retained => {
-                    _ = draft.add_inst(block, index, store(ty, field_align, value, field), None);
-                    index += 1;
+                    addr: field,
                 },
-                | InstData::Store {
+            ),
+            | InstData::Store {
+                ty,
+                args: [value, _],
+                ..
+            } if plan.slots[local].retained =>
+                placement.after(draft, inst, store(ty, field_align, value, field)),
+            | InstData::Store {
+                ty,
+                flags,
+                align,
+                tag,
+                args: [value, _],
+            } => draft.replace_inst(
+                inst,
+                InstData::Store {
                     ty,
                     flags,
                     align,
                     tag,
-                    args: [value, _],
-                } => draft.replace_inst(
-                    inst,
-                    InstData::Store {
-                        ty,
-                        flags,
-                        align,
-                        tag,
-                        args: [value, field],
-                    },
-                ),
-                | _ => unreachable!("matched above"),
-            }
+                    args: [value, field],
+                },
+            ),
+            | _ => unreachable!("an access is a load or a store"),
         }
     }
 }
@@ -155,7 +123,13 @@ fn move_accesses(
 /// Expands one `copy` or `fill` of the component field by field, keeping
 /// the instruction itself where it writes a retained slot's memory (or
 /// copies a retained slot's bytes out).
-fn expand(draft: &mut Draft<'_, '_>, plan: &Plan<'_>, fields: &Fields<'_>, mv: super::Move) {
+fn expand(
+    draft: &mut Draft<'_, '_>,
+    plan: &Plan<'_>,
+    fields: &Fields<'_>,
+    placement: &mut Placement<'_>,
+    mv: super::Move,
+) {
     let InstData::MemoryRange {
         align,
         args: [destination, source, _],
@@ -196,22 +170,19 @@ fn expand(draft: &mut Draft<'_, '_>, plan: &Plan<'_>, fields: &Fields<'_>, mv: s
     let mut constants = ArenaVec::with_capacity_in(moved.len(), draft.scratch);
     for &(relative, ty) in &moved {
         constants.push(match (mv.kind, memory_base) {
-            | (MoveKind::Fill { byte, .. }, _) => Some(fill_constant(draft, ty, byte)),
-            | (_, Some((_, base_offset, _))) if relative + base_offset != 0 => Some(
-                draft.add_constant(Constant::Int(Type::I64, u128::from(relative + base_offset))),
-            ),
+            | (MoveKind::Fill { byte, .. }, _) => Some(fill_constant(draft, placement, ty, byte)),
+            | (_, Some((_, base_offset, _))) if relative + base_offset != 0 =>
+                Some(placement.constant(
+                    draft,
+                    Constant::Int(Type::I64, u128::from(relative + base_offset)),
+                )),
             | _ => None,
         });
     }
-    let at = draft
-        .block(mv.block)
-        .insts
-        .iter()
-        .position(|&inst| inst == mv.inst)
-        .expect("the move is in its block");
     let mut cursor = Cursor {
-        block: mv.block,
-        at,
+        anchor: mv.inst,
+        start: placement.open_before(),
+        placement,
     };
     let keep = match mv.kind {
         | MoveKind::Copy { to, from } => {
@@ -283,15 +254,17 @@ fn expand(draft: &mut Draft<'_, '_>, plan: &Plan<'_>, fields: &Fields<'_>, mv: s
             retained(to.0)
         },
     };
+    cursor.finish();
     if !keep {
         draft.remove_inst(mv.inst);
     }
 }
 
-/// The new field slots of a component and their addresses.
-struct Fields<'s> {
+/// The new field slots of the component being rewritten and their
+/// addresses; one value serves every component in turn.
+pub(super) struct Fields<'s> {
     /// Each planned slot's position in the plan, by slot index; `u32::MAX`
-    /// for the others.
+    /// for the others, the slots the pass adds among them.
     local:     ArenaVec<'s, u32>,
     /// Each planned slot's first entry in `addresses`.
     starts:    ArenaVec<'s, u32>,
@@ -302,23 +275,30 @@ struct Fields<'s> {
 }
 
 impl<'s> Fields<'s> {
-    /// Adds the field slots and their `stack_addr`s at the top of the entry
-    /// block.
-    fn create(draft: &mut Draft<'_, 's>, plan: &Plan<'_>) -> Self {
-        let scratch = draft.scratch;
-        let mut fields = Self {
-            local:     ArenaVec::with_capacity_in(draft.stack_slot_count(), scratch),
-            starts:    ArenaVec::with_capacity_in(plan.slots.len(), scratch),
+    pub(super) fn new(draft: &Draft<'_, '_>, scratch: &'s Bump) -> Self {
+        let mut local = ArenaVec::with_capacity_in(draft.stack_slot_count(), scratch);
+        local.resize(draft.stack_slot_count(), u32::MAX);
+        Self {
+            local,
+            starts: ArenaVec::new_in(scratch),
             addresses: ArenaVec::new_in(scratch),
-            bases:     ArenaVec::with_capacity_in(plan.slots.len(), scratch),
-        };
-        fields.local.resize(draft.stack_slot_count(), u32::MAX);
+            bases: ArenaVec::new_in(scratch),
+        }
+    }
+
+    /// Adds the field slots of `plan` and their `stack_addr`s at the top of
+    /// the entry block.
+    fn create(
+        &mut self,
+        draft: &mut Draft<'_, '_>,
+        plan: &Plan<'_>,
+        placement: &mut Placement<'_>,
+    ) {
         for (position, slot_plan) in plan.slots.iter().enumerate() {
-            fields.local[slot_plan.slot.index()] =
+            self.local[slot_plan.slot.index()] =
                 u32::try_from(position).expect("fewer than 2^32 slots");
-            fields
-                .starts
-                .push(u32::try_from(fields.addresses.len()).expect("fewer than 2^32 fields"));
+            self.starts
+                .push(u32::try_from(self.addresses.len()).expect("fewer than 2^32 fields"));
             let data = draft.stack_slot(slot_plan.slot);
             for &(offset, ty) in &slot_plan.fields {
                 let align = align_at(data.align, offset);
@@ -326,17 +306,25 @@ impl<'s> Fields<'s> {
                     size: ty.bytes(),
                     align,
                 });
-                fields.addresses.push((stack_addr(draft, field), align));
+                self.addresses
+                    .push((stack_addr(draft, placement, field), align));
             }
-            fields.bases.push(
+            self.bases.push(
                 slot_plan
                     .retained
-                    .then(|| stack_addr(draft, slot_plan.slot)),
+                    .then(|| stack_addr(draft, placement, slot_plan.slot)),
             );
         }
-        // The new slots belong to no plan.
-        fields.local.resize(draft.stack_slot_count(), u32::MAX);
-        fields
+    }
+
+    /// Forgets the component `plan`, before the next one.
+    fn clear(&mut self, plan: &Plan<'_>) {
+        for slot_plan in &plan.slots {
+            self.local[slot_plan.slot.index()] = u32::MAX;
+        }
+        self.starts.clear();
+        self.addresses.clear();
+        self.bases.clear();
     }
 
     fn local(&self, slot: StackSlot) -> Option<usize> {
@@ -360,22 +348,23 @@ impl<'s> Fields<'s> {
     }
 }
 
-/// Where the expansion of a `copy` or `fill` inserts its instructions.
-struct Cursor {
-    block: Block,
-    at:    usize,
+/// Where the expansion of a `copy` or `fill` puts its instructions: before
+/// the instruction it expands.
+struct Cursor<'p, 's> {
+    placement: &'p mut Placement<'s>,
+    anchor:    Inst,
+    /// What [`Placement::open_before`] returned for its group.
+    start:     usize,
 }
 
-impl Cursor {
+impl Cursor<'_, '_> {
     fn insert(
         &mut self,
         draft: &mut Draft<'_, '_>,
         data: InstData,
         ty: Option<Type>,
     ) -> Option<Value> {
-        let result = draft.add_inst(self.block, self.at, data, ty);
-        self.at += 1;
-        result
+        self.placement.push_before(draft, self.anchor, data, ty)
     }
 
     /// `base` offset by `delta`, or `base` itself when there is no delta.
@@ -396,17 +385,15 @@ impl Cursor {
             | None => base,
         }
     }
+
+    /// Files the instructions inserted under the anchor.
+    fn finish(self) {
+        self.placement.close_before(self.anchor, self.start);
+    }
 }
 
-fn stack_addr(draft: &mut Draft<'_, '_>, slot: StackSlot) -> Value {
-    draft
-        .add_inst(
-            Draft::entry(),
-            0,
-            InstData::StackAddr { slot },
-            Some(Type::Ptr),
-        )
-        .expect("`stack_addr` has a result")
+fn stack_addr(draft: &mut Draft<'_, '_>, placement: &mut Placement<'_>, slot: StackSlot) -> Value {
+    placement.front(draft, InstData::StackAddr { slot }, Type::Ptr)
 }
 
 /// The alignment of the byte at `offset` in an object aligned to `align`.
@@ -424,7 +411,12 @@ fn align_at(align: Align, offset: u32) -> Align {
 }
 
 /// The value a `fill` with `byte` leaves in a field of type `ty`.
-fn fill_constant(draft: &mut Draft<'_, '_>, ty: Type, byte: u8) -> Value {
+fn fill_constant(
+    draft: &mut Draft<'_, '_>,
+    placement: &mut Placement<'_>,
+    ty: Type,
+    byte: u8,
+) -> Value {
     let splat = (0..ty.bytes()).fold(0_u128, |bits, _| bits << 8 | u128::from(byte));
     let constant = |opcode, bits| InstData::Const {
         opcode,
@@ -432,29 +424,23 @@ fn fill_constant(draft: &mut Draft<'_, '_>, ty: Type, byte: u8) -> Value {
         bits: Bits64::new(bits),
     };
     match ty {
-        | Type::Ptr => draft
-            .add_inst(
-                Draft::entry(),
-                0,
-                InstData::Nullary {
-                    opcode: Opcode::Null,
-                    ty,
-                },
-                Some(ty),
-            )
-            .expect("`null` has a result"),
-        | Type::F16 | Type::BF16 | Type::F32 | Type::F64 => draft
-            .add_inst(
-                Draft::entry(),
-                0,
-                constant(
-                    Opcode::Fconst,
-                    u64::try_from(splat).expect("at most eight bytes"),
-                ),
-                Some(ty),
-            )
-            .expect("`fconst` has a result"),
-        | _ => draft.add_constant(Constant::Int(ty, splat & ty.mask())),
+        | Type::Ptr => placement.front(
+            draft,
+            InstData::Nullary {
+                opcode: Opcode::Null,
+                ty,
+            },
+            ty,
+        ),
+        | Type::F16 | Type::BF16 | Type::F32 | Type::F64 => placement.front(
+            draft,
+            constant(
+                Opcode::Fconst,
+                u64::try_from(splat).expect("at most eight bytes"),
+            ),
+            ty,
+        ),
+        | _ => placement.constant(draft, Constant::Int(ty, splat & ty.mask())),
     }
 }
 

@@ -3124,6 +3124,17 @@ The first `&&` of a label numbers it among its function's address-taken labels:
 `LabelFacts::address` holds each position, and `ControlFacts::label_address`
 maps every `&&label` expression to its `LabelId`. Lowering uses the position as
 the IR label number, so static initializers lowered before the body agree.
+`LabelFacts::evaluated` says whether some `&&label` naming the label is
+evaluated (2026-12-10): each use records its `sizeof` and reference contexts,
+resolved at the end of the unit as references are, so `sizeof(&&a)` takes no
+address and lowering treats the function as it would without it.
+A GNU nested function names a label of a function around it that
+`__label__` declares (2026-12-10): the label is numbered among the
+address-taken labels of the function it belongs to, not of the nested
+function that writes `&&`, so that function's computed gotos are checked
+against it and reach it. Without `__label__` the name is a label of the
+nested function, and one never defined there is `UndefinedLabel`, GCC's
+"label used but not defined".
 
 `goto *e` records a jump to `ControlTarget::IndirectGoto(function)` with an
 empty transition (like Clang, it releases no VLA storage it leaves) and
@@ -3145,7 +3156,8 @@ preorder, are collected once, so the work is O(gotos + labels) plus one check
 per goto and protected label; plain dispatch tables need no pairwise check
 at all.
 
-`&&a - &&b` for two labels of one function is `ConstantClass::LabelDifference`:
+`&&a - &&b` for two labels of one function, in that function or in a nested
+function that sees both, is `ConstantClass::LabelDifference`:
 a constant with no folded value whose two labels `ControlFacts::label_difference`
 retains. It survives parentheses and conversions to an integer of 32 to 64
 bits no wider than the converted value, which static initializers accept
