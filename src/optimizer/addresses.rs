@@ -135,11 +135,6 @@ impl<'s> Addresses<'s> {
         }
     }
 
-    /// Forgets every origin, for a draft that changed.
-    pub(super) fn forget(&mut self) {
-        self.known.fill(None);
-    }
-
     /// The base of the `ptr_add` that defines `value` and the constant it
     /// adds (`None` for a variable one), or `None` if `value` is a root.
     fn step(&self, draft: &Draft<'_, '_>, value: Value) -> Option<(Value, Option<Sum>)> {
