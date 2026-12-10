@@ -231,6 +231,42 @@ mod tests {
         }
     }
 
+    /// A `used` nested function goes with the body around it, as in GCC,
+    /// which emits neither for an inline definition without an external
+    /// one (C99 §6.7.4p6) or, when it optimizes, for an unused static
+    /// function. Emitted alone, its static table named a label of the
+    /// bodiless function ("@p.t: label 0 does not exist").
+    #[test]
+    fn a_used_nested_function_goes_with_the_body_around_it() {
+        let nested = "(void) { __label__ a; __attribute__((used)) void *p(void) { static void \
+                      *const t = &&a; return t; } a: return 0; }\nint main(void) { return 0; }\n";
+        for definition in ["inline int f", "static int f"] {
+            let source = format!("{definition}{nested}");
+            for flags in [
+                &["--emit=ir", "--opt=none"][..],
+                &["--emit=ir", "--opt=bcc"],
+                &["--emit=llvm", "-O0"],
+                &["--emit=llvm", "-O2"],
+                &["--emit=asm", "--backend=native"],
+                &["--emit=asm", "--target=wasm32-wasip1"],
+                &["--interpret"],
+            ] {
+                let output = check(&[&[GCC, "-std=gnu11"][..], flags].concat(), &source);
+                assert_eq!(
+                    output.status.code(),
+                    Some(0),
+                    "{definition} {flags:?}: {}",
+                    text(&output.stderr)
+                );
+                if flags == ["--emit=ir", "--opt=none"] {
+                    let module = text(&output.stdout);
+                    assert!(!module.contains("@p"), "{definition}\n{module}");
+                    assert!(!module.contains("blockaddress("), "{definition}\n{module}");
+                }
+            }
+        }
+    }
+
     /// An inline definition and the external definition another unit
     /// supplies, compiled and linked as GCC links them: the program calls
     /// one of the two bodies, and both jump through the addresses their

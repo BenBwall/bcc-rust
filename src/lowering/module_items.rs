@@ -316,12 +316,23 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
         }
         let mut functions = ArenaVec::with_capacity_in(self.sema.functions.len(), self.tables);
         let mut bodies = ArenaSet::with_hasher_in(rustc_hash::FxBuildHasher, self.tables);
+        let mut omitted = ArenaSet::with_hasher_in(rustc_hash::FxBuildHasher, self.tables);
         for record in self.declaration_order() {
-            if record
-                .binding
-                .is_some_and(|binding| !self.reachable.contains(&binding))
-                && !self.nested_reachable(record)
-            {
+            // A nested function is emitted with the body around it or not
+            // at all, `used` or not, as in GCC: its static objects may
+            // name that body's labels, so they go with it.
+            // GNU extension: GCC manual, "Nested Functions".
+            let emitted = if self.enclosing_function(record.scope).is_some() {
+                self.nested_reachable(record)
+            } else {
+                record
+                    .binding
+                    .is_none_or(|binding| self.reachable.contains(&binding))
+            };
+            if !emitted {
+                if let Some(binding) = record.binding {
+                    _ = omitted.insert(binding);
+                }
                 continue;
             }
             let mut func = self.declare_definition(record).unwrap_or_else(|error| {
@@ -401,6 +412,11 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
             let Some(owner) = owners[binding.scope] else {
                 continue;
             };
+            // A `used` nested function that is not emitted reaches its
+            // static objects all the same.
+            if omitted.contains(&owner) {
+                continue;
+            }
             let name = self.symbol_name(owner);
             let initializer = self
                 .sema

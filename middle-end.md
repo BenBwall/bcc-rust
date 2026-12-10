@@ -2600,8 +2600,9 @@ an address-taken label is never an `available_externally` copy
 an ordinary internal function that its direct calls call, and a plain
 inline-only one is not lowered for LLVM's inliner, which expands no function
 whose labels have addresses (GCC: "function can never be inlined because it
-contains a computed goto"). The nested functions of an inline definition
-whose body is not lowered are not lowered either (2026-12-10).
+contains a computed goto"). The nested functions of a definition whose body
+is not lowered are not lowered either, `used` ones included, as GCC emits
+none: their static tables would name labels of no body (2026-12-10).
 
 **Evidence.** The conformance reproducer `computed_goto_table.c` interprets
 and runs natively in every arm. Of the 18 GCC 15.2.0 execute sources that use
