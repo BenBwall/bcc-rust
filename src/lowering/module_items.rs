@@ -2649,6 +2649,9 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
         }
         let (func, target) = self.label_target(label, source)?;
         let size = self.pointer_bytes();
+        // The relocation fills every byte: a pointer has four or eight.
+        let zeros = [0_u8; 8];
+        let bytes = if size < 8 { &zeros[..4] } else { &zeros[..] };
         let name = self.unique_name(".label");
         let global = self.module.declare_global(
             name,
@@ -2663,7 +2666,7 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
         self.module.define_global(
             global,
             GlobalInit::Bytes {
-                bytes:       &[0; 8][..size as usize],
+                bytes,
                 relocations: &[Relocation {
                     offset: 0,
                     target: RelocationTarget::Label {
