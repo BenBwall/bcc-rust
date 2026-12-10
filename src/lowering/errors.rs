@@ -513,11 +513,10 @@ impl ToDiagnostic for LoweringError {
             | LoweringErrorKind::BuiltinFeature { .. } => explanation
                 .label("called here")
                 .note("a function may use only the instructions its target features allow"),
-            | LoweringErrorKind::NeverInlined(_) => explanation
-                .label("declared always_inline")
-                .note(
-                    "the builtins read and reload the registers of the function's own call, \
-                     which a copy expanded into a caller does not have",
+            | LoweringErrorKind::NeverInlined(_) =>
+                explanation.label("declared always_inline").note(
+                    "the builtins read and reload the registers of the function's own call, which \
+                     a copy expanded into a caller does not have",
                 ),
             | LoweringErrorKind::InvalidArgumentPack(_) => explanation
                 .label("no call supplies the anonymous arguments here")

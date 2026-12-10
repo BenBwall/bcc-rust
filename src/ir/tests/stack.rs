@@ -347,19 +347,16 @@ block0(v0: ptr):
         emit(void),
         Err(EmitError::ApplyReturnVoid("leave").to_string())
     );
-    assert!(
-        emit(unprototyped).unwrap_err().starts_with(
-            "not yet supported by the LLVM back end: __builtin_apply_args in a function without \
-             a prototype (@wrap)"
-        )
-    );
+    assert!(emit(unprototyped).unwrap_err().starts_with(
+        "not yet supported by the LLVM back end: __builtin_apply_args in a function without a \
+         prototype (@wrap)"
+    ));
     assert!(emit(void).unwrap_err().starts_with(
         "not yet supported by the LLVM back end: __builtin_return in a function returning void \
          (@leave)"
     ));
     // With a prototype, and with a result, both are emitted.
     assert_eq!(emit(&unprototyped.replace(" unprototyped", "")), Ok(()));
-    let typed = void
-        .replace("(ptr) internal", "(ptr) -> f64 internal");
+    let typed = void.replace("(ptr) internal", "(ptr) -> f64 internal");
     assert_eq!(emit(&typed), Ok(()));
 }

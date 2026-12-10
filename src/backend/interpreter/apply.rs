@@ -7,11 +7,11 @@
 //! each parameter and variadic argument goes to its register's word, or
 //! into an object standing for the stack arguments, whose address is the
 //! block's first word. A frame `apply` pushed has the block it was entered
-//! with instead, copied at the call. `apply` reads each parameter of the callee's own
-//! signature from the block the same way and pushes its frame; a variadic
-//! callee's `va_list` areas are the block's register words and the rest of
-//! the stack object. When that frame returns, its result goes to the words
-//! of a fresh result block, which `apply_return` reads back by the
+//! with instead, copied at the call. `apply` reads each parameter of the
+//! callee's own signature from the block the same way and pushes its frame; a
+//! variadic callee's `va_list` areas are the block's register words and the
+//! rest of the stack object. When that frame returns, its result goes to the
+//! words of a fresh result block, which `apply_return` reads back by the
 //! returning function's signature.
 //!
 //! What a machine would read and the interpreter cannot: a register that

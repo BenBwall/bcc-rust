@@ -271,6 +271,10 @@ pub(crate) struct Module<'ir> {
 
 /// A function of a module. It is defined if it has a body.
 #[derive(Debug)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Each flag is an independent fact about the function."
+)]
 pub(crate) struct Function<'ir> {
     pub(crate) name:               &'ir str,
     pub(crate) signature:          SigId,

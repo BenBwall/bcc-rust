@@ -324,8 +324,8 @@ pub(crate) enum EmitError<'m> {
     /// block, which may hold any callee's result, would not be reloaded.
     #[error(
         "not yet supported by the LLVM back end: __builtin_return in a function returning void \
-         (@{0}), whose return LLVM IR gives no registers; declare the result type the block \
-         holds or compile with --backend=native"
+         (@{0}), whose return LLVM IR gives no registers; declare the result type the block holds \
+         or compile with --backend=native"
     )]
     ApplyReturnVoid(&'m str),
     /// Two relocations of a global share bytes; the verifier only checks

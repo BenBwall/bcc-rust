@@ -3162,18 +3162,18 @@ int main(void) { printf(" %d\n", down(0)); return 0; }
     /// What the review of GCC's untyped calls found, each as GCC 13
     /// behaves:
     ///
-    /// - A forwarder of a forwarder hands on every register and stack
-    ///   argument it was entered with, the anonymous ones too, through a
-    ///   wrapper that names none of them (the interpreter kept only the
-    ///   first hop's).
-    /// - `__builtin_apply_args` evaluates arguments and ignores their values.
+    /// - A forwarder of a forwarder hands on every register and stack argument
+    ///   it was entered with, the anonymous ones too, through a wrapper that
+    ///   names none of them (the interpreter kept only the first hop's).
+    /// - `__builtin_apply_args` evaluates arguments, however many, and ignores
+    ///   their values.
     /// - `__builtin_apply`'s byte count converts as a `size_t` argument: a
     ///   pointer is `-Wint-conversion`'s to refuse or allow.
     /// - A function defined without a prototype forwards what its caller
-    ///   passed, and a `void` function returns the registers of the block:
-    ///   the native back end does both, and the LLVM back end, which can
-    ///   read only a function's own parameters and return only its own
-    ///   type, refuses both by name instead of forwarding zeros.
+    ///   passed, and a `void` function returns the registers of the block: the
+    ///   native back end does both, and the LLVM back end, which can read only
+    ///   a function's own parameters and return only its own type, refuses both
+    ///   by name instead of forwarding zeros.
     /// - An emitted `always_inline` function with `__builtin_apply_args` or
     ///   `__builtin_return` is GCC's error.
     /// - Two objects built through LLVM link to one copy of the routine.
@@ -3198,9 +3198,16 @@ static long inner(int n, ...) { FORWARD(target); }
 static long plain(int n) { FORWARD(inner); }
 static long outer(int n, ...) { FORWARD(PLAIN); }
 static int counter;
-static int extra(void) { (void)__builtin_apply_args(++counter, "ignored", 1.5); return counter; }
+struct wide { long words[9]; };
+static int bump(void) { return ++counter; }
+static int extra(struct wide w, int *p) {
+  (void)__builtin_apply_args(bump(), bump(), bump(), bump(), bump(), bump(), bump(), w, p, extra,
+                             "ignored", 1.5f, (char)1);
+  return counter;
+}
 int main(void) {
-  printf("%ld %d\n", outer(1, 23L, 4.0, 1L, 2L, 3L, 4L, 5L, 6L), extra());
+  struct wide w = {{0}};
+  printf("%ld %d\n", outer(1, 23L, 4.0, 1L, 2L, 3L, 4L, 5L, 6L), extra(w, &counter));
 }
 "#;
         const NO_PROTOTYPE: &str = r#"
@@ -3230,16 +3237,14 @@ int main(void) {
   printf("%.1f\n", p());
 }
 "#;
-        const POINTER_SIZE: &str = "int printf(const char *, ...);\nstatic int one(void) { \
-                                    return 1; }\nstatic int f(void *p) { \
-                                    __builtin_return(__builtin_apply((void (*)())one, \
-                                    __builtin_apply_args(), p)); }\nint main(void) { \
-                                    printf(\"%d\\n\", f(0)); }\n";
-        const ALWAYS_INLINE: &str = "static int f(int a) { return a + 1; }\nstatic inline \
-                                     __attribute__((always_inline)) int g(int a) {\n  \
-                                     __builtin_return(__builtin_apply((void (*)())f, \
-                                     __builtin_apply_args(), 0));\n}\nint main(void) { return \
-                                     g(2); }\n";
+        const POINTER_SIZE: &str =
+            "int printf(const char *, ...);\nstatic int one(void) { return 1; }\nstatic int \
+             f(void *p) { __builtin_return(__builtin_apply((void (*)())one, \
+             __builtin_apply_args(), p)); }\nint main(void) { printf(\"%d\\n\", f(0)); }\n";
+        const ALWAYS_INLINE: &str =
+            "static int f(int a) { return a + 1; }\nstatic inline __attribute__((always_inline)) \
+             int g(int a) {\n  __builtin_return(__builtin_apply((void (*)())f, \
+             __builtin_apply_args(), 0));\n}\nint main(void) { return g(2); }\n";
         let linux = [
             "--target=x86_64-unknown-linux-gnu",
             "--compiler-identity=gcc",
@@ -3252,7 +3257,7 @@ int main(void) {
                 let output = bcc(source, &[&linux[..], &["--interpret", opt]].concat());
                 assert_eq!(
                     (output.status.code(), text(&output.stdout).as_str()),
-                    (Some(0), "20955 1\n"),
+                    (Some(0), "20955 7\n"),
                     "{opt}: {}",
                     text(&output.stderr)
                 );
@@ -3300,8 +3305,8 @@ int main(void) {
             ),
             (
                 VOID_RETURN,
-                "not yet supported by the LLVM back end: __builtin_return in a function \
-                 returning void (@wrap)",
+                "not yet supported by the LLVM back end: __builtin_return in a function returning \
+                 void (@wrap)",
             ),
         ] {
             let refused = bcc(source, &[&linux[..], &["--emit=llvm"]].concat());
@@ -3334,7 +3339,7 @@ int main(void) {
         for flags in native {
             // The hop through a wrapper that names one parameter: the
             // registers themselves.
-            assert_eq!(run(&every_hop, flags), "20955 1\n", "{flags:?}");
+            assert_eq!(run(&every_hop, flags), "20955 7\n", "{flags:?}");
             assert_eq!(run(NO_PROTOTYPE, flags), "42 3\n", "{flags:?}");
             assert_eq!(run(VOID_RETURN, flags), "12.5\n", "{flags:?}");
         }
@@ -3343,7 +3348,7 @@ int main(void) {
             &["--llvm-opt=O2"][..],
             &["--opt=bcc", "--llvm-opt=O2"][..],
         ] {
-            assert_eq!(run(&variadic_hops, flags), "20955 1\n", "{flags:?}");
+            assert_eq!(run(&variadic_hops, flags), "20955 7\n", "{flags:?}");
         }
         // Two objects through LLVM: the linker keeps one group, so the
         // routine's second x87 store (`fstpt 48(%r12)`) is there once.
@@ -3351,13 +3356,18 @@ int main(void) {
         for (object, name) in objects.iter().zip(["main", "other"]) {
             let source = format!(
                 "static long twice(long a) {{ return 2 * a; }}\nlong {name}_forward(long a) {{ \
-                 __builtin_return(__builtin_apply((void (*)())twice, __builtin_apply_args(), \
-                 0)); }}\nlong other_forward(long);\nint {name}(void) {{ return \
-                 {name}_forward(4) + other_forward(1) != 10; }}\n"
+                 __builtin_return(__builtin_apply((void (*)())twice, __builtin_apply_args(), 0)); \
+                 }}\nlong other_forward(long);\nint {name}(void) {{ return {name}_forward(4) + \
+                 other_forward(1) != 10; }}\n"
             );
             let built = bcc(
                 &source,
-                &["--compiler-identity=gcc", "-c", "-o", object.to_str().unwrap()],
+                &[
+                    "--compiler-identity=gcc",
+                    "-c",
+                    "-o",
+                    object.to_str().unwrap(),
+                ],
             );
             assert!(built.status.success(), "{}", text(&built.stderr));
         }
@@ -3370,9 +3380,12 @@ int main(void) {
         let output = run_native(&mut Command::new(&executable)).unwrap();
         assert_eq!(output.status.code(), Some(0));
         let bytes = std::fs::read(&executable).unwrap();
-        let store = [0x41, 0xdb, 0x7c, 0x24, 0x30];
+        let store = [0x41, 0xDB, 0x7C, 0x24, 0x30];
         assert_eq!(
-            bytes.windows(store.len()).filter(|&code| code == store).count(),
+            bytes
+                .windows(store.len())
+                .filter(|&code| code == store)
+                .count(),
             1
         );
         for file in objects.iter().chain([&executable]) {

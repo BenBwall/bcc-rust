@@ -638,6 +638,10 @@ fn parse_code_features<'t>(cursor: &mut Cursor<'_, 't>) -> Result<CodeFeatures, 
     Ok(target)
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Each flag is an independent keyword of the header."
+)]
 struct FunctionHeader<'t, 's> {
     name:               Token<'t>,
     signature:          Signature<'s>,

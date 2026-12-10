@@ -705,10 +705,7 @@ function @target(i64 noundef, f64 noundef) -> i64 external
             false,
         ),
         ("long wrap() { return 0; }", false),
-        (
-            "long wrap(void *p) { __builtin_return(p); }",
-            false,
-        ),
+        ("long wrap(void *p) { __builtin_return(p); }", false),
     ] {
         let text =
             lower_with(definition, gcc(Target::LinuxGnu)).unwrap_or_else(|e| panic!("{e:?}"));
@@ -738,12 +735,14 @@ function @target(i64 noundef, f64 noundef) -> i64 external
                 "{body}: {errors:?}"
             );
         } else {
-            assert!(result.is_ok(), "{body}: {result:?}");
+            let text = result.unwrap_or_else(|errors| panic!("{body}: {errors:?}"));
+            assert!(text.contains("apply v"), "{text}");
         }
     }
     // A function nothing emits is not refused, as GCC drops it unread.
     let unused = format!("static {always} void *g(void *p) {{ __builtin_return(p); }}");
-    assert!(lower_with(&unused, gcc(Target::LinuxGnu)).is_ok());
+    let text = lower_with(&unused, gcc(Target::LinuxGnu)).unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(!text.contains("apply_return"), "{text}");
     for target in [Target::WindowsGnu, Target::WindowsMsvc, Target::Wasm32Wasi] {
         for call in [
             "__builtin_apply_args()",
