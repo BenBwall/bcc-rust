@@ -316,6 +316,141 @@ mod tests {
         }
     }
 
+    /// What `global_register_asm.c` prints with `-DBORROW`; without it the
+    /// program prints the first six lines.
+    fn asm_expected(borrow: bool) -> String {
+        let all = text(&std::fs::read(fixture("global_register_asm.expected")).unwrap());
+        if borrow {
+            return all;
+        }
+        all.lines().take(6).flat_map(|line| [line, "\n"]).collect()
+    }
+
+    /// A global register variable that is an `asm` operand is its
+    /// register, and a local register variable in the register shares it,
+    /// through LLVM and natively. In `%rbx` the constraint `b` names the
+    /// variable's register for other values, and the variable keeps its
+    /// value over the statement, as with GCC.
+    #[test]
+    fn asm_statements_bind_and_preserve_the_variables() {
+        if !linux() {
+            eprintln!("skipping: the program runs on x86-64 Linux");
+            return;
+        }
+        let source = fixture("global_register_asm.c");
+        for flags in [
+            &["-O0"][..],
+            &["-O2"],
+            &["--backend=llvm", "--opt=bcc", "--llvm-opt=O2"],
+            &["--backend=native"],
+            &["--backend=native", "--opt=bcc"],
+            &["--backend=native", "-O2"],
+        ] {
+            assert_eq!(
+                built_and_run(&[&source], flags),
+                asm_expected(false),
+                "{flags:?}"
+            );
+        }
+        for flags in [
+            &["--backend=native"][..],
+            &["--backend=native", "--opt=bcc"],
+            &["--backend=native", "-O2"],
+        ] {
+            assert_eq!(
+                built_and_run(&["-DBORROW", &source], flags),
+                asm_expected(true),
+                "{flags:?}"
+            );
+        }
+    }
+
+    /// The host GCC prints the expected output of the assembly program at
+    /// `-O0` and `-O2`, in `%r12` and in `%rbx`.
+    #[test]
+    fn the_asm_programs_expected_output_is_gccs() {
+        if !linux() {
+            return;
+        }
+        let source = fixture("global_register_asm.c");
+        for (flags, borrow) in [
+            (&["-O0"][..], false),
+            (&["-O2"], false),
+            (&["-O0", "-DBORROW"], true),
+            (&["-O2", "-DBORROW"], true),
+        ] {
+            let executable = temporary("asm-reference.exe");
+            let built = Command::new("gcc")
+                .args(["-std=gnu17", "-w"])
+                .args(flags)
+                .arg(&source)
+                .arg("-o")
+                .arg(&executable)
+                .output();
+            match built {
+                | Ok(output) if output.status.success() => {},
+                | _ => {
+                    eprintln!("skipping: no host GCC builds the fixture");
+                    return;
+                },
+            }
+            let run = run_native(&mut Command::new(&executable)).unwrap();
+            assert_eq!(text(&run.stdout), asm_expected(borrow), "gcc {flags:?}");
+            std::fs::remove_file(executable).unwrap();
+        }
+    }
+
+    /// Statements GCC 13.3 does not settle: it never finishes compiling a
+    /// statement with goto labels that borrows a fixed register, where bcc
+    /// keeps the variable as it does without the labels, and its `-O0` and
+    /// `-O2` disagree after a clobber of the register, where bcc reads what
+    /// the template left there, as `-O0` does. Natively, since `b` names
+    /// `%rbx`.
+    #[test]
+    fn goto_labels_and_clobbers_keep_the_registers_meaning() {
+        if !linux() {
+            eprintln!("skipping: the program runs on x86-64 Linux");
+            return;
+        }
+        let path = temporary("goto.c");
+        std::fs::write(
+            &path,
+            "int printf(const char *, ...);
+             register long x asm(\"rbx\");
+             __attribute__((noinline)) static void clobber(void) {
+               asm volatile(\"mov $12, %%rbx\" : : : \"rbx\");
+             }
+             int main(void) {
+               long saved = x, out = 0, in = 4;
+               x = 10;
+               asm goto(\"lea 7(%1), %0; jmp %l[taken]\" : \"=b\"(out) : \"b\"(in) : : taken);
+               out = -1;
+             taken:
+               printf(\"%ld %ld\\n\", x, out);
+               asm goto(\"mov $5, %%rbx; jmp %l[next]\" : : : \"rbx\" : next);
+             next:
+               printf(\"%ld\\n\", x);
+               clobber();
+               printf(\"%ld\\n\", x);
+               x = saved;
+               return 0;
+             }\n",
+        )
+        .unwrap();
+        for flags in [
+            &["--backend=native"][..],
+            &["--backend=native", "--opt=bcc"],
+            &["--backend=native", "-O2"],
+        ] {
+            assert_eq!(
+                built_and_run(&[path.to_str().unwrap()], flags),
+                "10 11\n5\n12\n",
+                "{flags:?}"
+            );
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+
     /// A register variable in `%rsp` reads the stack pointer on every arm,
     /// the interpreter's included: never null and lower in the callee, and
     /// in the interpreter aligned to 16 bytes (compiled code aligns it

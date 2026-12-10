@@ -115,6 +115,38 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
             .ok_or_else(|| LoweringError::unsupported(Construct::GlobalRegisterVariable, source))
     }
 
+    /// The register a GNU local register variable shares with a global
+    /// register variable of the unit, if `binding` is one: GCC keeps both
+    /// in the register, so each reads what the other was assigned (GCC 13.3
+    /// at `-O0` and `-O2`). One of a type the register cannot hold is
+    /// refused.
+    /// GNU extension: GCC manual, "Local Register Variables".
+    pub(super) fn shared_register(
+        &self,
+        binding: usize,
+        source: SourceVectors,
+    ) -> Result<Option<u8>, LoweringError> {
+        let Some(RegisterVariable::General(register)) =
+            self.unit.sema.entities.register_variable(binding)
+        else {
+            return Ok(None);
+        };
+        if !self.unit.module.fixed_registers().contains(register) {
+            return Ok(None);
+        }
+        let ty = self.unit.sema.bindings[binding].ty;
+        match self
+            .unit
+            .global_register(RegisterVariable::General(register), ty)
+        {
+            | Some(Place::Register(register)) => Ok(Some(register)),
+            | _ => Err(LoweringError::unsupported(
+                Construct::SharedRegisterVariable,
+                source,
+            )),
+        }
+    }
+
     /// The value of a register variable of representation `representation`
     /// in the stack pointer: `%rsp` as the instruction finds it, which is
     /// no saved stack state (`stacksave` is one, and the interpreter's is

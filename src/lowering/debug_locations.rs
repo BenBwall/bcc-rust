@@ -342,7 +342,7 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
         let place = match local {
             | Local::Slot(slot) => VariablePlace::Slot(slot),
             | Local::Address(address) => VariablePlace::Address(address),
-            | Local::Variable(_) | Local::StackPointer => return,
+            | Local::Variable(_) | Local::StackPointer | Local::Register(_) => return,
         };
         if let Some(location) = self.debug_location(vector) {
             self.draft.declared.push(DeclaredVariable {

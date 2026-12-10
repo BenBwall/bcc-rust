@@ -784,6 +784,96 @@ fn a_nonlocal_goto_carries_the_global_registers() {
     );
 }
 
+/// A global register variable that is an `asm` operand is its register,
+/// as an input, an output and both, so the operand's constraint names the
+/// register alone; a constraint that excludes the register takes a copy.
+/// A fixed register a constraint names for another value is borrowed:
+/// read before the statement and written back after it, also with goto
+/// labels, as GCC 13.3 keeps the variable's value. A local register
+/// variable in the register is the same register.
+/// GNU extension: GCC manual, "Global Register Variables".
+#[test]
+fn asm_operands_respect_the_global_registers() {
+    use crate::configuration::{
+        CompilerConfiguration,
+        CompilerIdentity,
+    };
+    let gcc = CompilerConfiguration::default().with_compiler_identity(CompilerIdentity::Gcc);
+    let function = |body: &str| {
+        let source = format!(
+            "register long x __asm__(\"rbx\");
+             register long y __asm__(\"r12\");
+             long f(long in) {{ long out = 0; {body} return out; }}"
+        );
+        lower_with(&source, gcc).unwrap()
+    };
+    // The variable is `%rbx` (`{rbx}` in LLVM's spelling of the IR's
+    // constraint), read for the input and assigned from the output.
+    let bound = function("__asm__(\"incq %0\" : \"+r\"(x));");
+    assert!(
+        bound.contains("out \"{rbx}\" i64") && !bound.contains("out \"r\""),
+        "{bound}"
+    );
+    assert_eq!(bound.matches("x86.read_register 3").count(), 1, "{bound}");
+    assert_eq!(bound.matches("x86.write_register 3").count(), 1, "{bound}");
+    let input = function("__asm__(\"mov %1, %0\" : \"=r\"(out) : \"r\"(y));");
+    assert!(input.contains("in \"{r12}\" i64"), "{input}");
+    assert!(!input.contains("x86.write_register"), "{input}");
+    // `%rax` cannot be the variable in `%rbx`: a copy, in and out.
+    let copied = function("__asm__(\"incq %0\" : \"+a\"(x));");
+    assert!(
+        copied.contains("out \"{rax}\" i64") && !copied.contains("{rbx}"),
+        "{copied}"
+    );
+    // An input tied to the output needs its register, which another
+    // input holds as the variable: the output takes a free register.
+    let displaced = function("__asm__(\"addq %1, %0\" : \"=r\"(y) : \"r\"(y), \"0\"(in));");
+    assert!(
+        displaced.contains("(out \"r\" i64") && displaced.contains("in \"{r12}\" i64"),
+        "{displaced}"
+    );
+    // `b` for another value borrows `%rbx`.
+    for body in [
+        "__asm__ volatile(\"mov $11, %0\" : \"=b\"(out));",
+        "__asm__ volatile(\"nop\" : : \"b\"(in));",
+        "__asm__ goto(\"jmp %l1\" : : \"b\"(in) : : done); done:;",
+        "__asm__ volatile(\"nop\" : : \"b\"(y));",
+    ] {
+        let text = function(body);
+        let saved = text.find("x86.read_register 3").expect(body);
+        let statement = text.find("asm ").expect(body);
+        let restored = text.find("x86.write_register 3").expect(body);
+        assert!(saved < statement && statement < restored, "{body}\n{text}");
+    }
+    // A clobber is the template's own assignment: nothing is restored.
+    let clobbered = function("__asm__ volatile(\"mov $11, %%rbx\" : : : \"rbx\");");
+    assert!(!clobbered.contains("x86.write_register"), "{clobbered}");
+    // The local variable shares the register with the global one.
+    let shared = function(
+        "register long t __asm__(\"r12\") = in; t = t + 1;
+         __asm__(\"incq %0\" : \"+r\"(t)); out = t;",
+    );
+    assert!(shared.contains("out \"{r12}\" i64"), "{shared}");
+    assert_eq!(
+        shared.matches("x86.write_register 12").count(),
+        3,
+        "{shared}"
+    );
+    assert!(!shared.contains("x86.read_register 3"), "{shared}");
+    let errors = lower_with(
+        "register long y __asm__(\"r12\");
+         double f(void) { register double t __asm__(\"r12\") = 1; return t; }",
+        gcc,
+    )
+    .expect_err("a floating local in a fixed register");
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("a local register variable other than an integer")),
+        "{errors:?}"
+    );
+}
+
 /// An address of a global register variable taken before the declaration
 /// that names its register, which semantic analysis cannot reject yet, is
 /// refused by name (GCC 13.3 reports an internal error): no global and no

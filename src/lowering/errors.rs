@@ -173,6 +173,9 @@ pub(crate) enum Construct {
     /// The address of a GNU global register variable, taken before the
     /// declaration that gives the variable its register.
     RegisterVariableAddress,
+    /// A GNU local register variable that is no integer or pointer of at
+    /// most 64 bits, in a register a global register variable has.
+    SharedRegisterVariable,
     /// An `asm` operand that is a GNU local register variable whose
     /// register its constraint cannot take or lowering cannot place it in.
     RegisterVariableOperand,
@@ -301,6 +304,9 @@ impl Construct {
             | Self::RegisterVariableAddress =>
                 "the address of a global register variable, taken before the declaration that \
                  names its register",
+            | Self::SharedRegisterVariable =>
+                "a local register variable other than an integer or a pointer in the register of a \
+                 global register variable",
             | Self::RegisterVariableOperand =>
                 "an asm operand in this local register variable's register",
             | Self::FileScopeAssembly =>
