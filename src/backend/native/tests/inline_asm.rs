@@ -1,7 +1,8 @@
 //! Inline assembly: operand registers, the substituted template, saved
-//! registers, flag outputs, spilled values around a statement, and the
-//! refusals. Listings with inline assembly are assembled, never encoded
-//! directly, so these tests read the text without the encoder check.
+//! registers, flag outputs, spilled values around a statement, x87 stack
+//! operands, and the refusals. Listings with inline assembly are assembled,
+//! never encoded directly, so these tests read the text without the encoder
+//! check.
 
 use super::{
     function_text,
@@ -172,6 +173,23 @@ fn statements_the_back_end_cannot_place_are_refused() {
              r14, r15)",
             "inline assembly with more register operands than free registers",
         ),
+        // x87 operands that break GCC's register-stack rules.
+        (
+            "asm \"\" (out \"f\" f64 v1)",
+            "inline assembly with an x87 output in no single register (`=f`)",
+        ),
+        (
+            "asm \"\" (out \"u\" f64 v1)",
+            "inline assembly with x87 outputs that are not the top of the stack",
+        ),
+        (
+            "asm \"\" (out \"t\" f64 v1) clobber(st0)",
+            "inline assembly with x87 operands that need the same register",
+        ),
+        (
+            "asm \"${0:k}\" (out \"t\" f64 v1)",
+            "inline assembly with an operand modifier the native listing does not write",
+        ),
     ] {
         let message = refusal(&wrap(inst), Target::LinuxGnu);
         assert!(
@@ -284,4 +302,114 @@ block0(v0: i32):
         !["eax", "ecx", "edx", "ebx"].contains(&output),
         "{statement}"
     );
+}
+
+/// The x87 mnemonics of `function` before `#APP` and after `#NO_APP`: the
+/// pushes and pops selection puts around the statement.
+fn x87_around(function: &str) -> (Vec<&str>, Vec<&str>) {
+    let (before, rest) = function.split_once("#APP\n").unwrap();
+    let after = rest.split_once("#NO_APP\n").unwrap().1;
+    (x87_mnemonics(before), x87_mnemonics(after))
+}
+
+/// The mnemonics in `part` that start with `f`, which only x87
+/// instructions do.
+fn x87_mnemonics(part: &str) -> Vec<&str> {
+    part.lines()
+        .filter_map(|line| line.split_whitespace().next())
+        .filter(|mnemonic| mnemonic.starts_with('f'))
+        .collect()
+}
+
+/// glibc's `fpatan` shape: the tied input and the clobbered `%st(1)` are
+/// popped by the template, so only the output is popped afterwards.
+/// GNU extension: GCC manual, "x86 Floating-Point asm Operands".
+const X87_ATAN2: &str = "abi lowered
+function @atan2(ptr, ptr, ptr) external {
+block0(v0: ptr, v1: ptr, v2: ptr):
+    v3 = load.f80 v0, align 16
+    v4 = load.f80 v1, align 16
+    asm sideeffect \"fpatan # $0 $1 $2\" (out \"t\" f80 v2, in \"0\" f80 v3, in \"u\" f80 v4) \
+                         clobber(st1)
+    return
+}
+";
+
+/// `fucomip` pops `%st`, as its clobber says; the compiler pops `%st(1)`.
+/// The operands are a `double` and a `float`, and a flag is read.
+const X87_COMPARE: &str = "abi lowered
+function @above(f64, f32) -> i32 external {
+    slot0 = stack_slot 4, align 4
+block0(v0: f64, v1: f32):
+    v2 = stack_addr slot0
+    asm \"fucomip $2, $1\" (out \"@cca\" i32 v2, in \"t\" f64 v0, in \"u\" f32 v1) clobber(st0)
+    v3 = load.i32 v2, align 4
+    return v3
+}
+";
+
+/// Two outputs, `%st` and `%st(1)`, of different types, and `f` inputs
+/// below the tied one; `&` keeps the `f` inputs out of the second output's
+/// register.
+const X87_OUTPUTS: &str = "abi lowered
+function @split(f64, f64, f32, ptr, ptr) external {
+block0(v0: f64, v1: f64, v2: f32, v3: ptr, v4: ptr):
+    asm \"op $0 $1 $2 $3 $4\" (out \"t\" f64 v3, out \"&u\" f32 v4, in \"0\" f64 v0, in \"f\" f64 \
+                           v1, in \"f\" f32 v2)
+    return
+}
+";
+
+#[test]
+fn x87_operands_are_pushed_named_and_popped() {
+    for target in [Target::LinuxGnu, Target::WindowsGnu, Target::WindowsMsvc] {
+        let text = listing(X87_ATAN2, target);
+        let function = function_text(&text, "atan2");
+        assert_eq!(statements(function), ["\tfpatan # %st %st %st(1)"]);
+        assert_eq!(
+            x87_around(function),
+            (vec!["fldt", "fldt"], vec!["fstpt"]),
+            "{target:?}\n{function}"
+        );
+
+        let text = listing(X87_COMPARE, target);
+        let function = function_text(&text, "above");
+        assert_eq!(statements(function), ["\tfucomip %st(1), %st"]);
+        // `%st(1)` is pushed first; the flag is read before the stack is
+        // emptied.
+        assert_eq!(
+            x87_around(function),
+            (vec!["flds", "fldl"], vec!["fstp"]),
+            "{target:?}\n{function}"
+        );
+        let after = function.split("#NO_APP\n").nth(1).unwrap();
+        assert!(after.starts_with("\tseta\t"), "{function}");
+        assert!(after.contains("\tfstp\t%st(0)\n"), "{function}");
+
+        let text = listing(X87_OUTPUTS, target);
+        let function = function_text(&text, "split");
+        // The tied input is the top; the later `f` input lies above the
+        // earlier one. The outputs are named by their places on exit.
+        assert_eq!(statements(function), ["\top %st %st(1) %st %st(2) %st(1)"]);
+        assert_eq!(
+            x87_around(function),
+            (
+                vec!["fldl", "flds", "fldl"],
+                vec!["fstpl", "fstps", "fstp", "fstp"]
+            ),
+            "{target:?}\n{function}"
+        );
+    }
+}
+
+/// With every value spilled the pushes read the spill slots, and the
+/// allocation checker accepts the statements.
+#[test]
+fn spilled_x87_operands_reach_the_statement() {
+    for target in [Target::LinuxGnu, Target::WindowsGnu] {
+        for ir in [X87_ATAN2, X87_COMPARE, X87_OUTPUTS] {
+            let text = spilled(ir, target);
+            assert_eq!(statements(&text).len(), 1, "{text}");
+        }
+    }
 }

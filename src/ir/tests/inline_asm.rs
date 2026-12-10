@@ -18,20 +18,22 @@ block0(v0: i32, v1: ptr, v2: ptr):
     asm sideeffect \"op $0 ${1:k} $$5 ${:uid} $(a$|b$) \\u{22}\" (out \"&r\" i32 v3, out \"m\" i32 \
                    v1, out \"@ccz\" i32 v4, in \"{rax,rbx}\" i32 v0, in \"i\" i32 v5, in \"i\" \
                    ptr v6, in \"m\" i8 bytes 16 v2, in \"0\" i32 v0) clobber(memory, flags, rcx, \
-                   r12, xmm3, st, mm1, k2)
+                   r12, xmm3, st0, st2, mm1, k2)
     asm \"\" ()
     v7 = load.i32 v3, align 4
     return v7
 }
 ";
 
-/// x87 stack operands: `t` written and read through a tie, `u`, and `f`,
-/// with `long double`, `double` and an x87 clobber.
+/// x87 stack operands: `t` written and read through a tie, `u`, which the
+/// `st1` clobber says the assembly pops, and `f`, with `long double` and
+/// `double`.
 /// GNU extension: GCC manual, "Machine Constraints", x86 family.
 const X87: &str = "\
 function @g(f80, f80, ptr, f64) -> f80 external {
 block0(v0: f80, v1: f80, v2: ptr, v3: f64):
-    asm \"fprem\" (out \"t\" f80 v2, in \"u\" f80 v1, in \"0\" f80 v0, in \"f\" f64 v3) clobber(st)
+    asm \"fprem\" (out \"t\" f80 v2, in \"u\" f80 v1, in \"0\" f80 v0, in \"f\" f64 v3) \
+                   clobber(st1)
     v4 = load.f80 v2, align 16
     return v4
 }
@@ -203,4 +205,261 @@ fn template_pieces_follow_llvm_syntax() {
             TemplatePiece::DialectClose,
         ]
     );
+}
+
+/// An x87 output of the statement in `%st(register)`.
+fn written(operand: u32, register: u8) -> X87Use {
+    X87Use {
+        operand,
+        output: true,
+        early_clobber: false,
+        place: X87Place::Fixed(register),
+    }
+}
+
+/// An x87 input of the statement.
+fn read(operand: u32, place: X87Place) -> X87Use {
+    X87Use {
+        operand,
+        output: false,
+        early_clobber: false,
+        place,
+    }
+}
+
+const TOP: X87Place = X87Place::Fixed(0);
+const SECOND: X87Place = X87Place::Fixed(1);
+
+/// The entry stack, the exit stack and the inputs left for the compiler to
+/// pop, for the statements GCC 13.3 accepts.
+/// GNU extension: GCC manual, "x86 Floating-Point asm Operands".
+#[test]
+fn x87_plans_follow_gccs_stack_rules() {
+    let plan = |uses: &[X87Use], clobbers: u8| {
+        let plan = X87Plan::new(uses.iter().copied(), clobbers)
+            .unwrap_or_else(|fault| panic!("{uses:?}: {fault:?}"));
+        (
+            plan.entry().to_vec(),
+            plan.exit().to_vec(),
+            plan.remaining(),
+        )
+    };
+    // `"fsqrt" : "=t" (r) : "0" (x)`.
+    assert_eq!(
+        plan(&[written(0, 0), read(1, X87Place::Tied(0))], 0),
+        (vec![1], vec![0], 0)
+    );
+    // `"fpatan" : "=t" (r) : "0" (x), "u" (y) : "st(1)"`: both popped.
+    assert_eq!(
+        plan(
+            &[written(0, 0), read(1, X87Place::Tied(0)), read(2, SECOND)],
+            0b10
+        ),
+        (vec![1, 2], vec![0], 0)
+    );
+    // `"fscale" : "=t" (r) : "0" (x), "u" (n)`: `n` is left.
+    assert_eq!(
+        plan(
+            &[written(0, 0), read(1, X87Place::Tied(0)), read(2, SECOND)],
+            0
+        ),
+        (vec![1, 2], vec![0], 1)
+    );
+    // `"fucomip" : : "t" (a), "u" (b) : "st"` pops `a`; without the clobber
+    // neither is popped; `"u" (b), "t" (a)` is the same stack.
+    assert_eq!(
+        plan(&[read(0, TOP), read(1, SECOND)], 1),
+        (vec![0, 1], vec![], 1)
+    );
+    assert_eq!(
+        plan(&[read(0, SECOND), read(1, TOP)], 0),
+        (vec![1, 0], vec![], 2)
+    );
+    // Outputs alone are pushed: `"fld1; fldz" : "=t" (a), "=u" (b)`.
+    assert_eq!(
+        plan(&[written(0, 0), written(1, 1)], 0),
+        (vec![], vec![0, 1], 0)
+    );
+    // `"fxch" : "=t" (a), "=u" (b) : "0" (x), "1" (y)`.
+    assert_eq!(
+        plan(
+            &[
+                written(0, 0),
+                written(1, 1),
+                read(2, X87Place::Tied(0)),
+                read(3, X87Place::Tied(1))
+            ],
+            0
+        ),
+        (vec![2, 3], vec![0, 1], 0)
+    );
+    // `f` inputs lie below `t` and `u`, a later one above an earlier one,
+    // and are never popped: a clobber is scratch space to them.
+    assert_eq!(
+        plan(
+            &[
+                read(0, X87Place::Any),
+                read(1, SECOND),
+                read(2, X87Place::Any),
+                read(3, TOP)
+            ],
+            0
+        ),
+        (vec![3, 1, 2, 0], vec![], 4)
+    );
+    assert_eq!(plan(&[read(0, X87Place::Any)], 1), (vec![0], vec![], 1));
+    // `"fld %1" : "=&t" (r) : "f" (x)`: the output is pushed above `x`.
+    let early = X87Use {
+        early_clobber: true,
+        ..written(0, 0)
+    };
+    assert_eq!(
+        plan(&[early, read(1, X87Place::Any)], 0),
+        (vec![1], vec![0], 1)
+    );
+    // Clobbers below the operands are scratch registers.
+    assert_eq!(
+        plan(&[written(0, 0), read(1, X87Place::Tied(0))], 0b1100_0000),
+        (vec![1], vec![0], 0)
+    );
+    assert_eq!(plan(&[read(0, TOP)], 0b10), (vec![0], vec![], 1));
+}
+
+/// A template names an output by its exit position and an input by its
+/// entry position.
+#[test]
+fn x87_positions_name_outputs_on_exit_and_inputs_on_entry() {
+    let uses = [
+        written(0, 0),
+        written(1, 1),
+        read(2, X87Place::Tied(1)),
+        read(3, X87Place::Tied(0)),
+        read(4, X87Place::Any),
+    ];
+    let plan = X87Plan::new(uses.iter().copied(), 0).unwrap();
+    let positions: Vec<_> = (0..6).map(|operand| plan.position(operand)).collect();
+    assert_eq!(
+        positions,
+        [Some(0), Some(1), Some(1), Some(0), Some(2), None]
+    );
+}
+
+/// The statements GCC 13.3 rejects, each with the rule it names.
+/// GNU extension: GCC manual, "x86 Floating-Point asm Operands".
+#[test]
+fn x87_plans_report_the_rule_gcc_names() {
+    let early = X87Use {
+        early_clobber: true,
+        ..written(0, 0)
+    };
+    let any_output = X87Use {
+        place: X87Place::Any,
+        ..written(0, 0)
+    };
+    let cases: &[(&[X87Use], u8, X87Fault)] = &[
+        // `"=f" (r)`.
+        (&[any_output], 0, X87Fault::OutputClass(0)),
+        // `"=t" (r) : "0" (x) : "st"`.
+        (
+            &[written(0, 0), read(1, X87Place::Tied(0))],
+            1,
+            X87Fault::Impossible(0),
+        ),
+        // `"=u" (r)`, with and without a `"st"` clobber.
+        (&[written(0, 1)], 0, X87Fault::OutputsNotAtTop),
+        (&[written(0, 1)], 1, X87Fault::OutputsNotAtTop),
+        // `"t" (a), "u" (b) : "st(1)"`.
+        (
+            &[read(0, TOP), read(1, SECOND)],
+            0b10,
+            X87Fault::PoppedNotAtTop,
+        ),
+        // `"=t" (r), "=u" (s) : "1" (a)`.
+        (
+            &[written(0, 0), written(1, 1), read(2, X87Place::Tied(1))],
+            0,
+            X87Fault::PoppedNotAtTop,
+        ),
+        // `"u" (b)`.
+        (&[read(0, SECOND)], 0, X87Fault::UsedNotAtTop),
+        // `"=t" (r) : "t" (a)` and `"=t" (r) : "f" (a)`.
+        (&[written(0, 0), read(1, TOP)], 0, X87Fault::EarlyClobber(0)),
+        (
+            &[written(0, 0), read(1, X87Place::Any)],
+            0,
+            X87Fault::EarlyClobber(0),
+        ),
+        // `"=t" (r), "=u" (s) : "0" (a), "u" (b)`.
+        (
+            &[
+                written(0, 0),
+                written(1, 1),
+                read(2, X87Place::Tied(0)),
+                read(3, SECOND),
+            ],
+            0,
+            X87Fault::EarlyClobber(1),
+        ),
+        // `"=&t" (r) : "t" (a)`, `"t" (a), "t" (b)` and `"=t" (r), "=t" (s)`.
+        (&[early, read(1, TOP)], 0, X87Fault::Impossible(1)),
+        (&[read(0, TOP), read(1, TOP)], 0, X87Fault::Impossible(1)),
+        (&[written(0, 0), written(1, 0)], 0, X87Fault::Impossible(1)),
+    ];
+    for &(uses, clobbers, fault) in cases {
+        assert_eq!(
+            X87Plan::new(uses.iter().copied(), clobbers),
+            Err(fault),
+            "{uses:?} clobbering {clobbers:#b}"
+        );
+    }
+    // Nine inputs do not fit the eight registers.
+    let nine: Vec<_> = (0..9).map(|operand| read(operand, X87Place::Any)).collect();
+    assert_eq!(
+        X87Plan::new(nine.iter().copied(), 0),
+        Err(X87Fault::Impossible(0))
+    );
+}
+
+/// The descriptor's plan reads its constraints and its per-register
+/// clobbers; a statement without x87 operands has none.
+#[test]
+fn descriptors_plan_their_x87_operands() {
+    let operand = |output, constraint, ty: Type| AsmOperand {
+        output,
+        early_clobber: false,
+        constraint,
+        ty,
+        bytes: ty.bytes(),
+    };
+    let operands = [
+        operand(true, AsmConstraint::X87(AsmConstraint::X87_TOP), Type::F80),
+        operand(true, AsmConstraint::General(1), Type::I32),
+        operand(
+            false,
+            AsmConstraint::X87(AsmConstraint::X87_SECOND),
+            Type::F80,
+        ),
+        operand(false, AsmConstraint::Tied(0), Type::F80),
+        operand(false, AsmConstraint::Tied(1), Type::I32),
+        operand(false, AsmConstraint::X87(AsmConstraint::X87_ANY), Type::F64),
+    ];
+    let mut asm = InlineAsm {
+        template:     "",
+        operands:     &operands,
+        clobbers:     AsmClobbers {
+            x87: 0b10,
+            ..AsmClobbers::default()
+        },
+        side_effects: false,
+    };
+    let plan = asm.x87_plan().unwrap().unwrap();
+    assert_eq!(
+        (plan.entry(), plan.exit(), plan.remaining()),
+        (&[3, 2, 5][..], &[0][..], 1)
+    );
+    assert_eq!(plan.position(4), None);
+    asm.clobbers.x87 = 1;
+    assert_eq!(asm.x87_plan(), Some(Err(X87Fault::Impossible(0))));
+    asm.operands = &operands[1..2];
+    assert_eq!(asm.x87_plan(), None);
 }

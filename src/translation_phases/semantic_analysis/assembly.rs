@@ -65,6 +65,12 @@ use super::{
 };
 use crate::{
     configuration::RuleSet,
+    ir::{
+        X87Fault,
+        X87Place,
+        X87Plan,
+        X87Use,
+    },
     translation_phases::{
         SourceVectors,
         parsing::{
@@ -197,7 +203,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             }
         }
         if valid {
-            valid = self.check_clobber_conflicts(asm, operands, clobbers);
+            valid = self.check_clobber_conflicts(asm, operands, clobbers)
+                && self.check_x87_stack(asm, operands, clobbers);
         }
         let template = if basic {
             &*tu.alloc_slice_copy(&[AsmPiece::Text(text)])
@@ -739,6 +746,75 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         true
     }
 
+    /// Checks the x87 operands (`t`, `u`, `f`) against GCC's register-stack
+    /// rules, under the GCC identity: Clang's front end takes every such
+    /// statement and leaves the rules to LLVM's code generator.
+    /// GNU extension: GCC manual, "x86 Floating-Point asm Operands".
+    fn check_x87_stack(
+        &mut self,
+        asm: &'tu Asm<'tu>,
+        operands: &[AsmOperandFacts<'tu>],
+        clobbers: AsmClobbers,
+    ) -> bool {
+        if self.context.configuration.compiler_identity()
+            != crate::configuration::CompilerIdentity::Gcc
+        {
+            return true;
+        }
+        let place = |kind| match kind {
+            | AsmOperandKind::Register(AsmRegisterClass::Other(b't')) => Some(X87Place::Fixed(0)),
+            | AsmOperandKind::Register(AsmRegisterClass::Other(b'u')) => Some(X87Place::Fixed(1)),
+            | AsmOperandKind::Register(AsmRegisterClass::Other(b'f')) => Some(X87Place::Any),
+            | _ => None,
+        };
+        // A `+` operand is an output and an input tied to it.
+        let uses = operands.iter().enumerate().flat_map(|(index, facts)| {
+            let operand = u32::try_from(index).unwrap_or(u32::MAX);
+            let read = match facts.kind {
+                | AsmOperandKind::Tied(output) => operands
+                    .get(output as usize)
+                    .and_then(|tied| place(tied.kind))
+                    .map(|_| X87Place::Tied(output)),
+                | kind => place(kind).filter(|_| facts.role == AsmRole::Input),
+            };
+            let written = place(facts.kind).filter(|_| facts.role.writes());
+            let update = written.filter(|_| facts.role == AsmRole::Update);
+            let entry = |output, place| X87Use {
+                operand,
+                output,
+                early_clobber: output && facts.early_clobber,
+                place,
+            };
+            [
+                written.map(|place| entry(true, place)),
+                read.or(update.map(|_| X87Place::Tied(operand)))
+                    .map(|place| entry(false, place)),
+            ]
+            .into_iter()
+            .flatten()
+        });
+        let Err(fault) = X87Plan::new(uses, clobbers.x87) else {
+            return true;
+        };
+        let (fault, operand) = match fault {
+            | X87Fault::Impossible(operand) => (AsmFault::X87Impossible, Some(operand)),
+            | X87Fault::OutputClass(operand) => (AsmFault::X87OutputClass, Some(operand)),
+            | X87Fault::OutputsNotAtTop => (AsmFault::X87Outputs, None),
+            | X87Fault::PoppedNotAtTop => (AsmFault::X87Popped, None),
+            | X87Fault::UsedNotAtTop => (AsmFault::X87Used, None),
+            | X87Fault::EarlyClobber(operand) => (AsmFault::X87EarlyClobber, Some(operand)),
+        };
+        match operand.and_then(|operand| asm.operands.get(operand as usize)) {
+            | Some(operand) => self.assembly_error(
+                fault,
+                operand.constraint.source_vectors,
+                Some(operand.constraint.contents),
+            ),
+            | None => self.assembly_error(fault, asm.source_vectors, None),
+        }
+        false
+    }
+
     /// The register class a value of type `ty` takes under `constraint`, if
     /// the constraint allows registers and the value fits one: an integer or
     /// pointer of at most 64 bits, a `float` or `double`, or an array,
@@ -905,6 +981,19 @@ pub(crate) enum AsmFault {
     Modifier,
     SizeModifier,
     Dialect,
+    /// Two x87 operands need one register, or an x87 output's register is
+    /// clobbered.
+    X87Impossible,
+    /// An x87 output in a class of several registers (`=f`).
+    X87OutputClass,
+    /// The x87 outputs are not the top of the register stack.
+    X87Outputs,
+    /// The x87 inputs the statement pops are not the top of the stack.
+    X87Popped,
+    /// The `t` and `u` inputs are not the top of the stack.
+    X87Used,
+    /// An x87 output shares its register with an input not tied to it.
+    X87EarlyClobber,
 }
 
 impl AsmFault {
@@ -932,6 +1021,11 @@ impl AsmFault {
                 "invalid template",
             | Self::SizeModifier => "operand has no size suffix",
             | Self::Dialect => "unbalanced dialect alternatives",
+            | Self::X87Impossible => "no x87 register is left for it",
+            | Self::X87OutputClass => "not a single x87 register",
+            | Self::X87Outputs | Self::X87Popped | Self::X87Used =>
+                "x87 operands are not the top of the stack",
+            | Self::X87EarlyClobber => "output shares an input's x87 register",
         }
     }
 
@@ -1060,6 +1154,38 @@ impl AsmFault {
                 "GNU x86 Operand Modifiers: 'z' is the instruction suffix of an integer, pointer, \
                  floating or 1-, 2-, 4- or 8-byte memory operand, not of a numeric constant or \
                  flag output",
+            ),
+            | Self::X87Impossible => (
+                X87Fault::Impossible(0).message(),
+                "GNU x86 Floating-Point asm Operands: each 't' or 'u' operand has its register to \
+                 itself among the inputs and among the outputs, an output's register is not \
+                 clobbered, and '=&t' leaves %st to no input",
+            ),
+            | Self::X87OutputClass => (
+                X87Fault::OutputClass(0).message(),
+                "GNU x86 Floating-Point asm Operands: an x87 output names the one register it is \
+                 in after the statement, 't' (%st) or 'u' (%st(1)), never 'f'",
+            ),
+            | Self::X87Outputs => (
+                X87Fault::OutputsNotAtTop.message(),
+                "GNU x86 Floating-Point asm Operands: outputs are pushed by the statement, so \
+                 they start at the top of the register stack and skip no register",
+            ),
+            | Self::X87Popped => (
+                X87Fault::PoppedNotAtTop.message(),
+                "GNU x86 Floating-Point asm Operands: an input the statement pops (one tied to an \
+                 output, or whose register is clobbered) is closer to the top of the register \
+                 stack than every input it does not pop",
+            ),
+            | Self::X87Used => (
+                X87Fault::UsedNotAtTop.message(),
+                "GNU x86 Floating-Point asm Operands: 't' and 'u' inputs fill the register stack \
+                 from its top, so 'u' needs an input in %st",
+            ),
+            | Self::X87EarlyClobber => (
+                X87Fault::EarlyClobber(0).message(),
+                "GNU x86 Floating-Point asm Operands: an output in the register of an input that \
+                 is not tied to it is written '=&t'; an 'f' input then takes another register",
             ),
             | Self::Modifier => (
                 "invalid operand modifier in inline asm string",

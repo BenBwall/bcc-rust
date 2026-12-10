@@ -1421,9 +1421,8 @@ impl<'m> BodyBuilder<'_, '_, 'm, '_> {
                         | C::Sse => constraints.push('x'),
                         // Clang's spellings of GCC's `t`, `u` and `f`; LLVM's
                         // x87 stackifier keeps the stack balanced around them.
-                        | C::X87(crate::ir::AsmConstraint::X87_TOP) => constraints.push_str("{st}"),
-                        | C::X87(crate::ir::AsmConstraint::X87_SECOND) =>
-                            constraints.push_str("{st(1)}"),
+                        | C::X87(C::X87_TOP) => constraints.push_str("{st}"),
+                        | C::X87(C::X87_SECOND) => constraints.push_str("{st(1)}"),
                         | C::X87(_) => constraints.push('f'),
                         | C::Immediate => constraints.push('i'),
                         | C::Tied(output) => write!(constraints, "{output}")?,
@@ -1461,8 +1460,28 @@ impl<'m> BodyBuilder<'_, '_, 'm, '_> {
                 write!(constraints, ",~{{xmm{index}}}")?;
             }
         }
-        if clobbers.x87 {
-            for index in 0..8 {
+        // LLVM takes a clobbered x87 register that holds an input as popped
+        // by the assembly, as GCC does, and requires the outputs and
+        // clobbers together to be the top of the stack. GCC also takes a
+        // clobber further down as scratch space; that set is widened to
+        // the whole stack.
+        let written =
+            asm.operands
+                .iter()
+                .filter(|operand| operand.output)
+                .fold(0_u8, |mask, operand| match operand.constraint {
+                    | C::X87(C::X87_TOP) => mask | 1,
+                    | C::X87(C::X87_SECOND) => mask | 2,
+                    | _ => mask,
+                });
+        let top = written | clobbers.x87;
+        let x87 = match clobbers.x87 {
+            | 0 => 0,
+            | named if top & top.wrapping_add(1) == 0 => named,
+            | _ => u8::MAX,
+        };
+        for index in 0..8 {
+            if x87 & (1 << index) != 0 {
                 write!(constraints, ",~{{st({index})}}")?;
             }
         }

@@ -24,7 +24,16 @@
 //! LLVM Language Reference, "Inline Assembler Expressions".
 //! <https://llvm.org/docs/LangRef.html#inline-assembler-expressions>
 
+mod x87;
+
 use std::fmt;
+
+pub(crate) use x87::{
+    X87Fault,
+    X87Place,
+    X87Plan,
+    X87Use,
+};
 
 use super::types::Type;
 use crate::util::bump::Bump;
@@ -123,6 +132,40 @@ impl InlineAsm<'_> {
         }
     }
 
+    /// The x87 register stack around the statement, or the rule of GCC's
+    /// that its x87 operands break; `None` for a statement without x87
+    /// operands. The verifier does not check these rules: the LLVM back end
+    /// takes what LLVM takes, and the native one refuses a broken rule.
+    /// GNU extension: GCC manual, "x86 Floating-Point asm Operands".
+    pub(crate) fn x87_plan(&self) -> Option<Result<X87Plan, X87Fault>> {
+        let uses = self
+            .operands
+            .iter()
+            .enumerate()
+            .filter_map(|(index, operand)| {
+                let place = match operand.constraint {
+                    | AsmConstraint::X87(AsmConstraint::X87_TOP) => X87Place::Fixed(0),
+                    | AsmConstraint::X87(AsmConstraint::X87_SECOND) => X87Place::Fixed(1),
+                    | AsmConstraint::X87(_) => X87Place::Any,
+                    | AsmConstraint::Tied(output)
+                        if self.operands.get(output as usize).is_some_and(|tied| {
+                            matches!(tied.constraint, AsmConstraint::X87(_))
+                        }) =>
+                        X87Place::Tied(output),
+                    | _ => return None,
+                };
+                Some(X87Use {
+                    operand: u32::try_from(index).ok()?,
+                    output: operand.output,
+                    early_clobber: operand.early_clobber,
+                    place,
+                })
+            });
+        uses.clone()
+            .next()
+            .map(|_| X87Plan::new(uses, self.clobbers.x87))
+    }
+
     /// The number of operands that are outputs; they come first.
     pub(crate) fn output_count(&self) -> usize {
         self.operands
@@ -207,8 +250,10 @@ pub(crate) struct AsmClobbers {
     pub(crate) general: u16,
     /// `%xmm0`-`%xmm31`.
     pub(crate) sse:     u32,
-    /// The x87 register stack.
-    pub(crate) x87:     bool,
+    /// `%st(0)`-`%st(7)`, printed `st0`-`st7`. A clobbered register that
+    /// holds an x87 input says the assembly pops that input.
+    /// GNU extension: GCC manual, "x86 Floating-Point asm Operands".
+    pub(crate) x87:     u8,
     /// `%mm0`-`%mm7`.
     pub(crate) mmx:     u8,
     /// `%k0`-`%k7`.
@@ -235,8 +280,10 @@ impl AsmClobbers {
                 visit(&format_args!("xmm{index}"));
             }
         }
-        if self.x87 {
-            visit(&"st");
+        for index in 0..8 {
+            if self.x87 & (1 << index) != 0 {
+                visit(&format_args!("st{index}"));
+            }
         }
         for index in 0..8 {
             if self.mmx & (1 << index) != 0 {
@@ -264,12 +311,13 @@ impl AsmClobbers {
         match name {
             | "memory" => self.memory = true,
             | "flags" => self.flags = true,
-            | "st" => self.x87 = true,
             | _ =>
                 if let Some(index) = GENERAL_NAMES.iter().position(|&known| known == name) {
                     self.general |= 1 << index;
                 } else if let Some(index) = numbered("xmm", 32) {
                     self.sse |= 1 << index;
+                } else if let Some(index) = numbered("st", 8) {
+                    self.x87 |= 1 << index;
                 } else if let Some(index) = numbered("mm", 8) {
                     self.mmx |= 1 << index;
                 } else if let Some(index) = numbered("k", 8) {

@@ -19,13 +19,22 @@
 //! outputs are read with `setcc`, register outputs are copied into virtual
 //! registers, and each is stored to its output pointer.
 //!
+//! An x87 operand (`t`, `u`, `f`) takes no allocated register: the x87
+//! stack is empty between instructions, so the statement's
+//! [`X87Plan`] says where each one sits. The inputs are pushed from the
+//! scratch bytes before the statement, deepest first; the template names
+//! each by its position (`%st`, `%st(1)`); after it the outputs are popped
+//! into their output pointers, top first, and then the inputs the template
+//! did not pop, which leaves the stack empty again.
+//!
 //! The listing writes the template with each operand substituted
 //! (`emit.rs`). The direct object encoder reads only the emitter's own
 //! vocabulary, so a module with inline assembly is assembled by the bundled
 //! clang, as one with file-scope assembly is.
 //!
 //! GNU extension: GCC manual, "Extended Asm", "Constraints for asm
-//! Operands", "x86 Operand Modifiers" and "Flag Output Operands".
+//! Operands", "x86 Operand Modifiers", "Flag Output Operands" and "x86
+//! Floating-Point asm Operands".
 
 use super::{
     AddrBase,
@@ -64,6 +73,8 @@ use crate::{
         AsmTemplatePiece as TemplatePiece,
         InstData,
         Value,
+        X87Fault,
+        X87Plan,
         asm_template_pieces as template_pieces,
     },
     util::bump::{
@@ -87,13 +98,17 @@ impl Selector<'_, '_, '_> {
         if clobbered.contains(PReg::Rsp) || clobbered.contains(PReg::Rbp) {
             return Err(Construct::InlineAsm("a clobbered %rsp or %rbp"));
         }
-        // The native back end keeps no x87 register stack to place them on.
-        if operands
-            .iter()
-            .any(|operand| matches!(operand.constraint, AsmConstraint::X87(_)))
-        {
-            return Err(Construct::InlineAsm("x87 stack operands (`t`, `u` or `f`)"));
-        }
+        // The x87 operands' places on the register stack, which is empty
+        // between instructions (`isel/x87.rs`).
+        let x87 = match descriptor.x87_plan() {
+            | Some(Ok(plan)) => Some(plan),
+            | Some(Err(fault)) => return Err(Construct::InlineAsm(x87_refusal(fault))),
+            | None => None,
+        };
+        let stack_position = |index: usize| {
+            let operand = u32::try_from(index).ok()?;
+            x87.and_then(|plan| plan.position(operand))
+        };
         // The registers no operand may take, and those outputs and inputs
         // hold.
         let reserved = clobbered
@@ -188,6 +203,7 @@ impl Selector<'_, '_, '_> {
         // Tied inputs and shared addresses take their operand's register.
         for (index, operand) in operands.iter().enumerate() {
             match operand.constraint {
+                | AsmConstraint::Tied(_) if stack_position(index).is_some() => {},
                 | AsmConstraint::Tied(output) => {
                     let register = registers[output as usize]
                         .ok_or(Construct::InlineAsm("a tied input without a register"))?;
@@ -219,6 +235,9 @@ impl Selector<'_, '_, '_> {
                 },
                 | AsmConstraint::Immediate => self.immediate(value)?,
                 | AsmConstraint::Flag(_) => AsmLocation::None,
+                | AsmConstraint::X87(_) | AsmConstraint::Tied(_)
+                    if stack_position(index).is_some() =>
+                    AsmLocation::X87(stack_position(index).unwrap_or(0)),
                 | _ => {
                     let register = register.expect("a register operand has a register");
                     if !operand.output {
@@ -241,6 +260,13 @@ impl Selector<'_, '_, '_> {
             template,
             operands: locations.leak(),
         });
+        // The x87 inputs are pushed deepest first, before any register is
+        // set: the pushes read virtual registers and the scratch bytes.
+        if let Some(plan) = x87 {
+            for &input in plan.entry().iter().rev() {
+                self.x87_push_float(values[input as usize]);
+            }
+        }
         for &(register, source) in &moves {
             if let Operand::Reg(Reg::Virt(vreg)) = source {
                 self.func.hint(vreg, Reg::Phys(register));
@@ -286,7 +312,7 @@ impl Selector<'_, '_, '_> {
                     self.set_condition(condition_code(condition), dst);
                     results.push((dst, pointer, operand.ty));
                 },
-                | AsmConstraint::Memory => {},
+                | AsmConstraint::Memory | AsmConstraint::X87(_) => {},
                 | _ => {
                     let register = registers[index].expect("a register output has a register");
                     let dst = self.vreg_for(operand.ty);
@@ -294,6 +320,9 @@ impl Selector<'_, '_, '_> {
                     results.push((dst, pointer, operand.ty));
                 },
             }
+        }
+        if let Some(plan) = x87 {
+            self.x87_results(&plan, operands, values);
         }
         for (register, pointer, ty) in results {
             let mem = self.address(pointer);
@@ -313,6 +342,26 @@ impl Selector<'_, '_, '_> {
             self.emit(inst);
         }
         Ok(())
+    }
+
+    /// Empties the x87 stack after a statement: each output is popped
+    /// into its output pointer, top first, and then each input the
+    /// template left is popped. `fstp` changes no flag (Intel SDM Vol. 2,
+    /// FST/FSTP), so the flag outputs may be read before or after.
+    /// GNU extension: GCC manual, "x86 Floating-Point asm Operands".
+    fn x87_results(
+        &mut self,
+        plan: &X87Plan,
+        operands: &[crate::ir::AsmOperand],
+        values: &[Value],
+    ) {
+        for &output in plan.exit() {
+            let mem = self.address(values[output as usize]);
+            self.x87_pop_float(operands[output as usize].ty, mem);
+        }
+        for _ in 0..plan.remaining() {
+            self.emit(MInst::X87Pop);
+        }
     }
 
     /// The memory operand of a frame object or a symbol the function
@@ -436,6 +485,20 @@ fn check_template(template: &str, locations: &[AsmLocation]) -> Result<(), Const
         }
     }
     Ok(())
+}
+
+/// Why the native back end refuses a statement whose x87 operands break
+/// a rule of GCC's, which semantic analysis reports first under the GCC
+/// identity.
+fn x87_refusal(fault: X87Fault) -> &'static str {
+    match fault {
+        | X87Fault::Impossible(_) => "x87 operands that need the same register",
+        | X87Fault::OutputClass(_) => "an x87 output in no single register (`=f`)",
+        | X87Fault::OutputsNotAtTop => "x87 outputs that are not the top of the stack",
+        | X87Fault::PoppedNotAtTop => "popped x87 inputs that are not the top of the stack",
+        | X87Fault::UsedNotAtTop => "`t` and `u` inputs that are not the top of the stack",
+        | X87Fault::EarlyClobber(_) => "an x87 output in the register of an input not tied to it",
+    }
 }
 
 /// The condition code of a flag output.
