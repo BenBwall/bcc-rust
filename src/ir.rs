@@ -136,6 +136,10 @@ pub(crate) use inline_asm::{
     CONDITIONS as ASM_CONDITIONS,
     InlineAsm,
     TemplatePiece as AsmTemplatePiece,
+    X87Fault,
+    X87Place,
+    X87Plan,
+    X87Use,
     template_pieces as asm_template_pieces,
 };
 pub(crate) use instructions::{

@@ -122,6 +122,36 @@ impl Selector<'_, '_, '_> {
         });
     }
 
+    /// Pushes a `f32`, `f64` or `f80` value onto the x87 stack, which
+    /// holds each as an `f80` (`fld` converts exactly).
+    pub(super) fn x87_push_float(&mut self, value: Value) {
+        let ty = self.ty(value);
+        if ty == Type::F80 {
+            self.x87_push(value, FIRST);
+            return;
+        }
+        let src = self.reg(value);
+        let mem = self.scratch(INTEGER);
+        self.emit(MInst::XStore {
+            width: float_width(ty),
+            dst: mem,
+            src,
+        });
+        self.emit(MInst::X87Load {
+            format: float_format(ty),
+            mem,
+        });
+    }
+
+    /// Pops `%st(0)` into the `f32`, `f64` or `f80` at `mem`, rounded to
+    /// that format (`fstp`).
+    pub(super) fn x87_pop_float(&mut self, ty: Type, mem: Mem) {
+        self.emit(MInst::X87Store {
+            format: float_format(ty),
+            mem,
+        });
+    }
+
     /// Pushes the `f80` constant `bits`.
     fn x87_push_constant(&mut self, bits: u128) {
         let index = self.func.constant(bits);
@@ -460,5 +490,14 @@ impl Selector<'_, '_, '_> {
                 src: Operand::Mem(mem),
             }),
         }
+    }
+}
+
+/// The x87 memory format of a floating type.
+fn float_format(ty: Type) -> X87Format {
+    match ty {
+        | Type::F32 => X87Format::F32,
+        | Type::F64 => X87Format::F64,
+        | _ => X87Format::F80,
     }
 }
