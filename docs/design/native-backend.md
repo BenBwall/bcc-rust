@@ -1123,7 +1123,14 @@ and each run of one scope's code begin and end. After the globals it writes
 the entries (`DW_TAG_compile_unit`, the types, globals, subprograms, lexical
 blocks bounded by their runs, and variables) as data directives in
 `.debug_info` and `.debug_abbrev`, with `.debug_rnglists` for a block of
-several runs. The frame base is `DW_OP_call_frame_cfa`, which the `.cfi_*`
+several runs. A run's scope is a scope instance: the scope of its location
+and the call that location was inlined for, so the runs also bound each copy
+of an inlined call, which is a `DW_TAG_inlined_subroutine` under the scope of
+its call with the copy's variables and blocks inside it, and names the
+abstract instance of its function (`DW_AT_inline`, DWARF 5 §3.3.8). Each run
+adds its range to its instance and the instances around it, so describing a
+function costs its runs times their nesting, however many calls were
+expanded into it. The frame base is `DW_OP_call_frame_cfa`, which the `.cfi_*`
 directives already define however `%rsp` moves, and a variable in a stack
 slot is at `DW_OP_fbreg`, its slot's offset from that address, which holds for
 the whole function. A variable kept in registers has no location (the

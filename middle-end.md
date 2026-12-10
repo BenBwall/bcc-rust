@@ -3573,7 +3573,8 @@ info":
   (`DebugInfo::inlined`). The module's tables are out of reach while passes
   borrow the module, so `inline.rs` hands out provisional ids that
   `Draft::lower` turns into interned ones. An inlined frame comes out as
-  `DW_TAG_inlined_subroutine`, which `addr2line -i` walks.
+  `DW_TAG_inlined_subroutine`, which `addr2line -i` walks, from the LLVM
+  back end and the native one alike.
 - ABI lowering copies each instruction's location to what it expands to.
 
 **LLVM.** `DebugEmitter` builds the unit (`DW_AT_producer` is `bcc-rust` and its
@@ -3611,6 +3612,16 @@ the prologue is empty, and `prologue_end` and `is_stmt` where LLVM puts them; a
 compile unit, a subprogram per described function with `DW_OP_call_frame_cfa`
 as its frame base, lexical blocks bounded by the runs of their code, the types,
 the globals at `DW_OP_addr`, and the variables in stack slots at `DW_OP_fbreg`.
+A call expanded into its caller, by the -O0 walk for `always_inline` or by
+bcc's inliner, is a `DW_TAG_inlined_subroutine` in the scope of the call, with
+`DW_AT_call_file`, `DW_AT_call_line` and `DW_AT_call_column`, the ranges of the
+code copied for it, and the copy's own parameters, locals, blocks and inlined
+calls; it names the function's abstract instance (`DW_AT_inline`), which the
+function's own code names too if the listing has it, as LLVM writes them.
+`llvm-symbolizer --inlines` reports the same frames and call lines from both
+back ends, and at -O0 each copy's variables are at their slots (before
+2026-12-10 an inlined copy's rows had the callee's lines but no frame and no
+variables, with `--opt=bcc` as well).
 Since it describes variables, `--stack-locals` and the personalities keep the
 `-O0` locals in memory with it too. The direct object's `.debug_line` matches
 what the bundled clang assembles from the same listing byte for byte. Its line
@@ -3618,8 +3629,11 @@ tables agree with the LLVM back end's on the probes compared, except that a
 `do` or `while` whose branch falls through has no instruction and so no row,
 as with GCC. What it does not write, compared with the LLVM back end:
 
-- No `DW_TAG_inlined_subroutine`: an inlined copy's rows have the callee's
-  lines, and its frame is not shown.
+- Two calls of one function expanded at one line and column (a macro's
+  expansion reports its outermost invocation) share a location, so they are
+  one `DW_TAG_inlined_subroutine` with both ranges, where LLVM keeps two.
+- An unreferenced internal function that was inlined everywhere still has its
+  code and a subprogram, where LLVM deletes it.
 - A variable in a register, or one in a slot aligned beyond 16 bytes, has no
   location, so at `-O1` and above most locals are optimized out, where LLVM's
   passes follow some of them.
