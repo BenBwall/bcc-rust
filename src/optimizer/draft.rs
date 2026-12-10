@@ -386,6 +386,31 @@ impl<'b, 's> Draft<'b, 's> {
     /// constants added before it and ahead of the original instructions, and
     /// returns its result, which dominates every block.
     pub(super) fn add_constant(&mut self, constant: Constant) -> Value {
+        let (inst, value) = self.new_constant(constant);
+        let position = self.leading_constants();
+        self.blocks[Self::entry().index()]
+            .insts
+            .insert(position, inst);
+        value
+    }
+
+    /// How many added constants the entry block starts with, which is where
+    /// [`Draft::add_constant`] puts the next one.
+    pub(super) fn leading_constants(&self) -> usize {
+        let original = self.body.inst_count();
+        let entry = &self.blocks[Self::entry().index()].insts;
+        entry
+            .iter()
+            .position(|inst| inst.index() < original || self.folded[inst.index()].is_none())
+            .unwrap_or(entry.len())
+    }
+
+    /// Makes the instruction [`Draft::add_constant`] would add, without
+    /// putting it into the entry block: the pass places it itself, where
+    /// `add_constant` would have. For a pass that adds so many instructions
+    /// that inserting each into a block's list would cost the block's length
+    /// every time.
+    pub(super) fn new_constant(&mut self, constant: Constant) -> (Inst, Value) {
         let ty = match constant {
             | Constant::Int(ty, _) | Constant::Poison(ty) => ty,
         };
@@ -396,18 +421,25 @@ impl<'b, 's> Draft<'b, 's> {
             },
             Some(ty),
         );
-        let value = result.expect("a constant defines a value");
         self.folded[inst.index()] = Some(constant);
-        let original = self.body.inst_count();
-        let entry = &self.blocks[Self::entry().index()].insts;
-        let position = entry
-            .iter()
-            .position(|inst| inst.index() < original || self.folded[inst.index()].is_none())
-            .unwrap_or(entry.len());
-        self.blocks[Self::entry().index()]
-            .insts
-            .insert(position, inst);
-        value
+        (inst, result.expect("a constant defines a value"))
+    }
+
+    /// Makes the instruction [`Draft::add_inst`] would add, with the debug
+    /// location `location`, without putting it into a block: the pass places
+    /// it itself. `add_inst` gives an instruction the location of the one it
+    /// is placed before, or of the terminator at the end of a block.
+    pub(super) fn new_unplaced_inst(
+        &mut self,
+        data: InstData,
+        result_type: Option<Type>,
+        location: Option<DebugLoc>,
+    ) -> (Inst, Option<Value>) {
+        let (inst, result) = self.new_inst(data, result_type);
+        if !self.locations.is_empty() {
+            self.set_location(inst, location);
+        }
+        (inst, result)
     }
 
     fn add_value(&mut self, data: ValueData) -> Value {
