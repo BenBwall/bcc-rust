@@ -942,6 +942,7 @@ impl<'m, 'ir, 'a> Machine<'m, 'ir, 'a> {
             values: ArenaVec::new_in(arena),
             slots: ArenaVec::new_in(arena),
             dynamic_slots: ArenaVec::new_in(arena),
+            registers: [RuntimeValue::Int(0); 16],
             varargs: ArenaVec::new_in(arena),
             argument_abis: ArenaVec::new_in(arena),
             arguments: ArenaVec::new_in(arena),

@@ -1634,6 +1634,15 @@ impl<'id> Session<'id> {
         }
     }
 
+    /// The command line's features as the target machine gets them, for a
+    /// function whose own feature list replaces them.
+    pub(super) fn machine_features(&self) -> &'id str {
+        let mut buffer = [0; 256];
+        let features = self.code.x86_features.llvm_features(&mut buffer);
+        self.arena
+            .alloc_str(features.to_str().expect("feature names are ASCII"))
+    }
+
     /// `!{!"name"}` as a value, the operand naming a register to
     /// `llvm.read_register`.
     pub(super) fn metadata_name(&self, name: &str) -> Val<'id> {

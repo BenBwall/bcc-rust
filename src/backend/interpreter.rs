@@ -277,6 +277,10 @@ struct Machine<'m, 'ir, 'a> {
     values:         ArenaVec<'a, RuntimeValue>,
     /// Dynamic objects released by stack restoration or return.
     dynamic_slots:  ArenaVec<'a, Pointer>,
+    /// The general registers the module fixes, by hardware encoding: the
+    /// values of its GNU global register variables, zero when the program
+    /// starts. Which register holds a variable is not observable here.
+    registers:      [RuntimeValue; 16],
     /// Every frame's stack-slot objects, from the frame's base.
     slots:          ArenaVec<'a, Pointer>,
     /// Every frame's variadic arguments with their types.

@@ -148,6 +148,7 @@ pub(crate) fn allocate<'a>(
         &fixed,
         conv,
         func.frame_pointer(),
+        func.fixed,
         &rep_hints,
         &layout,
         arena,

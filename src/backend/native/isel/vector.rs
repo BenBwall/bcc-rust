@@ -105,6 +105,24 @@ impl Selector<'_, '_, '_> {
                     src,
                 });
             },
+            // A global register variable: a copy from or to its register,
+            // which the allocator gives no other value.
+            | Intrinsic::ReadRegister => {
+                let dst = self.result_reg(result);
+                self.emit(MInst::Mov {
+                    width: Width::B64,
+                    dst,
+                    src: Operand::Reg(Reg::Phys(PReg::ALL[usize::from(immediate & 15)])),
+                });
+            },
+            | Intrinsic::WriteRegister => {
+                let src = self.reg(operands[0]);
+                self.emit(MInst::Mov {
+                    width: Width::B64,
+                    dst:   Reg::Phys(PReg::ALL[usize::from(immediate & 15)]),
+                    src:   Operand::Reg(src),
+                });
+            },
             | Intrinsic::Vzeroupper | Intrinsic::Vzeroall => self.emit(MInst::VZero {
                 all: intrinsic == Intrinsic::Vzeroall,
             }),

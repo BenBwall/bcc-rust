@@ -169,6 +169,7 @@ impl Selector<'_, '_, '_> {
                 (class == RegClass::Xmm || mask & (1 << register.index()) != 0)
                     && !reserved.contains(register)
                     && !taken.contains(register)
+                    && !self.func.fixed.contains(register)
             }));
             pending.push((index, candidates));
         }

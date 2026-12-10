@@ -178,6 +178,17 @@ fn build_module<'m>(
     if uses_pre_abi_signature(module) {
         return Err(EmitError::NotAbiLowered);
     }
+    // LLVM reads and writes a named register only if it never allocates
+    // it, and x86-64 has a feature to reserve only `%r8` to `%r15`.
+    if let Some(register) = module
+        .fixed_registers()
+        .iter()
+        .find(|register| !(8..16).contains(register))
+    {
+        return Err(EmitError::FixedRegister(
+            crate::ir::FixedRegisters::NAMES[usize::from(register)],
+        ));
+    }
     for text in module.module_asm() {
         api.append_module_asm(text);
     }
@@ -290,6 +301,13 @@ pub(crate) enum EmitError<'m> {
     NotAbiLowered,
     #[error("the input module does not verify as bcc IR")]
     InvalidIr,
+    /// A GNU global register variable in a general register LLVM has no
+    /// feature to reserve, so its register allocator would use it too.
+    #[error(
+        "a global register variable in %{0}, which LLVM cannot reserve on x86-64 (only %r8 to \
+         %r15); use --backend=native"
+    )]
+    FixedRegister(&'static str),
     /// An inline assembly operand allows a set of general registers that
     /// no LLVM constraint names exactly; a wider one would let LLVM pick a
     /// register the statement does not allow.

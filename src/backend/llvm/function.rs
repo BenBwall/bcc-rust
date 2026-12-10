@@ -1194,6 +1194,23 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
     ) -> Result<Option<Val<'id>>, EmitError<'m>> {
         let api = self.emitter.api;
         let signature = intrinsic.signature();
+        // A global register variable: the register by name, which every
+        // function of the module reserves (`symbols::code_features`).
+        if matches!(
+            intrinsic,
+            Intrinsic::ReadRegister | Intrinsic::WriteRegister
+        ) {
+            let register =
+                api.metadata_name(crate::ir::FixedRegisters::NAMES[usize::from(immediate & 15)]);
+            let overloads = [api.ty(Type::I64)];
+            return Ok(if let Some(&value) = args.first() {
+                let value = self.value(value)?;
+                _ = self.intrinsic(signature.llvm, &[register, value], &overloads);
+                None
+            } else {
+                Some(self.intrinsic(signature.llvm, &[register], &overloads))
+            });
+        }
         let vector = |lane: Type, count: u8| api.vector(api.ty(lane), u32::from(count));
         let (destination, operands) = if signature.has_destination() {
             let (&destination, operands) = args.split_first().ok_or(std::fmt::Error)?;
