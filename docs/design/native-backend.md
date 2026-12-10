@@ -180,7 +180,9 @@ convention defines, stack arguments aligned above a page, vectors in YMM
 registers other than a 32-byte argument or a 32- or 64-byte result,
 frames larger than 1 GiB, stack arguments (chiefly `byval` structures) of
 more than 1 GiB in one signature, whose offsets and copy lengths would leave
-32-bit operands, and thread-local globals in named sections. Frame layout
+32-bit operands, thread-local globals in named sections, and a module that
+fixes a register outside `%rbx` and `%r12`-`%r15` ("Register allocation",
+fixed registers). Frame layout
 then refuses a frame whose combined outgoing arguments, spills, locals and
 incoming stack parameters would still need offsets beyond 32-bit
 displacements.
@@ -680,6 +682,38 @@ address, or every function under `-fno-omit-frame-pointer`; see "Frame
 layout"). SSE registers go `%xmm0`-`%xmm13`; on Win64 `%xmm6` and up are
 callee-saved and saved by the frame when written. x87 values are never
 allocated (see "Legalization").
+
+**Fixed registers.** A module names the general registers its GNU global
+register variables live in (`Module::fixed_registers`, the IR's `fixed
+registers` line; GCC manual, "Global Register Variables"), and every function
+of the module treats them as GCC treats a register under `-ffixed-reg`,
+whether it was defined before the declaration or after it:
+
+- `Scan::order` leaves them out of the allocation order, so no interval and
+  no split piece gets one, and a hint that names one is ignored;
+- `Frame::layout` takes them out of the registers the function preserves, so
+  the prologue never pushes one, whatever writes it (an assignment, an `asm`
+  clobber, a handler's body): the caller reads what the function left there;
+- `isel/asm.rs` takes them out of the registers an `asm` operand may be
+  placed in. An operand whose constraint names one alone (`"b"` with `%rbx`
+  fixed) is placed there, as GCC places it, and overwrites the variable;
+- `x86.read_register` and `x86.write_register` are a `mov` from and to the
+  physical register. Liveness records them as fixed ranges of a register no
+  interval can take, and the checker follows them as any other precolored
+  copy.
+
+`support::FIXABLE` is `%rbx` and `%r12`-`%r15`: the registers a call
+preserves in both conventions that nothing else in the back end names. The
+others are refused, because generated code needs them wherever the source
+does not say so: `%rax` and `%rdx` hold results and the operands of
+divisions and wide multiplications, `%rcx` a shift count, `%rsi` and `%rdi`
+the operands of `rep movs` and `rep stos` (and they carry arguments on
+System V), `%r8` and `%r9` arguments, `%r10` the static chain, `%r10` and
+`%r11` the spill scratch values, and `%rbp` the frame of a function whose
+stack moves. `%rsp` needs no reservation and is read by `stack_save`.
+`tests/allocation.rs` fixes all five under pressure in both conventions and
+checks that no value lives in one, that none is saved, and that the
+allocation checker accepts the result.
 
 ```rust
 /// One piece of a vreg's lifetime (`regalloc/intervals.rs`).

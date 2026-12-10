@@ -207,7 +207,7 @@ No cause in this group is wrong native code or a compiler crash.
 | B3 | `--opt=bcc` defines `__OPTIMIZE__` but does not perform folds GCC's tests then demand | 15 sources, above | Open; each fold is small, the set is open-ended |
 | B4 | Native back end: inline assembly with x87 stack operands (`t`, `u`, `f` constraints) | 990413-2 (N in B0/B1) | Open; medium |
 | B5 | The address of an enclosing function's label taken in a nested function (`&&lab` across functions, with a non-local `goto *`) | 920415-1, 920721-4 (GCC id) | Open; medium to large (non-local goto through the static chain) |
-| B6 | Global register variables (`register void *p asm ("rbx");`) | pr51447 (GCC id) | Open; large in both back ends |
+| B6 | Global register variables (`register void *p asm ("rbx");`) | pr51447 (GCC id) | Fixed for the interpreter and the native back end (2026-12-10): the variable is a fixed register of the module, and a non-local goto carries it over the `longjmp` that performs the jump. The LLVM arms (A0, A1) still refuse `pr51447`, now by name: LLVM 23 can reserve `%r8`-`%r15` on x86-64 but not `%rbx`, so the test passes there only with another register (`middle-end.md`, "GNU global register variables") |
 | B7 | `scalar_storage_order` | 20230630-2, 20230630-4, pr86659-1, pr87623 | Open; large |
 | B8 | `__builtin_apply`, `__builtin_apply_args`, `__builtin_return` | pr47237 | Open; large and rarely used |
 | B9 | Decimal floating point (`0.DD`, `_Decimal64`) | pr80692 | Open; large |
