@@ -1362,3 +1362,109 @@ fn functions_that_call_setjmp_share_no_spill_slot() {
         );
     });
 }
+
+/// A module that fixes the five registers a call preserves in both
+/// conventions (GNU global register variables): twenty values live across
+/// calls, with reads and writes of the fixed registers between them.
+fn pressure_with_fixed_registers() -> String {
+    let mut ir = String::from(
+        "abi lowered
+fixed registers rbx, r12, r13, r14, r15
+
+function @g(i64) -> i64 external
+function @f(ptr) -> i64 external {
+block0(v0: ptr):
+",
+    );
+    for index in 0..20 {
+        writeln!(
+            ir,
+            "    v{} = iconst.i64 {}\n    v{} = ptr_add v0, v{}\n    v{} = load.i64 v{}, align 8",
+            3 * index + 1,
+            8 * index,
+            3 * index + 2,
+            3 * index + 1,
+            3 * index + 3,
+            3 * index + 2,
+        )
+        .unwrap();
+    }
+    ir.push_str(
+        "    v61 = intrinsic x86.read_register 3
+    v62 = call @g(v61)
+    intrinsic x86.write_register 12, v62
+    v63 = intrinsic x86.read_register 15
+    v64 = call @g(v63)
+    intrinsic x86.write_register 3, v64
+",
+    );
+    let mut sum = 64;
+    for (next, index) in (65..).zip(0..20) {
+        writeln!(ir, "    v{next} = iadd.i64 v{sum}, v{}", 3 * index + 3).unwrap();
+        sum = next;
+    }
+    writeln!(ir, "    return v{sum}\n}}").unwrap();
+    ir
+}
+
+/// No value is allocated a register the module fixes, under either
+/// convention and under pressure, the prologue saves none of them, and the
+/// checker accepts the allocation. GNU extension: GCC manual, "Global
+/// Register Variables".
+#[test]
+fn fixed_registers_are_out_of_the_allocator_s_pools() {
+    let ir = pressure_with_fixed_registers();
+    let fixed = PRegSet::of(&[PReg::Rbx, PReg::R12, PReg::R13, PReg::R14, PReg::R15]);
+    for target in [Target::LinuxGnu, Target::WindowsGnu] {
+        with_allocation(&ir, "f", target, |_, func, allocation| {
+            assert_eq!(func.fixed, fixed, "{target:?}");
+            assert!(allocation.spill_slots > 0, "{target:?}: values spill");
+            for index in 0..func.vreg_count() {
+                for location in allocation.locations(VReg::new(index)) {
+                    assert!(
+                        !matches!(location, Location::Reg(register) if fixed.contains(register)),
+                        "{target:?}: v{index} lives in {location:?}"
+                    );
+                }
+            }
+        });
+        _ = check_corrupted(&ir, "f", target, |_, _| {}).unwrap();
+        let text = assembly(&ir, target);
+        let f = function_text(&text, "f");
+        for register in ["%rbx", "%r12", "%r13", "%r14", "%r15"] {
+            assert!(
+                !f.contains(&format!("pushq\t{register}"))
+                    && !f.contains(&format!("popq\t{register}")),
+                "{target:?}: {register} is saved:\n{f}"
+            );
+        }
+        // The accesses are plain copies from and to the registers.
+        assert!(f.contains("movq\t%rbx, "), "{target:?}:\n{f}");
+        assert!(f.contains(", %r12\n"), "{target:?}:\n{f}");
+    }
+}
+
+/// A register the generated code needs for itself cannot be fixed: the
+/// module is refused whole.
+#[test]
+fn a_register_the_code_needs_cannot_be_fixed() {
+    let ir = "abi lowered
+fixed registers rax
+
+function @f() -> i64 external {
+block0:
+    v0 = intrinsic x86.read_register 0
+    return v0
+}
+";
+    let arena = Bump::new();
+    let module = crate::ir::parse_module(&arena, ir).unwrap();
+    let mut text = String::new();
+    let error = crate::backend::native::emit_assembly(&module, Target::LinuxGnu, &mut text)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("a global register variable in %rax, which the generated code needs"),
+        "{error}"
+    );
+}
