@@ -56,6 +56,7 @@ use super::{
 };
 use crate::{
     ir::{
+        BlockLabel,
         Entity,
         FuncId,
         GlobalId,
@@ -128,6 +129,10 @@ pub(crate) struct Linked<'a, 'ir> {
     table_index:       ArenaVec<'a, u32>,
     /// Each unit's name of each defined function, unique in the module.
     names:             ArenaVec<'a, ArenaVec<'a, &'a str>>,
+    /// Each unit's count of the labels of the functions before each
+    /// function, over every unit: where that function's label addresses
+    /// start ([`Self::label_address`]).
+    label_bases:       ArenaVec<'a, ArenaVec<'a, u32>>,
     routines:          ArenaVec<'a, u32>,
     /// The defined functions in index order, after the imports: an input
     /// function, or a synthetic one.
@@ -163,6 +168,18 @@ impl<'a, 'ir> Linked<'a, 'ir> {
             | Callee::Function(index) => self.table_index[index as usize],
             | _ => 0,
         }
+    }
+
+    /// The value `&&label` has for `label` of `func`: its position among
+    /// every label of the linked functions, from 1, so that no label's
+    /// address is null or another label's, in whichever function. A
+    /// `goto *` compares the address with those of its own function's
+    /// labels, and a difference of two labels of one function is the
+    /// difference of their numbers.
+    /// GNU extension: GCC manual, "Labels as Values".
+    /// <https://gcc.gnu.org/onlinedocs/gcc/Labels-as-Values.html>
+    pub(crate) fn label_address(&self, unit: usize, func: FuncId, label: BlockLabel) -> u32 {
+        self.label_bases[unit][func.index()] + label.as_u32() + 1
     }
 
     pub(crate) fn type_of(&self, unit: usize, sig: SigId) -> u32 {
@@ -806,6 +823,19 @@ impl<'a, 'ir> Linker<'a, 'ir> {
             }
             names.push(list);
         }
+        let mut label_bases = ArenaVec::with_capacity_in(self.units.len(), arena);
+        let mut labels = 0_u32;
+        for module in self.units {
+            let mut bases = ArenaVec::new_in(arena);
+            for (_, function) in module.functions() {
+                bases.push(labels);
+                labels += function
+                    .body
+                    .as_ref()
+                    .map_or(0, |body| u32_of(body.label_count()));
+            }
+            label_bases.push(bases);
+        }
         // Data segments, with every address constant patched in.
         let mut data = ArenaVec::new_in(arena);
         for (unit, reached) in self.reached_globals.iter().enumerate() {
@@ -837,8 +867,9 @@ impl<'a, 'ir> Linker<'a, 'ir> {
                                 .wrapping_add(relocation.addend as u64),
                             4,
                         ),
-                        | RelocationTarget::Label { label, .. } => (
-                            u64::from(label.as_u32() + 1).wrapping_add(relocation.addend as u64),
+                        | RelocationTarget::Label { func, label } => (
+                            u64::from(label_bases[unit][func.index()] + label.as_u32() + 1)
+                                .wrapping_add(relocation.addend as u64),
                             4,
                         ),
                         | RelocationTarget::LabelDifference {
@@ -923,6 +954,7 @@ impl<'a, 'ir> Linker<'a, 'ir> {
             sig_types,
             table_index,
             names,
+            label_bases,
             routines,
             order,
             synthetic_types: [main_type, void, void],

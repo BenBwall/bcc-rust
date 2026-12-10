@@ -158,7 +158,7 @@ impl Emitter for Codegen<'_, '_, '_, '_, '_> {
                     let (target, _) = self.body.block_call(call);
                     let label = self.block_labels[target.index()];
                     self.push(addr);
-                    self.i32_const(label as i32 + 1);
+                    self.i32_const(label as i32);
                     self.num(op::I32_EQ);
                     self.emit(Instr::BrIf(depths[edge as usize]));
                 }
