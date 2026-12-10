@@ -279,7 +279,31 @@ TYPED(boolean, _Bool, n > 3)
 
 static int effect;
 NOINLINE static void touch(int n) { effect += n; }
-NOINLINE static void forward_touch(int n) { FORWARD(touch, 0); }
+/* Nothing comes back from a function returning nothing, so its forwarder
+   has no block to return (the LLVM back end refuses __builtin_return in a
+   void function, which cannot say which registers to reload). */
+NOINLINE static void forward_touch(int n)
+{
+  __builtin_apply((void (*)())touch, __builtin_apply_args(), 0);
+}
+
+/* A forwarder of a forwarder, twice: each block holds what its function
+   was entered with, the anonymous arguments in registers and on the stack
+   too. */
+NOINLINE static long tally(int n, ...)
+{
+  va_list list;
+  va_start(list, n);
+  long sum = n + va_arg(list, long);
+  sum += (long)va_arg(list, double);
+  for (int i = 0; i < 6; i++)
+    sum = 3 * sum + va_arg(list, long);
+  va_end(list);
+  return sum;
+}
+NOINLINE static long tally_once(int n, ...) { FORWARD(tally, 16); }
+NOINLINE static long tally_twice(int n, ...) { FORWARD(tally_once, 16); }
+NOINLINE static long tally_thrice(int n, ...) { FORWARD(tally_twice, 16); }
 
 int main(void)
 {
@@ -324,5 +348,7 @@ int main(void)
   forward_touch(4);
   forward_touch(5);
   printf("touch %d\n", effect);
+  printf("chain %ld %ld\n", tally_twice(1, 23L, 4.0, 1L, 2L, 3L, 4L, 5L, 6L),
+         tally_thrice(2, 23L, 4.5, 6L, 5L, 4L, 3L, 2L, 1L));
   return 0;
 }
