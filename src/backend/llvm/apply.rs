@@ -8,11 +8,14 @@
 //!   with, so the entry block fills the argument block from what the function
 //!   knows it received: each parameter that the convention passes in a register
 //!   goes to that register's word ([`Assigner`](crate::abi::apply::Assigner));
-//!   a variadic function copies its `va_list`'s register save area instead,
-//!   which holds every argument register. The stack arguments are where the
+//!   a variadic function first copies its `va_list`'s register save area, where
+//!   LLVM keeps the registers its variadic arguments may be in, and a narrow
+//!   integer is extended as it arrived. The stack arguments are where the
 //!   caller left them, 16 bytes above `llvm.frameaddress(0)`, which also keeps
-//!   a frame pointer. A register that carried no declared parameter is zero,
-//!   where GCC and the native back end save whatever the caller left in it.
+//!   a frame pointer; each stack parameter gets an `llvm.fake.use`, a use that
+//!   keeps LLVM from having callers leave it out. A register that carried no
+//!   declared parameter is zero, where GCC and the native back end save
+//!   whatever the caller left in it.
 //! - `apply` calls [`HELPER`], an assembly routine this module carries (`module
 //!   asm`), with the callee, the block, the byte count and a result block: it
 //!   copies the stack arguments, loads the six general and eight vector
@@ -50,6 +53,7 @@ use crate::{
         sysv::va_list,
     },
     ir::{
+        Extension,
         Signature,
         Type,
     },
@@ -177,40 +181,60 @@ pub(super) fn save_arguments<'id>(
             api.alignment(register, 8);
             store(api, register, block, offset);
         }
-        let vectors = api.array(
-            api.ty(Type::I8),
-            va_list::SAVE_AREA_SIZE - va_list::GP_AREA_SIZE,
+        let (copy, ty) = api.intrinsic("llvm.memcpy", &[ptr, ptr, api.ty(Type::I64)]);
+        let vectors = u128::from(va_list::SAVE_AREA_SIZE - va_list::GP_AREA_SIZE);
+        _ = api.call(
+            ty,
+            copy,
+            &[
+                word(api, block, u64::from(apply::ARGS_SSE)),
+                word(api, save, va_list::GP_AREA_SIZE),
+                api.bits(Type::I64, vectors),
+                api.bits(Type::I1, 0),
+            ],
         );
-        let registers = api.load(vectors, word(api, save, va_list::GP_AREA_SIZE));
-        api.alignment(registers, 8);
-        store(api, registers, block, apply::ARGS_SSE);
         _ = call("llvm.va_end", &[list]);
-    } else {
-        let mut assigner = Assigner::default();
-        for (index, param) in params.enumerate() {
-            let place = assigner.param(signature, index);
-            let Some(param) = param else { continue };
-            match place {
-                | Place::Block(offset) => store(api, param, block, offset),
-                | Place::Pair(low, high) => {
-                    let wide = api.ty(Type::I64);
-                    let upper = api.binary(LLVMOpcode::LLVMLShr, param, api.bits(Type::I128, 64));
-                    store(
-                        api,
-                        api.cast(LLVMOpcode::LLVMTrunc, param, wide),
-                        block,
-                        low,
-                    );
-                    store(
-                        api,
-                        api.cast(LLVMOpcode::LLVMTrunc, upper, wide),
-                        block,
-                        high,
-                    );
-                },
-                // Where the caller left them, above the frame address.
-                | Place::Stack(_) | Place::Memory(..) | Place::Absent => {},
-            }
+    }
+    // The named parameters, which LLVM's save area leaves out: it stores
+    // only the registers the variadic arguments may be in.
+    let mut assigner = Assigner::default();
+    for (index, param) in params.enumerate() {
+        let place = assigner.param(signature, index);
+        let Some(param) = param else { continue };
+        match place {
+            // A narrow integer arrives extended to 32 bits, which a callee
+            // of the same type relies on.
+            | Place::Block(offset) => {
+                let extended = match signature.param_extension(index) {
+                    | Some(Extension::Sign) =>
+                        api.cast(LLVMOpcode::LLVMSExt, param, api.ty(Type::I32)),
+                    | Some(Extension::Zero) =>
+                        api.cast(LLVMOpcode::LLVMZExt, param, api.ty(Type::I32)),
+                    | _ => param,
+                };
+                store(api, extended, block, offset);
+            },
+            | Place::Pair(low, high) => {
+                let wide = api.ty(Type::I64);
+                let upper = api.binary(LLVMOpcode::LLVMLShr, param, api.bits(Type::I128, 64));
+                let lower = api.cast(LLVMOpcode::LLVMTrunc, param, wide);
+                store(api, lower, block, low);
+                let upper = api.cast(LLVMOpcode::LLVMTrunc, upper, wide);
+                store(api, upper, block, high);
+            },
+            // Where the caller left them, above the frame address, which
+            // LLVM cannot see the routine read: with no use, its
+            // interprocedural passes would call the parameter dead and
+            // have the callers pass nothing there. `llvm.fake.use` is a
+            // use they keep and no code. (A store into an `alloca` is not
+            // the way: LLVM's argument copy elision makes the incoming
+            // slot that `alloca`'s storage, and a second store then writes
+            // over the argument.)
+            | Place::Stack(_) | Place::Memory(..) => {
+                let (function, ty) = api.intrinsic("llvm.fake.use", &[]);
+                _ = api.call(ty, function, &[param]);
+            },
+            | Place::Absent => {},
         }
     }
     // The return address and the saved frame pointer lie between the frame

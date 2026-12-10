@@ -229,7 +229,7 @@ impl<'a, 'id, 'm> Emitter<'a, 'id, 'm, '_> {
                                 .map(|(index, param)| {
                                     matches!(
                                         signature.param_abi(index),
-                                        None | Some(ParamAbi::Sret(_))
+                                        None | Some(ParamAbi::Sret(_) | ParamAbi::ByVal(_))
                                     )
                                     .then(|| values[param.index()])
                                     .flatten()

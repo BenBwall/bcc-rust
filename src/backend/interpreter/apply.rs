@@ -52,6 +52,7 @@ use crate::{
         Align,
         Block,
         Entity,
+        Extension,
         FuncId,
         ParamAbi,
         Profile,
@@ -106,7 +107,24 @@ impl<'ir> Machine<'_, 'ir, '_> {
                 let place = assigner.param(signature, index);
                 if let Some((block, stack)) = blocks {
                     let value = self.values[frame.values + param.index()];
-                    self.place_argument(block, stack, place, signature.params[index], value)?;
+                    let ty = signature.params[index];
+                    // A narrow integer arrives extended to 32 bits.
+                    let (ty, value) = match (signature.param_extension(index), value) {
+                        | (Some(Extension::Sign), RuntimeValue::Int(bits)) => {
+                            let shift = 128 - 8 * ty.bytes();
+                            #[expect(
+                                clippy::cast_possible_wrap,
+                                clippy::cast_sign_loss,
+                                reason = "The shifts sign-extend the narrow integer's bits."
+                            )]
+                            let extended = ((bits << shift) as i128 >> shift) as u128;
+                            (Type::I32, RuntimeValue::int(Type::I32, extended))
+                        },
+                        | (Some(Extension::Zero), RuntimeValue::Int(bits)) =>
+                            (Type::I32, RuntimeValue::int(Type::I32, bits)),
+                        | _ => (ty, value),
+                    };
+                    self.place_argument(block, stack, place, ty, value)?;
                 }
             }
             for index in frame.varargs..frame.varargs + frame.varargs_len {
