@@ -3287,7 +3287,11 @@ Where bcc differs from GCC:
   warning for the conversion.
 - GCC stores a vector member in the target's order at run time and its
   static initializer element by element in the record's order; bcc stores
-  both in the target's order.
+  both in the target's order. GCC 13.3 emits zero for a static `_Float16`
+  member's initializer in a reverse record; bcc stores the value, reversed.
+- bcc reports the atomic and x87 accesses wherever a member access
+  designates such a scalar, a `sizeof` operand included, where GCC reports
+  only an evaluated access.
 - The warning for a pointer conversion is one sentence for every site, and
   is not given for the result of any call, where GCC exempts only functions
   with the `malloc` attribute.
