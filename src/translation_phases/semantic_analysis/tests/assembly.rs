@@ -747,3 +747,200 @@ fn register_variable_operands_conflict_with_their_clobbers() {
         []
     );
 }
+
+/// GCC checks the x87 operands (`t`, `u`, `f`) against its register-stack
+/// rules; Clang's front end takes each statement. The errors are those GCC
+/// 13.3 reports at `-O0` and at `-O2`; a statement it accepts at either
+/// level is accepted.
+/// GNU extension: GCC manual, "x86 Floating-Point asm Operands".
+#[test]
+fn x87_operands_follow_gccs_stack_rules() {
+    use crate::configuration::CompilerIdentity::{
+        Clang,
+        Gcc,
+    };
+    let cases: &[(&str, Option<AsmFault>)] = &[
+        ("\"fsqrt\" : \"=t\"(r) : \"0\"(a)", None),
+        ("\"fabs\" : \"+t\"(r)", None),
+        (
+            "\"fpatan\" : \"=t\"(r) : \"0\"(a), \"u\"(b) : \"st(1)\"",
+            None,
+        ),
+        ("\"fscale\" : \"=t\"(r) : \"0\"(a), \"u\"(b)", None),
+        (
+            "\"fucomip %%st(1), %%st\" : : \"t\"(a), \"u\"(b) : \"st\"",
+            None,
+        ),
+        ("\"fucomi %%st(1), %%st\" : : \"u\"(a), \"t\"(b)", None),
+        ("\"fld1; fldz\" : \"=t\"(r), \"=u\"(s)", None),
+        ("\"fxch\" : \"=t\"(r), \"=u\"(s) : \"0\"(a), \"1\"(a)", None),
+        ("\"fld %1\" : \"=&t\"(r) : \"f\"(a)", None),
+        ("\"fadd %2, %0\" : \"=t\"(r) : \"0\"(a), \"f\"(b)", None),
+        ("\"fadd %1, %0\" : \"+t\"(r) : \"f\"(b)", None),
+        ("\"\" : : \"f\"(a) : \"st\"", None),
+        ("\"\" : : \"t\"(a) : \"st(1)\"", None),
+        (
+            "\"\" : \"=t\"(r) : \"0\"(a), \"u\"(b) : \"st(2)\", \"st(7)\"",
+            None,
+        ),
+        ("\"fld1\" : \"=f\"(r)", Some(AsmFault::X87OutputClass)),
+        ("\"fabs\" : \"+f\"(r)", Some(AsmFault::X87OutputClass)),
+        (
+            "\"fsqrt\" : \"=t\"(r) : \"0\"(a) : \"st\"",
+            Some(AsmFault::X87Impossible),
+        ),
+        (
+            "\"fabs\" : \"+t\"(r) : : \"st\"",
+            Some(AsmFault::X87Impossible),
+        ),
+        (
+            "\"\" : \"=&t\"(r) : \"t\"(a)",
+            Some(AsmFault::X87Impossible),
+        ),
+        // GCC's allocator decides these: errors at `-O0`, accepted at
+        // `-O2` when it proves the inputs equal or finds the `f` input
+        // another register.
+        ("\"\" : : \"t\"(a), \"t\"(a)", None),
+        ("\"\" : : \"t\"(a), \"t\"(b)", None),
+        ("\"fld %1\" : \"=t\"(r) : \"f\"(a)", None),
+        ("\"\" : \"=t\"(r), \"=t\"(s)", Some(AsmFault::X87Impossible)),
+        ("\"fld1\" : \"=u\"(r)", Some(AsmFault::X87Outputs)),
+        (
+            "\"\" : \"=u\"(r) : \"0\"(a), \"t\"(b)",
+            Some(AsmFault::X87Outputs),
+        ),
+        (
+            "\"\" : : \"t\"(a), \"u\"(b) : \"st(1)\"",
+            Some(AsmFault::X87Popped),
+        ),
+        (
+            "\"\" : \"=t\"(r), \"=u\"(s) : \"1\"(a)",
+            Some(AsmFault::X87Popped),
+        ),
+        ("\"\" : : \"u\"(b)", Some(AsmFault::X87Used)),
+        (
+            "\"fsqrt\" : \"=t\"(r) : \"t\"(a)",
+            Some(AsmFault::X87EarlyClobber),
+        ),
+        (
+            "\"\" : \"=t\"(r), \"=u\"(s) : \"0\"(a), \"u\"(b)",
+            Some(AsmFault::X87EarlyClobber),
+        ),
+    ];
+    for &(statement, fault) in cases {
+        let body = format!(
+            "double f(double a, long double b) {{ double r = a, s = 1; __asm__({statement}); \
+             return r + s; }}"
+        );
+        for identity in [Gcc, Clang] {
+            let mut kinds = Vec::new();
+            with_configuration(
+                &body,
+                crate::configuration::CompilerConfiguration::default()
+                    .with_compiler_identity(identity),
+                |context, _| {
+                    kinds.extend(
+                        context
+                            .take_pending_errors()
+                            .iter()
+                            .filter_map(|e| match e {
+                                | TranslationError::Semantic(e) => Some(e.kind),
+                                | _ => None,
+                            }),
+                    );
+                },
+            );
+            let expected: Vec<_> = fault
+                .filter(|_| identity == Gcc)
+                .map(SemanticErrorKind::InvalidAsm)
+                .into_iter()
+                .collect();
+            assert_eq!(kinds, expected, "{identity:?} {statement}");
+        }
+    }
+}
+
+/// An alternative whose x87 operands break a register-stack rule is passed
+/// over for one that fits, under both identities: GCC 13.3 and Clang 23
+/// store through the memory output of `"=t,m" (s) : "t,t" (a) : "st"`,
+/// whose first alternative puts the output in the clobbered `%st`. With no
+/// alternative that fits, the first is taken and GCC's error reported.
+/// GNU extension: GCC manual, "Multiple Alternative Constraints".
+#[test]
+fn x87_stack_rules_choose_among_alternatives() {
+    use crate::configuration::CompilerIdentity::{
+        Clang,
+        Gcc,
+    };
+    let function = |statement: &str| {
+        format!("double f(double a) {{ double s = a; __asm__({statement}); return s; }}")
+    };
+    let errors = |source: &str, identity| {
+        let mut kinds = Vec::new();
+        with_configuration(
+            source,
+            crate::configuration::CompilerConfiguration::default().with_compiler_identity(identity),
+            |context, _| {
+                kinds.extend(
+                    context
+                        .take_pending_errors()
+                        .iter()
+                        .filter_map(|e| match e {
+                            | TranslationError::Semantic(e) => Some(e.kind),
+                            | _ => None,
+                        }),
+                );
+            },
+        );
+        kinds
+    };
+    for (statement, output) in [
+        // The clobbered `%st` cannot hold the output.
+        (
+            "\"fstpl %0\" : \"=t,m\"(s) : \"t,t\"(a) : \"st\"",
+            AsmOperandKind::Memory,
+        ),
+        // The second alternative is not preferred when the first fits.
+        (
+            "\"fsqrt\" : \"=t,m\"(s) : \"0,t\"(a)",
+            AsmOperandKind::Register(AsmRegisterClass::Other(b't')),
+        ),
+        // A rule GCC's allocator decides ranks below a fitting alternative
+        // and above a certain fault.
+        (
+            "\"fstl %0\" : \"=u,t,m\"(s) : \"t,f,t\"(a)",
+            AsmOperandKind::Memory,
+        ),
+        (
+            "\"fld %1\" : \"=u,t\"(s) : \"t,f\"(a)",
+            AsmOperandKind::Register(AsmRegisterClass::Other(b't')),
+        ),
+    ] {
+        let source = function(statement);
+        for identity in [Gcc, Clang] {
+            assert_eq!(errors(&source, identity), [], "{identity:?} {statement}");
+        }
+        facts(&source, |facts, _| {
+            assert_eq!(facts.operands[0].kind, output, "{statement}");
+        });
+    }
+    let source = function("\"fsqrt\" : \"=t,t\"(s) : \"0,t\"(a) : \"st\"");
+    assert_eq!(
+        errors(&source, Gcc),
+        [SemanticErrorKind::InvalidAsm(AsmFault::X87Impossible)]
+    );
+    assert_eq!(errors(&source, Clang), []);
+}
+
+/// Each `st(N)` clobber names its own register; `st` is `%st(0)`.
+#[test]
+fn x87_clobbers_keep_their_registers() {
+    facts(
+        "void f(void) { __asm__(\"\" : : : \"st\", \"%st(2)\", \"st(7)\"); }",
+        |facts, _| assert_eq!(facts.clobbers.x87, 0b1000_0101),
+    );
+    assert_eq!(
+        kinds("void f(void) { __asm__(\"\" : : : \"st(8)\"); }"),
+        [SemanticErrorKind::InvalidAsm(AsmFault::UnknownRegister)]
+    );
+}

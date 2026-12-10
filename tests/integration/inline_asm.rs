@@ -1,8 +1,8 @@
 //! GNU assembly statements inside functions, compiled and run on the host
 //! through LLVM and the native back end: `rdtsc`, `cpuid`, register,
 //! memory, immediate, matching and flag operands, aggregates in registers,
-//! clobbers, a memory barrier and `asm goto`. Direct native objects and the
-//! interpreter refuse assembly.
+//! clobbers, x87 stack operands, a memory barrier and `asm goto`. Direct native
+//! objects and the interpreter refuse assembly.
 
 #[cfg(test)]
 #[expect(
@@ -269,7 +269,7 @@ int main(void) {
 
     /// musl's x86-64 `long double` math: `t` (the x87 stack top) written and
     /// read, `u` (`%st(1)`), `f` (any x87 register), a `"st"` clobber that
-    /// pops the input, and `double` and `float` operands.
+    /// says the template pops the input, and `double` and `float` operands.
     /// GNU extension: GCC manual, "Machine Constraints", x86 family.
     const X87_PROGRAM: &str = r#"
 static long double fabs_x87(long double x) { __asm__ ("fabs" : "+t"(x)); return x; }
@@ -299,10 +299,130 @@ int main(void) {
 }
 "#;
 
-    /// LLVM gets Clang's x87 constraints and runs them; the native back end,
-    /// which keeps no x87 stack, refuses them by name.
+    /// GCC's register-stack rules, one function each: which inputs the
+    /// template pops, `f` inputs, outputs in `%st` and `%st(1)`, operands of
+    /// the three floating types, scratch clobbers, and `asm goto`. Each
+    /// check passes under GCC 13.3 at `-O0` to `-O3` (with
+    /// `-DGCC_LEAKS_ON_THE_JUMP_PATH`). Exits with 0, or with the number of
+    /// the first check that fails.
+    /// GNU extension: GCC manual, "x86 Floating-Point asm Operands".
+    const X87_RULES_PROGRAM: &str = r#"
+#define NI __attribute__ ((noinline))
+/* A tied input is popped and its output pushed. */
+NI static double sqrt_d (double x) { double r; __asm__ ("fsqrt" : "=t" (r) : "0" (x)); return r; }
+NI static float sqrt_f (float x) { float r; __asm__ ("fsqrt" : "=t" (r) : "0" (x)); return r; }
+NI static long double sqrt_l (long double x) { long double r; __asm__ ("fsqrt" : "=t" (r) : "0" (x)); return r; }
+/* glibc's shape: both inputs popped, one by its tie and one by the clobber. */
+NI static long double atan2_l (long double y, long double x)
+{ long double r; __asm__ __volatile__ ("fpatan" : "=t" (r) : "0" (x), "u" (y) : "st(1)"); return r; }
+NI static double div_d (double a, double b)
+{ double r; __asm__ ("fdivrp %[top], %[next]" : [res] "=t" (r) : [top] "0" (a), [next] "u" (b) : "st(1)"); return r; }
+/* One input popped by the template, the other by the compiler. */
+NI static int above_pop1 (double a, double b)
+{ unsigned char r; __asm__ ("fucomip %%st(1), %%st\n\tseta %0" : "=q" (r) : "t" (a), "u" (b) : "st", "cc"); return r; }
+/* No input popped by the template; operands of three types. */
+NI static int above_pop0 (long double a, float b)
+{ unsigned char r; __asm__ ("fucomi %%st(1), %%st\n\tseta %0" : "=q" (r) : "t" (a), "u" (b) : "cc"); return r; }
+NI static int above_flag (double a, double b)
+{ int r; __asm__ ("fucomi %2, %1" : "=@cca" (r) : "t" (a), "u" (b)); return r; }
+/* `f` inputs lie below the others; the template names each by `%N`. */
+NI static double f_in (double x)
+{ double r; __asm__ ("fld %1\n\tfsqrt" : "=&t" (r) : "f" (x)); return r; }
+NI static double f_add (double a, float b)
+{ double r; __asm__ ("fadd %2, %0" : "=t" (r) : "0" (a), "f" (b)); return r; }
+NI static double f_pick (double a, float b, long double c, int which)
+{
+  double r;
+  if (which == 0) __asm__ ("fld %1" : "=&t" (r) : "f" (a), "f" (b), "f" (c));
+  else if (which == 1) __asm__ ("fld %2" : "=&t" (r) : "f" (a), "f" (b), "f" (c));
+  else __asm__ ("fld %3" : "=&t" (r) : "f" (a), "f" (b), "f" (c));
+  return r;
+}
+NI static double f_below (double a, double b, double c, double d, int which)
+{
+  double r;
+  if (which == 0) __asm__ ("fld %3\n\tfstpl %0" : "=m" (r) : "f" (a), "u" (b), "f" (c), "t" (d));
+  else __asm__ ("fld %1\n\tfstpl %0" : "=m" (r) : "f" (a), "u" (b), "f" (c), "t" (d));
+  return r;
+}
+/* Two outputs: the second is in %st(1) after the statement. */
+NI static void xtract (double x, double *m, double *e)
+{ double mm, ee; __asm__ ("fxtract" : "=t" (mm), "=u" (ee) : "0" (x)); *m = mm; *e = ee; }
+NI static void swap (double a, long double b, double *x, long double *y)
+{ double xx; long double yy; __asm__ ("fxch" : "=t" (xx), "=u" (yy) : "0" (a), "1" (b)); *x = xx; *y = yy; }
+/* Outputs without inputs are pushed by the statement. */
+NI static void consts (float *a, double *b)
+{ float aa; double bb; __asm__ ("fld1\n\tfldz" : "=t" (bb), "=u" (aa)); *a = aa; *b = bb; }
+NI static double store_pop (long double x)
+{ double d; __asm__ ("fstpl %0" : "=m" (d) : "t" (x) : "st"); return d; }
+NI static double store_keep (long double x)
+{ double d; __asm__ ("fstl %0" : "=m" (d) : "t" (x)); return d; }
+NI static int to_int (double x)
+{ int i; __asm__ ("fistpl %0" : "=m" (i) : "t" (x) : "st"); return i; }
+NI static int status (double x)
+{ unsigned short sw; __asm__ ("fxam\n\tfnstsw %0" : "=a" (sw) : "t" (x)); return sw & 0x4500; }
+/* Clobbers below the operands are scratch registers. */
+NI static double scratch (double x)
+{ double r; __asm__ ("fld1\n\tfaddp\n\tfsqrt" : "=t" (r) : "0" (x) : "st(7)", "st(6)"); return r; }
+NI static double scale (double x, double n)
+{ double r; __asm__ ("fscale" : "=t" (r) : "0" (x), "u" (n)); return r; }
+NI static double three (double a, double b, double c)
+{ double r; __asm__ ("faddp\n\tfmul %%st(1), %%st" : "=t" (r) : "0" (a), "u" (b), "f" (c) : "st(1)"); return r; }
+NI static long double update (long double a, long double b)
+{ __asm__ ("fadd %1, %0" : "+t" (a) : "f" (b)); return a; }
+/* Every path of an `asm goto` leaves the stack as the statement found it. */
+NI static int is_nan (double x)
+{
+  __asm__ goto ("fucomi %%st, %%st\n\tjp %l1" : : "t" (x) : "cc" : nan);
+  return 0;
+ nan:
+  return 1;
+}
+int main (void)
+{
+  double m, e, x; long double y; float a; double b; int i;
+  /* An unbalanced stack overflows within eight statements. */
+  for (i = 0; i < 20; i++)
+    {
+      if (sqrt_d (4.0) != 2.0 || sqrt_f (9.0f) != 3.0f || sqrt_l (16.0L) != 4.0L) return 1;
+      if (atan2_l (0.0L, 1.0L) != 0.0L || atan2_l (1.0L, 1.0L) * 4 < 3.14159L
+          || atan2_l (1.0L, 1.0L) * 4 > 3.1416L) return 2;
+      if (div_d (2.0, 8.0) != 4.0) return 3;
+      if (above_pop1 (2.0, 1.0) != 1 || above_pop1 (1.0, 2.0) != 0) return 4;
+      if (above_pop0 (2.0L, 1.0f) != 1 || above_pop0 (1.0L, 2.0f) != 0) return 5;
+      if (above_flag (2.0, 1.0) != 1 || above_flag (1.0, 2.0) != 0) return 6;
+      if (f_in (9.0) != 3.0 || f_add (1.5, 2.25f) != 3.75) return 7;
+      if (f_pick (1, 2, 3, 0) != 1 || f_pick (1, 2, 3, 1) != 2 || f_pick (1, 2, 3, 2) != 3) return 8;
+      if (f_below (1, 2, 3, 4, 0) != 3 || f_below (1, 2, 3, 4, 1) != 1) return 9;
+      xtract (10.0, &m, &e);
+      if (m != 1.25 || e != 3.0) return 10;
+      swap (1.0, 2.0L, &x, &y);
+      if (x != 2.0 || y != 1.0L) return 11;
+      consts (&a, &b);
+      if (a != 1.0f || b != 0.0) return 12;
+      if (store_pop (0.5L) != 0.5 || store_keep (0.25L) != 0.25) return 13;
+      if (to_int (41.7) != 42) return 14;
+      if (status (1.0) != 0x400 || status (0.0) != 0x4000) return 15;
+      if (scratch (8.0) != 3.0 || scale (3.0, 4.0) != 48.0) return 16;
+      if (three (2.0, 3.0, 4.0) != 20.0) return 17;
+      if (update (1.25L, 2.5L) != 3.75L) return 18;
+      if (is_nan (1.0)) return 19;
+    }
+  /* GCC 13 pops the input on the fall-through path only, so its stack
+     overflows here; bcc pops it on both paths. */
+#ifndef GCC_LEAKS_ON_THE_JUMP_PATH
+  for (i = 0; i < 20; i++)
+    if (!is_nan (__builtin_nan ("")) || sqrt_d (4.0) != 2.0) return 20;
+#endif
+  return 0;
+}
+"#;
+
+    /// LLVM gets Clang's x87 constraints, with the clobbers register by
+    /// register; the native back end pushes the inputs, names each operand
+    /// by its stack position and pops what the template leaves.
     #[test]
-    fn x87_stack_operands_run_through_llvm() {
+    fn x87_stack_operands_run_on_both_back_ends() {
         let output = bcc(
             "long double f(long double x, long double y) { __asm__(\"fprem\" : \"+t\"(x) : \
              \"u\"(y), \"f\"(y)); return x; }",
@@ -311,35 +431,324 @@ int main(void) {
         assert!(output.status.success(), "{}", text(&output.stderr));
         let llvm = text(&output.stdout);
         assert!(llvm.contains("\"={st},{st(1)},f,0,~{dirflag}"), "{llvm}");
+        // A clobbered register that holds an input is popped by the
+        // assembly; only the named register is clobbered.
+        let output = bcc(
+            "int f(double a, double b) { int r; __asm__(\"fucomip %%st(1), %%st\" : \"=@cca\"(r) \
+             : \"t\"(a), \"u\"(b) : \"st\"); return r; }",
+            &["--target=x86_64-unknown-linux-gnu", "--emit=llvm"],
+        );
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        let llvm = text(&output.stdout);
+        assert!(
+            llvm.contains("~{st(0)}") && !llvm.contains("~{st(1)}"),
+            "{llvm}"
+        );
         let Some(target) = host() else {
             eprintln!("skipping: the host is not an x86-64 target bcc supports");
             return;
         };
-        for flags in [
-            &["--backend=llvm"][..],
-            &["--backend=llvm", "-O2"][..],
-            &["--backend=llvm", "--opt=bcc"][..],
-        ] {
-            let executable = temporary("x87-asm.exe");
-            let built = bcc(
-                X87_PROGRAM,
-                &[&[target, "-o", executable.to_str().unwrap()][..], flags].concat(),
-            );
-            assert!(built.status.success(), "{flags:?}: {}", text(&built.stderr));
-            let run = run_native(&mut Command::new(&executable)).unwrap();
-            assert_eq!(run.status.code(), Some(0), "{flags:?}");
-            std::fs::remove_file(executable).unwrap();
+        for program in [X87_PROGRAM, X87_RULES_PROGRAM] {
+            for flags in [
+                &["--backend=llvm"][..],
+                &["--backend=llvm", "-O2"][..],
+                &["--backend=llvm", "--opt=bcc"][..],
+                &["--backend=native"][..],
+                &["--backend=native", "--opt=bcc"][..],
+                &["--backend=native", "--compiler-identity=gcc"][..],
+            ] {
+                let executable = temporary("x87-asm.exe");
+                let built = bcc(
+                    program,
+                    &[&[target, "-o", executable.to_str().unwrap()][..], flags].concat(),
+                );
+                assert!(built.status.success(), "{flags:?}: {}", text(&built.stderr));
+                let run = run_native(&mut Command::new(&executable)).unwrap();
+                assert_eq!(run.status.code(), Some(0), "{flags:?}");
+                std::fs::remove_file(executable).unwrap();
+            }
         }
-        let refused = bcc(X87_PROGRAM, &[target, "--backend=native", "-S", "-o", "-"]);
-        assert_eq!(refused.status.code(), Some(1));
+    }
+
+    /// Statements whose x87 stack was left unbalanced, or which GCC takes
+    /// and bcc refused. Each runs 10,000 times, since a register leaked or
+    /// popped twice shows only once the eight are used up, and prints its
+    /// sum and the invalid-operation and stack-fault bits of the x87
+    /// status word (Intel SDM Vol. 1, 8.1.3: IE is bit 0, SF bit 6).
+    ///
+    /// - `alt_store`: the first alternative would put the output in the
+    ///   clobbered `%st`; GCC 13.3 and Clang 23 take the memory output.
+    /// - `duplicate`: one value in `%st` twice, which GCC 13.3 accepts at `-O2`
+    ///   (not at `-O0`) and Clang 23 always.
+    /// - `scratch`: a scratch clobber below two inputs the template leaves,
+    ///   which LLVM takes only with all eight registers clobbered.
+    /// - `scratch_equal`: the same clobber below one value in `%st` twice.
+    /// - `pushed`: `asm goto` whose output is on the stack on every path and
+    ///   read at the label, as GCC 13.3 compiles it.
+    const X87_BALANCE_PROGRAM: &str = r##"
+#include <stdio.h>
+#define NI __attribute__ ((noinline))
+NI static double alt_store (double a)
+{ double s; __asm__ volatile ("fstpl %0" : "=t,m" (s) : "t,t" (a) : "st"); return s; }
+NI static double duplicate (double a)
+{ double s; __asm__ volatile ("# %2\n\tfstl %0" : "=m" (s) : "t" (a), "t" (a)); return s; }
+NI static double scratch (double a, double b)
+{ double s; __asm__ volatile ("fld1; faddp; fstl %0" : "=m" (s) : "t" (a), "u" (b) : "st(7)"); return s; }
+NI static double scratch_equal (double a)
+{ double s; __asm__ volatile ("# %2\n\tfld1; faddp; fstl %0" : "=m" (s) : "t" (a), "t" (a) : "st(7)"); return s; }
+NI static double pushed (int take)
+{
+  double x;
+  __asm__ goto ("fld1; test %1,%1; jne %l[skip]" : "=t" (x) : "r" (take) : "cc" : skip);
+  return x;
+ skip:
+  return x + 1;
+}
+static int status (void)
+{ unsigned short sw; __asm__ volatile ("fnstsw %0" : "=a" (sw)); return sw & 0x41; }
+int main (void)
+{
+  double sums[5] = { 0, 0, 0, 0, 0 };
+  int i;
+  __asm__ volatile ("fnclex");
+  for (i = 0; i < 10000; i++)
+    {
+      sums[0] += alt_store (2);
+      sums[1] += duplicate (2);
+      sums[2] += scratch (2, 3);
+      sums[3] += pushed (i & 1);
+      sums[4] += scratch_equal (2);
+    }
+  printf ("%g %g %g %g %g %d\n", sums[0], sums[1], sums[2], sums[3], sums[4], status ());
+  return 0;
+}
+"##;
+
+    /// `asm goto` whose template jumps to its label before it pushes the
+    /// output, which that path does not read (GCC manual, "Goto Labels":
+    /// "If you don't set up the output on given path and never use it on
+    /// this path, it is okay"). GCC 13.3 and the LLVM back end pop the
+    /// output on that path too, from an empty stack; the native back end
+    /// pops it only when `%st` holds a value. Prints the fall-through
+    /// count and the sum of the status bits seen at the label.
+    const X87_GOTO_PROGRAM: &str = r#"
+#include <stdio.h>
+__attribute__ ((noinline)) static int check (int take)
+{
+  double x;
+  unsigned short status;
+  __asm__ volatile ("fnclex");
+  __asm__ goto ("test %1,%1; jne %l[skip]; fld1" : "=t" (x) : "r" (take) : "cc" : skip);
+  return x == 1.0 ? 1 : -1;
+ skip:
+  __asm__ volatile ("fnstsw %0" : "=a" (status));
+  return status & 0x41;
+}
+int main (void)
+{
+  int fall = 0, taken = 0, i;
+  for (i = 0; i < 10000; i++) { fall += check (0); taken += check (1); }
+  printf ("%d %d\n", fall, taken);
+  return 0;
+}
+"#;
+
+    /// 10,000 runs of each statement leave the x87 stack balanced and the
+    /// status word clean, under both identities.
+    #[test]
+    fn x87_stacks_stay_balanced_over_many_statements() {
+        let Some(target) = host() else {
+            eprintln!("skipping: the host is not an x86-64 target bcc supports");
+            return;
+        };
+        let llvm: &[&[&str]] = &[
+            &["--backend=llvm"],
+            &["--backend=llvm", "-O2"],
+            &["--backend=llvm", "--opt=bcc"],
+            &["--backend=llvm", "-O2", "--compiler-identity=gcc"],
+        ];
+        let native: &[&[&str]] = &[
+            &["--backend=native"],
+            &["--backend=native", "--opt=bcc"],
+            &["--backend=native", "--compiler-identity=gcc"],
+        ];
+        for (program, expected, arms) in [
+            (
+                X87_BALANCE_PROGRAM,
+                "20000 20000 30000 15000 30000 0\n",
+                [llvm, native].concat(),
+            ),
+            (X87_GOTO_PROGRAM, "10000 0\n", native.to_vec()),
+        ] {
+            for flags in arms {
+                let executable = temporary("x87-balance.exe");
+                let built = bcc(
+                    program,
+                    &[&[target, "-o", executable.to_str().unwrap()][..], flags].concat(),
+                );
+                assert!(built.status.success(), "{flags:?}: {}", text(&built.stderr));
+                let run = run_native(&mut Command::new(&executable)).unwrap();
+                assert_eq!(text(&run.stdout).replace('\r', ""), expected, "{flags:?}");
+                std::fs::remove_file(executable).unwrap();
+            }
+        }
+    }
+
+    /// Under the GCC identity a statement that breaks a register-stack
+    /// rule is an error with GCC's message; under Clang's, whose front end
+    /// takes it, the native back end refuses it by name.
+    #[test]
+    fn x87_stack_rules_are_diagnosed_or_refused() {
+        let source =
+            "double f(double a) { double r; __asm__(\"fsqrt\" : \"=t\"(r) : \"t\"(a)); return r; }";
+        let target = "--target=x86_64-unknown-linux-gnu";
+        let gcc = bcc(
+            source,
+            &[
+                target,
+                "--compiler-identity=gcc",
+                "--backend=native",
+                "-S",
+                "-o",
+                "-",
+            ],
+        );
+        assert_eq!(gcc.status.code(), Some(1));
         assert!(
-            text(&refused.stderr).contains(
-                "not yet supported by the native back end: inline assembly with x87 stack \
-                 operands (`t`, `u` or `f`)"
+            text(&gcc.stderr).contains("output operand must use '&' constraint"),
+            "{}",
+            text(&gcc.stderr)
+        );
+        let clang = bcc(source, &[target, "--backend=native", "-S", "-o", "-"]);
+        assert_eq!(clang.status.code(), Some(1));
+        assert!(
+            text(&clang.stderr).contains(
+                "not yet supported by the native back end: inline assembly with an x87 output in \
+                 the register of an input not tied to it"
             ),
             "{}",
-            text(&refused.stderr)
+            text(&clang.stderr)
         );
+    }
+
+    /// Statements whose x87 stack after the template bcc cannot know are
+    /// refused by name rather than compiled (before 2026-12-10 the first
+    /// returned NaN from its eighth call through LLVM, where GCC 13.3 at
+    /// `-O2` returns 3; the second read an unset output and leaked a
+    /// register on the native back end):
+    ///
+    /// - LLVM, a scratch clobber below two `%st` inputs of different values:
+    ///   GCC gives them one register only where it proves them equal, so the
+    ///   inputs the template leaves are not known.
+    /// - native, `asm goto` with two x87 outputs: a path may push either one,
+    ///   and the test of `%st` covers one output.
+    /// - native, `asm goto` with an x87 output beside a tied x87 input
+    ///   (`fsincos`) or a flag output.
+    #[test]
+    fn x87_stacks_of_unknown_depth_are_refused() {
+        let target = "--target=x86_64-unknown-linux-gnu";
+        let shared = r#"
+double f (double a)
+{
+  double s;
+  __asm__ volatile ("fld1; faddp; fstl %0 # %2" : "=m" (s) : "t" (a), "t" (a * 1.0) : "st(7)");
+  return s;
+}
+"#;
+        for flags in [
+            &["--emit=llvm"][..],
+            &["--emit=llvm", "-O2"][..],
+            &["--emit=llvm", "--compiler-identity=gcc"][..],
+        ] {
+            let output = bcc(shared, &[&[target][..], flags].concat());
+            assert_eq!(output.status.code(), Some(1), "{flags:?}");
+            assert!(
+                text(&output.stderr).contains(
+                    "not yet supported by the LLVM back end: inline assembly with an x87 scratch \
+                     clobber and x87 inputs of different values in one register"
+                ),
+                "{flags:?}: {}",
+                text(&output.stderr)
+            );
+        }
+        for (source, reason) in [
+            (
+                r#"
+double f (int take)
+{
+  double a, b;
+  __asm__ goto ("fld1; fldz; test %2,%2; jz 1f; ffree %%st(0); jmp %l[here]; 1:"
+                : "=t" (a), "=u" (b) : "r" (take) : : here);
+  return a + 10 * b;
+ here:
+  return b;
+}
+"#,
+                "more than one x87 output in a statement with goto labels",
+            ),
+            (
+                r#"
+int f (int take)
+{
+  double a, b;
+  __asm__ goto ("test %2,%2; jnz 1f; fldz; fld1; jmp 2f; 1: fld1; jmp %l[here]; 2:"
+                : "=t" (a), "=u" (b) : "r" (take) : : here);
+  return a == 1 && b == 0;
+ here:
+  return a == 1;
+}
+"#,
+                "more than one x87 output in a statement with goto labels",
+            ),
+            (
+                r#"
+double f (int a, double v)
+{
+  double c, s;
+  __asm__ goto ("fsincos; test %3,%3; jnz %l[other]"
+                : "=t" (c), "=u" (s) : "0" (v), "r" (a) : "cc" : other);
+  return c + s;
+ other:
+  return c + s + 10;
+}
+"#,
+                "x87 outputs beside x87 inputs in a statement with goto labels",
+            ),
+            (
+                r#"
+double f (int a)
+{
+  double x;
+  unsigned z;
+  __asm__ goto ("fld1; test %[a],%[a]; jnz %l[nonzero]"
+                : "=t" (x), "=@ccz" (z) : [a] "r" (a) : : nonzero);
+  return x + z;
+ nonzero:
+  return x + 10;
+}
+"#,
+                "x87 outputs beside flag outputs in a statement with goto labels",
+            ),
+        ] {
+            for flags in [
+                &[][..],
+                &["--opt=bcc"][..],
+                &["--compiler-identity=gcc"][..],
+            ] {
+                let output = bcc(
+                    source,
+                    &[&[target, "--backend=native", "-S", "-o", "-"][..], flags].concat(),
+                );
+                assert_eq!(output.status.code(), Some(1), "{flags:?}\n{source}");
+                assert!(
+                    text(&output.stderr).contains(&format!(
+                        "not yet supported by the native back end: inline assembly with {reason}"
+                    )),
+                    "{flags:?}: {}",
+                    text(&output.stderr)
+                );
+            }
+        }
     }
 
     /// A GNU local register variable is an ordinary object whose register
