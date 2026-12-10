@@ -194,7 +194,15 @@ mod tests {
                 &["--emit=llvm", "-O2"],
                 &["--emit=asm", "--backend=native"],
             ] {
-                let output = check(&[&[GCC, "-std=gnu11"][..], flags].concat(), &source);
+                // The linkage of each definition is the ELF target's.
+                let output = check(
+                    &[
+                        &[GCC, "-std=gnu11", "--target=x86_64-unknown-linux-gnu"][..],
+                        flags,
+                    ]
+                    .concat(),
+                    &source,
+                );
                 assert!(
                     output.status.success(),
                     "{definition} {flags:?}: {}",
