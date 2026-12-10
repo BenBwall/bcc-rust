@@ -561,7 +561,7 @@ impl<'ir> Module<'ir> {
     }
 
     /// An `asm` instruction's operands after the opcode:
-    /// `sideeffect "template" (out "r" i32 v1, in "m" i8 bytes 16 v2)
+    /// `sideeffect goto "template" (out "r" i32 v1, in "m" i8 bytes 16 v2)
     /// clobber(memory, rcx)`, or the bare handle of a missing descriptor.
     fn display_inline_asm<'a>(
         &'a self,
@@ -574,6 +574,9 @@ impl<'ir> Module<'ir> {
             };
             if descriptor.side_effects {
                 f.write_str("sideeffect ")?;
+            }
+            if descriptor.jumps {
+                f.write_str("goto ")?;
             }
             write!(f, "{} (", display_asm_text(descriptor.template))?;
             for (index, operand) in descriptor.operands.iter().enumerate() {

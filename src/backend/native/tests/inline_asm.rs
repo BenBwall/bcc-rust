@@ -1,7 +1,8 @@
 //! Inline assembly: operand registers, the substituted template, saved
-//! registers, flag outputs, spilled values around a statement, and the
-//! refusals. Listings with inline assembly are assembled, never encoded
-//! directly, so these tests read the text without the encoder check.
+//! registers, flag outputs, spilled values around a statement, x87 stack
+//! operands, and the refusals. Listings with inline assembly are assembled,
+//! never encoded directly, so these tests read the text without the encoder
+//! check.
 
 use super::{
     function_text,
@@ -172,6 +173,51 @@ fn statements_the_back_end_cannot_place_are_refused() {
              r14, r15)",
             "inline assembly with more register operands than free registers",
         ),
+        // x87 operands that break GCC's register-stack rules.
+        (
+            "asm \"\" (out \"f\" f64 v1)",
+            "inline assembly with an x87 output in no single register (`=f`)",
+        ),
+        (
+            "asm \"\" (out \"u\" f64 v1)",
+            "inline assembly with x87 outputs that are not the top of the stack",
+        ),
+        (
+            "asm \"\" (out \"t\" f64 v1) clobber(st0)",
+            "inline assembly with x87 operands that need the same register",
+        ),
+        (
+            "asm \"${0:k}\" (out \"t\" f64 v1)",
+            "inline assembly with an operand modifier the native listing does not write",
+        ),
+        // Rules GCC's allocator decides, which only the back end refuses.
+        (
+            "v2 = fconst.f64 0x3ff0000000000000\n    v3 = fconst.f64 0x4000000000000000\n    asm \
+             \"\" (in \"t\" f64 v2, in \"t\" f64 v3)",
+            "inline assembly with x87 inputs of different values in one register",
+        ),
+        (
+            "v2 = fconst.f64 0x3ff0000000000000\n    asm \"\" (out \"t\" f64 v1, in \"f\" f64 v2)",
+            "inline assembly with an `f` input with no x87 register apart from the outputs'",
+        ),
+        // Outputs that may be missing after a jump to a goto label.
+        (
+            "v2 = fconst.f64 0x3ff0000000000000\n    asm goto \"\" (out \"&t\" f64 v1, in \"f\" \
+             f64 v2)",
+            "inline assembly with x87 outputs beside x87 inputs in a statement with goto labels",
+        ),
+        (
+            "asm goto \"\" (out \"t\" f64 v1, out \"@ccz\" i32 v1)",
+            "inline assembly with x87 outputs beside flag outputs in a statement with goto labels",
+        ),
+        (
+            "asm goto \"\" (out \"t\" f64 v1, out \"u\" f64 v1)",
+            "inline assembly with more than one x87 output in a statement with goto labels",
+        ),
+        (
+            "v2 = load.ptr v1, align 4\n    asm goto \"\" (out \"t\" f64 v2)",
+            "inline assembly with an x87 output outside the frame in a statement with goto labels",
+        ),
     ] {
         let message = refusal(&wrap(inst), Target::LinuxGnu);
         assert!(
@@ -284,4 +330,207 @@ block0(v0: i32):
         !["eax", "ecx", "edx", "ebx"].contains(&output),
         "{statement}"
     );
+}
+
+/// The x87 mnemonics of `function` before `#APP` and after `#NO_APP`: the
+/// pushes and pops selection puts around the statement.
+fn x87_around(function: &str) -> (Vec<&str>, Vec<&str>) {
+    let (before, rest) = function.split_once("#APP\n").unwrap();
+    let after = rest.split_once("#NO_APP\n").unwrap().1;
+    (x87_mnemonics(before), x87_mnemonics(after))
+}
+
+/// The mnemonics in `part` that start with `f`, which only x87
+/// instructions do.
+fn x87_mnemonics(part: &str) -> Vec<&str> {
+    part.lines()
+        .filter_map(|line| line.split_whitespace().next())
+        .filter(|mnemonic| mnemonic.starts_with('f'))
+        .collect()
+}
+
+/// glibc's `fpatan` shape: the tied input and the clobbered `%st(1)` are
+/// popped by the template, so only the output is popped afterwards.
+/// GNU extension: GCC manual, "x86 Floating-Point asm Operands".
+const X87_ATAN2: &str = "abi lowered
+function @atan2(ptr, ptr, ptr) external {
+block0(v0: ptr, v1: ptr, v2: ptr):
+    v3 = load.f80 v0, align 16
+    v4 = load.f80 v1, align 16
+    asm sideeffect \"fpatan # $0 $1 $2\" (out \"t\" f80 v2, in \"0\" f80 v3, in \"u\" f80 v4) \
+                         clobber(st1)
+    return
+}
+";
+
+/// `fucomip` pops `%st`, as its clobber says; the compiler pops `%st(1)`.
+/// The operands are a `double` and a `float`, and a flag is read.
+const X87_COMPARE: &str = "abi lowered
+function @above(f64, f32) -> i32 external {
+    slot0 = stack_slot 4, align 4
+block0(v0: f64, v1: f32):
+    v2 = stack_addr slot0
+    asm \"fucomip $2, $1\" (out \"@cca\" i32 v2, in \"t\" f64 v0, in \"u\" f32 v1) clobber(st0)
+    v3 = load.i32 v2, align 4
+    return v3
+}
+";
+
+/// Two outputs, `%st` and `%st(1)`, of different types, and `f` inputs
+/// below the tied one; `&` keeps the `f` inputs out of the second output's
+/// register.
+const X87_OUTPUTS: &str = "abi lowered
+function @split(f64, f64, f32, ptr, ptr) external {
+block0(v0: f64, v1: f64, v2: f32, v3: ptr, v4: ptr):
+    asm \"op $0 $1 $2 $3 $4\" (out \"t\" f64 v3, out \"&u\" f32 v4, in \"0\" f64 v0, in \"f\" f64 \
+                           v1, in \"f\" f32 v2)
+    return
+}
+";
+
+/// `asm goto` whose template jumps to its label before `fld1` pushes the
+/// output: the labels are stubs inside the template, so every path reaches
+/// the code after it.
+const X87_GOTO_OUTPUT: &str = "abi lowered
+function @one(i32) -> f64 external {
+    slot0 = stack_slot 8, align 8
+    slot1 = stack_slot 4, align 4
+block0(v0: i32):
+    v1 = stack_addr slot0
+    v2 = stack_addr slot1
+    asm sideeffect goto \"jmp 1f; fld1; 1: # $0 $1\" (out \"t\" f64 v1, out \"m\" i32 v2)
+    v3 = load.f64 v1, align 8
+    return v3
+}
+";
+
+/// A tied output of a goto statement replaces its input on every path,
+/// and inputs are popped on every path, as GCC assumes.
+const X87_GOTO_TIED: &str = "abi lowered
+function @root(f64, f64) -> f64 external {
+    slot0 = stack_slot 8, align 8
+block0(v0: f64, v1: f64):
+    v2 = stack_addr slot0
+    asm sideeffect goto \"fsqrt\" (out \"t\" f64 v2, in \"0\" f64 v0, in \"u\" f64 v1)
+    v3 = load.f64 v2, align 8
+    return v3
+}
+";
+
+/// One value in `%st` twice, as GCC gives equal inputs one register.
+const X87_SHARED: &str = "abi lowered
+function @twice(f64, f64) external {
+block0(v0: f64, v1: f64):
+    asm sideeffect \"op $0 $1 $2\" (in \"t\" f64 v0, in \"u\" f64 v1, in \"t\" f64 v0) clobber(st0)
+    return
+}
+";
+
+/// The output a goto statement pushes without an input may be missing
+/// after a jump, so it is popped only when `%st` holds a value; no pop
+/// follows the statement. Tied outputs and inputs are on the stack on
+/// every path.
+/// GNU extension: GCC manual, "Goto Labels".
+#[test]
+fn goto_statements_pop_the_x87_outputs_they_find() {
+    for target in [Target::LinuxGnu, Target::WindowsGnu, Target::WindowsMsvc] {
+        let text = listing(X87_GOTO_OUTPUT, target);
+        let function = function_text(&text, "one");
+        let lines: Vec<_> = statements(function)[0].lines().collect();
+        let [template, fxam, status, and, cmp, je, pop, label] = lines.as_slice() else {
+            panic!("{target:?}\n{function}");
+        };
+        assert!(template.starts_with("\tjmp 1f; fld1; 1: # %st "));
+        assert_eq!(*fxam, "\tfxam");
+        // The status word is stored in the output's object.
+        let object = status.strip_prefix("\tfnstsw ").unwrap();
+        assert_eq!(*and, format!("\tandw $0x4500, {object}"));
+        assert_eq!(*cmp, format!("\tcmpw $0x4100, {object}"));
+        let empty = je.strip_prefix("\tje ").unwrap();
+        assert!(empty.starts_with(".Lbcc_x87_empty"), "{function}");
+        assert_eq!(*pop, format!("\tfstpl {object}"));
+        assert_eq!(*label, format!("{empty}:"));
+        assert_eq!(
+            x87_around(function),
+            (vec![], vec![]),
+            "{target:?}\n{function}"
+        );
+
+        let text = listing(X87_GOTO_TIED, target);
+        let function = function_text(&text, "root");
+        assert_eq!(statements(function), ["\tfsqrt"]);
+        assert_eq!(
+            x87_around(function),
+            (vec!["fldl", "fldl"], vec!["fstpl", "fstp"]),
+            "{target:?}\n{function}"
+        );
+    }
+}
+
+/// `"t" (a), "u" (b), "t" (a)`: the repeated value is pushed once and
+/// both operands name `%st`.
+#[test]
+fn equal_x87_inputs_are_pushed_once() {
+    let text = listing(X87_SHARED, Target::LinuxGnu);
+    let function = function_text(&text, "twice");
+    assert_eq!(statements(function), ["\top %st %st(1) %st"]);
+    assert_eq!(
+        x87_around(function),
+        (vec!["fldl", "fldl"], vec!["fstp"]),
+        "{function}"
+    );
+}
+
+#[test]
+fn x87_operands_are_pushed_named_and_popped() {
+    for target in [Target::LinuxGnu, Target::WindowsGnu, Target::WindowsMsvc] {
+        let text = listing(X87_ATAN2, target);
+        let function = function_text(&text, "atan2");
+        assert_eq!(statements(function), ["\tfpatan # %st %st %st(1)"]);
+        assert_eq!(
+            x87_around(function),
+            (vec!["fldt", "fldt"], vec!["fstpt"]),
+            "{target:?}\n{function}"
+        );
+
+        let text = listing(X87_COMPARE, target);
+        let function = function_text(&text, "above");
+        assert_eq!(statements(function), ["\tfucomip %st(1), %st"]);
+        // `%st(1)` is pushed first; the flag is read before the stack is
+        // emptied.
+        assert_eq!(
+            x87_around(function),
+            (vec!["flds", "fldl"], vec!["fstp"]),
+            "{target:?}\n{function}"
+        );
+        let after = function.split("#NO_APP\n").nth(1).unwrap();
+        assert!(after.starts_with("\tseta\t"), "{function}");
+        assert!(after.contains("\tfstp\t%st(0)\n"), "{function}");
+
+        let text = listing(X87_OUTPUTS, target);
+        let function = function_text(&text, "split");
+        // The tied input is the top; the later `f` input lies above the
+        // earlier one. The outputs are named by their places on exit.
+        assert_eq!(statements(function), ["\top %st %st(1) %st %st(2) %st(1)"]);
+        assert_eq!(
+            x87_around(function),
+            (
+                vec!["fldl", "flds", "fldl"],
+                vec!["fstpl", "fstps", "fstp", "fstp"]
+            ),
+            "{target:?}\n{function}"
+        );
+    }
+}
+
+/// With every value spilled the pushes read the spill slots, and the
+/// allocation checker accepts the statements.
+#[test]
+fn spilled_x87_operands_reach_the_statement() {
+    for target in [Target::LinuxGnu, Target::WindowsGnu] {
+        for ir in [X87_ATAN2, X87_COMPARE, X87_OUTPUTS] {
+            let text = spilled(ir, target);
+            assert_eq!(statements(&text).len(), 1, "{text}");
+        }
+    }
 }

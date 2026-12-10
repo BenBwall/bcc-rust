@@ -185,8 +185,8 @@ pub(crate) struct AsmClobbers {
     pub(crate) general: u16,
     /// `%xmm0`-`%xmm31`, also named by their `%ymm` and `%zmm` extensions.
     pub(crate) sse:     u32,
-    /// The x87 stack registers.
-    pub(crate) x87:     bool,
+    /// `%st(0)`-`%st(7)`; `st` is `%st(0)`.
+    pub(crate) x87:     u8,
     /// `%mm0`-`%mm7`.
     pub(crate) mmx:     u8,
     /// `%k0`-`%k7`.

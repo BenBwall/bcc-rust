@@ -232,6 +232,7 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
             operands: operands.leak(),
             clobbers: clobbers(facts),
             side_effects: facts.volatile,
+            jumps: selector.is_some(),
         });
         // A combination of operands the IR cannot express is refused here,
         // never handed to the verifier.

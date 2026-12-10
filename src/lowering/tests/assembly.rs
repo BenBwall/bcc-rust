@@ -249,6 +249,7 @@ fn asm_goto_dispatches_on_a_selector() {
         .find(|line| line.contains("asm "))
         .expect("an asm instruction");
     for expected in [
+        "asm sideeffect goto \"",
         "testl $1, $1; jz .Lbcc_asm_goto${:uid}_0; js .Lbcc_asm_goto${:uid}_1",
         "movl $$0, $0",
         ".Lbcc_asm_goto${:uid}_1:\\u{a}\\u{9}movl $$2, $0",

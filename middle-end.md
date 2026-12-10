@@ -2708,8 +2708,8 @@ expressions are typed by the ordinary expression work; then each constraint
 is parsed (`assembly/constraints.rs`: `=`, `+`, `&`, `%`, `,`
 alternatives, the generic `r` `m` `o` `V` `<` `>` `g` `X` `i` `n` `s` `p`
 `E` `F`, the x86 registers `a` `b` `c` `d` `S` `D` `q` `Q` `R` `l` `U`
-`x` `v`, the accepted but unlowered `A` `f` `t` `u` `y` `k` `Y…`, the
-ranged immediates `I` `J` `K` `L` `M` `N` `O` `e` `Z`, matching digits and
+`x` `v`, the x87 stack classes `t` `u` `f`, the accepted but unlowered `A`
+`y` `k` `Y…`, the ranged immediates `I` `J` `K` `L` `M` `N` `O` `e` `Z`, matching digits and
 `[name]`, and `=@cc` flag outputs). Every operand lists the same number
 of comma-separated alternatives; analysis takes the first alternative
 column in which every operand has a location, as GCC chooses one
@@ -2730,8 +2730,38 @@ a register. In that column each operand gets one location:
 Memory operands must be addressable (no bit-field, `register` object or
 vector element). Clobbers (`assembly/registers.rs`) are any width of an
 x86-64 register name with or without `%`, `memory`, `cc` and its LLVM
-spellings. A clobber of the register an operand's constraint names alone is
-"impossible constraints". The template (`assembly/template.rs`) resolves
+spellings; `st` and `st(N)` each name their own x87 register. A clobber of
+the register an operand's constraint names alone is "impossible
+constraints".
+
+The x87 operands follow GCC's register-stack rules
+([x86 Floating-Point asm Operands](https://gcc.gnu.org/onlinedocs/gcc/Extended-Asm.html#x86-Floating-Point-asm-Operands);
+`X87Plan` in `ir/inline_asm/x87.rs`, which the native back end shares):
+an input is popped by the template when it is tied to an output or its
+register is clobbered, and never when it is `f`; the popped inputs are the
+top of the stack and the other `t` and `u` inputs lie directly below them;
+an output names one register (`=t`, `=u`) and the outputs are the top of
+the stack afterwards; and an input that is not tied shares no register
+with an output. Under the GCC identity a statement that breaks one is an
+error with GCC's message, without GCC's operand number ("output constraint
+must specify a single register", "output registers must be grouped at top
+of stack", "implicitly popped registers must be grouped at top of stack",
+"explicitly used registers must be grouped at top of stack", "output
+operand must use '&' constraint", "asm operand has impossible
+constraints"). Only the errors GCC 13.3 reports at every optimization level
+are reported. Two rules are decided by GCC's allocator, so its verdict
+changes with `-O`: inputs it proves equal share a register (`"t" (a), "t"
+(a)` is an error at `-O0` and compiles at `-O2`), and an `f` input takes
+whichever register is free (`"=t" (r) : "f" (x)` likewise). Neither is an
+error here (`X87Fault::certain`); the LLVM back end takes them as before,
+and the native one refuses what it cannot place. Clang's front end takes
+each of these, so under the Clang identity they reach the back ends. The
+rules also choose among constraint alternatives, under both identities: an
+alternative whose x87 operands break a rule is passed over while another
+fits, so `"=t,m" (s) : "t,t" (a) : "st"` stores through the memory output,
+as in GCC and Clang, instead of putting the output in the clobbered `%st`
+(an alternative that breaks only an allocator-decided rule ranks between;
+with none that fits the first is taken and its error reported). The template (`assembly/template.rs`) resolves
 `%N`, `%[name]`, the x86 modifiers, `%lN`/`%l[name]` goto labels, `%=`,
 `%%`, `%{` `%|` `%}`, keeps only the AT&T alternative of each `{…|…}`
 dialect group (the others are skipped unread, as GCC skips them in AT&T
@@ -2755,7 +2785,8 @@ statement is volatile (written so, basic, without outputs, or `goto`).
 
 **IR.** `asm` names a module-level `InlineAsm` descriptor (`ir/inline_asm.rs`):
 an LLVM-syntax template (`$N`, `${N:m}`, `${:uid}`, `$$`, `$(` `$|` `$)`),
-operands, clobbers and `sideeffect`. It has no result. Each operand is one
+operands, clobbers, `sideeffect` and `goto` (the template may leave through
+a goto label's stub, so an output may be unset). It has no result. Each operand is one
 value: a register or flag output is the `ptr` its result is stored to after
 the assembly runs, a memory operand the `ptr` it addresses (`bytes N` for an
 aggregate), and an input its value; an immediate is an `iconst`,
@@ -2763,7 +2794,12 @@ aggregate), and an input its value; an immediate is an `iconst`,
 output of its type. The textual form prints the descriptor inline, as in
 `asm sideeffect "addl $1, $0" (out "r" i32 v1, in "i" i32 v2, in "0" i32 v0)
 clobber(memory, flags, rcx)`; the verifier checks these rules and the
-template's operand numbers.
+template's operand numbers. An x87 operand is `t`, `u` or `f` with an
+`f32`, `f64` or `f80` value, and the x87 clobbers are kept register by
+register (`st0`-`st7`), since a clobbered register that holds an input
+says the template pops it. The verifier does not check the register-stack
+rules: `InlineAsm::x87_plan` gives a back end the statement's stack or the
+rule it breaks, with `t` or `u` inputs of one value sharing a register.
 
 **Lowering** (`lowering/assembly.rs`). Operands are evaluated in order: an
 output or memory operand as a place, an input as its converted value, a `+`
@@ -2795,7 +2831,7 @@ fall-through, and `N + 1` in a local stub
 `.Lbcc_asm_goto${:uid}_N` that each `%lN` names; a `switch` on it takes each
 label's jump with the cleanups that jump leaves. Outputs are therefore valid
 on every path, and no IR terminator needs to know about assembly. Operands in
-x87, MMX or register-pair registers, `__int128` or aggregates in registers,
+MMX or register-pair registers, `__int128` or aggregates in registers,
 and symbolic immediates with an offset are refused as unsupported.
 
 **Optimizer.** Every pass treats `asm` as a call: it is never removed,
@@ -2811,7 +2847,32 @@ constraint that allows exactly it: one register by Clang's name (`{ax}`,
 `{r8}`), `r`, `Q` (`%rax`-`%rbx`) or `R` (the legacy registers); any other
 set, such as `ab` or `U`, is refused rather than widened. Every x86
 statement clobbers `~{dirflag},~{fpsr},~{flags}`, and `memory` adds
-`~{memory}`.
+`~{memory}`. The x87 classes are Clang's `{st}`, `{st(1)}` and `f`, and
+LLVM's stackifier applies its own form of the stack rules: a clobbered
+register that holds an input is popped by the assembly, so each
+`~{st(N)}` is passed as written. LLVM also requires the outputs and
+clobbers together to be the top of the stack, which GCC's scratch
+clobbers further down (`"st(7)"`) are not; such a set is widened to all
+eight registers, as every x87 clobber was before 2026-12-10. LLVM then
+takes every input as popped, so the template passed to it ends with a pop
+of each input GCC's rules say the statement leaves (`fstp %st(N)` below
+`N` outputs, `x87_widened_template`): `"t" (a), "u" (b) : "st(7)"` with a
+template that keeps both gets two `fstp %st(0)`. Before 2026-12-10 those
+inputs stayed on the stack and the eighth call returned a NaN. A statement
+that breaks GCC's rules keeps its template. On this widened path two `t`
+(or `u`) inputs of different values are refused ("not yet supported by the
+LLVM back end: inline assembly with an x87 scratch clobber and x87 inputs
+of different values in one register"): GCC gives them one register where
+it proves them equal, LLVM loads both, and the number of registers the
+template leaves is then unknown (`"t" (a), "t" (a * 1.0) : "st(7)"` leaked
+one a call, the NaN again). The other rule GCC's allocator decides, an `f`
+input left only an output's register (`"=t" (r) : "f" (x) : "st(7)"`), is
+passed on as before: it runs correctly without LLVM optimization, and
+LLVM's stackifier aborts on it from `-O1` ("Cannot pop empty stack!").
+With goto labels LLVM pops the
+x87 outputs on every path, as GCC 13 does, so a template that jumps before
+pushing an output underflows the stack there; only the native back end
+tests for it.
 
 **Interpreter.** Executing an `asm` traps with "unsupported by the
 interpreter: inline assembly, which only compiled code can run"; a program
@@ -2831,6 +2892,40 @@ bundled clang and `--native-object` refuses it. Operand modifiers outside `b h w
 (registers), `a H` (memory) and `c P p a n` (immediates) are refused, as is
 a clobber of `%rsp` or `%rbp`; see
 [docs/design/native-backend.md](docs/design/native-backend.md).
+
+An x87 operand takes no allocated register, since the native back end
+keeps the x87 stack empty between instructions. Selection pushes the
+inputs from the scratch bytes in the order the statement's `X87Plan`
+gives, deepest first (`flds`, `fldl` or `fldt` by type, so `float` and
+`double` operands are widened exactly); the template names each operand by
+its stack position, `%st` or `%st(N)`, an input by its place on entry and
+an output by its place on exit; and after the statement each output is
+popped into its object, top first (`fstps`, `fstpl`, `fstpt`, which round
+to the operand's type), and then each input the template left is popped
+(`fstp %st(0)`), so the stack is empty again. `f` inputs lie below the `t`
+and `u` ones, a later operand above an earlier one as GCC loads them at
+`-O0` and `-O1`; GCC's order changes with optimization, so a template
+names them by `%N`. Inputs of one value in one register are pushed once.
+Every path of an `asm goto` runs the pops, because its labels are stubs
+inside the statement, so the template leaves the same stack on each exit,
+as GCC's `reg-stack.cc` assumes: popped inputs popped, the others left, a
+tied output in its input's place. (GCC 13 emits the pop of an input that
+dies at the statement on the fall-through path only and leaks a register
+on each jump; bcc pops on both.) Outputs pushed without an x87 input are
+the exception, since the GCC manual lets a path that does not read an
+output leave it unset: one such output is popped only when `%st` holds a
+value (`fxam`), so both a template that jumps before `fld1` and one that
+pushes on every path and reads the output at the label keep the stack
+balanced (GCC 13 pops on every edge and underflows after the first). The
+contract is that every exit leaves the output on the stack or leaves the
+stack empty. Refused by name are two such outputs (a path may push either
+one, which one test of `%st` cannot tell), such an output beside an x87
+input (`fsincos` with a tied input and a second output) or beside a flag
+output (`=@ccz`; the test writes the flags), and a statement
+that breaks a stack rule under the Clang identity or one of the two rules
+GCC's allocator decides. GCC's
+`y` modifier (`%st(0)` for `%st`) is not accepted, as Clang does not
+accept it.
 
 Evidence: `semantic_analysis/tests/assembly.rs` (locations, template pieces,
 clobbers, every fault, goto jumps), `ir/tests/inline_asm.rs` (round trip,
