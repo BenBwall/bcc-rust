@@ -120,7 +120,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 | BindingOrigin::Intrinsic(id) =>
                     return matches!(
                         id,
-                        BuiltinId::Unreachable | BuiltinId::LibraryAbort | BuiltinId::Longjmp
+                        BuiltinId::Unreachable
+                            | BuiltinId::LibraryAbort
+                            | BuiltinId::Longjmp
+                            | BuiltinId::Return
                     ),
                 | BindingOrigin::OpaqueIntrinsic => return false,
                 | BindingOrigin::User
@@ -135,6 +138,31 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             }
         }
         self.noreturn_type(callee, 0)
+    }
+
+    /// Whether a call through `callee` is one of GNU `__builtin_return`,
+    /// which returns from the calling function with the registers of a
+    /// result block: to its caller the call does not return
+    /// ([`Self::call_does_not_return`]), and to the function it is a
+    /// return. GNU extension: GCC manual, "Constructing Calls".
+    pub(in crate::translation_phases::semantic_analysis) fn calls_builtin_return(
+        &self,
+        callee: &'tu Expression<'tu>,
+    ) -> bool {
+        let mut designator = callee;
+        while let ExpressionType::Parenthesized { expression } = designator.kind {
+            designator = expression;
+        }
+        matches!(designator.kind, ExpressionType::Identifier(_))
+            && self
+                .expression_info(designator)
+                .binding
+                .is_some_and(|binding| {
+                    matches!(
+                        self.bindings[binding].origin,
+                        BindingOrigin::Intrinsic(BuiltinId::Return)
+                    )
+                })
     }
 
     /// Whether `expression` designates a function or points to one, so

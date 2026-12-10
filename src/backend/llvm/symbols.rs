@@ -74,7 +74,26 @@ pub(super) fn declare<'id, 'a, 'm>(
             function::returns_twice(api, value, false);
         }
         // GNU `noinline`/`noipa` and `always_inline`, as Clang marks them.
-        if let Some(keyword) = function.inlining.keyword() {
+        // GCC never copies a function with an untyped call or return into
+        // another, whatever it is marked, nor lets one that took its
+        // argument block make a tail call, which would reuse the stack
+        // arguments the block points at.
+        let uses = |opcodes: &[crate::ir::Opcode]| {
+            function
+                .body
+                .as_ref()
+                .is_some_and(|body| body.uses_opcode(opcodes))
+        };
+        if uses(&[
+            crate::ir::Opcode::ApplyArgs,
+            crate::ir::Opcode::Apply,
+            crate::ir::Opcode::ApplyReturn,
+        ]) {
+            api.attribute(value, FUNCTION_INDEX, "noinline", 0, None, false);
+            if uses(&[crate::ir::Opcode::ApplyArgs]) {
+                api.string_attribute(value, "disable-tail-calls", "true");
+            }
+        } else if let Some(keyword) = function.inlining.keyword() {
             api.attribute(value, FUNCTION_INDEX, keyword, 0, None, false);
         }
         if let Some(linkage) = linkage(function.linkage, function.body.is_some()) {
@@ -329,7 +348,18 @@ pub(super) fn special_arrays<'id>(
     }
     let mut used = ArenaVec::new_in(arena);
     for (id, function) in module.functions() {
-        if function.attributes.used {
+        // A function with an `apply_args` reads its caller's registers and
+        // stack behind LLVM's back (`apply.rs`), so LLVM must not think it
+        // sees every call: with internal linkage it would otherwise fold
+        // constant arguments into the body and have the callers pass
+        // nothing. An inline copy is its external function's body, which
+        // LLVM does not specialize.
+        let reads_arguments = module.inline_copy_target(id).is_none()
+            && function
+                .body
+                .as_ref()
+                .is_some_and(|body| body.uses_opcode(&[crate::ir::Opcode::ApplyArgs]));
+        if function.attributes.used || reads_arguments {
             used.push(functions[id.index()]);
         }
     }

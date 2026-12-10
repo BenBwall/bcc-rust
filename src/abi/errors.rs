@@ -43,6 +43,10 @@ pub(crate) enum AbiErrorKind {
     AggregateTooLarge(u64),
     /// The input or lowered signature cannot fit `u32` parameter indices.
     TooManyParameters,
+    /// `apply_args`, `apply` or `apply_return` for a convention whose
+    /// blocks are not implemented: only System V x86-64's are
+    /// ([`apply`](super::apply)).
+    ApplyConvention,
 }
 
 impl fmt::Display for AbiError<'_> {
@@ -61,6 +65,10 @@ impl fmt::Display for AbiError<'_> {
                 f,
                 "aggregate size {size} exceeds ABI lowering's stack-slot limit of {} bytes",
                 u32::MAX,
+            ),
+            | AbiErrorKind::ApplyConvention => f.write_str(
+                "__builtin_apply_args, __builtin_apply and __builtin_return are implemented only \
+                 for the System V x86-64 calling convention",
             ),
             | AbiErrorKind::TooManyParameters =>
                 f.write_str("the signature exceeds ABI lowering's limit of 4294967295 parameters"),

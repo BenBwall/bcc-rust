@@ -203,6 +203,9 @@ impl<'s> Draft<'_, 's> {
                     ty,
                     args: [map(cond), map(a), map(b)],
                 },
+                | InstData::Apply { args } => InstData::Apply {
+                    args: args.map(map),
+                },
                 | InstData::Const { opcode, ty, .. } | InstData::WideConst { opcode, ty, .. } =>
                     constant_record(
                         builder,

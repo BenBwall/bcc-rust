@@ -27,7 +27,8 @@
 //! `isel/float.rs`; `f16` moves and conversions in `isel/half.rs`; `i128`
 //! register pairs in `isel/wide.rs`; `f80` through
 //! the x87 unit in `isel/x87.rs`; `f128` through runtime routines in
-//! `isel/quad.rs`; dynamic stack allocation in `isel/stack.rs`; inline
+//! `isel/quad.rs`; dynamic stack allocation in `isel/stack.rs`; GCC's
+//! untyped calls in `isel/apply.rs`; inline
 //! assembly in `isel/asm.rs`; atomic operations in `isel/atomic.rs`; the
 //! named x86 instructions in `isel/vector.rs`.
 //!
@@ -41,6 +42,7 @@
 //! bits extend first.
 
 // Selection by family
+mod apply;
 mod asm;
 mod atomic;
 mod calls;
@@ -225,7 +227,18 @@ pub(crate) fn select<'a>(
             )
         })
     });
-    selector.func.dynamic = uses(&[Opcode::DynAlloca, Opcode::StackRestore]) || over_aligned_byval;
+    // An `apply` lowers `%rsp` by a run-time byte count for its call.
+    selector.func.dynamic =
+        uses(&[Opcode::DynAlloca, Opcode::StackRestore, Opcode::Apply]) || over_aligned_byval;
+    let uses_apply = uses(&[Opcode::ApplyArgs, Opcode::Apply, Opcode::ApplyReturn]);
+    // The blocks hold System V's registers, which a handler or a naked
+    // function is not entered with.
+    if uses_apply
+        && (CallConv::of(target).kind != ConvKind::SystemV || function.entry != EntryConvention::C)
+    {
+        return Err(Construct::Opcode(Opcode::ApplyArgs));
+    }
+    let saves_arguments = uses(&[Opcode::ApplyArgs]);
     selector.func.entry = function.entry;
     // A System V function that takes its frame address keeps a frame pointer
     // linked to its caller's at every optimization level, as GCC's and
@@ -262,6 +275,9 @@ pub(crate) fn select<'a>(
             selector.current = mblock;
             let first = selector.func.blocks.len();
             if block.index() == 0 {
+                if saves_arguments {
+                    selector.save_apply_arguments();
+                }
                 selector.entry(uses_va_start)?;
             }
             for &inst in body.block_insts(block) {
@@ -411,6 +427,9 @@ pub(super) struct Selector<'a, 'm, 'ir> {
     pub(super) incoming:               ArenaVec<'a, ValueKind>,
     /// The frame slot of [`Self::scratch`], once a sequence needs it.
     pub(super) scratch:                Option<u32>,
+    /// The frame slot of the function's `apply_args` block, which the
+    /// entry sequence fills.
+    pub(super) apply_args:             Option<u32>,
     /// The symbols indexed operands use as a base, with the register the
     /// entry block loads each address into.
     pub(super) bases:                  ArenaVec<'a, (Symbol, Reg)>,
@@ -461,6 +480,7 @@ impl<'a, 'm, 'ir> Selector<'a, 'm, 'ir> {
             labeled: filled(arena, body.block_count(), None),
             incoming: ArenaVec::new_in(arena),
             scratch: None,
+            apply_args: None,
             bases: ArenaVec::new_in(arena),
             avx: false,
             jump_tables: true,
@@ -866,6 +886,24 @@ impl<'a, 'm, 'ir> Selector<'a, 'm, 'ir> {
                 arg,
                 ..
             } => self.builtin_longjmp(arg),
+            | InstData::Nullary {
+                opcode: Opcode::ApplyArgs,
+                ..
+            } => {
+                let dst = self.result_reg(result);
+                self.apply_args(dst);
+            },
+            | InstData::Apply {
+                args: [callee, block, size],
+            } => {
+                let dst = self.result_reg(result);
+                self.apply(dst, callee, block, size);
+            },
+            | InstData::Unary {
+                opcode: Opcode::ApplyReturn,
+                arg,
+                ..
+            } => self.apply_return(arg),
             // An x86-64 trampoline is called through its storage.
             | InstData::Unary {
                 opcode: Opcode::AdjustTrampoline,

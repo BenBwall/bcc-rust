@@ -444,9 +444,9 @@ mod tests {
             );
             assert!(accepted, "{bound}: {stderr}");
         }
-        let (accepted, stderr) = check("--compiler-identity=gcc", "(void) __builtin_apply_args();");
+        let (accepted, stderr) = check("--compiler-identity=gcc", "(void) __builtin_stack_save();");
         assert!(!accepted, "{stderr}");
-        assert!(stderr.contains("`__builtin_apply_args`"), "{stderr}");
+        assert!(stderr.contains("`__builtin_stack_save`"), "{stderr}");
     }
 
     /// `__builtin_bcopy`, `__builtin_bzero` and `__builtin_mempcpy` lower to

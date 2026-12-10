@@ -245,6 +245,7 @@ pub(super) fn has_side_effects(data: &InstData) -> bool {
         | InstData::DynAlloca { .. }
         | InstData::Store { .. }
         | InstData::MemoryRange { .. }
+        | InstData::Apply { .. }
         | InstData::Call { .. }
         | InstData::CallIndirect { .. }
         | InstData::InlineAsm { .. }
@@ -257,6 +258,7 @@ pub(super) fn has_side_effects(data: &InstData) -> bool {
                 | Opcode::StackRestore
                 | Opcode::SjljSetjmp
                 | Opcode::SjljLongjmp
+                | Opcode::ApplyReturn
                 | Opcode::Assume,
             ..
         }

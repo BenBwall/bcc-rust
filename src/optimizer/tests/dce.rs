@@ -208,3 +208,20 @@ block0(v0: i32):
         assert_eq!(report.transformations(), limit.min(3));
     }
 }
+
+/// An untyped call runs its callee whether or not its result block is
+/// read, and an `apply_return` leaves the function.
+/// GNU extension: GCC manual, "Constructing Calls".
+#[test]
+fn untyped_calls_are_kept_without_used_results() {
+    let input = "\
+function @f(ptr, i64) internal {
+block0(v0: ptr, v1: i64):
+    v2 = apply_args
+    v3 = apply v0, v2, v1
+    apply_return v2
+    unreachable
+}
+";
+    assert_pass_leaves(Pass::Dce, input);
+}

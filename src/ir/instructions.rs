@@ -169,6 +169,14 @@ pub(crate) enum InstData {
         align:  Align,
         args:   [Value; 3],
     },
+    /// `apply fn, args, size`: GCC's `__builtin_apply`. Calls `fn` with
+    /// the argument registers the block `args` holds and `size` bytes of
+    /// stack arguments copied from where its first word points, and gives
+    /// the address of a block in this frame holding every register a
+    /// result may come back in ([`Opcode::Apply`]).
+    Apply {
+        args: [Value; 3],
+    },
     Call {
         func: FuncId,
         args: ValueList,
@@ -242,6 +250,7 @@ impl InstData {
             | Self::BlockAddr { .. } => Opcode::BlockAddr,
             | Self::Load { .. } => Opcode::Load,
             | Self::Store { .. } => Opcode::Store,
+            | Self::Apply { .. } => Opcode::Apply,
             | Self::Call { .. } => Opcode::Call,
             | Self::CallIndirect { .. } => Opcode::CallIndirect,
             | Self::InlineAsm { .. } => Opcode::InlineAsm,
@@ -385,6 +394,30 @@ named! {
         /// position it saved; never returns, so `unreachable` follows
         /// (`__builtin_longjmp`, LLVM's `llvm.eh.sjlj.longjmp`).
         SjljLongjmp = "sjlj_longjmp",
+        /// `apply_args`, a `ptr`: GCC's `__builtin_apply_args`. The address
+        /// of a block in this frame that holds what the function was
+        /// entered with: the address of its stack arguments, then every
+        /// register that may carry an argument, laid out as
+        /// `abi::apply` describes. Every `apply_args` of one activation
+        /// gives the same block, filled once on entry, so a function that
+        /// has one is never inlined. System V x86-64 only; ABI lowering
+        /// refuses the others.
+        /// GNU extension: GCC manual, "Constructing Calls".
+        /// <https://gcc.gnu.org/onlinedocs/gcc/Constructing-Calls.html>
+        ApplyArgs = "apply_args",
+        /// `apply fn, args, size`, a `ptr`: GCC's `__builtin_apply`. Copies
+        /// `size` (an `i64`) bytes of stack arguments from where the first
+        /// word of the block `args` points, loads the argument registers
+        /// from the block, calls `fn`, and stores every register a result
+        /// may come back in into a block in this frame, whose address is
+        /// the result. The callee's type is unknown: the call may read and
+        /// write any memory.
+        Apply = "apply",
+        /// `apply_return block`: GCC's `__builtin_return`. Loads the result
+        /// registers from a block `apply` filled and returns from the
+        /// function, whatever its signature's result; control never goes
+        /// on, so `unreachable` follows.
+        ApplyReturn = "apply_return",
         Trap = "trap",
         /// The x86 time-stamp counter, an `i64` (Clang's `__rdtsc`). Every
         /// read is a distinct observation, never merged or reordered.
@@ -578,6 +611,9 @@ impl Opcode {
                 | Self::StackRestore
                 | Self::SjljSetjmp
                 | Self::SjljLongjmp
+                | Self::ApplyArgs
+                | Self::Apply
+                | Self::ApplyReturn
                 | Self::VaArgAggregate
                 | Self::Jump
                 | Self::Brif

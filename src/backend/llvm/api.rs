@@ -516,6 +516,13 @@ impl<'id> Session<'id> {
         self.call(signature, function, args)
     }
 
+    /// The function named `name`, if the module has one.
+    pub(super) fn named_function(&self, name: &CStr) -> Option<Val<'id>> {
+        // SAFETY: The module is live and `name` is NUL-terminated.
+        let raw = unsafe { LLVMGetNamedFunction(self.module, name.as_ptr()) };
+        (!raw.is_null()).then_some(Val(raw, PhantomData))
+    }
+
     pub(super) fn global(&self, name: &CStr, ty: Ty<'id>) -> Val<'id> {
         // SAFETY: The type system ties handles to this live session;
         // operands have the verified IR types.
@@ -2371,6 +2378,29 @@ impl Session<'_> {
                 text.as_ptr().cast(),
                 text.len(),
             );
+        }
+    }
+
+    /// Appends module assembly the back end wrote itself, in AT&T syntax
+    /// whatever `-masm` says, and leaves the syntax as the program's own
+    /// blocks expect it.
+    pub(super) fn append_att_module_asm(&self, text: &str) {
+        let intel = self.code.intel_syntax;
+        let blocks = [
+            intel.then_some(".att_syntax"),
+            Some(text),
+            intel.then_some(".intel_syntax noprefix"),
+        ];
+        for block in blocks.into_iter().flatten() {
+            // SAFETY: The module is live; LLVM copies `block.len()` bytes,
+            // which need no terminator.
+            unsafe {
+                llvm_sys::core::LLVMAppendModuleInlineAsm(
+                    self.module,
+                    block.as_ptr().cast(),
+                    block.len(),
+                );
+            }
         }
     }
 

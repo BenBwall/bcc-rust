@@ -807,8 +807,9 @@ impl<'b, 's> Draft<'b, 's> {
                 | InstData::IntCompare { args, .. }
                 | InstData::FloatCompare { args, .. }
                 | InstData::Store { args, .. } => args.into_iter().for_each(operand),
-                | InstData::Select { args, .. } | InstData::MemoryRange { args, .. } =>
-                    args.into_iter().for_each(operand),
+                | InstData::Select { args, .. }
+                | InstData::MemoryRange { args, .. }
+                | InstData::Apply { args } => args.into_iter().for_each(operand),
                 | InstData::Unary { arg, .. }
                 | InstData::VaArgAggregate { list: arg, .. }
                 | InstData::DynAlloca { size: arg, .. }

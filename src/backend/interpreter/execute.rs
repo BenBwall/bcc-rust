@@ -233,6 +233,16 @@ impl Machine<'_, '_, '_> {
                         self.restore_builtin_environment(value)?;
                         return Ok(None);
                     },
+                    | Opcode::ApplyReturn => {
+                        let frame = self.frame();
+                        let handler = (frame.host_caller
+                            == Some(super::machine::HostCaller::Signal))
+                        .then_some(frame.signal_mask);
+                        return match (self.apply_return(value)?, handler) {
+                            | (None, Some(mask)) => self.signal_handler_returned(mask, host),
+                            | (ended, _) => Ok(ended),
+                        };
+                    },
                     | Opcode::Fneg => float_negate(ty, value),
                     | Opcode::Freeze if value.is_poison() => RuntimeValue::zero(ty),
                     // A trampoline is called through its storage.
@@ -288,6 +298,17 @@ impl Machine<'_, '_, '_> {
                     | Type::F80 => RuntimeValue::F80(X87::from_bits(bits)),
                     | _ => RuntimeValue::int(ty, bits),
                 }
+            },
+            | InstData::Nullary {
+                opcode: Opcode::ApplyArgs,
+                ..
+            } => self.apply_args()?,
+            | InstData::Apply {
+                args: [callee, block, _],
+            } => {
+                let (callee, block) = (self.value(callee), self.value(block));
+                self.apply(callee, block, result)?;
+                return Ok(None);
             },
             | InstData::Nullary {
                 opcode: Opcode::StackSave,
