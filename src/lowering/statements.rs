@@ -885,8 +885,8 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
 
     /// The address `&&label` gives: a `block_addr` for a label of this
     /// function, and for a label of a function around this nested one the
-    /// value of the constant that holds its address
-    /// ([`Unit::outer_label_address`]). GNU extension: GCC "Labels as
+    /// address that function keeps in its record
+    /// ([`Self::outer_label_address`]). GNU extension: GCC "Labels as
     /// Values" and "Nested Functions".
     pub(super) fn label_address(
         &mut self,
@@ -895,18 +895,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
     ) -> Result<Value, LoweringError> {
         let facts = self.unit.sema.control.labels[label.0];
         if facts.function != self.record.control.id {
-            let global = self.unit.outer_label_address(label, source)?;
-            let address = self.inst(InstData::GlobalAddr { global }, Type::Ptr);
-            return Ok(self.inst(
-                InstData::Load {
-                    ty:    Type::Ptr,
-                    flags: InstFlags::empty(),
-                    align: self.unit.module.global(global).align,
-                    tag:   None,
-                    addr:  address,
-                },
-                Type::Ptr,
-            ));
+            return self.outer_label_address(label, source);
         }
         let index = facts.address.ok_or_else(|| {
             LoweringError::missing("an addressed label has no address index", source)

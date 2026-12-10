@@ -2588,7 +2588,20 @@ and `m` labels make `n + m` edges rather than `n * m`. A computed goto is a
 jump with an empty transition: like Clang, it releases no VLA storage it
 leaves before the function returns. GNU local labels lower as ordinary
 labels; a nested function's jump to one is a non-local goto, and its
-`&&label` of one reads a relocated constant ("GNU nested functions"). `void *` arithmetic steps by one byte with byte alignment.
+`&&label` of one reads the address from the record of the label's function
+("GNU nested functions"). `void *` arithmetic steps by one byte with byte
+alignment.
+
+A label address in a static table names the function that holds the body
+(`Unit::label_target`): for an `always_inline` inline definition that is the
+private copy, not the external function it stands in for. A definition with
+an address-taken label is never an `available_externally` copy
+(`Unit::addressed_labels`): the private copy of an `always_inline` one stays
+an ordinary internal function that its direct calls call, and a plain
+inline-only one is not lowered for LLVM's inliner, which expands no function
+whose labels have addresses (GCC: "function can never be inlined because it
+contains a computed goto"). The nested functions of an inline definition
+whose body is not lowered are not lowered either (2026-12-10).
 
 **Evidence.** The conformance reproducer `computed_goto_table.c` interprets
 and runs natively in every arm. Of the 18 GCC 15.2.0 execute sources that use
@@ -3304,15 +3317,22 @@ or store and the label's function may jump to with `goto *`. Semantic
 analysis numbers such a label among the address-taken labels of the function
 it belongs to, so that function's label table and the `indirect_br` of its
 computed gotos list it even when the function itself never writes `&&`.
-`block_addr` names a label of the function it is in, so the nested function
-reads the address from an internal constant, one per label (`@.label`),
-whose relocation is the `blockaddress(@f, labelN)` that static tables use
-(`Unit::outer_label_address`); no back end needed a new form, and LLVM
-folds the load to the block address when it optimizes. A static table in
-the nested function (`static void *const t[] = { &&a, &&b };`) and a
-difference of two such labels hold the same relocations directly. None of
-this depends on the target: it compiles wherever nested functions do,
-MinGW and WebAssembly included, unlike the non-local `goto`.
+`block_addr` names a label of the function it is in, so that function
+stores the `block_addr` of each such label in a word of its chain record on
+entry, and the nested function reads it there through its static chain
+(`FunctionLowerer::outer_label_address`); no back end needed a new form.
+Nothing outside the function's code refers to the label, so there is no
+object to keep with the code: a COMDAT copy of the function that the linker
+discards (a Microsoft inline function on MinGW) leaves no reference behind,
+and a function in a section of its own (`-ffunction-sections`, a `section`
+attribute) is collected by `--gc-sections` with what it alone refers to. A
+static table in the nested function (`static void *const t[] = { &&a, &&b
+};`) and a difference of two such labels hold the `blockaddress(@f, labelN)`
+relocations that static tables of the function itself hold, with the same
+limits: such a table is an internal object outside the function's COMDAT or
+section, as Clang's is. None of this depends on the target: it compiles
+wherever nested functions do, MinGW and WebAssembly included, unlike the
+non-local `goto`.
 
 A `goto *` runs in the function it is written in and reaches that
 function's labels only. GCC has no non-local computed goto: for a nested

@@ -96,34 +96,28 @@ mod tests {
                                 pick(1) + pick(2) != 50; }\n";
 
     /// The address of a label of a function around a nested one is read
-    /// from one internal constant per label, whose relocation names the
-    /// label, and the label's function lists it as a computed goto target
-    /// although it takes no address itself. Nothing about it depends on
-    /// the target, so MinGW and WebAssembly compile it too.
+    /// from the record of the label's function, which stores each such
+    /// `block_addr` there on entry and lists the label as a computed goto
+    /// target although it takes no address in its own text. No object
+    /// outside the function's code names the label, so nothing has to
+    /// follow the code into a COMDAT or a section of its own. Nothing
+    /// about it depends on the target, so MinGW and WebAssembly compile it
+    /// too.
     #[test]
-    fn an_outer_label_address_is_a_relocated_constant() {
+    fn an_outer_label_address_is_read_from_the_definers_record() {
         let output = check(&[GCC, "--emit=ir"], OUTER_LABELS);
         assert!(output.status.success(), "{}", text(&output.stderr));
         let module = text(&output.stdout);
-        for (name, label) in [(".label", "label0"), (".label.1", "label1")] {
-            let global = format!(
-                "global @{name} internal constant size 8, align 8 = bytes \"0000000000000000\" \
-                 relocs [0: blockaddress(@pick, {label})]"
-            );
-            assert!(module.contains(&global), "{name}\n{module}");
-        }
-        assert_eq!(module.matches("blockaddress(").count(), 2, "{module}");
-        assert_eq!(
-            module.matches("global_addr @.label\n").count(),
-            2,
-            "{module}"
-        );
-        assert_eq!(
-            module.matches("global_addr @.label.1\n").count(),
-            1,
-            "{module}"
-        );
-        assert!(!module.contains("block_addr"), "{module}");
+        assert!(!module.contains("\nglobal "), "{module}");
+        assert!(!module.contains("blockaddress("), "{module}");
+        let (definer, nested) = module
+            .split_once("function @choose.0")
+            .expect("the nested functions follow their definer");
+        // One store of each label's address, in the function it belongs to.
+        assert_eq!(definer.matches("block_addr label").count(), 2, "{module}");
+        assert!(!nested.contains("block_addr"), "{module}");
+        // `choose` reads both words of the record, `again` one.
+        assert_eq!(nested.matches("load.ptr").count(), 3, "{module}");
         let dispatch = module
             .lines()
             .find(|line| line.contains("indirect_br"))
@@ -144,6 +138,324 @@ mod tests {
                 "{flags:?}: {}",
                 text(&output.stderr)
             );
+        }
+    }
+
+    /// A function whose labels a nested function names, by `&&` and in a
+    /// static table, with each kind of definition.
+    const LABELLED_BODY: &str = "(int n) { __label__ a, b; void *p(int n) { static void *const \
+                                 t[] = { &&a, &&b }; return n ? &&b : t[n]; } void *q(int n) { \
+                                 return n ? &&b : &&a; } if (n > 1) goto *q(n - 2); goto *p(n); \
+                                 a: return 10; b: return 20; }\n";
+
+    const LABELLED_MAIN: &str =
+        "int main(void) { return !(f(0) == 10 && f(1) == 20 && f(2) == 10 && f(3) == 20); }\n";
+
+    /// Whatever kind of definition the label's function is, the module
+    /// verifies and each label address names the function that holds the
+    /// body: an inline definition without an external one (C99 §6.7.4p6)
+    /// emits no body, and its nested functions go with it; one that is
+    /// `always_inline` keeps a private body, which has the labels. A
+    /// relocation once named the bodiless external function ("label 0 does
+    /// not exist").
+    #[test]
+    fn label_addresses_name_the_emitted_body_of_every_definition() {
+        for (definition, body) in [
+            ("int f", "function @f(i32 noundef) -> i32 external {"),
+            ("static int f", "function @f(i32 noundef) -> i32 internal {"),
+            ("inline int f", ""),
+            (
+                "extern inline int f",
+                "function @f(i32 noundef) -> i32 external {",
+            ),
+            (
+                "static inline int f",
+                "function @f(i32 noundef) -> i32 internal {",
+            ),
+            ("__attribute__((gnu_inline)) extern inline int f", ""),
+            (
+                "__attribute__((weak)) int f",
+                "function @f(i32 noundef) -> i32 weak {",
+            ),
+            (
+                "__attribute__((always_inline)) inline int f",
+                "function @f.always_inline(i32 noundef) -> i32 internal alwaysinline {",
+            ),
+            (
+                "__attribute__((always_inline, gnu_inline)) extern inline int f",
+                "function @f.always_inline(i32 noundef) -> i32 internal alwaysinline {",
+            ),
+        ] {
+            let source = format!("{definition}{LABELLED_BODY}{LABELLED_MAIN}");
+            for flags in [
+                &["--emit=ir", "--opt=none"][..],
+                &["--emit=ir", "--opt=bcc"],
+                &["--emit=llvm", "-O0"],
+                &["--emit=llvm", "-O2"],
+                &["--emit=asm", "--backend=native"],
+            ] {
+                let output = check(&[&[GCC, "-std=gnu11"][..], flags].concat(), &source);
+                assert!(
+                    output.status.success(),
+                    "{definition} {flags:?}: {}",
+                    text(&output.stderr)
+                );
+                if flags != ["--emit=ir", "--opt=none"] {
+                    continue;
+                }
+                let module = text(&output.stdout);
+                if body.is_empty() {
+                    // No body, so no nested function and no table either.
+                    assert!(!module.contains("@p.0"), "{definition}\n{module}");
+                    assert!(!module.contains("blockaddress("), "{definition}\n{module}");
+                    continue;
+                }
+                assert!(module.contains(body), "{definition}\n{module}");
+                let name = body
+                    .strip_prefix("function ")
+                    .and_then(|rest| rest.split('(').next())
+                    .unwrap_or_default();
+                for label in ["label0", "label1"] {
+                    let relocation = format!("blockaddress({name}, {label})");
+                    assert!(module.contains(&relocation), "{definition}\n{module}");
+                }
+            }
+        }
+    }
+
+    /// An inline definition and the external definition another unit
+    /// supplies, compiled and linked as GCC links them: the program calls
+    /// one of the two bodies, and both jump through the addresses their
+    /// nested functions return.
+    #[test]
+    fn an_inline_definition_with_outer_label_addresses_links_and_runs() {
+        if !linux_host() {
+            eprintln!("skipping: the program runs on an x86-64 GNU/Linux host");
+            return;
+        }
+        let user = temporary("inline.c");
+        let provider = temporary("provider.c");
+        std::fs::write(&user, format!("inline int f{LABELLED_BODY}{LABELLED_MAIN}")).unwrap();
+        std::fs::write(&provider, format!("int f{LABELLED_BODY}")).unwrap();
+        for mode in [
+            &["-O0"][..],
+            &["-O2"],
+            &["--backend=native"],
+            &["--backend=native", "--opt=bcc"],
+        ] {
+            let executable = temporary("inline.exe");
+            let built = bcc(&[
+                &[
+                    GCC,
+                    "-std=gnu11",
+                    user.to_str().unwrap(),
+                    provider.to_str().unwrap(),
+                    "-o",
+                    executable.to_str().unwrap(),
+                ][..],
+                mode,
+            ]
+            .concat());
+            assert!(built.status.success(), "{mode:?}: {}", text(&built.stderr));
+            let run = run_native(&mut Command::new(&executable)).unwrap();
+            assert_eq!(run.status.code(), Some(0), "{mode:?}");
+            std::fs::remove_file(executable).unwrap();
+        }
+        std::fs::remove_file(user).unwrap();
+        std::fs::remove_file(provider).unwrap();
+    }
+
+    /// Two units each define the same Microsoft inline function, whose
+    /// nested function takes the address of its label, and the linker
+    /// keeps one COMDAT definition. Nothing outside the discarded copy may
+    /// name its code: a constant holding the label's address once did
+    /// ("relocation against symbol in discarded section: .text$f").
+    #[test]
+    fn duplicate_inline_definitions_with_outer_label_addresses_link_on_mingw() {
+        let linker = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target/llvm/bin")
+            .join(if cfg!(windows) { "lld.exe" } else { "ld.lld" });
+        if !linker.exists() {
+            eprintln!("skipping: no bundled LLD at {}", linker.display());
+            return;
+        }
+        let definition = "__declspec(dllexport) inline int f(void) { __label__ a; void *p(void) { \
+                          return &&a; } goto *p(); a: return 10; }\n";
+        for backend in ["--backend=llvm", "--backend=native"] {
+            let root = temporary("comdat");
+            std::fs::create_dir_all(root.join("include")).unwrap();
+            std::fs::write(root.join("include/windows.h"), "").unwrap();
+            let mut objects = Vec::new();
+            for unit in ["a", "b"] {
+                let source = root.join(format!("{unit}.c"));
+                let object = root.join(format!("{unit}.obj"));
+                std::fs::write(
+                    &source,
+                    format!("{definition}int {unit}(void) {{ return f(); }}\n"),
+                )
+                .unwrap();
+                let mut command = Command::new(env!("CARGO_BIN_EXE_bcc-rust"));
+                _ = command
+                    .args([GCC, "--target=x86_64-w64-windows-gnu", backend, "-c"])
+                    .arg(&source)
+                    .arg("-o")
+                    .arg(&object)
+                    .env("NO_COLOR", "1")
+                    .env_remove("CPATH")
+                    .env_remove("C_INCLUDE_PATH");
+                if !cfg!(windows) {
+                    // The units use no system header; assembling a native
+                    // object still needs a MinGW sysroot selector.
+                    _ = command.env("MINGW_ROOT", &root);
+                }
+                let built = run_native(&mut command).unwrap();
+                assert!(built.status.success(), "{backend}: {}", text(&built.stderr));
+                objects.push(object);
+            }
+            let library = run_native(
+                Command::new(&linker)
+                    .args([
+                        "-flavor",
+                        "link",
+                        "/dll",
+                        "/noentry",
+                        "/nodefaultlib",
+                        "/opt:ref",
+                    ])
+                    .arg(format!("/out:{}", root.join("f.dll").display()))
+                    .args(&objects),
+            )
+            .unwrap();
+            assert!(
+                library.status.success(),
+                "{backend}: {}{}",
+                text(&library.stdout),
+                text(&library.stderr)
+            );
+            std::fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    /// A function in a section of its own that nothing calls is collected
+    /// with everything it refers to, as GCC's is, although a nested
+    /// function takes the address of its label: a constant in a section
+    /// shared with a live function's once held that address and kept the
+    /// dead code, and its undefined reference, in the link.
+    #[test]
+    fn outer_label_addresses_keep_no_dead_section_alive() {
+        if !linux_host() {
+            eprintln!("skipping: the program links and runs on an x86-64 GNU/Linux host");
+            return;
+        }
+        let body = |result: &str| {
+            format!(
+                "(void) {{ __label__ a; void *p(void) {{ return &&a; }} goto *p(); a: return \
+                 {result}; }}\n"
+            )
+        };
+        let main = "int main(void) { return live() != 10; }\n";
+        let split = format!(
+            "extern int missing(void);\nint live{}int dead{}{main}",
+            body("10"),
+            body("missing()")
+        );
+        let placed = format!(
+            "extern int missing(void);\n__attribute__((section(\".text.live\"))) int \
+             live{}__attribute__((section(\".text.dead\"))) int dead{}{main}",
+            body("10"),
+            body("missing()")
+        );
+        for (source, flags) in [
+            (&split, &["-ffunction-sections", "-O0"][..]),
+            (&split, &["-ffunction-sections", "-O2"]),
+            (&placed, &["-O0"]),
+            (&placed, &["--backend=native"]),
+        ] {
+            let input = temporary("gc.c");
+            let executable = temporary("gc.exe");
+            std::fs::write(&input, source).unwrap();
+            let built = bcc(&[
+                &[
+                    GCC,
+                    "-Wl,--gc-sections",
+                    input.to_str().unwrap(),
+                    "-o",
+                    executable.to_str().unwrap(),
+                ][..],
+                flags,
+            ]
+            .concat());
+            assert!(built.status.success(), "{flags:?}: {}", text(&built.stderr));
+            let run = run_native(&mut Command::new(&executable)).unwrap();
+            assert_eq!(run.status.code(), Some(0), "{flags:?}");
+            std::fs::remove_file(executable).unwrap();
+            std::fs::remove_file(input).unwrap();
+        }
+    }
+
+    /// Labels of different functions have different addresses (GCC manual,
+    /// "Labels as Values"), on WebAssembly too, where an address is the
+    /// label's number: every function once numbered its labels from one,
+    /// so the first label of each compared equal. The first program meets
+    /// the two addresses through a nested function, the second through an
+    /// object.
+    #[test]
+    fn labels_of_different_functions_have_different_addresses_on_wasm() {
+        if !Command::new("node")
+            .arg("--version")
+            .output()
+            .is_ok_and(|output| output.status.success())
+        {
+            eprintln!("skipping wasm32: node is not on the path");
+            return;
+        }
+        let nested = "static void *volatile saved;\n__attribute__((noinline, noclone)) static int \
+                      f(void) {\n  __label__ a;\n  int g(void) {\n    __label__ b;\n    void \
+                      *outer(void) { return &&a; }\n    saved = outer();\n    if (saved == &&b) \
+                      return 1;\n    goto *&&b;\n  b:\n    return 0;\n  }\n  int r = g();\n  goto \
+                      *saved;\na:\n  return r;\n}\nint main(void) { return f(); }\n";
+        let plain =
+            "static void *volatile saved;\n__attribute__((noinline)) static int f(void) { saved = \
+             &&a; goto *saved; a: return 0; }\nstatic void *const table[] = { 0 };\nint \
+             main(void) {\n  static void *const own[] = { &&b, &&c };\n  if (f() || saved == &&b \
+             || saved == own[0] || saved == own[1] || own[0] == own[1])\n    return 1;\n  goto \
+             *own[table[0] == 0];\nb:\n  return 2;\nc:\n  return own[1] - own[0] != &&c - \
+             &&b;\n}\n";
+        let runner = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/wasm/run.mjs");
+        for (name, source) in [("nested", nested), ("plain", plain)] {
+            let input = temporary("labels.c");
+            std::fs::write(&input, source).unwrap();
+            for mode in ["--opt=none", "--opt=bcc"] {
+                let module = temporary("labels.wasm");
+                let built = bcc(&[
+                    GCC,
+                    "--target=wasm32-wasip1",
+                    mode,
+                    input.to_str().unwrap(),
+                    "-o",
+                    module.to_str().unwrap(),
+                ]);
+                assert!(
+                    built.status.success(),
+                    "{name} {mode}: {}",
+                    text(&built.stderr)
+                );
+                let run = run_native(
+                    Command::new("node")
+                        .arg("--no-warnings")
+                        .arg(&runner)
+                        .arg(&module),
+                )
+                .unwrap();
+                assert_eq!(
+                    run.status.code(),
+                    Some(0),
+                    "{name} {mode}: {}",
+                    text(&run.stderr)
+                );
+                std::fs::remove_file(module).unwrap();
+            }
+            std::fs::remove_file(input).unwrap();
         }
     }
 
