@@ -246,3 +246,33 @@ block0(v0: i32):
     let (full, _) = optimize_text(input, &only(&[Pass::Combine]));
     assert!(full.contains("iconst.i32 9"), "{full}");
 }
+
+#[test]
+fn a_byte_swap_of_a_byte_swap_is_its_operand() {
+    let input = "\
+function @f(i32, i16) -> i32 external {
+block0(v0: i32, v1: i16):
+    v2 = bswap.i32 v0
+    v3 = bswap.i32 v2
+    v4 = bswap.i16 v1
+    v5 = bswap.i16 v4
+    v6 = sext.i32 v5
+    v7 = iadd.i32 v3, v6
+    v8 = bswap.i32 v7
+    v9 = iadd.i32 v8, v2
+    return v9
+}
+";
+    let expected = "\
+function @f(i32, i16) -> i32 external {
+block0(v0: i32, v1: i16):
+    v2 = bswap.i32 v0
+    v3 = sext.i32 v1
+    v4 = iadd.i32 v0, v3
+    v5 = bswap.i32 v4
+    v6 = iadd.i32 v5, v2
+    return v6
+}
+";
+    assert_combine(input, expected);
+}
