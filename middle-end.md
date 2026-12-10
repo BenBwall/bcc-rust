@@ -2477,7 +2477,7 @@ lowering maps them without reading attribute tokens (`lowering/symbols.rs`,
 `lowering/cleanup.rs`):
 
 - **Textual form.** Function headers end in
-  `linkage [align N] [returns_twice] [noinline|alwaysinline] [inline_copy_of @name] [interrupt|preserve_registers|naked] [target "+f,-g,arch=cpu,tune=cpu"] [hidden|protected] [section "name"] [used] [alias @target]`,
+  `linkage [align N] [returns_twice] [unprototyped] [noinline|alwaysinline] [inline_copy_of @name] [interrupt|preserve_registers|naked] [target "+f,-g,arch=cpu,tune=cpu"] [hidden|protected] [section "name"] [used] [alias @target]`,
   global headers in `linkage [thread_local] [constant] size N, align N
   [hidden|protected] [section "name"] [used] [alias @target]`. Module lines `constructor @f priority N` and
   `destructor @f priority N` follow the globals. The verifier checks alias
@@ -3056,11 +3056,21 @@ result block, 96 bytes, aligned to 16
   own instruction format of three operands) and `apply_return block`, which
   leaves the function whatever its signature's result, so `unreachable`
   follows it, as after `sjlj_longjmp`. Every `apply_args` of one activation
-  is the same block, filled on entry. ABI lowering passes the three through
+  is the same block, filled on entry. A function with an `apply_args` whose
+  C definition has no prototype (`f () { ... }` or an identifier list
+  before C23) is marked `unprototyped`: a correct call may pass it
+  arguments its signature does not name (C99 §6.5.2.2p6), which only the
+  machine's registers show. ABI lowering passes the three through
   unchanged and refuses them, before anything changes, for every convention
   but System V's (`AbiErrorKind::ApplyConvention`); C lowering refuses the
   builtins by name on those targets first ("... on this target: only the
-  System V x86-64 argument and result registers are implemented").
+  System V x86-64 argument and result registers are implemented"). It also
+  gives GCC's error for an emitted `always_inline` function that calls
+  `__builtin_apply_args` or `__builtin_return` ("function 'g' can never be
+  inlined because it uses '__builtin_return' or '__builtin_apply_args'",
+  at the function's name): GCC reports it from its inliner, so not under
+  `-fsyntax-only`, nor for an unused `static` function it drops, nor for
+  `__builtin_apply` alone (probed with GCC 13.3 at `-O0` and `-O2`).
 - **Optimizer.** `apply` and `apply_return` have side effects (`dce`) and
   are full memory barriers (`memory_write`): the callee is unknown. A
   function with any of the three has an unsafe frame, so `inline` and the
@@ -3087,7 +3097,9 @@ result block, 96 bytes, aligned to 16
   inline assembly in the calling function and a routine of its own:
   - `apply` calls `__bcc_builtin_apply (fn, args, size, result)`, an
     assembly routine the module carries as `module asm` (hidden and weak,
-    in its own section, appended at the first use): GCC's expansion,
+    in a COMDAT group section of its own name, so that a link of several
+    objects keeps one copy of its 170 bytes, as of a C++ inline function;
+    appended at the first use): GCC's expansion,
     without its shadow-stack and stack-probe code. To LLVM it is an
     ordinary C function, so the caller's frame, stack alignment and red
     zone need no care, which inline assembly that moves `%rsp` and calls
@@ -3099,9 +3111,19 @@ result block, 96 bytes, aligned to 16
     post-ABI signature; a narrow integer extended as it arrived), a
     variadic function copies its `va_list`'s register save area first,
     and the stack arguments are where the caller left them, 16 bytes above
-    `llvm.frameaddress(0)`, which also keeps a frame pointer.
+    `llvm.frameaddress(0)`, which also keeps a frame pointer. An
+    `unprototyped` function has no parameters to fill the block from, so
+    it is refused by name ("not yet supported by the LLVM back end:
+    __builtin_apply_args in a function without a prototype (@f) ...")
+    rather than given a block of zeros.
   - `apply_return` is a `ret` of the function's own LLVM type, loaded
-    from the result block words its registers are.
+    from the result block words its registers are. A function returning
+    `void` has no such type: LLVM would emit `ret void` and leave the
+    caller whatever the code before it left in the registers, so it is
+    refused by name too ("... __builtin_return in a function returning
+    void (@f) ..."). A function returning a structure in memory returns
+    its hidden pointer, which is what the block's `%rax` holds after a
+    callee of the same type.
   - The function is `noinline`, has `"disable-tail-calls"`, and is listed
     in `llvm.compiler.used`, and each stack parameter gets an
     `llvm.fake.use`: the routine reads the stack behind LLVM's back, and
@@ -3117,27 +3139,35 @@ result block, 96 bytes, aligned to 16
   the stack arguments; `apply` reads each parameter of the callee's own
   signature back the same way and pushes its frame (a variadic callee's
   `va_list` areas are the block's register words and the rest of the stack
-  object); the frame's return fills a fresh result block, which
+  object). That frame was entered with everything the block holds, so its
+  own `apply_args` is a copy of the block, made at the call: a forwarder
+  of a forwarder passes on every register and stack argument, the
+  anonymous ones and those its signature does not name, any number of
+  times. The frame's return fills a fresh result block, which
   `apply_return` reads by the returning function's signature. `size` is
   not used.
 
-What differs from GCC, none of it visible to a program whose calls are
-defined (probed with a parameterless definition called with two `long`s
-and a `void` function returning a `double`, which GCC and the native back
-end serve):
+What differs from GCC (probed with a parameterless definition called with
+two `long`s, a `void` function returning a `double`, and a forwarder of a
+forwarder of a variadic function, all of which GCC and the native back
+end serve). The LLVM back end refuses what it can tell it cannot forward;
+what is left is a function whose own type does not say what it was
+called with or what it returns:
 
 | | GCC and native | LLVM | Interpreter |
 | --- | --- | --- | --- |
-| A register that carried no declared argument | what the caller left | zero | zero |
-| A function defined without a prototype (`f () { ... }`) forwarding arguments it was called with through another type | forwarded | not forwarded: it has no parameters | stops at the call through the other type, as for any such call |
-| `__builtin_return` in a function whose type does not use a register (`void f ()` called through a `double (*) ()`) | `%rax`, `%rdx`, `%xmm0`, `%xmm1` reloaded | only the declared result's registers are reloaded (the others are whatever the routine and the epilogue left, in practice the callee's) | stops at the call through the other type |
+| A function defined without a prototype (`f () { ... }`) taking its argument block | the registers its caller loaded | refused by name | stops at the call through the other type, as for any such call |
+| `__builtin_return` in a function returning `void` | `%rax`, `%rdx`, `%xmm0`, `%xmm1` reloaded | refused by name, also for a `void` forwarder of a `void` function (write it without `__builtin_return`) | returns; a call through another type stops |
+| A register that carried no parameter the prototype declares: a prototyped, non-variadic function called with more arguments than it names (through another type, or by `__builtin_apply` with a block of a function taking more) and forwarding them | what the caller left | zero: only the declared parameters, and all of a variadic function's, are forwarded | forwarded when entered by `__builtin_apply`; a call through another type stops |
+| `__builtin_return` in a function whose declared result uses other registers than the block's callee did (`long f ()` forwarding a `double` function) | `%rax`, `%rdx`, `%xmm0`, `%xmm1` reloaded | only the declared result's registers are reloaded | the declared result's words of the block |
 | A `size` larger than the stack arguments received | copies what is above them | the same | no copy; a callee reading past them stops |
 | A callee the program does not define, or a nested function | called | called | refused |
 
-Vectors in YMM registers are not in GCC's block either. GCC's variadic
-prototype of `__builtin_apply_args` ignores any arguments; bcc takes none.
+Vectors in YMM registers are not in GCC's block either.
+`__builtin_apply_args` is `void *(...)` as in GCC: arguments are evaluated
+and their values ignored.
 
-Evidence: `tests/fixtures/programs/builtin_apply.c` (26 lines of output:
+Evidence: `tests/fixtures/programs/builtin_apply.c` (27 lines of output:
 integers and pointers in all six registers, `double` and `float` in the
 vector registers, `long double` on the stack and in `%st(0)`, nine
 integers and ten doubles, structures in INTEGER+SSE, two SSE, two INTEGER
@@ -3145,8 +3175,8 @@ registers and in memory with the hidden pointer, `__int128`, the three
 complex results, a variadic callee reached from a variadic and from a
 prototyped forwarder with 18 arguments, a variadic forwarder of a
 prototyped callee, the block handed to another function, a forwarder of a
-forwarder, two calls from one block, and `__builtin_return` in functions
-of eleven result types) and `builtin_apply_frames.c` (100,000 calls from
+forwarder, variadic forwarders two and three deep, two calls from one
+block, and `__builtin_return` in functions of ten result types) and `builtin_apply_frames.c` (100,000 calls from
 one frame, a variable-length array and a `va_list` beside the call, a
 function calling itself through its own block after changing a stack
 argument in it, and 8 kB of stack arguments) print what GCC 13.3 prints at
@@ -3154,7 +3184,14 @@ argument in it, and 8 kB of stack arguments) print what GCC 13.3 prints at
 LLVM at O0, with `default<O2>`, with O2 code generation alone, after
 `--opt=bcc` with each, with `-fPIC` and with `-g`, and through the native
 back end with and without the bcc optimizer and frame pointers
-(`code_generation_cli.rs`). Unit tests:
+(`code_generation_cli.rs`). A second test there
+(`untyped_call_forwarders_chain_and_refuse_what_llvm_cannot_forward`)
+holds what an independent review found: the forwarder chain through a
+wrapper that names one parameter (interpreter and native), the evaluated
+arguments of `__builtin_apply_args`, a pointer as the byte count, the two
+LLVM refusals with the native back end's answers (42 and 12.5, as GCC),
+GCC's `always_inline` error, and two objects linking to one copy of the
+routine. Unit tests:
 `ir/tests/stack.rs` (text, verifier, the LLVM module), `abi/tests/
 rewrite.rs`, `lowering/tests/extensions.rs`, `optimizer/tests/{inline,
 dce}.rs`, `backend/interpreter/tests/nonlocal.rs`, `backend/native/tests/
@@ -3174,8 +3211,10 @@ builtin-apply-mmx.c`) and the `strub` ones do not apply.
 
 Remaining: Win64 (GCC's MinGW port has the builtins, with other registers
 and the home area; bcc refuses them there by name) and WebAssembly; the
-LLVM differences in the table; GCC's "'noreturn' function does return"
-warning for a `noreturn` function that calls `__builtin_return`.
+LLVM refusals and differences in the table, which need the registers
+themselves (an entry sequence LLVM IR cannot express); GCC's
+`-Wattributes` warning "'always_inline' function might not be inlinable"
+beside its error.
 
 ## WebAssembly back end (2026-10-27)
 
