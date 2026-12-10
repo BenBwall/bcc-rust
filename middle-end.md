@@ -4152,6 +4152,12 @@ identity):
 | `%rsp`; `%rbp` | accepted (a function that needs a frame pointer then fails: "frame pointer required, but reserved") | accepted as `rsp`, `esp`, `rbp`, `ebp` for an integer or a pointer of the register's size; else "unsupported type" or "size of register does not match variable size" |
 | an initializer | error | ignored |
 | `&x`, an `m` operand | error | error |
+| a later `extern long x;` or `long x;` | the same variable, read from the register; `&x` through it is an internal compiler error | n/a |
+| the variable as an `asm` operand (`"r"`, `"=r"`, `"+r"`) | the operand is the register | n/a |
+| that operand beside a clobber of the register | error: "'asm' specifier for variable 'x' conflicts with 'asm' clobber list" | n/a |
+| a constraint that names the register for another value (`"b"` with a variable in `%rbx`) | the variable keeps its value over the statement (`-O0` saves and restores the register); with goto labels GCC 13.3 never finishes compiling | n/a |
+| a local register variable in the same register | shares the register | n/a |
+| a clobber of the register alone | accepted; `-O0` reads what the template left, `-O2` may read the value from before | n/a |
 | two variables in one register | warning, and they share it | (unsuitable) |
 | a later `register long x;` without a label | the same variable | error (illegal storage class) |
 | `static register`, `extern register`, `_Thread_local` | parser errors in both | |
@@ -4169,10 +4175,16 @@ says for most machines; a jump to a label of an enclosing function
 file-scope `register` object declaration and records the register by the
 variable's name; `EntityFacts::global_register` answers for any binding of
 that linked name, a block-scope `extern` declaration included. The variable
-gets no tentative definition and no symbol request, and its `&` is the
-existing error for a `register` object. GCC's two warnings are reported when
-the unit ends, since a diagnostic inside a declaration discards its
-occurrence.
+gets no tentative definition and no symbol request. An identifier of any of
+its declarations is a `register` object (`Analyzer::global_register_of`), so
+`&x` and a memory operand are the existing errors through `extern long x;`
+too, and an `asm` operand in its register conflicts with a clobber of the
+register as a local register variable's does. An address taken before the
+declaration that names the register cannot be rejected there; lowering
+refuses it ("the address of a global register variable, taken before the
+declaration that names its register"), so no global or relocation stands in
+for the register. GCC's two warnings are reported when the unit ends, since
+a diagnostic inside a declaration discards its occurrence.
 
 **IR.** A module lists the registers it fixes, and two intrinsics read and
 write one, whole, by its hardware encoding:
@@ -4189,7 +4201,9 @@ block0(v0: i64):
 }
 ```
 
-The verifier requires an access to name a register the module fixes. The
+The verifier requires an access to name a register the module fixes, except
+a read of the stack pointer (`x86.read_register 4`), which any module may
+contain: a register variable in `%rsp`, local or global, reads it. The
 optimizer already treats every `intrinsic` as an instruction with side
 effects and as a barrier to memory forwarding (`dce::has_side_effects`,
 `memory::memory_write`), so it neither removes, merges nor moves a register
@@ -4202,8 +4216,9 @@ declared variable, used or not, and makes an identifier of one a
 `Place::Register`: a read truncates the register to the variable's type (or
 converts it to a pointer), a write extends by the type's signedness. It
 implements integers, `_Bool` and pointers of at most 64 bits in `%rbx` and
-`%r12`-`%r15`, and reads of `%rsp` as `stack_save`, as for a local register
-variable; everything else GCC or Clang accepts is refused at the declaration
+`%r12`-`%r15`, and reads of `%rsp` as `x86.read_register 4`, as for a local
+register variable (`stack_save` is a saved stack state, which the
+interpreter numbers from zero; WebAssembly keeps it); everything else GCC or Clang accepts is refused at the declaration
 ("a global register variable other than an integer or a pointer in %rbx or
 %r12 to %r15 on x86-64, or one read from %rsp"): registers a call may change,
 which every function of the program would have to leave alone, `%rbp`, SSE
@@ -4213,12 +4228,36 @@ functions"), which would restore the registers: the jump saves each fixed
 register in a word after the receiver's `jmp_buf` and the dispatch block
 writes them back.
 
+**Assembly statements** (`lowering/assembly.rs`, `FunctionLowerer::pinned`).
+A global register variable that is an operand is its register: the
+operand's constraint becomes that register alone, for an input, an output
+and both, so `asm ("movq $11, %0; movq %%r12, %1" : "+&r" (x), "=r" (out))`
+gives `out` 11. A constraint that excludes the register (`"a"`) takes a copy
+in and out, as GCC does. A fixed register that a constraint names for
+another value is borrowed: the statement is preceded by a read of the
+register and followed by a write of that value, before the outputs are
+assigned, so the variable keeps its value as in GCC and an output that is
+the variable still gets the statement's. `b` is the only such constraint,
+since `%r12`-`%r15` have no letter. bcc does the same with goto labels,
+where the selector makes the statement fall through. A clobber is the
+template's own assignment and nothing is restored: the variable reads what
+the template left, as at GCC's `-O0`. A local register variable in a fixed
+register is `Local::Register`, the register itself, read and written
+through the same intrinsics, so the two variables share it as in GCC; one
+that is no integer or pointer is refused ("a local register variable other
+than an integer or a pointer in the register of a global register
+variable"). What the global variable reads between an assignment to the
+local one and the next statement differs between GCC's `-O0` and `-O2`;
+bcc reads the register.
+
 **Back ends.**
 
 - *Native* (`docs/design/native-backend.md`, "Register allocation"): the
   registers leave the allocator's order, the prologue's saves and the `asm`
   operand choice of every function, in both conventions; an access is a
-  `mov`.
+  `mov`. An `asm` operand whose constraint names a fixed register alone is
+  placed there: lowering names one only for the variable itself or between
+  a saving read and a restoring write.
 - *LLVM*: a register is the program's only if LLVM never allocates it, and
   x86-64 has target features to reserve `%r8`-`%r15` alone (`+reserve-r12`,
   what Clang's `-ffixed-r12` sets). Every defined function gets them in its
@@ -4233,7 +4272,11 @@ writes them back.
   in %rbx, which LLVM cannot reserve on x86-64"), never compiled with the
   register allocatable.
 - *Interpreter*: a cell per register in the machine, zero at the start;
-  which register it is cannot be observed. `setjmp` saves the fixed
+  which register it is cannot be observed. A read of `%rsp` gives an
+  address no object has, from the top of the machine's own address range:
+  never null, aligned to 16 bytes and 4096 bytes lower in each deeper frame
+  (`Machine::stack_pointer`). It cannot be dereferenced, and it does not
+  move with `alloca`. `setjmp` saves the fixed
   registers in words 10 and up of the `jmp_buf` and `longjmp` restores them,
   as the C library's do for the registers a call preserves;
   `__builtin_longjmp` restores nothing, as GCC's.
@@ -4257,7 +4300,12 @@ sides of a call, saves and restores one in a `qsort` callback, and crosses
 prints what `gcc -O0` and `gcc -O2` print in the interpreter, through LLVM
 and through the native back end, with and without each optimizer
 (`tests/integration/global_register_variables.rs`), and in `%rbx` in the
-interpreter and natively. With `global_register_other.c` a second unit
+interpreter and natively. `global_register_asm.c` uses a variable as each
+kind of `asm` operand and beside a local register variable in its register,
+through LLVM and natively, and with `-DBORROW` borrows `%rbx` through `b`,
+natively; its expected output is GCC's at both levels. The same test file
+runs the statements GCC does not settle (goto labels, a clobber) and reads
+`%rsp` on every arm, the interpreter's included. With `global_register_other.c` a second unit
 assigns the variables: both by bcc, and each compiled by the host GCC with
 the other by bcc. `pr51447.c` under the GCC identity went from a front-end
 error on all six arms to a pass on `interpret`, `interpret-bcc`, B0 and B1,
