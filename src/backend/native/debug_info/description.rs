@@ -21,10 +21,11 @@
 //!
 //! A variable in a stack slot is at `DW_OP_fbreg`, its offset from the
 //! canonical frame address (§2.5.1.2); the native frame keeps a slot at one
-//! place for the whole function, and to itself where the locals live in
-//! memory for a debugger (`frame/sharing.rs`). One kept elsewhere, in a value
-//! or a slot aligned beyond what the frame aligns, has no location: a debugger
-//! says it was optimized out, which is better than a wrong value.
+//! place for the whole function, and to itself wherever it is in scope
+//! where the locals live in memory for a debugger (`frame/sharing.rs`). One
+//! kept elsewhere, in a value or a slot aligned beyond what the frame aligns,
+//! has no location: a debugger says it was optimized out, which is better than
+//! a wrong value.
 
 use std::fmt::{
     self,

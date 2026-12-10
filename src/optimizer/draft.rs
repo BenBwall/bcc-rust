@@ -71,6 +71,7 @@ use crate::{
         InstData,
         InstFlags,
         Opcode,
+        SlotScope,
         StackSlot,
         StackSlotData,
         Type,
@@ -130,6 +131,10 @@ pub(super) struct Draft<'b, 's> {
     removed_slots:      ArenaVec<'s, bool>,
     /// Slots copied from an inlined body, after the original slots.
     added_slots:        ArenaVec<'s, StackSlotData>,
+    /// Where each slot's object is in scope, by slot index.
+    slot_scopes:        ArenaVec<'s, SlotScope>,
+    /// How many scopes the slots' scopes number, the inlined copies' too.
+    scope_extent:       u32,
     /// Owned bits for copied wide constants; foreign pool handles are never
     /// read.
     constant_bits:      ArenaVec<'s, Option<u128>>,
@@ -287,6 +292,12 @@ impl<'b, 's> Draft<'b, 's> {
                 ids
             },
             added_slots: ArenaVec::new_in(scratch),
+            slot_scopes: {
+                let mut scopes = ArenaVec::with_capacity_in(body.stack_slot_count(), scratch);
+                scopes.extend(body.stack_slots().map(|(slot, _)| body.slot_scope(slot)));
+                scopes
+            },
+            scope_extent: body.scope_extent(),
             constant_bits: {
                 let mut bits = ArenaVec::new_in(scratch);
                 bits.resize(body.inst_count(), None);
@@ -752,8 +763,34 @@ impl<'b, 's> Draft<'b, 's> {
     pub(super) fn add_stack_slot(&mut self, data: StackSlotData) -> StackSlot {
         let slot = StackSlot::new(self.stack_slot_count());
         self.added_slots.push(data);
+        self.slot_scopes.push(SlotScope::TEMPORARY);
         self.removed_slots.push(false);
         slot
+    }
+
+    /// Adds a copy of each stack slot of `body` for one inlined call site,
+    /// in order. The copies' scopes are numbered after this body's and are
+    /// one level deeper ([`SlotScope::inlined`]).
+    pub(super) fn add_inlined_slots(&mut self, body: &Body<'_>) -> ArenaVec<'s, StackSlot> {
+        let extent = self.scope_extent;
+        self.scope_extent += body.scope_extent();
+        let mut slots = ArenaVec::with_capacity_in(body.stack_slot_count(), self.scratch);
+        for (slot, data) in body.stack_slots() {
+            let copy = self.add_stack_slot(data);
+            self.slot_scopes[copy.index()] = body.slot_scope(slot).inlined(extent);
+            slots.push(copy);
+        }
+        slots
+    }
+
+    /// How many scopes the slots' scopes number.
+    pub(super) const fn scope_extent(&self) -> u32 {
+        self.scope_extent
+    }
+
+    /// Where the object in `slot` is in scope.
+    pub(super) fn slot_scope(&self, slot: StackSlot) -> SlotScope {
+        self.slot_scopes[slot.index()]
     }
 
     pub(super) fn stack_slot_count(&self) -> usize {

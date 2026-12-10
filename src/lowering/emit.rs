@@ -320,6 +320,11 @@ pub(super) fn emit<'s>(
             builder.declare_variable(DeclaredVariable { place, ..*declared });
         }
     }
+    let (extent, scopes) = draft.slot_scopes();
+    builder.set_scope_extent(extent);
+    for (slot, scope) in scopes {
+        builder.set_slot_scope(slot, scope);
+    }
     builder.finish();
     Ok(())
 }

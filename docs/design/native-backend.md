@@ -765,10 +765,12 @@ aligned, except within the prolog"). Every call is made at that alignment.
   a slot whose address escapes keeps its own offset for the whole function,
   which covers the block its object lives in (C99 §6.2.4p5). A function
   that calls one that returns twice shares neither kind: a value live across
-  `setjmp` may be dead on the path to the `longjmp` that resumes it. Nor are
-  IR slots shared where the locals live in memory for a debugger
-  (`--stack-locals`, which does not depend on `-g`): each variable's entry
-  places it in its slot for the whole function. In
+  `setjmp` may be dead on the path to the `longjmp` that resumes it. Where
+  the locals live in memory for a debugger (`--stack-locals`, which does not
+  depend on `-g`), two variables' slots are shared only if their scopes are
+  disjoint too (`ir::SlotScope`), as GCC shares those of sibling blocks at
+  `-O0`: each variable's entry places it in its slot wherever it is in
+  scope. In
   CPython 3.12's `_PyEval_EvalFrameDefault`, one function with a case per
   opcode, sharing takes the frame from 5448 bytes to 344 (LLVM's: 328).
 - **System V red zone.** A leaf function may use the 128 bytes below `%rsp`
@@ -1140,8 +1142,9 @@ slot is at `DW_OP_fbreg`, its slot's offset from that address, which holds for
 the whole function (`Frame::slot_from_cfa`: a frame whose stack moves
 addresses the slot from `%rbp`, which a linked frame sets 16 bytes below
 that address). Where the locals live in memory for a debugger
-(`--stack-locals`), slots are not shared, so that offset is the variable's
-alone. A variable kept in registers has no location (the
+(`--stack-locals`), a slot is shared only by variables never in scope
+together, so that offset is the variable's alone wherever a debugger shows
+it. A variable kept in registers has no location (the
 allocator's per-range locations are not followed), so at `-O1` and above most
 read as optimized out. The direct encoder turns `.file` and `.loc` into
 `.debug_line` and `.debug_line_str` as MC does (`object/line_table.rs`), byte

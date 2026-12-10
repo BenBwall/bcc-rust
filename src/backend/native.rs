@@ -376,7 +376,6 @@ fn emit<'m>(
                     track_sources,
                     keep_frame_pointer: code.hardening.keep_frame_pointer,
                     jump_tables: !code.no_jump_tables,
-                    share_slots: !code.stack_locals,
                     avx: function
                         .target
                         .map_or(code.x86_features.avx(), |features| features.avx()),

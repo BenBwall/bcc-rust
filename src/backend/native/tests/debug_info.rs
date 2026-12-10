@@ -238,7 +238,6 @@ fn listing_as(source: &str, optimize: bool, debug: bool, copies: InlineCopies) -
     let mut text = String::new();
     let code = CodeOptions {
         debug_info: debug,
-        stack_locals: !optimize,
         ..CodeOptions::default()
     };
     emit_assembly_with(&module, Target::LinuxGnu, code, &mut text).ok()?;
@@ -461,14 +460,14 @@ int main(void)
     }
 }
 
-/// Where the locals live in memory for a debugger, each keeps its slot:
-/// the entry of a variable places it there for the whole function, so
-/// with `n` and `doubled` at one offset, as slot sharing put them, a
-/// debugger stopped in `stop` showed `doubled`'s 14 as `n`. LLVM shares no
-/// slots at `-O0`. The same holds for the copy inlined into `f` and for
-/// `plain`'s own variables, and `-g` does not decide it.
+/// Where the locals live in memory for a debugger, variables in scope
+/// together keep a slot each: the entry of a variable places it there
+/// wherever it is in scope, so with `n` and `doubled` at one offset, as
+/// slot sharing by use alone put them, a debugger stopped in `stop` showed
+/// `doubled`'s 14 as `n`. The same holds for the copy inlined into `f` and
+/// for `plain`'s own variables, and `-g` does not decide it.
 #[test]
-fn variables_in_memory_do_not_share_slots() {
+fn variables_in_scope_together_do_not_share_slots() {
     let directory = TempDir::new("native-debug-info-slots");
     let source = "\
 static volatile int sink;
@@ -507,6 +506,90 @@ int main(void) { return f(7) + plain(7) != 37; }
         assert!(
             first.iter().all(|offset| !second.contains(offset)),
             "{first:?} {second:?}\n{info}"
+        );
+    }
+}
+
+/// Variables of sibling blocks are never in scope together and share a
+/// slot, as GCC's do at `-O0`: with a slot for each of these eight arrays
+/// the frame is over 2,048 bytes, and a function with 64 of them, whose
+/// frame was 16,408 bytes where GCC's is 288, ran out of an 8 MiB stack
+/// when it recursed 600 deep. `outer` is in
+/// scope in every block and `inner` in the block around its own, so those
+/// keep their slots; so does `copied`, in a copy inlined where a block's
+/// array is in scope. `-g` does not decide it.
+#[test]
+fn variables_of_sibling_blocks_share_a_slot() {
+    use std::fmt::Write as _;
+    let directory = TempDir::new("native-debug-info-siblings");
+    let mut source = String::from(
+        "\
+static volatile int sink;
+static inline __attribute__((always_inline)) int g(int n)
+{
+  int copied = n + 1;
+  sink = copied;
+  return copied;
+}
+int f(int depth)
+{
+  int outer = depth & 63;
+  if (depth == 0) return 0;
+",
+    );
+    for block in 0..8 {
+        writeln!(
+            source,
+            "  {{ int a{block}[64]; a{block}[outer] = depth; {{ int inner = a{block}[outer]; sink \
+             = g(inner); }} }}"
+        )
+        .unwrap();
+    }
+    source.push_str("  return f(depth - 1) + 1;\n}\nint main(void) { return f(600) != 600; }\n");
+    let plain = listing_as(&source, false, false, InlineCopies::Resolve)
+        .expect("the back end compiles the program");
+    let text =
+        listing_as(&source, false, true, InlineCopies::Resolve).expect("-g refuses nothing more");
+    assert_eq!(code(&text), code(&plain), "-g changed the code");
+    let frame: u32 = plain
+        .lines()
+        .skip_while(|line| *line != "f:")
+        .find_map(|line| line.strip_prefix("\tsubq\t$")?.strip_suffix(", %rsp"))
+        .and_then(|bytes| bytes.parse().ok())
+        .unwrap_or_else(|| panic!("f allocates its frame\n{plain}"));
+    assert!((256..=320).contains(&frame), "{frame}\n{plain}");
+    verify(&directory, "siblings", &text);
+    let Some(info) = entries(&directory, "siblings") else {
+        eprintln!("SKIP llvm-dwarfdump --debug-info");
+        return;
+    };
+    let arrays = frame_offsets(&info, "(\"a0\")");
+    assert_eq!(arrays.len(), 1, "{info}");
+    for block in 1..8 {
+        assert_eq!(
+            frame_offsets(&info, &format!("(\"a{block}\")")),
+            arrays,
+            "{info}"
+        );
+    }
+    let alone = |name: &str| {
+        let offsets = frame_offsets(&info, name);
+        assert!(!offsets.is_empty(), "{name}\n{info}");
+        offsets
+    };
+    let (outer, inner) = (alone("(\"outer\")"), alone("(\"inner\")"));
+    let copied = alone("\"copied\")");
+    for (left, right) in [
+        (&outer, &inner),
+        (&outer, &copied),
+        (&inner, &copied),
+        (&outer, &arrays),
+        (&inner, &arrays),
+        (&copied, &arrays),
+    ] {
+        assert!(
+            left.iter().all(|offset| !right.contains(offset)),
+            "{left:?} {right:?}\n{info}"
         );
     }
 }

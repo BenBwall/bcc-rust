@@ -296,10 +296,7 @@ impl<'s> Splitting<'s> {
         }
         self.current = continuation;
 
-        let mut slots = ArenaVec::new_in(scratch);
-        for (_, data) in body.stack_slots() {
-            slots.push(draft.add_stack_slot(data));
-        }
+        let slots = draft.add_inlined_slots(body);
         let mut blocks = ArenaVec::new_in(scratch);
         for _ in body.blocks() {
             blocks.push(draft.add_block());

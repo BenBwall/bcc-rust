@@ -125,6 +125,7 @@ pub(crate) use entities::{
 };
 pub(crate) use function::{
     Body,
+    SlotScope,
     StackSlotData,
     ValueData,
     ValueDef,

@@ -155,7 +155,6 @@ fn with_selection<R>(
             keep_frame_pointer:     false,
             avx:                    false,
             jump_tables:            true,
-            share_slots:            true,
         },
         &scratch,
     )

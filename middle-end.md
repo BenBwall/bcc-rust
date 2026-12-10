@@ -3675,12 +3675,18 @@ code, so moving the locals only under `-g` is no answer. The hidden option
 optimizer runs (`CodeGeneration::stack_locals_apply`), and running under the GCC,
 Clang, `cl` or TCC personality implies it, so their `-O0` code has the same shape
 as those compilers', a little slower than before, and `-O1` and above are
-unchanged. The native back end then shares no stack slots
-(`CodeOptions::stack_locals`), as LLVM shares none at `-O0`: a variable's
-entry places it in its slot for the whole function, so two variables at one
-offset showed the later one's value for both. Without the option slots are
-shared as before, and a variable kept in memory there (an array, a
-structure) can read as its slot's next tenant after its last use. A
+unchanged. Lowering then records the scope of each variable's stack slot
+(`ir::SlotScope`, a side table of the body that inlining and the ABI rewrite
+keep), and the native back end shares a slot between two variables only if
+their scopes are disjoint, as those of sibling blocks are and as GCC does at
+`-O0`: a variable's entry places it in its slot wherever it is in scope, so
+two variables of one scope at one offset showed the later one's value for
+both. Variables of nested blocks keep a slot each, as do a variable of an
+inlined copy and one of the function around it (the block that holds the
+call is not recorded), and a temporary shares only with temporaries. Without
+the option slots are shared by use alone, and a variable kept in memory there
+(an array, a structure) can read as its slot's next tenant after its last
+use. A
 register variable (`register int r asm("r12")`) stays out of memory. bcc's own
 command line does not set it, so its goldens and `--emit=ir` keep their SSA form,
 and there a local without its address taken is described without a place.

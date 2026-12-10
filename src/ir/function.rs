@@ -69,6 +69,12 @@ pub(crate) struct Body<'ir> {
     /// Where the function keeps its described variables. Empty unless the
     /// module describes them.
     pub(super) variables:        ArenaVec<'ir, DeclaredVariable>,
+    /// Where each stack slot's object is in scope, for the slots that have
+    /// been given one; see [`SlotScope`].
+    pub(super) slot_scopes:      ArenaVec<'ir, SlotScope>,
+    /// How many scopes [`Self::slot_scopes`] number, or 0 for a body whose
+    /// slots carry none.
+    pub(super) scope_extent:     u32,
 }
 
 impl<'ir> Body<'ir> {
@@ -135,6 +141,21 @@ impl<'ir> Body<'ir> {
     /// Where the function keeps its described variables.
     pub(crate) fn declared_variables(&self) -> &[DeclaredVariable] {
         &self.variables
+    }
+
+    /// Where the object in `slot` is in scope: [`SlotScope::TEMPORARY`] unless
+    /// the body records otherwise.
+    pub(crate) fn slot_scope(&self, slot: StackSlot) -> SlotScope {
+        self.slot_scopes
+            .get(slot.index())
+            .copied()
+            .unwrap_or(SlotScope::TEMPORARY)
+    }
+
+    /// How many scopes the slots' [`SlotScope`]s number; 0 for a body that
+    /// records none, whose slots are all free to share.
+    pub(crate) const fn scope_extent(&self) -> u32 {
+        self.scope_extent
     }
 
     /// Whether any instruction has a debug location.
@@ -396,6 +417,69 @@ pub(crate) struct StackSlotData {
     pub(crate) align: Align,
 }
 
+/// Where in its function the object of a stack slot is in scope, which
+/// decides the slots it may share a frame offset with where the locals live
+/// in memory for a debugger (`--stack-locals`): one that shows a variable
+/// reads its slot wherever the variable is in scope, after its last use too,
+/// so the slot holds nothing else there.
+///
+/// Lowering numbers a function's blocks in the order they open, so a block's
+/// own number and those of the blocks inside it are a range, and a variable
+/// is in scope in the range of the block that declares it (C99 §6.2.1p4,
+/// pp. 29-30; PDF pp. 41-42). Two ranges nest or are disjoint. A copy of a
+/// body inlined into another takes fresh numbers after its caller's and is
+/// one level deeper, and nothing here records which of the caller's blocks
+/// holds the call.
+///
+/// A body that records no scopes ([`Body::scope_extent`] of 0) restricts
+/// nothing. The record is a side table, as the described variables are, and
+/// unlike them does not depend on `-g`, which changes no code.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct SlotScope {
+    /// How many inlined copies the object's function is inside.
+    pub(crate) depth: u32,
+    /// The first scope the object is in scope in.
+    pub(crate) open:  u32,
+    /// One past the last.
+    pub(crate) close: u32,
+}
+
+impl SlotScope {
+    /// A compiler temporary, which is no variable and in scope nowhere.
+    pub(crate) const TEMPORARY: Self = Self {
+        depth: u32::MAX,
+        open:  0,
+        close: 0,
+    };
+
+    /// Whether two slots that are never in use at once may share an offset.
+    ///
+    /// Two variables of one function may when their scopes are disjoint, as
+    /// those of sibling blocks are: GCC shares such slots at `-O0` too. They
+    /// may not when the scopes nest or are the same, since both are then
+    /// visible at once. Variables of different inlined copies at one depth
+    /// may, since at most one of the copies is running. Those at different
+    /// depths may not: the deeper copy may run inside the other's scope, where
+    /// a debugger shows both frames. A temporary shares only with
+    /// temporaries, since it may be in use anywhere a variable is in scope.
+    pub(crate) const fn may_share(self, other: Self) -> bool {
+        self.depth == other.depth && (self.close <= other.open || other.close <= self.open)
+    }
+
+    /// The scope of the same object in a copy of its body inlined into a
+    /// body that numbered `extent` scopes before it.
+    pub(crate) const fn inlined(self, extent: u32) -> Self {
+        if self.depth == u32::MAX {
+            return self;
+        }
+        Self {
+            depth: self.depth + 1,
+            open:  self.open + extent,
+            close: self.close + extent,
+        }
+    }
+}
+
 impl<'ir> Body<'ir> {
     /// An empty body.
     pub(crate) fn new_in(arena: &'ir Bump) -> Self {
@@ -412,6 +496,8 @@ impl<'ir> Body<'ir> {
             lines:            Table::new_in(arena),
             locations:        ArenaVec::new_in(arena),
             variables:        ArenaVec::new_in(arena),
+            slot_scopes:      ArenaVec::new_in(arena),
+            scope_extent:     0,
         }
     }
 }

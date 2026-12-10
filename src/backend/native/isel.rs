@@ -151,18 +151,14 @@ pub(crate) fn select<'a>(
             align: u32::try_from(align).expect("alignments are at most 16 here"),
         });
     }
-    let homes = if options.share_slots {
-        frame::share_stack_slots(
-            module,
-            body,
-            &cfg,
-            tree.reverse_post_order(),
-            options.indirect_returns_twice,
-            arena,
-        )
-    } else {
-        ArenaVec::new_in(arena)
-    };
+    let homes = frame::share_stack_slots(
+        module,
+        body,
+        &cfg,
+        tree.reverse_post_order(),
+        options.indirect_returns_twice,
+        arena,
+    );
     // A group's offset holds its largest member at the strictest alignment.
     for (slot, &home) in homes.iter().enumerate() {
         if home as usize != slot {
@@ -336,10 +332,6 @@ pub(crate) struct SelectOptions {
     /// (`isel/switch.rs`); `-fno-jump-tables` clears it. GCC manual, "Code
     /// Gen Options".
     pub(crate) jump_tables:            bool,
-    /// Whether stack slots never in use at once may share an offset
-    /// (`frame/sharing.rs`); not where the locals live in memory for a
-    /// debugger ([`CodeOptions::stack_locals`](crate::target::CodeOptions)).
-    pub(crate) share_slots:            bool,
 }
 
 /// How the selector represents an IR value.
