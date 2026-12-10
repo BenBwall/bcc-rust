@@ -1,0 +1,369 @@
+//! Compile time on large functions: each pass must cost about the size of
+//! the function, not its square.
+//!
+//! Every test builds one stress shape as IR text and bounds the time the
+//! pass under test reports for it ([`OptimizationReport::stats`]), which
+//! leaves out parsing, lifting and verifying. The shapes are those of C
+//! programs on which a pass that worked once per slot, loop, parameter or
+//! edge over the whole function took seconds in an unoptimized build: 44 s
+//! in `sroa` for 4,000 small aggregates, 10 s in `sroa` and in `gvn` for a
+//! pointer stepped 8,000 times, 5 s in `promote` for 4,000 slots across as
+//! many branches, 5 s in `licm` for 2,000 loops, 2 s in `sccp` for a join
+//! of 4,000 parameters and in `known-bits` for a `switch` of 8,000 cases.
+//! Each takes its pass under 0.05 s here now; [`BOUND`] lies between the
+//! two with room for a slow machine.
+
+use std::{
+    fmt::Write as _,
+    time::Duration,
+};
+
+use super::*;
+
+/// The most time the pass under test may take on one shape.
+const BOUND: Duration = Duration::from_secs(1);
+
+/// Runs `passes` once each over `text` and checks that `timed` made at least
+/// `rewrites` rewrites within [`BOUND`].
+fn assert_scales(text: &str, passes: &[Pass], timed: Pass, rewrites: u64) {
+    let arena = Bump::new();
+    let scratch = Bump::new();
+    let mut module = parse(&arena, text);
+    let options = OptimizerOptions {
+        verify_each: false,
+        ..only(passes)
+    };
+    let report = optimize(&mut module, &options, &scratch);
+    assert_verifies(&module, "the optimized stress function");
+    let stats = report.stats(timed);
+    eprintln!("{timed}: {} rewrites in {:?}", stats.changes, stats.time);
+    assert!(
+        stats.changes >= rewrites,
+        "{timed} made {} rewrites of {rewrites}",
+        stats.changes
+    );
+    assert!(stats.time < BOUND, "{timed} took {:?}", stats.time);
+}
+
+/// IR text under construction, with the next free value number.
+struct Text {
+    out:  String,
+    next: usize,
+}
+
+impl Text {
+    fn new(header: &str) -> Self {
+        Self {
+            out:  header.to_owned(),
+            next: 0,
+        }
+    }
+
+    /// Takes `count` value numbers and returns the first.
+    fn values(&mut self, count: usize) -> usize {
+        self.next += count;
+        self.next - count
+    }
+
+    fn line(&mut self, line: fmt::Arguments<'_>) {
+        writeln!(self.out, "{line}").unwrap();
+    }
+}
+
+/// `count` two-field aggregates, each stored and loaded by field: one
+/// component per aggregate for `sroa`, and two slots each for `promote`.
+fn aggregates(count: usize) -> String {
+    let mut text = Text::new("function @f(i32) -> i32 external {\n");
+    for slot in 0..count {
+        text.line(format_args!("    slot{slot} = stack_slot 8, align 4"));
+    }
+    text.line(format_args!("block0(v0: i32):\n    v1 = iconst.i64 4"));
+    text.next = 2;
+    let mut sum = 0;
+    for slot in 0..count {
+        let v = text.values(6);
+        text.line(format_args!(
+            "    v{v} = stack_addr slot{slot}\n    store.i32 v0, v{v}, align 4\n    v{b} = \
+             ptr_add inbounds v{v}, v1\n    store.i32 v{sum}, v{b}, align 4\n    v{x} = load.i32 \
+             v{v}, align 4\n    v{y} = load.i32 v{b}, align 4\n    v{s} = xor.i32 v{x}, v{y}\n    \
+             v{t} = iadd.i32 v{sum}, v{s}",
+            b = v + 1,
+            x = v + 2,
+            y = v + 3,
+            s = v + 4,
+            t = v + 5,
+        ));
+        sum = v + 5;
+    }
+    text.line(format_args!("    return v{sum}\n}}"));
+    text.out
+}
+
+#[test]
+fn sroa_splits_many_aggregates_in_linear_time() {
+    const COUNT: usize = 4000;
+    assert_scales(
+        &aggregates(COUNT),
+        &[Pass::Sroa, Pass::Promote],
+        Pass::Sroa,
+        COUNT as u64,
+    );
+}
+
+/// `count` slots where each is a whole copy of the one before, the first
+/// filled from other memory and the last copied out: one component whose
+/// fields and whose reach of other memory pass from copy to copy.
+fn copy_chain(count: usize) -> String {
+    let mut text = Text::new("function @f(ptr, ptr) -> i32 external {\n");
+    for slot in 0..count {
+        text.line(format_args!("    slot{slot} = stack_slot 16, align 4"));
+    }
+    text.line(format_args!(
+        "block0(v0: ptr, v1: ptr):\n    v2 = iconst.i64 16\n    v3 = stack_addr slot0\n    copy \
+         v3, v0, v2, align 4"
+    ));
+    text.next = 4;
+    for slot in 1..count {
+        let v = text.values(1);
+        text.line(format_args!(
+            "    v{v} = stack_addr slot{slot}\n    copy v{v}, v{}, v2, align 4",
+            v - 1
+        ));
+    }
+    let last = text.next - 1;
+    let load = text.values(1);
+    text.line(format_args!(
+        "    copy v1, v{last}, v2, align 4\n    v{load} = load.i32 v{last}, align 4\n    return \
+         v{load}\n}}"
+    ));
+    text.out
+}
+
+#[test]
+fn sroa_follows_a_chain_of_copies_in_linear_time() {
+    assert_scales(&copy_chain(4000), &[Pass::Sroa], Pass::Sroa, 1);
+}
+
+/// One pointer stepped through a buffer `count` times, with a store at each
+/// step: every address is `count` `ptr_add`s from the slot at worst.
+fn pointer_steps(count: usize) -> String {
+    let mut text = Text::new("function @sink(ptr) external\nfunction @f() -> i32 external {\n");
+    text.line(format_args!(
+        "    slot0 = stack_slot {}, align 1\nblock0:\n    v0 = stack_addr slot0\n    v1 = \
+         iconst.i64 1\n    v2 = iconst.i8 7",
+        count + 8
+    ));
+    text.next = 3;
+    let mut pointer = 0;
+    for _ in 0..count {
+        let v = text.values(1);
+        text.line(format_args!(
+            "    v{v} = ptr_add inbounds v{pointer}, v1\n    store.i8 v2, v{v}, align 1"
+        ));
+        pointer = v;
+    }
+    let v = text.values(2);
+    text.line(format_args!(
+        "    call @sink(v0)\n    v{v} = load.i8 v{pointer}, align 1\n    v{} = sext.i32 v{v}\n    \
+         return v{}\n}}",
+        v + 1,
+        v + 1
+    ));
+    text.out
+}
+
+#[test]
+fn a_long_chain_of_pointer_steps_is_followed_once() {
+    let text = pointer_steps(8000);
+    assert_scales(&text, &[Pass::Sroa], Pass::Sroa, 0);
+    assert_scales(&text, &[Pass::Gvn], Pass::Gvn, 0);
+}
+
+/// `count` scalar slots, each stored, conditionally stored again and loaded
+/// after the join: a function with as many slots as blocks, each slot used
+/// in three of them.
+fn slots_across_diamonds(count: usize) -> String {
+    let mut text = Text::new("function @sink(i32) external\nfunction @f(i32, i1) external {\n");
+    for slot in 0..count {
+        text.line(format_args!("    slot{slot} = stack_slot 4, align 4"));
+    }
+    text.line(format_args!("block0(v0: i32, v1: i1):"));
+    text.next = 2;
+    for slot in 0..count {
+        let v = text.values(2);
+        text.line(format_args!(
+            "    v{v} = stack_addr slot{slot}\n    store.i32 v0, v{v}, align 4\n    brif v1, \
+             block{arm}, block{join}\nblock{arm}:\n    store.i32 v{previous}, v{v}, align 4\n    \
+             jump block{join}\nblock{join}:\n    v{x} = load.i32 v{v}, align 4\n    call \
+             @sink(v{x})",
+            arm = 2 * slot + 1,
+            join = 2 * slot + 2,
+            x = v + 1,
+            previous = if slot == 0 { 0 } else { v - 1 },
+        ));
+    }
+    text.line(format_args!("    return\n}}"));
+    text.out
+}
+
+#[test]
+fn promote_visits_only_the_blocks_of_each_slot() {
+    const COUNT: usize = 4000;
+    assert_scales(
+        &slots_across_diamonds(COUNT),
+        &[Pass::Promote],
+        Pass::Promote,
+        COUNT as u64,
+    );
+}
+
+/// `count` loops one after another, each with one invariant product.
+fn loops_in_sequence(count: usize) -> String {
+    let mut text = Text::new("function @f(i32, i32) -> i32 external {\n");
+    text.line(format_args!(
+        "block0(v0: i32, v1: i32):\n    v2 = iconst.i32 0\n    jump block1(v2)"
+    ));
+    text.next = 3;
+    for index in 0..count {
+        let v = text.values(4);
+        text.line(format_args!(
+            "block{header}(v{v}: i32):\n    v{product} = imul.i32 v0, v1\n    v{sum} = iadd.i32 \
+             v{v}, v{product}\n    v{test} = icmp.i32 slt v{sum}, v1\n    brif v{test}, \
+             block{header}(v{sum}), block{exit}\nblock{exit}:\n    jump block{next}(v{sum})",
+            header = 2 * index + 1,
+            exit = 2 * index + 2,
+            next = 2 * index + 3,
+            product = v + 1,
+            sum = v + 2,
+            test = v + 3,
+        ));
+    }
+    let v = text.values(1);
+    text.line(format_args!(
+        "block{}(v{v}: i32):\n    return v{v}\n}}",
+        2 * count + 1
+    ));
+    text.out
+}
+
+#[test]
+fn licm_walks_each_loop_not_the_function_for_each() {
+    const COUNT: usize = 3000;
+    assert_scales(
+        &loops_in_sequence(COUNT),
+        &[Pass::Licm],
+        Pass::Licm,
+        COUNT as u64,
+    );
+}
+
+/// A `switch` with `count` cases, each to a block of its own.
+fn wide_switch(count: usize) -> String {
+    let mut text = Text::new("function @sink(i32) external\nfunction @f(i32) external {\n");
+    text.line(format_args!("block0(v0: i32):"));
+    text.out.push_str("    switch v0, block1, [");
+    for case in 0..count {
+        let separator = if case == 0 { "" } else { ", " };
+        write!(text.out, "{separator}{case}: block{}", case + 2).unwrap();
+    }
+    text.out.push_str("]\nblock1:\n    return\n");
+    for case in 0..count {
+        text.line(format_args!(
+            "block{}:\n    call @sink(v0)\n    return",
+            case + 2
+        ));
+    }
+    text.out.push_str("}\n");
+    text.out
+}
+
+#[test]
+fn known_bits_finds_the_edge_of_each_switch_case_directly() {
+    assert_scales(&wide_switch(20_000), &[Pass::KnownBits], Pass::KnownBits, 0);
+}
+
+/// Two arms that each pass `count` values to one join, which adds them up
+/// (`used`) or ignores them.
+fn wide_join(count: usize, used: bool) -> String {
+    let mut text = Text::new("function @f(i1, i32) -> i32 external {\n");
+    text.line(format_args!(
+        "block0(v0: i1, v1: i32):\n    brif v0, block1, block2"
+    ));
+    text.next = 2;
+    let list = |first: usize, suffix: &str| {
+        (0..count)
+            .map(|index| format!("v{}{suffix}", first + index))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    for (block, opcode) in [(1, "iadd"), (2, "xor")] {
+        text.line(format_args!("block{block}:"));
+        let first = text.values(count);
+        for index in 0..count {
+            let previous = if index == 0 { 1 } else { first + index - 1 };
+            text.line(format_args!(
+                "    v{} = {opcode}.i32 v{previous}, v1",
+                first + index
+            ));
+        }
+        text.line(format_args!("    jump block3({})", list(first, "")));
+    }
+    let params = text.values(count);
+    text.line(format_args!("block3({}):", list(params, ": i32")));
+    let mut sum = 1;
+    if used {
+        for index in 0..count {
+            let v = text.values(1);
+            text.line(format_args!(
+                "    v{v} = iadd.i32 v{sum}, v{}",
+                params + index
+            ));
+            sum = v;
+        }
+    }
+    text.line(format_args!("    return v{sum}\n}}"));
+    text.out
+}
+
+#[test]
+fn sccp_revisits_one_parameter_for_one_argument() {
+    assert_scales(&wide_join(8000, true), &[Pass::Sccp], Pass::Sccp, 0);
+}
+
+#[test]
+fn dce_drops_the_dead_parameters_of_a_join_together() {
+    const COUNT: usize = 30_000;
+    assert_scales(
+        &wide_join(COUNT, false),
+        &[Pass::Dce],
+        Pass::Dce,
+        COUNT as u64,
+    );
+}
+
+/// `count` additions of a constant to a running sum in the entry block:
+/// `combine` joins each with the one before and adds a constant for it.
+fn constant_additions(count: usize) -> String {
+    let mut text = Text::new("function @f(i32) -> i32 external {\n");
+    text.line(format_args!("block0(v0: i32):\n    v1 = iconst.i32 3"));
+    text.next = 2;
+    let mut sum = 0;
+    for _ in 0..count {
+        let v = text.values(1);
+        text.line(format_args!("    v{v} = iadd.i32 v{sum}, v1"));
+        sum = v;
+    }
+    text.line(format_args!("    return v{sum}\n}}"));
+    text.out
+}
+
+#[test]
+fn combine_adds_many_constants_without_moving_the_entry_block() {
+    const COUNT: usize = 40_000;
+    assert_scales(
+        &constant_additions(COUNT),
+        &[Pass::Combine],
+        Pass::Combine,
+        COUNT as u64 - 1,
+    );
+}

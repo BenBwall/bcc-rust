@@ -76,7 +76,6 @@ use super::{
     draft::{
         Constant,
         Draft,
-        Predecessors,
         Term,
     },
     fold::eval::{
@@ -168,8 +167,14 @@ impl Lattice {
 #[derive(Clone, Copy, Debug)]
 enum User {
     Inst(Inst),
-    /// The block's terminator: its condition or an edge argument.
+    /// The block's terminator, which branches on the value.
     Term(Block),
+    /// An argument of an edge: the block, the edge's position in its
+    /// terminator and the argument's position on the edge. Only the
+    /// parameter it is passed to is revisited, so a join with many parameters
+    /// costs one visit for each value that drops, not one pass over all of
+    /// them.
+    Arg(Block, u32, u32),
 }
 
 /// The solver's state over one function.
@@ -245,6 +250,7 @@ impl<'s> Solver<'_, '_, 's> {
                     if self.executable[block.index()] {
                         self.visit_term(block);
                     },
+                | User::Arg(block, edge, position) => self.pass_arg(block, edge, position),
             }
         }
     }
@@ -260,8 +266,25 @@ impl<'s> Solver<'_, '_, 's> {
         self.lower(result, value);
     }
 
-    /// Marks the edges the terminator may take executable, then passes the
-    /// arguments of every executable edge to its target's parameters.
+    /// Passes one argument of an edge to its parameter again, if the edge is
+    /// executable.
+    fn pass_arg(&mut self, block: Block, edge: u32, position: u32) {
+        let draft = self.draft;
+        if !self.edges[self.edge_starts[block.index()] as usize + edge as usize] {
+            return;
+        }
+        let edge = draft
+            .block(block)
+            .term
+            .edge(edge as usize)
+            .expect("the edge exists");
+        let param = draft.block(edge.target).params[position as usize];
+        let value = self.state(edge.args[position as usize]);
+        self.lower(param, value);
+    }
+
+    /// Marks the edges the terminator may take executable; an edge passes
+    /// its arguments to its target's parameters as it becomes executable.
     fn visit_term(&mut self, block: Block) {
         let draft = self.draft;
         let term = &draft.block(block).term;
@@ -289,17 +312,6 @@ impl<'s> Solver<'_, '_, 's> {
             | Term::IndirectBr { .. } => self.mark_all_edges(block),
             | Term::Return(_) | Term::Unreachable => {},
         }
-        let start = self.edge_starts[block.index()] as usize;
-        for (index, edge) in term.edges().enumerate() {
-            if !self.edges[start + index] {
-                continue;
-            }
-            let params = &draft.block(edge.target).params;
-            for (&arg, &param) in edge.args.iter().zip(params) {
-                let value = self.state(arg);
-                self.lower(param, value);
-            }
-        }
     }
 
     fn mark_all_edges(&mut self, block: Block) {
@@ -309,23 +321,28 @@ impl<'s> Solver<'_, '_, 's> {
     }
 
     /// Makes the `index`th edge of `block` executable, and its target with
-    /// it. The caller passes the edge's arguments.
+    /// it, and passes the edge's arguments. An argument that drops later is
+    /// passed again as a [`User::Arg`].
     fn mark_edge(&mut self, block: Block, index: usize) {
         let row = self.edge_starts[block.index()] as usize + index;
         if self.edges[row] {
             return;
         }
         self.edges[row] = true;
-        let target = self
-            .draft
+        let draft = self.draft;
+        let edge = draft
             .block(block)
             .term
             .edge(index)
-            .expect("the edge exists")
-            .target;
+            .expect("the edge exists");
+        let target = edge.target;
         if !self.executable[target.index()] {
             self.executable[target.index()] = true;
             self.block_work.push(target);
+        }
+        for (&arg, &param) in edge.args.iter().zip(&draft.block(target).params) {
+            let value = self.state(arg);
+            self.lower(param, value);
         }
     }
 
@@ -350,7 +367,6 @@ impl<'s> Solver<'_, '_, 's> {
                     continue;
                 }
                 self.mark_all_edges(block);
-                self.visit_term(block);
                 changed = true;
             }
         }
@@ -519,9 +535,13 @@ impl<'d, 'b, 's> Solver<'d, 'b, 's> {
             data.term.for_each_control_operand(|value| {
                 pairs.push((draft.resolve(value), User::Term(block)));
             });
-            for edge in data.term.edges() {
-                for &arg in &edge.args {
-                    pairs.push((draft.resolve(arg), User::Term(block)));
+            for (edge_index, edge) in data.term.edges().enumerate() {
+                let edge_index =
+                    u32::try_from(edge_index).expect("a terminator has fewer than 2^32 edges");
+                for (position, &arg) in edge.args.iter().enumerate() {
+                    let position =
+                        u32::try_from(position).expect("an edge has fewer than 2^32 arguments");
+                    pairs.push((draft.resolve(arg), User::Arg(block, edge_index, position)));
                 }
             }
         }
@@ -595,30 +615,44 @@ impl<'s> Rewriter<'s> {
         report: &mut OptimizationReport,
     ) -> bool {
         let counts = draft.use_counts();
-        let predecessors = draft.predecessors();
+        let incoming = draft.incoming_edges();
+        // Whether each parameter of the block at hand is replaced; they are
+        // dropped together, with their arguments.
+        let mut replaced = ArenaVec::new_in(draft.scratch);
         for index in 1..draft.blocks.len() {
             let block = Block::new(index);
             if !draft.block(block).alive || !solution.is_executable(block) {
                 continue;
             }
-            let mut position = 0;
-            while let Some(&param) = draft.block(block).params.get(position) {
+            replaced.clear();
+            replaced.resize(draft.block(block).params.len(), false);
+            let mut allowed = true;
+            for position in 0..replaced.len() {
+                let param = draft.block(block).params[position];
                 let constant = solution.constant(draft, param);
                 let Some(constant) = constant
                     .filter(|_| counts[param.index()] != 0 && draft.resolve(param) == param)
                 else {
-                    position += 1;
                     continue;
                 };
                 if !report.allow() {
-                    return false;
+                    allowed = false;
+                    break;
                 }
                 let value = self.constant_value(draft, constant);
                 draft.replace(param, value);
-                remove_param(draft, &predecessors, block, position);
+                replaced[position] = true;
                 self.changed = true;
             }
+            if replaced.contains(&true) {
+                draft.remove_params(&incoming, block, &replaced);
+            }
+            if !allowed {
+                draft.place_queued_constants();
+                return false;
+            }
         }
+        draft.place_queued_constants();
         true
     }
 
@@ -718,24 +752,6 @@ impl<'s> Rewriter<'s> {
         *self
             .constants
             .entry(key)
-            .or_insert_with(|| draft.add_constant(constant))
-    }
-}
-
-/// Removes the `position`th parameter of `block` and the matching argument of
-/// every edge into it.
-fn remove_param(
-    draft: &mut Draft<'_, '_>,
-    predecessors: &Predecessors<'_>,
-    block: Block,
-    position: usize,
-) {
-    _ = draft.block_mut(block).params.remove(position);
-    for &predecessor in predecessors.of(block) {
-        for edge in draft.block_mut(predecessor).term.edges_mut() {
-            if edge.target == block {
-                _ = edge.args.remove(position);
-            }
-        }
+            .or_insert_with(|| draft.queue_constant(constant))
     }
 }

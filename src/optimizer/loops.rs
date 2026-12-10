@@ -40,6 +40,10 @@ pub(super) struct LoopForest<'s> {
     /// The innermost loop of each block, by block index; blocks past the end
     /// are in no loop.
     innermost: ArenaVec<'s, Option<Loop>>,
+    /// Each loop's number in a preorder walk of the forest and the count of
+    /// loops in its subtree, itself included: the loops inside a loop are
+    /// the ones numbered within its range.
+    nesting:   ArenaVec<'s, (u32, u32)>,
 }
 
 /// A loop of a [`LoopForest`].
@@ -64,6 +68,7 @@ impl<'s> LoopForest<'s> {
         let mut forest = Self {
             loops:     ArenaVec::new_in(scratch),
             innermost: ArenaVec::with_capacity_in(cfg.block_count(), scratch),
+            nesting:   ArenaVec::new_in(scratch),
         };
         forest.innermost.resize(cfg.block_count(), None);
         let mut stack = ArenaVec::new_in(scratch);
@@ -106,7 +111,34 @@ impl<'s> LoopForest<'s> {
                 );
             }
         }
+        forest.number(scratch);
         forest
+    }
+
+    /// Numbers the loops for [`LoopForest::contains`]. A loop comes before
+    /// the loops that contain it, so one pass upwards sizes every subtree and
+    /// one pass downwards hands each loop the next free range of its parent.
+    fn number(&mut self, scratch: &'s Bump) {
+        let count = self.loops.len();
+        self.nesting.resize(count, (0, 1));
+        for index in 0..count {
+            if let Some(parent) = self.loops[index].parent {
+                self.nesting[parent.index()].1 += self.nesting[index].1;
+            }
+        }
+        // The next free number inside each loop, and outside every loop.
+        let mut next = ArenaVec::with_capacity_in(count, scratch);
+        next.resize(count, 0_u32);
+        let mut top = 0;
+        for index in (0..count).rev() {
+            let free = match self.loops[index].parent {
+                | Some(parent) => &mut next[parent.index()],
+                | None => &mut top,
+            };
+            self.nesting[index].0 = *free;
+            *free += self.nesting[index].1;
+            next[index] = self.nesting[index].0 + 1;
+        }
     }
 
     /// Every loop, each before the loops that contain it.
@@ -137,14 +169,16 @@ impl<'s> LoopForest<'s> {
 
     /// Whether `block` belongs to `lp` or to a loop inside it.
     pub(super) fn contains(&self, lp: Loop, block: Block) -> bool {
-        let mut current = self.innermost(block);
-        while let Some(candidate) = current {
-            if candidate == lp {
-                return true;
-            }
-            current = self.parent(candidate);
-        }
-        false
+        self.innermost(block).is_some_and(|inner| {
+            let (first, count) = self.nesting[lp.index()];
+            (first..first + count).contains(&self.nesting[inner.index()].0)
+        })
+    }
+
+    /// The index of `lp` among [`LoopForest::loops`].
+    pub(super) fn position(&self, lp: Loop) -> usize {
+        debug_assert!(lp.index() < self.loops.len(), "the loop is of this forest");
+        lp.index()
     }
 
     /// Records that `block`, added to the function after the analysis, has

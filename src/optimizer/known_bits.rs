@@ -15,6 +15,7 @@ use super::{
     draft::{
         Constant,
         Draft,
+        Edge,
         Term,
     },
     report::OptimizationReport,
@@ -45,6 +46,25 @@ pub(super) fn run(draft: &mut Draft<'_, '_>, report: &mut OptimizationReport) ->
     for &block in tree.reverse_post_order() {
         if let Some(parent) = tree.idom(block) {
             children[parent.index()].push(block);
+        }
+    }
+    // How many edges of a `switch` or `indirect_br` lead to each block, and
+    // the first one's position in its terminator, by block index. A block
+    // with one predecessor has all of these from it, so its edge is found
+    // without a search of a wide terminator for each of its targets. The
+    // walk rewrites no such terminator.
+    let mut listed = ArenaVec::with_capacity_in(draft.blocks.len(), scratch);
+    listed.resize(draft.blocks.len(), (0_u32, 0_usize));
+    for block in draft.alive_blocks() {
+        let term = &draft.block(block).term;
+        if matches!(term, Term::Switch { .. } | Term::IndirectBr { .. }) {
+            for (position, edge) in term.edges().enumerate() {
+                let entry = &mut listed[edge.target.index()];
+                if entry.0 == 0 {
+                    entry.1 = position;
+                }
+                entry.0 += 1;
+            }
         }
     }
     let mut zeros = ArenaVec::with_capacity_in(draft.value_count(), scratch);
@@ -88,14 +108,7 @@ pub(super) fn run(draft: &mut Draft<'_, '_>, report: &mut OptimizationReport) ->
                 // facts. Multi-entry phis deliberately remain unknown.
                 if let Some(parent) = tree.idom(block)
                     && cfg.predecessors(block) == [parent]
-                    && let Some(edge) = draft.block(parent).term.edges().find(|e| e.target == block)
-                    && draft
-                        .block(parent)
-                        .term
-                        .edges()
-                        .filter(|e| e.target == block)
-                        .count()
-                        == 1
+                    && let Some(edge) = only_edge(draft, parent, block, &listed)
                 {
                     for (&param, &arg) in draft.block(block).params.iter().zip(&edge.args) {
                         let bits = known(draft, arg, &zeros);
@@ -130,7 +143,27 @@ pub(super) fn run(draft: &mut Draft<'_, '_>, report: &mut OptimizationReport) ->
             },
         }
     }
+    draft.place_queued_constants();
     changed
+}
+
+/// The edge from `parent` to `block`, its only predecessor, if there is
+/// exactly one. `listed` counts the edges of wide terminators, as `run`
+/// describes.
+fn only_edge<'d, 's>(
+    draft: &'d Draft<'_, 's>,
+    parent: Block,
+    block: Block,
+    listed: &[(u32, usize)],
+) -> Option<&'d Edge<'s>> {
+    let term = &draft.block(parent).term;
+    if matches!(term, Term::Switch { .. } | Term::IndirectBr { .. }) {
+        let (count, position) = listed[block.index()];
+        return (count == 1).then(|| term.edge(position)).flatten();
+    }
+    let mut edges = term.edges().filter(|edge| edge.target == block);
+    let edge = edges.next()?;
+    edges.next().is_none().then_some(edge)
 }
 
 #[derive(Clone, Copy)]
@@ -382,7 +415,7 @@ fn rewrite(
     if !report.allow() {
         return false;
     }
-    let rhs = draft.add_constant(Constant::Int(ty, immediate));
+    let rhs = draft.queue_constant(Constant::Int(ty, immediate));
     draft.replace_inst(
         inst,
         InstData::Binary {

@@ -29,7 +29,9 @@
 //!    becomes a load per field followed by a store per field; a `copy` from or
 //!    to other memory becomes one load and one store per field at the field's
 //!    offset there; a `fill` stores each field's constant. The old
-//!    `stack_addr`s, offsets and slots are removed.
+//!    `stack_addr`s, offsets and slots are removed. The new instructions go
+//!    into their blocks together, once every component is rewritten
+//!    (`place.rs`).
 //!
 //! In
 //!
@@ -86,6 +88,7 @@
 //! (padding bytes take unspecified values, which the copy-out rule above
 //! still carries); §5.1.2.3 paragraph 5, pp. 13-14; PDF pp. 25-26.
 
+mod place;
 mod plan;
 mod rewrite;
 
@@ -95,7 +98,6 @@ use super::{
 };
 use crate::{
     ir::{
-        Block,
         Inst,
         StackSlot,
         Type,
@@ -115,15 +117,22 @@ pub(super) fn run(draft: &mut Draft<'_, '_>, report: &mut OptimizationReport) ->
     }
     let uses = plan::Uses::collect(draft);
     let plans = uses.plans(draft);
+    if plans.is_empty() {
+        return false;
+    }
+    let scratch = draft.scratch;
+    let mut fields = rewrite::Fields::new(draft, scratch);
+    let mut placement = place::Placement::new(draft, scratch);
     let mut changed = false;
     for plan in &plans {
         if !report.allow() {
             break;
         }
-        rewrite::rewrite(draft, &uses, plan);
+        rewrite::rewrite(draft, &uses, plan, &mut fields, &mut placement);
         changed = true;
     }
     if changed {
+        placement.apply(draft);
         draft.sweep();
     }
     changed
@@ -131,6 +140,8 @@ pub(super) fn run(draft: &mut Draft<'_, '_>, report: &mut OptimizationReport) ->
 
 /// One component to split.
 struct Plan<'s> {
+    /// Its first slot, under which [`plan::Uses`] files its uses.
+    root:  StackSlot,
     /// Its slots, in slot order.
     slots: ArenaVec<'s, SlotPlan<'s>>,
 }
@@ -147,10 +158,9 @@ struct SlotPlan<'s> {
 /// A `copy` or `fill` that touches a slot of a component.
 #[derive(Clone, Copy, Debug)]
 struct Move {
-    block: Block,
-    inst:  Inst,
-    size:  u32,
-    kind:  MoveKind,
+    inst: Inst,
+    size: u32,
+    kind: MoveKind,
 }
 
 /// What a [`Move`] moves, with the slots and offsets of its range.

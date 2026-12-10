@@ -122,6 +122,28 @@ impl<'s> DominatorTree<'s> {
         (first..=last).contains(&self.intervals[b.index()].0)
     }
 
+    /// The position of a reachable block in a preorder walk of the dominator
+    /// tree: a block's dominators come before it, and the blocks it dominates
+    /// directly after it. Sorting blocks by it and keeping a stack of the
+    /// ones that dominate the current block finds each block's nearest
+    /// dominator in a set without walking the tree.
+    pub(crate) fn preorder_number(&self, block: Block) -> u32 {
+        debug_assert!(
+            self.is_reachable(block),
+            "only reachable blocks are numbered"
+        );
+        self.intervals[block.index()].0
+    }
+
+    /// The position of a reachable block in [`Self::reverse_post_order`].
+    pub(crate) fn reverse_post_order_number(&self, block: Block) -> u32 {
+        debug_assert!(
+            self.is_reachable(block),
+            "only reachable blocks are numbered"
+        );
+        self.rpo_numbers[block.index()]
+    }
+
     pub(crate) fn is_reachable(&self, block: Block) -> bool {
         self.rpo_numbers
             .get(block.index())

@@ -24,15 +24,24 @@
 //! 2. **Placement.** The iterated dominance frontier of the blocks that store
 //!    the slot, restricted to the live-in blocks, gets one new block parameter
 //!    each (pruned SSA: no parameter is born dead).
-//! 3. **Renaming.** In reverse post-order, so a block's immediate dominator
-//!    comes first, the value at a block's entry is its new parameter if it got
-//!    one, else the value at its immediate dominator's exit, else (in the
-//!    entry) none, because the slot is uninitialized there. A load is replaced
-//!    by the current value, or where there is none by a `freeze` of `poison`, a
-//!    store makes its operand current, and both are removed, along with the
-//!    `stack_addr`s.
+//! 3. **Renaming.** With a block's dominators first, the value at a block's
+//!    entry is its new parameter if it got one, else the value at its immediate
+//!    dominator's exit, else (in the entry) none, because the slot is
+//!    uninitialized there. A load is replaced by the current value, or where
+//!    there is none by a `freeze` of `poison`, a store makes its operand
+//!    current, and both are removed, along with the `stack_addr`s.
 //! 4. **Edges.** Every edge into a block with a new parameter passes the value
 //!    at its source's exit, or `poison` where there is none.
+//!
+//! A function has many slots, and most are used in a few blocks, so no step
+//! looks at every block for a slot. Liveness is found only for a slot whose
+//! stores have a frontier at all. Renaming visits the blocks that access the
+//! slot, those with a new parameter and the sources of the edges into them,
+//! in preorder of the dominator tree: a stack of the visited blocks that
+//! dominate the current one has its nearest such dominator on top, whose exit
+//! value is what the chain of immediate dominators in between would hand
+//! down. The per-block buffers are cleared through lists of the blocks a
+//! slot touched.
 //!
 //! The two uninitialized cases differ on purpose. A read on a path without a
 //! store is a fixed if arbitrary value, so `x &= 0xff` leaves the upper bits
@@ -295,7 +304,7 @@ fn stack_addr(draft: &Draft<'_, '_>, inst: Inst) -> Option<StackSlot> {
 }
 
 /// The analyses and per-block buffers that promoting one slot after another
-/// shares; the buffers are reset for each slot.
+/// shares; the buffers are cleared for each slot.
 struct Promoter<'a, 's> {
     cfg:         &'a ControlFlowGraph<'s>,
     tree:        &'a DominatorTree<'s>,
@@ -311,9 +320,27 @@ struct Promoter<'a, 's> {
     queued:      ArenaVec<'s, bool>,
     /// The new parameter of each block that got one.
     params:      ArenaVec<'s, Option<Value>>,
-    /// The slot's value at each block's exit; `None` is `poison`.
+    /// The slot's value at the exit of each block renaming visited; `None`
+    /// is `poison`.
     exits:       ArenaVec<'s, Option<Value>>,
+    /// Whether renaming visits the block.
+    visited:     ArenaVec<'s, bool>,
+    /// Whether the block's edges were given their arguments.
+    passed:      ArenaVec<'s, bool>,
     worklist:    ArenaVec<'s, Block>,
+    /// The blocks that access the slot, in layout order.
+    accessing:   ArenaVec<'s, Block>,
+    /// The blocks marked live-in by the walk.
+    live:        ArenaVec<'s, Block>,
+    /// The blocks queued for the frontier walk.
+    frontier:    ArenaVec<'s, Block>,
+    /// The blocks with a new parameter, in reverse post-order.
+    joins:       ArenaVec<'s, Block>,
+    /// The blocks renaming visits, then the stack of its walk.
+    visits:      ArenaVec<'s, Block>,
+    dominators:  ArenaVec<'s, Block>,
+    /// The blocks whose edges were given their arguments.
+    sources:     ArenaVec<'s, Block>,
     /// The `poison` constant of each type, once added.
     poison:      [Option<Value>; Type::ALL.len()],
     /// The `freeze` of that constant, once added.
@@ -338,6 +365,7 @@ impl<'a, 's> Promoter<'a, 's> {
             values.resize(blocks, None);
             values
         };
+        let list = || ArenaVec::new_in(draft.scratch);
         let mut ranges = ArenaVec::with_capacity_in(blocks, draft.scratch);
         ranges.resize(blocks, (0, 0));
         Self {
@@ -351,7 +379,16 @@ impl<'a, 's> Promoter<'a, 's> {
             queued: flags(),
             params: values(),
             exits: values(),
-            worklist: ArenaVec::new_in(draft.scratch),
+            visited: flags(),
+            passed: flags(),
+            worklist: list(),
+            accessing: list(),
+            live: list(),
+            frontier: list(),
+            joins: list(),
+            visits: list(),
+            dominators: list(),
+            sources: list(),
             poison: [None; Type::ALL.len()],
             frozen: [None; Type::ALL.len()],
         }
@@ -373,34 +410,42 @@ impl<'a, 's> Promoter<'a, 's> {
         };
         self.reset();
         self.summarize(rows);
-        self.find_live_in();
         self.place_params(draft, ty);
-        let order = self.tree.reverse_post_order();
-        for &block in order {
-            let entry = match (self.params[block.index()], self.tree.idom(block)) {
-                | (Some(param), _) => Some(param),
-                | (None, Some(idom)) => self.exits[idom.index()],
-                | (None, None) => None,
-            };
-            self.exits[block.index()] = self.rename(draft, rows, block, entry, ty);
-        }
-        for index in 0..draft.blocks.len() {
-            let block = Block::new(index);
-            if draft.block(block).alive && !self.tree.is_reachable(block) {
-                self.exits[index] = self.rename(draft, rows, block, None, ty);
-            }
-        }
+        self.rename_blocks(draft, rows, ty);
         self.pass_exits(draft, ty);
     }
 
+    /// Clears what the last slot left in the per-block buffers.
     fn reset(&mut self) {
-        self.ranges.fill((0, 0));
-        self.stores.fill(false);
-        self.live_in.fill(false);
-        self.in_frontier.fill(false);
-        self.queued.fill(false);
-        self.params.fill(None);
-        self.exits.fill(None);
+        for &block in &self.accessing {
+            self.ranges[block.index()] = (0, 0);
+            self.stores[block.index()] = false;
+            self.live_in[block.index()] = false;
+            self.exits[block.index()] = None;
+        }
+        for &block in &self.live {
+            self.live_in[block.index()] = false;
+        }
+        for &block in &self.frontier {
+            self.in_frontier[block.index()] = false;
+            self.queued[block.index()] = false;
+        }
+        for &block in &self.joins {
+            self.params[block.index()] = None;
+        }
+        for &block in &self.visits {
+            self.visited[block.index()] = false;
+            self.exits[block.index()] = None;
+        }
+        for &block in &self.sources {
+            self.passed[block.index()] = false;
+        }
+        self.accessing.clear();
+        self.live.clear();
+        self.frontier.clear();
+        self.joins.clear();
+        self.visits.clear();
+        self.sources.clear();
     }
 
     /// Records each block's range of rows, which stores the slot, and which
@@ -411,6 +456,7 @@ impl<'a, 's> Promoter<'a, 's> {
             let range = &mut self.ranges[block.index()];
             if range.0 == range.1 {
                 *range = (row, row);
+                self.accessing.push(block);
             }
             range.1 = row + 1;
             match access {
@@ -425,8 +471,8 @@ impl<'a, 's> Promoter<'a, 's> {
     /// stopping at blocks that store.
     fn find_live_in(&mut self) {
         self.worklist.clear();
-        for &block in self.tree.reverse_post_order() {
-            if self.live_in[block.index()] {
+        for &block in &self.accessing {
+            if self.live_in[block.index()] && self.tree.is_reachable(block) {
                 self.worklist.push(block);
             }
         }
@@ -438,6 +484,7 @@ impl<'a, 's> Promoter<'a, 's> {
                     && !self.stores[index]
                 {
                     self.live_in[index] = true;
+                    self.live.push(predecessor);
                     self.worklist.push(predecessor);
                 }
             }
@@ -445,29 +492,98 @@ impl<'a, 's> Promoter<'a, 's> {
     }
 
     /// Step 2: adds a parameter to each live-in block of the iterated
-    /// dominance frontier of the stores, in reverse post-order.
+    /// dominance frontier of the stores, in reverse post-order. Liveness
+    /// (step 1) is found only if that frontier has a block.
     fn place_params(&mut self, draft: &mut Draft<'_, 's>, ty: Type) {
         self.worklist.clear();
-        for &block in self.tree.reverse_post_order() {
-            if self.stores[block.index()] {
+        for &block in &self.accessing {
+            if self.stores[block.index()] && self.tree.is_reachable(block) {
                 self.queued[block.index()] = true;
+                self.frontier.push(block);
                 self.worklist.push(block);
             }
         }
+        let mut any = false;
         while let Some(block) = self.worklist.pop() {
             for &member in self.frontiers.of(block) {
                 let index = member.index();
                 self.in_frontier[index] = true;
+                any = true;
                 if !self.queued[index] {
                     self.queued[index] = true;
+                    self.frontier.push(member);
                     self.worklist.push(member);
                 }
             }
         }
-        for &block in self.tree.reverse_post_order() {
-            let index = block.index();
-            if self.in_frontier[index] && self.live_in[index] {
-                self.params[index] = Some(draft.add_block_param(block, ty));
+        if !any {
+            return;
+        }
+        self.find_live_in();
+        for &block in &self.frontier {
+            if self.in_frontier[block.index()] && self.live_in[block.index()] {
+                self.joins.push(block);
+            }
+        }
+        let tree = self.tree;
+        self.joins
+            .sort_unstable_by_key(|&block| tree.reverse_post_order_number(block));
+        for &block in &self.joins {
+            self.params[block.index()] = Some(draft.add_block_param(block, ty));
+        }
+    }
+
+    /// Step 3: renames the accesses of every block that has any, and finds
+    /// the exit value of each source of an edge into a block with a new
+    /// parameter.
+    fn rename_blocks(
+        &mut self,
+        draft: &mut Draft<'_, 's>,
+        rows: &[(Block, Inst, Access)],
+        ty: Type,
+    ) {
+        let tree = self.tree;
+        let visit = |this: &mut Self, block: Block| {
+            if tree.is_reachable(block) && !this.visited[block.index()] {
+                this.visited[block.index()] = true;
+                this.visits.push(block);
+            }
+        };
+        for index in 0..self.accessing.len() {
+            visit(self, self.accessing[index]);
+        }
+        for index in 0..self.joins.len() {
+            let join = self.joins[index];
+            visit(self, join);
+            for &predecessor in self.cfg.predecessors(join) {
+                visit(self, predecessor);
+            }
+        }
+        self.visits
+            .sort_unstable_by_key(|&block| tree.preorder_number(block));
+        self.dominators.clear();
+        for index in 0..self.visits.len() {
+            let block = self.visits[index];
+            while self
+                .dominators
+                .last()
+                .is_some_and(|&above| !tree.dominates(above, block))
+            {
+                _ = self.dominators.pop();
+            }
+            let entry = match (self.params[block.index()], self.dominators.last()) {
+                | (Some(param), _) => Some(param),
+                | (None, Some(&above)) => self.exits[above.index()],
+                | (None, None) => None,
+            };
+            self.exits[block.index()] = self.rename(draft, rows, block, entry, ty);
+            self.dominators.push(block);
+        }
+        // A block the entry does not reach reads the uninitialized slot.
+        for index in 0..self.accessing.len() {
+            let block = self.accessing[index];
+            if !tree.is_reachable(block) {
+                self.exits[block.index()] = self.rename(draft, rows, block, None, ty);
             }
         }
     }
@@ -510,21 +626,19 @@ impl<'a, 's> Promoter<'a, 's> {
     /// Step 4: appends each block's exit value to its edges into blocks with
     /// a new parameter.
     fn pass_exits(&mut self, draft: &mut Draft<'_, 's>, ty: Type) {
-        for index in 0..draft.blocks.len() {
-            let block = Block::new(index);
-            if !draft.block(block).alive
-                || !draft
-                    .block(block)
-                    .term
-                    .edges()
-                    .any(|edge| self.params[edge.target.index()].is_some())
-            {
-                continue;
-            }
-            let value = self.materialize(draft, self.exits[index], ty);
-            for edge in draft.block_mut(block).term.edges_mut() {
-                if self.params[edge.target.index()].is_some() {
-                    edge.args.push(value);
+        for index in 0..self.joins.len() {
+            let join = self.joins[index];
+            for &block in self.cfg.predecessors(join) {
+                if self.passed[block.index()] {
+                    continue;
+                }
+                self.passed[block.index()] = true;
+                self.sources.push(block);
+                let value = self.materialize(draft, self.exits[block.index()], ty);
+                for edge in draft.block_mut(block).term.edges_mut() {
+                    if self.params[edge.target.index()].is_some() {
+                        edge.args.push(value);
+                    }
                 }
             }
         }
