@@ -316,6 +316,69 @@ mod tests {
         }
     }
 
+    /// A register variable in `%rsp` reads the stack pointer on every arm,
+    /// the interpreter's included: never null and lower in the callee, and
+    /// in the interpreter aligned to 16 bytes (compiled code aligns it
+    /// only where it calls). The global variable under both identities,
+    /// and a local one.
+    #[test]
+    fn the_stack_pointer_reads_as_a_stack_address() {
+        if !linux() {
+            eprintln!("skipping: the program runs on x86-64 Linux");
+            return;
+        }
+        let path = temporary("rsp.c");
+        std::fs::write(
+            &path,
+            "register unsigned long long sp asm(\"rsp\");
+             __attribute__((noinline)) static unsigned long long inner(int local) {
+               register unsigned long long here asm(\"rsp\");
+               if (local) return here;
+               return sp;
+             }
+             int main(void) {
+               register unsigned long long here asm(\"rsp\");
+               unsigned long long outer = sp, callee = inner(0), local = inner(1);
+               return (sp == 0) | (here == 0) << 1 | (callee == 0) << 2
+                    | (callee >= outer) << 3 | (local >= outer) << 4
+             #ifdef ALIGNED
+                    | (outer % 16 != 0) << 5 | (callee % 16 != 0) << 6
+             #endif
+                    ;
+             }\n",
+        )
+        .unwrap();
+        let source = path.to_str().unwrap();
+        for identity in [GCC, "--compiler-identity=clang"] {
+            for flags in [&["--interpret"][..], &["--interpret", "--opt=bcc"]] {
+                let output = bcc(&[&[identity, "-DALIGNED", source][..], flags].concat());
+                assert_eq!(
+                    output.status.code(),
+                    Some(0),
+                    "{identity} {flags:?}: {output:?}"
+                );
+            }
+            for flags in [
+                &["-O0"][..],
+                &["-O2"],
+                &["--backend=native"],
+                &["--backend=native", "--opt=bcc"],
+            ] {
+                let executable = temporary("rsp.exe");
+                let built = bcc(&[
+                    &[identity, source, "-o", executable.to_str().unwrap()][..],
+                    flags,
+                ]
+                .concat());
+                assert!(built.status.success(), "{}", text(&built.stderr));
+                let run = run_native(&mut Command::new(&executable)).unwrap();
+                assert_eq!(run.status.code(), Some(0), "{identity} {flags:?}");
+                std::fs::remove_file(executable).unwrap();
+            }
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+
     /// Builds `inputs` with `flags` under the GCC identity, runs the
     /// executable and returns what it printed.
     fn built_and_run(inputs: &[&str], flags: &[&str]) -> String {

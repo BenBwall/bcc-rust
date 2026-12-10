@@ -362,6 +362,9 @@ intrinsics! {
     /// ([`FixedRegisters`]), which the immediate names by its hardware
     /// encoding: a read of a GNU global register variable. A call may
     /// change the register, since the callee may assign the variable. The
+    /// stack pointer (encoding 4) can be read in any module, for a register
+    /// variable in it: an address in the function's frame, at or below
+    /// every object of the frame on a machine. The
     /// LLVM back end emits a `mov` in assembly, not the `llvm.read_register`
     /// named here, which LLVM takes from the register too late.
     /// GNU extension: GCC manual, "Global Register Variables"; LLVM
@@ -396,6 +399,9 @@ impl FixedRegisters {
         "rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12",
         "r13", "r14", "r15",
     ];
+    /// The hardware encoding of `%rsp`, which `x86.read_register` reads
+    /// without the module fixing it.
+    pub(crate) const STACK_POINTER: u8 = 4;
 
     pub(crate) const fn is_empty(self) -> bool {
         self.0 == 0

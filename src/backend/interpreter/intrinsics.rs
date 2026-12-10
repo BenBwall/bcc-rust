@@ -55,6 +55,8 @@ impl Machine<'_, '_, '_> {
         // A GNU global register variable: the register is a cell of the
         // machine, which every function of the module shares.
         match intrinsic {
+            | Intrinsic::ReadRegister if immediate == crate::ir::FixedRegisters::STACK_POINTER =>
+                return Ok(Some(RuntimeValue::Int(u128::from(self.stack_pointer())))),
             | Intrinsic::ReadRegister =>
                 return Ok(Some(self.registers[usize::from(immediate & 15)])),
             | Intrinsic::WriteRegister => {

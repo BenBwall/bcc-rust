@@ -300,12 +300,8 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 Operand::Value(self.normalize(value, representation))
             },
             | (Place::StackPointer, _) => {
-                let pointer = self.nullary(Opcode::StackSave);
-                Operand::Value(if self.repr(ty, source)?.value_type() == Some(Type::I64) {
-                    self.convert(Opcode::Ptrtoint, Type::I64, pointer)
-                } else {
-                    pointer
-                })
+                let representation = self.repr(ty, source)?;
+                Operand::Value(self.read_stack_pointer(representation))
             },
             // `*pv` with `pv` a `void *` designates no object, so its value
             // is a void expression and nothing is accessed (DR 106).

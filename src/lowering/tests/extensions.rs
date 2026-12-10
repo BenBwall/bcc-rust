@@ -659,7 +659,8 @@ fn binary128_comparison_builtins_stay_quiet() {
 /// A GNU global register variable fixes its register in the module, used
 /// or not, defines no global, and is read and written through the whole
 /// register: a narrow variable is truncated and extended by its sign, and
-/// a pointer converts. A read of `%rsp` is the stack position.
+/// a pointer converts. A read of `%rsp` reads the register, which is no
+/// saved stack state.
 /// GNU extension: GCC manual, "Global Register Variables".
 #[test]
 fn global_register_variables_are_fixed_registers() {
@@ -688,7 +689,7 @@ fn global_register_variables_are_fixed_registers() {
         "v0 = intrinsic x86.read_register 3\n    v1 = trunc.i8 v0",
         "= intrinsic x86.read_register 12\n",
         "inttoptr.ptr",
-        "v0 = stack_save\n    v1 = ptrtoint.i64 v0",
+        "v0 = intrinsic x86.read_register 4\n",
     ] {
         assert!(text.contains(line), "{line}\n{text}");
     }

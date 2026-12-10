@@ -115,6 +115,23 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
             .ok_or_else(|| LoweringError::unsupported(Construct::GlobalRegisterVariable, source))
     }
 
+    /// The value of a register variable of representation `representation`
+    /// in the stack pointer: `%rsp` as the instruction finds it, which is
+    /// no saved stack state (`stacksave` is one, and the interpreter's is
+    /// a token that may be zero). WebAssembly has no such register and
+    /// keeps `stacksave`.
+    pub(super) fn read_stack_pointer(&mut self, representation: Repr) -> Value {
+        if self.unit.target.is_wasm() {
+            let pointer = self.nullary(Opcode::StackSave);
+            return if representation.value_type() == Some(Type::I64) {
+                self.convert(Opcode::Ptrtoint, Type::I64, pointer)
+            } else {
+                pointer
+            };
+        }
+        self.read_register(STACK_POINTER, representation)
+    }
+
     /// The value of the variable of representation `representation` in the
     /// fixed `register`: the low bits of the register.
     pub(super) fn read_register(&mut self, register: u8, representation: Repr) -> Value {
@@ -207,4 +224,4 @@ const WORD: Align = match Align::from_bytes(8) {
 };
 
 /// The hardware encoding of `%rsp`.
-const STACK_POINTER: u8 = 4;
+const STACK_POINTER: u8 = crate::ir::FixedRegisters::STACK_POINTER;
