@@ -7,29 +7,25 @@ use super::{
     OptimizationReport,
     Term,
 };
-use crate::{
-    ir::{
-        Block,
-        ControlFlowGraph,
-        Entity,
-        InstData,
-        InstFlags,
-        Opcode,
-    },
-    util::bump::Bump,
+use crate::ir::{
+    Block,
+    Entity,
+    InstData,
+    InstFlags,
+    Opcode,
 };
 
 /// Forms one select per differing argument of a diamond or triangle.
 /// Partial bisect runs keep the branch and use each granted select on both
 /// outgoing paths. Moving the arms is part of the first select rewrite.
+///
+/// Whether an arm or a join has other ways in is read from the count of
+/// each block's incoming edges, which a conversion updates in place: the
+/// branch becomes the join's only edge. Listing every block's predecessors
+/// again after each conversion made a function of `n` diamonds cost `n`
+/// squared. C99: §6.8.4.1 paragraph 2, pp. 133-134; PDF pp. 145-146.
 pub(super) fn run(draft: &mut Draft<'_, '_>, report: &mut OptimizationReport) -> bool {
-    run_in(draft, report, &mut Bump::new())
-}
-
-/// Cached predecessors live separately from edits and are reclaimed on a
-/// graph change. C99: §6.8.4.1 paragraph 2, pp. 133-134; PDF pp. 145-146.
-fn run_in(draft: &mut Draft<'_, '_>, report: &mut OptimizationReport, analysis: &mut Bump) -> bool {
-    let mut cached = None;
+    let mut incoming = None;
     let mut changed = false;
     for index in 0..draft.blocks.len() {
         let block = Block::new(index);
@@ -68,33 +64,24 @@ fn run_in(draft: &mut Draft<'_, '_>, report: &mut OptimizationReport, analysis: 
             continue;
         }
         let arms = [then.target, otherwise.target];
-        let predecessors = cached.get_or_insert_with(|| {
-            ControlFlowGraph::from_successors(draft.blocks.len(), analysis, |block, add| {
-                let data = draft.block(block);
-                if data.alive {
-                    data.term.edges().for_each(|edge| add(edge.target));
-                }
-            })
-        });
-        if arms
-            .iter()
-            .any(|&arm| arm != join && predecessors.predecessors(arm) != [block])
-        {
-            continue;
-        }
-        if predecessors
-            .predecessors(join)
-            .iter()
-            .any(|&pred| pred != block && !arms.contains(&pred))
-        {
-            continue;
-        }
         // A direct edge is the triangle's empty arm. Other arms must be
         // single-entry blocks ending in a jump to this join.
         if [&then, &otherwise]
             .iter()
             .any(|edge| edge.target != join && candidate(edge) != Some(join))
         {
+            continue;
+        }
+        let incoming = incoming.get_or_insert_with(|| draft.incoming_edge_counts());
+        if arms
+            .iter()
+            .any(|&arm| arm != join && incoming[arm.index()] != 1)
+        {
+            continue;
+        }
+        // The branch's two edges reach the join, directly or through an
+        // arm's jump; any other edge comes from another block.
+        if incoming[join.index()] != 2 {
             continue;
         }
         let mut a = outgoing(draft, &then, join);
@@ -179,10 +166,10 @@ fn run_in(draft: &mut Draft<'_, '_>, report: &mut OptimizationReport, analysis: 
             for arm in arms {
                 if arm != join {
                     draft.block_mut(arm).alive = false;
+                    incoming[arm.index()] = 0;
                 }
             }
-            cached = None;
-            analysis.reset();
+            incoming[join.index()] = 1;
         } else {
             // Keep unconverted arguments path-dependent at the bisect limit.
             for (edge, outgoing) in [(&then, a), (&otherwise, b)] {
@@ -342,9 +329,7 @@ mod tests {
             let before = scratch.used();
             let start = Instant::now();
             let mut report = OptimizationReport::new(None);
-            let mut analysis = Bump::new();
-            assert!(!run_in(&mut draft, &mut report, &mut analysis));
-            assert!(analysis.high_water() < count * 1024);
+            assert!(!run(&mut draft, &mut report));
             assert!(
                 scratch.high_water() - before < count * 1024,
                 "{count} call triangles retained {} analysis bytes",
@@ -357,9 +342,56 @@ mod tests {
             );
             eprintln!(
                 "{count} triangles (calls={calls}): {} analysis bytes, {:?}",
-                analysis.high_water() + scratch.high_water() - before,
+                scratch.high_water() - before,
                 start.elapsed()
             );
         }
+    }
+
+    /// Each conversion updates the incoming-edge counts of the blocks it
+    /// touches; listing every block's predecessors again after each one
+    /// took 560 ms for the 6,383 blocks of a function that calls many x86
+    /// intrinsics. Four times the diamonds may take eight times as long;
+    /// the square would be sixteen.
+    #[test]
+    fn converting_many_diamonds_is_linear() {
+        use std::fmt::Write as _;
+        let time = |count: usize| {
+            let mut text = "function @f(i1, i32, i32) -> i32 external {\nblock0(v0: i1, v1: i32, \
+                            v2: i32):\n"
+                .to_owned();
+            for index in 0..count {
+                let (then, join) = (3 * index + 1, 3 * index + 3);
+                let last = if index == 0 { 1 } else { index + 2 };
+                writeln!(
+                    text,
+                    " brif v0, block{then}, block{}\nblock{then}:\n jump \
+                     block{join}(v{last})\nblock{}:\n jump block{join}(v2)\nblock{join}(v{}: i32):",
+                    then + 1,
+                    then + 1,
+                    index + 3
+                )
+                .unwrap();
+            }
+            writeln!(text, " return v{}\n}}", count + 2).unwrap();
+            let arena = Bump::new();
+            let module = parse_module(&arena, &text).unwrap();
+            assert!(verify_module(&module, Profile::PreAbi, &Bump::new()).is_empty());
+            let body = module.functions().next().unwrap().1.body.as_ref().unwrap();
+            let scratch = Bump::new();
+            let mut draft = Draft::lift(body, &scratch);
+            let mut report = OptimizationReport::new(None);
+            let start = Instant::now();
+            assert!(run(&mut draft, &mut report));
+            let elapsed = start.elapsed();
+            assert_eq!(report.transformations(), count as u64);
+            elapsed
+        };
+        let (few, many) = (time(5_000), time(20_000));
+        eprintln!("5,000 diamonds: {few:?}; 20,000 diamonds: {many:?}");
+        assert!(
+            many < 8 * few + std::time::Duration::from_millis(250),
+            "20,000 diamonds took {many:?} and 5,000 took {few:?}"
+        );
     }
 }
