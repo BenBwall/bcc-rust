@@ -853,8 +853,8 @@ fn builtin_longjmp_values_must_be_the_constant_one() {
 /// GNU extension: GCC manual, "Constructing Calls".
 #[test]
 fn untyped_call_builtins_are_typed_as_gcc_types_them() {
-    let prefix = "void target(int); long other(void); int *p; struct s { int x; } v;\nvoid \
-                  f(void *q, unsigned long n){";
+    let prefix = "void target(int); long other(void); int *p; struct s { int x; } v;\nvoid f(void \
+                  *q, unsigned long n){";
     let gcc = crate::configuration::CompilerConfiguration::default()
         .with_gnu_extensions(true)
         .with_compiler_identity(crate::configuration::CompilerIdentity::Gcc);

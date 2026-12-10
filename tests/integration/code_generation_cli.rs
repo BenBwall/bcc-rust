@@ -3124,7 +3124,10 @@ int main(void) { printf(" %d\n", down(0)); return 0; }
             std::fs::remove_file(&executable).unwrap();
         }
         let source = fixture_program("builtin_apply.c");
-        let unknown = compile(&source, &[linux[0], "--compiler-identity=clang", "--emit=ir"]);
+        let unknown = compile(
+            &source,
+            &[linux[0], "--compiler-identity=clang", "--emit=ir"],
+        );
         assert!(!unknown.status.success());
         assert!(
             text(&unknown.stderr).contains("no visible declaration: `__builtin_"),

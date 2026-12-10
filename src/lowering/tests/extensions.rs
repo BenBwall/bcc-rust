@@ -690,11 +690,7 @@ block0(v0: i64, v1: f64):
 function @target(i64 noundef, f64 noundef) -> i64 external
 "
     );
-    for target in [
-        Target::WindowsGnu,
-        Target::WindowsMsvc,
-        Target::Wasm32Wasi,
-    ] {
+    for target in [Target::WindowsGnu, Target::WindowsMsvc, Target::Wasm32Wasi] {
         for call in [
             "__builtin_apply_args()",
             "__builtin_apply(0, p, 0)",

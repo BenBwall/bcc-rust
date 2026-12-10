@@ -3027,13 +3027,15 @@ result block, 96 bytes, aligned to 16
   not used.
 
 What differs from GCC, none of it visible to a program whose calls are
-defined:
+defined (probed with a parameterless definition called with two `long`s
+and a `void` function returning a `double`, which GCC and the native back
+end serve):
 
 | | GCC and native | LLVM | Interpreter |
 | --- | --- | --- | --- |
 | A register that carried no declared argument | what the caller left | zero | zero |
-| A function defined without a prototype (`f () { ... }`) forwarding arguments it was called with | forwarded | not forwarded: it has no parameters | not forwarded |
-| `__builtin_return` in a function whose type does not use a register (`void f ()` called through a `double (*) ()`) | `%rax`, `%rdx`, `%xmm0`, `%xmm1` reloaded | only the declared result's registers | only the declared result |
+| A function defined without a prototype (`f () { ... }`) forwarding arguments it was called with through another type | forwarded | not forwarded: it has no parameters | stops at the call through the other type, as for any such call |
+| `__builtin_return` in a function whose type does not use a register (`void f ()` called through a `double (*) ()`) | `%rax`, `%rdx`, `%xmm0`, `%xmm1` reloaded | only the declared result's registers are reloaded (the others are whatever the routine and the epilogue left, in practice the callee's) | stops at the call through the other type |
 | A `size` larger than the stack arguments received | copies what is above them | the same | no copy; a callee reading past them stops |
 | A callee the program does not define, or a nested function | called | called | refused |
 

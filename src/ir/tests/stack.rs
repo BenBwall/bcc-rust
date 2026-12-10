@@ -291,6 +291,10 @@ block0(v0: i64, v1: f64, v2: i64, v3: i64, v4: i64, v5: i64, v6: i64, v7: i64):
     ] {
         assert!(llvm.contains(expected), "{expected}: {llvm}");
     }
-    assert_eq!(llvm.matches("\"__bcc_builtin_apply:\"").count(), 1, "{llvm}");
+    assert_eq!(
+        llvm.matches("\"__bcc_builtin_apply:\"").count(),
+        1,
+        "{llvm}"
+    );
     assert!(!llvm.contains("fake.use(i64 %v6)"), "{llvm}");
 }
