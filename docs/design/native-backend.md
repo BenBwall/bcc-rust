@@ -1297,6 +1297,34 @@ with the following decisions recorded for review:
   operand. The stack holds eight values, so a statement with more inputs
   and outputs than that is refused too; nothing checks that the template
   itself stays within the registers left.
+  - **Equal inputs.** `t` (or `u`) inputs with one IR value share the
+    register (`InlineAsm::x87_shared`): the value is pushed once and each
+    operand names that position, as GCC gives inputs it proves equal one
+    register (`"t" (a), "t" (a)` compiles at `-O2`, not at `-O0`). Inputs of
+    different values in one register, and an `f` input left only an
+    output's register, are refused here and are not errors of the source,
+    because GCC's verdict on both depends on its optimization level
+    (`X87Fault::certain`).
+  - **Goto labels.** The labels of an `asm goto` are stubs inside the
+    template, so every path reaches the code after it, and the descriptor's
+    `goto` flag says the template may have left early. The rule is GCC's
+    (`reg-stack.cc` gives every successor of the statement one stack): on
+    each exit the template has popped the inputs it pops, left the others,
+    and left each tied output where its input was; those are popped on
+    every path (GCC 13 pops an input that dies at the statement on the
+    fall-through path only, a leak bcc does not copy). The exception is outputs pushed without any x87 input
+    (`"=t" (x)` after `fld1`). The GCC manual allows a path that neither
+    sets nor reads an output, so the template may jump before it pushes
+    them, while GCC itself pops them on every edge (and underflows the
+    stack after such a jump). Either all of them or none are on the stack,
+    which is otherwise empty, so the template is followed by `fxam;
+    fnstsw obj; andw $0x4500, obj; cmpw $0x4100, obj; je 1f; fstpl obj; 1:`
+    (`Selector::x87_optional_outputs`): the outputs are popped unless `%st`
+    is empty, and no instruction faults. `obj` is the first output's
+    object, which must be in the frame. A program that pushes the output
+    on every path and reads it at the label therefore works too. Such
+    outputs beside x87 inputs or flag outputs (the test writes the flags)
+    are refused by name.
 
 - An `i1` arriving from another compiler (a parameter or a call result) is
   masked to its low bit, since the back end keeps `i1` canonical.

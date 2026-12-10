@@ -2745,11 +2745,20 @@ must specify a single register", "output registers must be grouped at top
 of stack", "implicitly popped registers must be grouped at top of stack",
 "explicitly used registers must be grouped at top of stack", "output
 operand must use '&' constraint", "asm operand has impossible
-constraints"); the verdicts are those of GCC 13.3 without optimization,
-whose allocator gives an `f` input the first register no other input,
-clobber or `&` output has (`"=t" (r) : "f" (x)` is an error at `-O0` that
-`-O2` happens to accept). Clang's front end takes each of these, so under
-the Clang identity they reach the back ends. The template (`assembly/template.rs`) resolves
+constraints"). Only the errors GCC 13.3 reports at every optimization level
+are reported. Two rules are decided by GCC's allocator, so its verdict
+changes with `-O`: inputs it proves equal share a register (`"t" (a), "t"
+(a)` is an error at `-O0` and compiles at `-O2`), and an `f` input takes
+whichever register is free (`"=t" (r) : "f" (x)` likewise). Neither is an
+error here (`X87Fault::certain`); the LLVM back end takes them as before,
+and the native one refuses what it cannot place. Clang's front end takes
+each of these, so under the Clang identity they reach the back ends. The
+rules also choose among constraint alternatives, under both identities: an
+alternative whose x87 operands break a rule is passed over while another
+fits, so `"=t,m" (s) : "t,t" (a) : "st"` stores through the memory output,
+as in GCC and Clang, instead of putting the output in the clobbered `%st`
+(an alternative that breaks only an allocator-decided rule ranks between;
+with none that fits the first is taken and its error reported). The template (`assembly/template.rs`) resolves
 `%N`, `%[name]`, the x86 modifiers, `%lN`/`%l[name]` goto labels, `%=`,
 `%%`, `%{` `%|` `%}`, keeps only the AT&T alternative of each `{…|…}`
 dialect group (the others are skipped unread, as GCC skips them in AT&T
@@ -2773,7 +2782,8 @@ statement is volatile (written so, basic, without outputs, or `goto`).
 
 **IR.** `asm` names a module-level `InlineAsm` descriptor (`ir/inline_asm.rs`):
 an LLVM-syntax template (`$N`, `${N:m}`, `${:uid}`, `$$`, `$(` `$|` `$)`),
-operands, clobbers and `sideeffect`. It has no result. Each operand is one
+operands, clobbers, `sideeffect` and `goto` (the template may leave through
+a goto label's stub, so an output may be unset). It has no result. Each operand is one
 value: a register or flag output is the `ptr` its result is stored to after
 the assembly runs, a memory operand the `ptr` it addresses (`bytes N` for an
 aggregate), and an input its value; an immediate is an `iconst`,
@@ -2786,7 +2796,7 @@ template's operand numbers. An x87 operand is `t`, `u` or `f` with an
 register (`st0`-`st7`), since a clobbered register that holds an input
 says the template pops it. The verifier does not check the register-stack
 rules: `InlineAsm::x87_plan` gives a back end the statement's stack or the
-rule it breaks.
+rule it breaks, with `t` or `u` inputs of one value sharing a register.
 
 **Lowering** (`lowering/assembly.rs`). Operands are evaluated in order: an
 output or memory operand as a place, an input as its converted value, a `+`
@@ -2841,8 +2851,15 @@ register that holds an input is popped by the assembly, so each
 clobbers together to be the top of the stack, which GCC's scratch
 clobbers further down (`"st(7)"`) are not; such a set is widened to all
 eight registers, as every x87 clobber was before 2026-12-10. LLVM then
-takes a `u` input below it as popped, which the statement may not do; the
-native back end has no such limit.
+takes every input as popped, so the template passed to it ends with a pop
+of each input GCC's rules say the statement leaves (`fstp %st(N)` below
+`N` outputs, `x87_widened_template`): `"t" (a), "u" (b) : "st(7)"` with a
+template that keeps both gets two `fstp %st(0)`. Before 2026-12-10 those
+inputs stayed on the stack and the eighth call returned a NaN. A statement
+that breaks GCC's rules keeps its template. With goto labels LLVM pops the
+x87 outputs on every path, as GCC 13 does, so a template that jumps before
+pushing an output underflows the stack there; only the native back end
+tests for it.
 
 **Interpreter.** Executing an `asm` traps with "unsupported by the
 interpreter: inline assembly, which only compiled code can run"; a program
@@ -2875,10 +2892,21 @@ to the operand's type), and then each input the template left is popped
 (`fstp %st(0)`), so the stack is empty again. `f` inputs lie below the `t`
 and `u` ones, a later operand above an earlier one as GCC loads them at
 `-O0` and `-O1`; GCC's order changes with optimization, so a template
-names them by `%N`. Every path of an `asm goto` runs the pops, because its
-labels are stubs inside the statement; GCC 13 pops only on the
-fall-through path and leaks a register on each jump. A statement that
-breaks a stack rule under the Clang identity is refused by name. GCC's
+names them by `%N`. Inputs of one value in one register are pushed once.
+Every path of an `asm goto` runs the pops, because its labels are stubs
+inside the statement, so the template leaves the same stack on each exit,
+as GCC's `reg-stack.cc` assumes: popped inputs popped, the others left, a
+tied output in its input's place. (GCC 13 emits the pop of an input that
+dies at the statement on the fall-through path only and leaks a register
+on each jump; bcc pops on both.) Outputs pushed without an x87 input are
+the exception, since the GCC manual lets a path that does not read an
+output leave it unset: they are popped only when `%st` holds a value
+(`fxam`), so both a template that jumps before `fld1` and one that pushes
+on every path and reads the output at the label keep the stack balanced
+(GCC 13 pops on every edge and underflows after the first). Such outputs
+beside x87 inputs or flag outputs are refused by name, as is a statement
+that breaks a stack rule under the Clang identity or one of the two rules
+GCC's allocator decides. GCC's
 `y` modifier (`%st(0)` for `%st`) is not accepted, as Clang does not
 accept it.
 
