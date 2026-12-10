@@ -33,7 +33,10 @@
 //!   builds the lowered signature from it; `sysv.rs` classifies aggregates into
 //!   eightbyte classes, assigns argument registers and expands `va_arg` for
 //!   System V x86-64; `win64.rs` does the same for the Microsoft x64
-//!   convention, and `wasm.rs` for the WebAssembly basic C ABI.
+//!   convention, and `wasm.rs` for the WebAssembly basic C ABI. `apply.rs` lays
+//!   out the blocks of GCC's untyped calls (`apply_args`, `apply`,
+//!   `apply_return`), which pass through ABI lowering unchanged and which it
+//!   refuses for every convention but System V's.
 //! - Rewriting: `rewrite.rs` rebuilds a function body for its plans.
 //! - Errors: `errors.rs`. Tests: `tests.rs` and `tests/`.
 //!
@@ -51,6 +54,7 @@
 //! pp. 249-250; PDF pp. 261-262 (`va_arg`).
 
 // Decisions
+pub(crate) mod apply;
 mod plan;
 pub(crate) mod sysv;
 pub(crate) mod wasm;
@@ -120,6 +124,16 @@ fn lower_abi_with_function_scratch<'ir>(
         };
         for block in body.blocks() {
             for &inst in body.block_insts(block) {
+                if matches!(
+                    body.inst(inst).opcode(),
+                    Opcode::ApplyArgs | Opcode::Apply | Opcode::ApplyReturn
+                ) && Convention::of(target) != Convention::SystemV
+                {
+                    return Err(AbiError {
+                        function: function.name,
+                        kind:     AbiErrorKind::ApplyConvention,
+                    });
+                }
                 if let InstData::Unary {
                     opcode: Opcode::VaArg,
                     ty,

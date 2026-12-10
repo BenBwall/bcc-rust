@@ -207,8 +207,9 @@ enum MemoryWrite {
 /// scanning a join's region log what it returns, so an instruction that
 /// writes cannot be missed by one of them. A volatile access, a call, a range
 /// operation, an atomic (including relaxed loads and fences), or a `va_*`
-/// operation, breakpoint, cycle-counter observation or builtin non-local
-/// jump (`sjlj_setjmp`, `sjlj_longjmp`) is a full barrier.
+/// operation, breakpoint, cycle-counter observation, builtin non-local
+/// jump (`sjlj_setjmp`, `sjlj_longjmp`) or untyped call or return (`apply`,
+/// `apply_return`) is a full barrier.
 /// A new instruction that
 /// may write memory or synchronize must be added here.
 fn memory_write(draft: &Draft<'_, '_>, data: InstData) -> MemoryWrite {
@@ -226,6 +227,7 @@ fn memory_write(draft: &Draft<'_, '_>, data: InstData) -> MemoryWrite {
             ..
         }
         | InstData::Atomic { .. }
+        | InstData::Apply { .. }
         | InstData::Call { .. }
         | InstData::CallIndirect { .. }
         | InstData::InlineAsm { .. }
@@ -239,7 +241,8 @@ fn memory_write(draft: &Draft<'_, '_>, data: InstData) -> MemoryWrite {
                 | Opcode::VaEnd
                 | Opcode::StackRestore
                 | Opcode::SjljSetjmp
-                | Opcode::SjljLongjmp,
+                | Opcode::SjljLongjmp
+                | Opcode::ApplyReturn,
             ..
         }
         | InstData::Binary {

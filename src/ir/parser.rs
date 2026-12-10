@@ -882,6 +882,7 @@ impl<'t, 's> BodyParser<'_, '_, 't, '_, '_, 's> {
                         | Opcode::VaEnd
                         | Opcode::StackRestore
                         | Opcode::SjljLongjmp
+                        | Opcode::ApplyReturn
                 ) =>
                 InstData::Unary {
                     opcode,
@@ -962,6 +963,9 @@ impl<'t, 's> BodyParser<'_, '_, 't, '_, '_, 's> {
                 ty,
                 args: self.values::<3>()?,
             },
+            | Opcode::Apply => InstData::Apply {
+                args: self.values::<3>()?,
+            },
             | Opcode::Iconst => {
                 let bits = self.cursor.int_bits(ty)?;
                 self.builder.constant(opcode, ty, bits)
@@ -986,7 +990,8 @@ impl<'t, 's> BodyParser<'_, '_, 't, '_, '_, 's> {
             | Opcode::DebugTrap
             | Opcode::StackSave
             | Opcode::FrameAddress
-            | Opcode::ReturnAddress => InstData::Nullary {
+            | Opcode::ReturnAddress
+            | Opcode::ApplyArgs => InstData::Nullary {
                 opcode,
                 ty: Type::Ptr,
             },

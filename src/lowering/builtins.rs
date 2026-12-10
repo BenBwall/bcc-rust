@@ -885,6 +885,49 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 let buffer = self.value(items[0], source)?;
                 Operand::Value(self.builtin_setjmp(buffer))
             },
+            // GCC's untyped calls: the blocks hold the System V x86-64
+            // argument and result registers (`abi::apply`), so the other
+            // targets refuse the three by name. GNU extension: GCC manual,
+            // "Constructing Calls".
+            // <https://gcc.gnu.org/onlinedocs/gcc/Constructing-Calls.html>
+            | CommonBuiltin::ApplyArgs | CommonBuiltin::Apply | CommonBuiltin::ApplyReturn
+                if !matches!(
+                    self.unit.target,
+                    crate::target::Target::LinuxGnu | crate::target::Target::LinuxMusl
+                ) =>
+                return Err(LoweringError::unsupported(
+                    super::Construct::ApplyTarget,
+                    source,
+                )),
+            | CommonBuiltin::ApplyArgs => Operand::Value(self.nullary(Opcode::ApplyArgs)),
+            | CommonBuiltin::Apply => {
+                let callee = self.value(items[0], source)?;
+                let block = self.value(items[1], source)?;
+                let size = self.value(items[2], source)?;
+                let size = self.extend(size, false, Type::I64);
+                Operand::Value(self.inst(
+                    InstData::Apply {
+                        args: [callee, block, size],
+                    },
+                    Type::Ptr,
+                ))
+            },
+            // Returns whatever the function's type: no value is converted,
+            // and nothing after it runs.
+            | CommonBuiltin::ApplyReturn => {
+                let block = self.value(items[0], source)?;
+                _ = self.draft.push(
+                    Op::Inst(InstData::Unary {
+                        opcode: Opcode::ApplyReturn,
+                        ty:     Type::Ptr,
+                        arg:    block,
+                    }),
+                    None,
+                );
+                self.draft
+                    .terminate_and_continue_dead(Terminator::Unreachable);
+                Operand::Void
+            },
             // The value operand is the constant 1, which the resumed
             // `__builtin_setjmp` returns.
             | CommonBuiltin::Longjmp => {

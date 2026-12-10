@@ -4,7 +4,8 @@
 //! runs the selected new-pass-manager pipeline and emits an object in memory.
 //! Only final executable linking starts the bundled clang/LLD driver.
 //!
-//! Read `function.rs` for instruction mapping, `global.rs` for relocations,
+//! Read `function.rs` for instruction mapping (`apply.rs` for GCC's untyped
+//! calls, which need an assembly routine), `global.rs` for relocations,
 //! `symbols.rs` for linkage, aliases and the constructor/destructor arrays,
 //! `debug_info.rs` for what `-g` adds, `api.rs` for scoped LLVM ownership and
 //! `driver.rs` for object/link output.
@@ -13,6 +14,7 @@
 
 // LLVM construction
 mod api;
+mod apply;
 mod debug_info;
 mod function;
 mod global;

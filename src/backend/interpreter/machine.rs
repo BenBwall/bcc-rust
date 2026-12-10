@@ -76,6 +76,11 @@ pub(super) struct Frame {
     pub(super) varargs_len:     usize,
     /// Lazily prepared incoming argument areas, owned by this frame.
     pub(super) va_backing:      Option<super::varargs::VaBacking>,
+    /// The frame's `apply_args` block, made on the first use.
+    pub(super) apply_args:      Option<Pointer>,
+    /// In a frame `apply` pushed: the caller's result block, which the
+    /// frame's return fills.
+    pub(super) apply_result:    Option<Pointer>,
     /// A number no other activation shares, so a `va_list` cursor can tell
     /// whether its frame is still the one that made it.
     pub(super) activation:      u64,
@@ -497,6 +502,8 @@ impl<'m, 'ir> Machine<'m, 'ir, '_> {
             varargs,
             varargs_len: self.varargs.len() - varargs,
             va_backing: None,
+            apply_args: None,
+            apply_result: None,
             activation: self.activations,
             start: frame_address,
             caller_value,
@@ -563,6 +570,23 @@ impl<'m, 'ir> Machine<'m, 'ir, '_> {
                     false,
                 )?;
             }
+        }
+        // An untyped call's result goes to its block, in the caller's frame.
+        let frame = *self.frame();
+        if let Some(block) = frame.apply_result {
+            let first = self
+                .module
+                .function_signature(frame.func)
+                .result_param()
+                .and_then(|_| self.body(frame.func).block_params(Block::new(0)).first())
+                .map(|param| self.values[frame.values + param.index()]);
+            self.store_apply_result(
+                block,
+                frame.func,
+                value,
+                frame.register_result.map(|(destination, _)| destination),
+                first,
+            )?;
         }
         let frame = self.pop_frame();
         // A comparison function `qsort` called hands its value back to it.

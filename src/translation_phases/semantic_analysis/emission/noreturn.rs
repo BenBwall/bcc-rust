@@ -120,7 +120,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 | BindingOrigin::Intrinsic(id) =>
                     return matches!(
                         id,
-                        BuiltinId::Unreachable | BuiltinId::LibraryAbort | BuiltinId::Longjmp
+                        BuiltinId::Unreachable
+                            | BuiltinId::LibraryAbort
+                            | BuiltinId::Longjmp
+                            | BuiltinId::Return
                     ),
                 | BindingOrigin::OpaqueIntrinsic => return false,
                 | BindingOrigin::User

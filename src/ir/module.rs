@@ -54,6 +54,7 @@ impl<'ir> Module<'ir> {
                     | Opcode::VaEnd
                     | Opcode::StackRestore
                     | Opcode::SjljLongjmp
+                    | Opcode::ApplyReturn
                     | Opcode::Assume,
                 ..
             }
@@ -71,6 +72,7 @@ impl<'ir> Module<'ir> {
             | InstData::IndirectBr { .. }
             | InstData::Unreachable => None,
             | InstData::DynAlloca { .. }
+            | InstData::Apply { .. }
             | InstData::VaArgAggregate { .. }
             | InstData::StackAddr { .. }
             | InstData::GlobalAddr { .. }

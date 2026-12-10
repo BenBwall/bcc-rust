@@ -198,6 +198,10 @@ pub(crate) enum Construct {
     /// not in memory (an outer frame address there is null, as in Clang).
     /// GNU extension: GCC manual, "Return Address".
     OuterFrameTarget,
+    /// `__builtin_apply_args`, `__builtin_apply` or `__builtin_return` where
+    /// the blocks' register layout is not implemented: anything but System
+    /// V x86-64. GNU extension: GCC manual, "Constructing Calls".
+    ApplyTarget,
     /// `__builtin_frame_address` or `__builtin_return_address` above level
     /// 65535, which Clang refuses; GCC takes the level and unrolls the walk.
     OuterFrameLevel,
@@ -303,6 +307,9 @@ impl Construct {
             | Self::OuterFrameTarget =>
                 "__builtin_frame_address and __builtin_return_address above level 0 on this \
                  target, whose frames no frame-pointer chain links",
+            | Self::ApplyTarget =>
+                "__builtin_apply_args, __builtin_apply and __builtin_return on this target: only \
+                 the System V x86-64 argument and result registers are implemented",
             | Self::OuterFrameLevel =>
                 "__builtin_frame_address and __builtin_return_address above level 65535",
             | Self::Builtin => "this builtin",

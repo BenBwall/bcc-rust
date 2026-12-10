@@ -293,8 +293,9 @@ fn remap_inst(mut data: InstData, map: &impl Fn(Value) -> Value, slots: &[StackS
         | InstData::IntCompare { args, .. }
         | InstData::FloatCompare { args, .. }
         | InstData::Store { args, .. } => *args = args.map(map),
-        | InstData::Select { args, .. } | InstData::MemoryRange { args, .. } =>
-            *args = args.map(map),
+        | InstData::Select { args, .. }
+        | InstData::MemoryRange { args, .. }
+        | InstData::Apply { args } => *args = args.map(map),
         | InstData::Unary { arg, .. }
         | InstData::VaArgAggregate { list: arg, .. }
         | InstData::DynAlloca { size: arg, .. }
@@ -404,6 +405,9 @@ impl<'s> CallGraph<'s> {
                                 | Opcode::StackSave
                                 | Opcode::StackRestore
                                 | Opcode::SjljSetjmp
+                                | Opcode::ApplyArgs
+                                | Opcode::Apply
+                                | Opcode::ApplyReturn
                         );
                     }
                 }

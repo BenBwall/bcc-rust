@@ -1621,6 +1621,54 @@ pub(super) const BUILTINS: &[BuiltinDescriptor] = &[
         ],
         2,
     ),
+    // GCC's "Constructing Function Calls" builtins, typed as GCC 14's
+    // `builtins.def` types them, except that `__builtin_apply_args` takes
+    // no argument here (GCC's prototype is variadic and ignores any).
+    // GNU extension: GCC manual, "Constructing Calls".
+    // <https://gcc.gnu.org/onlinedocs/gcc/Constructing-Calls.html>
+    descriptor(
+        Id::ApplyArgs,
+        "__builtin_apply_args",
+        B::ApplyArgs,
+        Signature {
+            result:     T::Pointer(S::Void, false),
+            parameters: &[],
+            prototype:  true,
+            variadic:   false,
+        },
+        &[],
+        0,
+    ),
+    descriptor(
+        Id::Apply,
+        "__builtin_apply",
+        B::Apply,
+        Signature {
+            result:     T::Pointer(S::Void, false),
+            parameters: &[T::UntypedFunction, T::Pointer(S::Void, false), T::Size],
+            prototype:  true,
+            variadic:   false,
+        },
+        &[
+            A::value(C::Parameter(T::UntypedFunction)),
+            A::value(C::Parameter(T::Pointer(S::Void, false))),
+            A::value(C::Parameter(T::Size)),
+        ],
+        3,
+    ),
+    descriptor(
+        Id::Return,
+        "__builtin_return",
+        B::ApplyReturn,
+        Signature {
+            result:     T::Scalar(S::Void),
+            parameters: &[T::Pointer(S::Void, false)],
+            prototype:  true,
+            variadic:   false,
+        },
+        &[A::value(C::Parameter(T::Pointer(S::Void, false)))],
+        1,
+    ),
     // GCC's `void __builtin_clear_padding(T *)`, typed from its operand.
     descriptor(
         Id::ClearPadding,
@@ -2565,6 +2613,13 @@ const fn descriptor(
             Some(crate::configuration::Feature::GnuBuiltins),
             SyntaxForm::OrdinaryCall,
         ),
+        // Clang has none of the three.
+        | B::ApplyArgs | B::Apply | B::ApplyReturn => (
+            TypeRule::Fixed,
+            BuiltinEffectClass::Control,
+            Some(crate::configuration::Feature::GccOnlyBuiltins),
+            SyntaxForm::OrdinaryCall,
+        ),
         | B::ReadTimestamp
         | B::X86Instruction(_)
         | B::DebugTrap
@@ -2637,11 +2692,10 @@ const fn descriptor(
 
 /// GCC builtins this compiler knows exist but does not implement: lowering
 /// refuses a call by name rather than as a type it could not analyze.
-/// `__builtin_apply`, `__builtin_apply_args` and `__builtin_return` forward
-/// a call's argument registers; and `__builtin_call_with_static_chain` (which
-/// Clang has) calls through a nested function's chain.
-/// GNU extension: GCC manual, "Constructing Calls" and "Other Builtins".
-/// <https://gcc.gnu.org/onlinedocs/gcc/Constructing-Calls.html>
+/// `__builtin_call_with_static_chain` (which Clang has) calls through a
+/// nested function's chain.
+/// GNU extension: GCC manual, "Other Builtins".
+/// <https://gcc.gnu.org/onlinedocs/gcc/Other-Builtins.html>
 pub(crate) fn unimplemented(name: &str) -> Option<&'static str> {
     UNIMPLEMENTED.iter().copied().find(|&known| known == name)
 }
@@ -2649,10 +2703,7 @@ pub(crate) fn unimplemented(name: &str) -> Option<&'static str> {
 /// The spellings [`unimplemented`] knows. A call of one binds an opaque
 /// intrinsic, so `scripts/generate_clang_builtin_purity.py` reads them too.
 pub(crate) const UNIMPLEMENTED: &[&str] = &[
-    "__builtin_apply",
-    "__builtin_apply_args",
     "__builtin_call_with_static_chain",
-    "__builtin_return",
     "__builtin_speculation_safe_value",
     "__builtin_stack_restore",
     "__builtin_stack_save",

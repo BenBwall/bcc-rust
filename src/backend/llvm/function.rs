@@ -212,10 +212,44 @@ impl<'a, 'id, 'm> Emitter<'a, 'id, 'm, '_> {
                 }
             }
         }
+        // GCC's untyped calls: the argument block is filled here, where the
+        // parameters are, and each `apply` gets a result block of its own,
+        // as GCC gives each call (`apply.rs`).
+        let mut apply_args = None;
+        let mut apply_results = ArenaVec::new_in(self.arena);
+        api.position(blocks[entry.index()].ok_or(std::fmt::Error)?);
+        for block in body.blocks() {
+            for &inst in body.block_insts(block) {
+                match body.inst(inst).opcode() {
+                    | Opcode::ApplyArgs if apply_args.is_none() => {
+                        let params =
+                            body.block_params(entry)
+                                .iter()
+                                .enumerate()
+                                .map(|(index, param)| {
+                                    matches!(
+                                        signature.param_abi(index),
+                                        None | Some(ParamAbi::Sret(_))
+                                    )
+                                    .then(|| values[param.index()])
+                                    .flatten()
+                                });
+                        apply_args = Some(super::apply::save_arguments(api, signature, params));
+                    },
+                    | Opcode::Apply => apply_results.push((
+                        inst,
+                        super::apply::block(api, crate::abi::apply::RESULT_SIZE),
+                    )),
+                    | _ => {},
+                }
+            }
+        }
         let cfg = ControlFlowGraph::compute(body, self.arena);
         let dom = DominatorTree::compute(body, &cfg, self.arena);
         let naked_frame = naked_frame(function.entry, body);
         let mut builder = BodyBuilder {
+            apply_args,
+            apply_results,
             emitter: self,
             body,
             signature,
@@ -526,19 +560,23 @@ fn extension<'id>(
 }
 
 struct BodyBuilder<'a, 'id, 'm, 'ir> {
-    emitter:     &'a Emitter<'a, 'id, 'm, 'ir>,
-    body:        &'m Body<'ir>,
-    signature:   Signature<'ir>,
-    entry:       EntryConvention,
+    emitter:       &'a Emitter<'a, 'id, 'm, 'ir>,
+    body:          &'m Body<'ir>,
+    signature:     Signature<'ir>,
+    entry:         EntryConvention,
     /// The bytes a naked function's body keeps below the entry `%rsp`.
-    naked_frame: u64,
-    function:    Val<'id>,
+    naked_frame:   u64,
+    function:      Val<'id>,
     /// Whether the function has AVX, so that an instruction emitted as
     /// assembly takes its VEX form, as LLVM's own do there.
-    avx:         bool,
-    blocks:      &'a [Option<api::Block<'id>>],
-    slots:       &'a [Val<'id>],
-    values:      ArenaVec<'a, Option<Val<'id>>>,
+    avx:           bool,
+    blocks:        &'a [Option<api::Block<'id>>],
+    slots:         &'a [Val<'id>],
+    values:        ArenaVec<'a, Option<Val<'id>>>,
+    /// The function's `apply_args` block, which the entry block filled.
+    apply_args:    Option<Val<'id>>,
+    /// The result block of each `apply`, an entry-block `alloca`.
+    apply_results: ArenaVec<'a, (Inst, Val<'id>)>,
 }
 
 impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
@@ -682,6 +720,36 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
                 let value = api.array_alloca(api.ty(Type::I8), self.value(size)?);
                 api.alignment(value, align.bytes());
                 value
+            },
+            // A `ret` of the function's own type from the block's words;
+            // the `unreachable` that follows gets a block of its own.
+            | InstData::Unary {
+                opcode: Opcode::ApplyReturn,
+                arg,
+                ..
+            } => {
+                let block = self.value(arg)?;
+                let result = match self.signature.result_param() {
+                    | Some(ParamAbi::Registers(registers)) => Some(registers_type(api, registers)),
+                    | _ => self.signature.result.map(|ty| api.ty(ty)),
+                };
+                let value = super::apply::result(
+                    api,
+                    self.signature,
+                    result,
+                    |ty| register_part_type(api, ty),
+                    block,
+                );
+                let returned = match value {
+                    | Some(value) => api.ret(value),
+                    | None => api.ret_void(),
+                };
+                let dead = api.block(
+                    self.function,
+                    api.name(&format_in!(self.emitter.arena, "{inst}.after")),
+                );
+                api.position(dead);
+                returned
             },
             | InstData::Unary { ty, arg, .. } => {
                 let from = self.body.value_type(arg);
@@ -961,6 +1029,40 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
                 } else {
                     api.ret_void()
                 }
+            },
+            | InstData::Nullary {
+                opcode: Opcode::ApplyArgs,
+                ..
+            } => self.apply_args.ok_or(std::fmt::Error)?,
+            // The assembly routine the module carries for it, declared and
+            // appended at the first call.
+            | InstData::Apply {
+                args: [callee, block, size],
+            } => {
+                let result = self
+                    .apply_results
+                    .iter()
+                    .find(|&&(site, _)| site == inst)
+                    .ok_or(std::fmt::Error)?
+                    .1;
+                if api.named_function(super::apply::HELPER_NAME).is_none() {
+                    api.append_att_module_asm(super::apply::HELPER);
+                }
+                let call = api.runtime_call(
+                    super::apply::HELPER_NAME,
+                    Type::Ptr,
+                    &[Type::Ptr, Type::Ptr, Type::I64, Type::Ptr],
+                    &[
+                        self.value(callee)?,
+                        self.value(block)?,
+                        self.value(size)?,
+                        result,
+                    ],
+                );
+                if let Some(helper) = api.named_function(super::apply::HELPER_NAME) {
+                    api.hidden(helper, false);
+                }
+                call
             },
             | InstData::Nullary {
                 opcode: Opcode::StackSave,

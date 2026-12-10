@@ -74,7 +74,29 @@ pub(super) fn declare<'id, 'a, 'm>(
             function::returns_twice(api, value, false);
         }
         // GNU `noinline`/`noipa` and `always_inline`, as Clang marks them.
-        if let Some(keyword) = function.inlining.keyword() {
+        // GCC never copies a function with an untyped call or return into
+        // another, whatever it is marked, nor lets one that took its
+        // argument block make a tail call, which would reuse the stack
+        // arguments the block points at.
+        let uses = |opcodes: &[crate::ir::Opcode]| {
+            function.body.as_ref().is_some_and(|body| {
+                body.blocks().any(|block| {
+                    body.block_insts(block)
+                        .iter()
+                        .any(|&inst| opcodes.contains(&body.inst(inst).opcode()))
+                })
+            })
+        };
+        if uses(&[
+            crate::ir::Opcode::ApplyArgs,
+            crate::ir::Opcode::Apply,
+            crate::ir::Opcode::ApplyReturn,
+        ]) {
+            api.attribute(value, FUNCTION_INDEX, "noinline", 0, None, false);
+            if uses(&[crate::ir::Opcode::ApplyArgs]) {
+                api.string_attribute(value, "disable-tail-calls", "true");
+            }
+        } else if let Some(keyword) = function.inlining.keyword() {
             api.attribute(value, FUNCTION_INDEX, keyword, 0, None, false);
         }
         if let Some(linkage) = linkage(function.linkage, function.body.is_some()) {

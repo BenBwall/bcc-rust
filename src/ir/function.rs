@@ -290,8 +290,9 @@ impl<'ir> Body<'ir> {
             | InstData::IntCompare { args, .. }
             | InstData::FloatCompare { args, .. }
             | InstData::Store { args, .. } => args.into_iter().for_each(visit),
-            | InstData::Select { args, .. } | InstData::MemoryRange { args, .. } =>
-                args.into_iter().for_each(visit),
+            | InstData::Select { args, .. }
+            | InstData::MemoryRange { args, .. }
+            | InstData::Apply { args } => args.into_iter().for_each(visit),
             | InstData::Unary { arg: value, .. }
             | InstData::Load { addr: value, .. }
             | InstData::ObjectSize { ptr: value, .. }

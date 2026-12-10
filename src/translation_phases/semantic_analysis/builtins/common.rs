@@ -482,6 +482,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 }
             },
             | CommonBuiltin::Atomic(_)
+            | CommonBuiltin::ApplyArgs
+            | CommonBuiltin::Apply
+            | CommonBuiltin::ApplyReturn
             | CommonBuiltin::ClearPadding
             | CommonBuiltin::Bit(..)
             | CommonBuiltin::GenericBit(_)
