@@ -1312,19 +1312,27 @@ with the following decisions recorded for review:
     each exit the template has popped the inputs it pops, left the others,
     and left each tied output where its input was; those are popped on
     every path (GCC 13 pops an input that dies at the statement on the
-    fall-through path only, a leak bcc does not copy). The exception is outputs pushed without any x87 input
-    (`"=t" (x)` after `fld1`). The GCC manual allows a path that neither
-    sets nor reads an output, so the template may jump before it pushes
-    them, while GCC itself pops them on every edge (and underflows the
-    stack after such a jump). Either all of them or none are on the stack,
-    which is otherwise empty, so the template is followed by `fxam;
-    fnstsw obj; andw $0x4500, obj; cmpw $0x4100, obj; je 1f; fstpl obj; 1:`
-    (`Selector::x87_optional_outputs`): the outputs are popped unless `%st`
-    is empty, and no instruction faults. `obj` is the first output's
+    fall-through path only, a leak bcc does not copy). The exception is
+    one output pushed without any x87 input (`"=t" (x)` after `fld1`). The
+    GCC manual allows a path that neither sets nor reads an output, so the
+    template may jump before it pushes the output, while GCC itself pops
+    it on every edge (and underflows the stack after such a jump). The
+    contract is that every exit, the labels included, leaves the output on
+    the stack or leaves the stack empty, so the template is followed by
+    `fxam; fnstsw obj; andw $0x4500, obj; cmpw $0x4100, obj; je 1f; fstpl
+    obj; 1:` (`Selector::x87_optional_output`): the output is popped unless
+    `%st` is empty, and no instruction faults. `obj` is the output's
     object, which must be in the frame. A program that pushes the output
-    on every path and reads it at the label therefore works too. Such
-    outputs beside x87 inputs or flag outputs (the test writes the flags)
-    are refused by name.
+    on every path and reads it at the label therefore works too. Refused
+    by name, all "in a statement with goto labels":
+    - more than one such output (`"=t" (a), "=u" (b)`): a path may push
+      either one, both or neither, and the test of `%st` tells only two of
+      those apart (a path that left `%st(1)` alone had both stores skipped
+      and a register leaked);
+    - such an output beside an x87 input, tied or not (`fsincos` with `"0"
+      (v)` and a second output);
+    - such an output beside a flag output (`=@ccz`), since the test writes
+      the flags.
 
 - An `i1` arriving from another compiler (a parameter or a call result) is
   masked to its low bit, since the back end keeps `i1` canonical.

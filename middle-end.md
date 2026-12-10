@@ -2856,7 +2856,17 @@ of each input GCC's rules say the statement leaves (`fstp %st(N)` below
 `N` outputs, `x87_widened_template`): `"t" (a), "u" (b) : "st(7)"` with a
 template that keeps both gets two `fstp %st(0)`. Before 2026-12-10 those
 inputs stayed on the stack and the eighth call returned a NaN. A statement
-that breaks GCC's rules keeps its template. With goto labels LLVM pops the
+that breaks GCC's rules keeps its template. On this widened path two `t`
+(or `u`) inputs of different values are refused ("not yet supported by the
+LLVM back end: inline assembly with an x87 scratch clobber and x87 inputs
+of different values in one register"): GCC gives them one register where
+it proves them equal, LLVM loads both, and the number of registers the
+template leaves is then unknown (`"t" (a), "t" (a * 1.0) : "st(7)"` leaked
+one a call, the NaN again). The other rule GCC's allocator decides, an `f`
+input left only an output's register (`"=t" (r) : "f" (x) : "st(7)"`), is
+passed on as before: it runs correctly without LLVM optimization, and
+LLVM's stackifier aborts on it from `-O1` ("Cannot pop empty stack!").
+With goto labels LLVM pops the
 x87 outputs on every path, as GCC 13 does, so a template that jumps before
 pushing an output underflows the stack there; only the native back end
 tests for it.
@@ -2900,11 +2910,15 @@ tied output in its input's place. (GCC 13 emits the pop of an input that
 dies at the statement on the fall-through path only and leaks a register
 on each jump; bcc pops on both.) Outputs pushed without an x87 input are
 the exception, since the GCC manual lets a path that does not read an
-output leave it unset: they are popped only when `%st` holds a value
-(`fxam`), so both a template that jumps before `fld1` and one that pushes
-on every path and reads the output at the label keep the stack balanced
-(GCC 13 pops on every edge and underflows after the first). Such outputs
-beside x87 inputs or flag outputs are refused by name, as is a statement
+output leave it unset: one such output is popped only when `%st` holds a
+value (`fxam`), so both a template that jumps before `fld1` and one that
+pushes on every path and reads the output at the label keep the stack
+balanced (GCC 13 pops on every edge and underflows after the first). The
+contract is that every exit leaves the output on the stack or leaves the
+stack empty. Refused by name are two such outputs (a path may push either
+one, which one test of `%st` cannot tell), such an output beside an x87
+input (`fsincos` with a tied input and a second output) or beside a flag
+output (`=@ccz`; the test writes the flags), and a statement
 that breaks a stack rule under the Clang identity or one of the two rules
 GCC's allocator decides. GCC's
 `y` modifier (`%st(0)` for `%st`) is not accepted, as Clang does not
