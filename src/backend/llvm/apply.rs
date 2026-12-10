@@ -59,8 +59,10 @@ use crate::{
     },
 };
 
-/// The symbol of [`HELPER`]: hidden and weak, so that every object that
-/// needs it carries one and a link keeps one.
+/// The symbol of [`HELPER`]: hidden and weak, in a COMDAT group section of
+/// its own name, so that every object that needs it carries one and a link
+/// keeps one copy of the code, as of a C++ inline function.
+/// System V gABI, "Section Groups" (`GRP_COMDAT`).
 pub(super) const HELPER_NAME: &std::ffi::CStr = c"__bcc_builtin_apply";
 
 /// `void *__bcc_builtin_apply (void (*fn) (), void *args, size_t size,
@@ -69,7 +71,7 @@ pub(super) const HELPER_NAME: &std::ffi::CStr = c"__bcc_builtin_apply";
 /// and stack-probe code. `%rbx` keeps the argument block and `%r12` the
 /// result block across the call; the stack arguments go to a multiple of
 /// 16 bytes below a 16-byte-aligned `%rsp`.
-pub(super) const HELPER: &str = "\t.pushsection .text.__bcc_builtin_apply,\"ax\",@progbits
+pub(super) const HELPER: &str = "\t.pushsection .text.__bcc_builtin_apply,\"axG\",@progbits,__bcc_builtin_apply,comdat
 \t.weak\t__bcc_builtin_apply
 \t.hidden\t__bcc_builtin_apply
 \t.type\t__bcc_builtin_apply,@function
