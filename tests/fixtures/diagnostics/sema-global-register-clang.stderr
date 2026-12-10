@@ -1,0 +1,28 @@
+sema-global-register-clang.c:11:25: error: register unsuitable for global register variables on this target: `d`
+   11 | register long d __asm__("r15");
+      |                         ^~~~~
+sema-global-register-clang.c:12:25: error: register unsuitable for global register variables on this target: `e`
+   12 | register long e __asm__("rbx");
+      |                         ^~~~~
+sema-global-register-clang.c:13:32: error: register unsuitable for global register variables on this target: `f`
+   13 | register long double f __asm__("st");
+      |                                ^~~~
+sema-global-register-clang.c:13:22: error: unsupported type for named register variable: `f`
+   13 | register long double f __asm__("st");
+      |                      ^
+sema-global-register-clang.c:14:17: error: unknown register name in asm: `g`
+   14 | register long g __asm__("nope");
+      |                 ^~~~~~~~~~~~~~~
+sema-global-register-clang.c:15:24: error: size of register does not match variable size: `h`
+   15 | register int h __asm__("rsp");
+      |                        ^~~~~
+sema-global-register-clang.c:16:29: error: unsupported type for named register variable: `i`
+   16 | register struct { long m; } i __asm__("rbp");
+      |                             ^
+sema-global-register-clang.c:17:15: error: auto and register are not permitted at file scope: `j`
+   17 | register long j;
+      |               ^
+sema-global-register-clang.c:18:30: error: address operator requires an addressable object or function
+   18 | long *address(void) { return &a; }
+      |                              ^~
+9 errors generated.

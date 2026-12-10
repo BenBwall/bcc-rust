@@ -44,22 +44,6 @@ use crate::{
     util::string_cache::StringCacheId,
 };
 
-/// A global register variable the unit declares.
-#[derive(Clone, Copy, Debug)]
-pub(in crate::translation_phases::semantic_analysis) struct GlobalRegister {
-    pub(in crate::translation_phases::semantic_analysis) name: StringCacheId,
-    pub(in crate::translation_phases::semantic_analysis) register: RegisterVariable,
-    /// GCC's warnings about the declaration, which
-    /// [`Analyzer::global_register_warnings`] reports once the unit ends:
-    /// a diagnostic inside a declaration would discard its occurrence.
-    warnings: [Option<SemanticErrorKind>; 2],
-    source: SourceVectors,
-}
-
-/// The hardware encodings of `%rsp` and `%rbp`.
-const STACK_POINTER: u8 = 4;
-const FRAME_POINTER: u8 = 5;
-
 impl<'tu> Analyzer<'_, 'tu, '_> {
     /// Checks a file-scope `register` object declaration that may be a
     /// global register variable. `true` when it is one, valid or not, so
@@ -102,7 +86,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 );
                 return true;
             },
-            | (RuleSet::Clang, _) => self.clang_global_register(text, register, name, ty),
+            | (RuleSet::Clang, _) => {
+                // Clang points at the string that names the register.
+                let string = label.template.map_or(source, |token| token.source_vectors);
+                self.clang_global_register(text, register, (name, string), ty)
+            },
             | (RuleSet::Gcc, RegisterName::Invalid) => {
                 self.error(
                     SemanticErrorKind::InvalidRegisterName,
@@ -154,14 +142,16 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         true
     }
 
-    /// Reports GCC's warnings about the unit's global register variables,
-    /// in declaration order.
+    /// Reports GCC's warnings about the global register variable just
+    /// declared, if any are left to report.
     pub(in crate::translation_phases::semantic_analysis) fn global_register_warnings(&mut self) {
-        for index in 0..self.global_registers.len() {
-            let variable = self.global_registers[index];
-            for kind in variable.warnings.into_iter().flatten() {
-                self.error(kind, variable.source, Some(variable.name), None);
-            }
+        let Some(variable) = self.global_registers.last_mut() else {
+            return;
+        };
+        let (warnings, source, name) = (variable.warnings, variable.source, variable.name);
+        variable.warnings = [None; 2];
+        for kind in warnings.into_iter().flatten() {
+            self.error(kind, source, Some(name), None);
         }
     }
 
@@ -244,7 +234,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         &mut self,
         text: &str,
         register: RegisterName,
-        name: Identifier,
+        (name, string): (Identifier, SourceVectors),
         ty: TypeId,
     ) -> RegisterVariable {
         let source = name.source_vectors;
@@ -257,7 +247,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if size.is_none() {
             self.error(
                 SemanticErrorKind::GlobalRegisterUnsuitable,
-                source,
+                string,
                 Some(name.name),
                 None,
             );
@@ -277,7 +267,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         {
             self.error(
                 SemanticErrorKind::GlobalRegisterSize,
-                source,
+                string,
                 Some(name.name),
                 None,
             );
@@ -288,3 +278,19 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
     }
 }
+
+/// A global register variable the unit declares.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::translation_phases::semantic_analysis) struct GlobalRegister {
+    pub(in crate::translation_phases::semantic_analysis) name: StringCacheId,
+    pub(in crate::translation_phases::semantic_analysis) register: RegisterVariable,
+    /// GCC's warnings about the declaration, which
+    /// [`Analyzer::global_register_warnings`] reports once the declaration
+    /// is bound: a diagnostic inside it would discard its occurrence.
+    warnings: [Option<SemanticErrorKind>; 2],
+    source: SourceVectors,
+}
+
+/// The hardware encodings of `%rsp` and `%rbp`.
+const STACK_POINTER: u8 = 4;
+const FRAME_POINTER: u8 = 5;

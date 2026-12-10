@@ -54,9 +54,6 @@ use crate::{
     util::bump::ArenaVec,
 };
 
-/// The hardware encoding of `%rsp`.
-const STACK_POINTER: u8 = 4;
-
 impl Unit<'_, '_, '_> {
     /// Fixes the register of every global register variable the unit
     /// declares, and reports each variable lowering does not implement at
@@ -208,3 +205,6 @@ const WORD: Align = match Align::from_bytes(8) {
     | Some(align) => align,
     | None => Align::BYTE,
 };
+
+/// The hardware encoding of `%rsp`.
+const STACK_POINTER: u8 = 4;

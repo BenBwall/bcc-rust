@@ -602,6 +602,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     parameters,
                 );
                 self.record_bound_origins(bounds, BoundEvaluationSite::Declaration(id));
+                // GCC's warnings about a global register variable, held
+                // back until the occurrence above was accepted.
+                self.global_register_warnings();
                 if let Some(binding) = binding {
                     let subject = self.declaration_subject(binding, d, s, initialized);
                     self.attributes.declaration_start = Some(s.source_vectors);

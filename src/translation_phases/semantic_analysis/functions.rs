@@ -912,7 +912,6 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 self.function_records[function].va_arg_pack = true;
             }
         }
-        self.global_register_warnings();
         let mut entities = ArenaVec::new_in(self.scratch);
         entities.extend(self.functions.entities.values().copied());
         entities.sort_unstable_by_key(|entity| entity.latest);
