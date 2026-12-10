@@ -936,6 +936,17 @@ impl<'b, 's> Draft<'b, 's> {
             .map(|(index, _)| Block::new(index))
     }
 
+    /// The blocks from the `first` on that are still part of the function, in
+    /// layout order.
+    pub(super) fn alive_blocks_from(&self, first: usize) -> impl Iterator<Item = Block> {
+        self.blocks
+            .iter()
+            .enumerate()
+            .skip(first)
+            .filter(|(_, block)| block.alive)
+            .map(|(index, _)| Block::new(index))
+    }
+
     /// Whether two edges go to one block with the same arguments, after
     /// replacement.
     pub(super) fn same_edge(&self, a: &Edge<'_>, b: &Edge<'_>) -> bool {

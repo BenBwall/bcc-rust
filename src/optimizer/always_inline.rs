@@ -404,7 +404,10 @@ fn viable(
 /// that an earlier step should have expanded, and which calls are
 /// expanded does not depend on the order. So each block is read once: its
 /// calls are expanded together, whatever their steps, and then only the
-/// blocks copied in are read for the calls they brought. Finding each
+/// blocks copied in are read for the calls they brought, starting at the
+/// first of them: stepping over the blocks already read for each round
+/// made a chain of `n` bodies, each calling the next, cost `n` squared.
+/// Finding each
 /// step's calls by reading all of `user` again made a function that calls
 /// `n` different bodies cost `n` squared.
 fn expand_steps(
@@ -444,10 +447,7 @@ fn expand_steps(
     loop {
         let blocks = draft.block_count();
         let mut sites = ArenaVec::new_in(scratch);
-        for block in draft
-            .alive_blocks()
-            .skip_while(|block| block.index() < read)
-        {
+        for block in draft.alive_blocks_from(read) {
             for (position, &call) in draft.block(block).insts.iter().enumerate() {
                 if !draft.is_removed(call)
                     && let Some(step) = expanded(draft.inst(call))

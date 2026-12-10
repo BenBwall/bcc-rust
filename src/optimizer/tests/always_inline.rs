@@ -410,3 +410,50 @@ fn expanding_many_bodies_into_one_function_is_linear() {
         "12,000 bodies took {many:?} and 3,000 took {few:?}"
     );
 }
+
+/// A chain of `always_inline` bodies, each calling the next and the first
+/// defined first, comes into a caller one body at a time, each copy
+/// bringing the next call. Each round reads only the blocks the round
+/// before copied in: stepping over the blocks already read made the chain
+/// cost its length cubed. The functions of the chain each take the rest of
+/// it, so the square is what expanding them costs; four times the bodies
+/// may take 32 times as long, and the cube would be 64.
+#[test]
+fn expanding_a_chain_of_bodies_reads_each_block_once() {
+    let time = |bodies: usize| {
+        let mut text = String::new();
+        for body in 0..bodies {
+            let next = if body + 1 == bodies {
+                "h".to_owned()
+            } else {
+                format!("f{}", body + 1)
+            };
+            writeln!(
+                text,
+                "function @f{body}(i32) -> i32 internal alwaysinline {{\nblock0(v0: i32):\n    v1 \
+                 = call @{next}(v0)\n    return v1\n}}\n"
+            )
+            .unwrap();
+        }
+        text.push_str(
+            "function @h(i32) -> i32 external\n\nfunction @u(i32) -> i32 external {\nblock0(v0: \
+             i32):\n    v1 = call @f0(v0)\n    return v1\n}\n",
+        );
+        let arena = Bump::new();
+        let scratch = Bump::new();
+        let mut module = parse(&arena, &text);
+        let start = Instant::now();
+        resolve_inline_copies(&mut module, &scratch);
+        let elapsed = start.elapsed();
+        let text = module.to_string();
+        assert_eq!(text.matches("call").count(), 1, "{bodies} bodies");
+        assert_eq!(text.matches('{').count(), 1, "{bodies} bodies");
+        elapsed
+    };
+    let (few, many) = (time(150), time(600));
+    eprintln!("150 bodies: {few:?}; 600 bodies: {many:?}");
+    assert!(
+        many < 32 * few + std::time::Duration::from_millis(250),
+        "600 bodies took {many:?} and 150 took {few:?}"
+    );
+}
