@@ -482,6 +482,7 @@ int main (void)
     ///   (not at `-O0`) and Clang 23 always.
     /// - `scratch`: a scratch clobber below two inputs the template leaves,
     ///   which LLVM takes only with all eight registers clobbered.
+    /// - `scratch_equal`: the same clobber below one value in `%st` twice.
     /// - `pushed`: `asm goto` whose output is on the stack on every path and
     ///   read at the label, as GCC 13.3 compiles it.
     const X87_BALANCE_PROGRAM: &str = r##"
@@ -493,6 +494,8 @@ NI static double duplicate (double a)
 { double s; __asm__ volatile ("# %2\n\tfstl %0" : "=m" (s) : "t" (a), "t" (a)); return s; }
 NI static double scratch (double a, double b)
 { double s; __asm__ volatile ("fld1; faddp; fstl %0" : "=m" (s) : "t" (a), "u" (b) : "st(7)"); return s; }
+NI static double scratch_equal (double a)
+{ double s; __asm__ volatile ("# %2\n\tfld1; faddp; fstl %0" : "=m" (s) : "t" (a), "t" (a) : "st(7)"); return s; }
 NI static double pushed (int take)
 {
   double x;
@@ -505,7 +508,7 @@ static int status (void)
 { unsigned short sw; __asm__ volatile ("fnstsw %0" : "=a" (sw)); return sw & 0x41; }
 int main (void)
 {
-  double sums[4] = { 0, 0, 0, 0 };
+  double sums[5] = { 0, 0, 0, 0, 0 };
   int i;
   __asm__ volatile ("fnclex");
   for (i = 0; i < 10000; i++)
@@ -514,8 +517,9 @@ int main (void)
       sums[1] += duplicate (2);
       sums[2] += scratch (2, 3);
       sums[3] += pushed (i & 1);
+      sums[4] += scratch_equal (2);
     }
-  printf ("%g %g %g %g %d\n", sums[0], sums[1], sums[2], sums[3], status ());
+  printf ("%g %g %g %g %g %d\n", sums[0], sums[1], sums[2], sums[3], sums[4], status ());
   return 0;
 }
 "##;
@@ -571,7 +575,7 @@ int main (void)
         for (program, expected, arms) in [
             (
                 X87_BALANCE_PROGRAM,
-                "20000 20000 30000 15000 0\n",
+                "20000 20000 30000 15000 30000 0\n",
                 [llvm, native].concat(),
             ),
             (X87_GOTO_PROGRAM, "10000 0\n", native.to_vec()),
@@ -625,6 +629,126 @@ int main (void)
             "{}",
             text(&clang.stderr)
         );
+    }
+
+    /// Statements whose x87 stack after the template bcc cannot know are
+    /// refused by name rather than compiled (before 2026-12-10 the first
+    /// returned NaN from its eighth call through LLVM, where GCC 13.3 at
+    /// `-O2` returns 3; the second read an unset output and leaked a
+    /// register on the native back end):
+    ///
+    /// - LLVM, a scratch clobber below two `%st` inputs of different values:
+    ///   GCC gives them one register only where it proves them equal, so the
+    ///   inputs the template leaves are not known.
+    /// - native, `asm goto` with two x87 outputs: a path may push either one,
+    ///   and the test of `%st` covers one output.
+    /// - native, `asm goto` with an x87 output beside a tied x87 input
+    ///   (`fsincos`) or a flag output.
+    #[test]
+    fn x87_stacks_of_unknown_depth_are_refused() {
+        let target = "--target=x86_64-unknown-linux-gnu";
+        let shared = r#"
+double f (double a)
+{
+  double s;
+  __asm__ volatile ("fld1; faddp; fstl %0 # %2" : "=m" (s) : "t" (a), "t" (a * 1.0) : "st(7)");
+  return s;
+}
+"#;
+        for flags in [
+            &["--emit=llvm"][..],
+            &["--emit=llvm", "-O2"][..],
+            &["--emit=llvm", "--compiler-identity=gcc"][..],
+        ] {
+            let output = bcc(shared, &[&[target][..], flags].concat());
+            assert_eq!(output.status.code(), Some(1), "{flags:?}");
+            assert!(
+                text(&output.stderr).contains(
+                    "not yet supported by the LLVM back end: inline assembly with an x87 scratch \
+                     clobber and x87 inputs of different values in one register"
+                ),
+                "{flags:?}: {}",
+                text(&output.stderr)
+            );
+        }
+        for (source, reason) in [
+            (
+                r#"
+double f (int take)
+{
+  double a, b;
+  __asm__ goto ("fld1; fldz; test %2,%2; jz 1f; ffree %%st(0); jmp %l[here]; 1:"
+                : "=t" (a), "=u" (b) : "r" (take) : : here);
+  return a + 10 * b;
+ here:
+  return b;
+}
+"#,
+                "more than one x87 output in a statement with goto labels",
+            ),
+            (
+                r#"
+int f (int take)
+{
+  double a, b;
+  __asm__ goto ("test %2,%2; jnz 1f; fldz; fld1; jmp 2f; 1: fld1; jmp %l[here]; 2:"
+                : "=t" (a), "=u" (b) : "r" (take) : : here);
+  return a == 1 && b == 0;
+ here:
+  return a == 1;
+}
+"#,
+                "more than one x87 output in a statement with goto labels",
+            ),
+            (
+                r#"
+double f (int a, double v)
+{
+  double c, s;
+  __asm__ goto ("fsincos; test %3,%3; jnz %l[other]"
+                : "=t" (c), "=u" (s) : "0" (v), "r" (a) : "cc" : other);
+  return c + s;
+ other:
+  return c + s + 10;
+}
+"#,
+                "x87 outputs beside x87 inputs in a statement with goto labels",
+            ),
+            (
+                r#"
+double f (int a)
+{
+  double x;
+  unsigned z;
+  __asm__ goto ("fld1; test %[a],%[a]; jnz %l[nonzero]"
+                : "=t" (x), "=@ccz" (z) : [a] "r" (a) : : nonzero);
+  return x + z;
+ nonzero:
+  return x + 10;
+}
+"#,
+                "x87 outputs beside flag outputs in a statement with goto labels",
+            ),
+        ] {
+            for flags in [
+                &[][..],
+                &["--opt=bcc"][..],
+                &["--compiler-identity=gcc"][..],
+            ] {
+                let output = bcc(
+                    source,
+                    &[&[target, "--backend=native", "-S", "-o", "-"][..], flags].concat(),
+                );
+                assert_eq!(output.status.code(), Some(1), "{flags:?}\n{source}");
+                assert!(
+                    text(&output.stderr).contains(&format!(
+                        "not yet supported by the native back end: inline assembly with {reason}"
+                    )),
+                    "{flags:?}: {}",
+                    text(&output.stderr)
+                );
+            }
+        }
     }
 
     /// A GNU local register variable is an ordinary object whose register

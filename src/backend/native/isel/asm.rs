@@ -33,7 +33,10 @@
 //! same stack on each exit, as GCC assumes. The exception is an output
 //! pushed without any x87 input (`"=t"` after `fld1`): the template may
 //! jump before it pushes, so the code after the template pops the
-//! outputs only when `%st` holds a value ([`Selector::x87_optional_outputs`]).
+//! output only when `%st` holds a value ([`Selector::x87_optional_output`]).
+//! That holds for one output, on the stack at every exit or at none; two
+//! such outputs, one beside an x87 input (`fsincos`) and one beside a
+//! flag output are refused.
 //!
 //! The listing writes the template with each operand substituted
 //! (`emit.rs`). The direct object encoder reads only the emitter's own
@@ -135,6 +138,13 @@ impl Selector<'_, '_, '_> {
             {
                 return Err(Construct::InlineAsm(
                     "x87 outputs beside flag outputs in a statement with goto labels",
+                ));
+            }
+            // One test of `%st` cannot tell which of two outputs a path
+            // pushed.
+            if plan.exit().len() > 1 {
+                return Err(Construct::InlineAsm(
+                    "more than one x87 output in a statement with goto labels",
                 ));
             }
         }
@@ -283,8 +293,7 @@ impl Selector<'_, '_, '_> {
             locations.push(location);
         }
         let template = match optional {
-            | Some(plan) =>
-                self.x87_optional_outputs(&plan, &descriptor, values, &mut locations)?,
+            | Some(plan) => self.x87_optional_output(&plan, &descriptor, values, &mut locations)?,
             | None => self.arena.alloc_str(descriptor.template),
         };
         check_template(template, &locations)?;
@@ -401,22 +410,28 @@ impl Selector<'_, '_, '_> {
 }
 
 impl<'a> Selector<'a, '_, '_> {
-    /// The template of a statement with goto labels whose x87 outputs
-    /// replace no input, followed by the code that pops them, top first,
-    /// unless `%st` is empty; the outputs' objects become further operands
-    /// of the template. The template may jump to a label before it pushes
-    /// its outputs (GCC manual, "Goto Labels": an output a path neither
-    /// sets nor uses is fine), and GCC programs push them on every path
-    /// and read them at the label, so neither stack is known here.
+    /// The template of a statement with goto labels whose one x87 output
+    /// replaces no input, followed by the code that pops it unless `%st`
+    /// is empty; the output's object becomes a further operand of the
+    /// template. The template may jump to a label before it pushes the
+    /// output (GCC manual, "Goto Labels": an output a path neither sets
+    /// nor uses is fine), and GCC programs push it on every path and read
+    /// it at the label, so the stack is not known here.
+    ///
+    /// The contract is that each exit of the template, the labels
+    /// included, leaves the x87 stack empty or holding the output alone.
+    /// A statement with two such outputs is refused: a path may push
+    /// either, both or neither, which the test of `%st` cannot tell
+    /// apart.
     ///
     /// `fxam` sets C3 and C0 and clears C2 for an empty `%st` (Intel SDM
     /// Vol. 2, FXAM), bits 14, 8 and 10 of the status word `fnstsw`
     /// stores; none of the three instructions faults on an empty register.
-    /// The status word is stored in the first output's object, which the
-    /// pop then overwrites or the path leaves without a value. The
-    /// comparison writes the flags, which every x86 statement clobbers.
-    /// For `asm goto ("jne %l1; fld1" : "=t" (x) : ...)`, with `x` a
-    /// `double` at `-8(%rbp)`, the code after the label stubs is:
+    /// The status word is stored in the output's object, which the pop
+    /// then overwrites or the path leaves without a value. The comparison
+    /// writes the flags, which every x86 statement clobbers. For `asm goto
+    /// ("jne %l1; fld1" : "=t" (x) : ...)`, with `x` a `double` at
+    /// `-8(%rbp)`, the code after the label stubs is:
     ///
     /// ```text
     ///     fxam
@@ -429,7 +444,7 @@ impl<'a> Selector<'a, '_, '_> {
     /// ```
     /// GNU extension: GCC manual, "x86 Floating-Point asm Operands".
     #[inline(never)]
-    fn x87_optional_outputs(
+    fn x87_optional_output(
         &self,
         plan: &X87Plan,
         descriptor: &crate::ir::InlineAsm<'_>,
@@ -438,28 +453,28 @@ impl<'a> Selector<'a, '_, '_> {
     ) -> Result<&'a str, Construct> {
         let mut text = ArenaString::new_in(self.arena);
         text.push_str(descriptor.template);
-        let first = locations.len();
-        for (index, &output) in plan.exit().iter().enumerate() {
-            let mem = self
-                .direct_memory(values[output as usize])
-                .ok_or(Construct::InlineAsm(
-                    "an x87 output outside the frame in a statement with goto labels",
-                ))?;
-            locations.push(AsmLocation::Mem(mem));
-            if index == 0 {
-                _ = write!(
-                    text,
-                    "\n\tfxam\n\tfnstsw ${first}\n\tandw $$0x4500, ${first}\n\tcmpw $$0x4100, \
-                     ${first}\n\tje {X87_EMPTY}${{:uid}}"
-                );
-            }
-            let suffix = match descriptor.operands[output as usize].ty {
-                | crate::ir::Type::F32 => 's',
-                | crate::ir::Type::F64 => 'l',
-                | _ => 't',
-            };
-            _ = write!(text, "\n\tfstp{suffix} ${}", first + index);
-        }
+        let &[output] = plan.exit() else {
+            return Err(Construct::InlineAsm(
+                "more than one x87 output in a statement with goto labels",
+            ));
+        };
+        let mem = self
+            .direct_memory(values[output as usize])
+            .ok_or(Construct::InlineAsm(
+                "an x87 output outside the frame in a statement with goto labels",
+            ))?;
+        let object = locations.len();
+        locations.push(AsmLocation::Mem(mem));
+        let suffix = match descriptor.operands[output as usize].ty {
+            | crate::ir::Type::F32 => 's',
+            | crate::ir::Type::F64 => 'l',
+            | _ => 't',
+        };
+        _ = write!(
+            text,
+            "\n\tfxam\n\tfnstsw ${object}\n\tandw $$0x4500, ${object}\n\tcmpw $$0x4100, \
+             ${object}\n\tje {X87_EMPTY}${{:uid}}\n\tfstp{suffix} ${object}"
+        );
         _ = write!(text, "\n{X87_EMPTY}${{:uid}}:");
         Ok(text.into_str())
     }

@@ -1465,7 +1465,9 @@ impl<'m> BodyBuilder<'_, '_, 'm, '_> {
         // clobbers together to be the top of the stack. GCC also takes a
         // clobber further down as scratch space; that set is widened to
         // the whole stack, which tells LLVM every input is popped, so the
-        // template is given the pops of the inputs it leaves.
+        // template is given the pops of the inputs it leaves. Which those
+        // are is unknown when two inputs of different values name one
+        // register, so that statement is refused.
         let written =
             asm.operands
                 .iter()
@@ -1481,7 +1483,7 @@ impl<'m> BodyBuilder<'_, '_, 'm, '_> {
             | 0 => 0,
             | named if top & top.wrapping_add(1) == 0 => named,
             | _ => {
-                template = x87_widened_template(asm, args, api.intel_syntax(), arena);
+                template = x87_widened_template(asm, args, api.intel_syntax(), arena)?;
                 u8::MAX
             },
         };
@@ -1534,19 +1536,24 @@ impl<'m> BodyBuilder<'_, '_, 'm, '_> {
 /// `fstp %st(n)` stores the top in `%st(n)` and pops, which removes the
 /// register below one output, and below two when the outputs are swapped
 /// back. A statement that breaks GCC's rules keeps its template.
+///
+/// Two `t` (or `u`) inputs of different values are refused: GCC gives them
+/// one register where it proves them equal, bcc's IR does not say whether
+/// it would, and LLVM loads both, so how many registers the template
+/// leaves is not known (`"t" (a), "t" (a * 1.0) : "st(7)"` leaked one a
+/// call).
 /// GNU extension: GCC manual, "x86 Floating-Point asm Operands".
-fn x87_widened_template<'a>(
+fn x87_widened_template<'a, 'm>(
     asm: &crate::ir::InlineAsm<'a>,
     args: &[Value],
     intel: bool,
     arena: &'a Bump,
-) -> &'a str {
-    let Some(Ok(plan)) = asm.x87_plan(args) else {
-        return asm.template;
+) -> Result<&'a str, EmitError<'m>> {
+    let plan = match asm.x87_plan(args) {
+        | Some(Ok(plan)) if plan.remaining() != 0 => plan,
+        | Some(Err(crate::ir::X87Fault::SharedInput(_))) => return Err(EmitError::AsmX87Scratch),
+        | _ => return Ok(asm.template),
     };
-    if plan.remaining() == 0 {
-        return asm.template;
-    }
     let outputs = plan.exit().len();
     let percent = if intel { "" } else { "%" };
     let mut text = ArenaString::new_in(arena);
@@ -1557,7 +1564,7 @@ fn x87_widened_template<'a>(
             _ = write!(text, "\n\tfxch {percent}st(1)");
         }
     }
-    text.into_str()
+    Ok(text.into_str())
 }
 
 /// The LLVM constraint that allows exactly the general registers of

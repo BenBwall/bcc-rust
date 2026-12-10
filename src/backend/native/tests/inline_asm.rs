@@ -211,6 +211,10 @@ fn statements_the_back_end_cannot_place_are_refused() {
             "inline assembly with x87 outputs beside flag outputs in a statement with goto labels",
         ),
         (
+            "asm goto \"\" (out \"t\" f64 v1, out \"u\" f64 v1)",
+            "inline assembly with more than one x87 output in a statement with goto labels",
+        ),
+        (
             "v2 = load.ptr v1, align 4\n    asm goto \"\" (out \"t\" f64 v2)",
             "inline assembly with an x87 output outside the frame in a statement with goto labels",
         ),
@@ -391,15 +395,12 @@ const X87_GOTO_OUTPUT: &str = "abi lowered
 function @one(i32) -> f64 external {
     slot0 = stack_slot 8, align 8
     slot1 = stack_slot 4, align 4
-    slot2 = stack_slot 16, align 16
 block0(v0: i32):
     v1 = stack_addr slot0
     v2 = stack_addr slot1
-    v3 = stack_addr slot2
-    asm sideeffect goto \"jmp 1f; fld1; fld1; 1: # $0 $1 $2\" (out \"t\" f64 v1, out \"u\" f80 v3, \
-                               out \"m\" i32 v2)
-    v4 = load.f64 v1, align 8
-    return v4
+    asm sideeffect goto \"jmp 1f; fld1; 1: # $0 $1\" (out \"t\" f64 v1, out \"m\" i32 v2)
+    v3 = load.f64 v1, align 8
+    return v3
 }
 ";
 
@@ -425,8 +426,8 @@ block0(v0: f64, v1: f64):
 }
 ";
 
-/// The outputs a goto statement pushes without an input may be missing
-/// after a jump, so they are popped only when `%st` holds a value; no pop
+/// The output a goto statement pushes without an input may be missing
+/// after a jump, so it is popped only when `%st` holds a value; no pop
 /// follows the statement. Tied outputs and inputs are on the stack on
 /// every path.
 /// GNU extension: GCC manual, "Goto Labels".
@@ -436,19 +437,18 @@ fn goto_statements_pop_the_x87_outputs_they_find() {
         let text = listing(X87_GOTO_OUTPUT, target);
         let function = function_text(&text, "one");
         let lines: Vec<_> = statements(function)[0].lines().collect();
-        let [template, fxam, status, and, cmp, je, first, second, label] = lines.as_slice() else {
+        let [template, fxam, status, and, cmp, je, pop, label] = lines.as_slice() else {
             panic!("{target:?}\n{function}");
         };
-        assert!(template.starts_with("\tjmp 1f; fld1; fld1; 1: # %st %st(1) "));
+        assert!(template.starts_with("\tjmp 1f; fld1; 1: # %st "));
         assert_eq!(*fxam, "\tfxam");
-        // The status word is stored in the first output's object.
+        // The status word is stored in the output's object.
         let object = status.strip_prefix("\tfnstsw ").unwrap();
         assert_eq!(*and, format!("\tandw $0x4500, {object}"));
         assert_eq!(*cmp, format!("\tcmpw $0x4100, {object}"));
         let empty = je.strip_prefix("\tje ").unwrap();
         assert!(empty.starts_with(".Lbcc_x87_empty"), "{function}");
-        assert_eq!(*first, format!("\tfstpl {object}"));
-        assert!(second.starts_with("\tfstpt "), "{function}");
+        assert_eq!(*pop, format!("\tfstpl {object}"));
         assert_eq!(*label, format!("{empty}:"));
         assert_eq!(
             x87_around(function),
