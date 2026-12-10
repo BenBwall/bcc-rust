@@ -114,8 +114,13 @@ pub(super) fn run(
                 continue;
             };
             if !report.allow() {
+                draft.place_queued_constants();
                 return changed;
             }
+            // A constant goes ahead of this instruction in the entry block,
+            // so there the walk meets the instruction again and combines
+            // what it became.
+            let again = usize::from(block == Draft::entry());
             let result = draft
                 .inst_result(inst)
                 .expect("a combined instruction has a value");
@@ -130,7 +135,8 @@ pub(super) fn run(
                 },
                 | Rewrite::Inst(data) => draft.replace_inst(inst, data),
                 | Rewrite::Not(value) => {
-                    let one = draft.add_constant(Constant::Int(Type::I1, 1));
+                    let one = draft.queue_constant(Constant::Int(Type::I1, 1));
+                    index -= again;
                     draft.replace_inst(
                         inst,
                         InstData::Binary {
@@ -143,7 +149,8 @@ pub(super) fn run(
                 },
                 | Rewrite::CompareConstant { cond, value, bits } => {
                     let ty = draft.value_type(value);
-                    let constant = draft.add_constant(Constant::Int(ty, bits & ty.mask()));
+                    let constant = draft.queue_constant(Constant::Int(ty, bits & ty.mask()));
+                    index -= again;
                     draft.replace_inst(
                         inst,
                         InstData::IntCompare {
@@ -155,7 +162,8 @@ pub(super) fn run(
                 },
                 | Rewrite::AddConstant { value, bits } => {
                     let ty = draft.value_type(value);
-                    let constant = draft.add_constant(Constant::Int(ty, bits & ty.mask()));
+                    let constant = draft.queue_constant(Constant::Int(ty, bits & ty.mask()));
+                    index -= again;
                     draft.replace_inst(
                         inst,
                         InstData::Binary {
@@ -173,14 +181,9 @@ pub(super) fn run(
                     inside,
                 } => {
                     let ty = draft.value_type(value);
-                    let low = draft.add_constant(Constant::Int(ty, low));
-                    let span = draft.add_constant(Constant::Int(ty, span));
-                    let position = draft
-                        .block(block)
-                        .insts
-                        .iter()
-                        .position(|&other| other == inst)
-                        .expect("the instruction is in its block");
+                    let low = draft.queue_constant(Constant::Int(ty, low));
+                    let span = draft.queue_constant(Constant::Int(ty, span));
+                    let position = index - 1;
                     let offset = draft
                         .add_inst(
                             block,
@@ -209,6 +212,7 @@ pub(super) fn run(
         }
         changed |= combine_branch(draft, block, report);
     }
+    draft.place_queued_constants();
     if changed {
         draft.sweep();
     }
