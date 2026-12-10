@@ -76,7 +76,8 @@ pub(super) struct Frame {
     pub(super) varargs_len:     usize,
     /// Lazily prepared incoming argument areas, owned by this frame.
     pub(super) va_backing:      Option<super::varargs::VaBacking>,
-    /// The frame's `apply_args` block, made on the first use.
+    /// The frame's `apply_args` block: made on the first use, or the copy
+    /// of the block `apply` entered the frame with.
     pub(super) apply_args:      Option<Pointer>,
     /// In a frame `apply` pushed: the caller's result block, which the
     /// frame's return fills.

@@ -454,6 +454,26 @@ block2:
     return v14
 }
 
+function @relay(i64) -> i64 internal {
+block0(v0: i64):
+    v1 = apply_args
+    v2 = iconst.i64 8
+    v3 = func_addr @callee
+    v4 = apply v3, v1, v2
+    apply_return v4
+    unreachable
+}
+
+function @relay_twice(i64) -> i64 internal {
+block0(v0: i64):
+    v1 = apply_args
+    v2 = iconst.i64 8
+    v3 = func_addr @relay
+    v4 = apply v3, v1, v2
+    apply_return v4
+    unreachable
+}
+
 function @main() -> i64 external {
 block0:
     v0 = iconst.i64 3
@@ -471,6 +491,18 @@ fn untyped_calls_forward_registers_and_stack_arguments() {
     // 3 in `%rdi`, 5.0 in `%xmm0`, 9 in `%r9` and 7 on the stack:
     // 3 + 5 + 100 * 9 + 10 * 7, whichever order the callee names them in.
     for target in ["callee", "swapped"] {
+        let text = APPLY.replace("TARGET", target);
+        assert_eq!(returned(&text, "main"), int(978), "{target}");
+    }
+}
+
+/// A function entered through `apply` has the registers and the stack
+/// arguments of the block it was called with, whatever its own signature
+/// names, so its `apply_args` hands all of them on: `@relay` names one
+/// parameter and forwards eight, and `@relay_twice` forwards to it.
+#[test]
+fn untyped_calls_forward_through_any_number_of_forwarders() {
+    for target in ["relay", "relay_twice"] {
         let text = APPLY.replace("TARGET", target);
         assert_eq!(returned(&text, "main"), int(978), "{target}");
     }

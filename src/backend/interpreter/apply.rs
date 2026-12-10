@@ -6,7 +6,8 @@
 //! post-ABI signature. `apply_args` makes the frame's argument block once:
 //! each parameter and variadic argument goes to its register's word, or
 //! into an object standing for the stack arguments, whose address is the
-//! block's first word. `apply` reads each parameter of the callee's own
+//! block's first word. A frame `apply` pushed has the block it was entered
+//! with instead, copied at the call. `apply` reads each parameter of the callee's own
 //! signature from the block the same way and pushes its frame; a variadic
 //! callee's `va_list` areas are the block's register words and the rest of
 //! the stack object. When that frame returns, its result goes to the words
@@ -279,8 +280,21 @@ impl<'ir> Machine<'_, 'ir, '_> {
             self.set(result, RuntimeValue::Ptr(result_block));
         }
         self.push_frame(func, None, None)?;
+        // The callee was entered with the registers the block holds and the
+        // stack arguments it points at, whatever its signature names: its
+        // own `apply_args` gives a copy of them, made here in its frame, so
+        // that a forwarder may forward to a forwarder any number of times.
+        let entered = self.frame_object(u64::from(apply::ARGS_SIZE), block_align())?;
+        self.memory.copy(
+            RuntimeValue::Ptr(entered),
+            RuntimeValue::Ptr(block),
+            RuntimeValue::Int(u128::from(apply::ARGS_SIZE)),
+            WORD,
+            false,
+        )?;
         let frame = self.frames.last_mut().expect("the callee's frame");
         frame.va_backing = backing;
+        frame.apply_args = Some(entered);
         frame.apply_result = Some(result_block);
         Ok(())
     }
