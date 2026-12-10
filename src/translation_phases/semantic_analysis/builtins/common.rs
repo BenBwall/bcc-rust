@@ -785,7 +785,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         argument: &'tu Expression<'tu>,
         name: crate::util::string_cache::StringCacheId,
     ) {
-        let rule = descriptor.arguments[index];
+        // An argument after a variadic builtin's parameters has no rule.
+        let Some(&rule) = descriptor.arguments.get(index) else {
+            return;
+        };
         let ConversionRule::Parameter(pattern) = rule.conversion else {
             return;
         };
@@ -798,8 +801,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         // argument points to a `volatile` or `const` object that the
         // parameter's type does not qualify (`__builtin_prefetch` of a
         // `volatile` array, gcc.c-torture/execute/builtin-prefetch-3.c).
-        let compatible = if matches!(descriptor.operation, CommonBuiltin::Carry(..))
-            || self.pointer_target(ty).is_some()
+        // So does the byte count of `__builtin_apply`, which GCC takes from
+        // a pointer under `-Wint-conversion` as any `size_t` parameter.
+        let compatible = if matches!(
+            descriptor.operation,
+            CommonBuiltin::Carry(..) | CommonBuiltin::Apply
+        ) || self.pointer_target(ty).is_some()
         {
             self.prototype_argument(argument, ty, index, name)
         } else {

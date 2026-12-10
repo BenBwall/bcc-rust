@@ -1622,23 +1622,27 @@ pub(super) const BUILTINS: &[BuiltinDescriptor] = &[
         2,
     ),
     // GCC's "Constructing Function Calls" builtins, typed as GCC 14's
-    // `builtins.def` types them, except that `__builtin_apply_args` takes
-    // no argument here (GCC's prototype is variadic and ignores any).
+    // `builtins.def` types them: `__builtin_apply_args` is `void *(...)`
+    // (`BT_FN_PTR_VAR`), so GCC evaluates any arguments and ignores their
+    // values.
     // GNU extension: GCC manual, "Constructing Calls".
     // <https://gcc.gnu.org/onlinedocs/gcc/Constructing-Calls.html>
-    descriptor(
-        Id::ApplyArgs,
-        "__builtin_apply_args",
-        B::ApplyArgs,
-        Signature {
-            result:     T::Pointer(S::Void, false),
-            parameters: &[],
-            prototype:  true,
-            variadic:   false,
-        },
-        &[],
-        0,
-    ),
+    BuiltinDescriptor {
+        arity: (0, usize::MAX),
+        ..descriptor(
+            Id::ApplyArgs,
+            "__builtin_apply_args",
+            B::ApplyArgs,
+            Signature {
+                result:     T::Pointer(S::Void, false),
+                parameters: &[],
+                prototype:  true,
+                variadic:   true,
+            },
+            &[],
+            0,
+        )
+    },
     descriptor(
         Id::Apply,
         "__builtin_apply",

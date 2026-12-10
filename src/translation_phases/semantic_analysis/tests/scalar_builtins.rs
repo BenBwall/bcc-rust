@@ -860,6 +860,10 @@ fn untyped_call_builtins_are_typed_as_gcc_types_them() {
         .with_compiler_identity(crate::configuration::CompilerIdentity::Gcc);
     for call in [
         "void *a = __builtin_apply_args()",
+        // GCC's prototype is `void *(...)`: arguments are evaluated and
+        // their values ignored.
+        "void *a = __builtin_apply_args(1)",
+        "void *a = __builtin_apply_args(n++, v, target, \"s\", 1.5f)",
         // A function whose parameters no default promotion changes is
         // compatible with `void ()` (C99 §6.7.5.3p15).
         "void *r = __builtin_apply(target, __builtin_apply_args(), 16)",
@@ -892,11 +896,13 @@ fn untyped_call_builtins_are_typed_as_gcc_types_them() {
             "__builtin_return()",
             Some(SemanticErrorKind::InvalidArgumentCount),
         ),
-        // GCC's prototype is variadic and ignores arguments; bcc takes
-        // none.
+        // The byte count converts as any `size_t` argument does: GCC 14
+        // refuses a pointer under `-Wint-conversion`.
         (
-            "__builtin_apply_args(1)",
-            Some(SemanticErrorKind::InvalidArgumentCount),
+            "__builtin_apply(target, q, q)",
+            Some(SemanticErrorKind::PointerConstraint(
+                crate::configuration::DiagnosticGroup::IntConversion,
+            )),
         ),
         // GCC 14 refuses these under `-Wint-conversion` and
         // `-Wincompatible-pointer-types`, whose function pointers have

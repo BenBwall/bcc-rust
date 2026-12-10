@@ -226,6 +226,9 @@ struct Exits {
     any_return:   bool,
     /// The first `return` statement the walk reached.
     live_return:  Option<SourceVectors>,
+    /// The first call of GNU `__builtin_return` the walk reached: a return
+    /// from the function that is no `return` statement.
+    live_apply:   Option<SourceVectors>,
     /// Any `return` with a value, reached or not, which `cl` asks: its
     /// C4716 is for a function without one.
     any_value:    bool,
@@ -1254,14 +1257,26 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 for &argument in arguments {
                     end = self.flow_expression(flow, argument, end);
                 }
-                if !end && self.call_does_not_return(function_expression) {
-                    flow.exits.any_abnormal = true;
+                // GNU `__builtin_return` leaves the function as a `return`
+                // does: GCC's graph gives its block an edge to the exit, so
+                // the function has a return and, where the walk reaches the
+                // call, does return.
+                if self.calls_builtin_return(function_expression) {
+                    flow.exits.any_return = true;
+                    if end && flow.exits.live_apply.is_none() {
+                        flow.exits.live_apply = Some(e.source_vectors);
+                    }
+                    false
+                } else {
+                    if !end && self.call_does_not_return(function_expression) {
+                        flow.exits.any_abnormal = true;
+                    }
+                    end && !self.cfg_call_does_not_return(
+                        flow,
+                        function_expression,
+                        arguments.as_slice(),
+                    )
                 }
-                end && !self.cfg_call_does_not_return(
-                    flow,
-                    function_expression,
-                    arguments.as_slice(),
-                )
             },
             | E::CompoundLiteral { initializer, .. } =>
                 self.flow_initializer(flow, initializer, live),
