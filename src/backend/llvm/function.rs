@@ -214,13 +214,21 @@ impl<'a, 'id, 'm> Emitter<'a, 'id, 'm, '_> {
         }
         // GCC's untyped calls: the argument block is filled here, where the
         // parameters are, and each `apply` gets a result block of its own,
-        // as GCC gives each call (`apply.rs`).
+        // as GCC gives each call (`apply.rs`). The two functions whose
+        // registers LLVM IR cannot name are refused rather than given
+        // other values.
         let mut apply_args = None;
         let mut apply_results = ArenaVec::new_in(self.arena);
         api.position(blocks[entry.index()].ok_or(std::fmt::Error)?);
         for block in body.blocks() {
             for &inst in body.block_insts(block) {
                 match body.inst(inst).opcode() {
+                    | Opcode::ApplyArgs if function.unprototyped =>
+                        return Err(EmitError::ApplyArgsUnprototyped(function.name)),
+                    | Opcode::ApplyReturn
+                        if crate::abi::apply::ResultKind::of(signature)
+                            == crate::abi::apply::ResultKind::None =>
+                        return Err(EmitError::ApplyReturnVoid(function.name)),
                     | Opcode::ApplyArgs if apply_args.is_none() => {
                         let params =
                             body.block_params(entry)

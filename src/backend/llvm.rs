@@ -309,6 +309,25 @@ pub(crate) enum EmitError<'m> {
          x87 inputs of different values in one register"
     )]
     AsmX87Scratch,
+    /// `apply_args` in a function whose C definition has no prototype
+    /// ([`Function::unprototyped`](crate::ir::Function)): a correct call
+    /// may pass it arguments its signature does not name, and LLVM IR can
+    /// read only a function's own parameters, so the block would lack them.
+    #[error(
+        "not yet supported by the LLVM back end: __builtin_apply_args in a function without a \
+         prototype (@{0}), whose callers may pass arguments LLVM IR cannot read; declare its \
+         parameters in a prototype or compile with --backend=native"
+    )]
+    ApplyArgsUnprototyped(&'m str),
+    /// `apply_return` in a function that returns nothing: LLVM IR returns
+    /// only a value of the function's own type, so the registers of the
+    /// block, which may hold any callee's result, would not be reloaded.
+    #[error(
+        "not yet supported by the LLVM back end: __builtin_return in a function returning void \
+         (@{0}), whose return LLVM IR gives no registers; declare the result type the block \
+         holds or compile with --backend=native"
+    )]
+    ApplyReturnVoid(&'m str),
     /// Two relocations of a global share bytes; the verifier only checks
     /// that each fits.
     #[error("@{global}: the relocations at offsets {first} and {second} overlap")]

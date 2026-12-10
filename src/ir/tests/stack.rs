@@ -268,6 +268,12 @@ block0(v0: i64, v1: f64, v2: i64, v3: i64, v4: i64, v5: i64, v6: i64, v7: i64):
         // The routine, once, and its hidden declaration.
         "module asm\n",
         "    \"__bcc_builtin_apply:\"\n",
+        // In a COMDAT group of its own, so a link of several objects
+        // keeps one copy of the code.
+        "    \"\\09.pushsection \
+         .text.__bcc_builtin_apply,\\22axG\\22,@progbits,__bcc_builtin_apply,comdat\"\n",
+        "    \"\\09.weak\\09__bcc_builtin_apply\"\n",
+        "    \"\\09.hidden\\09__bcc_builtin_apply\"\n",
         "    \"\\09callq\\09*%r11\"\n",
         "declare hidden ptr @__bcc_builtin_apply(ptr, ptr, i64, ptr)",
         // The block: cleared, the register parameters at GCC's offsets
@@ -297,4 +303,63 @@ block0(v0: i64, v1: f64, v2: i64, v3: i64, v4: i64, v5: i64, v6: i64, v7: i64):
         "{llvm}"
     );
     assert!(!llvm.contains("fake.use(i64 %v6)"), "{llvm}");
+}
+
+/// LLVM IR names only a function's own parameters and returns only a value
+/// of its own type, so the LLVM back end refuses by name the two functions
+/// whose blocks it could not make what GCC and the native back end make
+/// them: an `apply_args` in a function defined without a prototype
+/// (`unprototyped`, which a caller may pass anything), and an
+/// `apply_return` in a function that returns nothing.
+/// GNU extension: GCC manual, "Constructing Calls".
+#[test]
+fn llvm_refuses_the_untyped_calls_it_cannot_keep_faithful() {
+    use crate::backend::llvm::EmitError;
+    let unprototyped = "function @wrap() -> i64 internal unprototyped {
+block0:
+    v0 = apply_args
+    v1 = iconst.i64 0
+    return v1
+}
+";
+    let void = "function @leave(ptr) internal {
+block0(v0: ptr):
+    apply_return v0
+    unreachable
+}
+";
+    for text in [unprototyped, void] {
+        assert_round_trip(text);
+        assert_eq!(verify_text(text), Vec::<String>::new());
+    }
+    let emit = |text: &str| {
+        let arena = Bump::new();
+        let module = parse(&arena, text);
+        let mut llvm = String::new();
+        crate::backend::llvm::emit_module(&module, crate::target::Target::LinuxGnu, &mut llvm)
+            .map_err(|error| error.to_string())
+    };
+    assert_eq!(
+        emit(unprototyped),
+        Err(EmitError::ApplyArgsUnprototyped("wrap").to_string())
+    );
+    assert_eq!(
+        emit(void),
+        Err(EmitError::ApplyReturnVoid("leave").to_string())
+    );
+    assert!(
+        emit(unprototyped).unwrap_err().starts_with(
+            "not yet supported by the LLVM back end: __builtin_apply_args in a function without \
+             a prototype (@wrap)"
+        )
+    );
+    assert!(emit(void).unwrap_err().starts_with(
+        "not yet supported by the LLVM back end: __builtin_return in a function returning void \
+         (@leave)"
+    ));
+    // With a prototype, and with a result, both are emitted.
+    assert_eq!(emit(&unprototyped.replace(" unprototyped", "")), Ok(()));
+    let typed = void
+        .replace("(ptr) internal", "(ptr) -> f64 internal");
+    assert_eq!(emit(&typed), Ok(()));
 }

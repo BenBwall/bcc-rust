@@ -175,6 +175,7 @@ impl<'ir> Module<'ir> {
             attributes: SymbolAttributes::default(),
             align: None,
             returns_twice: false,
+            unprototyped: false,
             inlining: InlineControl::Default,
             no_stack_protector: false,
             no_instrument: false,

@@ -230,6 +230,9 @@ impl<'ir> Module<'ir> {
             if function.returns_twice {
                 f.write_str(" returns_twice")?;
             }
+            if function.unprototyped {
+                f.write_str(" unprototyped")?;
+            }
             if let Some(keyword) = function.inlining.keyword() {
                 write!(f, " {keyword}")?;
             }
