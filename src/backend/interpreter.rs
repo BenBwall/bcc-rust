@@ -35,6 +35,7 @@
 //!   blocks; `execute.rs` dispatches one instruction, and `intrinsics.rs`
 //!   computes the named x86 instructions; `varargs.rs` implements `va_start`,
 //!   `va_arg`, `va_copy` and `va_end`; `nonlocal.rs` `setjmp` and `longjmp`;
+//!   `apply.rs` GCC's untyped calls (`apply_args`, `apply`, `apply_return`);
 //!   `callbacks.rs` `qsort` and `bsearch`, which call back into the program;
 //!   `signals.rs` `raise` and `abort`, which enter the program's handlers.
 //!   `main.rs` supplies writable arguments for hosted C entry; `startup.rs`
@@ -58,6 +59,7 @@
 //! storage.
 
 // Execution
+mod apply;
 pub(crate) mod callbacks;
 mod execute;
 pub(crate) mod exit;

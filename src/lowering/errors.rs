@@ -81,6 +81,14 @@ pub(crate) enum LoweringErrorKind {
     /// after a callee's named parameters. GCC reports the same error.
     /// GNU extension: GCC manual, "Constructing Calls".
     InvalidArgumentPack(bool),
+    /// An emitted `always_inline` function (this is its name) calls
+    /// `__builtin_apply_args` or `__builtin_return`, which read and reload
+    /// the registers of its own activation, so no call of it can be
+    /// expanded. GCC reports the same error at the function's name
+    /// (`inline_forbidden_p_stmt` in `tree-inline.cc`).
+    /// GNU extension: GCC manual, "Constructing Calls" and "Common Function
+    /// Attributes", `always_inline`.
+    NeverInlined(StringCacheId),
     /// A direct call of `always_inline` function `inlined` from function
     /// `calling`, which lacks its feature `feature`, as both compilers refuse
     /// it. GNU extension: GCC manual, "x86 Function Attributes", `target`.
@@ -197,6 +205,10 @@ pub(crate) enum Construct {
     /// not in memory (an outer frame address there is null, as in Clang).
     /// GNU extension: GCC manual, "Return Address".
     OuterFrameTarget,
+    /// `__builtin_apply_args`, `__builtin_apply` or `__builtin_return` where
+    /// the blocks' register layout is not implemented: anything but System
+    /// V x86-64. GNU extension: GCC manual, "Constructing Calls".
+    ApplyTarget,
     /// `__builtin_frame_address` or `__builtin_return_address` above level
     /// 65535, which Clang refuses; GCC takes the level and unrolls the walk.
     OuterFrameLevel,
@@ -301,6 +313,9 @@ impl Construct {
             | Self::OuterFrameTarget =>
                 "__builtin_frame_address and __builtin_return_address above level 0 on this \
                  target, whose frames no frame-pointer chain links",
+            | Self::ApplyTarget =>
+                "__builtin_apply_args, __builtin_apply and __builtin_return on this target: only \
+                 the System V x86-64 argument and result registers are implemented",
             | Self::OuterFrameLevel =>
                 "__builtin_frame_address and __builtin_return_address above level 65535",
             | Self::Builtin => "this builtin",
@@ -372,6 +387,8 @@ impl LoweringErrorKind {
             | Self::InvalidFileScopeAsm(fault) => fault.message(),
             | Self::InvalidArgumentPack(false) => "invalid use of '__builtin_va_arg_pack ()'",
             | Self::InvalidArgumentPack(true) => "invalid use of '__builtin_va_arg_pack_len ()'",
+            | Self::NeverInlined(_) =>
+                "an always_inline function uses '__builtin_return' or '__builtin_apply_args'",
             | Self::TargetFeature { .. } =>
                 "an always_inline function needs a target feature the calling function lacks",
             | Self::BuiltinFeature { .. } =>
@@ -408,6 +425,12 @@ impl ToDiagnostic for LoweringError {
                 arena,
                 "{}: a builtin this compiler does not know",
                 self.kind.message()
+            ),
+            | LoweringErrorKind::NeverInlined(function) => format_in!(
+                arena,
+                "function '{}' can never be inlined because it uses '__builtin_return' or \
+                 '__builtin_apply_args'",
+                context.string_cache.at(function)
             ),
             | LoweringErrorKind::TargetFeature {
                 inlined,
@@ -488,6 +511,11 @@ impl ToDiagnostic for LoweringError {
             | LoweringErrorKind::BuiltinFeature { .. } => explanation
                 .label("called here")
                 .note("a function may use only the instructions its target features allow"),
+            | LoweringErrorKind::NeverInlined(_) =>
+                explanation.label("declared always_inline").note(
+                    "the builtins read and reload the registers of the function's own call, which \
+                     a copy expanded into a caller does not have",
+                ),
             | LoweringErrorKind::InvalidArgumentPack(_) => explanation
                 .label("no call supplies the anonymous arguments here")
                 .note(

@@ -201,6 +201,16 @@ impl<'ir> Body<'ir> {
             })
     }
 
+    /// Whether any instruction of the body has one of `opcodes`: a back
+    /// end asks before it lays out a frame for `apply_args`, say.
+    pub(crate) fn uses_opcode(&self, opcodes: &[super::Opcode]) -> bool {
+        self.blocks().any(|block| {
+            self.block_insts(block)
+                .iter()
+                .any(|&inst| opcodes.contains(&self.insts[inst].opcode()))
+        })
+    }
+
     pub(crate) fn value_list(&self, list: ValueList) -> &[Value] {
         let start = list.0 as usize;
         let len = self.pool[start].index();
@@ -290,8 +300,9 @@ impl<'ir> Body<'ir> {
             | InstData::IntCompare { args, .. }
             | InstData::FloatCompare { args, .. }
             | InstData::Store { args, .. } => args.into_iter().for_each(visit),
-            | InstData::Select { args, .. } | InstData::MemoryRange { args, .. } =>
-                args.into_iter().for_each(visit),
+            | InstData::Select { args, .. }
+            | InstData::MemoryRange { args, .. }
+            | InstData::Apply { args } => args.into_iter().for_each(visit),
             | InstData::Unary { arg: value, .. }
             | InstData::Load { addr: value, .. }
             | InstData::ObjectSize { ptr: value, .. }

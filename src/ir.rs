@@ -271,6 +271,10 @@ pub(crate) struct Module<'ir> {
 
 /// A function of a module. It is defined if it has a body.
 #[derive(Debug)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Each flag is an independent fact about the function."
+)]
 pub(crate) struct Function<'ir> {
     pub(crate) name:               &'ir str,
     pub(crate) signature:          SigId,
@@ -288,6 +292,16 @@ pub(crate) struct Function<'ir> {
     /// spill slot of its own. C99: §7.13.2.1 paragraph 4, p. 244; PDF p.
     /// 256.
     pub(crate) returns_twice:      bool,
+    /// The function has an `apply_args` and its C definition no prototype
+    /// (an old-style `()` or identifier list), so a correct call may pass
+    /// it arguments the signature does not name, in registers only the
+    /// machine knows. The native back end saves the registers themselves;
+    /// the LLVM back end, which fills the block from the signature's
+    /// parameters, refuses the function. Lowering records the fact only
+    /// beside an `apply_args`, the one operation that reads such arguments.
+    /// C99: §6.5.2.2 paragraph 6, p. 71; PDF p. 83.
+    /// GNU extension: GCC manual, "Constructing Calls".
+    pub(crate) unprototyped:       bool,
     /// Whether calls may, must or must not be expanded inline.
     pub(crate) inlining:           InlineControl,
     /// GNU `no_stack_protector`: no stack protector, whatever the options ask.

@@ -2380,3 +2380,62 @@ block1(v3: i32):
         );
     });
 }
+
+/// GCC's untyped calls with the registers themselves: the entry saves
+/// every argument register, `%rax` and the address of the stack arguments
+/// before anything else; `apply` copies the stack bytes below a moved
+/// `%rsp`, reloads the registers, sets `%al` and calls, then stores both
+/// x87 results and `%xmm0`/`%xmm1`; `apply_return` reloads `%rax`, `%rdx`,
+/// `%xmm0` and `%xmm1`, and `%st(0)` only in a function returning `long
+/// double`. Other conventions are refused.
+/// GNU extension: GCC manual, "Constructing Calls".
+#[test]
+fn untyped_calls_save_and_reload_the_registers_themselves() {
+    let ir = "abi lowered
+function @callee(i64) -> i64 external
+function @f(i64, f64) -> RESULT external {
+block0(v0: i64, v1: f64):
+    v2 = apply_args
+    v3 = func_addr @callee
+    v4 = iconst.i64 16
+    v5 = apply v3, v2, v4
+    apply_return v5
+    unreachable
+}
+";
+    let text = assembly(&ir.replace("RESULT", "i64"), Target::LinuxGnu);
+    let f = function_text(&text, "f");
+    // The frame is addressed from `%rbp`, since `apply` moves `%rsp`.
+    assert!(f.contains("\tmovq\t%rsp, %rbp\n"), "{f}");
+    let saves = f.find("\tmovq\t%rdi, ").expect(f);
+    let call = f.find("\tcallq\t*").expect(f);
+    assert!(saves < call, "{f}");
+    for saved in [
+        "\tmovq\t%rsi, ",
+        "\tmovq\t%rdx, ",
+        "\tmovq\t%rcx, ",
+        "\tmovq\t%r8, ",
+        "\tmovq\t%r9, ",
+        "\tmovq\t%rax, ",
+        "\tmovups\t%xmm0, ",
+        "\tmovups\t%xmm7, ",
+    ] {
+        assert!(f[..call].contains(saved), "{saved}: {f}");
+    }
+    for step in ["\trep movsb\n", "\tmovl\t$8, %eax\n\tcallq\t*"] {
+        assert!(f.contains(step), "{step}: {f}");
+    }
+    let after = &f[call..];
+    assert_eq!(after.matches("\tfstpt\t").count(), 2, "{f}");
+    assert_eq!(after.matches("\tfldt\t").count(), 0, "{f}");
+    for reload in ["), %rax\n", "), %rdx\n", "), %xmm0\n", "), %xmm1\n"] {
+        assert!(after.contains(reload), "{reload}: {f}");
+    }
+    let text = assembly(&ir.replace("RESULT", "f80"), Target::LinuxGnu);
+    let f = function_text(&text, "f");
+    assert_eq!(f.matches("\tfldt\t").count(), 1, "{f}");
+    for target in [Target::WindowsGnu, Target::WindowsMsvc] {
+        let message = refusal(&ir.replace("RESULT", "i64"), target);
+        assert!(message.contains("`apply_args` instruction"), "{message}");
+    }
+}

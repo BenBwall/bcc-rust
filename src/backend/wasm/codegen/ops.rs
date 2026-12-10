@@ -123,6 +123,7 @@ impl Codegen<'_, '_, '_, '_, '_> {
                 self.indirect_call(sig, args, result);
             },
             | InstData::InlineAsm { .. } => self.refuse("inline assembly"),
+            | InstData::Apply { .. } => self.refuse("__builtin_apply"),
             | InstData::Intrinsic {
                 intrinsic, args, ..
             } => match super::calls::powi_routine(intrinsic) {
@@ -175,6 +176,8 @@ impl Codegen<'_, '_, '_, '_, '_> {
                 self.refuse("__builtin_return_address (WebAssembly code has no addresses)"),
             | Opcode::ReadTimestamp => self.refuse("reading the time-stamp counter"),
             | Opcode::SjljSetjmp => self.refuse("__builtin_setjmp"),
+            // ABI lowering refuses these first.
+            | Opcode::ApplyArgs => self.refuse("__builtin_apply_args"),
             | _ => {
                 self.zero(ty);
                 self.store_result(result);
@@ -567,6 +570,10 @@ impl Codegen<'_, '_, '_, '_, '_> {
             },
             | Opcode::SjljLongjmp => {
                 self.refuse("__builtin_longjmp");
+                return;
+            },
+            | Opcode::ApplyReturn => {
+                self.refuse("__builtin_return");
                 return;
             },
             | Opcode::AdjustTrampoline => {
