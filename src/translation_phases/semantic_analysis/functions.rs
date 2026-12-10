@@ -912,16 +912,25 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 self.function_records[function].va_arg_pack = true;
             }
         }
+        self.global_register_warnings();
         let mut entities = ArenaVec::new_in(self.scratch);
         entities.extend(self.functions.entities.values().copied());
         entities.sort_unstable_by_key(|entity| entity.latest);
         for mut entity in entities {
             let index = entity.latest;
             let b = self.bindings[index];
+            // GNU: a global register variable is a register, which no
+            // declaration defines.
+            let register = b.linkage != Linkage::None
+                && self
+                    .global_registers
+                    .iter()
+                    .any(|variable| variable.name == b.name.name);
             if entity.definition.is_none()
                 && entity.tentative.is_some()
                 && !matches!(self.types.nodes[b.ty.index], TypeKind::Scalar(Scalar::Void))
                 && !self.declares_alias(b.name.name)
+                && !register
             {
                 let mut ty = b.ty;
                 let refused = b.linkage == Linkage::Internal

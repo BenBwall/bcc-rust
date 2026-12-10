@@ -328,6 +328,13 @@ pub(crate) fn analyze<'tu>(
             ));
     let unit_arena = analyzer.types.tu;
     let symbol_requests = analyzer.symbol_requests;
+    let mut global_registers = ArenaVec::new_in(&scratch);
+    global_registers.extend(
+        analyzer
+            .global_registers
+            .iter()
+            .map(|variable| (variable.name, variable.register)),
+    );
     let mut optional_local_bindings = ArenaMap::with_hasher_in(FxBuildHasher, unit_arena);
     for (&scope, &()) in &analyzer.functions.optional_local_bindings {
         _ = optional_local_bindings.insert(scope, ());
@@ -373,7 +380,14 @@ pub(crate) fn analyze<'tu>(
         union_cast_members: analyzer.union_cast_members,
         errors: analyzer.error_diagnostics,
     };
-    result.entities = EntityFacts::retain(context, &result, &scratch, unit_arena, &symbol_requests);
+    result.entities = EntityFacts::retain(
+        context,
+        &result,
+        &scratch,
+        unit_arena,
+        &symbol_requests,
+        &global_registers,
+    );
     initializers::bss::check(context, &mut result, &scratch);
     result
 }
@@ -2492,6 +2506,9 @@ struct Analyzer<'a, 'tu, 's> {
     cl_initializers:         ArenaVec<'s, cl_warnings::ClFinding<'s>>,
     /// The general register each GNU local register variable names.
     register_variables:      ArenaMap<'s, usize, u8>,
+    /// The register of each GNU global register variable, by the
+    /// variable's name, in declaration order.
+    global_registers:        ArenaVec<'s, global_registers::GlobalRegister>,
     ice_operands:            ArenaMap<'s, (usize, bool), bool>,
     functions:               functions::State<'tu, 's>,
     parameter_notes:         parameter_notes::State<'s>,

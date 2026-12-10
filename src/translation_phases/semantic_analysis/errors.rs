@@ -270,6 +270,23 @@ pub(crate) enum SemanticErrorKind {
     InaccessibleRegister,
     /// GCC: a local register variable's register cannot hold a variable.
     RegisterNotGeneral,
+    /// GCC: a global register variable has an initializer.
+    /// GNU extension: GCC manual, "Global Register Variables".
+    GlobalRegisterInitializer,
+    /// GCC: a global register variable names an x87 stack register.
+    GlobalRegisterStack,
+    /// GCC's warning for a global register variable in a register a call
+    /// may change.
+    GlobalRegisterCallClobbered,
+    /// GCC's warning for a register two global register variables name.
+    GlobalRegisterShared,
+    /// Clang: a global register variable's register is one the target
+    /// allocates; x86-64 reserves only the stack and frame pointers.
+    GlobalRegisterUnsuitable,
+    /// Clang: a global register variable is no integer or pointer.
+    GlobalRegisterType,
+    /// Clang: a global register variable's size is not its register's.
+    GlobalRegisterSize,
     /// C99: §6.9.1p3, p. 141; PDF p. 153.
     IncompleteFunctionReturn,
     /// C99: §6.9.1p5-6, p. 141; PDF p. 153.
@@ -1427,6 +1444,13 @@ impl SemanticErrorKind {
             | Self::InvalidRegisterName | Self::UnknownRegisterName => "not a register name",
             | Self::InaccessibleRegister => "not accessible on this target",
             | Self::RegisterNotGeneral => "not a register a variable can live in",
+            | Self::GlobalRegisterInitializer => "a register has no initial value",
+            | Self::GlobalRegisterStack => "an x87 stack register",
+            | Self::GlobalRegisterCallClobbered => "a call may change this register",
+            | Self::GlobalRegisterShared => "another variable has this register",
+            | Self::GlobalRegisterUnsuitable => "not a reserved register",
+            | Self::GlobalRegisterType => "not an integer or a pointer",
+            | Self::GlobalRegisterSize => "not the size of the register",
             | Self::IncompleteFunctionReturn => "incomplete return type",
             | Self::InvalidDefinitionParameterList => "invalid parameter list for a definition",
             | Self::UnnamedDefinitionParameter => "parameter has no name",
@@ -2173,6 +2197,39 @@ impl SemanticErrorKind {
                 "the register specified for the variable is not general enough to be used as a \
                  register variable",
                 "GNU local register variables: the flags hold no variable",
+            ),
+            | Self::GlobalRegisterInitializer => (
+                "global register variable has initial value",
+                "GNU global register variables: the variable is the register, which nothing \
+                 initializes before the program starts",
+            ),
+            | Self::GlobalRegisterStack => (
+                "stack register used for global register variable",
+                "GNU global register variables: the x87 registers form a stack and hold no \
+                 variable",
+            ),
+            | Self::GlobalRegisterCallClobbered => (
+                "call-clobbered register used for global register variable",
+                "GNU global register variables: a function compiled without the declaration may \
+                 change a register its calling convention does not preserve",
+            ),
+            | Self::GlobalRegisterShared => (
+                "register used for multiple global register variables",
+                "GNU global register variables: the variables are one register and share its \
+                 value",
+            ),
+            | Self::GlobalRegisterUnsuitable => (
+                "register unsuitable for global register variables on this target",
+                "Clang takes only a register the target never allocates: `rsp`, `esp`, `rbp` or \
+                 `ebp` on x86-64",
+            ),
+            | Self::GlobalRegisterType => (
+                "unsupported type for named register variable",
+                "Clang: a global register variable is an integer or a pointer",
+            ),
+            | Self::GlobalRegisterSize => (
+                "size of register does not match variable size",
+                "Clang: a global register variable has the size of its register",
             ),
             | Self::NestedFunctionStorage => (
                 "invalid storage class in nested function definition",
@@ -4217,6 +4274,8 @@ impl GetSeverity for SemanticError {
             SemanticErrorKind::ImplicitLibraryFunction(_)
                 | SemanticErrorKind::QualifiedFunction
                 | SemanticErrorKind::TentativeArrayAssumedOne
+                | SemanticErrorKind::GlobalRegisterCallClobbered
+                | SemanticErrorKind::GlobalRegisterShared
                 | SemanticErrorKind::UnusedStaticFunction
                 | SemanticErrorKind::PragmaPackMalformed
                 | SemanticErrorKind::PragmaPackPopEmpty
