@@ -2163,6 +2163,14 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 | Operand::Place(Place::Memory(address)) => Operand::Value(address),
                 | Operand::Place(Place::Function(func)) =>
                     Operand::Value(self.nested_address(func, source)?),
+                // Semantic analysis rejects the address of a register
+                // variable it knows; a global one's declaration may
+                // follow the expression.
+                | Operand::Place(Place::Register(_) | Place::StackPointer) =>
+                    return Err(LoweringError::unsupported(
+                        Construct::RegisterVariableAddress,
+                        source,
+                    )),
                 | _ =>
                     return Err(LoweringError::missing(
                         "an address operand is not in memory",

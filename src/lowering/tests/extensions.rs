@@ -783,3 +783,28 @@ fn a_nonlocal_goto_carries_the_global_registers() {
         "{text}"
     );
 }
+
+/// An address of a global register variable taken before the declaration
+/// that names its register, which semantic analysis cannot reject yet, is
+/// refused by name (GCC 13.3 reports an internal error): no global and no
+/// relocation stands in for the register.
+#[test]
+fn an_early_address_of_a_global_register_variable_is_refused() {
+    use crate::configuration::{
+        CompilerConfiguration,
+        CompilerIdentity,
+    };
+    let gcc = CompilerConfiguration::default().with_compiler_identity(CompilerIdentity::Gcc);
+    for source in [
+        "extern long x; long *p = &x; register long x __asm__(\"r12\");",
+        "extern long x; long *f(void) { return &x; } register long x __asm__(\"r12\");",
+    ] {
+        let errors = lower_with(source, gcc).expect_err(source);
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.contains("the address of a global register variable")),
+            "{source}: {errors:?}"
+        );
+    }
+}

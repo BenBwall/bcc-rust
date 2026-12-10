@@ -170,6 +170,9 @@ pub(crate) enum Construct {
     GlobalRegisterVariable,
     /// An interrupt handler with variable arguments.
     VariadicHandler,
+    /// The address of a GNU global register variable, taken before the
+    /// declaration that gives the variable its register.
+    RegisterVariableAddress,
     /// An `asm` operand that is a GNU local register variable whose
     /// register its constraint cannot take or lowering cannot place it in.
     RegisterVariableOperand,
@@ -295,6 +298,9 @@ impl Construct {
                 "a global register variable other than an integer or a pointer in %rbx or %r12 to \
                  %r15 on x86-64, or one read from %rsp",
             | Self::VariadicHandler => "an interrupt service routine with variable arguments",
+            | Self::RegisterVariableAddress =>
+                "the address of a global register variable, taken before the declaration that \
+                 names its register",
             | Self::RegisterVariableOperand =>
                 "an asm operand in this local register variable's register",
             | Self::FileScopeAssembly =>

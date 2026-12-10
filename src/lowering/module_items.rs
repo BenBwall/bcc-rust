@@ -1423,6 +1423,14 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
             return self.weak_object(binding, weakref);
         }
         let data = self.sema.bindings[binding];
+        // A global register variable has no object: only an address taken
+        // before the declaration that names its register reaches here
+        // (GCC 13.3 reports an internal error for one).
+        if self.sema.entities.global_register(data).is_some() {
+            return Err(LoweringErrorKind::Unsupported(
+                Construct::RegisterVariableAddress,
+            ));
+        }
         if data.linkage == Linkage::Internal && !self.reachable.contains(&binding) {
             return Err(LoweringErrorKind::MissingFact(
                 "lowering referenced an omitted internal object",
