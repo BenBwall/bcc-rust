@@ -746,7 +746,7 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
                 };
                 let dead = api.block(
                     self.function,
-                    api.name(&format_in!(self.emitter.arena, "{inst}.after")),
+                    api.name(format_in!(self.emitter.arena, "{inst}.after")),
                 );
                 api.position(dead);
                 returned
