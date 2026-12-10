@@ -16,7 +16,9 @@
 //! stack pointer, as for a local register variable. It refuses the others
 //! by name: GCC only warns for a register a call may change, but every
 //! function of the program would have to leave it alone, the C library's
-//! included.
+//! included. It also refuses, at its declaration, a local register
+//! variable in a register the unit fixes: GCC keeps both variables in the
+//! register, and a local here is a value of its own.
 //!
 //! GNU extension: GCC manual, "Global Register Variables".
 //! <https://gcc.gnu.org/onlinedocs/gcc/Global-Register-Variables.html>
@@ -77,6 +79,20 @@ impl Unit<'_, '_, '_> {
                 )),
             }
         }
+        // A local register variable in a fixed register would be the
+        // register too (GCC keeps both variables in it), which lowering
+        // does not implement: its locals are values of their own.
+        let fixed = self.module.fixed_registers();
+        for &(binding, register) in self.sema.entities.register_variables {
+            if let RegisterVariable::General(register) = register
+                && fixed.contains(register)
+            {
+                errors.push(LoweringError::unsupported(
+                    Construct::SharedRegisterVariable,
+                    self.sema.bindings[binding].name.source_vectors,
+                ));
+            }
+        }
     }
 
     /// Where a global register variable of type `ty` in `register` is, or
@@ -113,38 +129,6 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
         self.unit
             .global_register(register, ty)
             .ok_or_else(|| LoweringError::unsupported(Construct::GlobalRegisterVariable, source))
-    }
-
-    /// The register a GNU local register variable shares with a global
-    /// register variable of the unit, if `binding` is one: GCC keeps both
-    /// in the register, so each reads what the other was assigned (GCC 13.3
-    /// at `-O0` and `-O2`). One of a type the register cannot hold is
-    /// refused.
-    /// GNU extension: GCC manual, "Local Register Variables".
-    pub(super) fn shared_register(
-        &self,
-        binding: usize,
-        source: SourceVectors,
-    ) -> Result<Option<u8>, LoweringError> {
-        let Some(RegisterVariable::General(register)) =
-            self.unit.sema.entities.register_variable(binding)
-        else {
-            return Ok(None);
-        };
-        if !self.unit.module.fixed_registers().contains(register) {
-            return Ok(None);
-        }
-        let ty = self.unit.sema.bindings[binding].ty;
-        match self
-            .unit
-            .global_register(RegisterVariable::General(register), ty)
-        {
-            | Some(Place::Register(register)) => Ok(Some(register)),
-            | _ => Err(LoweringError::unsupported(
-                Construct::SharedRegisterVariable,
-                source,
-            )),
-        }
     }
 
     /// The value of a register variable of representation `representation`

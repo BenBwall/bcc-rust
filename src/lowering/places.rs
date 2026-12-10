@@ -97,7 +97,6 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 | _ => match self.locals.get(&binding).copied() {
                     | Some(Local::Variable(var)) => Place::Variable(var),
                     | Some(Local::StackPointer) => Place::StackPointer,
-                    | Some(Local::Register(register)) => Place::Register(register),
                     | Some(Local::Slot(slot)) =>
                         Place::Memory(self.inst(InstData::StackAddr { slot }, Type::Ptr)),
                     | Some(Local::Address(address)) => Place::Memory(address),
@@ -144,10 +143,6 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             self.unit.sema.entities.register_variable(binding),
             Some(RegisterVariable::General(4))
         ) && matches!(representation.value_type(), Some(Type::Ptr | Type::I64));
-        if let Some(register) = self.shared_register(binding, source)? {
-            _ = self.locals.insert(binding, Local::Register(register));
-            return Ok(Local::Register(register));
-        }
         let local = match representation.value_type() {
             | _ if stack_pointer => Local::StackPointer,
             | Some(value_type)
@@ -196,7 +191,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             let address = match local {
                 | Local::Slot(slot) => Some(self.inst(InstData::StackAddr { slot }, Type::Ptr)),
                 | Local::Address(address) => Some(address),
-                | Local::Variable(_) | Local::StackPointer | Local::Register(_) => None,
+                | Local::Variable(_) | Local::StackPointer => None,
             };
             if let Some(address) = address {
                 self.escape_for_setjmp(address, ty);

@@ -789,8 +789,7 @@ fn a_nonlocal_goto_carries_the_global_registers() {
 /// register alone; a constraint that excludes the register takes a copy.
 /// A fixed register a constraint names for another value is borrowed:
 /// read before the statement and written back after it, also with goto
-/// labels, as GCC 13.3 keeps the variable's value. A local register
-/// variable in the register is the same register.
+/// labels, as GCC 13.3 keeps the variable's value.
 /// GNU extension: GCC manual, "Global Register Variables".
 #[test]
 fn asm_operands_respect_the_global_registers() {
@@ -848,30 +847,70 @@ fn asm_operands_respect_the_global_registers() {
     // A clobber is the template's own assignment: nothing is restored.
     let clobbered = function("__asm__ volatile(\"mov $11, %%rbx\" : : : \"rbx\");");
     assert!(!clobbered.contains("x86.write_register"), "{clobbered}");
-    // The local variable shares the register with the global one.
-    let shared = function(
-        "register long t __asm__(\"r12\") = in; t = t + 1;
-         __asm__(\"incq %0\" : \"+r\"(t)); out = t;",
-    );
-    assert!(shared.contains("out \"{r12}\" i64"), "{shared}");
-    assert_eq!(
-        shared.matches("x86.write_register 12").count(),
-        3,
-        "{shared}"
-    );
-    assert!(!shared.contains("x86.read_register 3"), "{shared}");
-    let errors = lower_with(
-        "register long y __asm__(\"r12\");
-         double f(void) { register double t __asm__(\"r12\") = 1; return t; }",
+    // Inputs that are the variable twice are one read of the register.
+    let twice = function("__asm__(\"leaq (%1,%2), %0\" : \"=r\"(out) : \"r\"(y), \"r\"(y));");
+    assert_eq!(twice.matches("in \"{r12}\" i64").count(), 2, "{twice}");
+    let operands = twice.split("asm ").nth(1).expect("the statement");
+    let line = operands.lines().next().expect("the statement");
+    let values: Vec<&str> = line
+        .split("in \"{r12}\" i64 ")
+        .skip(1)
+        .map(|rest| rest.split([',', ')']).next().unwrap_or_default())
+        .collect();
+    assert_eq!(values[0], values[1], "{twice}");
+    // The declaration that names the register may follow the statement:
+    // the completed facts bind the operand.
+    let late = lower_with(
+        "extern long y;
+         void f(void) { __asm__(\"incq %0\" : \"+r\"(y)); }
+         register long y __asm__(\"r12\");",
         gcc,
     )
-    .expect_err("a floating local in a fixed register");
+    .unwrap();
     assert!(
-        errors
-            .iter()
-            .any(|error| error.contains("a local register variable other than an integer")),
-        "{errors:?}"
+        late.contains("out \"{r12}\" i64") && !late.contains("out \"r\""),
+        "{late}"
     );
+}
+
+/// A local register variable in a register a global register variable
+/// fixes is refused at its declaration, used or not and of any type: GCC
+/// keeps both in the register, which lowering does not implement. One in
+/// a register no global variable fixes stays a local value.
+/// GNU extension: GCC manual, "Local Register Variables".
+#[test]
+fn a_local_in_a_global_register_variable_s_register_is_refused() {
+    use crate::configuration::{
+        CompilerConfiguration,
+        CompilerIdentity,
+    };
+    let gcc = CompilerConfiguration::default().with_compiler_identity(CompilerIdentity::Gcc);
+    for body in [
+        "register long t __asm__(\"r12\") = in; return t;",
+        "register unsigned char t __asm__(\"r12\") = 0; __asm__(\"incb %0\" : \"+r\"(t)); return \
+         t;",
+        "register double t __asm__(\"r12\") = 1; return (long)t;",
+        "register long t __asm__(\"r12\"); return in;",
+        "register long t __asm__(\"r12\") = in; long g(void) { return t; } return g();",
+    ] {
+        let source = format!("register long y __asm__(\"r12\"); long f(long in) {{ {body} }}");
+        let errors = lower_with(&source, gcc).expect_err(body);
+        assert!(
+            errors.iter().any(|error| error.contains(
+                "a local register variable in the register of a global register variable"
+            )),
+            "{body}: {errors:?}"
+        );
+    }
+    let other = lower_with(
+        "register long y __asm__(\"r12\");
+         long f(long in) { register long t __asm__(\"r13\") = in; __asm__(\"incq %0\" : \
+         \"+r\"(t)); return t; }",
+        gcc,
+    )
+    .unwrap();
+    assert!(other.contains("out \"{r13}\" i64"), "{other}");
+    assert!(!other.contains("x86.write_register 13"), "{other}");
 }
 
 /// An address of a global register variable taken before the declaration
@@ -888,6 +927,9 @@ fn an_early_address_of_a_global_register_variable_is_refused() {
     for source in [
         "extern long x; long *p = &x; register long x __asm__(\"r12\");",
         "extern long x; long *f(void) { return &x; } register long x __asm__(\"r12\");",
+        // A memory operand takes the address.
+        "extern long x; void f(void) { __asm__(\"incq %0\" : \"+m\"(x)); } register long x \
+         __asm__(\"r12\");",
     ] {
         let errors = lower_with(source, gcc).expect_err(source);
         assert!(

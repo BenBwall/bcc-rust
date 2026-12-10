@@ -702,7 +702,7 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
             )? {
                 | Local::Slot(slot) => self.inst(InstData::StackAddr { slot }, Type::Ptr),
                 | Local::Address(address) => address,
-                | Local::Variable(_) | Local::StackPointer | Local::Register(_) =>
+                | Local::Variable(_) | Local::StackPointer =>
                     return Err(LoweringError::missing(
                         "an aggregate has no address",
                         SourceVectors::empty(),
@@ -743,12 +743,6 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
                             Construct::StackPointerVariableWrite,
                             source,
                         )),
-                    | Local::Register(register) => {
-                        let value = self.value(item, source)?;
-                        let representation = self.repr(ty, source)?;
-                        self.write_register(register, representation, value);
-                        return Ok(());
-                    },
                     | Local::Slot(slot) =>
                         (self.inst(InstData::StackAddr { slot }, Type::Ptr), source),
                     | Local::Address(address) => (address, source),
@@ -794,10 +788,7 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
             | Object::Slot(slot) => slot,
             | Object::Local(binding) => match self.local(binding, source)? {
                 | Local::Slot(slot) => slot,
-                | Local::Variable(_)
-                | Local::Address(_)
-                | Local::StackPointer
-                | Local::Register(_) =>
+                | Local::Variable(_) | Local::Address(_) | Local::StackPointer =>
                     return Err(LoweringError::missing(
                         "a character array is not in a stack slot",
                         source,

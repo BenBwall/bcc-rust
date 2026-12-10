@@ -1,7 +1,7 @@
 /* GNU global register variables in `asm` statements (GCC manual, "Global
    Register Variables"), as GCC 13.3 compiles them at -O0 and -O2.  A
    variable that is an operand is its register, so the template may name
-   either; a local register variable in the register is the same register.
+   either.
    With -DBORROW the variable is in `%rbx`, which the constraint `b` names
    for other values: GCC keeps the variable's value over such a statement.
    `main` saves and restores the register, since its caller expects it
@@ -35,17 +35,9 @@ __attribute__((noinline)) static void operands(void) {
   out = 30;
   asm volatile("addq %1, %0" : "=r"(x) : "r"(x), "0"(out));
   printf("%ld\n", x);
-}
-
-/* A local register variable in the register shares it.  (What the global
-   variable reads between the local one's assignment and the statement
-   differs between GCC's -O0 and -O2, so that is not printed.) */
-__attribute__((noinline)) static void shared(void) {
-  register long t asm(R1);
-  x = 10;
-  t = 7;
-  asm volatile("incq %0" : "+r"(t));
-  printf("%ld %ld\n", x, t);
+  /* The variable twice is its register twice. */
+  asm volatile("leaq (%1,%2), %0" : "=r"(out) : "r"(x), "r"(x));
+  printf("%ld %ld\n", x, out);
 }
 
 #ifdef BORROW
@@ -75,7 +67,6 @@ __attribute__((noinline)) static void borrowed(void) {
 int main(void) {
   long saved = x;
   operands();
-  shared();
 #ifdef BORROW
   borrowed();
 #endif

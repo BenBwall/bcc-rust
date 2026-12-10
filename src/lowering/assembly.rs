@@ -146,6 +146,8 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
         let widths = self.tied_widths(facts, source)?;
         // The fixed registers operands borrow ([`Self::pinned`]).
         let mut borrowed = 0_u16;
+        // The inputs that are a global register variable in its register.
+        let mut held: ArenaVec<'_, (u16, Type, Value)> = ArenaVec::new_in(self.scratch);
         let displaced = self.displaced_outputs(facts);
         let mut prints = ArenaVec::with_capacity_in(facts.operands.len(), self.scratch);
         for operand in facts.operands {
@@ -201,8 +203,24 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
                     | AsmOperandKind::Immediate { symbolic: false } => None,
                     | _ => Some(next()?),
                 };
-                let (descriptor, value, print) =
+                let (descriptor, mut value, print) =
                     self.input_operand(operand, item, &outputs, &mut borrowed)?;
+                // Inputs that are one global register variable in its
+                // register are one value, which the register holds once
+                // (`"r" (x), "r" (x)` is `%r12` twice for GCC 13.3).
+                if let AsmConstraint::General(mask) = descriptor.constraint
+                    && let Some((RegisterVariable::General(register), true)) =
+                        self.register_variable_operand(operand)
+                    && mask == 1 << register
+                {
+                    match held
+                        .iter()
+                        .find(|&&(other, ty, _)| other == mask && ty == descriptor.ty)
+                    {
+                        | Some(&(_, _, first)) => value = first,
+                        | None => held.push((mask, descriptor.ty, value)),
+                    }
+                }
                 prints.push(print);
                 inputs.push((descriptor, value));
             }
@@ -322,9 +340,9 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
     /// variable in it. GCC 13.3 keeps the variable's value over such a
     /// statement, at `-O0` by saving and restoring the register: after
     /// `asm ("mov $11, %0" : "=b" (out));` the variable in `%rbx` is
-    /// unchanged and `out` is 11. A register variable in the register is
-    /// the register, the global one and a local one that shares it, and a
-    /// clobber is the template's own assignment, which GCC leaves there.
+    /// unchanged and `out` is 11. The global register variable in the
+    /// register is the register, and a clobber is the template's own
+    /// assignment, which GCC leaves there.
     /// GNU extension: GCC manual, "Global Register Variables".
     fn pinned(
         &self,
@@ -424,11 +442,15 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
         while let ExpressionType::Parenthesized { expression: inner } = expression.kind {
             expression = inner;
         }
-        let binding = self
-            .info(expression)
-            .ok()
-            .filter(|info| info.register)
-            .and_then(|info| info.binding)?;
+        if !matches!(expression.kind, ExpressionType::Identifier(_)) {
+            return None;
+        }
+        let info = self.info(expression).ok()?;
+        let binding = info.binding?;
+        // The unit's completed facts say whether the name is a global
+        // register variable: the declaration that names the register may
+        // follow the statement, so the expression's own `register` fact
+        // decides only for a local variable.
         let entities = &self.unit.sema.entities;
         entities
             .global_register(self.unit.sema.bindings[binding])
@@ -436,6 +458,7 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
             .or_else(|| {
                 entities
                     .register_variable(binding)
+                    .filter(|_| info.register)
                     .map(|register| (register, false))
             })
     }
@@ -649,6 +672,13 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
         let address = match place.operand {
             | Operand::Place(Place::Memory(address)) | Operand::Aggregate(address) => address,
             | Operand::Place(Place::Function(func)) => self.nested_address(func, source)?,
+            // Semantic analysis rejects a register variable it knows; a
+            // global one's declaration may follow the statement.
+            | Operand::Place(Place::Register(_) | Place::StackPointer) =>
+                return Err(LoweringError::unsupported(
+                    Construct::RegisterVariableAddress,
+                    source,
+                )),
             | _ =>
                 return Err(LoweringError::missing(
                     "an asm memory operand is not in memory",

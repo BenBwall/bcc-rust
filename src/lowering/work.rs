@@ -365,10 +365,6 @@ pub(super) enum Local {
     /// takes from there. GNU extension: GCC manual, "Local Register
     /// Variables".
     StackPointer,
-    /// A GNU local register variable in a register the unit fixes for a
-    /// global register variable: the register itself, which the two
-    /// variables share as they do in GCC (`global_registers.rs`).
-    Register(u8),
 }
 
 /// Where `break` and `continue` go from inside a loop or switch.

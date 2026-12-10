@@ -748,6 +748,52 @@ fn register_variable_operands_conflict_with_their_clobbers() {
     );
 }
 
+/// An operand of a linked object that a later declaration makes a global
+/// register variable conflicts with a clobber of its register all the
+/// same (GCC 13.3), and an input tied to an output is a local register
+/// variable's register for GCC but not for Clang 18.
+#[test]
+fn register_variable_clobbers_are_checked_late_and_through_ties() {
+    use SemanticErrorKind as K;
+
+    use crate::configuration::CompilerIdentity::{
+        Clang,
+        Gcc,
+    };
+    let conflict = [K::InvalidAsm(AsmFault::RegisterVariableClobbered)];
+    for (body, register, expected) in [
+        (
+            "__asm__(\"nop\" : : \"r\"(x) : \"r12\");",
+            "r12",
+            &conflict[..],
+        ),
+        (
+            "long out; __asm__(\"incq %0\" : \"=r\"(out) : \"0\"(x) : \"r12\");",
+            "r12",
+            &conflict,
+        ),
+        ("__asm__(\"nop\" : : \"r\"(x) : \"r12\");", "r13", &[]),
+        ("__asm__(\"nop\" : : \"r\"(x) : \"cc\");", "r12", &[]),
+    ] {
+        let source = format!(
+            "extern long x; void f(void) {{ {body} }} register long x __asm__(\"{register}\");"
+        );
+        assert_eq!(file_scope_kinds(Gcc, &source), expected, "{source}");
+    }
+    // No register declaration follows: an ordinary object.
+    assert_eq!(
+        file_scope_kinds(
+            Gcc,
+            "extern long x; void f(void) { __asm__(\"nop\" : : \"r\"(x) : \"r12\"); }"
+        ),
+        []
+    );
+    let tied = "long f(long v) { register long t __asm__(\"r12\") = v; long out; __asm__(\"incq \
+                %0\" : \"=r\"(out) : \"0\"(t) : \"r12\"); return out; }";
+    assert_eq!(file_scope_kinds(Gcc, tied), conflict);
+    assert_eq!(file_scope_kinds(Clang, tied), []);
+}
+
 /// The diagnostics a file-scope `source` gets under `identity`.
 fn file_scope_kinds(
     identity: crate::configuration::CompilerIdentity,
@@ -903,6 +949,12 @@ fn every_declaration_of_a_global_register_variable_is_the_register() {
         ),
         (
             "extern long x; void f(void) { __asm__(\"nop\" : : \"r\"((x)) : \"r12\"); }",
+            &[K::InvalidAsm(AsmFault::RegisterVariableClobbered)],
+        ),
+        // An input tied to an output is the variable too.
+        (
+            "long f(void) { long out; __asm__(\"incq %0\" : \"=r\"(out) : \"0\"(x) : \"r12\"); \
+             return out; }",
             &[K::InvalidAsm(AsmFault::RegisterVariableClobbered)],
         ),
         // Another register's clobber, and a clobber without the operand.
