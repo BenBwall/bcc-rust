@@ -2634,6 +2634,51 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
         Ok((func, BlockLabel::new(index as usize)))
     }
 
+    /// The internal constant that holds the address of `label`, an
+    /// address-taken label of a function around the one that names it: a
+    /// GNU nested function reads the address from it, since `block_addr`
+    /// names only the labels of the function it is in. One per label.
+    /// GNU extension: GCC "Labels as Values" and "Nested Functions".
+    pub(super) fn outer_label_address(
+        &mut self,
+        label: LabelId,
+        source: SourceVectors,
+    ) -> Result<GlobalId, LoweringError> {
+        if let Some(&global) = self.nested.labels.get(&label) {
+            return Ok(global);
+        }
+        let (func, target) = self.label_target(label, source)?;
+        let size = self.pointer_bytes();
+        let name = self.unique_name(".label");
+        let global = self.module.declare_global(
+            name,
+            GlobalDecl {
+                linkage: IrLinkage::Internal,
+                size,
+                align: Align::from_bytes(size).unwrap_or(Align::BYTE),
+                constant: true,
+                thread_local: false,
+            },
+        );
+        self.module.define_global(
+            global,
+            GlobalInit::Bytes {
+                bytes:       &[0; 8][..size as usize],
+                relocations: &[Relocation {
+                    offset: 0,
+                    target: RelocationTarget::Label {
+                        func,
+                        label: target,
+                    },
+                    addend: 0,
+                }],
+            },
+        );
+        _ = self.generated_globals.insert(global);
+        _ = self.nested.labels.insert(label, global);
+        Ok(global)
+    }
+
     /// The symbol and byte offset an address constant designates: a static
     /// object, function, string literal or, as a GNU extension, label,
     /// optionally selected by a constant conditional or with a constant
