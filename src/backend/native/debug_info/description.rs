@@ -66,6 +66,7 @@ use crate::{
         DebugTypeData,
         DebugVariable,
         Entity,
+        Function,
         GlobalVariable,
         Linkage,
         Module,
@@ -694,25 +695,28 @@ impl<'d> Description<'_, 'd, '_, '_> {
         if origin {
             entry.reference(at::ABSTRACT_ORIGIN, &AbstractLabel(scope.index()))?;
         } else {
-            if subprogram.name != function.name {
-                entry.string(at::LINKAGE_NAME, function.name)?;
-            }
-            self.signature(&mut entry, &subprogram, function.linkage)?;
+            self.signature(&mut entry, &subprogram, function)?;
         }
         self.entries.write(entry, None)?;
         self.scope_contents(index, Instance { scope, at: None }, origin)?;
         self.entries.end_children()
     }
 
-    /// What a function's entry says of it whether or not it has code: its
-    /// name, where it is declared, its type and its linkage.
+    /// What a function's entry says of it whether or not it has code: the
+    /// name of `function`'s symbol if the source spells it otherwise (an
+    /// assembler label), its name, where it is declared, its type and its
+    /// linkage.
     fn signature(
         &mut self,
         entry: &mut Entry<'_>,
         subprogram: &Subprogram<'_>,
-        linkage: Linkage,
+        function: &Function<'_>,
     ) -> fmt::Result {
         let debug = self.writer.module.debug_info();
+        let linkage = function.linkage;
+        if subprogram.name != function.name {
+            entry.string(at::LINKAGE_NAME, function.name)?;
+        }
         entry.string(at::NAME, subprogram.name)?;
         self.declared(entry, subprogram.file, subprogram.line)?;
         if let Some(&DebugTypeData::Function {
@@ -732,7 +736,7 @@ impl<'d> Description<'_, 'd, '_, '_> {
 
     /// The abstract instance of the function whose scope is `scope`: what
     /// its inlined copies and its own code share. An inline copy stands for
-    /// its external function, whose linkage it reports.
+    /// its external function, whose symbol and linkage it reports.
     fn abstract_subprogram(&mut self, scope: DebugScope) -> fmt::Result {
         let module = self.writer.module;
         let Some(&Scope::Subprogram(subprogram)) = module.debug_info().scope(scope) else {
@@ -742,7 +746,7 @@ impl<'d> Description<'_, 'd, '_, '_> {
             .inline_copy_target(subprogram.function)
             .unwrap_or(subprogram.function);
         let mut entry = self.entries.entry(tag::SUBPROGRAM, true);
-        self.signature(&mut entry, &subprogram, module.function(function).linkage)?;
+        self.signature(&mut entry, &subprogram, module.function(function))?;
         entry.byte(at::INLINE, INL_INLINED)?;
         self.entries
             .write(entry, Some(&AbstractLabel(scope.index())))?;

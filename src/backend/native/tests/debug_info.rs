@@ -564,6 +564,43 @@ int main(void)
     assert_eq!(info.matches("DW_AT_name\t(\"count\")").count(), 1, "{info}");
 }
 
+/// The abstract instance of a function with an assembler label has the
+/// symbol's name, as the function's own entry has when nothing is inlined:
+/// the entry of its code names the abstract one for it.
+/// GNU extension: GCC manual, "Controlling Names Used in Assembler Code".
+#[test]
+fn an_abstract_instance_has_its_assembler_name() {
+    let directory = TempDir::new("native-debug-info-linkage");
+    let source = "\
+static int f(int x) __asm__(\"my_f\");
+static int f(int x) { volatile int v = x; return v + 1; }
+static int (*volatile ptr)(int) = f;
+int main(int argc, char **argv) { return f(argc) != ptr(argc) || !argv; }
+";
+    let text = listing_as(source, true, true, InlineCopies::Resolve)
+        .expect("the back end compiles the program");
+    assert!(code(&text).contains("\nmy_f:"), "{text}");
+    verify(&directory, "linkage", &text);
+    let Some(info) = entries(&directory, "linkage") else {
+        eprintln!("SKIP llvm-dwarfdump --debug-info");
+        return;
+    };
+    assert_eq!(
+        info.matches("DW_TAG_inlined_subroutine").count(),
+        1,
+        "{info}"
+    );
+    let abstract_instance = info
+        .split("\n\n")
+        .find(|entry| entry.contains("DW_AT_inline\t(DW_INL_inlined)"))
+        .unwrap_or_else(|| panic!("f has an abstract instance\n{info}"));
+    assert!(
+        abstract_instance.contains("DW_AT_linkage_name\t(\"my_f\")"),
+        "{info}"
+    );
+    assert_eq!(info.matches("DW_AT_linkage_name").count(), 1, "{info}");
+}
+
 /// What the test programs may miss: code outside `.text`, which makes the
 /// unit's code a range list; a block whose code comes in several runs;
 /// files that `#line` names with a directory, with a quote and a
