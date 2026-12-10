@@ -25,7 +25,15 @@
 //! scratch bytes before the statement, deepest first; the template names
 //! each by its position (`%st`, `%st(1)`); after it the outputs are popped
 //! into their output pointers, top first, and then the inputs the template
-//! did not pop, which leaves the stack empty again.
+//! did not pop, which leaves the stack empty again. Operands that repeat
+//! one value in one register share its place.
+//!
+//! A statement with goto labels reaches those pops on every path, its
+//! labels being stubs inside the template, so the template leaves the
+//! same stack on each exit, as GCC assumes. The exception is an output
+//! pushed without any x87 input (`"=t"` after `fld1`): the template may
+//! jump before it pushes, so the code after the template pops the
+//! outputs only when `%st` holds a value ([`Selector::x87_optional_outputs`]).
 //!
 //! The listing writes the template with each operand substituted
 //! (`emit.rs`). The direct object encoder reads only the emitter's own
@@ -35,6 +43,8 @@
 //! GNU extension: GCC manual, "Extended Asm", "Constraints for asm
 //! Operands", "x86 Operand Modifiers", "Flag Output Operands" and "x86
 //! Floating-Point asm Operands".
+
+use std::fmt::Write as _;
 
 use super::{
     AddrBase,
@@ -78,6 +88,7 @@ use crate::{
         asm_template_pieces as template_pieces,
     },
     util::bump::{
+        ArenaString,
         ArenaVec,
         Bump,
     },
@@ -100,15 +111,33 @@ impl Selector<'_, '_, '_> {
         }
         // The x87 operands' places on the register stack, which is empty
         // between instructions (`isel/x87.rs`).
-        let x87 = match descriptor.x87_plan() {
+        let x87 = match descriptor.x87_plan(values) {
             | Some(Ok(plan)) => Some(plan),
             | Some(Err(fault)) => return Err(Construct::InlineAsm(x87_refusal(fault))),
             | None => None,
         };
         let stack_position = |index: usize| {
-            let operand = u32::try_from(index).ok()?;
+            let operand = u32::try_from(descriptor.x87_shared(values, index)).ok()?;
             x87.and_then(|plan| plan.position(operand))
         };
+        // With goto labels, outputs that replace no input may be missing
+        // after a jump.
+        let optional = x87.filter(|plan| descriptor.jumps && plan.tied() < plan.exit().len());
+        if let Some(plan) = optional {
+            if !plan.entry().is_empty() {
+                return Err(Construct::InlineAsm(
+                    "x87 outputs beside x87 inputs in a statement with goto labels",
+                ));
+            }
+            if operands
+                .iter()
+                .any(|operand| matches!(operand.constraint, AsmConstraint::Flag(_)))
+            {
+                return Err(Construct::InlineAsm(
+                    "x87 outputs beside flag outputs in a statement with goto labels",
+                ));
+            }
+        }
         // The registers no operand may take, and those outputs and inputs
         // hold.
         let reserved = clobbered
@@ -253,7 +282,11 @@ impl Selector<'_, '_, '_> {
             };
             locations.push(location);
         }
-        let template = self.arena.alloc_str(descriptor.template);
+        let template = match optional {
+            | Some(plan) =>
+                self.x87_optional_outputs(&plan, &descriptor, values, &mut locations)?,
+            | None => self.arena.alloc_str(descriptor.template),
+        };
         check_template(template, &locations)?;
         let index = u32::try_from(self.func.asm.len()).expect("asm statements fit u32");
         self.func.asm.push(AsmMachine {
@@ -321,7 +354,9 @@ impl Selector<'_, '_, '_> {
                 },
             }
         }
-        if let Some(plan) = x87 {
+        if let Some(plan) = x87
+            && optional.is_none()
+        {
             self.x87_results(&plan, operands, values);
         }
         for (register, pointer, ty) in results {
@@ -363,7 +398,74 @@ impl Selector<'_, '_, '_> {
             self.emit(MInst::X87Pop);
         }
     }
+}
 
+impl<'a> Selector<'a, '_, '_> {
+    /// The template of a statement with goto labels whose x87 outputs
+    /// replace no input, followed by the code that pops them, top first,
+    /// unless `%st` is empty; the outputs' objects become further operands
+    /// of the template. The template may jump to a label before it pushes
+    /// its outputs (GCC manual, "Goto Labels": an output a path neither
+    /// sets nor uses is fine), and GCC programs push them on every path
+    /// and read them at the label, so neither stack is known here.
+    ///
+    /// `fxam` sets C3 and C0 and clears C2 for an empty `%st` (Intel SDM
+    /// Vol. 2, FXAM), bits 14, 8 and 10 of the status word `fnstsw`
+    /// stores; none of the three instructions faults on an empty register.
+    /// The status word is stored in the first output's object, which the
+    /// pop then overwrites or the path leaves without a value. The
+    /// comparison writes the flags, which every x86 statement clobbers.
+    /// For `asm goto ("jne %l1; fld1" : "=t" (x) : ...)`, with `x` a
+    /// `double` at `-8(%rbp)`, the code after the label stubs is:
+    ///
+    /// ```text
+    ///     fxam
+    ///     fnstsw -8(%rbp)
+    ///     andw $0x4500, -8(%rbp)
+    ///     cmpw $0x4100, -8(%rbp)
+    ///     je .Lbcc_x87_empty0
+    ///     fstpl -8(%rbp)
+    /// .Lbcc_x87_empty0:
+    /// ```
+    /// GNU extension: GCC manual, "x86 Floating-Point asm Operands".
+    #[inline(never)]
+    fn x87_optional_outputs(
+        &self,
+        plan: &X87Plan,
+        descriptor: &crate::ir::InlineAsm<'_>,
+        values: &[Value],
+        locations: &mut ArenaVec<'_, AsmLocation>,
+    ) -> Result<&'a str, Construct> {
+        let mut text = ArenaString::new_in(self.arena);
+        text.push_str(descriptor.template);
+        let first = locations.len();
+        for (index, &output) in plan.exit().iter().enumerate() {
+            let mem = self
+                .direct_memory(values[output as usize])
+                .ok_or(Construct::InlineAsm(
+                    "an x87 output outside the frame in a statement with goto labels",
+                ))?;
+            locations.push(AsmLocation::Mem(mem));
+            if index == 0 {
+                _ = write!(
+                    text,
+                    "\n\tfxam\n\tfnstsw ${first}\n\tandw $$0x4500, ${first}\n\tcmpw $$0x4100, \
+                     ${first}\n\tje {X87_EMPTY}${{:uid}}"
+                );
+            }
+            let suffix = match descriptor.operands[output as usize].ty {
+                | crate::ir::Type::F32 => 's',
+                | crate::ir::Type::F64 => 'l',
+                | _ => 't',
+            };
+            _ = write!(text, "\n\tfstp{suffix} ${}", first + index);
+        }
+        _ = write!(text, "\n{X87_EMPTY}${{:uid}}:");
+        Ok(text.into_str())
+    }
+}
+
+impl Selector<'_, '_, '_> {
     /// The memory operand of a frame object or a symbol the function
     /// addresses directly (`%rip`-relative), which needs no register.
     fn direct_memory(&self, value: Value) -> Option<Mem> {
@@ -448,6 +550,10 @@ fn choose_registers<'a>(
     Some(chosen)
 }
 
+/// The prefix of the local label after the pops of a goto statement's
+/// optional x87 outputs; `.L` keeps it out of the symbol table.
+const X87_EMPTY: &str = ".Lbcc_x87_empty";
+
 /// The largest displacement a direct memory operand folds, leaving room
 /// for the `H` modifier's eight bytes and the frame offset.
 const MAX_DIRECT: i64 = 1 << 30;
@@ -498,6 +604,8 @@ fn x87_refusal(fault: X87Fault) -> &'static str {
         | X87Fault::PoppedNotAtTop => "popped x87 inputs that are not the top of the stack",
         | X87Fault::UsedNotAtTop => "`t` and `u` inputs that are not the top of the stack",
         | X87Fault::EarlyClobber(_) => "an x87 output in the register of an input not tied to it",
+        | X87Fault::SharedInput(_) => "x87 inputs of different values in one register",
+        | X87Fault::FloatingInput(_) => "an `f` input with no x87 register apart from the outputs'",
     }
 }
 

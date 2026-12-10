@@ -470,6 +470,126 @@ int main (void)
         }
     }
 
+    /// Statements whose x87 stack was left unbalanced, or which GCC takes
+    /// and bcc refused. Each runs 10,000 times, since a register leaked or
+    /// popped twice shows only once the eight are used up, and prints its
+    /// sum and the invalid-operation and stack-fault bits of the x87
+    /// status word (Intel SDM Vol. 1, 8.1.3: IE is bit 0, SF bit 6).
+    ///
+    /// - `alt_store`: the first alternative would put the output in the
+    ///   clobbered `%st`; GCC 13.3 and Clang 23 take the memory output.
+    /// - `duplicate`: one value in `%st` twice, which GCC 13.3 accepts at `-O2`
+    ///   (not at `-O0`) and Clang 23 always.
+    /// - `scratch`: a scratch clobber below two inputs the template leaves,
+    ///   which LLVM takes only with all eight registers clobbered.
+    /// - `pushed`: `asm goto` whose output is on the stack on every path and
+    ///   read at the label, as GCC 13.3 compiles it.
+    const X87_BALANCE_PROGRAM: &str = r##"
+#include <stdio.h>
+#define NI __attribute__ ((noinline))
+NI static double alt_store (double a)
+{ double s; __asm__ volatile ("fstpl %0" : "=t,m" (s) : "t,t" (a) : "st"); return s; }
+NI static double duplicate (double a)
+{ double s; __asm__ volatile ("# %2\n\tfstl %0" : "=m" (s) : "t" (a), "t" (a)); return s; }
+NI static double scratch (double a, double b)
+{ double s; __asm__ volatile ("fld1; faddp; fstl %0" : "=m" (s) : "t" (a), "u" (b) : "st(7)"); return s; }
+NI static double pushed (int take)
+{
+  double x;
+  __asm__ goto ("fld1; test %1,%1; jne %l[skip]" : "=t" (x) : "r" (take) : "cc" : skip);
+  return x;
+ skip:
+  return x + 1;
+}
+static int status (void)
+{ unsigned short sw; __asm__ volatile ("fnstsw %0" : "=a" (sw)); return sw & 0x41; }
+int main (void)
+{
+  double sums[4] = { 0, 0, 0, 0 };
+  int i;
+  __asm__ volatile ("fnclex");
+  for (i = 0; i < 10000; i++)
+    {
+      sums[0] += alt_store (2);
+      sums[1] += duplicate (2);
+      sums[2] += scratch (2, 3);
+      sums[3] += pushed (i & 1);
+    }
+  printf ("%g %g %g %g %d\n", sums[0], sums[1], sums[2], sums[3], status ());
+  return 0;
+}
+"##;
+
+    /// `asm goto` whose template jumps to its label before it pushes the
+    /// output, which that path does not read (GCC manual, "Goto Labels":
+    /// "If you don't set up the output on given path and never use it on
+    /// this path, it is okay"). GCC 13.3 and the LLVM back end pop the
+    /// output on that path too, from an empty stack; the native back end
+    /// pops it only when `%st` holds a value. Prints the fall-through
+    /// count and the sum of the status bits seen at the label.
+    const X87_GOTO_PROGRAM: &str = r#"
+#include <stdio.h>
+__attribute__ ((noinline)) static int check (int take)
+{
+  double x;
+  unsigned short status;
+  __asm__ volatile ("fnclex");
+  __asm__ goto ("test %1,%1; jne %l[skip]; fld1" : "=t" (x) : "r" (take) : "cc" : skip);
+  return x == 1.0 ? 1 : -1;
+ skip:
+  __asm__ volatile ("fnstsw %0" : "=a" (status));
+  return status & 0x41;
+}
+int main (void)
+{
+  int fall = 0, taken = 0, i;
+  for (i = 0; i < 10000; i++) { fall += check (0); taken += check (1); }
+  printf ("%d %d\n", fall, taken);
+  return 0;
+}
+"#;
+
+    /// 10,000 runs of each statement leave the x87 stack balanced and the
+    /// status word clean, under both identities.
+    #[test]
+    fn x87_stacks_stay_balanced_over_many_statements() {
+        let Some(target) = host() else {
+            eprintln!("skipping: the host is not an x86-64 target bcc supports");
+            return;
+        };
+        let llvm: &[&[&str]] = &[
+            &["--backend=llvm"],
+            &["--backend=llvm", "-O2"],
+            &["--backend=llvm", "--opt=bcc"],
+            &["--backend=llvm", "-O2", "--compiler-identity=gcc"],
+        ];
+        let native: &[&[&str]] = &[
+            &["--backend=native"],
+            &["--backend=native", "--opt=bcc"],
+            &["--backend=native", "--compiler-identity=gcc"],
+        ];
+        for (program, expected, arms) in [
+            (
+                X87_BALANCE_PROGRAM,
+                "20000 20000 30000 15000 0\n",
+                [llvm, native].concat(),
+            ),
+            (X87_GOTO_PROGRAM, "10000 0\n", native.to_vec()),
+        ] {
+            for flags in arms {
+                let executable = temporary("x87-balance.exe");
+                let built = bcc(
+                    program,
+                    &[&[target, "-o", executable.to_str().unwrap()][..], flags].concat(),
+                );
+                assert!(built.status.success(), "{flags:?}: {}", text(&built.stderr));
+                let run = run_native(&mut Command::new(&executable)).unwrap();
+                assert_eq!(text(&run.stdout).replace('\r', ""), expected, "{flags:?}");
+                std::fs::remove_file(executable).unwrap();
+            }
+        }
+    }
+
     /// Under the GCC identity a statement that breaks a register-stack
     /// rule is an error with GCC's message; under Clang's, whose front end
     /// takes it, the native back end refuses it by name.

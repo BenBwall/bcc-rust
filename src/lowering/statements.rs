@@ -1407,6 +1407,7 @@ impl<'u, 'a, 'tu, 'ir, 's> FunctionLowerer<'u, 'a, 'tu, 'ir, 's> {
             }]),
             clobbers:     crate::ir::AsmClobbers::default(),
             side_effects: true,
+            jumps:        false,
         });
         let args = self.scratch.alloc_slice_copy(&[control]);
         _ = self.draft.push(super::ssa::Op::InlineAsm(asm, args), None);

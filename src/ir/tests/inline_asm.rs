@@ -20,6 +20,8 @@ block0(v0: i32, v1: ptr, v2: ptr):
                    ptr v6, in \"m\" i8 bytes 16 v2, in \"0\" i32 v0) clobber(memory, flags, rcx, \
                    r12, xmm3, st0, st2, mm1, k2)
     asm \"\" ()
+    asm sideeffect goto \"jmp 1f; 1:\" ()
+    asm goto \"\" ()
     v7 = load.i32 v3, align 4
     return v7
 }
@@ -70,6 +72,7 @@ fn builder_adds_the_descriptor_to_the_module() {
             operands:     &operands,
             clobbers:     AsmClobbers::default(),
             side_effects: true,
+            jumps:        false,
         },
         &[value],
     );
@@ -382,13 +385,8 @@ fn x87_plans_report_the_rule_gcc_names() {
         ),
         // `"u" (b)`.
         (&[read(0, SECOND)], 0, X87Fault::UsedNotAtTop),
-        // `"=t" (r) : "t" (a)` and `"=t" (r) : "f" (a)`.
+        // `"=t" (r) : "t" (a)`.
         (&[written(0, 0), read(1, TOP)], 0, X87Fault::EarlyClobber(0)),
-        (
-            &[written(0, 0), read(1, X87Place::Any)],
-            0,
-            X87Fault::EarlyClobber(0),
-        ),
         // `"=t" (r), "=u" (s) : "0" (a), "u" (b)`.
         (
             &[
@@ -400,23 +398,65 @@ fn x87_plans_report_the_rule_gcc_names() {
             0,
             X87Fault::EarlyClobber(1),
         ),
-        // `"=&t" (r) : "t" (a)`, `"t" (a), "t" (b)` and `"=t" (r), "=t" (s)`.
+        // `"=&t" (r) : "t" (a)`, `"=t" (r), "=t" (s)` and `"=t" (r) : "0" (a),
+        // "0" (b)`.
         (&[early, read(1, TOP)], 0, X87Fault::Impossible(1)),
-        (&[read(0, TOP), read(1, TOP)], 0, X87Fault::Impossible(1)),
         (&[written(0, 0), written(1, 0)], 0, X87Fault::Impossible(1)),
+        (
+            &[
+                written(0, 0),
+                read(1, X87Place::Tied(0)),
+                read(2, X87Place::Tied(0)),
+            ],
+            0,
+            X87Fault::Impossible(2),
+        ),
     ];
     for &(uses, clobbers, fault) in cases {
+        assert!(fault.certain(), "{fault:?}");
         assert_eq!(
             X87Plan::new(uses.iter().copied(), clobbers),
             Err(fault),
             "{uses:?} clobbering {clobbers:#b}"
         );
     }
-    // Nine inputs do not fit the eight registers.
+}
+
+/// The statements GCC 13.3 rejects at `-O0` and accepts at `-O2`, where
+/// its allocator gives equal inputs one register and an `f` input a free
+/// one: the faults are not certain, and a certain one is reported first.
+/// GNU extension: GCC manual, "x86 Floating-Point asm Operands".
+#[test]
+fn x87_plans_mark_the_rules_gccs_allocator_decides() {
     let nine: Vec<_> = (0..9).map(|operand| read(operand, X87Place::Any)).collect();
+    let cases: &[(&[X87Use], u8, X87Fault)] = &[
+        // `"t" (a), "t" (a)`.
+        (&[read(0, TOP), read(1, TOP)], 0, X87Fault::SharedInput(1)),
+        // `"=t" (r) : "f" (a)`.
+        (
+            &[written(0, 0), read(1, X87Place::Any)],
+            0,
+            X87Fault::FloatingInput(1),
+        ),
+        // Nine `f` inputs do not fit the eight registers.
+        (&nine, 0, X87Fault::FloatingInput(0)),
+    ];
+    for &(uses, clobbers, fault) in cases {
+        assert!(!fault.certain(), "{fault:?}");
+        assert_eq!(
+            X87Plan::new(uses.iter().copied(), clobbers),
+            Err(fault),
+            "{uses:?} clobbering {clobbers:#b}"
+        );
+    }
+    // `"t" (a), "t" (a), "u" (b) : "st(1)"`: the popped register is not
+    // the top whatever the allocator does.
     assert_eq!(
-        X87Plan::new(nine.iter().copied(), 0),
-        Err(X87Fault::Impossible(0))
+        X87Plan::new(
+            [read(0, TOP), read(1, TOP), read(2, SECOND)].into_iter(),
+            0b10
+        ),
+        Err(X87Fault::PoppedNotAtTop)
     );
 }
 
@@ -451,15 +491,58 @@ fn descriptors_plan_their_x87_operands() {
             ..AsmClobbers::default()
         },
         side_effects: false,
+        jumps:        false,
     };
-    let plan = asm.x87_plan().unwrap().unwrap();
+    let values = [0, 1, 2, 3, 4, 5].map(Value::new);
+    let plan = asm.x87_plan(&values).unwrap().unwrap();
     assert_eq!(
-        (plan.entry(), plan.exit(), plan.remaining()),
-        (&[3, 2, 5][..], &[0][..], 1)
+        (plan.entry(), plan.exit(), plan.remaining(), plan.tied()),
+        (&[3, 2, 5][..], &[0][..], 1, 1)
     );
     assert_eq!(plan.position(4), None);
     asm.clobbers.x87 = 1;
-    assert_eq!(asm.x87_plan(), Some(Err(X87Fault::Impossible(0))));
+    assert_eq!(asm.x87_plan(&values), Some(Err(X87Fault::Impossible(0))));
     asm.operands = &operands[1..2];
-    assert_eq!(asm.x87_plan(), None);
+    assert_eq!(asm.x87_plan(&values[1..2]), None);
+}
+
+/// `"t" (a), "t" (a)`: inputs of one value in one register share it, as
+/// GCC gives equal inputs one register; inputs of two values do not.
+#[test]
+fn equal_x87_inputs_share_their_register() {
+    let input = |constraint| AsmOperand {
+        output:        false,
+        early_clobber: false,
+        constraint:    AsmConstraint::X87(constraint),
+        ty:            Type::F64,
+        bytes:         8,
+    };
+    let operands = [
+        input(AsmConstraint::X87_TOP),
+        input(AsmConstraint::X87_SECOND),
+        input(AsmConstraint::X87_TOP),
+        input(AsmConstraint::X87_ANY),
+        input(AsmConstraint::X87_ANY),
+    ];
+    let asm = InlineAsm {
+        template:     "",
+        operands:     &operands,
+        clobbers:     AsmClobbers::default(),
+        side_effects: false,
+        jumps:        false,
+    };
+    // Operands 0 and 2 are one value; so are the `f` inputs, which each
+    // keep a register.
+    let same = [7, 8, 7, 9, 9].map(Value::new);
+    let plan = asm.x87_plan(&same).unwrap().unwrap();
+    assert_eq!(plan.entry(), &[0, 1, 4, 3]);
+    assert_eq!(
+        [0, 1, 2, 3, 4].map(|index| asm.x87_shared(&same, index)),
+        [0, 1, 0, 3, 4]
+    );
+    let different = [7, 8, 6, 9, 9].map(Value::new);
+    assert_eq!(
+        asm.x87_plan(&different),
+        Some(Err(X87Fault::SharedInput(2)))
+    );
 }

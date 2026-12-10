@@ -1150,10 +1150,11 @@ impl<'t, 's> BodyParser<'_, '_, 't, '_, '_, 's> {
         })
     }
 
-    /// `[sideeffect] "template" (out|in "constraint" type [bytes N] value,
-    /// ...) [clobber(name, ...)]`: adds the descriptor to the module.
+    /// `[sideeffect] [goto] "template" (out|in "constraint" type [bytes N]
+    /// value, ...) [clobber(name, ...)]`: adds the descriptor to the module.
     fn inline_asm(&mut self) -> Result<InstData, ParseError<'t>> {
         let side_effects = self.cursor.eat(TokenKind::Ident("sideeffect"));
+        let jumps = self.cursor.eat(TokenKind::Ident("goto"));
         let token = self.cursor.next();
         let template = token.asm_text(self.scratch)?;
         self.cursor.expect(TokenKind::LParen, "`(`")?;
@@ -1212,6 +1213,7 @@ impl<'t, 's> BodyParser<'_, '_, 't, '_, '_, 's> {
             operands: &operands,
             clobbers,
             side_effects,
+            jumps,
         };
         Ok(InstData::InlineAsm {
             asm:  self.builder.add_inline_asm(&asm),

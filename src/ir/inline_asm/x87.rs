@@ -16,6 +16,12 @@
 //! 4. An input that is not tied shares no register with an output: the output
 //!    is written `=&t`, which only an `f` input can avoid.
 //!
+//! GCC's verdict on two rules depends on its optimization level, because
+//! its allocator decides them: two `t` inputs it proves equal share
+//! `%st`, and an `f` input takes whichever register is free. Those faults
+//! ([`X87Fault::certain`] is false) are not errors of the source; a back
+//! end that cannot place the operands refuses them.
+//!
 //! For `asm ("fpatan" : "=t" (r) : "0" (x), "u" (y) : "st(1)")` the stack
 //! holds `x` above `y` on entry, both are popped (`x` is tied, `%st(1)` is
 //! clobbered), and `r` is the top on exit. For `asm ("fucomip %%st(1), %%st"
@@ -42,6 +48,8 @@ pub(crate) struct X87Plan {
     /// The output operand at each position on exit.
     exit:    [u32; X87_REGISTERS],
     outputs: u8,
+    /// How many outputs replace an input tied to them.
+    tied:    u8,
 }
 
 impl X87Plan {
@@ -56,6 +64,9 @@ impl X87Plan {
         // `t`, `u` and tied inputs before it.
         let mut written: [Option<X87Use>; X87_REGISTERS] = [None; X87_REGISTERS];
         let mut read: [Option<X87Use>; X87_REGISTERS] = [None; X87_REGISTERS];
+        // A fault GCC reports at some optimization levels only; every
+        // certain fault is reported before it.
+        let mut uncertain = None;
         // GCC's register allocation fails first ("impossible constraints"):
         // two operands in one register, or an output in a clobbered one.
         for operand in uses.clone().filter(|operand| operand.output) {
@@ -91,10 +102,18 @@ impl X87Plan {
                 .ok_or(X87Fault::Impossible(operand.operand))?;
             let early = matches!(operand.place, X87Place::Fixed(_))
                 && written[register].is_some_and(|output| output.early_clobber);
-            if slot.is_some() || early {
+            if early {
                 return Err(X87Fault::Impossible(operand.operand));
             }
-            *slot = Some(operand);
+            match *slot {
+                // Two `t` inputs: one register when GCC proves them equal.
+                | Some(holder)
+                    if matches!(operand.place, X87Place::Fixed(_))
+                        && matches!(holder.place, X87Place::Fixed(_)) =>
+                    _ = uncertain.get_or_insert(X87Fault::SharedInput(operand.operand)),
+                | Some(_) => return Err(X87Fault::Impossible(operand.operand)),
+                | None => *slot = Some(operand),
+            }
         }
         // Then the stack rules, in the order GCC checks them.
         if let Some(operand) = uses
@@ -138,6 +157,7 @@ impl X87Plan {
             popped:  u8::try_from(popped.count_ones()).expect("at most eight registers"),
             exit:    [0; X87_REGISTERS],
             outputs: 0,
+            tied:    0,
         };
         for operand in written.iter().map_while(|&slot| slot) {
             plan.exit[usize::from(plan.outputs)] = operand.operand;
@@ -146,6 +166,7 @@ impl X87Plan {
         for operand in read.iter().map_while(|&slot| slot) {
             plan.entry[usize::from(plan.inputs)] = operand.operand;
             plan.inputs += 1;
+            plan.tied += u8::from(matches!(operand.place, X87Place::Tied(_)));
         }
         // An `f` input takes the first register no other input, clobber or
         // early-clobber output has, as GCC's allocator does without
@@ -159,11 +180,8 @@ impl X87Plan {
         let last = usize::from(plan.inputs) + uses.clone().filter(any).count();
         for (index, operand) in uses.filter(any).enumerate() {
             let register = (!taken).trailing_zeros() as usize;
-            if register >= X87_REGISTERS || last > X87_REGISTERS {
-                return Err(X87Fault::Impossible(operand.operand));
-            }
-            if let Some(output) = written[register] {
-                return Err(X87Fault::EarlyClobber(output.operand));
+            if register >= X87_REGISTERS || last > X87_REGISTERS || written[register].is_some() {
+                return Err(uncertain.unwrap_or(X87Fault::FloatingInput(operand.operand)));
             }
             taken |= 1 << register;
             plan.entry[last - 1 - index] = operand.operand;
@@ -174,7 +192,7 @@ impl X87Plan {
         if usize::from(plan.inputs - plan.popped + plan.outputs) > X87_REGISTERS {
             return Err(X87Fault::Impossible(plan.exit[0]));
         }
-        Ok(plan)
+        uncertain.map_or(Ok(plan), Err)
     }
 
     /// The input operands on the stack when the template starts, top
@@ -187,6 +205,12 @@ impl X87Plan {
     /// The inputs the template did not pop lie below them.
     pub(crate) fn exit(&self) -> &[u32] {
         &self.exit[..usize::from(self.outputs)]
+    }
+
+    /// How many outputs replace an input tied to them. The others are
+    /// pushed by the template.
+    pub(crate) fn tied(&self) -> usize {
+        usize::from(self.tied)
     }
 
     /// How many inputs remain below the outputs when the template ends,
@@ -255,18 +279,37 @@ pub(crate) enum X87Fault {
     /// The output shares its register with an input that is not tied to
     /// it.
     EarlyClobber(u32),
+    /// Two inputs name one register. GCC gives inputs it proves equal one
+    /// register and rejects the others, so its verdict depends on its
+    /// optimization level (`"t" (a), "t" (a)` is an error at `-O0` only).
+    SharedInput(u32),
+    /// An `f` input has no register left, or only that of an output
+    /// written without `&`. GCC's allocator chooses the register, so its
+    /// verdict depends on its optimization level (`"=t" (r) : "f" (x)` is
+    /// an error at `-O0` only).
+    FloatingInput(u32),
 }
 
 impl X87Fault {
+    /// Whether GCC reports the fault at every optimization level. The
+    /// others are no errors of the source, since GCC accepts the statement
+    /// at some level; a back end that cannot place the operands refuses
+    /// them.
+    pub(crate) const fn certain(self) -> bool {
+        !matches!(self, Self::SharedInput(_) | Self::FloatingInput(_))
+    }
+
     /// GCC's message, without the operand number.
     pub(crate) const fn message(self) -> &'static str {
         match self {
-            | Self::Impossible(_) => "asm operand has impossible constraints",
+            | Self::Impossible(_) | Self::SharedInput(_) =>
+                "asm operand has impossible constraints",
             | Self::OutputClass(_) => "output constraint must specify a single register",
             | Self::OutputsNotAtTop => "output registers must be grouped at top of stack",
             | Self::PoppedNotAtTop => "implicitly popped registers must be grouped at top of stack",
             | Self::UsedNotAtTop => "explicitly used registers must be grouped at top of stack",
-            | Self::EarlyClobber(_) => "output operand must use '&' constraint",
+            | Self::EarlyClobber(_) | Self::FloatingInput(_) =>
+                "output operand must use '&' constraint",
         }
     }
 }

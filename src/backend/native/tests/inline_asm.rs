@@ -190,6 +190,30 @@ fn statements_the_back_end_cannot_place_are_refused() {
             "asm \"${0:k}\" (out \"t\" f64 v1)",
             "inline assembly with an operand modifier the native listing does not write",
         ),
+        // Rules GCC's allocator decides, which only the back end refuses.
+        (
+            "v2 = fconst.f64 0x3ff0000000000000\n    v3 = fconst.f64 0x4000000000000000\n    asm \
+             \"\" (in \"t\" f64 v2, in \"t\" f64 v3)",
+            "inline assembly with x87 inputs of different values in one register",
+        ),
+        (
+            "v2 = fconst.f64 0x3ff0000000000000\n    asm \"\" (out \"t\" f64 v1, in \"f\" f64 v2)",
+            "inline assembly with an `f` input with no x87 register apart from the outputs'",
+        ),
+        // Outputs that may be missing after a jump to a goto label.
+        (
+            "v2 = fconst.f64 0x3ff0000000000000\n    asm goto \"\" (out \"&t\" f64 v1, in \"f\" \
+             f64 v2)",
+            "inline assembly with x87 outputs beside x87 inputs in a statement with goto labels",
+        ),
+        (
+            "asm goto \"\" (out \"t\" f64 v1, out \"@ccz\" i32 v1)",
+            "inline assembly with x87 outputs beside flag outputs in a statement with goto labels",
+        ),
+        (
+            "v2 = load.ptr v1, align 4\n    asm goto \"\" (out \"t\" f64 v2)",
+            "inline assembly with an x87 output outside the frame in a statement with goto labels",
+        ),
     ] {
         let message = refusal(&wrap(inst), Target::LinuxGnu);
         assert!(
@@ -359,6 +383,103 @@ block0(v0: f64, v1: f64, v2: f32, v3: ptr, v4: ptr):
     return
 }
 ";
+
+/// `asm goto` whose template jumps to its label before `fld1` pushes the
+/// output: the labels are stubs inside the template, so every path reaches
+/// the code after it.
+const X87_GOTO_OUTPUT: &str = "abi lowered
+function @one(i32) -> f64 external {
+    slot0 = stack_slot 8, align 8
+    slot1 = stack_slot 4, align 4
+    slot2 = stack_slot 16, align 16
+block0(v0: i32):
+    v1 = stack_addr slot0
+    v2 = stack_addr slot1
+    v3 = stack_addr slot2
+    asm sideeffect goto \"jmp 1f; fld1; fld1; 1: # $0 $1 $2\" (out \"t\" f64 v1, out \"u\" f80 v3, \
+                               out \"m\" i32 v2)
+    v4 = load.f64 v1, align 8
+    return v4
+}
+";
+
+/// A tied output of a goto statement replaces its input on every path,
+/// and inputs are popped on every path, as GCC assumes.
+const X87_GOTO_TIED: &str = "abi lowered
+function @root(f64, f64) -> f64 external {
+    slot0 = stack_slot 8, align 8
+block0(v0: f64, v1: f64):
+    v2 = stack_addr slot0
+    asm sideeffect goto \"fsqrt\" (out \"t\" f64 v2, in \"0\" f64 v0, in \"u\" f64 v1)
+    v3 = load.f64 v2, align 8
+    return v3
+}
+";
+
+/// One value in `%st` twice, as GCC gives equal inputs one register.
+const X87_SHARED: &str = "abi lowered
+function @twice(f64, f64) external {
+block0(v0: f64, v1: f64):
+    asm sideeffect \"op $0 $1 $2\" (in \"t\" f64 v0, in \"u\" f64 v1, in \"t\" f64 v0) clobber(st0)
+    return
+}
+";
+
+/// The outputs a goto statement pushes without an input may be missing
+/// after a jump, so they are popped only when `%st` holds a value; no pop
+/// follows the statement. Tied outputs and inputs are on the stack on
+/// every path.
+/// GNU extension: GCC manual, "Goto Labels".
+#[test]
+fn goto_statements_pop_the_x87_outputs_they_find() {
+    for target in [Target::LinuxGnu, Target::WindowsGnu, Target::WindowsMsvc] {
+        let text = listing(X87_GOTO_OUTPUT, target);
+        let function = function_text(&text, "one");
+        let lines: Vec<_> = statements(function)[0].lines().collect();
+        let [template, fxam, status, and, cmp, je, first, second, label] = lines.as_slice() else {
+            panic!("{target:?}\n{function}");
+        };
+        assert!(template.starts_with("\tjmp 1f; fld1; fld1; 1: # %st %st(1) "));
+        assert_eq!(*fxam, "\tfxam");
+        // The status word is stored in the first output's object.
+        let object = status.strip_prefix("\tfnstsw ").unwrap();
+        assert_eq!(*and, format!("\tandw $0x4500, {object}"));
+        assert_eq!(*cmp, format!("\tcmpw $0x4100, {object}"));
+        let empty = je.strip_prefix("\tje ").unwrap();
+        assert!(empty.starts_with(".Lbcc_x87_empty"), "{function}");
+        assert_eq!(*first, format!("\tfstpl {object}"));
+        assert!(second.starts_with("\tfstpt "), "{function}");
+        assert_eq!(*label, format!("{empty}:"));
+        assert_eq!(
+            x87_around(function),
+            (vec![], vec![]),
+            "{target:?}\n{function}"
+        );
+
+        let text = listing(X87_GOTO_TIED, target);
+        let function = function_text(&text, "root");
+        assert_eq!(statements(function), ["\tfsqrt"]);
+        assert_eq!(
+            x87_around(function),
+            (vec!["fldl", "fldl"], vec!["fstpl", "fstp"]),
+            "{target:?}\n{function}"
+        );
+    }
+}
+
+/// `"t" (a), "u" (b), "t" (a)`: the repeated value is pushed once and
+/// both operands name `%st`.
+#[test]
+fn equal_x87_inputs_are_pushed_once() {
+    let text = listing(X87_SHARED, Target::LinuxGnu);
+    let function = function_text(&text, "twice");
+    assert_eq!(statements(function), ["\top %st %st(1) %st"]);
+    assert_eq!(
+        x87_around(function),
+        (vec!["fldl", "fldl"], vec!["fstp"]),
+        "{function}"
+    );
+}
 
 #[test]
 fn x87_operands_are_pushed_named_and_popped() {

@@ -749,8 +749,9 @@ fn register_variable_operands_conflict_with_their_clobbers() {
 }
 
 /// GCC checks the x87 operands (`t`, `u`, `f`) against its register-stack
-/// rules; Clang's front end takes each statement. The verdicts are GCC
-/// 13.3's without optimization.
+/// rules; Clang's front end takes each statement. The errors are those GCC
+/// 13.3 reports at `-O0` and at `-O2`; a statement it accepts at either
+/// level is accepted.
 /// GNU extension: GCC manual, "x86 Floating-Point asm Operands".
 #[test]
 fn x87_operands_follow_gccs_stack_rules() {
@@ -796,7 +797,12 @@ fn x87_operands_follow_gccs_stack_rules() {
             "\"\" : \"=&t\"(r) : \"t\"(a)",
             Some(AsmFault::X87Impossible),
         ),
-        ("\"\" : : \"t\"(a), \"t\"(b)", Some(AsmFault::X87Impossible)),
+        // GCC's allocator decides these: errors at `-O0`, accepted at
+        // `-O2` when it proves the inputs equal or finds the `f` input
+        // another register.
+        ("\"\" : : \"t\"(a), \"t\"(a)", None),
+        ("\"\" : : \"t\"(a), \"t\"(b)", None),
+        ("\"fld %1\" : \"=t\"(r) : \"f\"(a)", None),
         ("\"\" : \"=t\"(r), \"=t\"(s)", Some(AsmFault::X87Impossible)),
         ("\"fld1\" : \"=u\"(r)", Some(AsmFault::X87Outputs)),
         (
@@ -814,10 +820,6 @@ fn x87_operands_follow_gccs_stack_rules() {
         ("\"\" : : \"u\"(b)", Some(AsmFault::X87Used)),
         (
             "\"fsqrt\" : \"=t\"(r) : \"t\"(a)",
-            Some(AsmFault::X87EarlyClobber),
-        ),
-        (
-            "\"fld %1\" : \"=t\"(r) : \"f\"(a)",
             Some(AsmFault::X87EarlyClobber),
         ),
         (
@@ -856,6 +858,78 @@ fn x87_operands_follow_gccs_stack_rules() {
             assert_eq!(kinds, expected, "{identity:?} {statement}");
         }
     }
+}
+
+/// An alternative whose x87 operands break a register-stack rule is passed
+/// over for one that fits, under both identities: GCC 13.3 and Clang 23
+/// store through the memory output of `"=t,m" (s) : "t,t" (a) : "st"`,
+/// whose first alternative puts the output in the clobbered `%st`. With no
+/// alternative that fits, the first is taken and GCC's error reported.
+/// GNU extension: GCC manual, "Multiple Alternative Constraints".
+#[test]
+fn x87_stack_rules_choose_among_alternatives() {
+    use crate::configuration::CompilerIdentity::{
+        Clang,
+        Gcc,
+    };
+    let function = |statement: &str| {
+        format!("double f(double a) {{ double s = a; __asm__({statement}); return s; }}")
+    };
+    let errors = |source: &str, identity| {
+        let mut kinds = Vec::new();
+        with_configuration(
+            source,
+            crate::configuration::CompilerConfiguration::default().with_compiler_identity(identity),
+            |context, _| {
+                kinds.extend(
+                    context
+                        .take_pending_errors()
+                        .iter()
+                        .filter_map(|e| match e {
+                            | TranslationError::Semantic(e) => Some(e.kind),
+                            | _ => None,
+                        }),
+                );
+            },
+        );
+        kinds
+    };
+    for (statement, output) in [
+        // The clobbered `%st` cannot hold the output.
+        (
+            "\"fstpl %0\" : \"=t,m\"(s) : \"t,t\"(a) : \"st\"",
+            AsmOperandKind::Memory,
+        ),
+        // The second alternative is not preferred when the first fits.
+        (
+            "\"fsqrt\" : \"=t,m\"(s) : \"0,t\"(a)",
+            AsmOperandKind::Register(AsmRegisterClass::Other(b't')),
+        ),
+        // A rule GCC's allocator decides ranks below a fitting alternative
+        // and above a certain fault.
+        (
+            "\"fstl %0\" : \"=u,t,m\"(s) : \"t,f,t\"(a)",
+            AsmOperandKind::Memory,
+        ),
+        (
+            "\"fld %1\" : \"=u,t\"(s) : \"t,f\"(a)",
+            AsmOperandKind::Register(AsmRegisterClass::Other(b't')),
+        ),
+    ] {
+        let source = function(statement);
+        for identity in [Gcc, Clang] {
+            assert_eq!(errors(&source, identity), [], "{identity:?} {statement}");
+        }
+        facts(&source, |facts, _| {
+            assert_eq!(facts.operands[0].kind, output, "{statement}");
+        });
+    }
+    let source = function("\"fsqrt\" : \"=t,t\"(s) : \"0,t\"(a) : \"st\"");
+    assert_eq!(
+        errors(&source, Gcc),
+        [SemanticErrorKind::InvalidAsm(AsmFault::X87Impossible)]
+    );
+    assert_eq!(errors(&source, Clang), []);
 }
 
 /// Each `st(N)` clobber names its own register; `st` is `%st(0)`.

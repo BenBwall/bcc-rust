@@ -188,7 +188,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             .take_while(|operand| operand.output)
             .count();
         let constraints = self.assembly_constraints(asm)?;
-        let operands = self.assembly_operands(asm, &names, outputs, &constraints)?;
+        let x87_clobbers = self.x87_clobbers(asm);
+        let operands = self.assembly_operands(asm, &names, outputs, &constraints, x87_clobbers)?;
         let mut valid = true;
         let mut clobbers = AsmClobbers::default();
         for &token in asm.clobbers {
@@ -406,12 +407,24 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// location, as GCC picks one alternative for the whole statement, and
     /// records the value conversion of each operand read from a register.
     /// When no alternative fits, the first one's fault is reported.
+    ///
+    /// An alternative whose x87 operands break a register-stack rule is
+    /// passed over while another fits: with `"=t,m" (s) : "t,t" (a) :
+    /// "st"` the first would put the output in the clobbered `%st`, so GCC
+    /// and Clang take the memory output. One that breaks only a rule GCC's
+    /// allocator decides ([`X87Fault::certain`]) comes before one that
+    /// breaks a certain rule, and the first alternative with a location
+    /// for every operand is the last resort, whose fault
+    /// [`Self::check_x87_stack`] reports.
+    /// GNU extension: GCC manual, "Multiple Alternative Constraints" and
+    /// "x86 Floating-Point asm Operands".
     fn assembly_operands(
         &mut self,
         asm: &'tu Asm<'tu>,
         names: &[Option<&str>],
         outputs: usize,
         constraints: &[&[Constraint<'tu>]],
+        x87_clobbers: u8,
     ) -> Option<&'tu [AsmOperandFacts<'tu>]> {
         for operand in asm.operands {
             if self
@@ -424,22 +437,42 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         let alternatives = constraints.first().map_or(1, |first| first.len());
         let mut kinds = ArenaVec::with_capacity_in(asm.operands.len(), self.scratch);
         let mut first_fault = None;
-        let mut chosen = None;
+        // The best alternative so far and how its x87 operands fare: 0
+        // without a fault, 1 with one GCC's allocator decides, 2 with a
+        // certain one.
+        let mut chosen: Option<(usize, u8)> = None;
         for column in 0..alternatives {
             kinds.clear();
             match self.alternative(asm, names, outputs, constraints, column, &mut kinds) {
                 | Ok(()) => {
-                    chosen = Some(column);
-                    break;
+                    let places = kinds.iter().zip(constraints).map(|(&kind, alternatives)| {
+                        let constraint = &alternatives[column];
+                        (kind, constraint.role, constraint.early_clobber)
+                    });
+                    let rank = match x87_fault(places, x87_clobbers) {
+                        | None => 0,
+                        | Some(fault) if !fault.certain() => 1,
+                        | Some(_) => 2,
+                    };
+                    if chosen.is_none_or(|(_, best)| rank < best) {
+                        chosen = Some((column, rank));
+                    }
+                    if rank == 0 {
+                        break;
+                    }
                 },
                 | Err(fault) => _ = first_fault.get_or_insert(fault),
             }
         }
-        let Some(column) = chosen else {
+        let Some((column, _)) = chosen else {
             let (fault, source, name) = first_fault?;
             self.assembly_error(fault, source, name);
             return None;
         };
+        // `kinds` holds the last alternative tried.
+        kinds.clear();
+        self.alternative(asm, names, outputs, constraints, column, &mut kinds)
+            .ok()?;
         let tu = self.context.tu_arena();
         let mut operands = ArenaVec::with_capacity_in(asm.operands.len(), tu);
         for ((operand, &kind), alternatives) in asm.operands.iter().zip(&kinds).zip(constraints) {
@@ -746,6 +779,21 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         true
     }
 
+    /// The x87 registers the statement clobbers, read before the operands'
+    /// alternatives are chosen; [`Self::check_assembly`] reports a clobber
+    /// that names no register afterwards.
+    fn x87_clobbers(&self, asm: &'tu Asm<'tu>) -> u8 {
+        let mut clobbers = AsmClobbers::default();
+        for token in asm.clobbers {
+            if let TokenType::String(StringTokenType::String(id)) = token.kind
+                && let Some(name) = self.context.literal_text_in(self.scratch, id, false)
+            {
+                _ = registers::clobber(name, &mut clobbers);
+            }
+        }
+        clobbers.x87
+    }
+
     /// Checks the x87 operands (`t`, `u`, `f`) against GCC's register-stack
     /// rules, under the GCC identity: Clang's front end takes every such
     /// statement and leaves the rules to LLVM's code generator.
@@ -761,39 +809,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         {
             return true;
         }
-        let place = |kind| match kind {
-            | AsmOperandKind::Register(AsmRegisterClass::Other(b't')) => Some(X87Place::Fixed(0)),
-            | AsmOperandKind::Register(AsmRegisterClass::Other(b'u')) => Some(X87Place::Fixed(1)),
-            | AsmOperandKind::Register(AsmRegisterClass::Other(b'f')) => Some(X87Place::Any),
-            | _ => None,
-        };
-        // A `+` operand is an output and an input tied to it.
-        let uses = operands.iter().enumerate().flat_map(|(index, facts)| {
-            let operand = u32::try_from(index).unwrap_or(u32::MAX);
-            let read = match facts.kind {
-                | AsmOperandKind::Tied(output) => operands
-                    .get(output as usize)
-                    .and_then(|tied| place(tied.kind))
-                    .map(|_| X87Place::Tied(output)),
-                | kind => place(kind).filter(|_| facts.role == AsmRole::Input),
-            };
-            let written = place(facts.kind).filter(|_| facts.role.writes());
-            let update = written.filter(|_| facts.role == AsmRole::Update);
-            let entry = |output, place| X87Use {
-                operand,
-                output,
-                early_clobber: output && facts.early_clobber,
-                place,
-            };
-            [
-                written.map(|place| entry(true, place)),
-                read.or(update.map(|_| X87Place::Tied(operand)))
-                    .map(|place| entry(false, place)),
-            ]
-            .into_iter()
-            .flatten()
-        });
-        let Err(fault) = X87Plan::new(uses, clobbers.x87) else {
+        let places = operands
+            .iter()
+            .map(|facts| (facts.kind, Some(facts.role), facts.early_clobber));
+        // A fault GCC reports at some optimization levels only is no
+        // error: GCC accepts the statement, and so did the LLVM back end.
+        let Some(fault) = x87_fault(places, clobbers.x87).filter(|fault| fault.certain()) else {
             return true;
         };
         let (fault, operand) = match fault {
@@ -803,6 +824,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             | X87Fault::PoppedNotAtTop => (AsmFault::X87Popped, None),
             | X87Fault::UsedNotAtTop => (AsmFault::X87Used, None),
             | X87Fault::EarlyClobber(operand) => (AsmFault::X87EarlyClobber, Some(operand)),
+            | X87Fault::SharedInput(_) | X87Fault::FloatingInput(_) => return true,
         };
         match operand.and_then(|operand| asm.operands.get(operand as usize)) {
             | Some(operand) => self.assembly_error(
@@ -927,6 +949,53 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     ) {
         self.error(SemanticErrorKind::InvalidAsm(fault), source, name, None);
     }
+}
+
+/// The register-stack rule the x87 operands (`t`, `u`, `f`) of a statement
+/// break, if any. Each operand is its location, its role and whether it is
+/// early-clobber, in operand order; `clobbers` has bit `n` for `%st(n)`.
+/// GNU extension: GCC manual, "x86 Floating-Point asm Operands".
+fn x87_fault(
+    operands: impl Iterator<Item = (AsmOperandKind, Option<AsmRole>, bool)> + Clone,
+    clobbers: u8,
+) -> Option<X87Fault> {
+    let place = |kind| match kind {
+        | AsmOperandKind::Register(AsmRegisterClass::Other(b't')) => Some(X87Place::Fixed(0)),
+        | AsmOperandKind::Register(AsmRegisterClass::Other(b'u')) => Some(X87Place::Fixed(1)),
+        | AsmOperandKind::Register(AsmRegisterClass::Other(b'f')) => Some(X87Place::Any),
+        | _ => None,
+    };
+    let kinds = operands.clone();
+    // A `+` operand is an output and an input tied to it.
+    let uses = operands
+        .enumerate()
+        .flat_map(|(index, (kind, role, early_clobber))| {
+            let operand = u32::try_from(index).unwrap_or(u32::MAX);
+            let read = match kind {
+                | AsmOperandKind::Tied(output) => kinds
+                    .clone()
+                    .nth(output as usize)
+                    .and_then(|(tied, ..)| place(tied))
+                    .map(|_| X87Place::Tied(output)),
+                | kind => place(kind).filter(|_| role == Some(AsmRole::Input)),
+            };
+            let written = place(kind).filter(|_| role.is_some_and(AsmRole::writes));
+            let update = written.filter(|_| role == Some(AsmRole::Update));
+            let entry = move |output, place| X87Use {
+                operand,
+                output,
+                early_clobber: output && early_clobber,
+                place,
+            };
+            [
+                written.map(|place| entry(true, place)),
+                read.or(update.map(|_| X87Place::Tied(operand)))
+                    .map(|place| entry(false, place)),
+            ]
+            .into_iter()
+            .flatten()
+        });
+    X87Plan::new(uses, clobbers).err()
 }
 
 /// Whether memory operands can address the lvalue: not a bit-field, a

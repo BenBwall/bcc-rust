@@ -1464,7 +1464,8 @@ impl<'m> BodyBuilder<'_, '_, 'm, '_> {
         // by the assembly, as GCC does, and requires the outputs and
         // clobbers together to be the top of the stack. GCC also takes a
         // clobber further down as scratch space; that set is widened to
-        // the whole stack.
+        // the whole stack, which tells LLVM every input is popped, so the
+        // template is given the pops of the inputs it leaves.
         let written =
             asm.operands
                 .iter()
@@ -1475,10 +1476,14 @@ impl<'m> BodyBuilder<'_, '_, 'm, '_> {
                     | _ => mask,
                 });
         let top = written | clobbers.x87;
+        let mut template = asm.template;
         let x87 = match clobbers.x87 {
             | 0 => 0,
             | named if top & top.wrapping_add(1) == 0 => named,
-            | _ => u8::MAX,
+            | _ => {
+                template = x87_widened_template(asm, args, api.intel_syntax(), arena);
+                u8::MAX
+            },
         };
         for index in 0..8 {
             if x87 & (1 << index) != 0 {
@@ -1502,7 +1507,7 @@ impl<'m> BodyBuilder<'_, '_, 'm, '_> {
             },
         };
         let ty = api.signature(result, &params, false);
-        let callee = api.inline_asm(ty, asm.template, &constraints, asm.side_effects);
+        let callee = api.inline_asm(ty, template, &constraints, asm.side_effects);
         let call = api.call(ty, callee, &values);
         for &(index, element) in &elements {
             let index = u32::try_from(index + 1).map_err(|_| std::fmt::Error)?;
@@ -1520,6 +1525,39 @@ impl<'m> BodyBuilder<'_, '_, 'm, '_> {
         }
         Ok(())
     }
+}
+
+/// The template of a statement whose x87 clobbers are widened to all
+/// eight registers, which LLVM reads as the assembly popping every x87
+/// input: the template, then a pop of each input GCC's rules say it leaves
+/// (`"t" (a), "u" (b) : "st(7)"` leaves both), from below the outputs.
+/// `fstp %st(n)` stores the top in `%st(n)` and pops, which removes the
+/// register below one output, and below two when the outputs are swapped
+/// back. A statement that breaks GCC's rules keeps its template.
+/// GNU extension: GCC manual, "x86 Floating-Point asm Operands".
+fn x87_widened_template<'a>(
+    asm: &crate::ir::InlineAsm<'a>,
+    args: &[Value],
+    intel: bool,
+    arena: &'a Bump,
+) -> &'a str {
+    let Some(Ok(plan)) = asm.x87_plan(args) else {
+        return asm.template;
+    };
+    if plan.remaining() == 0 {
+        return asm.template;
+    }
+    let outputs = plan.exit().len();
+    let percent = if intel { "" } else { "%" };
+    let mut text = ArenaString::new_in(arena);
+    text.push_str(asm.template);
+    for _ in 0..plan.remaining() {
+        _ = write!(text, "\n\tfstp {percent}st({outputs})");
+        if outputs == 2 {
+            _ = write!(text, "\n\tfxch {percent}st(1)");
+        }
+    }
+    text.into_str()
 }
 
 /// The LLVM constraint that allows exactly the general registers of
