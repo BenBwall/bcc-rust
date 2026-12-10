@@ -310,6 +310,11 @@ mod tests {
     /// `--opt=bcc`. `-g` describes each copy's frame from the runs of its
     /// code, once per run. Each of these takes about 500 MiB or less and
     /// under 5 s in a debug build.
+    ///
+    /// The walk also read the whole caller again for each `always_inline`
+    /// body it had calls of, so one function calling `n` different bodies
+    /// cost `n` squared too: 16,000 one-line helpers took 25 s where
+    /// keeping the calls took 5 s, and 32,768 take about 8 s now.
     #[test]
     fn always_inline_calls_stay_linear() {
         let count = 32_768;
@@ -333,6 +338,29 @@ mod tests {
                 },
             );
         }
+        let mut distinct = String::new();
+        for helper in 0..count {
+            writeln!(
+                distinct,
+                "static inline __attribute__((always_inline)) unsigned f{helper}(unsigned x) {{ \
+                 return x + {}u; }}",
+                helper + 1
+            )
+            .unwrap();
+        }
+        distinct.push_str("unsigned f(unsigned x) {\n");
+        for helper in 0..count {
+            writeln!(distinct, " x = f{helper}(x);").unwrap();
+        }
+        distinct.push_str(" return x;\n}\n");
+        compile_within(
+            &distinct,
+            &["-O0", "--backend=native"],
+            Budget {
+                megabytes: 1200,
+                seconds:   60,
+            },
+        );
     }
 
     /// Each block asked whether the blocks nested in it may fall through,

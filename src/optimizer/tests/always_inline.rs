@@ -2,6 +2,11 @@
 //! (#109): LLVM's always-inliner walk, then external calls.
 //! C99: §6.7.4p6, pp. 112-113; PDF pp. 124-125.
 
+use std::{
+    fmt::Write as _,
+    time::Instant,
+};
+
 use super::*;
 
 /// Resolves the copies of `text` and returns the module text.
@@ -327,4 +332,81 @@ block0(v0: i32):
         assert!(function(&text, name).contains('{'), "{name}\n{text}");
     }
     assert!(!function(&text, "unnamed").contains('{'), "{text}");
+}
+
+/// A copy brings its body's calls with it, and those are expanded in turn
+/// whatever the order of the calls in the caller: the walk reads each block
+/// once, the copied ones for what they brought.
+#[test]
+fn calls_a_copy_brings_are_expanded() {
+    let text = resolve(
+        "\
+function @first(i32) -> i32 internal alwaysinline {
+block0(v0: i32):
+    v1 = call @third(v0)
+    v2 = call @second(v1)
+    return v2
+}
+
+function @second(i32) -> i32 internal alwaysinline {
+block0(v0: i32):
+    v1 = call @third(v0)
+    return v1
+}
+
+function @third(i32) -> i32 internal alwaysinline {
+block0(v0: i32):
+    v1 = call @h(v0)
+    return v1
+}
+
+function @h(i32) -> i32 external
+
+function @u(i32) -> i32 external {
+block0(v0: i32):
+    v1 = call @third(v0)
+    v2 = call @second(v1)
+    v3 = call @first(v2)
+    return v3
+}
+",
+    );
+    let u = function(&text, "u");
+    assert_eq!(u.matches("call @h(").count(), 4, "{text}");
+    assert_eq!(u.matches("call").count(), 4, "{text}");
+}
+
+/// A function that calls `n` different `always_inline` bodies is read once,
+/// not once for each body: 16,000 one-line helpers called from one function
+/// took 25 s at `-O0` where keeping the calls took 5 s. Four times the
+/// bodies may take eight times as long; the square would be sixteen.
+#[test]
+fn expanding_many_bodies_into_one_function_is_linear() {
+    let time = |bodies: usize| {
+        let mut text = String::new();
+        for body in 0..bodies {
+            text.push_str(&helper(&format!("f{body}"), ""));
+        }
+        text.push_str("function @u(i32) -> i32 external {\nblock0(v0: i32):\n");
+        for body in 0..bodies {
+            writeln!(text, "    v{} = call @f{body}(v{body})", body + 1).unwrap();
+        }
+        writeln!(text, "    return v{bodies}\n}}").unwrap();
+        let arena = Bump::new();
+        let scratch = Bump::new();
+        let mut module = parse(&arena, &text);
+        let start = Instant::now();
+        resolve_inline_copies(&mut module, &scratch);
+        let elapsed = start.elapsed();
+        let text = module.to_string();
+        assert!(!text.contains("call"), "{bodies} bodies");
+        assert_eq!(text.matches('{').count(), 1, "{bodies} bodies");
+        elapsed
+    };
+    let (few, many) = (time(3_000), time(12_000));
+    eprintln!("3,000 bodies: {few:?}; 12,000 bodies: {many:?}");
+    assert!(
+        many < 8 * few + std::time::Duration::from_millis(250),
+        "12,000 bodies took {many:?} and 3,000 took {few:?}"
+    );
 }

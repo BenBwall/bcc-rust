@@ -263,7 +263,8 @@ pub(super) fn expand_object_size_wrappers(module: &mut Module<'_>, scratch: &Bum
 /// when it reaches that body, and then every function with the steps that
 /// remain for it. A function that calls many `always_inline` functions, as
 /// code written with the x86 intrinsics does, is then lifted and lowered
-/// once or twice rather than once for each of them.
+/// once or twice rather than once for each of them, and read once however
+/// many of them it calls.
 fn expand_always_inline(
     module: &mut Module<'_>,
     copies: &[Option<FuncId>],
@@ -302,7 +303,6 @@ fn expand_always_inline(
             external,
             viable: false,
             own_stack: false,
-            calls: &[],
         });
     }
     for at in 0..steps.len() {
@@ -315,16 +315,11 @@ fn expand_always_inline(
             .body
             .as_ref()
             .expect("a step has a body");
-        let mut calls = ArenaVec::new_in(scratch);
-        let mut own_stack = false;
-        for block in body.blocks() {
-            for &inst in body.block_insts(block) {
-                match *body.inst(inst) {
-                    | InstData::Call { func, .. } => calls.extend(step_of[func.index()]),
-                    | ref data => own_stack |= data.opcode() == Opcode::DynAlloca,
-                }
-            }
-        }
+        let own_stack = body.blocks().any(|block| {
+            body.block_insts(block)
+                .iter()
+                .any(|&inst| body.inst(inst).opcode() == Opcode::DynAlloca)
+        });
         let names_callee = |func: FuncId| func == callee || Some(func) == external;
         let viable = viable(module, callee, body, names_callee, indirect_returns_twice);
         steps[at] = Step {
@@ -332,7 +327,6 @@ fn expand_always_inline(
             external,
             viable,
             own_stack,
-            calls: calls.leak(),
         };
     }
     for &user in &*ids {
@@ -353,7 +347,8 @@ fn expand_always_inline(
 }
 
 /// One step of the walk: an `always_inline` body in its place in the order.
-struct Step<'s> {
+#[derive(Clone, Copy)]
+struct Step {
     callee:    FuncId,
     /// The external function a copy stands for, whose calls are the copy's.
     external:  Option<FuncId>,
@@ -362,9 +357,6 @@ struct Step<'s> {
     viable:    bool,
     /// Whether the body allocates dynamically ([`inline::Site::own_stack`]).
     own_stack: bool,
-    /// The step of each call in the body as the walk reached it, which a
-    /// copy of the body brings with it.
-    calls:     &'s [usize],
 }
 
 /// Whether `body` can be expanded into its callers: LLVM's inline viability
@@ -398,47 +390,48 @@ fn viable(
     })
 }
 
-/// Takes `user` through `steps`, in order: at each, expands every call of
-/// the step's body in `user`, those earlier steps copied in among them. A
-/// step whose body is not viable, or is `user`'s own, keeps its calls.
-/// `first` is the place of `steps[0]` in the walk, where `step_of` counts
-/// from, by function. A callee that allocates dynamically gets its own
-/// stack region ([`inline::Site::own_stack`]).
+/// Takes `user` through `steps`: expands every call of a step's body in
+/// `user`, and those the copies bring in. A step whose body is not viable,
+/// or is `user`'s own, keeps its calls. `first` is the place of `steps[0]`
+/// in the walk, where `step_of` counts from, by function. A callee that
+/// allocates dynamically gets its own stack region
+/// ([`inline::Site::own_stack`]).
+///
+/// The walk takes the steps in order, and at each expands the calls `user`
+/// then has. A body was taken through the steps before its own when the
+/// walk reached it, so a call it keeps names a later step, or one that
+/// keeps its calls everywhere; a copy therefore never brings in a call
+/// that an earlier step should have expanded, and which calls are
+/// expanded does not depend on the order. So each block is read once: its
+/// calls are expanded together, whatever their steps, and then only the
+/// blocks copied in are read for the calls they brought. Finding each
+/// step's calls by reading all of `user` again made a function that calls
+/// `n` different bodies cost `n` squared.
 fn expand_steps(
     module: &mut Module<'_>,
     user: FuncId,
-    steps: &[Step<'_>],
+    steps: &[Step],
     first: usize,
     step_of: &[Option<usize>],
     scratch: &Bump,
 ) {
-    let expands = |offset: usize| {
-        let step = &steps[offset];
-        step.viable && step.callee != user && step.external != Some(user)
-    };
-    let offset_of = |func: FuncId| {
+    let expanded = |data: &InstData| {
+        let InstData::Call { func, .. } = *data else {
+            return None;
+        };
         step_of[func.index()]
             .and_then(|step| step.checked_sub(first))
-            .filter(|&offset| offset < steps.len())
+            .and_then(|offset| steps.get(offset))
+            .filter(|step| step.viable && step.callee != user && step.external != Some(user))
     };
-    // How many calls of each step's body `user` holds; a step without one
-    // costs nothing.
-    let mut pending = ArenaVec::new_in(scratch);
-    pending.resize(steps.len(), 0_usize);
-    let mut any = false;
     let Some(body) = &module.function(user).body else {
         return;
     };
-    for block in body.blocks() {
-        for &inst in body.block_insts(block) {
-            if let InstData::Call { func, .. } = *body.inst(inst)
-                && let Some(offset) = offset_of(func)
-            {
-                pending[offset] += 1;
-                any |= expands(offset);
-            }
-        }
-    }
+    let any = body.blocks().any(|block| {
+        body.block_insts(block)
+            .iter()
+            .any(|&inst| expanded(body.inst(inst)).is_some())
+    });
     if !any {
         return;
     }
@@ -446,37 +439,38 @@ fn expand_steps(
         return;
     };
     let mut draft = Draft::lift(&body, scratch);
-    for (offset, step) in steps.iter().enumerate() {
-        if pending[offset] == 0 || !expands(offset) {
-            continue;
-        }
-        let callee_body = module
-            .function(step.callee)
-            .body
-            .as_ref()
-            .expect("a step has a body");
+    // The blocks before this one have been read.
+    let mut read = 0;
+    loop {
+        let blocks = draft.block_count();
         let mut sites = ArenaVec::new_in(scratch);
-        for block in draft.alive_blocks() {
+        for block in draft
+            .alive_blocks()
+            .skip_while(|block| block.index() < read)
+        {
             for (position, &call) in draft.block(block).insts.iter().enumerate() {
                 if !draft.is_removed(call)
-                    && matches!(*draft.inst(call), InstData::Call { func, .. } if offset_of(func) == Some(offset))
+                    && let Some(step) = expanded(draft.inst(call))
                 {
                     sites.push(inline::Site {
                         block,
                         position,
                         call,
-                        body: callee_body,
+                        body: module
+                            .function(step.callee)
+                            .body
+                            .as_ref()
+                            .expect("a step has a body"),
                         own_stack: step.own_stack,
                     });
                 }
             }
         }
-        inline::expand_sites(&mut draft, &sites);
-        for &called in step.calls {
-            if let Some(called) = called.checked_sub(first).filter(|&at| at < steps.len()) {
-                pending[called] += sites.len();
-            }
+        if sites.is_empty() {
+            break;
         }
+        inline::expand_sites(&mut draft, &sites);
+        read = blocks;
     }
     draft.lower(module, user);
 }

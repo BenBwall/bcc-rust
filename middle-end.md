@@ -951,6 +951,13 @@ differs from GCC 13.3 at -O0:
 - The functions GCC refuses to inline (see
   [nested functions](#gnu-nested-functions-2026-10-30)) keep their calls.
 
+The walk reads each function once, expanding a block's calls together
+whatever bodies they name and then reading only the copied blocks for the
+calls they brought (which calls are expanded does not depend on the order: a
+body has had the steps before its own, so a copy brings no call that an
+earlier step should have expanded). Finding each body's calls by reading the
+caller again made one function calling 16,000 different one-line bodies take
+25 s where keeping the calls took 5 s; it takes 4 s (debug builds).
 The walk costs time in proportion to the code it copies: a function of 4,096
 `_mm_add_epi32` calls compiles in 2.6 s natively at -O0 where keeping the
 calls took 1.7 s, and 16,384 calls in 6.1 s against 4.6 s (debug builds).

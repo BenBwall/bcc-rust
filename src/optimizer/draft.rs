@@ -802,6 +802,12 @@ impl<'b, 's> Draft<'b, 's> {
         block
     }
 
+    /// How many blocks the draft has had, retired ones among them: the
+    /// index of the block [`Self::add_block`] appends next.
+    pub(super) fn block_count(&self) -> usize {
+        self.blocks.len()
+    }
+
     /// The blocks still part of the function, in layout order.
     pub(super) fn alive_blocks(&self) -> impl Iterator<Item = Block> {
         self.blocks
