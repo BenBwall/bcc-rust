@@ -511,6 +511,59 @@ int main(void) { return f(7) + plain(7) != 37; }
     }
 }
 
+/// A static local of a block is written once, in the block's entry in the
+/// abstract instance. Each block with code names that entry, in the copy
+/// inlined into `main` and in the function's own code, which is how a
+/// debugger stopped in either finds `count`, as GCC and LLVM write them;
+/// without the reference neither frame had the variable. DWARF 5 §3.3.8.2.
+#[test]
+fn a_block_names_its_abstract_block() {
+    let directory = TempDir::new("native-debug-info-blocks");
+    let source = "\
+static inline __attribute__((always_inline)) int g(void)
+{
+  {
+    static int count = 10;
+    ++count;
+    return count;
+  }
+}
+static int (*volatile ptr)(void) = g;
+int main(void)
+{
+  int direct = g();
+  return ptr() != direct + 1;
+}
+";
+    let text = listing_as(source, false, true, InlineCopies::Resolve)
+        .expect("the back end compiles the program");
+    verify(&directory, "blocks", &text);
+    let Some(info) = entries(&directory, "blocks") else {
+        eprintln!("SKIP llvm-dwarfdump --debug-info");
+        return;
+    };
+    let blocks: Vec<&str> = info
+        .split("\n\n")
+        .filter(|entry| entry.contains("DW_TAG_lexical_block"))
+        .collect();
+    let abstract_block = blocks
+        .iter()
+        .find(|entry| !entry.contains("DW_AT_low_pc"))
+        .and_then(|entry| entry.trim_start().split(':').next())
+        .unwrap_or_else(|| panic!("the abstract instance has the block\n{info}"));
+    let origin = format!("DW_AT_abstract_origin\t({abstract_block})");
+    assert_eq!(blocks.len(), 3, "{info}");
+    assert_eq!(
+        blocks
+            .iter()
+            .filter(|entry| entry.contains(&origin))
+            .count(),
+        2,
+        "{origin}\n{info}"
+    );
+    assert_eq!(info.matches("DW_AT_name\t(\"count\")").count(), 1, "{info}");
+}
+
 /// What the test programs may miss: code outside `.text`, which makes the
 /// unit's code a range list; a block whose code comes in several runs;
 /// files that `#line` names with a directory, with a quote and a

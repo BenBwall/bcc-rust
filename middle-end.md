@@ -3652,6 +3652,10 @@ bcc's inliner, is a `DW_TAG_inlined_subroutine` in the scope of the call, with
 code copied for it, and the copy's own parameters, locals, blocks and inlined
 calls; it names the function's abstract instance (`DW_AT_inline`), which the
 function's own code names too if the listing has it, as LLVM writes them.
+The abstract instance has the static locals, a block's in a
+`DW_TAG_lexical_block` that each block with code names by
+`DW_AT_abstract_origin`, in a copy and in the function's own code, which is
+how a debugger finds them from either.
 `llvm-symbolizer --inlines` reports the same frames and call lines from both
 back ends, and at -O0 each copy's variables are at their slots (before
 2026-12-10 an inlined copy's rows had the callee's lines but no frame and no

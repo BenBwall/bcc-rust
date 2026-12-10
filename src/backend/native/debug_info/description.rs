@@ -15,7 +15,8 @@
 //! with `DW_AT_inline` that says what every copy shares, the names and
 //! types, and has no code. The entries of a copy say where its variables
 //! are and name the abstract ones, and so do those of the function's own
-//! code if the listing has it, as GCC and LLVM write them. [`Tree`] finds
+//! code if the listing has it, as GCC and LLVM write them. A block of
+//! either names the abstract block that holds its static locals. [`Tree`] finds
 //! the copies from the runs of the code.
 //!
 //! A variable in a stack slot is at `DW_OP_fbreg`, its offset from the
@@ -116,6 +117,15 @@ struct VariableLabel(usize);
 impl fmt::Display for VariableLabel {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, ".Ldebug_variable{}", self.0)
+    }
+}
+
+/// The label of a block's entry in its function's abstract instance.
+struct BlockLabel(usize);
+
+impl fmt::Display for BlockLabel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, ".Ldebug_block{}", self.0)
     }
 }
 
@@ -761,11 +771,11 @@ impl<'d> Description<'_, 'd, '_, '_> {
             self.global(&debug.globals()[at])?;
         }
         for block in self.blocks[scope.index()].clone() {
-            let declares = !self.variables[block.index()].is_empty()
-                || !self.statics[block.index()].is_empty();
+            let declares = self.declares(block);
             if declares {
                 let entry = self.entries.entry(tag::LEXICAL_BLOCK, true);
-                self.entries.write(entry, None)?;
+                self.entries
+                    .write(entry, Some(&BlockLabel(block.index())))?;
             }
             self.abstract_contents(block)?;
             if declares {
@@ -773,6 +783,12 @@ impl<'d> Description<'_, 'd, '_, '_> {
             }
         }
         Ok(())
+    }
+
+    /// Whether `block` declares a variable or a static local itself, and so
+    /// has an entry in its function's abstract instance.
+    fn declares(&self, block: DebugScope) -> bool {
+        !self.variables[block.index()].is_empty() || !self.statics[block.index()].is_empty()
     }
 
     /// The variables declared in `scope`: the parameters first, by position.
@@ -804,7 +820,8 @@ impl<'d> Description<'_, 'd, '_, '_> {
     /// in the `index`th described function. With `origin`, the instance's
     /// function has an abstract instance: a variable's entry says where
     /// this copy keeps it and names the abstract one for the rest, and the
-    /// static locals are there.
+    /// static locals are there, in the abstract block that a block of the
+    /// copy names (§3.3.8.2).
     fn scope_contents(&mut self, index: usize, instance: Instance, origin: bool) -> fmt::Result {
         let module = self.writer.module;
         let debug = module.debug_info();
@@ -849,6 +866,12 @@ impl<'d> Description<'_, 'd, '_, '_> {
             };
             let mut entry = self.entries.entry(tag::LEXICAL_BLOCK, true);
             self.code(&mut entry, &ranges)?;
+            // The abstract block holds the static locals, which a debugger
+            // finds from this one's code through the reference, as it
+            // finds a function's from its copy.
+            if origin && self.declares(block) {
+                entry.reference(at::ABSTRACT_ORIGIN, &BlockLabel(block.index()))?;
+            }
             self.entries.write(entry, None)?;
             self.scope_contents(index, inner, origin)?;
             self.entries.end_children()?;
