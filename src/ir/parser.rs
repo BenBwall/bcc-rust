@@ -55,7 +55,10 @@ use super::{
         ObjectSizeQuery,
         Opcode,
     },
-    intrinsics::Intrinsic,
+    intrinsics::{
+        FixedRegisters,
+        Intrinsic,
+    },
     module::{
         AggregateFlags,
         AggregateLayout,
@@ -121,6 +124,7 @@ fn declare_items<'t>(
         match token.kind {
             | TokenKind::End => return Ok(()),
             | TokenKind::Ident("target") => parse_target(cursor, module)?,
+            | TokenKind::Ident("fixed") => parse_fixed_registers(cursor, Some(module))?,
             | TokenKind::Ident("module") => {
                 let text = parse_module_asm(cursor)?;
                 module.add_module_asm(text.asm_text(scratch)?);
@@ -178,8 +182,8 @@ fn declare_items<'t>(
     }
 }
 
-const EXPECTED_ITEM: &str =
-    "`target`, `module`, `abi`, `debug`, `global`, `constructor`, `destructor` or `function`";
+const EXPECTED_ITEM: &str = "`target`, `fixed`, `module`, `abi`, `debug`, `global`, \
+                             `constructor`, `destructor` or `function`";
 
 /// The second pass: parses initializers and bodies.
 fn define_items<'t>(
@@ -193,6 +197,7 @@ fn define_items<'t>(
             | TokenKind::End => return Ok(()),
             | TokenKind::Ident("target") => parse_target(cursor, module)?,
             | TokenKind::Ident("module") => _ = parse_module_asm(cursor)?,
+            | TokenKind::Ident("fixed") => parse_fixed_registers(cursor, None)?,
             | TokenKind::Ident("abi") => parse_abi(cursor, module)?,
             | TokenKind::Ident("debug") => debug_info::parse_item(cursor, module, scratch)?,
             | TokenKind::Ident("global") => {
@@ -254,6 +259,32 @@ fn parse_module_asm<'t>(cursor: &mut Cursor<'_, 't>) -> Result<Token<'t>, ParseE
         return Err(text.expected("a string"));
     }
     Ok(text)
+}
+
+/// `fixed registers rbx, r12`: the general registers the module takes from
+/// its functions ([`FixedRegisters`]). The first pass records them in
+/// `module`, so the verifier finds them whatever the item order; the second
+/// skips them.
+fn parse_fixed_registers<'t>(
+    cursor: &mut Cursor<'_, 't>,
+    mut module: Option<&mut Module<'_>>,
+) -> Result<(), ParseError<'t>> {
+    _ = cursor.next();
+    cursor.expect(TokenKind::Ident("registers"), "`registers`")?;
+    loop {
+        let name = cursor.next();
+        let register = match name.kind {
+            | TokenKind::Ident(text) => FixedRegisters::from_name(text),
+            | _ => None,
+        }
+        .ok_or_else(|| name.expected("a general register"))?;
+        if let Some(module) = module.as_deref_mut() {
+            module.fix_register(register);
+        }
+        if !cursor.eat(TokenKind::Comma) {
+            return Ok(());
+        }
+    }
 }
 
 /// `abi lowered`: the module is post-ABI.

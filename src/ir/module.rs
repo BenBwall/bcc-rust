@@ -9,6 +9,7 @@ use bitflags::bitflags;
 use super::{
     DebugInfo,
     EntryConvention,
+    FixedRegisters,
     Function,
     InlineAsm,
     Module,
@@ -310,6 +311,17 @@ impl<'ir> Module<'ir> {
         &self.asm_blocks
     }
 
+    /// Takes the general register with this hardware encoding from every
+    /// function of the module ([`FixedRegisters`]).
+    pub(crate) const fn fix_register(&mut self, register: u8) {
+        self.fixed_registers.insert(register);
+    }
+
+    /// The general registers that hold GNU global register variables.
+    pub(crate) const fn fixed_registers(&self) -> FixedRegisters {
+        self.fixed_registers
+    }
+
     /// Restricts the library functions a back end may treat as builtins,
     /// copying the names into the module's arena.
     pub(crate) fn set_library_builtins(&mut self, builtins: LibraryBuiltins<'_>) {
@@ -530,6 +542,7 @@ impl<'ir> Module<'ir> {
             symbols: ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, arena),
             init_functions: ArenaVec::new_in(arena),
             asm_blocks: ArenaVec::new_in(arena),
+            fixed_registers: FixedRegisters::default(),
             library_builtins: LibraryBuiltins::All,
             null_pointer_is_valid: false,
             signaling_nans: false,
@@ -737,6 +750,7 @@ impl fmt::Debug for Module<'_> {
             .field("globals", &self.globals)
             .field("signatures", &self.signatures)
             .field("asm_blocks", &self.asm_blocks)
+            .field("fixed_registers", &self.fixed_registers)
             .field("inline_asm", &self.inline_asm)
             .finish_non_exhaustive()
     }
