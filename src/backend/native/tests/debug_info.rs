@@ -238,6 +238,7 @@ fn listing_as(source: &str, optimize: bool, debug: bool, copies: InlineCopies) -
     let mut text = String::new();
     let code = CodeOptions {
         debug_info: debug,
+        stack_locals: !optimize,
         ..CodeOptions::default()
     };
     emit_assembly_with(&module, Target::LinuxGnu, code, &mut text).ok()?;
@@ -456,6 +457,56 @@ int main(void)
             frame_offsets(&info, variable),
             [stored - 16],
             "{variable}\n{info}\n{text}"
+        );
+    }
+}
+
+/// Where the locals live in memory for a debugger, each keeps its slot:
+/// the entry of a variable places it there for the whole function, so
+/// with `n` and `doubled` at one offset, as slot sharing put them, a
+/// debugger stopped in `stop` showed `doubled`'s 14 as `n`. LLVM shares no
+/// slots at `-O0`. The same holds for the copy inlined into `f` and for
+/// `plain`'s own variables, and `-g` does not decide it.
+#[test]
+fn variables_in_memory_do_not_share_slots() {
+    let directory = TempDir::new("native-debug-info-slots");
+    let source = "\
+static volatile int sink;
+static __attribute__((noinline)) void stop(int x) { sink = x; }
+static inline __attribute__((always_inline)) int g(int n)
+{
+  int doubled = n * 2;
+  stop(doubled);
+  return doubled + 1;
+}
+__attribute__((noinline)) int f(int n) { return g(n); }
+__attribute__((noinline)) int plain(int count)
+{
+  int tripled = count * 3;
+  stop(tripled);
+  return tripled + 1;
+}
+int main(void) { return f(7) + plain(7) != 37; }
+";
+    let plain = listing_as(source, false, false, InlineCopies::Resolve)
+        .expect("the back end compiles the program");
+    let text =
+        listing_as(source, false, true, InlineCopies::Resolve).expect("-g refuses nothing more");
+    assert_eq!(code(&text), code(&plain), "-g changed the code");
+    verify(&directory, "slots", &text);
+    let Some(info) = entries(&directory, "slots") else {
+        eprintln!("SKIP llvm-dwarfdump --debug-info");
+        return;
+    };
+    for (first, second) in [("\"n\")", "\"doubled\")"), ("(\"count\")", "(\"tripled\")")] {
+        let (first, second) = (frame_offsets(&info, first), frame_offsets(&info, second));
+        assert!(
+            !first.is_empty() && !second.is_empty(),
+            "both are placed\n{info}"
+        );
+        assert!(
+            first.iter().all(|offset| !second.contains(offset)),
+            "{first:?} {second:?}\n{info}"
         );
     }
 }

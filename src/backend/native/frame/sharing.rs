@@ -24,6 +24,14 @@
 //! member. A slot aligned above 16 bytes keeps its own offset, since its
 //! address is computed at run time.
 //!
+//! Nothing is shared where the locals live in memory for a debugger
+//! (`--stack-locals`,
+//! [`CodeOptions::stack_locals`](crate::target::CodeOptions)):
+//! debug information places a variable in its slot for the whole function,
+//! so a debugger stopped after the variable's last use would read the
+//! slot's next tenant as its value. LLVM shares no slots at `-O0` either.
+//! The choice follows the option and not `-g`, which changes no code.
+//!
 //! A function that calls one that returns twice (`setjmp`) shares nothing: a
 //! slot read after the second return may be dead on the path to the
 //! `longjmp`, which the graph does not show.

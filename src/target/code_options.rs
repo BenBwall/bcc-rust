@@ -67,6 +67,12 @@ pub(crate) struct CodeOptions {
     /// this, because its linker drops the information unless asked to keep
     /// it; no code generation does.
     pub(crate) debug_info:                 bool,
+    /// Locals asked to live in memory do (`--stack-locals`, or a
+    /// personality's `-O0`), so that a debugger reads each from its own
+    /// place: the native back end then shares no stack slots, as LLVM
+    /// shares none at `-O0`. It does not depend on `-g`, which changes no
+    /// code.
+    pub(crate) stack_locals:               bool,
     /// The compiler links the code into a shared library itself (`-shared`
     /// with `-o`), whichever `-fpic`-family flag compiled it; see
     /// [`CodeOptions::interposable_definitions`].
