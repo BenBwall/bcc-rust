@@ -424,25 +424,28 @@ mod tests {
     /// GCC stores the scalars of a structure or union in the byte order its
     /// `scalar_storage_order` attribute, or the `#pragma
     /// scalar_storage_order` in effect where its definition ends, names.
-    /// Every bcc target is little-endian, so the GCC identity accepts that
-    /// order and refuses a big-endian record rather than store it the other
-    /// way; it warns where GCC ignores the attribute and gives GCC's
+    /// The GCC identity implements both orders (`identity_programs.rs` runs
+    /// them), refuses the typedef that would make a variant of a record in
+    /// another order, warns where GCC ignores the attribute and gives GCC's
     /// argument errors. TCC and Clang ignore the attribute and the pragma.
     #[test]
-    fn scalar_storage_order_is_refused_where_gcc_honours_it() {
+    fn scalar_storage_order_follows_gcc_under_its_identity() {
         const BIG: &str = "__attribute__((scalar_storage_order(\"big-endian\")))";
+        const LITTLE: &str = "__attribute__((scalar_storage_order(\"little-endian\")))";
         let gcc = |source: &str| {
             let directory = Directory::new();
             directory.write("sso.c", source);
             directory.bcc("--gcc-mode", &["-fsyntax-only", "sso.c"])
         };
-        let refused = [
+        let big = [
             format!("struct {BIG} S {{ int x; }} s;\n"),
             format!("union {BIG} U {{ int x; }} u;\n"),
             format!("struct S {{ int x; }} {BIG} s;\n"),
             format!("typedef struct {BIG} {{ int x; }} T;\n"),
-            format!("struct S {{ int x; }};\ntypedef struct S T {BIG};\n"),
             format!("int f(void) {{ return sizeof(struct {BIG} {{ int x; }}); }}\n"),
+            // The last attribute of a definition names its order.
+            format!("struct {LITTLE} {BIG} S {{ int x; }} s;\n"),
+            format!("struct {LITTLE} S {{ int x; }} {BIG} s;\n"),
             "struct [[gnu::scalar_storage_order(\"big-endian\")]] S { int x; } s;\n".to_owned(),
             "#pragma scalar_storage_order big-endian\nstruct S { int x; } s;\n#pragma \
              scalar_storage_order default\n"
@@ -452,18 +455,45 @@ mod tests {
              scalar_storage_order default\n"
                 .to_owned(),
             "_Pragma(\"scalar_storage_order big-endian\") struct S { int x; } s;\n".to_owned(),
+            // A typedef that names the record's own order changes nothing.
+            format!("struct S {{ int x; }} {BIG};\ntypedef struct S T {BIG};\n"),
+        ];
+        // `&` of a scalar is an error only in a record of the reverse order.
+        const ADDRESS: &str = "int *f(void) { return &s.x; }\n";
+        for source in &big {
+            let output = gcc(source);
+            succeeds(&output);
+            assert_eq!(stderr(&output), "", "{source}");
+            if source.contains(" s;") {
+                let output = gcc(&format!("{source}{ADDRESS}"));
+                assert_eq!(output.status.code(), Some(1), "{source}{}", stderr(&output));
+                assert!(
+                    stderr(&output).contains(
+                        "error: cannot take address of scalar with reverse storage order"
+                    ),
+                    "{source}{}",
+                    stderr(&output)
+                );
+            }
+        }
+        let refused = [
+            format!("struct S {{ int x; }};\ntypedef struct S T {BIG};\n"),
+            format!("struct S {{ int x; }};\ntypedef struct S {BIG} T;\n"),
+            format!("struct S {{ int x; }} {BIG};\ntypedef struct S T {LITTLE};\n"),
         ];
         for source in &refused {
             let output = gcc(source);
             assert_eq!(output.status.code(), Some(1), "{source}{}", stderr(&output));
             let text = stderr(&output);
             assert!(
-                text.contains("error: big-endian scalar storage order is not supported")
-                    && !text.contains(": `scalar_storage_order`"),
+                text.contains(
+                    "error: a typedef that changes the scalar storage order of a structure or \
+                     union is not supported"
+                ) && !text.contains(": `scalar_storage_order`"),
                 "{source}{text}"
             );
         }
-        let accepted = [
+        let little = [
             "struct __attribute__((scalar_storage_order(\"little-endian\"))) S { int x; } s;\n",
             "#pragma scalar_storage_order little-endian\nstruct S { int x; } s;\n",
             "#pragma scalar_storage_order big-endian\n#pragma scalar_storage_order \
@@ -474,9 +504,11 @@ mod tests {
             // A tag that is only named takes no order, silently.
             "struct S { int x; };\nstruct __attribute__((scalar_storage_order(\"big-endian\"))) S \
              s;\n",
+            "struct S { int x; };\ntypedef struct S T \
+             __attribute__((scalar_storage_order(\"little-endian\")));\nT s;\n",
         ];
-        for source in accepted {
-            let output = gcc(source);
+        for source in little {
+            let output = gcc(&format!("{source}{ADDRESS}"));
             succeeds(&output);
             assert_eq!(stderr(&output), "", "{source}");
         }
@@ -535,11 +567,12 @@ mod tests {
             assert!(stderr(&output).contains(message), "{}", stderr(&output));
         }
 
-        // `-E` writes the pragma back, so its text is refused as well.
+        // `-E` writes the pragma back, so its text names the order too.
         let directory = Directory::new();
         directory.write(
             "pragma.c",
-            "#pragma scalar_storage_order big-endian\nstruct S { int x; } s;\n",
+            "#pragma scalar_storage_order big-endian\nstruct S { int x; } s;\nint *f(void) { \
+             return &s.x; }\n",
         );
         succeeds(&directory.bcc("--gcc-mode", &["-E", "pragma.c", "-o", "pragma.i"]));
         let text = std::fs::read_to_string(directory.path("pragma.i")).unwrap();
@@ -549,10 +582,16 @@ mod tests {
         );
         let round_trip = directory.bcc("--gcc-mode", &["-fsyntax-only", "pragma.i"]);
         assert_eq!(round_trip.status.code(), Some(1), "{}", stderr(&round_trip));
+        assert!(
+            stderr(&round_trip)
+                .contains("cannot take address of scalar with reverse storage order"),
+            "{}",
+            stderr(&round_trip)
+        );
 
         // TCC compiles both in the native order; Clang ignores the
         // attribute with a warning and the pragma silently.
-        directory.write("attribute.c", &refused[0]);
+        directory.write("attribute.c", &format!("{}{ADDRESS}", big[0]));
         for mode in ["--tcc-mode", "--clang-mode"] {
             let output = directory.bcc(mode, &["-c", "-o", "attribute.o", "attribute.c"]);
             succeeds(&output);
@@ -565,6 +604,183 @@ mod tests {
             succeeds(&output);
             assert_eq!(stderr(&output), "", "{mode}");
         }
+    }
+
+    /// GCC's constraints on a record in reverse storage order: no address
+    /// of a scalar, `-Wscalar-storage-order` for the address of an array,
+    /// for a union member of another order and for a pointer conversion
+    /// between orders, and no address constant in a static initializer.
+    /// GCC implements neither an atomic scalar nor the x87 format there;
+    /// bcc also refuses the declarations whose GCC type would carry the
+    /// order.
+    #[test]
+    fn reverse_storage_order_constraints_follow_gcc() {
+        const PRELUDE: &str = "#define BE \
+                               __attribute__((scalar_storage_order(\"big-endian\")))\ntypedef int \
+                               v4 __attribute__((vector_size(16)));\nstruct BE S { char c; int i; \
+                               int *p; int a[4]; int m[2][2]; struct { int x; } in; v4 v; float \
+                               f; unsigned bf : 3; char s[4]; _Bool b; };\nstruct S s;\nint g;\n";
+        const ADDRESS: &str = "error: cannot take address of scalar with reverse storage order";
+        const ARRAY: &str = "warning: address of array with reverse scalar storage order \
+                             requested [-Wscalar-storage-order]";
+        const CONVERSION: &str = "warning: pointer conversion between types with incompatible \
+                                  scalar storage order [-Wscalar-storage-order]";
+        const PUNNING: &str =
+            "warning: type punning toggles scalar storage order [-Wscalar-storage-order]";
+        const INFERRED: &str =
+            "error: the type of an array with reverse scalar storage order cannot be inferred";
+        const CONSTANT: &str = "error: static-storage initializer requires a constant expression";
+        let gcc = |source: &str, options: &[&str]| {
+            let directory = Directory::new();
+            directory.write("sso.c", &format!("{PRELUDE}{source}"));
+            let arguments = [
+                &["-fsyntax-only", "--target=x86_64-unknown-linux-gnu"][..],
+                options,
+                &["sso.c"],
+            ]
+            .concat();
+            directory.bcc("--gcc-mode", &arguments)
+        };
+        for (source, message) in [
+            ("void *f(void) { return &s.i; }\n", ADDRESS),
+            ("void *f(void) { return &s.c; }\n", ADDRESS),
+            ("void *f(void) { return &s.f; }\n", ADDRESS),
+            ("void *f(void) { return &s.b; }\n", ADDRESS),
+            ("void *f(void) { return &(s.a[0]); }\n", ADDRESS),
+            ("void *f(void) { return &s.m[1][1]; }\n", ADDRESS),
+            ("void *f(void) { return &((struct S *)0)->i; }\n", ADDRESS),
+            (
+                "struct BE A { _Atomic int a; } a;\nint f(void) { return a.a; }\n",
+                "error: cannot access an atomic scalar with reverse storage order",
+            ),
+            (
+                "struct BE L { long double d; } l;\nlong double f(void) { return l.d; }\n",
+                "error: reverse storage order is not implemented for the x87 extended format",
+            ),
+            ("__typeof__(s.a) t;\n", INFERRED),
+            ("__typeof__(&s.m) t;\n", INFERRED),
+            (
+                "void f(void) { __auto_type p = &s.a; (void)p; }\n",
+                INFERRED,
+            ),
+            ("void f(void) { __auto_type p = s.m; (void)p; }\n", INFERRED),
+            ("struct BE P { int *p; long l; } p = { &g };\n", CONSTANT),
+            (
+                "struct BE P { int *p; long l; } p = { 0, (long)&g };\n",
+                CONSTANT,
+            ),
+            ("struct BE P { int *q[2]; } p = { { 0, &g } };\n", CONSTANT),
+            (
+                "void f(void) { static struct BE P { int *p; } p = { &g }; (void)p; }\n",
+                CONSTANT,
+            ),
+        ] {
+            let output = gcc(source, &[]);
+            assert_eq!(output.status.code(), Some(1), "{source}{}", stderr(&output));
+            assert!(
+                stderr(&output).contains(message),
+                "{source}{}",
+                stderr(&output)
+            );
+        }
+        for source in [
+            // A pointer, a vector and a nested record keep the target's order.
+            "void *f(void) { return (void *)&s.p; }\n",
+            "void *f(void) { return (void *)&s.v; }\n",
+            "void *f(void) { return (void *)&s.in; }\n",
+            "int *f(void) { return &s.in.x; }\n",
+            // A subscript is no conversion, and bytes have no order.
+            "int f(void) { return s.a[1] + 1[s.a] + s.m[1][0] + (int)sizeof s.a; }\n",
+            "char *f(void) { return s.s; }\n",
+            "__typeof__(s.i) t;\n__typeof__(s.s) u;\n",
+            "void f(void) { __auto_type p = s.a[1]; (void)p; }\n",
+            // A cast, a null pointer constant, a builtin's argument and a
+            // call's result convert silently.
+            "void *f(struct S *q) { return (void *)q; }\n",
+            "struct S *f(void) { return 0; }\n",
+            "struct S *f(void) { return (void *)0; }\n",
+            "void f(void) { __builtin_memcpy(&s, &g, sizeof g); }\n",
+            "void *malloc(unsigned long);\nstruct S *f(void) { struct S *q = malloc(sizeof s); \
+             return q; }\n",
+            "struct BE P { int *p; long l; } p = { (int *)0, 5 };\n",
+            "void f(void) { struct BE P { int *p; } p = { &g }; (void)p; }\n",
+            "union BE U { int a; struct BE { int k; } t; char c[4]; } u;\n",
+            "union U { int a; struct { int k; } t; } u;\n",
+            "struct BE O { union { int a; struct { int k; } t; } u; } o;\n",
+        ] {
+            let output = gcc(source, &[]);
+            succeeds(&output);
+            assert_eq!(stderr(&output), "", "{source}");
+        }
+        for (source, messages) in [
+            ("void *f(void) { return s.a; }\n", &[ARRAY][..]),
+            ("int *f(void) { return s.a + 1; }\n", &[ARRAY]),
+            ("int f(void) { return *s.a; }\n", &[ARRAY]),
+            ("void *f(void) { return s.m[1]; }\n", &[ARRAY]),
+            ("void *f(void) { return (void *)&s.a; }\n", &[ARRAY]),
+            ("void *f(void) { return &s.a; }\n", &[ARRAY, CONVERSION]),
+            ("void *f(void) { return &s; }\n", &[CONVERSION]),
+            ("void *f(struct S *q) { return q; }\n", &[CONVERSION]),
+            (
+                "void f(struct S *q) { void *v = q; q = v; }\n",
+                &[CONVERSION],
+            ),
+            (
+                "void ext(void *);\nvoid f(void) { ext(&s); }\n",
+                &[CONVERSION],
+            ),
+            (
+                "union BE U { int a; struct { int k; } t; } u;\n",
+                &[PUNNING],
+            ),
+            (
+                "union U { int a; struct BE { int k; } t[2]; } u;\n",
+                &[PUNNING],
+            ),
+            ("union BE U { int a; union { int z; } v; } u;\n", &[PUNNING]),
+        ] {
+            let output = gcc(source, &[]);
+            succeeds(&output);
+            for message in messages {
+                assert!(
+                    stderr(&output).contains(message),
+                    "{source}{}",
+                    stderr(&output)
+                );
+            }
+            assert_eq!(
+                stderr(&output).matches("warning:").count(),
+                messages.len(),
+                "{source}{}",
+                stderr(&output)
+            );
+            // The option, and the pragma GCC's own tests use, silence them.
+            let silenced = gcc(source, &["-Wno-scalar-storage-order"]);
+            succeeds(&silenced);
+            assert_eq!(stderr(&silenced), "", "{source}");
+            let silenced = gcc(
+                &format!("#pragma GCC diagnostic ignored \"-Wscalar-storage-order\"\n{source}"),
+                &[],
+            );
+            succeeds(&silenced);
+            assert_eq!(stderr(&silenced), "", "{source}");
+            let promoted = gcc(source, &["-Werror=scalar-storage-order"]);
+            assert_eq!(promoted.status.code(), Some(1), "{source}");
+        }
+        // Clang has neither the order nor its constraints.
+        let directory = Directory::new();
+        directory.write(
+            "sso.c",
+            &format!("{PRELUDE}int *f(void) {{ return &s.i; }}\nint *h(void) {{ return s.a; }}\n"),
+        );
+        let output = directory.bcc("--clang-mode", &["-fsyntax-only", "sso.c"]);
+        succeeds(&output);
+        assert!(
+            stderr(&output).contains("unknown attribute ignored: `scalar_storage_order`")
+                && !stderr(&output).contains("storage order"),
+            "{}",
+            stderr(&output)
+        );
     }
 
     /// Characters beyond ASCII in identifiers follow each compiler's sets:
