@@ -81,7 +81,11 @@ LANGUAGE_FLAGS = {"-fgnu89-inline", "-fno-gnu89-inline", "-w", "--suppress-warni
                   "-fstrict-overflow", "-fno-strict-overflow", "-ftrapv", "-fno-trapv",
                   "-ftrapping-math", "-fno-trapping-math", "-ffast-math", "-fno-fast-math",
                   "-fcommon", "-fno-common", "-finline", "-fno-inline",
-                  "-fbuiltin", "-fno-builtin", "-fomit-frame-pointer", "-fno-omit-frame-pointer"}
+                  "-fbuiltin", "-fno-builtin", "-fomit-frame-pointer", "-fno-omit-frame-pointer",
+                  # GCC's default scalar storage order, which only the GCC
+                  # identity applies (Clang has no such option).
+                  "-fsso-struct=big-endian", "-fsso-struct=little-endian",
+                  "-fsso-struct=native"}
 MSVC_GROUPS = "extensions declspec int-types calling-conventions type-qualifiers inline seh asm pragma anonymous-structs va-args".split()
 LANGUAGE_FLAGS.update(f"-{prefix}{group}" for prefix in ("fms-", "fno-ms-") for group in MSVC_GROUPS)
 VALUE_FLAGS = {"-D", "-U", "-I", "-include", "-iquote", "-isystem", "-idirafter", "--sysroot",
