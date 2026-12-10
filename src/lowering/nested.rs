@@ -28,14 +28,6 @@
 //! to the label; the jump stores the index and calls `longjmp`
 //! ([`FunctionLowerer::nonlocal_goto`], [`FunctionLowerer::save_receiver`]).
 //!
-//! `&&label` in a nested function, for a label of a function around it, is
-//! that label's address, which the nested function may return or store for
-//! a `goto *` in the label's function. It is read from an internal constant
-//! whose relocation names the label ([`Unit::outer_label_address`]), since
-//! `block_addr` names only labels of the function it is in. A `goto *` runs
-//! in the function it is written in and reaches that function's labels
-//! only: GCC has no non-local computed goto.
-//!
 //! For `int f(int n) { int g(void) { return n; } return g(); }`, `g` reads
 //! `n` through word 2 of `f`'s record, and `f`'s call of `g` passes the
 //! record as `g`'s last argument.
@@ -63,7 +55,6 @@ use crate::{
         Align,
         ExtendedParam,
         FuncId,
-        GlobalId,
         InstData,
         InstFlags,
         IntCC,
@@ -148,9 +139,6 @@ pub(super) struct NestedFunctions<'a> {
     nonlocal_labels:      ArenaVec<'a, (LabelId, u32)>,
     /// The index of each of those labels in its function's receiver.
     label_indexes:        ArenaMap<'a, LabelId, u32>,
-    /// The internal constant that holds the address of each label a
-    /// function inside its own takes ([`Unit::outer_label_address`]).
-    pub(super) labels:    ArenaMap<'a, LabelId, GlobalId>,
     /// The function scope of each function definition, by its control
     /// identity.
     function_scopes:      ArenaMap<'a, FunctionId, usize>,
@@ -235,7 +223,6 @@ impl<'a> NestedFunctions<'a> {
             trampoline_indexes: ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, arena),
             nonlocal_labels: ArenaVec::new_in(arena),
             label_indexes: ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, arena),
-            labels: ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, arena),
             function_scopes,
             outermost,
         }

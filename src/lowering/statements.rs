@@ -43,7 +43,6 @@ use crate::{
         InstFlags,
         Opcode,
         Type,
-        Value,
     },
     translation_phases::{
         SourceVectors,
@@ -883,36 +882,22 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         block
     }
 
-    /// The address `&&label` gives: a `block_addr` for a label of this
-    /// function, and for a label of a function around this nested one the
-    /// value of the constant that holds its address
-    /// ([`Unit::outer_label_address`]). GNU extension: GCC "Labels as
-    /// Values" and "Nested Functions".
-    pub(super) fn label_address(
-        &mut self,
+    /// The IR label of `label`, an address-taken label of this function.
+    /// A label of another function, which only a GNU nested function could
+    /// name, is unsupported. GNU extension: GCC "Labels as Values".
+    pub(super) fn block_label(
+        &self,
         label: LabelId,
         source: SourceVectors,
-    ) -> Result<Value, LoweringError> {
+    ) -> Result<crate::ir::BlockLabel, LoweringError> {
         let facts = self.unit.sema.control.labels[label.0];
         if facts.function != self.record.control.id {
-            let global = self.unit.outer_label_address(label, source)?;
-            let address = self.inst(InstData::GlobalAddr { global }, Type::Ptr);
-            return Ok(self.inst(
-                InstData::Load {
-                    ty:    Type::Ptr,
-                    flags: InstFlags::empty(),
-                    align: self.unit.module.global(global).align,
-                    tag:   None,
-                    addr:  address,
-                },
-                Type::Ptr,
-            ));
+            return Err(LoweringError::unsupported(Construct::LabelAddress, source));
         }
         let index = facts.address.ok_or_else(|| {
             LoweringError::missing("an addressed label has no address index", source)
         })?;
-        let label = crate::ir::BlockLabel::new(index as usize);
-        Ok(self.inst(InstData::BlockAddr { label }, Type::Ptr))
+        Ok(crate::ir::BlockLabel::new(index as usize))
     }
 
     /// The label of a function around this one that the `goto`

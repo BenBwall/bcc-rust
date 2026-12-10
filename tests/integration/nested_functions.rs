@@ -1,9 +1,8 @@
 //! GNU nested functions under the GCC identity, on every back end: the IR
 //! interpreter (unoptimized and with bcc's optimizer), LLVM at `-O0` and
 //! `-O2`, and the native back end. `tests/fixtures/programs/nested_functions.c`
-//! prints what GCC prints, and so do `nested_label_addresses.c` and
-//! `tests/fixtures/programs/nested_statement_expressions.c`, the latter on
-//! wasm32 too.
+//! prints what GCC prints, and so does
+//! `tests/fixtures/programs/nested_statement_expressions.c`, on wasm32 too.
 //! The Clang identity rejects them as Clang does, and what bcc does not
 //! implement yet is refused, never miscompiled.
 
@@ -72,112 +71,6 @@ mod tests {
             return;
         }
         prints_on_every_back_end(&fixture("nested_gotos.c"), GOTOS);
-    }
-
-    /// A nested function takes the address of a label of a function around
-    /// it, and that function's `goto *` jumps there: what GCC prints.
-    /// Reduced from `gcc.c-torture/execute/920415-1.c` and `920721-4.c`.
-    #[test]
-    fn nested_label_addresses_match_gcc_on_every_back_end() {
-        if !linux_host() {
-            eprintln!("skipping: the fixture runs on an x86-64 GNU/Linux host");
-            return;
-        }
-        prints_on_every_back_end(
-            &fixture("nested_label_addresses.c"),
-            "42\n-1 10 20 30 -1\n1 2 1 2 1 1 2 2\n111 111 11 11 1 1\n1005 1075\n406\n",
-        );
-    }
-
-    const OUTER_LABELS: &str = "int pick(int n) {\n  __label__ a, b;\n  void *choose(int n) { \
-                                return n ? &&b : &&a; }\n  void *again(void) { return &&b; }\n  \
-                                if (n > 1) goto *again();\n  goto *choose(n);\na:\n  return \
-                                10;\nb:\n  return 20;\n}\nint main(void) { return pick(0) + \
-                                pick(1) + pick(2) != 50; }\n";
-
-    /// The address of a label of a function around a nested one is read
-    /// from one internal constant per label, whose relocation names the
-    /// label, and the label's function lists it as a computed goto target
-    /// although it takes no address itself. Nothing about it depends on
-    /// the target, so MinGW and WebAssembly compile it too.
-    #[test]
-    fn an_outer_label_address_is_a_relocated_constant() {
-        let output = check(&[GCC, "--emit=ir"], OUTER_LABELS);
-        assert!(output.status.success(), "{}", text(&output.stderr));
-        let module = text(&output.stdout);
-        for (name, label) in [(".label", "label0"), (".label.1", "label1")] {
-            let global = format!(
-                "global @{name} internal constant size 8, align 8 = bytes \"0000000000000000\" \
-                 relocs [0: blockaddress(@pick, {label})]"
-            );
-            assert!(module.contains(&global), "{name}\n{module}");
-        }
-        assert_eq!(module.matches("blockaddress(").count(), 2, "{module}");
-        assert_eq!(
-            module.matches("global_addr @.label\n").count(),
-            2,
-            "{module}"
-        );
-        assert_eq!(
-            module.matches("global_addr @.label.1\n").count(),
-            1,
-            "{module}"
-        );
-        assert!(!module.contains("block_addr"), "{module}");
-        let dispatch = module
-            .lines()
-            .find(|line| line.contains("indirect_br"))
-            .unwrap_or_default();
-        assert_eq!(dispatch.matches("block").count(), 2, "{module}");
-        for mode in ["--opt=none", "--opt=bcc"] {
-            let output = check(&[GCC, "--interpret", mode], OUTER_LABELS);
-            assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
-        }
-        for flags in [
-            &["--target=x86_64-w64-windows-gnu", "--backend=llvm"][..],
-            &["--target=x86_64-w64-windows-gnu", "--backend=native"],
-            &["--target=wasm32-wasip1"],
-        ] {
-            let output = check(&[&[GCC, "--emit=asm"][..], flags].concat(), OUTER_LABELS);
-            assert!(
-                output.status.success(),
-                "{flags:?}: {}",
-                text(&output.stderr)
-            );
-        }
-    }
-
-    /// What GCC rejects or leaves undefined. A label of a function around
-    /// is visible only through `__label__`: without it `&&name` names a
-    /// label of the nested function, as GCC's "label 'a' used but not
-    /// defined" says. A `goto *` reaches labels of the function it is in
-    /// only: GCC has no non-local computed goto (its code for one crashes),
-    /// and the interpreter stops the program.
-    #[test]
-    fn outer_labels_need_a_declaration_and_a_local_goto() {
-        let output = check(
-            &[GCC],
-            "int f(void) { void *get(void) { return &&a; } goto *get(); a: return 0; }\n",
-        );
-        assert!(!output.status.success());
-        let stderr = text(&output.stderr);
-        assert!(
-            stderr.contains("goto target label is not defined: `a`"),
-            "{stderr}"
-        );
-        let jump = "int main(void) { __label__ out; void jump(void *p) { goto *p; } void \
-                    *get(void) { return &&out; } jump(get()); return 1; out: return 0; }\n";
-        for mode in ["--opt=none", "--opt=bcc"] {
-            let output = check(&[GCC, "--interpret", mode], jump);
-            assert_eq!(output.status.code(), Some(70), "{mode}");
-            let stderr = text(&output.stderr);
-            assert!(
-                stderr.contains(
-                    "computed goto to an address that is not a label of the executing function"
-                ),
-                "{mode}: {stderr}"
-            );
-        }
     }
 
     const STATEMENT_EXPRESSIONS: &str = concat!(

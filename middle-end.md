@@ -2587,8 +2587,8 @@ function, whose `indirect_br` lists all address-taken labels, so `n` gotos
 and `m` labels make `n + m` edges rather than `n * m`. A computed goto is a
 jump with an empty transition: like Clang, it releases no VLA storage it
 leaves before the function returns. GNU local labels lower as ordinary
-labels; a nested function's jump to one is a non-local goto, and its
-`&&label` of one reads a relocated constant ("GNU nested functions"). `void *` arithmetic steps by one byte with byte alignment.
+labels; a nested function's jump to one is a non-local goto ("GNU nested
+functions"). `void *` arithmetic steps by one byte with byte alignment.
 
 **Evidence.** The conformance reproducer `computed_goto_table.c` interprets
 and runs natively in every arm. Of the 18 GCC 15.2.0 execute sources that use
@@ -3294,33 +3294,8 @@ it. A result of variable size is returned in memory: the caller allocates
 its run-time size and passes the address first, as GCC returns it, and the
 callee copies its value there.
 
-`&&label` in a nested function, for a `__label__` of a function around it,
-is that label's address (2026-12-10), which the nested function may return
-or store and the label's function may jump to with `goto *`. Semantic
-analysis numbers such a label among the address-taken labels of the function
-it belongs to, so that function's label table and the `indirect_br` of its
-computed gotos list it even when the function itself never writes `&&`.
-`block_addr` names a label of the function it is in, so the nested function
-reads the address from an internal constant, one per label (`@.label`),
-whose relocation is the `blockaddress(@f, labelN)` that static tables use
-(`Unit::outer_label_address`); no back end needed a new form, and LLVM
-folds the load to the block address when it optimizes. A static table in
-the nested function (`static void *const t[] = { &&a, &&b };`) and a
-difference of two such labels hold the same relocations directly. None of
-this depends on the target: it compiles wherever nested functions do,
-MinGW and WebAssembly included, unlike the non-local `goto`.
-
-A `goto *` runs in the function it is written in and reaches that
-function's labels only. GCC has no non-local computed goto: for a nested
-function's `goto *p` with the address of its definer's label, GCC 13.3
-emits a plain indirect jump that crashes at `-O0` and `-O2`, or stops with
-an internal error (`goto *&&out;` at `-O0`). bcc compiles it as GCC does,
-with undefined behaviour, and the interpreter stops with "computed goto to
-an address that is not a label of the executing function". One difference
-from GCC remains: the difference of a label of the nested function and a
-label of its definer (`&&mine - &&outer`), which GCC accepts in a static
-initializer and assembles as the distance between two functions, is not a
-constant in bcc, whose `labeldiff` names one function.
+Not yet supported, and refused: the address of a label of a function
+around a nested function.
 
 The 11 GCC 13 survey tests that stopped at a nested function's use of a
 variably modified object or type of its definer (`921017-1.c`,
@@ -3340,11 +3315,7 @@ stopped at non-local gotos (`920428-2.c`, `920501-7.c`, `comp-goto-2.c`,
 `non-local-goto-2.c`, `pr85397-1.c`) pass on LLVM at `-O0` and `-O2` and on
 the native back end, and all but `nestfunc-6.c` in the interpreter, with
 and without bcc's optimizer; `nested_gotos.c` prints what GCC 13 prints at
-`-O0` and `-O2` on every arm. The 2 that stopped at label addresses across
-functions (`920415-1.c`, `920721-4.c`) pass in the interpreter with and
-without bcc's optimizer, on LLVM at `-O0` and `-O2` and on the native back
-end with and without it (2026-12-10); `nested_label_addresses.c` prints
-what GCC 13 prints at `-O0` and `-O2` on every arm.
+`-O0` and `-O2` on every arm.
 
 ## GNU records with members of variable size (2026-11-02)
 

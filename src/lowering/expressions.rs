@@ -584,7 +584,8 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                     .ok_or_else(|| {
                         LoweringError::missing("a label address has no resolved label", source)
                     })?;
-                let address = self.label_address(label, source)?;
+                let label = self.block_label(label, source)?;
+                let address = self.inst(InstData::BlockAddr { label }, Type::Ptr);
                 self.push_item(Operand::Value(address), info.ty);
             },
             | E::Nullptr => {
