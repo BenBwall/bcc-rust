@@ -4203,7 +4203,8 @@ block0(v0: i64):
 
 The verifier requires an access to name a register the module fixes, except
 a read of the stack pointer (`x86.read_register 4`), which any module may
-contain: a register variable in `%rsp`, local or global, reads it. The
+contain: a register variable in `%rsp`, local or global, reads it, and in a
+naked function gets the value the function was entered with, as before. The
 optimizer already treats every `intrinsic` as an instruction with side
 effects and as a barrier to memory forwarding (`dce::has_side_effects`,
 `memory::memory_write`), so it neither removes, merges nor moves a register
@@ -4233,7 +4234,11 @@ A global register variable that is an operand is its register: the
 operand's constraint becomes that register alone, for an input, an output
 and both, so `asm ("movq $11, %0; movq %%r12, %1" : "+&r" (x), "=r" (out))`
 gives `out` 11. A constraint that excludes the register (`"a"`) takes a copy
-in and out, as GCC does. A fixed register that a constraint names for
+in and out, as GCC does, and so does an output whose tied input is another
+value while a further input is the variable (`"=r" (x) : "r" (x), "0" (y)`):
+the tied input needs the output's register, which the variable's input
+holds, so the output takes a free register and is assigned afterwards
+(`displaced_outputs`). A fixed register that a constraint names for
 another value is borrowed: the statement is preceded by a read of the
 register and followed by a write of that value, before the outputs are
 assigned, so the variable keeps its value as in GCC and an output that is
@@ -4282,7 +4287,10 @@ bcc reads the register.
   `__builtin_longjmp` restores nothing, as GCC's.
 - *WebAssembly*: refused by lowering.
 
-**Not done.** Registers a call may change (GCC accepts them with a warning;
+**Not done.** GCC's error for an early-clobber output and an input that are
+both the variable ("invalid hard register usage between earlyclobber operand
+and input operand"): the native back end refuses the statement ("operands
+that need the same register") and LLVM compiles it. Registers a call may change (GCC accepts them with a warning;
 the native back end and the C library use each of them), `%rbp`, SSE
 registers and non-integer types; writes to `%rsp`; `%rbx` through LLVM;
 Clang's `-ffixed-rN`, without which the Clang identity can declare only the
