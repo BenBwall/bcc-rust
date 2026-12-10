@@ -3,8 +3,9 @@
 //! what `gcc -O0` and `gcc -O2` print, which
 //! `global_register.expected` holds, in the interpreter and through LLVM
 //! and the native back end, unoptimized and optimized. The program defines
-//! a function before the declarations, assigns a variable in a callee, uses
-//! one in a `qsort` callback, and crosses `longjmp` and a non-local goto.
+//! a function before the declarations, assigns a variable in a callee, reads
+//! one on both sides of a call, uses one in a `qsort` callback, and crosses
+//! `longjmp` and a non-local goto.
 //! With `global_register_other.c` a second translation unit assigns the
 //! variables, compiled by bcc or by the host GCC.
 //!
@@ -72,8 +73,10 @@ mod tests {
         }
         for flags in [
             &["-O0"][..],
+            &["-O1"],
             &["-O2"],
             &["--backend=llvm", "--opt=bcc"],
+            &["--backend=llvm", "--opt=bcc", "--llvm-opt=O2"],
             &["--backend=native"],
             &["--backend=native", "--opt=bcc"],
             &["--backend=native", "-O2"],
@@ -118,8 +121,9 @@ mod tests {
     }
 
     /// LLVM gets the registers reserved in every function, beside the
-    /// command line's features, and accesses them by name, as Clang's
-    /// `-ffixed-r12` does.
+    /// command line's features, as Clang's `-ffixed-r12` does, and reads
+    /// and writes them with assembly it cannot move: `llvm.read_register`
+    /// would be taken after a call that follows it.
     #[test]
     fn llvm_reserves_the_registers_in_every_function() {
         let source = fixture("global_register.c");
@@ -139,9 +143,8 @@ mod tests {
         for expected in [
             "+avx,",
             "+reserve-r12,+reserve-r13,+reserve-r14,+reserve-r15\"",
-            "call i64 @llvm.read_register.i64(metadata !",
-            "call void @llvm.write_register.i64(metadata !",
-            "!{!\"r12\"}",
+            "call i64 asm sideeffect \"movq %r12, $0\", \"=r\"()",
+            "call void asm sideeffect \"movq $0, %r12\", \"r\"(i64 ",
         ] {
             assert!(llvm.contains(expected), "{expected}\n{llvm}");
         }

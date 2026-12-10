@@ -361,7 +361,9 @@ intrinsics! {
     /// The 64 bits of a general register the module fixes
     /// ([`FixedRegisters`]), which the immediate names by its hardware
     /// encoding: a read of a GNU global register variable. A call may
-    /// change the register, since the callee may assign the variable.
+    /// change the register, since the callee may assign the variable. The
+    /// LLVM back end emits a `mov` in assembly, not the `llvm.read_register`
+    /// named here, which LLVM takes from the register too late.
     /// GNU extension: GCC manual, "Global Register Variables"; LLVM
     /// Language Reference, "`llvm.read_register`".
     ReadRegister = "x86.read_register"

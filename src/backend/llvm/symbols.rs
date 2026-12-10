@@ -451,7 +451,7 @@ fn code_features<'id>(
     }
     // A global register variable's register is out of the allocator's
     // hands in every function, as Clang's `-ffixed-r15` puts it, so that
-    // `llvm.read_register` and `llvm.write_register` may name it. GNU
+    // the copies from and to it are the only code that names it. GNU
     // extension: GCC manual, "Global Register Variables".
     for register in fixed.iter() {
         push_feature(&mut features, "+reserve-");

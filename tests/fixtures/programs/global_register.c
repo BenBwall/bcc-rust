@@ -48,6 +48,16 @@ long bump(long v) {
     return v * 2;
 }
 
+/* A read before a call is the value before it, whatever the callee
+   assigns: LLVM takes `llvm.read_register` from the register after the
+   call at -O2. */
+__attribute__((noinline)) static long around_call(void) {
+    long first = counter;
+    bump(3);
+    long second = counter;
+    return first * 100 + second;
+}
+
 /* `qsort` may keep a value of its own in the register, so the callback
    saves it, uses the variable and restores it. */
 static long direction;
@@ -120,6 +130,7 @@ int main(void) {
         bump(i);
     }
     printf("%ld\n", counter);
+    printf("%ld\n", around_call());
     printf("%ld\n", jump_out());
 
 #ifdef OTHER_UNIT
