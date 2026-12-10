@@ -57,7 +57,7 @@
 mod analysis;
 mod lower;
 
-pub(super) use analysis::Predecessors;
+pub(super) use analysis::IncomingEdges;
 
 use crate::{
     ir::{
@@ -141,6 +141,13 @@ pub(super) struct Draft<'b, 's> {
     /// Whether the floating environment is observable; see
     /// [`Draft::keeps_floating_environment`].
     strict_floats:      bool,
+    /// The constants [`Draft::queue_constant`] made that are not in the
+    /// entry block yet, each with the position in the block's list it goes
+    /// before.
+    queued_constants:   ArenaVec<'s, (usize, Inst)>,
+    /// While constants are queued: how many added constants the entry
+    /// block's list starts with.
+    queued_run:         usize,
 }
 
 /// A block of a draft.
@@ -288,6 +295,8 @@ impl<'b, 's> Draft<'b, 's> {
             labels,
             labeled,
             strict_floats: true,
+            queued_constants: ArenaVec::new_in(scratch),
+            queued_run: 0,
         }
     }
 
@@ -386,6 +395,95 @@ impl<'b, 's> Draft<'b, 's> {
     /// constants added before it and ahead of the original instructions, and
     /// returns its result, which dominates every block.
     pub(super) fn add_constant(&mut self, constant: Constant) -> Value {
+        self.place_queued_constants();
+        let (inst, value) = self.new_constant(constant);
+        let position = self.leading_constants();
+        self.blocks[Self::entry().index()]
+            .insts
+            .insert(position, inst);
+        value
+    }
+
+    /// How many added constants the entry block starts with, which is where
+    /// [`Draft::add_constant`] puts the next one.
+    pub(super) fn leading_constants(&self) -> usize {
+        debug_assert!(
+            self.queued_constants.is_empty(),
+            "queued constants are placed first"
+        );
+        let entry = &self.blocks[Self::entry().index()].insts;
+        entry
+            .iter()
+            .position(|&inst| !self.is_added_constant(inst))
+            .unwrap_or(entry.len())
+    }
+
+    /// Whether a pass added `inst` and it defines a constant, as the
+    /// instructions [`Draft::add_constant`] adds do.
+    fn is_added_constant(&self, inst: Inst) -> bool {
+        inst.index() >= self.body.inst_count() && self.folded[inst.index()].is_some()
+    }
+
+    /// [`Draft::add_constant`] for a pass that may add a constant for every
+    /// instruction it rewrites: the constant is made now and goes into the
+    /// entry block's list with the others when
+    /// [`Draft::place_queued_constants`] is called, where `add_constant`
+    /// would have put it. Inserting each at once moves the rest of the list
+    /// every time.
+    ///
+    /// Until then the entry block's list lacks the queued constants. The
+    /// pass must not rewrite an added constant or insert an instruction
+    /// among the added constants the list starts with, and must place the
+    /// queue before it returns; [`Draft::sweep`] and `add_constant` place it
+    /// too.
+    pub(super) fn queue_constant(&mut self, constant: Constant) -> Value {
+        if self.queued_constants.is_empty() {
+            self.queued_run = self.leading_constants();
+        }
+        let (inst, value) = self.new_constant(constant);
+        self.queued_constants.push((self.queued_run, inst));
+        value
+    }
+
+    /// Puts the queued constants into the entry block's list.
+    pub(super) fn place_queued_constants(&mut self) {
+        if self.queued_constants.is_empty() {
+            return;
+        }
+        let old = &self.blocks[Self::entry().index()].insts;
+        let mut insts =
+            ArenaVec::with_capacity_in(old.len() + self.queued_constants.len(), self.scratch);
+        let mut queued = self.queued_constants.iter().peekable();
+        for (position, &inst) in old.iter().enumerate() {
+            while let Some(&(_, constant)) = queued.next_if(|&&(before, _)| before == position) {
+                insts.push(constant);
+            }
+            insts.push(inst);
+        }
+        insts.extend(queued.map(|&(_, constant)| constant));
+        self.blocks[Self::entry().index()].insts = insts;
+        self.queued_constants.clear();
+    }
+
+    /// Counts the added constants that follow the ones the entry block's
+    /// list starts with, after an instruction was folded: a queued constant
+    /// goes behind them, as [`Draft::add_constant`] would put it.
+    fn extend_queued_run(&mut self) {
+        let entry = &self.blocks[Self::entry().index()].insts;
+        while entry
+            .get(self.queued_run)
+            .is_some_and(|&inst| self.is_added_constant(inst))
+        {
+            self.queued_run += 1;
+        }
+    }
+
+    /// Makes the instruction [`Draft::add_constant`] would add, without
+    /// putting it into the entry block: the pass places it itself, where
+    /// `add_constant` would have. For a pass that adds so many instructions
+    /// that inserting each into a block's list would cost the block's length
+    /// every time.
+    pub(super) fn new_constant(&mut self, constant: Constant) -> (Inst, Value) {
         let ty = match constant {
             | Constant::Int(ty, _) | Constant::Poison(ty) => ty,
         };
@@ -396,18 +494,25 @@ impl<'b, 's> Draft<'b, 's> {
             },
             Some(ty),
         );
-        let value = result.expect("a constant defines a value");
         self.folded[inst.index()] = Some(constant);
-        let original = self.body.inst_count();
-        let entry = &self.blocks[Self::entry().index()].insts;
-        let position = entry
-            .iter()
-            .position(|inst| inst.index() < original || self.folded[inst.index()].is_none())
-            .unwrap_or(entry.len());
-        self.blocks[Self::entry().index()]
-            .insts
-            .insert(position, inst);
-        value
+        (inst, result.expect("a constant defines a value"))
+    }
+
+    /// Makes the instruction [`Draft::add_inst`] would add, with the debug
+    /// location `location`, without putting it into a block: the pass places
+    /// it itself. `add_inst` gives an instruction the location of the one it
+    /// is placed before, or of the terminator at the end of a block.
+    pub(super) fn new_unplaced_inst(
+        &mut self,
+        data: InstData,
+        result_type: Option<Type>,
+        location: Option<DebugLoc>,
+    ) -> (Inst, Option<Value>) {
+        let (inst, result) = self.new_inst(data, result_type);
+        if !self.locations.is_empty() {
+            self.set_location(inst, location);
+        }
+        (inst, result)
     }
 
     fn add_value(&mut self, data: ValueData) -> Value {
@@ -456,6 +561,9 @@ impl<'b, 's> Draft<'b, 's> {
     /// the constant instead. The result value stays.
     pub(super) fn set_constant(&mut self, inst: Inst, constant: Constant) {
         self.folded[inst.index()] = Some(constant);
+        if !self.queued_constants.is_empty() {
+            self.extend_queued_run();
+        }
     }
 
     // Instructions
@@ -479,6 +587,12 @@ impl<'b, 's> Draft<'b, 's> {
         data: InstData,
         result_type: Option<Type>,
     ) -> Option<Value> {
+        debug_assert!(
+            self.queued_constants.is_empty()
+                || block != Self::entry()
+                || position >= self.queued_run,
+            "an instruction is not inserted among the constants while some are queued"
+        );
         let (inst, result) = self.new_inst(data, result_type);
         if !self.locations.is_empty() {
             let next = self.block(block).insts.get(position).copied();
@@ -553,6 +667,10 @@ impl<'b, 's> Draft<'b, 's> {
     /// Clears a previous fold and any owned call operand list.
     pub(super) fn replace_inst(&mut self, inst: Inst, data: InstData) {
         assert!(!data.is_terminator(), "terminators belong in Term");
+        debug_assert!(
+            self.queued_constants.is_empty() || !self.is_added_constant(inst),
+            "an added constant is not rewritten while constants are queued"
+        );
         self.edited[inst.index()] = Some(data);
         self.folded[inst.index()] = None;
         self.call_args[inst.index()] = None;
@@ -723,6 +841,7 @@ impl<'b, 's> Draft<'b, 's> {
 
     /// Drops the instructions marked for removal from their blocks.
     pub(super) fn sweep(&mut self) {
+        self.place_queued_constants();
         let removed = &self.removed;
         for block in &mut self.blocks {
             block.insts.retain(|inst| !removed[inst.index()]);
@@ -869,6 +988,22 @@ impl<'s> Term<'s> {
                 | Some(case) => cases.get(case).map(|(_, edge)| edge),
             },
             | Self::IndirectBr { dests, .. } => dests.get(index),
+            | Self::Return(_) | Self::Unreachable => None,
+        }
+    }
+
+    /// Like [`Term::edge`], mutably.
+    pub(super) fn edge_mut(&mut self, index: usize) -> Option<&mut Edge<'s>> {
+        match self {
+            | Self::Jump(edge) => (index == 0).then_some(edge),
+            | Self::Brif {
+                then, otherwise, ..
+            } => [then, otherwise].into_iter().nth(index),
+            | Self::Switch { default, cases, .. } => match index.checked_sub(1) {
+                | None => Some(default),
+                | Some(case) => cases.get_mut(case).map(|(_, edge)| edge),
+            },
+            | Self::IndirectBr { dests, .. } => dests.get_mut(index),
             | Self::Return(_) | Self::Unreachable => None,
         }
     }

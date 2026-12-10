@@ -24,6 +24,7 @@ mod object_size;
 mod options;
 mod pipeline;
 mod promote;
+mod scaling;
 mod sccp;
 mod select;
 mod simplify_cfg;

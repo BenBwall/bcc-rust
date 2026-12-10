@@ -55,6 +55,8 @@
 //! - Working copy: `draft.rs` lifts and edits a function; `draft/analysis.rs`
 //!   computes reachability, ordering, predecessors, use counts and the
 //!   control-flow graph; `draft/lower.rs` writes the body back.
+//! - `addresses.rs` remembers where each pointer's chain of `ptr_add`s starts,
+//!   for `sroa` and `gvn`.
 //! - Analyses over the IR's dominator tree of that graph: `loops.rs` finds
 //!   natural loops and their nesting, `frontiers.rs` dominance frontiers;
 //!   `memory.rs` tracks scoped memory generations and conservative aliases.
@@ -100,6 +102,7 @@ mod report;
 mod draft;
 
 // Analyses
+mod addresses;
 mod frontiers;
 mod loops;
 mod memory;

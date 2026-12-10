@@ -79,6 +79,66 @@ impl<'s> Draft<'_, 's> {
         }
     }
 
+    /// Every edge into every block from the live blocks, reachable or not,
+    /// as rows of one array.
+    pub(in crate::optimizer) fn incoming_edges(&self) -> IncomingEdges<'s> {
+        let blocks = self.blocks.len();
+        let mut starts = ArenaVec::with_capacity_in(blocks + 1, self.scratch);
+        starts.resize(blocks + 1, 0_u32);
+        for block in self.alive_blocks() {
+            for edge in self.block(block).term.edges() {
+                starts[edge.target.index() + 1] += 1;
+            }
+        }
+        for index in 1..starts.len() {
+            starts[index] += starts[index - 1];
+        }
+        let mut cursors = ArenaVec::with_capacity_in(blocks, self.scratch);
+        cursors.extend_from_slice(&starts[..blocks]);
+        let mut rows = ArenaVec::with_capacity_in(starts[blocks] as usize, self.scratch);
+        rows.resize(starts[blocks] as usize, (Self::entry(), 0_u32));
+        for block in self.alive_blocks() {
+            for (index, edge) in self.block(block).term.edges().enumerate() {
+                let cursor = &mut cursors[edge.target.index()];
+                rows[*cursor as usize] = (
+                    block,
+                    u32::try_from(index).expect("a terminator has fewer than 2^32 edges"),
+                );
+                *cursor += 1;
+            }
+        }
+        IncomingEdges { starts, rows }
+    }
+
+    /// Drops the parameters of `block` that `dead` names by position, and
+    /// the matching argument of every edge into it. Removing them one by one
+    /// would cost the parameter count each time.
+    pub(in crate::optimizer) fn remove_params(
+        &mut self,
+        incoming: &IncomingEdges<'_>,
+        block: Block,
+        dead: &[bool],
+    ) {
+        let mut position = 0;
+        self.block_mut(block).params.retain(|_| {
+            position += 1;
+            !dead[position - 1]
+        });
+        for &(source, edge) in incoming.of(block) {
+            let edge = self
+                .block_mut(source)
+                .term
+                .edge_mut(edge as usize)
+                .expect("the edge was listed from this terminator");
+            debug_assert_eq!(edge.target, block, "the edges are as they were listed");
+            let mut position = 0;
+            edge.args.retain(|_| {
+                position += 1;
+                !dead[position - 1]
+            });
+        }
+    }
+
     /// The edges between the live blocks, numbered as in the draft, for
     /// [`DominatorTree::from_cfg`](crate::ir::DominatorTree::from_cfg). A
     /// removed block has no edges.
@@ -112,6 +172,26 @@ impl<'s> Draft<'_, 's> {
             }
         }
         counts
+    }
+}
+
+/// The edges into every block of a draft.
+#[derive(Debug)]
+pub(in crate::optimizer) struct IncomingEdges<'s> {
+    /// Each block's first row, and the row count last.
+    starts: ArenaVec<'s, u32>,
+    /// A source block and the position of the edge in its terminator's
+    /// [`Term::edges`](super::Term::edges).
+    rows:   ArenaVec<'s, (Block, u32)>,
+}
+
+impl IncomingEdges<'_> {
+    /// The edges into `block`: by source in layout order, then in the order
+    /// the source's terminator lists them. Valid while no terminator gains,
+    /// loses or reorders edges.
+    pub(in crate::optimizer) fn of(&self, block: Block) -> &[(Block, u32)] {
+        let index = block.index();
+        &self.rows[self.starts[index] as usize..self.starts[index + 1] as usize]
     }
 }
 

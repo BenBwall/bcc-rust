@@ -1288,6 +1288,66 @@ with the following decisions recorded for review:
   of `{att|intel}`. Other modifiers, and templates that name a flag output,
   are refused. Like GCC and Clang, a System V leaf function may keep its
   frame in the red zone, which assembly that pushes would overwrite.
+- x87 operands of inline assembly (`t`, `u`, `f`; GCC manual, "x86
+  Floating-Point asm Operands") are the one place a statement finds values
+  on the x87 stack, which is otherwise empty between instructions. They
+  take no allocated register: `InlineAsm::x87_plan` (`ir/inline_asm/x87.rs`)
+  applies GCC's rules and gives the stack on entry, how many inputs the
+  template pops (those tied to an output or in a clobbered register, which
+  must be the top), and the stack on exit (the outputs on top, then the
+  inputs left). Before the statement, and before any operand register is
+  set, selection pushes the inputs deepest first: an `f80` pair through the
+  scratch bytes or straight from the function's constants (`fldt`), an
+  `f32` or `f64` from its SSE register through the scratch bytes (`flds`,
+  `fldl`). The listing writes each operand as `%st` or `%st(N)`
+  (`AsmLocation::X87`), an input's place on entry and an output's on exit.
+  After the statement, and after `setcc` and the register copies (`fstp`
+  changes no flag), each output is popped straight into its output pointer,
+  top first (`fstps`, `fstpl`, `fstpt`), and each remaining input with
+  `fstp %st(0)`. `fpatan` with `"=t" (r) : "0" (x), "u" (y) : "st(1)"` is
+  `fldt y; fldt x; fpatan; fstpt r`; `fucomip` with `"t" (a), "u" (b) :
+  "st"` ends in one `fstp %st(0)`. The sequence is the same on System V and
+  Win64. A statement whose operands break a rule (which semantic analysis
+  reports under the GCC identity) is refused, as is a modifier on an x87
+  operand. The stack holds eight values, so a statement with more inputs
+  and outputs than that is refused too; nothing checks that the template
+  itself stays within the registers left.
+  - **Equal inputs.** `t` (or `u`) inputs with one IR value share the
+    register (`InlineAsm::x87_shared`): the value is pushed once and each
+    operand names that position, as GCC gives inputs it proves equal one
+    register (`"t" (a), "t" (a)` compiles at `-O2`, not at `-O0`). Inputs of
+    different values in one register, and an `f` input left only an
+    output's register, are refused here and are not errors of the source,
+    because GCC's verdict on both depends on its optimization level
+    (`X87Fault::certain`).
+  - **Goto labels.** The labels of an `asm goto` are stubs inside the
+    template, so every path reaches the code after it, and the descriptor's
+    `goto` flag says the template may have left early. The rule is GCC's
+    (`reg-stack.cc` gives every successor of the statement one stack): on
+    each exit the template has popped the inputs it pops, left the others,
+    and left each tied output where its input was; those are popped on
+    every path (GCC 13 pops an input that dies at the statement on the
+    fall-through path only, a leak bcc does not copy). The exception is
+    one output pushed without any x87 input (`"=t" (x)` after `fld1`). The
+    GCC manual allows a path that neither sets nor reads an output, so the
+    template may jump before it pushes the output, while GCC itself pops
+    it on every edge (and underflows the stack after such a jump). The
+    contract is that every exit, the labels included, leaves the output on
+    the stack or leaves the stack empty, so the template is followed by
+    `fxam; fnstsw obj; andw $0x4500, obj; cmpw $0x4100, obj; je 1f; fstpl
+    obj; 1:` (`Selector::x87_optional_output`): the output is popped unless
+    `%st` is empty, and no instruction faults. `obj` is the output's
+    object, which must be in the frame. A program that pushes the output
+    on every path and reads it at the label therefore works too. Refused
+    by name, all "in a statement with goto labels":
+    - more than one such output (`"=t" (a), "=u" (b)`): a path may push
+      either one, both or neither, and the test of `%st` tells only two of
+      those apart (a path that left `%st(1)` alone had both stores skipped
+      and a register leaked);
+    - such an output beside an x87 input, tied or not (`fsincos` with `"0"
+      (v)` and a second output);
+    - such an output beside a flag output (`=@ccz`), since the test writes
+      the flags.
 
 - An `i1` arriving from another compiler (a parameter or a call result) is
   masked to its low bit, since the back end keeps `i1` canonical.

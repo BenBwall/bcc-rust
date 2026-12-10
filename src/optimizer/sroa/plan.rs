@@ -1,6 +1,10 @@
 //! The uses of every stack slot, gathered in one scan, and the components
 //! that can be split, with their fields. Read [`Uses::plans`] first, then
 //! [`Component::plan`].
+//!
+//! The scan files every use under its slot's component, so that planning and
+//! rewriting a component read only its own uses: a function with many small
+//! aggregates is scanned once, not once per aggregate.
 
 use super::{
     MAX_FIELDS,
@@ -11,7 +15,6 @@ use super::{
 };
 use crate::{
     ir::{
-        Block,
         Entity,
         Inst,
         InstData,
@@ -22,9 +25,12 @@ use crate::{
         Value,
         ValueDef,
     },
-    optimizer::draft::{
-        Constant,
-        Draft,
+    optimizer::{
+        addresses::Addresses,
+        draft::{
+            Constant,
+            Draft,
+        },
     },
     util::bump::{
         ArenaVec,
@@ -34,25 +40,36 @@ use crate::{
 
 /// How the slots of one function are used.
 pub(super) struct Uses<'s> {
-    /// Union-find parents joining the slots that `copy`s connect.
-    parent:           ArenaVec<'s, u32>,
-    escaped:          ArenaVec<'s, bool>,
-    /// Every load and store of a slot: the slot, offset, type and whether
-    /// it is a load.
-    accesses:         ArenaVec<'s, (StackSlot, u32, Type, bool)>,
-    /// Every `copy` and `fill` that touches a slot.
-    pub(super) moves: ArenaVec<'s, Move>,
+    /// Union-find parents joining the slots that `copy`s connect. A parent
+    /// has the lower index, so a component's root is its first slot.
+    parent:    ArenaVec<'s, u32>,
+    escaped:   ArenaVec<'s, bool>,
+    /// Where every address comes from, for the scan.
+    origins:   Addresses<'s>,
+    /// The slots, by component.
+    members:   Grouped<'s, StackSlot>,
+    /// Every load and store of a slot, by component and in program order.
+    accesses:  Grouped<'s, Access>,
+    /// Every `copy` and `fill` that touches a slot, likewise.
+    moves:     Grouped<'s, Move>,
+    /// Every `stack_addr` of a slot and `ptr_add` from one, with the slot,
+    /// likewise.
+    addresses: Grouped<'s, (StackSlot, Inst)>,
 }
 
 impl<'s> Uses<'s> {
     /// Scans the live blocks, unreachable ones included.
     pub(super) fn collect(draft: &Draft<'_, 's>) -> Self {
+        let scratch = draft.scratch;
         let slots = draft.stack_slot_count();
         let mut uses = Self {
-            parent:   ArenaVec::with_capacity_in(slots, draft.scratch),
-            escaped:  ArenaVec::with_capacity_in(slots, draft.scratch),
-            accesses: ArenaVec::new_in(draft.scratch),
-            moves:    ArenaVec::new_in(draft.scratch),
+            parent:    ArenaVec::with_capacity_in(slots, scratch),
+            escaped:   ArenaVec::with_capacity_in(slots, scratch),
+            origins:   Addresses::new(draft, false, scratch),
+            members:   Grouped::new(scratch),
+            accesses:  Grouped::new(scratch),
+            moves:     Grouped::new(scratch),
+            addresses: Grouped::new(scratch),
         };
         uses.parent
             .extend((0..slots).map(|index| u32::try_from(index).expect("fewer than 2^32 slots")));
@@ -64,7 +81,7 @@ impl<'s> Uses<'s> {
                 if draft.is_removed(inst) || draft.inst_constant(inst).is_some() {
                     continue;
                 }
-                uses.scan(draft, block, inst);
+                uses.scan(draft, inst);
             }
             data.term
                 .for_each_control_operand(|value| uses.escape(draft, value));
@@ -74,22 +91,37 @@ impl<'s> Uses<'s> {
                 }
             }
         }
+        // A parent has the lower index and is already a root here.
+        for index in 0..slots {
+            uses.parent[index] = uses.parent[uses.parent[index] as usize];
+        }
+        uses.members.rows.extend((0..slots).map(StackSlot::new));
+        uses.members.group(&uses.parent, |&slot| slot, scratch);
+        uses.accesses
+            .group(&uses.parent, |access| access.slot, scratch);
+        uses.moves.group(&uses.parent, |mv| mv.kind.slot(), scratch);
+        uses.addresses
+            .group(&uses.parent, |&(slot, _)| slot, scratch);
         uses
     }
 
     /// Records what one instruction does with slot addresses.
-    fn scan(&mut self, draft: &Draft<'_, 's>, block: Block, inst: Inst) {
+    fn scan(&mut self, draft: &Draft<'_, 's>, inst: Inst) {
         match *draft.inst(inst) {
             // A derived address is judged where it is used; a variable
             // offset makes those uses escape.
-            | InstData::StackAddr { .. }
+            | InstData::StackAddr { slot } => self.addresses.rows.push((slot, inst)),
             | InstData::Binary {
                 opcode: Opcode::PtrAdd,
+                args: [base, _],
                 ..
-            } => {},
+            } =>
+                if let Some((slot, _)) = self.derive(draft, base) {
+                    self.addresses.rows.push((slot, inst));
+                },
             | InstData::Load {
                 ty, flags, addr, ..
-            } => self.access(draft, ty, flags, addr, true),
+            } => self.access(draft, inst, ty, flags, addr, true),
             | InstData::Store {
                 ty,
                 flags,
@@ -97,14 +129,14 @@ impl<'s> Uses<'s> {
                 ..
             } => {
                 self.escape(draft, value);
-                self.access(draft, ty, flags, addr, false);
+                self.access(draft, inst, ty, flags, addr, false);
             },
             | InstData::MemoryRange {
                 opcode: opcode @ (Opcode::Copy | Opcode::Fill),
                 flags,
                 args,
                 ..
-            } => self.range(draft, block, inst, opcode, flags, args),
+            } => self.range(draft, inst, opcode, flags, args),
             | _ => draft.for_each_operand(inst, |value| self.escape(draft, value)),
         }
     }
@@ -113,17 +145,24 @@ impl<'s> Uses<'s> {
     fn access(
         &mut self,
         draft: &Draft<'_, 's>,
+        inst: Inst,
         ty: Type,
         flags: InstFlags,
         addr: Value,
         load: bool,
     ) {
-        let Some(derived) = derive(draft, addr) else {
+        let Some(derived) = self.derive(draft, addr) else {
             return;
         };
         match inside(draft, derived, ty.bytes()) {
             | Some((slot, offset)) if !flags.contains(InstFlags::VOLATILE) && ty != Type::I1 =>
-                self.accesses.push((slot, offset, ty, load)),
+                self.accesses.rows.push(Access {
+                    slot,
+                    offset,
+                    ty,
+                    load,
+                    inst,
+                }),
             | _ => self.escaped[derived.0.index()] = true,
         }
     }
@@ -132,7 +171,6 @@ impl<'s> Uses<'s> {
     fn range(
         &mut self,
         draft: &Draft<'_, 's>,
-        block: Block,
         inst: Inst,
         opcode: Opcode,
         flags: InstFlags,
@@ -147,14 +185,13 @@ impl<'s> Uses<'s> {
             size.and_then(|size| inside(draft, derived?, size))
         };
         let push = |uses: &mut Self, kind| {
-            uses.moves.push(Move {
-                block,
+            uses.moves.rows.push(Move {
                 inst,
                 size: size.expect("a recorded move has a size"),
                 kind,
             });
         };
-        let to = derive(draft, destination);
+        let to = self.derive(draft, destination);
         if opcode == Opcode::Fill {
             match (inside(to), draft.constant(source)) {
                 | (Some(to), Some(Constant::Int(_, byte))) => push(
@@ -168,7 +205,7 @@ impl<'s> Uses<'s> {
             }
             return;
         }
-        let from = derive(draft, source);
+        let from = self.derive(draft, source);
         match (to, from) {
             | (None, None) => {},
             | (Some(_), Some(_)) => match (inside(to), inside(from)) {
@@ -195,16 +232,35 @@ impl<'s> Uses<'s> {
     /// Marks the slot `value` points into, if any, as escaped.
     fn escape(&mut self, draft: &Draft<'_, 's>, value: Value) {
         if draft.value_type(draft.resolve(value)) == Type::Ptr
-            && let Some((slot, _)) = derive(draft, value)
+            && let Some((slot, _)) = self.derive(draft, value)
         {
             self.escaped[slot.index()] = true;
         }
     }
 
-    fn find(&self, slot: StackSlot) -> StackSlot {
+    /// The slot and constant offset `addr` points to, following `ptr_add`s
+    /// back to a `stack_addr`; the offset is `None` if one is not constant.
+    fn derive(&mut self, draft: &Draft<'_, '_>, addr: Value) -> Option<(StackSlot, Option<i64>)> {
+        let origin = self.origins.origin(draft, addr);
+        let ValueDef::Result(inst) = draft.value_def(origin.root) else {
+            return None;
+        };
+        if draft.inst_constant(inst).is_some() {
+            return None;
+        }
+        match *draft.inst(inst) {
+            | InstData::StackAddr { slot } => Some((slot, origin.offset())),
+            | _ => None,
+        }
+    }
+
+    /// The root of a slot's component, halving the path to it.
+    fn find(&mut self, slot: StackSlot) -> StackSlot {
         let mut index = slot.index();
         while self.parent[index] as usize != index {
-            index = self.parent[index] as usize;
+            let above = self.parent[self.parent[index] as usize];
+            self.parent[index] = above;
+            index = above as usize;
         }
         StackSlot::new(index)
     }
@@ -227,69 +283,109 @@ impl<'s> Uses<'s> {
         let slots = self.parent.len();
         let mut broken = ArenaVec::with_capacity_in(slots, scratch);
         broken.resize(slots, false);
-        let mut members = ArenaVec::with_capacity_in(slots, scratch);
         for index in 0..slots {
-            let slot = StackSlot::new(index);
-            let root = self.find(slot);
-            broken[root.index()] |= self.escaped[index];
-            members.push((root, slot));
+            broken[self.parent[index] as usize] |= self.escaped[index];
         }
-        members.sort_unstable_by_key(|&(root, slot)| (root.index(), slot.index()));
-        let mut accesses = ArenaVec::with_capacity_in(self.accesses.len(), scratch);
-        accesses.extend(
-            self.accesses
-                .iter()
-                .map(|&(slot, offset, ty, load)| (self.find(slot), slot, offset, ty, load)),
-        );
-        accesses.sort_unstable_by_key(|&(root, slot, offset, ty, load)| {
-            (root.index(), slot.index(), offset, ty as u8, load)
-        });
-        let mut moves = ArenaVec::with_capacity_in(self.moves.len(), scratch);
-        moves.extend(self.moves.iter().map(|&mv| (self.find(mv.kind.slot()), mv)));
-        moves.sort_by_key(|&(root, _)| root.index());
         let mut local = ArenaVec::with_capacity_in(slots, scratch);
         local.resize(slots, u32::MAX);
         let mut plans = ArenaVec::new_in(scratch);
-        let (mut next_member, mut next_access, mut next_move) = (0, 0, 0);
-        while next_member < members.len() {
-            let root = members[next_member].0;
-            let group = |start: usize, len: usize, key: &dyn Fn(usize) -> StackSlot| {
-                let mut start = start;
-                while start < len && key(start).index() < root.index() {
-                    start += 1;
-                }
-                let mut end = start;
-                while end < len && key(end) == root {
-                    end += 1;
-                }
-                (start, end)
-            };
-            let (member_start, member_end) =
-                group(next_member, members.len(), &|index| members[index].0);
-            let (access_start, access_end) =
-                group(next_access, accesses.len(), &|index| accesses[index].0);
-            let (move_start, move_end) = group(next_move, moves.len(), &|index| moves[index].0);
-            next_member = member_end;
-            next_access = access_end;
-            next_move = move_end;
-            if broken[root.index()] {
+        for index in 0..slots {
+            let root = StackSlot::new(index);
+            if self.parent[index] as usize != index || broken[index] {
                 continue;
             }
-            for (position, &(_, slot)) in members[member_start..member_end].iter().enumerate() {
+            let members = self.members.of(root);
+            for (position, &slot) in members.iter().enumerate() {
                 local[slot.index()] = u32::try_from(position).expect("fewer than 2^32 slots");
             }
             let component = Component {
                 draft,
                 local: &local,
-                members: &members[member_start..member_end],
-                accesses: &accesses[access_start..access_end],
-                moves: &moves[move_start..move_end],
+                root,
+                members,
+                accesses: self.accesses.of(root),
+                moves: self.moves.of(root),
             };
             if let Some(plan) = component.plan(scratch) {
                 plans.push(plan);
             }
         }
         plans
+    }
+
+    /// The loads and stores of the component whose root is `root`, in
+    /// program order.
+    pub(super) fn accesses(&self, root: StackSlot) -> &[Access] {
+        self.accesses.of(root)
+    }
+
+    /// Its `copy`s and `fill`s, in program order.
+    pub(super) fn moves(&self, root: StackSlot) -> &[Move] {
+        self.moves.of(root)
+    }
+
+    /// The `stack_addr`s of its slots and the `ptr_add`s from them.
+    pub(super) fn addresses(&self, root: StackSlot) -> &[(StackSlot, Inst)] {
+        self.addresses.of(root)
+    }
+}
+
+/// A load or store of a slot at a constant offset.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Access {
+    pub(super) slot:   StackSlot,
+    pub(super) offset: u32,
+    pub(super) ty:     Type,
+    pub(super) load:   bool,
+    pub(super) inst:   Inst,
+}
+
+/// Rows filed under the root slot of their component, in the order they were
+/// added.
+struct Grouped<'s, T> {
+    /// The rows as added, until [`Grouped::group`] sorts them by root.
+    rows:   ArenaVec<'s, T>,
+    /// Each root's first row, by slot index, and the row count last.
+    starts: ArenaVec<'s, u32>,
+}
+
+impl<'s, T: Copy> Grouped<'s, T> {
+    fn new(scratch: &'s Bump) -> Self {
+        Self {
+            rows:   ArenaVec::new_in(scratch),
+            starts: ArenaVec::new_in(scratch),
+        }
+    }
+
+    /// Sorts the rows by the root of the slot `slot_of` gives, keeping their
+    /// order under one root (a counting sort).
+    fn group(&mut self, parent: &[u32], slot_of: impl Fn(&T) -> StackSlot, scratch: &'s Bump) {
+        let root = |row: &T| parent[slot_of(row).index()] as usize;
+        let mut starts = ArenaVec::with_capacity_in(parent.len() + 1, scratch);
+        starts.resize(parent.len() + 1, 0_u32);
+        for row in &self.rows {
+            starts[root(row) + 1] += 1;
+        }
+        for index in 1..starts.len() {
+            starts[index] += starts[index - 1];
+        }
+        let mut cursors = ArenaVec::with_capacity_in(parent.len(), scratch);
+        cursors.extend_from_slice(&starts[..parent.len()]);
+        let mut sorted = ArenaVec::with_capacity_in(self.rows.len(), scratch);
+        sorted.extend_from_slice(&self.rows);
+        for row in &self.rows {
+            let cursor = &mut cursors[root(row)];
+            sorted[*cursor as usize] = *row;
+            *cursor += 1;
+        }
+        self.rows = sorted;
+        self.starts = starts;
+    }
+
+    /// The rows of the component whose root is `root`.
+    fn of(&self, root: StackSlot) -> &[T] {
+        let index = root.index();
+        &self.rows[self.starts[index] as usize..self.starts[index + 1] as usize]
     }
 }
 
@@ -308,9 +404,11 @@ struct Component<'a, 'b, 's> {
     draft:    &'a Draft<'b, 's>,
     /// Each member's position in `members`, by slot index.
     local:    &'a [u32],
-    members:  &'a [(StackSlot, StackSlot)],
-    accesses: &'a [(StackSlot, StackSlot, u32, Type, bool)],
-    moves:    &'a [(StackSlot, Move)],
+    root:     StackSlot,
+    /// The slots, in slot order.
+    members:  &'a [StackSlot],
+    accesses: &'a [Access],
+    moves:    &'a [Move],
 }
 
 /// Two fields overlap, or one straddles a moved range: the component stays.
@@ -324,22 +422,28 @@ impl<'s> Component<'_, '_, 's> {
         let mut fields: ArenaVec<'s, ArenaVec<'s, (u32, Type)>> =
             ArenaVec::with_capacity_in(count, scratch);
         fields.extend((0..count).map(|_| ArenaVec::new_in(scratch)));
-        for &(_, slot, offset, ty, _) in self.accesses {
-            _ = insert_field(&mut fields[self.at(slot)], offset, ty).ok()?;
+        for access in self.accesses {
+            let list = &mut fields[self.at(access.slot)];
+            _ = insert_field(list, access.offset, access.ty).ok()?;
+            // Fields are only added, so the slot is past splitting already.
+            if list.len() > MAX_FIELDS {
+                return None;
+            }
         }
-        let (copied_in, copied_out) = self.reach(scratch);
-        self.spread(&mut fields, scratch).ok()?;
-        for (position, &(_, slot)) in self.members.iter().enumerate() {
+        let copies = Copies::of(self, scratch);
+        let (copied_in, copied_out) = self.reach(&copies, scratch);
+        self.spread(&mut fields, &copies, scratch).ok()?;
+        for (position, &slot) in self.members.iter().enumerate() {
             if copied_out[position] {
                 fill_gaps(&mut fields[position], self.draft.stack_slot(slot).size);
             }
         }
-        self.spread(&mut fields, scratch).ok()?;
+        self.spread(&mut fields, &copies, scratch).ok()?;
         if fields.iter().any(|list| list.len() > MAX_FIELDS) {
             return None;
         }
         let retained = |position: usize| copied_in[position] && copied_out[position];
-        for &(_, mv) in self.moves {
+        for &mv in self.moves {
             let (slot, start) = match mv.kind {
                 | MoveKind::Copy { to, from } => {
                     // Storing a split slot's fields into a retained slot's
@@ -377,86 +481,133 @@ impl<'s> Component<'_, '_, 's> {
             return None;
         }
         let mut slots = ArenaVec::with_capacity_in(count, scratch);
-        for (position, (&(_, slot), fields)) in self.members.iter().zip(fields).enumerate() {
+        for (position, (&slot, fields)) in self.members.iter().zip(fields).enumerate() {
             slots.push(SlotPlan {
                 slot,
                 retained: retained(position),
                 fields,
             });
         }
-        Some(Plan { slots })
+        Some(Plan {
+            root: self.root,
+            slots,
+        })
     }
 
     /// Which members other memory's bytes can reach through copies, and
     /// which can reach other memory.
-    fn reach(&self, scratch: &'s Bump) -> (ArenaVec<'s, bool>, ArenaVec<'s, bool>) {
+    fn reach(
+        &self,
+        copies: &Copies<'s>,
+        scratch: &'s Bump,
+    ) -> (ArenaVec<'s, bool>, ArenaVec<'s, bool>) {
         let count = self.members.len();
         let mut copied_in = ArenaVec::with_capacity_in(count, scratch);
         copied_in.resize(count, false);
         let mut copied_out = ArenaVec::with_capacity_in(count, scratch);
         copied_out.resize(count, false);
-        for &(_, mv) in self.moves {
+        let mut reached_in = ArenaVec::new_in(scratch);
+        let mut reached_out = ArenaVec::new_in(scratch);
+        for &mv in self.moves {
             match mv.kind {
-                | MoveKind::CopyIn { to } => copied_in[self.at(to.0)] = true,
-                | MoveKind::CopyOut { from } => copied_out[self.at(from.0)] = true,
+                | MoveKind::CopyIn { to } => {
+                    let to = self.at(to.0);
+                    if !copied_in[to] {
+                        copied_in[to] = true;
+                        reached_in.push(to);
+                    }
+                },
+                | MoveKind::CopyOut { from } => {
+                    let from = self.at(from.0);
+                    if !copied_out[from] {
+                        copied_out[from] = true;
+                        reached_out.push(from);
+                    }
+                },
                 | MoveKind::Copy { .. } | MoveKind::Fill { .. } => {},
             }
         }
-        loop {
-            let mut changed = false;
-            for &(_, mv) in self.moves {
-                if let MoveKind::Copy { to, from } = mv.kind {
-                    let (to, from) = (self.at(to.0), self.at(from.0));
-                    if copied_in[from] && !copied_in[to] {
-                        copied_in[to] = true;
-                        changed = true;
-                    }
-                    if copied_out[to] && !copied_out[from] {
-                        copied_out[from] = true;
-                        changed = true;
-                    }
+        // Bytes copied in follow the copies; a copy out is reached against
+        // them.
+        while let Some(member) = reached_in.pop() {
+            for &index in copies.touching(member) {
+                if let MoveKind::Copy { to, from } = self.moves[index as usize].kind
+                    && self.at(from.0) == member
+                    && !copied_in[self.at(to.0)]
+                {
+                    copied_in[self.at(to.0)] = true;
+                    reached_in.push(self.at(to.0));
                 }
             }
-            if !changed {
-                return (copied_in, copied_out);
+        }
+        while let Some(member) = reached_out.pop() {
+            for &index in copies.touching(member) {
+                if let MoveKind::Copy { to, from } = self.moves[index as usize].kind
+                    && self.at(to.0) == member
+                    && !copied_out[self.at(from.0)]
+                {
+                    copied_out[self.at(from.0)] = true;
+                    reached_out.push(self.at(from.0));
+                }
             }
         }
+        (copied_in, copied_out)
     }
 
     /// Spreads the fields inside each copied range to the other side until
-    /// no copy adds one.
+    /// no copy adds one. A copy is looked at again whenever one of its two
+    /// slots gained a field, so a long chain of copies costs its length, not
+    /// its square. The fields found, and whether they conflict, do not depend
+    /// on the order: fields are only added, and a conflict between two
+    /// fields is found whichever arrives second.
     fn spread(
         &self,
         fields: &mut ArenaVec<'s, ArenaVec<'s, (u32, Type)>>,
+        copies: &Copies<'s>,
         scratch: &'s Bump,
     ) -> Result<(), Conflict> {
         let mut moved = ArenaVec::new_in(scratch);
-        loop {
-            let mut changed = false;
-            for &(_, mv) in self.moves {
-                let MoveKind::Copy { to, from } = mv.kind else {
-                    continue;
-                };
-                for (source, target) in [(from, to), (to, from)] {
-                    moved.clear();
-                    let list = &fields[self.at(source.0)];
-                    if straddles(list, source.1, mv.size) {
-                        return Err(Conflict);
-                    }
-                    moved.extend(within(list, source.1, mv.size));
-                    for &(offset, ty) in &moved {
-                        let shifted = offset - source.1 + target.1;
-                        changed |= insert_field(&mut fields[self.at(target.0)], shifted, ty)?;
-                    }
-                }
-                if fields[self.at(to.0)].len() > MAX_FIELDS {
-                    return Err(Conflict);
-                }
-            }
-            if !changed {
-                return Ok(());
+        let mut queued = ArenaVec::with_capacity_in(self.moves.len(), scratch);
+        queued.resize(self.moves.len(), false);
+        let mut queue = ArenaVec::new_in(scratch);
+        for (index, mv) in self.moves.iter().enumerate().rev() {
+            if matches!(mv.kind, MoveKind::Copy { .. }) {
+                queued[index] = true;
+                queue.push(u32::try_from(index).expect("fewer than 2^32 moves"));
             }
         }
+        while let Some(index) = queue.pop() {
+            queued[index as usize] = false;
+            let mv = self.moves[index as usize];
+            let MoveKind::Copy { to, from } = mv.kind else {
+                unreachable!("only copies are queued");
+            };
+            for (source, target) in [(from, to), (to, from)] {
+                moved.clear();
+                let list = &fields[self.at(source.0)];
+                if straddles(list, source.1, mv.size) {
+                    return Err(Conflict);
+                }
+                moved.extend(within(list, source.1, mv.size));
+                let mut grew = false;
+                for &(offset, ty) in &moved {
+                    let shifted = offset - source.1 + target.1;
+                    grew |= insert_field(&mut fields[self.at(target.0)], shifted, ty)?;
+                }
+                if fields[self.at(target.0)].len() > MAX_FIELDS {
+                    return Err(Conflict);
+                }
+                if grew {
+                    for &other in copies.touching(self.at(target.0)) {
+                        if !queued[other as usize] {
+                            queued[other as usize] = true;
+                            queue.push(other);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Whether the split removes anything: a lone scalar slot is
@@ -467,7 +618,7 @@ impl<'s> Component<'_, '_, 's> {
         retained: &dyn Fn(usize) -> bool,
     ) -> bool {
         if self.members.len() == 1 && self.moves.is_empty() {
-            let size = self.draft.stack_slot(self.members[0].1).size;
+            let size = self.draft.stack_slot(self.members[0]).size;
             return match fields[0].as_slice() {
                 | [] => false,
                 | [(_, ty)] => ty.bytes() != size,
@@ -475,11 +626,59 @@ impl<'s> Component<'_, '_, 's> {
             };
         }
         (0..self.members.len()).any(|position| !retained(position))
-            || self.accesses.iter().any(|&(_, _, _, _, load)| load)
+            || self.accesses.iter().any(|access| access.load)
     }
 
     fn at(&self, slot: StackSlot) -> usize {
         self.local[slot.index()] as usize
+    }
+}
+
+/// The `copy`s between slots of a component, by the members they touch.
+struct Copies<'s> {
+    /// Each member's first entry in `rows`, and the entry count last.
+    starts: ArenaVec<'s, u32>,
+    /// Indexes into the component's moves.
+    rows:   ArenaVec<'s, u32>,
+}
+
+impl<'s> Copies<'s> {
+    fn of(component: &Component<'_, '_, 's>, scratch: &'s Bump) -> Self {
+        let count = component.members.len();
+        let ends = |mv: &Move| match mv.kind {
+            | MoveKind::Copy { to, from } => {
+                let (to, from) = (component.at(to.0), component.at(from.0));
+                [Some(to), (from != to).then_some(from)]
+            },
+            | _ => [None, None],
+        };
+        let mut starts = ArenaVec::with_capacity_in(count + 1, scratch);
+        starts.resize(count + 1, 0_u32);
+        for mv in component.moves {
+            for member in ends(mv).into_iter().flatten() {
+                starts[member + 1] += 1;
+            }
+        }
+        for index in 1..starts.len() {
+            starts[index] += starts[index - 1];
+        }
+        let mut cursors = ArenaVec::with_capacity_in(count, scratch);
+        cursors.extend_from_slice(&starts[..count]);
+        let mut rows = ArenaVec::with_capacity_in(starts[count] as usize, scratch);
+        rows.resize(starts[count] as usize, 0_u32);
+        for (index, mv) in component.moves.iter().enumerate() {
+            for member in ends(mv).into_iter().flatten() {
+                let cursor = &mut cursors[member];
+                rows[*cursor as usize] = u32::try_from(index).expect("fewer than 2^32 moves");
+                *cursor += 1;
+            }
+        }
+        Self { starts, rows }
+    }
+
+    /// The copies from or to the member at `position`.
+    fn touching(&self, position: usize) -> &[u32] {
+        &self.rows[self.starts[position] as usize..self.starts[position + 1] as usize]
     }
 }
 
@@ -585,37 +784,4 @@ fn inside(
     let offset = u32::try_from(offset?).ok()?;
     (u64::from(offset) + u64::from(size) <= u64::from(draft.stack_slot(slot).size))
         .then_some((slot, offset))
-}
-
-/// The slot and constant offset `addr` points to, following `ptr_add`s
-/// back to a `stack_addr`; the offset is `None` if one is not constant.
-pub(super) fn derive(draft: &Draft<'_, '_>, addr: Value) -> Option<(StackSlot, Option<i64>)> {
-    let mut value = draft.resolve(addr);
-    let mut offset = Some(0_i64);
-    loop {
-        let ValueDef::Result(inst) = draft.value_def(value) else {
-            return None;
-        };
-        if draft.inst_constant(inst).is_some() {
-            return None;
-        }
-        match *draft.inst(inst) {
-            | InstData::StackAddr { slot } => return Some((slot, offset)),
-            | InstData::Binary {
-                opcode: Opcode::PtrAdd,
-                args: [base, delta],
-                ..
-            } => {
-                offset = match (offset, draft.constant(delta)) {
-                    | (Some(offset), Some(Constant::Int(Type::I64, bits))) =>
-                        u64::try_from(bits).ok().and_then(|bits| {
-                            offset.checked_add(i64::from_ne_bytes(bits.to_ne_bytes()))
-                        }),
-                    | _ => None,
-                };
-                value = draft.resolve(base);
-            },
-            | _ => return None,
-        }
-    }
 }

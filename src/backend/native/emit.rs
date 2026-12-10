@@ -1928,6 +1928,9 @@ fn write_asm_operand(
             | Some(b'a') => write!(out, "({})", RegName(register, Width::B64)),
             | _ => write!(out, "{}", RegName(register, width)),
         },
+        // The top of the x87 stack is `%st`, as GCC and Clang print it.
+        | AsmLocation::X87(0) => out.write_str("%st"),
+        | AsmLocation::X87(position) => write!(out, "%st({position})"),
         // The caller writes memory, which needs the frame.
         | AsmLocation::Mem(_) | AsmLocation::None => Ok(()),
         | AsmLocation::Imm(value) => match modifier {
