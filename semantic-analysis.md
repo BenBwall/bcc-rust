@@ -3567,3 +3567,69 @@ flexible array forms under a marked member. `language-standards.md`
 ("`__extension__`") holds the matrix, probed against GCC 14.2 and Clang 23.1,
 and `tests/fixtures/extension_marks/matrix.tsv` the sources, which
 `tests/integration/extension_marks.rs` runs under both identities.
+
+## GCC scalar storage order (2026-12-10)
+
+GCC's `scalar_storage_order` attribute, `#pragma scalar_storage_order` and
+`-fsso-struct` give a structure or union a byte order for its scalars, under
+the GCC identity only (`language-standards.md`, "Scalar storage order", holds
+GCC's rules as verified and where bcc differs). Every bcc target is
+little-endian, so one fact is retained per record:
+`Tag::reverse_storage`, set where the definition begins
+(`attributes/storage_order.rs`) from the last attribute of the definition,
+else the pragma in effect at the definition's end
+(`Context::storage_order_pragmas`, by output-token ordinal like `#pragma
+pack`), else `CompilerConfiguration::big_endian_records`. Layout does not
+read it: sizes, alignments and member offsets, bit offsets included, are
+those of the native record.
+
+GCC makes the order part of a type; a record type and each array type of a
+member whose innermost element is a scalar wider than a byte carry it. bcc's
+records are nominal and its array types hash-consed and shared, so the order
+is a fact of an expression instead, `ExpressionInfo::reverse_storage`
+(`expressions/storage_order.rs`):
+
+| Fact | Set for | Used by |
+| --- | --- | --- |
+| `Scalar` | a member of a reverse record with an integer, `_Bool`, enumeration, floating or complex type, bit-fields included; a subscript of an `Array` whose result is such a scalar | lowering reverses the access; `&` is an error |
+| `Array` | an array member of a reverse record whose innermost element is neither a record nor one byte; a subscript of an `Array` or `ArrayPointer` whose result is an array; `*` of an `ArrayPointer` | subscripts; decay and `&` warn |
+| `ArrayPointer` | `&` of an `Array`; the decay of an `Array` of arrays, through `+` and `-` with an integer | `*` and `[]` reach the `Array` again |
+
+Parentheses, `__extension__` and selections copy the operand's record, so
+they keep the fact; every other operator starts from a fresh record and
+loses it, as a declared pointer type has no order in GCC. The array operand
+of a subscript does not decay for this purpose (`type_binary` clears the fact
+on the copy it converts), so `s.a[i]` neither warns nor loses the order.
+Where GCC's type would carry the order into a declaration, `__typeof__` of
+an `Array` or `ArrayPointer` (`finish_typeof`) and `__auto_type` from an
+`ArrayPointer` (`infer_type`), bcc reports `ReverseStorageType`; a typedef
+of a record type naming another order than the record's is
+`UnsupportedScalarStorageOrder`. A pointer to a reverse array that reaches a
+subscript through a conditional, comma or statement expression is read in
+the target's order: this is the one silent difference from GCC, after GCC's
+own warning for the conversion.
+
+Diagnostics, all in GCC's words: `ReverseStorageAddress` (error, `&` of a
+`Scalar`); `ReverseStorageArrayAddress`, `StorageOrderPunning` (a union
+member whose record type, through arrays, has another order than the union,
+at completion) and `StorageOrderConversion` (an assignment-like conversion
+between pointers when exactly one pointee is a reverse record or the source
+is an `ArrayPointer`; not for a null pointer constant, an argument of a
+library builtin or a call's result) under the new warning group
+`-Wscalar-storage-order`; `ReverseStorageAtomic` and
+`ReverseStorageExtended` (errors where a member access designates an atomic
+scalar or an x87 `long double` in reverse order, which GCC refuses or does
+not implement).
+
+Initializer plans carry the order to lowering: a `Container` and a `Site`
+(`initializers/plan.rs`) know whether the container stores its scalars
+reversed (a record by its own flag, an array by its container's), and
+`InitOperation::Store::reverse` is set for a scalar GCC reverses there. A
+static scalar in a reverse container, a pointer included, takes only an
+arithmetic constant: an address constant is `NonConstantInitializer`, as GCC
+cannot emit a relocation in reverse order. A static scalar initialized by a
+compound literal of its type is stored as a value, not copied as the
+literal's bytes, in a reverse container. String literals are stored as GCC
+stores them, in the target's order whatever the array's element type.
+Constant evaluation reads retained values, never bytes, so a folded read of a
+`const` member is the value the initializer stored.
