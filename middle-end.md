@@ -234,6 +234,9 @@ stack_save                     → ptr     (opaque current stack position)
 stack_restore position                   (releases later dynamic objects)
 sjlj_setjmp buf                → i32     (GCC __builtin_setjmp's resume point)
 sjlj_longjmp buf                         (__builtin_longjmp; then unreachable)
+apply_args                     → ptr     (GCC __builtin_apply_args: the frame's argument block)
+apply fn, args, size_i64       → ptr     (__builtin_apply: an untyped call; its result block)
+apply_return block                       (__builtin_return; then unreachable)
 object_size.i64 [dynamic] ptr, mode → i64 (GCC object size, mode 0-3)
 subobject   ptr, size_i64        → ptr     (ptr, naming a subobject)
 ```
@@ -2918,6 +2921,160 @@ keep, failing as Clang -O1 and -O2 do. The `builtins/*-chk.c` tests compile
 and link on every compiled arm; at O0 their checks do not run, and at
 `--opt=bcc` they stop before their first `__builtin_setjmp` on fortify
 folding, as GCC -O2 does outside the DejaGnu harness.
+
+## GCC's untyped calls: `__builtin_apply` (2026-12-10)
+
+GCC's `__builtin_apply_args ()`, `__builtin_apply (fn, args, size)` and
+`__builtin_return (result)` ([Constructing
+Calls](https://gcc.gnu.org/onlinedocs/gcc/Constructing-Calls.html)) pass a
+function's own arguments on to another function and return whatever that
+returns, without either type: the first saves the argument registers and
+the address of the stack arguments in a block, the second copies `size`
+bytes of stack arguments, reloads the registers and calls, saving every
+register a result may come back in, and the third reloads those and
+returns. GCC's `pr47237.c` and nine `gcc.dg` run tests use them. They are
+implemented for the GCC identity on System V x86-64, on every back end
+but WebAssembly's.
+
+**Blocks.** GCC documents both blocks as opaque. bcc lays them out as GCC
+13 does on x86-64 (`apply_args_size` and `apply_result_size` in GCC's
+`builtins.cc`, read off `gcc -S`), in `src/abi/apply.rs`, so that the
+three operations agree in every back end:
+
+```text
+argument block, 192 bytes, aligned to 16
+  0  the address of the stack arguments   48 .. 176  %xmm0 .. %xmm7
+  8  %rax    16  %rdx    24  %rcx        176  %r8
+ 32  %rsi    40  %rdi                    184  %r9
+
+result block, 96 bytes, aligned to 16
+  0  %rax     8  %rdx    16  %rsi    24  %rdi
+ 32  %st(0)  48  %st(1)  64  %xmm0   80  %xmm1
+```
+
+- **Semantic analysis.** Three GNU builtins of GCC alone
+  (`Feature::GccOnlyBuiltins`, `builtins/scalar.rs`), typed as GCC 14's
+  `builtins.def` types them; see
+  [semantic-analysis.md](semantic-analysis.md#retained-builtin-contracts-and-checked-instances).
+  Clang has none, so its identities report the names as unknown.
+- **IR.** `apply_args` (a `ptr`), `apply fn, args, size` (a `ptr`, with its
+  own instruction format of three operands) and `apply_return block`, which
+  leaves the function whatever its signature's result, so `unreachable`
+  follows it, as after `sjlj_longjmp`. Every `apply_args` of one activation
+  is the same block, filled on entry. ABI lowering passes the three through
+  unchanged and refuses them, before anything changes, for every convention
+  but System V's (`AbiErrorKind::ApplyConvention`); C lowering refuses the
+  builtins by name on those targets first ("... on this target: only the
+  System V x86-64 argument and result registers are implemented").
+- **Optimizer.** `apply` and `apply_return` have side effects (`dce`) and
+  are full memory barriers (`memory_write`): the callee is unknown. A
+  function with any of the three has an unsafe frame, so `inline` and the
+  always-inliner refuse it and its direct wrappers, as GCC never copies
+  such a function. An address passed to `apply` escapes (`sroa`, `promote`,
+  the native back end's slot sharing).
+- **Native back end** (`isel/apply.rs`): the registers themselves, as GCC
+  expands the builtins. A function with an `apply_args` stores the six
+  general argument registers, `%rax`, the eight vector registers and the
+  address of its stack arguments into a 192-byte frame slot before its
+  entry sequence touches a register. `apply` lowers `%rsp` by `size`
+  rounded up to 16 (so the frame is addressed from `%rbp`, as with a
+  `dyn_alloca`), copies the bytes with `rep movsb`, reloads the argument
+  registers, sets `%al` to 8 and calls; then it stores `%rax`, `%rdx`, both
+  x87 results (two pops, as GCC emits them: the second pops an empty
+  register when the callee returned at most one, which raises the x87
+  invalid flag in GCC's code as well), `%xmm0` and `%xmm1` into a 96-byte
+  slot of its own and restores `%rsp`. `apply_return` reloads `%rax`,
+  `%rdx`, `%xmm0` and `%xmm1` whatever the function's type and pushes the
+  x87 registers its own result uses, which is what GCC's register-stack
+  pass leaves of its `fldt` pair.
+- **LLVM back end** (`llvm/apply.rs`). Clang does not implement the
+  builtins and LLVM has no intrinsic for them, so the choice was between
+  inline assembly in the calling function and a routine of its own:
+  - `apply` calls `__bcc_builtin_apply (fn, args, size, result)`, an
+    assembly routine the module carries as `module asm` (hidden and weak,
+    in its own section, appended at the first use): GCC's expansion,
+    without its shadow-stack and stack-probe code. To LLVM it is an
+    ordinary C function, so the caller's frame, stack alignment and red
+    zone need no care, which inline assembly that moves `%rsp` and calls
+    would. `--emit=llvm` shows the routine.
+  - `apply_args` cannot read registers in LLVM IR. The entry block
+    fills the block from what the function knows it received: each
+    parameter the convention passes in a register goes to that register's
+    word (`abi::apply::Assigner`, the System V assignment over the
+    post-ABI signature; a narrow integer extended as it arrived), a
+    variadic function copies its `va_list`'s register save area first,
+    and the stack arguments are where the caller left them, 16 bytes above
+    `llvm.frameaddress(0)`, which also keeps a frame pointer.
+  - `apply_return` is a `ret` of the function's own LLVM type, loaded
+    from the result block words its registers are.
+  - The function is `noinline`, has `"disable-tail-calls"`, and is listed
+    in `llvm.compiler.used`, and each stack parameter gets an
+    `llvm.fake.use`: the routine reads the stack behind LLVM's back, and
+    without these LLVM's interprocedural passes fold constant arguments
+    into an internal forwarder or call a stack parameter dead, and the
+    callers then pass nothing (found with LLVM's `default<O2>`). A store
+    to an `alloca` is no substitute for the fake use: LLVM's argument copy
+    elision makes the incoming slot that `alloca`'s storage.
+- **Interpreter** (`interpreter/apply.rs`). No registers either: it fills
+  and reads the same blocks, byte for byte, as the convention places the
+  values of a post-ABI signature. `apply_args` stores each parameter and
+  variadic argument in its register's word or in an object standing for
+  the stack arguments; `apply` reads each parameter of the callee's own
+  signature back the same way and pushes its frame (a variadic callee's
+  `va_list` areas are the block's register words and the rest of the stack
+  object); the frame's return fills a fresh result block, which
+  `apply_return` reads by the returning function's signature. `size` is
+  not used.
+
+What differs from GCC, none of it visible to a program whose calls are
+defined:
+
+| | GCC and native | LLVM | Interpreter |
+| --- | --- | --- | --- |
+| A register that carried no declared argument | what the caller left | zero | zero |
+| A function defined without a prototype (`f () { ... }`) forwarding arguments it was called with | forwarded | not forwarded: it has no parameters | not forwarded |
+| `__builtin_return` in a function whose type does not use a register (`void f ()` called through a `double (*) ()`) | `%rax`, `%rdx`, `%xmm0`, `%xmm1` reloaded | only the declared result's registers | only the declared result |
+| A `size` larger than the stack arguments received | copies what is above them | the same | no copy; a callee reading past them stops |
+| A callee the program does not define, or a nested function | called | called | refused |
+
+Vectors in YMM registers are not in GCC's block either. GCC's variadic
+prototype of `__builtin_apply_args` ignores any arguments; bcc takes none.
+
+Evidence: `tests/fixtures/programs/builtin_apply.c` (26 lines of output:
+integers and pointers in all six registers, `double` and `float` in the
+vector registers, `long double` on the stack and in `%st(0)`, nine
+integers and ten doubles, structures in INTEGER+SSE, two SSE, two INTEGER
+registers and in memory with the hidden pointer, `__int128`, the three
+complex results, a variadic callee reached from a variadic and from a
+prototyped forwarder with 18 arguments, a variadic forwarder of a
+prototyped callee, the block handed to another function, a forwarder of a
+forwarder, two calls from one block, and `__builtin_return` in functions
+of eleven result types) prints what GCC 13.3 prints at `-O0` and `-O2` in
+the interpreter with and without `--opt=bcc`, through LLVM at O0, with
+`default<O2>`, with O2 code generation alone, after `--opt=bcc` with each,
+and with `-fPIC`, and through the native back end with and without the
+bcc optimizer and frame pointers (`code_generation_cli.rs`). Unit tests:
+`ir/tests/stack.rs` (text, verifier, the LLVM module), `abi/tests/
+rewrite.rs`, `lowering/tests/extensions.rs`, `optimizer/tests/{inline,
+dce}.rs`, `backend/interpreter/tests/nonlocal.rs`, `backend/native/tests/
+selection.rs` and `semantic_analysis/tests/scalar_builtins.rs`. GCC
+torture (Linux, six arms): `pr47237.c` passes on every arm, up from
+lowering-unsupported on every arm. Of GCC 15.2's `gcc.dg` tests of the
+builtins, the run tests `builtin-apply2.c`, `builtin-apply3.c`,
+`builtin-apply4.c`, `builtin-return-1.c` and `torture/stackalign/
+builtin-apply-{2,3,4}.c` exit 0 on the two interpreter arms, three LLVM
+arms and two native arms, and the compile tests `builtin-apply1.c`,
+`builtin-apply5.c`, `torture/stackalign/builtin-apply-1.c` and
+`gcc.c-torture/compile/930623-1.c` compile on the five compiled arms;
+`torture/stackalign/builtin-return-{1,2}.c` stop in semantic analysis at
+their `__asm__ ("" : : "" (dummy))`, whose empty constraint bcc refuses,
+before any of this. `i?86` and MMX tests (`gcc.target/i386/
+builtin-apply-mmx.c`) and the `strub` ones do not apply.
+
+Remaining: Win64 (GCC's MinGW port has the builtins, with other registers
+and the home area; bcc refuses them there by name) and WebAssembly; the
+LLVM differences in the table; GCC's "'noreturn' function does return"
+warning for a `noreturn` function that calls `__builtin_return`.
 
 ## WebAssembly back end (2026-10-27)
 

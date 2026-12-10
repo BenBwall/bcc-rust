@@ -2792,6 +2792,29 @@ disabled stays an opaque reserved name. Two header calls of the x86 generator,
 `__builtin_popcount` and `__builtin_popcountll`, are merged into the scalar
 descriptor after a test checks that the signatures agree.
 
+GCC's untyped calls ([Constructing
+Calls](https://gcc.gnu.org/onlinedocs/gcc/Constructing-Calls.html), added
+2026-12-10) are three scalar descriptors under `Feature::GccOnlyBuiltins`
+with the fixed type rule, typed as GCC 14's `builtins.def` types them:
+`void *__builtin_apply_args ()`, `void *__builtin_apply (void (*) (), void
+*, size_t)` and `void __builtin_return (void *)`. The callee's type is the
+new `SignatureType::UntypedFunction`, a pointer to a function of
+unspecified parameters returning `void`, which a pointer to any function
+whose parameters undergo no default promotion is compatible with (C99
+§6.7.5.3p15), so `__builtin_apply (foo, ...)` needs no cast for `void foo
+(int)`. The operands convert as prototyped arguments: an `int` for either
+pointer is GCC 14's `-Wint-conversion` error and a pointer to a variadic
+function its `-Wincompatible-pointer-types` error; a `void *` callee is
+accepted, as GCC accepts it outside `-pedantic`. A call of
+`__builtin_return` does not return (`emission/noreturn.rs`), so a non-void
+function that ends with one has no missing `return`, as in GCC. Differences
+from GCC: GCC's `__builtin_apply_args` prototype is variadic and ignores
+arguments, bcc's takes none; and GCC's "'noreturn' function does return"
+warning for a `noreturn` function calling `__builtin_return` is not
+reported. Clang has none of the three: under its identities the names are
+unknown builtins. Lowering and the back ends are in
+[middle-end.md](middle-end.md#gccs-untyped-calls-__builtin_apply-2026-12-10).
+
 `tests/fixtures/semantic/builtin-names.snap` pins every recognized spelling's
 `__has_builtin` answer in four configurations and the binding origin, type and
 diagnostics of an undeclared call; the snapshot keeps its own names under test.

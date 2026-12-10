@@ -655,3 +655,59 @@ fn binary128_comparison_builtins_stay_quiet() {
     let plain = lowered("int f(double a, double b) { return __builtin_isless(a, b); }");
     assert!(!plain.contains("uno"), "{plain}");
 }
+
+/// GCC's untyped calls lower to `apply_args`, `apply` with the byte count
+/// as an `i64`, and `apply_return`, after which nothing runs; a target
+/// without System V's registers refuses them by name. GNU extension: GCC
+/// manual, "Constructing Calls".
+/// <https://gcc.gnu.org/onlinedocs/gcc/Constructing-Calls.html>
+#[test]
+fn untyped_calls_lower_to_the_apply_operations() {
+    let gcc = |target| {
+        crate::configuration::CompilerConfiguration::default()
+            .with_gnu_extensions(true)
+            .with_compiler_identity(crate::configuration::CompilerIdentity::Gcc)
+            .with_target(target)
+    };
+    let source = "long target(long a, double b);\nlong forward(long a, double b) {\n  \
+                  __builtin_return(__builtin_apply((void (*)())target, __builtin_apply_args(), \
+                  16));\n}\n";
+    let text = lower_with(source, gcc(Target::LinuxGnu)).unwrap_or_else(|e| panic!("{e:?}"));
+    pretty_assertions::assert_eq!(
+        functions(&text),
+        "\
+function @forward(i64 noundef, f64 noundef) -> i64 external {
+block0(v0: i64, v1: f64):
+    v2 = func_addr @target
+    v3 = apply_args
+    v4 = iconst.i32 16
+    v5 = iconst.i64 16
+    v6 = apply v2, v3, v5
+    apply_return v6
+    unreachable
+}
+
+function @target(i64 noundef, f64 noundef) -> i64 external
+"
+    );
+    for target in [
+        Target::WindowsGnu,
+        Target::WindowsMsvc,
+        Target::Wasm32Wasi,
+    ] {
+        for call in [
+            "__builtin_apply_args()",
+            "__builtin_apply(0, p, 0)",
+            "__builtin_return(p)",
+        ] {
+            let source = format!("void f(void *p) {{ {call}; }}");
+            let errors = lower_with(&source, gcc(target)).expect_err(&source);
+            assert!(
+                errors.iter().any(|e| e.contains(
+                    "__builtin_apply_args, __builtin_apply and __builtin_return on this target"
+                )),
+                "{target:?} {call}: {errors:?}"
+            );
+        }
+    }
+}

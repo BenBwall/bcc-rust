@@ -534,3 +534,35 @@ block0:
         assert_eq!(main_result(&lowered), 42, "{target:?}:\n{lowered}");
     }
 }
+
+/// The blocks of GCC's untyped calls hold System V x86-64's registers, so
+/// the other conventions refuse the three operations before anything
+/// changes, and System V's lowering leaves them as they are.
+/// GNU extension: GCC manual, "Constructing Calls".
+#[test]
+fn untyped_calls_are_refused_outside_system_v() {
+    let text = "function @f(ptr, ptr, i64) -> ptr external {\nblock0(v0: ptr, v1: ptr, v2: \
+                i64):\n    v3 = apply_args\n    v4 = apply v0, v3, v2\n    apply_return v4\n    \
+                unreachable\n}\n";
+    for target in [
+        Target::WindowsGnu,
+        Target::WindowsMsvc,
+        Target::Wasm32Wasi,
+    ] {
+        assert_refused_without_mutation(text, target, "f", AbiErrorKind::ApplyConvention);
+    }
+    let arena = Bump::new();
+    let mut module = parse_module(&arena, text).unwrap();
+    let error = lower_abi(&mut module, Target::WindowsGnu, &Bump::new()).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "@f: __builtin_apply_args, __builtin_apply and __builtin_return are implemented only \
+         for the System V x86-64 calling convention"
+    );
+    lower_abi(&mut module, Target::LinuxGnu, &Bump::new()).unwrap();
+    assert_eq!(module.profile(), Profile::PostAbi);
+    let lowered = module.to_string();
+    for kept in ["v3 = apply_args", "v4 = apply v0, v3, v2", "apply_return v4"] {
+        assert!(lowered.contains(kept), "{lowered}");
+    }
+}
