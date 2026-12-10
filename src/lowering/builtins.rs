@@ -815,6 +815,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                         ..Default::default()
                     },
                     side_effects: true,
+                    jumps:        false,
                 });
                 _ = self.draft.push(Op::InlineAsm(asm, &[]), None);
                 Operand::Void

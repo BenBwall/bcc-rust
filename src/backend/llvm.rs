@@ -316,6 +316,15 @@ pub(crate) enum EmitError<'m> {
          constraint names; use a single register or one of r, q, Q, R"
     )]
     AsmRegisterSet(crate::ir::AsmConstraint),
+    /// An inline assembly statement whose x87 clobbers LLVM takes only
+    /// widened to the whole register stack has two inputs of different
+    /// values in one register: which inputs the template leaves on the
+    /// stack depends on whether GCC would prove them equal.
+    #[error(
+        "not yet supported by the LLVM back end: inline assembly with an x87 scratch clobber and \
+         x87 inputs of different values in one register"
+    )]
+    AsmX87Scratch,
     /// Two relocations of a global share bytes; the verifier only checks
     /// that each fits.
     #[error("@{global}: the relocations at offsets {first} and {second} overlap")]

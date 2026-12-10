@@ -137,7 +137,7 @@ pub(super) fn clobber(name: &str, clobbers: &mut AsmClobbers) -> bool {
         | "memory" => clobbers.memory = true,
         | "cc" | "flags" | "eflags" | "rflags" | "dirflag" | "fpsr" | "fpcr" | "mxcsr" =>
             clobbers.flags = true,
-        | "st" => clobbers.x87 = true,
+        | "st" => clobbers.x87 |= 1,
         | _ =>
             if let Some(register) = general(name) {
                 clobbers.general |= 1 << register;
@@ -147,14 +147,14 @@ pub(super) fn clobber(name: &str, clobbers: &mut AsmClobbers) -> bool {
                 clobbers.mmx |= 1 << register;
             } else if let Some(register) = numbered(name, &["k"], 8) {
                 clobbers.mask |= 1 << register;
-            } else if name
+            } else if let Some(register) = name
                 .strip_prefix("st(")
                 .and_then(|rest| rest.strip_suffix(')'))
-                .is_some_and(|number| {
-                    matches!(number, "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7")
-                })
+                .filter(|number| number.len() == 1)
+                .and_then(|number| number.parse::<u32>().ok())
+                .filter(|&register| register < 8)
             {
-                clobbers.x87 = true;
+                clobbers.x87 |= 1 << register;
             } else {
                 return false;
             },

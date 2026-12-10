@@ -571,6 +571,9 @@ pub(crate) enum AsmLocation {
     Imm(i64),
     /// A symbol's address plus an offset.
     Symbol(SymbolRef, i64),
+    /// The x87 stack register `%st(n)`.
+    /// GNU extension: GCC manual, "x86 Floating-Point asm Operands".
+    X87(u8),
     /// A flag output, which the template cannot name.
     None,
 }
@@ -597,7 +600,7 @@ impl AsmLocation {
             | Self::Mem(_) => matches!(modifier, b'a' | b'H' | b'b' | b'w' | b'k' | b'q'),
             | Self::Imm(_) => matches!(modifier, b'c' | b'P' | b'p' | b'a' | b'n'),
             | Self::Symbol(..) => matches!(modifier, b'c' | b'P' | b'p' | b'a'),
-            | Self::None => false,
+            | Self::X87(_) | Self::None => false,
         }
     }
 }

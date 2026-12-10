@@ -233,6 +233,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 ..AsmClobbers::default()
             },
             side_effects: true,
+            jumps:        false,
         });
         let args = self.scratch.alloc_slice_copy(&[address]);
         _ = self.draft.push(Op::InlineAsm(asm, args), None);
