@@ -49,7 +49,6 @@ use crate::{
         defines,
         emit::Name,
         frame::Frame,
-        mir::FrameObject,
         object::sleb128,
     },
     ir::{
@@ -298,7 +297,6 @@ pub(super) fn place_variables(
     variables: &mut ArenaMap<'_, (DebugVariable, Option<DebugLoc>), i64>,
 ) {
     let debug = module.debug_info();
-    let cfa = i64::from(frame.cfa_offset());
     for declared in body.declared_variables() {
         let VariablePlace::Slot(slot) = declared.place else {
             continue;
@@ -314,10 +312,9 @@ pub(super) fn place_variables(
         let at = debug
             .location_data(declared.location)
             .and_then(|location| location.inlined_at);
-        let (_, offset) = frame.address(FrameObject::Slot(index));
         _ = variables
             .entry((declared.variable, at))
-            .or_insert(offset - cfa);
+            .or_insert_with(|| frame.slot_from_cfa(index));
     }
 }
 

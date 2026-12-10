@@ -396,6 +396,70 @@ int main(int argc, char **argv)
     }
 }
 
+/// The offsets of the `DW_OP_fbreg` locations in `info` whose entry's next
+/// attribute ends with `what`: a name, or an abstract origin's.
+fn frame_offsets(info: &str, what: &str) -> Vec<i64> {
+    info.lines()
+        .zip(info.lines().skip(1))
+        .filter(|(_, next)| next.trim_end().ends_with(what))
+        .filter_map(|(location, _)| {
+            let offset = location.split("DW_OP_fbreg ").nth(1)?;
+            offset.trim_end_matches(')').parse().ok()
+        })
+        .collect()
+}
+
+/// A frame whose stack moves addresses its slots from `%rbp`, which a
+/// linked frame sets 16 bytes below the canonical frame address; a slot's
+/// place from that address is its `%rbp` offset less 16, not less the
+/// distance from `%rsp` that a fixed frame counts. A variable-length array
+/// in an `always_inline` function makes its caller's frame one: `x`, stored
+/// to with `777`, and the copy's parameter, stored to with `9`, are where
+/// those stores go.
+#[test]
+fn a_moving_frame_places_variables_from_its_frame_pointer() {
+    let directory = TempDir::new("native-debug-info-moving");
+    let source = "\
+static volatile int sink;
+static __attribute__((noinline)) void use(int *p) { sink += *p; }
+static inline __attribute__((always_inline)) int g(int n)
+{
+  int a[n];
+  a[0] = 4;
+  use(a);
+  return a[0];
+}
+int main(void)
+{
+  int x = 777;
+  use(&x);
+  int y = g(9);
+  use(&x);
+  return y != 4;
+}
+";
+    let text = listing_as(source, false, true, InlineCopies::Resolve)
+        .expect("the back end compiles the program");
+    verify(&directory, "moving", &text);
+    let Some(info) = entries(&directory, "moving") else {
+        eprintln!("SKIP llvm-dwarfdump --debug-info");
+        return;
+    };
+    for (value, variable) in [(777, "(\"x\")"), (9, "\"n\")")] {
+        let store = format!("\tmovl\t${value}, ");
+        let stored: i64 = text
+            .lines()
+            .find_map(|line| line.strip_prefix(&store)?.strip_suffix("(%rbp)"))
+            .and_then(|offset| offset.parse().ok())
+            .unwrap_or_else(|| panic!("{value} is stored from %rbp\n{text}"));
+        assert_eq!(
+            frame_offsets(&info, variable),
+            [stored - 16],
+            "{variable}\n{info}\n{text}"
+        );
+    }
+}
+
 /// What the test programs may miss: code outside `.text`, which makes the
 /// unit's code a range list; a block whose code comes in several runs;
 /// files that `#line` names with a directory, with a quote and a

@@ -1134,7 +1134,9 @@ function costs its runs times their nesting, however many calls were
 expanded into it. The frame base is `DW_OP_call_frame_cfa`, which the `.cfi_*`
 directives already define however `%rsp` moves, and a variable in a stack
 slot is at `DW_OP_fbreg`, its slot's offset from that address, which holds for
-the whole function. A variable kept in registers has no location (the
+the whole function (`Frame::slot_from_cfa`: a frame whose stack moves
+addresses the slot from `%rbp`, which a linked frame sets 16 bytes below
+that address). A variable kept in registers has no location (the
 allocator's per-range locations are not followed), so at `-O1` and above most
 read as optimized out. The direct encoder turns `.file` and `.loc` into
 `.debug_line` and `.debug_line_str` as MC does (`object/line_table.rs`), byte

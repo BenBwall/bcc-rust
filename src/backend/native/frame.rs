@@ -383,6 +383,17 @@ impl<'a> Frame<'a> {
     pub(crate) fn cfa_offset(&self) -> u32 {
         self.allocation() + 8 * u32::try_from(self.saved.len()).expect("at most 16 registers") + 8
     }
+
+    /// Where IR stack slot `slot` is from the canonical frame address,
+    /// which debug information places variables from. [`Self::address`]
+    /// counts from `%rsp` after the prologue, or from `%rbp` in a frame
+    /// whose stack moves, which a linked frame sets [`Self::rbp_offset`]
+    /// above that.
+    pub(crate) fn slot_from_cfa(&self, slot: u32) -> i64 {
+        let (_, offset) = self.address(FrameObject::Slot(slot));
+        let base = if self.rbp_based { self.rbp_offset() } else { 0 };
+        offset + i64::from(base) - i64::from(self.cfa_offset())
+    }
 }
 
 /// The slot whose offset slot `index` of `func` takes.
