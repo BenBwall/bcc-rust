@@ -46,6 +46,7 @@ use crate::{
         Width,
     },
     ir::{
+        FixedRegisters,
         Intrinsic,
         Type,
         Value,
@@ -107,6 +108,12 @@ impl Selector<'_, '_, '_> {
             },
             // A global register variable: a copy from or to its register,
             // which the allocator gives no other value.
+            // A register variable in `%rsp`, which reads as `stack_save`
+            // does: the entry `%rsp` in a naked function.
+            | Intrinsic::ReadRegister if immediate == FixedRegisters::STACK_POINTER => {
+                let dst = self.result_reg(result);
+                self.stack_save(dst);
+            },
             | Intrinsic::ReadRegister => {
                 let dst = self.result_reg(result);
                 self.emit(MInst::Mov {

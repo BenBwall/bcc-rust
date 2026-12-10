@@ -364,7 +364,8 @@ intrinsics! {
     /// change the register, since the callee may assign the variable. The
     /// stack pointer (encoding 4) can be read in any module, for a register
     /// variable in it: an address in the function's frame, at or below
-    /// every object of the frame on a machine. The
+    /// every object of the frame on a machine, and in a naked function
+    /// the value the function was entered with. The
     /// LLVM back end emits a `mov` in assembly, not the `llvm.read_register`
     /// named here, which LLVM takes from the register too late.
     /// GNU extension: GCC manual, "Global Register Variables"; LLVM

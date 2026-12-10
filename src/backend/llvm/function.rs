@@ -1309,7 +1309,16 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
             _ = api.call(ty, asm, &[self.value(value)?]);
             return Ok(None);
         }
-        let template = if intel {
+        // What a register variable in `%rsp` reads in a naked function
+        // is the entry `%rsp`, above the room made for the frame.
+        let frame = self.naked_frame;
+        let template = if register == crate::ir::FixedRegisters::STACK_POINTER && frame > 0 {
+            if intel {
+                format_in!(arena, "lea $0, [rsp + {frame}]")
+            } else {
+                format_in!(arena, "leaq {frame}(%rsp), $0")
+            }
+        } else if intel {
             format_in!(arena, "mov $0, {name}")
         } else {
             format_in!(arena, "movq %{name}, $0")
