@@ -267,6 +267,47 @@ mod tests {
         }
     }
 
+    /// `&&a` in an operand of `sizeof` is not evaluated (C99 §6.5.3.4p2),
+    /// so the definition is the copy LLVM's inliner expands that it is
+    /// without it: the program links without an external definition, as
+    /// with GCC at `-O2`. Every definition with a `&&` was once left out
+    /// ("undefined symbol: f"). One that stores the address still is.
+    #[test]
+    fn an_unevaluated_label_address_leaves_an_inline_body_usable() {
+        let unevaluated = "extern inline __attribute__((gnu_inline)) int f(void) { \
+                           (void)sizeof(&&a); a: return 42; }\nint main(void) { return f() != 42; \
+                           }\n";
+        let evaluated = unevaluated.replace("(void)sizeof(&&a)", "void *volatile p = &&a");
+        for (source, external) in [(unevaluated, false), (evaluated.as_str(), true)] {
+            let output = check(&[GCC, "--emit=llvm", "--llvm-opt=O2"], source);
+            assert!(output.status.success(), "{}", text(&output.stderr));
+            let module = text(&output.stdout);
+            let copy = module.contains("define available_externally i32 @f()");
+            assert_eq!(copy, !external, "{module}");
+        }
+        if !linux_host() {
+            eprintln!("skipping: the program runs on an x86-64 GNU/Linux host");
+            return;
+        }
+        let input = temporary("sizeof.c");
+        std::fs::write(&input, unevaluated).unwrap();
+        for mode in ["--llvm-opt=O2", "-O2"] {
+            let executable = temporary("sizeof.exe");
+            let built = bcc(&[
+                GCC,
+                mode,
+                input.to_str().unwrap(),
+                "-o",
+                executable.to_str().unwrap(),
+            ]);
+            assert!(built.status.success(), "{mode}: {}", text(&built.stderr));
+            let run = run_native(&mut Command::new(&executable)).unwrap();
+            assert_eq!(run.status.code(), Some(0), "{mode}");
+            std::fs::remove_file(executable).unwrap();
+        }
+        std::fs::remove_file(input).unwrap();
+    }
+
     /// An inline definition and the external definition another unit
     /// supplies, compiled and linked as GCC links them: the program calls
     /// one of the two bodies, and both jump through the addresses their

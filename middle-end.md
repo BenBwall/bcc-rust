@@ -2595,7 +2595,9 @@ alignment.
 A label address in a static table names the function that holds the body
 (`Unit::label_target`): for an `always_inline` inline definition that is the
 private copy, not the external function it stands in for. A definition with
-an address-taken label is never an `available_externally` copy
+a label whose address is evaluated (`LabelFacts::evaluated`: one in an
+operand of `sizeof` with a constant result is not, and leaves the definition
+as it would be without it) is never an `available_externally` copy
 (`Unit::addressed_labels`): the private copy of an `always_inline` one stays
 an ordinary internal function that its direct calls call, and a plain
 inline-only one is not lowered for LLVM's inliner, which expands no function

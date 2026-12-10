@@ -588,6 +588,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             _ = self.statements.labels[index].used.get_or_insert(name);
             let id = self.statements.labels[index].id;
             self.control.take_address(expression, id, self.scratch);
+            self.label_address_use(id);
         }
     }
 
@@ -631,6 +632,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             definition: None,
             point: None,
             address: None,
+            evaluated: false,
         });
         id
     }
@@ -1151,6 +1153,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     definition: Some(statement),
                     point: Some(point),
                     address: None,
+                    evaluated: false,
                 });
                 if let Some(statement_id) = self.control.statement_id(statement) {
                     self.control.statements[statement_id.0].label = Some(id);

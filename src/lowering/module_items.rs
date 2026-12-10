@@ -211,10 +211,12 @@ pub(super) struct Unit<'a, 'tu, 'ir> {
     /// an inline definition, not the external function it stands in for.
     /// A label's address names this function ([`Self::label_target`]).
     bodies: ArenaMap<'a, FunctionId, FuncId>,
-    /// The function definitions with an address-taken label. Static
-    /// tables, of the function or of functions nested in it, may hold
-    /// those addresses, so its body has to be emitted where its labels
-    /// are named: it is no `available_externally` copy, whose body the
+    /// The function definitions with a label whose address is evaluated
+    /// (`LabelFacts::evaluated`); an address in an operand of `sizeof`
+    /// names no label. Static tables, of the function or of functions
+    /// nested in it, may hold those addresses, so its body has to be
+    /// emitted where its labels are named: it is no
+    /// `available_externally` copy, whose body the
     /// back ends drop, and no inliner expands a function whose labels
     /// have addresses anyway (GCC: "function can never be inlined because
     /// it contains a computed goto"). GNU extension: GCC manual, "Labels
@@ -3077,7 +3079,7 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
             sema.control
                 .labels
                 .iter()
-                .filter(|facts| facts.address.is_some())
+                .filter(|facts| facts.evaluated)
                 .map(|facts| facts.function),
         );
         let mut module = Module::new(arena);

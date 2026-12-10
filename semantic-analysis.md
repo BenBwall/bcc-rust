@@ -3124,6 +3124,10 @@ The first `&&` of a label numbers it among its function's address-taken labels:
 `LabelFacts::address` holds each position, and `ControlFacts::label_address`
 maps every `&&label` expression to its `LabelId`. Lowering uses the position as
 the IR label number, so static initializers lowered before the body agree.
+`LabelFacts::evaluated` says whether some `&&label` naming the label is
+evaluated (2026-12-10): each use records its `sizeof` and reference contexts,
+resolved at the end of the unit as references are, so `sizeof(&&a)` takes no
+address and lowering treats the function as it would without it.
 A GNU nested function names a label of a function around it that
 `__label__` declares (2026-12-10): the label is numbered among the
 address-taken labels of the function it belongs to, not of the nested
