@@ -3049,11 +3049,15 @@ complex results, a variadic callee reached from a variadic and from a
 prototyped forwarder with 18 arguments, a variadic forwarder of a
 prototyped callee, the block handed to another function, a forwarder of a
 forwarder, two calls from one block, and `__builtin_return` in functions
-of eleven result types) prints what GCC 13.3 prints at `-O0` and `-O2` in
-the interpreter with and without `--opt=bcc`, through LLVM at O0, with
-`default<O2>`, with O2 code generation alone, after `--opt=bcc` with each,
-and with `-fPIC`, and through the native back end with and without the
-bcc optimizer and frame pointers (`code_generation_cli.rs`). Unit tests:
+of eleven result types) and `builtin_apply_frames.c` (100,000 calls from
+one frame, a variable-length array and a `va_list` beside the call, a
+function calling itself through its own block after changing a stack
+argument in it, and 8 kB of stack arguments) print what GCC 13.3 prints at
+`-O0` and `-O2` in the interpreter with and without `--opt=bcc`, through
+LLVM at O0, with `default<O2>`, with O2 code generation alone, after
+`--opt=bcc` with each, with `-fPIC` and with `-g`, and through the native
+back end with and without the bcc optimizer and frame pointers
+(`code_generation_cli.rs`). Unit tests:
 `ir/tests/stack.rs` (text, verifier, the LLVM module), `abi/tests/
 rewrite.rs`, `lowering/tests/extensions.rs`, `optimizer/tests/{inline,
 dce}.rs`, `backend/interpreter/tests/nonlocal.rs`, `backend/native/tests/

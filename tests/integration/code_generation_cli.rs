@@ -3051,32 +3051,80 @@ int main(void) { printf(" %d\n", down(0)); return 0; }
 
     /// GCC's `__builtin_apply_args`, `__builtin_apply` and
     /// `__builtin_return` from `tests/fixtures/programs/builtin_apply.c`
-    /// print what GCC 13 prints at -O0 and -O2 (`builtin_apply.expected`):
+    /// (every register and the stack) and `builtin_apply_frames.c` (loops,
+    /// a variable-length array, a `va_list`, recursion through the block)
+    /// print what GCC 13 prints at -O0 and -O2 (their `.expected` files):
     /// in the interpreter, and on Linux in executables built through LLVM
     /// at O0, with LLVM's own O2 pipeline and after bcc's optimizer, and
     /// through the native back end. Clang's identity does not know the
     /// names, and the Windows and WebAssembly targets refuse them by name.
     #[test]
     fn untyped_call_builtins_match_gcc_on_every_back_end() {
-        let transcript = std::fs::read_to_string(fixture_program("builtin_apply.expected")).unwrap();
-        let source = fixture_program("builtin_apply.c");
-        let compile = |flags: &[&str]| {
+        let compile = |source: &Path, flags: &[&str]| {
             let mut command = Command::new(env!("CARGO_BIN_EXE_bcc-rust"));
-            _ = command.arg(&source).args(flags).env("NO_COLOR", "1");
+            _ = command.arg(source).args(flags).env("NO_COLOR", "1");
             run_native(&mut command).unwrap()
         };
-        let linux = ["--target=x86_64-unknown-linux-gnu", "--compiler-identity=gcc"];
-        for opt in ["--opt=none", "--opt=bcc"] {
-            let output = compile(&[&linux[..], &["--interpret", opt]].concat());
-            assert_eq!(
-                output.status.code(),
-                Some(0),
-                "{opt}: {}",
-                text(&output.stderr)
-            );
-            assert_eq!(text(&output.stdout), transcript, "{opt}");
+        let linux = [
+            "--target=x86_64-unknown-linux-gnu",
+            "--compiler-identity=gcc",
+        ];
+        // Every configuration runs before the test fails, so a report names
+        // each one that differs.
+        let mut failures = Vec::new();
+        for program in ["builtin_apply", "builtin_apply_frames"] {
+            let transcript =
+                std::fs::read_to_string(fixture_program(&format!("{program}.expected"))).unwrap();
+            let source = fixture_program(&format!("{program}.c"));
+            for opt in ["--opt=none", "--opt=bcc"] {
+                let output = compile(&source, &[&linux[..], &["--interpret", opt]].concat());
+                assert_eq!(
+                    output.status.code(),
+                    Some(0),
+                    "{program} {opt}: {}",
+                    text(&output.stderr)
+                );
+                assert_eq!(text(&output.stdout), transcript, "{program} {opt}");
+            }
+            if !host().is_some_and(|host| host.contains("linux")) {
+                continue;
+            }
+            let executable = temporary("builtin-apply.exe");
+            let path = executable.to_str().unwrap();
+            for opt in [
+                &["--llvm-opt=O0"][..],
+                &["--llvm-opt=O2", "--llvm-codegen-only"][..],
+                &["--llvm-opt=O2"][..],
+                &["--opt=bcc", "--llvm-opt=O2", "--llvm-codegen-only"][..],
+                &["--opt=bcc", "--llvm-opt=O2"][..],
+                &["--llvm-opt=O2", "-fPIC"][..],
+                &["--llvm-opt=O0", "-g"][..],
+                &["--backend=native", "--opt=none"][..],
+                &["--backend=native", "--opt=bcc"][..],
+                &["--backend=native", "--opt=bcc", "-fomit-frame-pointer"][..],
+            ] {
+                let built = compile(
+                    &source,
+                    &[&["--compiler-identity=gcc", "-o", path][..], opt].concat(),
+                );
+                assert!(
+                    built.status.success(),
+                    "{program} {opt:?}: {}",
+                    text(&built.stderr)
+                );
+                let output = run_native(&mut Command::new(&executable)).unwrap();
+                if output.status.code() != Some(0) || text(&output.stdout) != transcript {
+                    failures.push(format!(
+                        "{program} {opt:?}: {:?}\n{}",
+                        output.status.code(),
+                        text(&output.stdout)
+                    ));
+                }
+            }
+            std::fs::remove_file(&executable).unwrap();
         }
-        let unknown = compile(&[linux[0], "--compiler-identity=clang", "--emit=ir"]);
+        let source = fixture_program("builtin_apply.c");
+        let unknown = compile(&source, &[linux[0], "--compiler-identity=clang", "--emit=ir"]);
         assert!(!unknown.status.success());
         assert!(
             text(&unknown.stderr).contains("no visible declaration: `__builtin_"),
@@ -3088,11 +3136,14 @@ int main(void) { printf(" %d\n", down(0)); return 0; }
             "x86_64-pc-windows-msvc",
             "wasm32-wasi",
         ] {
-            let refused = compile(&[
-                &format!("--target={target}"),
-                "--compiler-identity=gcc",
-                "--emit=ir",
-            ]);
+            let refused = compile(
+                &source,
+                &[
+                    &format!("--target={target}"),
+                    "--compiler-identity=gcc",
+                    "--emit=ir",
+                ],
+            );
             assert!(!refused.status.success(), "{target}");
             assert!(
                 text(&refused.stderr).contains(
@@ -3102,37 +3153,6 @@ int main(void) { printf(" %d\n", down(0)); return 0; }
                 text(&refused.stderr)
             );
         }
-        if !host().is_some_and(|host| host.contains("linux")) {
-            return;
-        }
-        let executable = temporary("builtin-apply.exe");
-        let path = executable.to_str().unwrap();
-        // Every configuration runs before the test fails, so a report names
-        // each one that differs.
-        let mut failures = Vec::new();
-        for opt in [
-            &["--llvm-opt=O0"][..],
-            &["--llvm-opt=O2", "--llvm-codegen-only"][..],
-            &["--llvm-opt=O2"][..],
-            &["--opt=bcc", "--llvm-opt=O2", "--llvm-codegen-only"][..],
-            &["--opt=bcc", "--llvm-opt=O2"][..],
-            &["--llvm-opt=O2", "-fPIC"][..],
-            &["--backend=native", "--opt=none"][..],
-            &["--backend=native", "--opt=bcc"][..],
-            &["--backend=native", "--opt=bcc", "-fomit-frame-pointer"][..],
-        ] {
-            let built = compile(&[&["--compiler-identity=gcc", "-o", path][..], opt].concat());
-            assert!(built.status.success(), "{opt:?}: {}", text(&built.stderr));
-            let output = run_native(&mut Command::new(&executable)).unwrap();
-            if output.status.code() != Some(0) || text(&output.stdout) != transcript {
-                failures.push(format!(
-                    "{opt:?}: {:?}\n{}",
-                    output.status.code(),
-                    text(&output.stdout)
-                ));
-            }
-        }
-        std::fs::remove_file(&executable).unwrap();
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
