@@ -300,6 +300,41 @@ mod tests {
         );
     }
 
+    /// The `-O0` walk that expands `always_inline` calls for the native back
+    /// end split a block at each call by copying what followed it, and
+    /// looked for each call from the top of the function, so a function of
+    /// `n` calls, as code written with the x86 intrinsics is, cost `n`
+    /// squared: 4,096 `_mm_add_epi32` calls took 4.9 s and 498 MiB where
+    /// keeping the calls took 1.5 s and 285 MiB. The optimizer's inliner
+    /// split blocks the same way: 32,768 calls took 52 s and 2.4 GiB with
+    /// `--opt=bcc`. `-g` describes each copy's frame from the runs of its
+    /// code, once per run. Each of these takes about 500 MiB or less and
+    /// under 5 s in a debug build.
+    #[test]
+    fn always_inline_calls_stay_linear() {
+        let count = 32_768;
+        let mut source = String::from(
+            "static inline __attribute__((always_inline)) int add(int a, int b) { int sum = a + \
+             b; return sum; }\nint f(int a, int b) {\n",
+        );
+        for _ in 0..count {
+            source.push_str(" a = add(a, b);\n");
+        }
+        source.push_str(" return a;\n}\n");
+        for more in [&[][..], &["-g"], &["--opt=bcc"]] {
+            let mut args = vec!["-O0", "--backend=native"];
+            args.extend_from_slice(more);
+            compile_within(
+                &source,
+                &args,
+                Budget {
+                    megabytes: 1200,
+                    seconds:   60,
+                },
+            );
+        }
+    }
+
     /// Each block asked whether the blocks nested in it may fall through,
     /// and each scope that ends in a `finally` walked into the scopes in it
     /// for its last statement, so nested blocks cost the square of their

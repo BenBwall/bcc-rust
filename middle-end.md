@@ -879,7 +879,10 @@ order, with a copy in its external function's place, and inline viability
 rechecked as each expansion can make a body call itself) and points every
 call that still names a copy at the external function, so every back end
 reaches the same definition: a recursive `__forceinline` function calls the
-external definition at O0 on all of them (#109). The interpreter links
+external definition at O0 on all of them (#109). The walk expands every
+internal `always_inline` function as well, ordinary or nested, as LLVM's
+always-inliner and GCC do at -O0, so the frame and return addresses such a
+body takes are its caller's on every back end. The interpreter links
 nothing else, so such a call stops it with an undefined-function trap, as
 the program alone fails to link with Clang; it stops plain inline-only
 calls the same way. A plain inline-only body (without inline assembly,
@@ -924,16 +927,30 @@ liveness walk runs at every optimization level, so dead code GCC keeps at
 -O0 (and then fails to link or diagnoses) is dropped. Functions carry
 their inline control in IR (`noinline` for GNU `noinline`/`noipa`,
 `alwaysinline`), which the inliner and the LLVM back end honor. Plain GNU89 `inline` and `static inline` bodies are lowered normally.
-The interpreter and LLVM therefore share the same decision. One -O0 difference
-between the back ends remains: LLVM's always-inliner expands an internal
-`always_inline` function, ordinary or nested, at every level, as GCC does,
-while without `--opt=bcc` the native back end and the interpreter keep its
-calls (the walk in `optimizer/always_inline.rs` runs only in a module with an
-`always_inline` inline copy or weak definition), so a body that takes its
-frame or return address sees its own frame there and its caller's with LLVM
-and GCC. Running the walk for every such function would cost native `-O0 -g`
-output the inlined frame's variables, and copy a block tail per call in code
-that calls many intrinsics. Internal functions
+The interpreter and LLVM therefore share the same decision, at -O0 too: the
+walk in `optimizer/always_inline.rs` runs in every module with an
+`always_inline` body, for the native back end, the interpreter and
+WebAssembly, so `__builtin_frame_address(0)` and
+`__builtin_return_address(0)` in such a body give its caller's, as with LLVM
+and GCC (before 2026-12-10 it ran only in a module with an `always_inline`
+inline copy or weak definition, and those back ends kept an internal
+function's calls). What still differs from GCC 13.3 at -O0:
+
+- GCC keeps an inlined `alloca` until the caller returns, so a call in a
+  loop grows the stack (100,000 calls allocating 4 KiB each overflow it);
+  the walk brackets the copy with a stack save and restore, as LLVM's
+  inliner does, so the storage goes where the call would have returned.
+  A variable-length array is released at the end of its block by all three.
+- GCC and LLVM drop an internal `always_inline` function once nothing calls
+  it; the native back end still emits its body, as bcc's pipeline keeps
+  every definition.
+- The functions GCC refuses to inline (see
+  [nested functions](#gnu-nested-functions-2026-10-30)) keep their calls.
+
+The walk costs time in proportion to the code it copies: a function of 4,096
+`_mm_add_epi32` calls compiles in 2.6 s natively at -O0 where keeping the
+calls took 1.7 s, and 16,384 calls in 6.1 s against 4.6 s (debug builds).
+Internal functions
 and objects are planned in `lowering/module_items/reachability.rs`: external
 definitions seed an explicit worklist over retained semantic entity references,
 as do constructors, destructors, aliases and their targets, and `used`
@@ -3217,9 +3234,10 @@ function as they bind any other: lowering copies them to its IR function,
 whose calls bcc's inliner then keeps or expands, and LLVM's always-inliner
 expands at every level, as GCC does with the calls it can inline (before
 2026-12-07 they were dropped, and `--opt=bcc` expanded a `noinline` nested
-function into its caller). At -O0 the native back end and the interpreter
-keep an `always_inline` nested function's calls, as they keep an ordinary
-internal one's (see [Inputs](#inputs)). One difference predates them: an
+function into its caller). At -O0 the native back end, the interpreter and
+WebAssembly expand an `always_inline` nested function's calls too, as they
+expand an ordinary internal one's (see [Inputs](#inputs)). One difference
+remains: an
 `always_inline` function that cannot be expanded, because it calls itself,
 starts a variadic argument list or jumps to a label of its definer, keeps
 its calls in bcc, as in LLVM, while GCC 13.3 refuses the program even at

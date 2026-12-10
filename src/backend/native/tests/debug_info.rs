@@ -27,8 +27,10 @@ use crate::{
     lowering::tests::programs::PROGRAMS as LOWERING_PROGRAMS,
     optimizer::OptimizerOptions,
     pipeline::{
+        InlineCopies,
         analyze_translation_unit,
         lower_translation_unit,
+        lower_translation_unit_with_locals,
         parse_translation_unit,
     },
     target::{
@@ -186,6 +188,13 @@ fn c_programs_describe_themselves_without_changing_their_code() {
 /// line keeps them under a compiler personality at `-O0`; `None` if the
 /// back end refuses the program.
 fn listing(source: &str, optimize: bool, debug: bool) -> Option<String> {
+    listing_as(source, optimize, debug, InlineCopies::Keep)
+}
+
+/// [`listing`] with the inline definitions and `always_inline` calls
+/// treated as `copies` says: the command line resolves them for this back
+/// end.
+fn listing_as(source: &str, optimize: bool, debug: bool, copies: InlineCopies) -> Option<String> {
     let tu = Bump::new();
     let source = tu.alloc_str(source);
     let configuration = CompilerConfiguration::default()
@@ -210,15 +219,22 @@ fn listing(source: &str, optimize: bool, debug: bool) -> Option<String> {
     }
     let ir = Bump::new();
     let options = OptimizerOptions::default();
-    let module = lower_translation_unit(
-        &context,
-        &unit,
-        &sema,
-        &ir,
-        optimize.then_some(&options),
-        Profile::PostAbi,
-    )
-    .ok()?;
+    let optimizer = optimize.then_some(&options);
+    let module = if copies == InlineCopies::Keep {
+        lower_translation_unit(&context, &unit, &sema, &ir, optimizer, Profile::PostAbi).ok()?
+    } else {
+        lower_translation_unit_with_locals(
+            &context,
+            &unit,
+            &sema,
+            &ir,
+            optimizer,
+            Profile::PostAbi,
+            (copies, false),
+        )
+        .ok()?
+        .module
+    };
     let mut text = String::new();
     let code = CodeOptions {
         debug_info: debug,
@@ -265,6 +281,113 @@ fn verify(directory: &TempDir, name: &str, text: &str) {
             String::from_utf8_lossy(&output.stdout)
         ),
         | Err(error) => eprintln!("SKIP llvm-dwarfdump --verify: {error}"),
+    }
+}
+
+/// The entries of the direct object [`verify`] wrote for `name`, as
+/// `llvm-dwarfdump` prints them, if the tool is installed.
+fn entries(directory: &TempDir, name: &str) -> Option<String> {
+    let output = Command::new("llvm-dwarfdump")
+        .arg("--debug-info")
+        .arg(directory.join(format!("{name}.o")))
+        .output()
+        .ok()?;
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// A call expanded into its caller, by the `-O0` walk for `always_inline`
+/// or by the optimizer, is a `DW_TAG_inlined_subroutine` where the call
+/// was, inside the copy of the call it was itself expanded for, and it
+/// names its function's abstract instance. At `-O0` each copy's parameters
+/// and locals are where the frame keeps them, block by block, so a
+/// debugger shows the inlined frame as GCC's and LLVM's output has it.
+/// Two calls on one line are two copies, and a static local is written
+/// once, in the abstract instance. DWARF 5 §3.3.8.
+#[test]
+fn inlined_calls_describe_their_frames() {
+    let directory = TempDir::new("native-debug-info-inlined");
+    let source = "\
+static inline __attribute__((always_inline)) int scale(int value, int factor)
+{
+  int product = value * factor;
+  {
+    int bias = product + 1;
+    product = bias;
+  }
+  return product;
+}
+static inline __attribute__((always_inline)) int twice(int n)
+{
+  static int calls;
+  int doubled = scale(n, 2);
+  calls++;
+  return doubled;
+}
+int main(int argc, char **argv)
+{
+  int local = argc + 4;
+  int result = twice(local);
+  result += scale(result, 3) + scale(local, 5);
+  return result + (argv != 0);
+}
+";
+    for optimize in [false, true] {
+        let name = if optimize {
+            "inlined-optimized"
+        } else {
+            "inlined"
+        };
+        let plain = listing_as(source, optimize, false, InlineCopies::Resolve)
+            .expect("the back end compiles the program");
+        let text = listing_as(source, optimize, true, InlineCopies::Resolve)
+            .expect("-g refuses nothing more");
+        assert_eq!(code(&text), code(&plain), "-g changed the code");
+        equivalent(&text).unwrap();
+        verify(&directory, name, &text);
+        let Some(info) = entries(&directory, name) else {
+            eprintln!("SKIP llvm-dwarfdump --debug-info");
+            continue;
+        };
+        let count = |what: &str| info.matches(what).count();
+        // Each function is abstract once; `main` holds no call any more.
+        assert_eq!(count("DW_AT_inline\t(DW_INL_inlined)"), 2, "{info}");
+        assert_eq!(count("DW_AT_name\t(\"calls\")"), 1, "{info}");
+        assert!(!code(&text).contains("\tcall"), "{text}");
+        if optimize {
+            // What the passes leave of each copy is theirs to decide.
+            assert!(count("DW_TAG_inlined_subroutine") >= 1, "{info}");
+            continue;
+        }
+        // In `main`: `twice` with its `scale`, and the two of line 21.
+        let main = &info[info
+            .find("DW_AT_name\t(\"main\")")
+            .expect("main is described")..];
+        assert_eq!(
+            main.matches("DW_TAG_inlined_subroutine").count(),
+            4,
+            "{info}"
+        );
+        for (line, calls) in [(20, 1), (13, 1), (21, 2)] {
+            assert_eq!(
+                main.matches(&format!("DW_AT_call_line\t({line})")).count(),
+                calls,
+                "line {line}\n{info}"
+            );
+        }
+        // Every copy places its variables: three copies of `scale` with
+        // four each, and one of `twice` with two.
+        let placed = main
+            .lines()
+            .zip(main.lines().skip(1))
+            .filter(|(location, origin)| {
+                location.contains("DW_AT_location\t(DW_OP_fbreg")
+                    && origin.contains("DW_AT_abstract_origin")
+            })
+            .count();
+        assert_eq!(placed, 14, "{info}");
     }
 }
 

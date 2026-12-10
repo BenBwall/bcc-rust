@@ -134,6 +134,48 @@ block0(v0: i32):
     assert!(!function(&text, "u").contains("call"), "{text}");
 }
 
+/// An internal `always_inline` function is expanded too, a GNU nested one
+/// with its static chain among them, as LLVM's always-inliner and GCC do at
+/// -O0: the frame address it takes is its caller's.
+/// GNU extension: GCC manual, "Common Function Attributes", `always_inline`.
+#[test]
+fn internal_always_inline_functions_are_expanded() {
+    let text = resolve(
+        "\
+function @main() -> i32 external {
+    slot0 = stack_slot 16, align 8
+block0:
+    v0 = stack_addr slot0
+    v1 = call @frame.0(v0)
+    v2 = frame_address
+    v3 = icmp.ptr ne v1, v2
+    v4 = zext.i32 v3
+    return v4
+}
+
+function @frame.0(ptr chain) -> ptr internal alwaysinline {
+block0(v0: ptr):
+    v1 = frame_address
+    return v1
+}
+
+function @twice(i32) -> i32 internal alwaysinline {
+block0(v0: i32):
+    v1 = iadd.i32 v0, v0
+    return v1
+}
+
+function @u(i32) -> i32 external {
+block0(v0: i32):
+    v1 = call @twice(v0)
+    return v1
+}
+",
+    );
+    assert!(!function(&text, "main").contains("call"), "{text}");
+    assert!(!function(&text, "u").contains("call"), "{text}");
+}
+
 /// LLVM expands a body that allocates dynamically, bracketing it with a
 /// stack save and restore, and a variadic body that does not start its
 /// argument list; so does the resolution, rather than calling the external
