@@ -66,12 +66,11 @@ pub(super) struct Scan<'s, 'a> {
     pub(super) intervals: ArenaVec<'a, Interval<'a>>,
     fixed:                &'s FixedRanges<'a>,
     conv:                 CallConv,
-    /// Whether `%rbp` holds a frame pointer and is not allocatable.
-    frame_pointer:        bool,
-    /// The registers of the module's global register variables, which no
-    /// interval gets
+    /// The registers of the convention's order that no interval gets:
+    /// `%rbp` when it holds a frame pointer, and the registers of the
+    /// module's global register variables
     /// ([`MFunction::fixed`](crate::backend::native::mir::MFunction::fixed)).
-    fixed_registers:      PRegSet,
+    unavailable:          PRegSet,
     /// For each representative register, a register it is copied to or
     /// from; the hint is that register's latest location.
     copy_hints:           &'s [Option<VReg>],
@@ -93,8 +92,7 @@ impl<'s, 'a> Scan<'s, 'a> {
         intervals: ArenaVec<'a, Interval<'a>>,
         fixed: &'s FixedRanges<'a>,
         conv: CallConv,
-        frame_pointer: bool,
-        fixed_registers: PRegSet,
+        unavailable: PRegSet,
         copy_hints: &'s [Option<VReg>],
         layout: &'s Layout<'s>,
         arena: &'a Bump,
@@ -105,8 +103,7 @@ impl<'s, 'a> Scan<'s, 'a> {
             intervals,
             fixed,
             conv,
-            frame_pointer,
-            fixed_registers,
+            unavailable,
             copy_hints,
             last_register,
             layout,
@@ -151,14 +148,12 @@ impl<'s, 'a> Scan<'s, 'a> {
 
     /// The registers `id` may take, in preference order.
     fn order(&self, id: usize) -> impl Iterator<Item = PReg> + use<'_> {
-        let frame_pointer = self.frame_pointer;
-        let fixed = self.fixed_registers;
+        let unavailable = self.unavailable;
         self.conv
             .order(self.intervals[id].class)
             .iter()
             .copied()
-            .filter(move |&register| !(frame_pointer && register == PReg::Rbp))
-            .filter(move |&register| !fixed.contains(register))
+            .filter(move |&register| !unavailable.contains(register))
     }
 
     /// The register a copy or an earlier piece suggests for `id`.
