@@ -3004,11 +3004,14 @@ cases are dense and a comparison chain otherwise, or always under
 `-fno-jump-tables`, as in Clang (the option is the program's: the bundled
 runtime keeps its tables, and so does the dispatch loop, which is not a
 `switch`); `indirect_br` compares
-the label values: `block_addr` of a label is its position among the labels
-of every linked function, from 1 (`Linked::label_address`), so the labels
-of different functions have different addresses, as GCC's have, and none is
-null (2026-12-10; each function numbered its own from 1 before, and the
-first label of one compared equal to the first of another).
+the label values: `block_addr` of a label is the address of a byte of
+linear memory the linker reserves for it after the data, one for each label
+of every linked function (`Linked::label_address`), so a label's address is
+not null, no object's, no function's (a table index, which the linker keeps
+below the reserved bytes) and no other label's, in whichever function, as
+GCC's are (2026-12-10; each function numbered its own from 1 before, and the
+first label of one compared equal to the first of another and to the
+function with table index 1).
 Stack slots, call temporaries and the variadic buffer live in a frame on
 the shadow stack below global 0, `__stack_pointer`, which is restored on
 every return; `dyn_alloca` and `stack_save`/`stack_restore` move it.

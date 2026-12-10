@@ -14,9 +14,11 @@
 //! Linear memory starts with a 1 KiB guard below the stack, so that a null
 //! pointer never addresses an object, then the shadow stack (growing down
 //! from its top, so an overflow runs into the guard and then wraps to an
-//! out-of-bounds address), then the data, then the heap from
-//! `__heap_base` on. The function table's entry 0 is null, so a call
-//! through a null function pointer traps.
+//! out-of-bounds address), then the data, then one byte for each label
+//! that may have its address taken, then the heap from `__heap_base` on.
+//! A label's address is that of its byte, which no object, function or
+//! other label has ([`Linked::label_address`]). The function table's entry
+//! 0 is null, so a call through a null function pointer traps.
 //!
 //! Names the linker provides:
 //! - `__bcc_wasi_NAME` (a declared function): the import `NAME` from
@@ -129,9 +131,9 @@ pub(crate) struct Linked<'a, 'ir> {
     table_index:       ArenaVec<'a, u32>,
     /// Each unit's name of each defined function, unique in the module.
     names:             ArenaVec<'a, ArenaVec<'a, &'a str>>,
-    /// Each unit's count of the labels of the functions before each
-    /// function, over every unit: where that function's label addresses
-    /// start ([`Self::label_address`]).
+    /// Each unit's address of the first label of each function: the bytes
+    /// of linear memory reserved for labels hold one for each label of
+    /// every unit's functions, in order ([`Self::label_address`]).
     label_bases:       ArenaVec<'a, ArenaVec<'a, u32>>,
     routines:          ArenaVec<'a, u32>,
     /// The defined functions in index order, after the imports: an input
@@ -170,16 +172,18 @@ impl<'a, 'ir> Linked<'a, 'ir> {
         }
     }
 
-    /// The value `&&label` has for `label` of `func`: its position among
-    /// every label of the linked functions, from 1, so that no label's
-    /// address is null or another label's, in whichever function. A
-    /// `goto *` compares the address with those of its own function's
-    /// labels, and a difference of two labels of one function is the
-    /// difference of their numbers.
+    /// The value `&&label` has for `label` of `func`: the address of the
+    /// byte of linear memory reserved for it, after the data. No object
+    /// is there, and the address is above every function's table index
+    /// (the linker refuses a table that reaches it), so a label's address
+    /// compares unequal to null, to an object's or function's address and
+    /// to another label's, in whichever function. A `goto *` compares the
+    /// address with those of its own function's labels, and a difference
+    /// of two labels of one function is the difference of their numbers.
     /// GNU extension: GCC manual, "Labels as Values".
     /// <https://gcc.gnu.org/onlinedocs/gcc/Labels-as-Values.html>
     pub(crate) fn label_address(&self, unit: usize, func: FuncId, label: BlockLabel) -> u32 {
-        self.label_bases[unit][func.index()] + label.as_u32() + 1
+        self.label_bases[unit][func.index()] + label.as_u32()
     }
 
     pub(crate) fn type_of(&self, unit: usize, sig: SigId) -> u32 {
@@ -758,10 +762,32 @@ impl<'a, 'ir> Linker<'a, 'ir> {
             }
             placed.push(addresses);
         }
+        // One byte for each label, so that its address is no object's.
+        let mut label_bases = ArenaVec::with_capacity_in(self.units.len(), arena);
+        let label_start = next;
+        for module in self.units {
+            let mut bases = ArenaVec::new_in(arena);
+            for (_, function) in module.functions() {
+                bases.push(low32(u128::from(next)));
+                next += function
+                    .body
+                    .as_ref()
+                    .map_or(0, |body| u64::from(u32_of(body.label_count())));
+            }
+            label_bases.push(bases);
+        }
         if next > u64::from(u32::MAX) - u64::from(PAGE) {
             return Err(WasmError::Unsupported {
                 function:  None,
                 construct: "more than 4 GiB of static data",
+            });
+        }
+        // A function's address is its table index, which stays below the
+        // labels' addresses.
+        if next > label_start && u64::from(u32_of(taken.len())) >= label_start {
+            return Err(WasmError::Unsupported {
+                function:  None,
+                construct: "a function table that reaches the label addresses",
             });
         }
         let heap_base = low32(u128::from(next.next_multiple_of(16)));
@@ -823,19 +849,6 @@ impl<'a, 'ir> Linker<'a, 'ir> {
             }
             names.push(list);
         }
-        let mut label_bases = ArenaVec::with_capacity_in(self.units.len(), arena);
-        let mut labels = 0_u32;
-        for module in self.units {
-            let mut bases = ArenaVec::new_in(arena);
-            for (_, function) in module.functions() {
-                bases.push(labels);
-                labels += function
-                    .body
-                    .as_ref()
-                    .map_or(0, |body| u32_of(body.label_count()));
-            }
-            label_bases.push(bases);
-        }
         // Data segments, with every address constant patched in.
         let mut data = ArenaVec::new_in(arena);
         for (unit, reached) in self.reached_globals.iter().enumerate() {
@@ -868,7 +881,7 @@ impl<'a, 'ir> Linker<'a, 'ir> {
                             4,
                         ),
                         | RelocationTarget::Label { func, label } => (
-                            u64::from(label_bases[unit][func.index()] + label.as_u32() + 1)
+                            u64::from(label_bases[unit][func.index()] + label.as_u32())
                                 .wrapping_add(relocation.addend as u64),
                             4,
                         ),

@@ -402,11 +402,14 @@ mod tests {
     }
 
     /// Labels of different functions have different addresses (GCC manual,
-    /// "Labels as Values"), on WebAssembly too, where an address is the
-    /// label's number: every function once numbered its labels from one,
-    /// so the first label of each compared equal. The first program meets
-    /// the two addresses through a nested function, the second through an
-    /// object.
+    /// "Labels as Values"), on WebAssembly too, where an address is that
+    /// of a byte reserved for the label: every function once numbered its
+    /// labels from one, so the first label of each compared equal, and
+    /// then the labels of all functions were numbered from one, like the
+    /// functions whose addresses are taken, so a label compared equal to
+    /// a function. The first program meets the two addresses through a
+    /// nested function, the second through an object, and the third
+    /// compares a label's address with its function's.
     #[test]
     fn labels_of_different_functions_have_different_addresses_on_wasm() {
         if !Command::new("node")
@@ -429,8 +432,15 @@ mod tests {
              || saved == own[0] || saved == own[1] || own[0] == own[1])\n    return 1;\n  goto \
              *own[table[0] == 0];\nb:\n  return 2;\nc:\n  return own[1] - own[0] != &&c - \
              &&b;\n}\n";
+        let function = "static void *(*volatile table[2])(void);\nstatic void *fa(void) { void \
+                        *volatile p = &&a; goto *p; a: return p; }\nstatic void *fb(void) { void \
+                        *volatile p = &&b; goto *p; b: return p; }\nstatic int object;\nint \
+                        main(void) {\n  table[0] = fa;\n  table[1] = fb;\n  void *a = table[0](), \
+                        *b = table[1]();\n  for (int i = 0; i < 2; i++)\n    if (a == (void \
+                        *)table[i] || b == (void *)table[i])\n      return 1;\n  return !a || !b \
+                        || a == b || a == (void *)&object || b == (void *)&object;\n}\n";
         let runner = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/wasm/run.mjs");
-        for (name, source) in [("nested", nested), ("plain", plain)] {
+        for (name, source) in [("nested", nested), ("plain", plain), ("function", function)] {
             let input = temporary("labels.c");
             std::fs::write(&input, source).unwrap();
             for mode in ["--opt=none", "--opt=bcc"] {
