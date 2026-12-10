@@ -262,6 +262,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                                         e,
                                         destination,
                                         site.bits,
+                                        self.reverse_store(&site, target),
                                         site.scalar_source.unwrap_or(e.source_vectors),
                                     );
                                 }
@@ -769,6 +770,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         let e = info.expression;
         let destination = site.destination(target);
         let bit_field = site.bits.is_some();
+        let reverse = self.reverse_store(site, target);
         // GNU: a static object's compound literal of its type gives it the
         // literal's bytes, so the plan takes the literal from inside the
         // wrappers GCC folds away, fewer of them inside braces, where Clang's
@@ -784,7 +786,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         if matches!(
             self.types.nodes[self.types.non_atomic(target).index],
             TypeKind::Tag(id) if self.types.tags[id].kind != TagKind::Enum
-        ) || (literal.is_some() && !bit_field)
+        ) || (literal.is_some() && !bit_field && !reverse)
         {
             plan.copy(
                 literal.unwrap_or(e),
@@ -797,7 +799,25 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 literal.or(converted).unwrap_or(e),
                 destination,
                 site.bits,
+                reverse,
                 site.scalar_source.unwrap_or(e.source_vectors),
+            );
+        }
+        // GCC cannot emit an address in reverse storage order, so a scalar
+        // of a record in that order, a pointer included, takes only an
+        // arithmetic constant (`initializer_constant_valid_p` in GCC's
+        // `varasm.cc`). GNU extension: GCC manual, "Common Type
+        // Attributes", `scalar_storage_order`.
+        if static_storage
+            && site.reverse
+            && info.constant == ConstantClass::Address
+            && info.integer.is_none()
+        {
+            self.error(
+                SemanticErrorKind::NonConstantInitializer,
+                e.source_vectors,
+                None,
+                None,
             );
         }
         if let Some(literal) = literal.or(converted) {

@@ -1067,6 +1067,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                     offset: 0,
                     ty: data.ty,
                     bit_field: None,
+                    reverse: false,
                 });
                 self.tasks.push(Task::Evaluate(expression));
             },
@@ -1305,7 +1306,7 @@ impl<'u, 'a, 'tu, 'ir, 's> FunctionLowerer<'u, 'a, 'tu, 'ir, 's> {
                     parameter_source,
                 )?;
                 lowerer.operands.push(member);
-                lowerer.initialize(Object::Local(parameter), 0, declared, None)?;
+                lowerer.initialize(Object::Local(parameter), 0, declared, None, false)?;
                 continue;
             }
             // A bit-precise argument's padding bits are unspecified, and
@@ -1323,7 +1324,7 @@ impl<'u, 'a, 'tu, 'ir, 's> FunctionLowerer<'u, 'a, 'tu, 'ir, 's> {
             let converted =
                 lowerer.convert_value(argument, declared.unqualified(), parameter_source)?;
             lowerer.operands.push(converted);
-            lowerer.initialize(Object::Local(parameter), 0, declared, None)?;
+            lowerer.initialize(Object::Local(parameter), 0, declared, None, false)?;
         }
         if let Some(copy) = copy {
             lowerer.pack_items(copy.pack, ir_index, source)?;

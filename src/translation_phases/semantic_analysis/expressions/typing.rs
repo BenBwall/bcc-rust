@@ -133,6 +133,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             self.note_gcc_addressable(operand.expression);
             let ty = self.types.intern(TypeKind::Pointer(operand.ty));
             let mut info = Self::expression_result(e, ty);
+            info.reverse_storage = self.address_storage_order(e, operand);
             info.binding = operand
                 .binding
                 .filter(|&binding| self.bindings[binding].kind == BindingKind::Function);
@@ -202,6 +203,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 self.object_category(target)
             };
             info.static_address = self.address_value(operand);
+            info.reverse_storage = self.indirection_storage_order(operand, target);
             return info;
         }
         if matches!(
@@ -526,8 +528,15 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let gcc_subscript = op == B::Subscript
             && self.context.configuration.compiler_identity().rules()
                 == crate::configuration::RuleSet::Gcc;
+        // A subscript of a reverse array designates its element in place
+        // (GCC's `-Wscalar-storage-order` is for the other decays).
         let subscripted = |operand: ExpressionInfo<'tu>| ExpressionInfo {
             register: operand.register && !gcc_subscript,
+            reverse_storage: if op == B::Subscript {
+                super::ReverseStorage::None
+            } else {
+                operand.reverse_storage
+            },
             ..operand
         };
         let lt = self.converted(subscripted(left));
@@ -587,6 +596,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 } else {
                     self.object_category(target)
                 };
+                info.reverse_storage = self.subscript_storage_order(e, pointer, target);
                 let index = Self::subscript_index(pointer, [left, right]);
                 self.char_subscript_warning(e, index);
                 info.static_address = self.address_value(pointer) && Self::folded_offset(index);
@@ -624,6 +634,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     if self.integer_type(rt).is_some() {
                         self.report_void_arithmetic(e, target);
                         info.ty = lt;
+                        if self.reverse_array_pointer(left) {
+                            info.reverse_storage = super::ReverseStorage::ArrayPointer;
+                        }
                         if self.address_value(left) && Self::folded_offset(right) {
                             if op == B::Addition && Self::pointer_value(left) == Some(0) {
                                 self.error(
@@ -671,6 +684,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                         self.report_void_arithmetic(e, target);
                     }
                     info.ty = rt;
+                    if self.reverse_array_pointer(right) {
+                        info.reverse_storage = super::ReverseStorage::ArrayPointer;
+                    }
                     if self.address_value(right) && Self::folded_offset(left) {
                         if Self::pointer_value(right) == Some(0) {
                             self.error(
@@ -1503,6 +1519,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         {
             info.category = self.object_category(field_ty);
         }
+        info.reverse_storage = self.member_storage_order(e, declaring_tag, field_ty);
         info.place_alignment = u8::try_from(alignment.trailing_zeros() + 1)
             .ok()
             .and_then(NonZeroU8::new);
@@ -2055,6 +2072,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             register: false,
             vector_element: false,
             opaque_vector: false,
+            reverse_storage: super::ReverseStorage::None,
             static_address: false,
             unfolded_binary128: false,
             folded: None,
@@ -2408,6 +2426,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         // register array named directly, so an array member of a register
         // structure, or a parenthesized name, decays there; GCC rejects
         // those too. The pointer still types what uses it.
+        if matches!(kind, Some(ConversionKind::ArrayDecay)) {
+            self.reverse_array_decay(info);
+        }
         if matches!(kind, Some(ConversionKind::ArrayDecay))
             && info.register
             && (self.context.configuration.compiler_identity().rules()

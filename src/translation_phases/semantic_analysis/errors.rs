@@ -966,12 +966,12 @@ pub(crate) enum SemanticErrorKind {
     /// Variable Attributes", aligned.
     /// <https://gcc.gnu.org/onlinedocs/gcc/Common-Variable-Attributes.html>
     ExcessiveAlignment,
-    /// A record that GCC's identity defines in big-endian scalar storage
-    /// order, by `scalar_storage_order` or `#pragma scalar_storage_order`,
-    /// which bcc does not implement: every bcc target is little-endian, and
-    /// ignoring the order would store the record's scalars in the other
-    /// byte order than GCC's. GNU extension: GCC manual, "Common Type
-    /// Attributes", `scalar_storage_order`.
+    /// A typedef of a structure or union type that names another scalar
+    /// storage order than the record's own. GCC makes a variant of the type
+    /// with that order, which bcc's nominal record types do not have, and
+    /// ignoring the attribute would store the scalars in the other order
+    /// than GCC's. GNU extension: GCC manual, "Common Type Attributes",
+    /// `scalar_storage_order`.
     /// <https://gcc.gnu.org/onlinedocs/gcc/Common-Type-Attributes.html>
     UnsupportedScalarStorageOrder,
     /// A `gcc_struct` record on an MSVC target under Clang's rules: Clang
@@ -985,6 +985,31 @@ pub(crate) enum SemanticErrorKind {
     /// GCC's `scalar_storage_order` with an argument other than the string
     /// `"big-endian"` or `"little-endian"`.
     StorageOrderArgument,
+    /// `&` of a scalar that GCC's `scalar_storage_order` stores in the
+    /// byte order opposite the target's: a pointer to it would read it in
+    /// the target's order. GNU extension: GCC manual, "Common Type
+    /// Attributes", `scalar_storage_order`.
+    /// <https://gcc.gnu.org/onlinedocs/gcc/Common-Type-Attributes.html>
+    ReverseStorageAddress,
+    /// GCC's `-Wscalar-storage-order` for the address of an array in
+    /// reverse storage order, taken by `&` or by array decay.
+    ReverseStorageArrayAddress,
+    /// An access to an atomic scalar in reverse storage order, which GCC
+    /// refuses because the access takes the scalar's address.
+    ReverseStorageAtomic,
+    /// An access to an x87 extended scalar in reverse storage order, which
+    /// GCC does not implement ("reverse storage order for XFmode").
+    ReverseStorageExtended,
+    /// `__typeof__` or `__auto_type` of an expression whose GCC type is an
+    /// array in reverse storage order or a pointer to one; a bcc type does
+    /// not carry the order (`expressions/storage_order.rs`).
+    ReverseStorageType,
+    /// GCC's `-Wscalar-storage-order` for a union member whose structure or
+    /// union type has another storage order than the union.
+    StorageOrderPunning,
+    /// GCC's `-Wscalar-storage-order` for a pointer conversion between
+    /// pointed-to types of different storage orders.
+    StorageOrderConversion,
     InvalidModeAttribute,
     /// A `transparent_union` attribute ignored, as Clang warns: it names no
     /// union definition, or the union has no member, a floating or vector
@@ -1214,6 +1239,9 @@ impl SemanticErrorKind {
             | Self::LiteralConversion(_) => Some(DiagnosticGroup::LiteralConversion),
             | Self::ExcessString | Self::ExcessElements(_) =>
                 Some(DiagnosticGroup::ExcessInitializers),
+            | Self::ReverseStorageArrayAddress
+            | Self::StorageOrderPunning
+            | Self::StorageOrderConversion => Some(DiagnosticGroup::ScalarStorageOrder),
             | _ => None,
         }
     }
@@ -1253,6 +1281,13 @@ impl SemanticErrorKind {
             | Self::ItaniumLayoutOnMicrosoftAbi => "System V layout requested here",
             | Self::StorageOrderArgumentCount => "expected one argument",
             | Self::StorageOrderArgument => "expected \"big-endian\" or \"little-endian\"",
+            | Self::ReverseStorageAddress | Self::ReverseStorageAtomic =>
+                "this scalar is stored in reverse byte order",
+            | Self::ReverseStorageArrayAddress | Self::ReverseStorageType =>
+                "this array is stored in reverse byte order",
+            | Self::ReverseStorageExtended => "an x87 extended value in reverse byte order",
+            | Self::StorageOrderPunning => "this member has another storage order",
+            | Self::StorageOrderConversion => "the pointed-to storage orders differ",
             | Self::InvalidModeAttribute => "invalid scalar machine mode",
             | Self::IgnoredTransparentUnion => "this union cannot be made transparent",
             | Self::TransparentUnionNotUnion => "not a union type",
@@ -1662,6 +1697,7 @@ impl SemanticErrorKind {
                     | crate::configuration::DiagnosticGroup::PredefinedOutsideFunction
                     | crate::configuration::DiagnosticGroup::UnknownWarningOption
                     | crate::configuration::DiagnosticGroup::UnknownAttributes
+                    | crate::configuration::DiagnosticGroup::ScalarStorageOrder
                     | crate::configuration::DiagnosticGroup::IgnoredAttributes
                     | crate::configuration::DiagnosticGroup::ExcessiveRegsave
                     | crate::configuration::DiagnosticGroup::AttributeWarning
@@ -2045,10 +2081,10 @@ impl SemanticErrorKind {
                 "C11 §6.7.5p2-6: alignment requires an eligible object declaration and must be zero or a valid alignment that does not weaken its natural alignment",
             ),
             | Self::UnsupportedScalarStorageOrder => (
-                "big-endian scalar storage order is not supported: bcc stores scalars in the \
-                 target's little-endian order, which would differ from GCC's",
-                "GCC scalar_storage_order: the scalar members of a structure or union defined with \
-                 it, or under `#pragma scalar_storage_order`, are stored in the given byte order",
+                "a typedef that changes the scalar storage order of a structure or union is not \
+                 supported: bcc would store its scalars in the other order than GCC's",
+                "GCC scalar_storage_order on a typedef makes a variant of the structure or union \
+                 type with the given byte order; name the order on the definition instead",
             ),
             | Self::ItaniumLayoutOnMicrosoftAbi => (
                 "Itanium-compatible layout for the Microsoft C++ ABI is not yet supported",
@@ -2063,6 +2099,41 @@ impl SemanticErrorKind {
                 "attribute `scalar_storage_order` argument must be one of \"big-endian\" or \
                  \"little-endian\"",
                 "GCC scalar_storage_order takes one argument, \"big-endian\" or \"little-endian\"",
+            ),
+            | Self::ReverseStorageAddress => (
+                "cannot take address of scalar with reverse storage order",
+                "GCC scalar_storage_order: a scalar of a structure or union in the byte order opposite \
+                 the target's is read and written through its member, never through a pointer",
+            ),
+            | Self::ReverseStorageArrayAddress => (
+                "address of array with reverse scalar storage order requested",
+                "GCC scalar_storage_order: an element read through the pointer is read in the \
+                 target's byte order, not the array's",
+            ),
+            | Self::ReverseStorageAtomic => (
+                "cannot access an atomic scalar with reverse storage order",
+                "GCC scalar_storage_order: an atomic access takes the address of the scalar, which \
+                 GCC refuses for a scalar in reverse storage order",
+            ),
+            | Self::ReverseStorageExtended => (
+                "reverse storage order is not implemented for the x87 extended format",
+                "GCC scalar_storage_order: GCC reports \"reverse storage order for XFmode\" as \
+                 unimplemented where such a `long double` is read or written",
+            ),
+            | Self::ReverseStorageType => (
+                "the type of an array with reverse scalar storage order cannot be inferred",
+                "GCC scalar_storage_order: GCC's type of this expression carries the reverse \
+                 order to the declared object, which a bcc type does not; name the type instead",
+            ),
+            | Self::StorageOrderPunning => (
+                "type punning toggles scalar storage order",
+                "GCC scalar_storage_order: a structure or union member of a union keeps its own \
+                 byte order, which differs from the union's",
+            ),
+            | Self::StorageOrderConversion => (
+                "pointer conversion between types with incompatible scalar storage order",
+                "GCC scalar_storage_order: an access through the converted pointer reads scalars \
+                 in the other byte order",
             ),
             | Self::ExcessiveAlignment => (
                 "requested alignment exceeds maximum 268435456",

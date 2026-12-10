@@ -18,6 +18,8 @@
 //! - Pointer constraint classification: `pointers.rs`.
 //! - Retained categories and conversions: `results.rs`.
 //! - Constant addresses and address differences: `address.rs`.
+//! - GCC's reverse scalar storage order of designated objects:
+//!   `storage_order.rs`.
 //!
 //! C99: §6.3, pp. 42-48; PDF pp. 54-60; §6.5, pp. 67-94; PDF pp. 79-106
 //! (translation phase 7, expression typing and conversions).
@@ -34,6 +36,9 @@ mod results;
 // Constant addresses
 mod address;
 
+// GCC scalar storage order
+mod storage_order;
+
 use std::num::NonZeroU8;
 
 pub(crate) use address::AddressBase;
@@ -44,6 +49,7 @@ pub(crate) use results::{
     ConversionKind,
     ValueCategory,
 };
+pub(crate) use storage_order::ReverseStorage;
 
 use super::{
     super::preprocessing::{
@@ -927,6 +933,9 @@ pub(crate) struct ExpressionInfo<'tu> {
     /// A GCC vector comparison's mask, which GCC types as an opaque vector
     /// that converts to any vector of its size.
     pub(crate) opaque_vector: bool,
+    /// GCC's `scalar_storage_order`: the designated object, or what the
+    /// value points to, is stored in the byte order opposite the target's.
+    pub(crate) reverse_storage: ReverseStorage,
     /// Whether designation can form an address constant without reading an
     /// object.
     pub(crate) static_address: bool,

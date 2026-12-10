@@ -177,6 +177,15 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
                 );
                 return Ok(Operand::Place(Place::Memory(address)));
             }
+            // GCC reverses each part of a complex scalar on its own.
+            if let Operand::Place(Place::Reversed(base)) = item.operand {
+                let half = types::layout(&self.unit.sema.types, item.ty)
+                    .map_err(|kind| at(kind, source))?
+                    .size
+                    / 2;
+                let address = self.offset_address(base, if imaginary { half } else { 0 });
+                return Ok(Operand::Place(Place::Reversed(address)));
+            }
             return Ok(Operand::Value(
                 self.complex_parts(item, source)?[usize::from(imaginary)],
             ));

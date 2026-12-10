@@ -715,6 +715,13 @@ pub(crate) struct Tag<'tu> {
     /// prototyped call converts an argument of a member's type to the union.
     /// <https://gcc.gnu.org/onlinedocs/gcc/Common-Type-Attributes.html>
     pub(crate) transparent:          Cell<bool>,
+    /// GCC's `scalar_storage_order`: the record's scalar members, and the
+    /// scalar elements of its array members, are stored in the byte order
+    /// opposite to the target's, set where the definition begins
+    /// (`attributes/storage_order.rs`).
+    /// GNU extension: GCC manual, "Common Type Attributes".
+    /// <https://gcc.gnu.org/onlinedocs/gcc/Common-Type-Attributes.html>
+    pub(crate) reverse_storage:      Cell<bool>,
     /// Pragma maximum member alignment retained by sema; 0 selects default.
     /// C99: §6.10.6p1, p. 159; PDF p. 171; GCC/MSVC extension.
     pub(crate) max_member_alignment: Cell<u32>,

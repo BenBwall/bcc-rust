@@ -266,6 +266,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                         .map_or(0, |index| self.pack_alignments[index].1);
                     self.types.tags[tag].max_member_alignment.set(pack);
                     self.record_storage_order(
+                        tag,
                         s.attributes,
                         s.body_end_position.max(s.pack_position),
                     );
@@ -2173,6 +2174,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             _ = self.member_indices.insert((id, field.name.name), index);
         }
         tag.complete.set(true);
+        self.storage_order_punning(id, members);
         tag.required_alignment
             .set(u32::try_from(required).unwrap_or(u32::MAX));
         // TCC's Microsoft layout rounds the size of a record whose members
@@ -2800,6 +2802,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             packed: Cell::new(false),
             microsoft_layout: Cell::new(None),
             transparent: Cell::new(false),
+            reverse_storage: Cell::new(false),
             max_member_alignment: Cell::new(0),
             alignment: Cell::new(0),
             required_alignment: Cell::new(0),

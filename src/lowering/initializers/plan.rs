@@ -226,11 +226,29 @@ fn replay<'tu, 's>(
                 value,
                 destination,
                 bit_field,
+                reverse,
                 source,
             } => {
                 if !check(destination.ty, source)? {
                     return Err(LoweringError::missing(
                         "an initializer stores a value into a non-scalar",
+                        source,
+                    ));
+                }
+                // GCC has no reverse access for the x87 extended format;
+                // a static object's bytes are reversed whole.
+                if reverse
+                    && storage != Storage::Static
+                    && matches!(
+                        repr(&sema.types, destination.ty),
+                        Ok(Repr::Float { ty: Type::F80 }
+                            | Repr::Complex {
+                                component: Type::F80,
+                            })
+                    )
+                {
+                    return Err(LoweringError::unsupported(
+                        Construct::ReverseStorageOrder,
                         source,
                     ));
                 }
@@ -241,8 +259,10 @@ fn replay<'tu, 's>(
                     value,
                     bit_field: bit_field.map(|bits| BitFieldBits {
                         bit_offset: bits.bit_offset,
-                        width:      bits.width,
+                        width: bits.width,
+                        reverse,
                     }),
+                    reverse,
                 });
             },
             | InitOperation::Copy {

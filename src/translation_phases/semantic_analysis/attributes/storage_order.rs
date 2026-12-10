@@ -1,21 +1,25 @@
 //! GCC's `scalar_storage_order`, under the GCC identity only: Clang and
 //! clang-cl do not know the attribute, and TCC ignores it, so the other
 //! identities keep the unknown-attribute warning. GCC stores the scalar
-//! members of a structure or union in the order its definition names, by
-//! the attribute or by `#pragma scalar_storage_order` in effect where the
-//! definition ends; an attribute overrides the pragma. Every bcc target is
-//! little-endian, so `little-endian` and `default` are the native order
-//! and `big-endian` is refused rather than silently stored the other way.
+//! members of a structure or union in the order its definition names: by
+//! the last `scalar_storage_order` attribute of the definition, or else by
+//! the `#pragma scalar_storage_order` in effect where the definition ends,
+//! or else by `-fsso-struct`. Every bcc target is little-endian, so a
+//! record whose order is big-endian has [`Tag::reverse_storage`]: its
+//! integer, enumeration, floating and complex members, bit-fields included,
+//! and the elements of its arrays of them, are stored with their bytes
+//! reversed; pointers, vectors and nested records are not (a nested record
+//! has its own order). `expressions/storage_order.rs` holds the rules for
+//! the expressions that designate such members.
 //!
 //! As GCC does, the attribute is an error with a missing or wrong argument,
-//! ignored silently on a tag that is only named or declared, ignored with a
-//! warning on an enumeration definition and on objects, functions,
-//! parameters and members, and applied by a typedef whose type is a
-//! structure or union. Two cases are conservative: a structure or union
-//! naming both orders is refused if one of them is big-endian, where GCC
-//! applies the last; and `[[gnu::scalar_storage_order]]` after a body is
-//! refused like the GNU spelling there, where GCC ignores it. In a type
-//! name, such as a cast's, it is ignored without GCC's warning.
+//! ignored silently on a tag that is only named or declared, and ignored
+//! with a warning on an enumeration definition and on objects, functions,
+//! parameters and members. On a typedef of a structure or union type GCC
+//! makes a variant of the type with the other order; bcc has no such
+//! variant and refuses a typedef that names another order than the
+//! record's own. In a type name, such as a cast's, the attribute is ignored
+//! without GCC's warning.
 //! GNU extension: GCC manual, "Common Type Attributes" and "Scalar Storage
 //! Order Pragmas".
 //! <https://gcc.gnu.org/onlinedocs/gcc/Common-Type-Attributes.html>
@@ -29,6 +33,7 @@ use super::{
         SpecifierExtension,
         SpecifierExtensionKind,
         types::{
+            Member,
             TagKind,
             TypeId,
             TypeKind,
@@ -53,44 +58,76 @@ use crate::{
 };
 
 impl<'tu> Analyzer<'_, 'tu, '_> {
-    /// Applies the storage order of a structure or union definition: the
-    /// attribute in `attributes`, or else the pragma in effect at output
-    /// token `end`, after the body and its attributes.
+    /// Records the storage order of the structure or union `tag`, whose
+    /// definition begins: the last attribute in `attributes`, or else the
+    /// pragma in effect at output token `end`, after the body and its
+    /// attributes, or else `-fsso-struct`.
     pub(in crate::translation_phases::semantic_analysis) fn record_storage_order(
         &mut self,
+        tag: usize,
         attributes: Option<&'tu SpecifierExtension<'tu>>,
         end: usize,
     ) {
         if !self.gcc_identity() {
             return;
         }
+        // The chain links the specifiers in reverse source order, so the
+        // first one found is the last written.
         let mut written = None;
         let mut chain = attributes;
         while let Some(item) = chain {
             if let SpecifierExtensionKind::Attributes(specifier) = item.kind {
-                written = prefer_big_endian(written, self.written_storage_order(specifier));
+                written = written.or_else(|| self.written_storage_order(specifier));
             }
             chain = item.next;
         }
-        let source = match written {
-            | Some((big_endian, source)) => big_endian.then_some(source),
-            | None => {
+        let order = written.map_or_else(
+            || {
                 let pragmas = &self.context.storage_order_pragmas;
                 let effective = pragmas.partition_point(|pragma| pragma.position <= end);
                 effective
                     .checked_sub(1)
-                    .map(|index| pragmas[index])
-                    .filter(|pragma| pragma.order == StorageOrder::BigEndian)
-                    .map(|pragma| pragma.source)
+                    .map_or(StorageOrder::Default, |index| pragmas[index].order)
             },
+            |(order, _)| order,
+        );
+        let reverse = match order {
+            | StorageOrder::BigEndian => true,
+            | StorageOrder::LittleEndian => false,
+            | StorageOrder::Default => self.context.configuration.big_endian_records(),
         };
-        if let Some(source) = source {
-            self.error(
-                SemanticErrorKind::UnsupportedScalarStorageOrder,
-                source,
-                None,
-                None,
-            );
+        self.types.tags[tag].reverse_storage.set(reverse);
+    }
+
+    /// GCC's `-Wscalar-storage-order` for each member of the completed
+    /// union `tag` that is a structure or union, or an array of them, in
+    /// another storage order than the union's own (`finish_struct` in GCC's
+    /// `c/c-decl.cc`).
+    pub(in crate::translation_phases::semantic_analysis) fn storage_order_punning(
+        &mut self,
+        tag: usize,
+        members: &'tu [Member],
+    ) {
+        let record = self.types.tags[tag];
+        if record.kind != TagKind::Union || !self.gcc_identity() {
+            return;
+        }
+        for member in members {
+            let mut ty = member.ty;
+            while let TypeKind::Array(element, _) = self.types.nodes[ty.index] {
+                ty = element;
+            }
+            if let TypeKind::Tag(id) = self.types.nodes[ty.index]
+                && self.types.tags[id].kind != TagKind::Enum
+                && self.types.tags[id].reverse_storage.get() != record.reverse_storage.get()
+            {
+                self.error(
+                    SemanticErrorKind::StorageOrderPunning,
+                    member.source_vectors,
+                    None,
+                    None,
+                );
+            }
         }
     }
 
@@ -111,8 +148,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     }
 
     /// The attribute among the specifiers or on the declarator of a typedef
-    /// of type `ty`: a structure or union type takes the order, and any
-    /// other type ignores it with GCC's warning.
+    /// of type `ty`: a structure or union type that already has the order
+    /// keeps it, one of the other order is refused, and any other type
+    /// ignores the attribute with GCC's warning.
     pub(in crate::translation_phases::semantic_analysis) fn typedef_storage_order(
         &mut self,
         specifiers: Option<&'tu SpecifierExtension<'tu>>,
@@ -122,15 +160,20 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if !self.gcc_identity() || self.types.unanalyzed(ty) {
             return;
         }
-        let record = matches!(
-            self.types.nodes[ty.index],
-            TypeKind::Tag(id) if self.types.tags[id].kind != TagKind::Enum
-        );
+        let record = match self.types.nodes[ty.index] {
+            | TypeKind::Tag(id) if self.types.tags[id].kind != TagKind::Enum => Some(id),
+            | _ => None,
+        };
         let lists = self.declaration_attribute_lists(specifiers, Some(declarator));
         for &specifier in &lists {
-            if !record {
+            let Some(record) = record else {
                 self.ignore_storage_order(specifier);
-            } else if let Some((true, source)) = self.written_storage_order(specifier) {
+                continue;
+            };
+            if let Some((order, source)) = self.written_storage_order(specifier)
+                && (order == StorageOrder::BigEndian)
+                    != self.types.tags[record].reverse_storage.get()
+            {
                 self.error(
                     SemanticErrorKind::UnsupportedScalarStorageOrder,
                     source,
@@ -175,21 +218,18 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
     }
 
-    /// Whether the valid `scalar_storage_order` attributes of `specifier`
-    /// include `big-endian`, and where: the big-endian one, or the last.
+    /// The order the last valid `scalar_storage_order` attribute of
+    /// `specifier` names, and where.
     fn written_storage_order(
         &self,
         specifier: &'tu AttributeSpecifier<'tu>,
-    ) -> Option<(bool, SourceVectors)> {
+    ) -> Option<(StorageOrder, SourceVectors)> {
         let mut found = None;
         for attribute in self.written_attributes(specifier) {
             if self.is_storage_order(specifier.syntax, attribute)
                 && let Ok(order) = self.storage_order_argument(attribute)
             {
-                found = prefer_big_endian(
-                    found,
-                    Some((order == StorageOrder::BigEndian, attribute.source)),
-                );
+                found = Some((order, attribute.source));
             }
         }
         found
@@ -233,16 +273,5 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// follows (the TCC and MSVC identities share GCC's rule set).
     pub(in crate::translation_phases::semantic_analysis) fn gcc_identity(&self) -> bool {
         self.context.configuration.compiler_identity() == CompilerIdentity::Gcc
-    }
-}
-
-/// The big-endian one of two written orders, or else the later.
-fn prefer_big_endian(
-    earlier: Option<(bool, SourceVectors)>,
-    later: Option<(bool, SourceVectors)>,
-) -> Option<(bool, SourceVectors)> {
-    match earlier {
-        | Some((true, _)) => earlier,
-        | _ => later.or(earlier),
     }
 }

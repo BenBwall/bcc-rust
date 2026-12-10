@@ -6,8 +6,6 @@
 //! GNU extension: GCC manual, "Scalar Storage Order Pragmas".
 //! <https://gcc.gnu.org/onlinedocs/gcc/Scalar-Storage-Order-Pragmas.html>
 
-use super::SourceVectors;
-
 /// The storage order a pragma selects for the records defined after it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StorageOrder {
@@ -22,5 +20,4 @@ pub(crate) struct StorageOrderPragma {
     /// The output-token ordinal before which the pragma appeared.
     pub(crate) position: usize,
     pub(crate) order:    StorageOrder,
-    pub(crate) source:   SourceVectors,
 }

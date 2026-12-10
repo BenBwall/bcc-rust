@@ -114,14 +114,20 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
         }
         let end = bits.bit_offset + bits.width;
         let align = super::alignment::at_offset(types::align(declared), u128::from(offset));
-        Ok(BitField {
+        let field = BitField {
             span: end.div_ceil(8),
             shift: bits.bit_offset,
             width: bits.width,
             signed: wide.map_or(representation.signed(), |(_, signed)| signed),
             align,
+            reverse: false,
             volatile_access: None,
-        })
+        };
+        if bits.reverse {
+            self.reverse_bit_field(field, ty, source)
+        } else {
+            Ok(field)
+        }
     }
 
     /// The value of the bit-field at `address`, as the declared type
@@ -145,8 +151,7 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
         while position < field.span {
             let size = piece(field.span - position);
             let piece_type = types::int_type(size * 8);
-            let at_piece = self.offset_address(address, u64::from(position));
-            let mut part = self.load_piece(at_piece, piece_type, field, position, volatile);
+            let mut part = self.load_piece(address, piece_type, field, position, volatile);
             if working != piece_type {
                 part = self.extend(part, false, working);
             }
@@ -176,8 +181,7 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
     ) -> Value {
         let mut joined = self.iconst(Type::I128, 0);
         for position in 0..field.span {
-            let at_byte = self.offset_address(address, u64::from(position));
-            let byte = self.load_piece(at_byte, Type::I8, field, position, volatile);
+            let byte = self.load_piece(address, Type::I8, field, position, volatile);
             let mut part = self.extend(byte, false, Type::I128);
             part = if position == 0 {
                 self.shift_by(Opcode::Lshr, part, field.shift)
@@ -259,21 +263,19 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
                     let size = piece(stop - position);
                     let piece_type = types::int_type(size * 8);
                     let part = self.field_piece(low, placed, field, position, piece_type);
-                    let at_piece = self.offset_address(address, u64::from(position));
-                    self.store_piece(at_piece, part, field, position, volatile);
+                    self.store_piece(address, part, field, position, volatile);
                     position += size;
                 }
             } else {
                 // A partly covered byte keeps the bits the field does not
                 // own.
                 let part = self.field_piece(low, placed, field, position, Type::I8);
-                let at_byte = self.offset_address(address, u64::from(position));
-                let old = self.load_piece(at_byte, Type::I8, field, position, volatile);
+                let old = self.load_piece(address, Type::I8, field, position, volatile);
                 let old = self.convert(Opcode::Freeze, Type::I8, old);
                 let keep = self.iconst(Type::I8, i128::from(!covered));
                 let kept = self.binary_inst(Opcode::And, InstFlags::empty(), old, keep);
                 let merged = self.binary_inst(Opcode::Or, InstFlags::empty(), kept, part);
-                self.store_piece(at_byte, merged, field, position, volatile);
+                self.store_piece(address, merged, field, position, volatile);
                 position += 1;
             }
         }
@@ -319,6 +321,10 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
         self.extend(part, false, piece_type)
     }
 
+    /// Loads the `piece_type` of the field at `address` that begins
+    /// `position` bytes into the integer its bytes make: for a field in
+    /// reverse storage order that many bytes before its last byte, with the
+    /// piece's own bytes swapped.
     fn load_piece(
         &mut self,
         address: Value,
@@ -327,18 +333,27 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
         position: u32,
         volatile: bool,
     ) -> Value {
-        self.inst(
+        let offset = piece_offset(field, position, piece_type);
+        let addr = self.offset_address(address, u64::from(offset));
+        let loaded = self.inst(
             InstData::Load {
-                ty:    piece_type,
+                ty: piece_type,
                 flags: access_flags(volatile),
-                align: piece_align(field, position),
-                tag:   None,
-                addr:  address,
+                align: piece_align(field, offset),
+                tag: None,
+                addr,
             },
             piece_type,
-        )
+        );
+        if field.reverse {
+            self.byte_swap(loaded)
+        } else {
+            loaded
+        }
     }
 
+    /// Stores `value` as the piece of the field at `address` that
+    /// [`Self::load_piece`] reads at `position`.
     fn store_piece(
         &mut self,
         address: Value,
@@ -348,13 +363,20 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
         volatile: bool,
     ) {
         let ty = self.draft.value_type(value);
+        let offset = piece_offset(field, position, ty);
+        let addr = self.offset_address(address, u64::from(offset));
+        let value = if field.reverse {
+            self.byte_swap(value)
+        } else {
+            value
+        };
         _ = self.draft.push(
             self.memory_op(InstData::Store {
                 ty,
                 flags: access_flags(volatile),
-                align: piece_align(field, position),
+                align: piece_align(field, offset),
                 tag: None,
-                args: [value, address],
+                args: [value, addr],
             }),
             None,
         );
@@ -399,6 +421,17 @@ fn access_flags(volatile: bool) -> InstFlags {
         InstFlags::VOLATILE
     } else {
         InstFlags::empty()
+    }
+}
+
+/// The byte offset in the field's place of the `piece_type` that begins
+/// `position` bytes into the integer the field's bytes make: the bytes of a
+/// field in reverse storage order make it last to first.
+fn piece_offset(field: BitField, position: u32, piece_type: Type) -> u32 {
+    if field.reverse {
+        field.span - position - piece_type.bits() / 8
+    } else {
+        position
     }
 }
 

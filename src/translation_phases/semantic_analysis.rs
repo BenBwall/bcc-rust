@@ -155,6 +155,7 @@ pub(crate) use expressions::{
     Conversion,
     ConversionKind,
     ExpressionInfo,
+    ReverseStorage,
     ValueCategory,
 };
 pub(crate) use facts::*;

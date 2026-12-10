@@ -260,6 +260,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 let result = self.value_type(ty, source)?;
                 Operand::Value(self.load_bit_field(address, field, types::is_volatile(ty), result))
             },
+            | (Place::Reversed(address), _) => self.read_reversed(address, ty, source)?,
             | (Place::Memory(address), Repr::Complex { .. }) =>
                 self.load_complex(address, ty, source)?,
             // GNU: a record of variable size is used where it is.
@@ -360,6 +361,10 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             });
         }
         let stored = match (target, value.operand) {
+            | (Place::Reversed(address), _) => {
+                self.write_reversed(address, ty, value, source)?;
+                value.operand
+            },
             | (Place::Memory(address), Operand::Complex(_)) => {
                 self.store_complex(address, Item { ty, ..value }, source)?;
                 value.operand
