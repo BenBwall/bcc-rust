@@ -862,6 +862,61 @@ fn gcc_takes_global_register_variables_in_any_register() {
     );
 }
 
+/// Every declaration of a global register variable is the variable: GCC
+/// reads the register through a later `extern long x;`, a `long x;` and a
+/// block-scope `extern`, so none of them gives it an address or a memory
+/// operand (GCC 13.3 reports an internal error for `&x` there), and an
+/// operand in its register conflicts with a clobber of the register.
+#[test]
+fn every_declaration_of_a_global_register_variable_is_the_register() {
+    use SemanticErrorKind as K;
+
+    use crate::configuration::CompilerIdentity::Gcc;
+    const X: &str = "register long x __asm__(\"r12\");";
+    for (rest, expected) in [
+        ("extern long x; long f(void) { return x; }", &[][..]),
+        ("long x; long f(void) { return x; }", &[]),
+        ("extern long x; long *p = &x;", &[K::InvalidAddressOperand]),
+        (
+            "extern long x; long *f(void) { return &x; }",
+            &[K::InvalidAddressOperand],
+        ),
+        (
+            "long x; long *f(void) { return &x; }",
+            &[K::InvalidAddressOperand],
+        ),
+        (
+            "long *f(void) { extern long x; return &x; }",
+            &[K::InvalidAddressOperand],
+        ),
+        (
+            "extern long x; void f(void) { __asm__(\"incq %0\" : \"+m\"(x)); }",
+            &[K::InvalidAsm(AsmFault::OutputLvalue)],
+        ),
+        (
+            "void f(void) { __asm__(\"incq %0\" : \"+r\"(x) : : \"r12\"); }",
+            &[K::InvalidAsm(AsmFault::RegisterVariableClobbered)],
+        ),
+        (
+            "void f(void) { __asm__(\"nop\" : : \"r\"(x) : \"r12\"); }",
+            &[K::InvalidAsm(AsmFault::RegisterVariableClobbered)],
+        ),
+        (
+            "extern long x; void f(void) { __asm__(\"nop\" : : \"r\"((x)) : \"r12\"); }",
+            &[K::InvalidAsm(AsmFault::RegisterVariableClobbered)],
+        ),
+        // Another register's clobber, and a clobber without the operand.
+        (
+            "void f(void) { __asm__(\"incq %0\" : \"+r\"(x) : : \"r13\"); }",
+            &[],
+        ),
+        ("void f(void) { __asm__(\"nop\" : : : \"r12\"); }", &[]),
+    ] {
+        let source = format!("{X} {rest}");
+        assert_eq!(file_scope_kinds(Gcc, &source), expected, "{source}");
+    }
+}
+
 /// Windows preserves `%rsi` and `%rdi` across calls, so GCC does not warn
 /// about them there.
 #[test]

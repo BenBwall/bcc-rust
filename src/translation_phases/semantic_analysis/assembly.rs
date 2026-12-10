@@ -743,8 +743,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         clobbers: AsmClobbers,
     ) -> bool {
         for (operand, facts) in asm.operands.iter().zip(operands) {
-            // A local register variable's operand takes its register, as GCC
-            // and Clang reject when the statement also clobbers it.
+            // A register variable's operand takes its register, as GCC
+            // and Clang reject when the statement also clobbers it; a
+            // global register variable's as a local one's.
             let mut expression = facts.expression;
             while let crate::translation_phases::parsing::syntax::ExpressionType::Parenthesized {
                 expression: inner,
@@ -754,7 +755,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             }
             if let AsmOperandKind::Register(AsmRegisterClass::General(_)) = facts.kind
                 && let Some(binding) = self.expression_info(expression).binding
-                && let Some(&register) = self.register_variables.get(&binding)
+                && let Some(register) = self.register_variables.get(&binding).copied().or(
+                    match self.global_register_of(binding) {
+                        | Some(super::RegisterVariable::General(register)) => Some(register),
+                        | _ => None,
+                    },
+                )
                 && clobbers.general & (1 << register) != 0
             {
                 self.assembly_error(

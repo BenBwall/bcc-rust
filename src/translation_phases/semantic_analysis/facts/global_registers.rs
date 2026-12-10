@@ -19,6 +19,8 @@
 use super::{
     super::{
         Analyzer,
+        BindingKind,
+        Linkage,
         SemanticErrorKind,
         TypeId,
         assembly::{
@@ -140,6 +142,25 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             });
         }
         true
+    }
+
+    /// The register of the global register variable the binding `index`
+    /// declares, if it declares one: every linked object of a registered
+    /// name is the variable, as for GCC a later `extern long x;` or
+    /// `long x;` is (it reads the register, at `-O0` and `-O2`).
+    pub(in crate::translation_phases::semantic_analysis) fn global_register_of(
+        &self,
+        index: usize,
+    ) -> Option<RegisterVariable> {
+        let binding = self.bindings[index];
+        (binding.kind == BindingKind::Object && binding.linkage != Linkage::None)
+            .then(|| {
+                self.global_registers
+                    .iter()
+                    .find(|variable| variable.name == binding.name.name)
+            })
+            .flatten()
+            .map(|variable| variable.register)
     }
 
     /// Reports GCC's warnings about the global register variable just
