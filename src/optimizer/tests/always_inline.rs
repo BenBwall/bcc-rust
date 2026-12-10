@@ -232,3 +232,99 @@ block0(v0: i32):
     );
     assert!(!function(&variadic, "u").contains("call"), "{variadic}");
 }
+
+/// An internal `always_inline` function returning its argument plus one,
+/// with `attributes` after its inline control.
+fn helper(name: &str, attributes: &str) -> String {
+    format!(
+        "\
+function @{name}(i32) -> i32 internal alwaysinline{attributes} {{
+block0(v0: i32):
+    v1 = iconst.i32 1
+    v2 = iadd.i32 v0, v1
+    return v2
+}}
+
+"
+    )
+}
+
+/// GCC and LLVM emit no code for an internal `always_inline` function once
+/// every call of it is expanded, and neither does the resolution: a body
+/// kept beside its copies assembled an assembly statement's label twice.
+/// A function that only such a body named goes with it.
+#[test]
+fn an_expanded_internal_always_inline_function_loses_its_body() {
+    let text = resolve(
+        &format!(
+            "{}function @outer(i32) -> i32 internal alwaysinline {{
+block0(v0: i32):
+    v1 = call @inner(v0)
+    return v1
+}}
+
+function @uncalled() -> ptr internal alwaysinline {{
+block0:
+    v0 = func_addr @only_uncalled
+    return v0
+}}
+
+{}{USER}",
+            helper("inner", ""),
+            helper("only_uncalled", ""),
+        )
+        .replace("@f.copy", "@outer"),
+    );
+    assert!(!function(&text, "u").contains("call"), "{text}");
+    for name in ["inner", "outer", "uncalled", "only_uncalled"] {
+        assert!(!function(&text, name).contains('{'), "{name}\n{text}");
+    }
+}
+
+/// What still names an internal `always_inline` function keeps its body:
+/// an address a function takes or a global holds, an alias, a constructor,
+/// a call that could not be expanded, and `used`.
+#[test]
+fn a_named_internal_always_inline_function_keeps_its_body() {
+    let text = resolve(&format!(
+        "\
+global @table internal constant size 8, align 8 = bytes \"0000000000000000\" relocs [0: @held]
+
+constructor @first priority 101
+
+{}{}{}{}{}{}function @again(i32) -> i32 internal alwaysinline {{
+block0(v0: i32):
+    v1 = call @again(v0)
+    return v1
+}}
+
+function @other(i32) -> i32 external alias @aliased
+
+function @u(i32) -> i32 external {{
+block0(v0: i32):
+    v1 = call @held(v0)
+    v2 = call @taken(v1)
+    v3 = call @aliased(v2)
+    v4 = call @marked(v3)
+    v5 = call @again(v4)
+    v6 = func_addr @taken
+    return v5
+}}
+",
+        helper("held", ""),
+        helper("taken", ""),
+        helper("aliased", ""),
+        helper("marked", " used"),
+        helper("unnamed", ""),
+        "function @first() internal alwaysinline {\nblock0:\n    return\n}\n\n",
+    ));
+    let u = function(&text, "u");
+    assert!(
+        u.contains("call @again(") && !u.contains("call @held"),
+        "{text}"
+    );
+    for name in ["held", "taken", "aliased", "marked", "first", "again"] {
+        assert!(function(&text, name).contains('{'), "{name}\n{text}");
+    }
+    assert!(!function(&text, "unnamed").contains('{'), "{text}");
+}

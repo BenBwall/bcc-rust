@@ -11,7 +11,9 @@
 //! end calls the same definition: it runs the always-inliner's single walk,
 //! which also expands the calls of internal `always_inline` functions, as
 //! LLVM and GCC do at every optimization level, then points each call still
-//! naming a copy at the external function and drops the copies.
+//! naming a copy at the external function and drops the copies, and with
+//! them each internal `always_inline` function that nothing names any more
+//! ([`drop_expanded_bodies`]).
 
 use super::{
     draft::Draft,
@@ -22,10 +24,15 @@ use crate::{
         Body,
         Entity,
         FuncId,
+        GlobalInit,
         InlineControl,
         InstData,
+        Linkage,
         Module,
         Opcode,
+        RelocationTarget,
+        Symbol,
+        SymbolAttributes,
     },
     util::bump::{
         ArenaVec,
@@ -52,8 +59,10 @@ use crate::{
 /// an external function, a weak definition, which LLVM expands although the
 /// linker may choose another definition, and an internal function, ordinary
 /// or nested, whose expansion shows in the frame and return addresses its
-/// body takes, as GCC expands it at -O0 too. A module with only plain
-/// inline copies just loses them.
+/// body takes, as GCC expands it at -O0 too. An internal one that nothing
+/// names once its calls are expanded loses its body, as the copies do
+/// ([`drop_expanded_bodies`]). A module with only plain inline copies just
+/// loses them.
 /// C99: §6.7.4p6, pp. 112-113; PDF pp. 124-125 (a call may use the inline or
 /// the external definition). GNU extension: GCC manual, "Common Function
 /// Attributes", `always_inline`.
@@ -84,6 +93,104 @@ pub(crate) fn resolve_inline_copies(module: &mut Module<'_>, scratch: &Bump) {
     for &func in &*ids {
         if targets[func.index()].is_some() {
             module.function_mut(func).body = None;
+        }
+    }
+    if expand {
+        drop_expanded_bodies(module, scratch);
+    }
+}
+
+/// Removes the body of each internal `always_inline` function that nothing
+/// names any more, as GCC and LLVM's always-inliner emit no code for one
+/// whose calls were all expanded, at every optimization level. Something
+/// names a function by calling it or taking its address in another
+/// function's body, by an address or a label address in a global's
+/// initializer, as an alias's or an indirect function's target, or as a
+/// constructor or destructor; `used` keeps it too. A body that goes names
+/// nothing either, so the functions only it named are looked at again.
+///
+/// Emitting the body anyway was more than wasted code: an assembly
+/// statement that defines a label is then assembled twice, once in the
+/// caller's copy and once here, and the assembler refuses the second
+/// definition. (Two copies in one unit still clash, as with GCC.) What a
+/// template names in its text is not followed, as in GCC, where such a
+/// function needs `used`.
+/// GNU extension: GCC manual, "Common Function Attributes", `always_inline`.
+fn drop_expanded_bodies(module: &mut Module<'_>, scratch: &Bump) {
+    let count = module.functions().count();
+    let mut uses = ArenaVec::new_in(scratch);
+    uses.resize(count, 0_usize);
+    let count_targets = |attributes: SymbolAttributes<'_>, uses: &mut [usize]| {
+        for symbol in [attributes.alias, attributes.ifunc] {
+            if let Some(Symbol::Function(target)) = symbol {
+                uses[target.index()] += 1;
+            }
+        }
+    };
+    for (func, function) in module.functions() {
+        count_targets(function.attributes, &mut uses);
+        if let Some(body) = &function.body {
+            named_functions(body, func, |callee| uses[callee.index()] += 1);
+        }
+    }
+    for (_, global) in module.globals() {
+        count_targets(global.attributes, &mut uses);
+        let Some(GlobalInit::Bytes { relocations, .. }) = global.init else {
+            continue;
+        };
+        for relocation in relocations {
+            let (RelocationTarget::Symbol(Symbol::Function(func))
+            | RelocationTarget::Label { func, .. }
+            | RelocationTarget::LabelDifference { func, .. }) = relocation.target
+            else {
+                continue;
+            };
+            uses[func.index()] += 1;
+        }
+    }
+    for init in module.init_functions() {
+        uses[init.func.index()] += 1;
+    }
+    let expanded = |module: &Module<'_>, func: FuncId| {
+        let function = module.function(func);
+        function.inlining == InlineControl::Always
+            && function.linkage == Linkage::Internal
+            && function.body.is_some()
+            && !function.attributes.used
+    };
+    let mut unnamed = ArenaVec::new_in(scratch);
+    unnamed.extend(
+        module
+            .functions()
+            .map(|(func, _)| func)
+            .filter(|&func| uses[func.index()] == 0 && expanded(module, func)),
+    );
+    while let Some(func) = unnamed.pop() {
+        let Some(body) = module.function_mut(func).body.take() else {
+            continue;
+        };
+        let mut released = ArenaVec::new_in(scratch);
+        named_functions(&body, func, |callee| released.push(callee));
+        for callee in released {
+            uses[callee.index()] -= 1;
+            if uses[callee.index()] == 0 && expanded(module, callee) {
+                unnamed.push(callee);
+            }
+        }
+    }
+}
+
+/// Visits each function `body` calls or takes the address of, once for
+/// each time, other than `owner`, whose body it is: a function that names
+/// only itself is named by nothing.
+fn named_functions(body: &Body<'_>, owner: FuncId, mut visit: impl FnMut(FuncId)) {
+    for block in body.blocks() {
+        for &inst in body.block_insts(block) {
+            if let InstData::Call { func, .. } | InstData::FuncAddr { func } = *body.inst(inst)
+                && func != owner
+            {
+                visit(func);
+            }
         }
     }
 }

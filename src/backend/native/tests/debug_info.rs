@@ -356,6 +356,11 @@ int main(int argc, char **argv)
         assert_eq!(count("DW_AT_inline\t(DW_INL_inlined)"), 2, "{info}");
         assert_eq!(count("DW_AT_name\t(\"calls\")"), 1, "{info}");
         assert!(!code(&text).contains("\tcall"), "{text}");
+        // Neither has code of its own once every call is expanded, as with
+        // GCC and LLVM; the abstract instances stay.
+        for name in ["scale", "twice"] {
+            assert!(!code(&text).contains(&format!("\n{name}:")), "{text}");
+        }
         if optimize {
             // What the passes leave of each copy is theirs to decide.
             assert!(count("DW_TAG_inlined_subroutine") >= 1, "{info}");

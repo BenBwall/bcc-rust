@@ -934,16 +934,20 @@ WebAssembly, so `__builtin_frame_address(0)` and
 `__builtin_return_address(0)` in such a body give its caller's, as with LLVM
 and GCC (before 2026-12-10 it ran only in a module with an `always_inline`
 inline copy or weak definition, and those back ends kept an internal
-function's calls). What still differs from GCC 13.3 at -O0:
+function's calls). An internal `always_inline` function that nothing names
+once its calls are expanded (no call, address, initializer, alias,
+constructor or `used`) then loses its body, at -O0 and after `--opt=bcc`,
+as GCC and LLVM's always-inliner emit no code for it; before that the native
+back end assembled the label of an assembly statement in such a function
+twice, in the copy and in the kept body, and the assembler refused the unit.
+Two copies in one unit still define the label twice, as with GCC. What still
+differs from GCC 13.3 at -O0:
 
 - GCC keeps an inlined `alloca` until the caller returns, so a call in a
   loop grows the stack (100,000 calls allocating 4 KiB each overflow it);
   the walk brackets the copy with a stack save and restore, as LLVM's
   inliner does, so the storage goes where the call would have returned.
   A variable-length array is released at the end of its block by all three.
-- GCC and LLVM drop an internal `always_inline` function once nothing calls
-  it; the native back end still emits its body, as bcc's pipeline keeps
-  every definition.
 - The functions GCC refuses to inline (see
   [nested functions](#gnu-nested-functions-2026-10-30)) keep their calls.
 
@@ -3650,8 +3654,9 @@ as with GCC. What it does not write, compared with the LLVM back end:
 - Two calls of one function expanded at one line and column (a macro's
   expansion reports its outermost invocation) share a location, so they are
   one `DW_TAG_inlined_subroutine` with both ranges, where LLVM keeps two.
-- An unreferenced internal function that was inlined everywhere still has its
-  code and a subprogram, where LLVM deletes it.
+- An unreferenced internal function that bcc's inliner expanded everywhere
+  still has its code and a subprogram, where LLVM deletes it, unless it is
+  `always_inline`.
 - A variable in a register, or one in a slot aligned beyond 16 bytes, has no
   location, so at `-O1` and above most locals are optimized out, where LLVM's
   passes follow some of them.
