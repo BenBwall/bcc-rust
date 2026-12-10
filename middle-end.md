@@ -1375,7 +1375,9 @@ by the textual parser from the external-symbol catalog), their direct wrappers
 and bodies taking their addresses are refused too. A call through a function
 pointer carries no returns-twice mark, as in Clang.
 
-Call expansion splits the caller at the call, maps entry parameters directly to
+Call expansion splits the caller at the call (a block with several calls in
+one pass over its instructions, each instruction placed once, so a block of
+4,096 calls is not copied 4,096 times), maps entry parameters directly to
 arguments, copies every other parameter, instruction, constant and stack slot,
 and redirects each return to a continuation parameter (no parameter for void).
 Address-taken slots remain independent per call site. Global and function symbols,
@@ -2236,7 +2238,10 @@ itself. Windows inliner measurements and validation are recorded in
   (`registers(...)`); revisit if the native back end wants the registers as
   values.
 - Whether contiguous per-block instruction storage stays cheap once inlining and
-  LICM move code; measure before switching to linked lists.
+  LICM move code; measure before switching to linked lists. Inlining no
+  longer argues for them: it splits a block at all its calls in one pass
+  (`inline::Splitting`), and 16,384 calls in one block expand in 1.5 s where
+  copying the rest of the block for each call took 11 s (2026-12-10).
 - The `returns_twice` rule for the in-house optimizer is tested from C99 §7.13
   (`optimizer::tests::inline`, `tests/fixtures/programs/setjmp.c`); it relies
   on every call being a memory barrier in `optimizer/memory.rs` and on
