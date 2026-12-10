@@ -169,10 +169,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         statement: &'tu Statement<'tu>,
         live: bool,
     ) -> bool {
-        if !remembered(&statement.kind) {
-            return self.walk_statement(flow, statement, live);
-        }
         let id = std::ptr::from_ref(statement).addr();
+        if !remembered(&statement.kind) {
+            let end = self.walk_statement(flow, statement, live);
+            Self::note_visit(flow, id, live, end);
+            return end;
+        }
         let entered = flow.switches.last().map(|switch| switch.entered);
         let previous = flow.revisits.visits.get(&id).copied();
         if let Some(visit) = previous
@@ -181,6 +183,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             && visit.entered == entered
         {
             Self::merge_jumps_out(flow, visit.jumps);
+            Self::note_visit(flow, id, live, visit.end);
             return visit.end;
         }
         let (parent, item) = flow.revisits.path.last().copied().unwrap_or((0, NO_ITEM));
@@ -222,7 +225,16 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         let inner = visit.jumps;
         Self::merge_jumps_out(flow, outer);
         Self::merge_jumps_out(flow, inner);
+        Self::note_visit(flow, id, live, end);
         end
+    }
+
+    /// Records a visit of the statement or declaration `id` for the check
+    /// of the `case` labels, when the walk is for it.
+    fn note_visit(flow: &mut Flow<'s>, id: usize, live: bool, end: bool) {
+        if let Some(facts) = &mut flow.fallthrough {
+            facts.note_visit(id, live, end);
+        }
     }
 
     /// A compound statement's items in order. A visit that starts as the
@@ -336,7 +348,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     fn flow_item(&mut self, flow: &mut Flow<'s>, item: &'tu BlockItem<'tu>, live: bool) -> bool {
         match *item {
             | BlockItem::Statement(child) => self.flow_statement(flow, child, live),
-            | BlockItem::Declaration(declaration) => self.flow_declaration(flow, declaration, live),
+            | BlockItem::Declaration(declaration) => {
+                let end = self.flow_declaration(flow, declaration, live);
+                Self::note_visit(flow, std::ptr::from_ref(declaration).addr(), live, end);
+                end
+            },
             | BlockItem::FunctionDefinition(_) => live,
         }
     }

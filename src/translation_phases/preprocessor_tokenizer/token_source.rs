@@ -105,7 +105,7 @@ impl LexedCursor<'_> {
             start.line = start.line.wrapping_add(self.line_delta);
             let vector = context.push_lexed_source_vector(start, self.source_file_index, length);
             return Some(PreprocessorToken {
-                spacing: TokenSpacing::NONE,
+                spacing: self.file.spacing(entry),
                 kind,
                 source_vectors: SourceVectors::new(vector, vector + 1),
                 contents: self.file.contents(entry),

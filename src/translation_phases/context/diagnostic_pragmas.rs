@@ -86,11 +86,28 @@ pub(crate) struct DiagnosticPragmas<'tu> {
     placed:                PlacedRaises,
     /// [`ExtensionMark::raise`] for the tokens outside every mark.
     file_raise:            u32,
+    /// The value GCC's pragmas left `-Wimplicit-fallthrough=` for the whole
+    /// unit ([`Context::gcc_fallthrough_off_in_unit`]).
+    fallthrough:           GccFallthroughValue,
+    /// The groups any diagnostic pragma has named, whatever it made of
+    /// them ([`Context::pragmas_named`]).
+    named:                 crate::configuration::GroupMask,
     /// A deterministic scaling-test count: the changes and marks the
     /// lookups of GCC's `pedantic` flag read. It is absent from production
     /// compilation.
     #[cfg(test)]
     pub(super) flag_steps: std::cell::Cell<usize>,
+}
+
+/// What GCC's pragmas made of the value of `-Wimplicit-fallthrough=`: a
+/// `warning` or `error` that names the option sets it (to 3 for the
+/// unnumbered form), and one that names `-Wextra` gives it 3 while nothing
+/// of its own set it. `ignored`, `push` and `pop` change no value.
+#[derive(Clone, Copy, Default)]
+struct GccFallthroughValue {
+    /// The value as GCC's `int` holds it, any but 0 turning the warning on.
+    level: Option<i32>,
+    extra: bool,
 }
 
 /// How far [`DiagnosticPragmas::place_raises`] has read the changes, and how
@@ -314,6 +331,8 @@ impl<'tu> DiagnosticPragmas<'tu> {
                 raises:  0,
             },
             file_raise:              NO_RAISE,
+            fallthrough:             GccFallthroughValue::default(),
+            named:                   crate::configuration::GroupMask::EMPTY,
             #[cfg(test)]
             flag_steps:              std::cell::Cell::new(0),
         }
@@ -363,6 +382,13 @@ impl<'tu> Context<'tu> {
     #[inline]
     pub(crate) fn has_diagnostic_pragmas(&self) -> bool {
         !self.diagnostic_pragmas.changes.is_empty()
+    }
+
+    /// Whether a diagnostic pragma has named `group`, or an option that
+    /// sets it, so that the pragmas may turn it on somewhere though the
+    /// command line leaves it off.
+    pub(crate) fn pragmas_named(&self, group: DiagnosticGroup) -> bool {
+        self.diagnostic_pragmas.named.contains(group)
     }
 
     /// The warning settings in force at the end of the unit, as far as the
@@ -790,6 +816,12 @@ impl<'tu> Context<'tu> {
     #[cold]
     #[inline(never)]
     pub(crate) fn pragma_diagnostic_class(&mut self, name: &str, class: PragmaClass, fatal: bool) {
+        if class != PragmaClass::Ignored
+            && self.configuration.compiler_identity() == crate::configuration::CompilerIdentity::Gcc
+        {
+            self.gcc_pragma_fallthrough_value(name);
+        }
+        let name = self.configuration.pragma_option_name(name);
         let mut state = self.current_pragma_state();
         self.classify_in_state(&mut state, name, class, fatal);
         if self.configuration.compiler_identity().rules() == crate::configuration::RuleSet::Gcc
@@ -803,7 +835,7 @@ impl<'tu> Context<'tu> {
     /// Gives the warning option `name` the class `class` in `state`, with
     /// Clang's `fatal`.
     fn classify_in_state(
-        &self,
+        &mut self,
         state: &mut PragmaState,
         name: &str,
         class: PragmaClass,
@@ -811,6 +843,7 @@ impl<'tu> Context<'tu> {
     ) {
         state.configuration = state.configuration.with_pragma_class(name, class);
         let mask = self.configuration.pragma_group_mask(name);
+        self.diagnostic_pragmas.named = self.diagnostic_pragmas.named.union(mask);
         state.fatal = if fatal {
             state.fatal.union(mask)
         } else {
@@ -830,6 +863,54 @@ impl<'tu> Context<'tu> {
         }
         if everything {
             state.everything = setting;
+        }
+    }
+
+    /// The value a GCC pragma that is not `ignored` gives
+    /// `-Wimplicit-fallthrough=` when it names `name`. GCC sets an option's
+    /// value as the pragma is read and asks it of no place: the warning
+    /// reads the value the unit ends with, so `#pragma GCC diagnostic error
+    /// "-Wimplicit-fallthrough=0"` silences the functions before it too.
+    /// The value is GCC's `integral_argument` without its range on the
+    /// command line, stored in an `int`: `=256` turns the warning on, and
+    /// so does `=99999999999999999999`, which `strtoull` reads as its
+    /// largest value; the preprocessor rejected one greater than `INT_MAX`
+    /// or that is no number.
+    /// GCC 14, `control_warning_option` in `opts-common.cc` and
+    /// `maybe_warn_implicit_fallthrough` in `gimplify.cc`.
+    fn gcc_pragma_fallthrough_value(&mut self, name: &str) {
+        let value = &mut self.diagnostic_pragmas.fallthrough;
+        match name.strip_prefix("implicit-fallthrough") {
+            | Some("") => value.level = Some(3),
+            | Some(level) => {
+                if let Some(level) = level
+                    .strip_prefix('=')
+                    .and_then(crate::configuration::gcc_integral_argument)
+                {
+                    // `int` keeps the low 32 bits.
+                    #[expect(
+                        clippy::cast_possible_truncation,
+                        reason = "GCC stores the value in an int"
+                    )]
+                    let level = level as i32;
+                    value.level = Some(level);
+                }
+            },
+            | None if name == "extra" => value.extra = true,
+            | None => {},
+        }
+    }
+
+    /// Whether GCC reports no `-Wimplicit-fallthrough` in the unit, since
+    /// the value its command line and pragmas left the option is 0
+    /// ([`Self::gcc_pragma_fallthrough_value`]).
+    pub(crate) fn gcc_fallthrough_off_in_unit(&self) -> bool {
+        let value = self.diagnostic_pragmas.fallthrough;
+        match value.level {
+            | Some(level) => level == 0,
+            | None =>
+                self.configuration.implicit_fallthrough_level() == 0
+                    && (!value.extra || self.configuration.implicit_fallthrough_level_named()),
         }
     }
 

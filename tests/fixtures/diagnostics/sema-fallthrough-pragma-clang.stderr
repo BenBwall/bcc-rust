@@ -1,0 +1,34 @@
+sema-fallthrough-pragma-clang.c:11:3: warning: unannotated fall-through between switch labels [-Wimplicit-fallthrough]
+   11 |   case 3:
+      |   ^
+sema-fallthrough-pragma-clang.c:11:3: note: insert '__attribute__((fallthrough));' to silence this warning
+   11 |   case 3:
+      |   ^
+      |   __attribute__((fallthrough)); 
+sema-fallthrough-pragma-clang.c:11:3: note: insert 'break;' to avoid fall-through
+   11 |   case 3:
+      |   ^
+      |   break; 
+sema-fallthrough-pragma-clang.c:14:3: error: unannotated fall-through between switch labels [-Werror,-Wimplicit-fallthrough]
+   14 |   case 4:
+      |   ^
+sema-fallthrough-pragma-clang.c:14:3: note: insert '__attribute__((fallthrough));' to silence this warning
+   14 |   case 4:
+      |   ^
+      |   __attribute__((fallthrough)); 
+sema-fallthrough-pragma-clang.c:14:3: note: insert 'break;' to avoid fall-through
+   14 |   case 4:
+      |   ^
+      |   break; 
+sema-fallthrough-pragma-clang.c:17:3: warning: unannotated fall-through between switch labels [-Wimplicit-fallthrough]
+   17 |   case 5:
+      |   ^
+sema-fallthrough-pragma-clang.c:17:3: note: insert '__attribute__((fallthrough));' to silence this warning
+   17 |   case 5:
+      |   ^
+      |   __attribute__((fallthrough)); 
+sema-fallthrough-pragma-clang.c:17:3: note: insert 'break;' to avoid fall-through
+   17 |   case 5:
+      |   ^
+      |   break; 
+2 warnings and 1 error generated.

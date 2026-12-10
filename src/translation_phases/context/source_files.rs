@@ -337,6 +337,7 @@ impl<'tu> Context<'tu> {
         let _ = self.diagnostic_position(source_vectors);
         (extension || severity == ErrorSeverity::Warning)
             && !(self.system_headers.is_empty() && self.system_regions.is_empty())
+            && !self.configuration.system_header_warnings()
             && source_vectors.length() != 0
             && self.in_system_header(self.expansion_location(source_vectors))
     }

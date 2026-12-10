@@ -143,6 +143,12 @@ mod tests {
                     1,
                 ),
                 (
+                    &["-c", "-Wformat=0b11", "clean.c"],
+                    "gcc: error: argument to '-Wformat=' is not between 0 and 2\n",
+                    1,
+                ),
+                (&["-c", "-Wformat=0b1", "clean.c"], "", 0),
+                (
                     &["-c", "-Wformat=x", "clean.c"],
                     "gcc: error: argument to '-Wformat=' should be a non-negative integer\n",
                     1,

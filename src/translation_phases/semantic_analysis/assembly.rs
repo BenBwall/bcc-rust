@@ -589,6 +589,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             if !addressable(info) {
                 return Err(AsmFault::OutputLvalue);
             }
+            // GCC's front end makes the object of an operand that must be
+            // in memory addressable.
+            if constraint.general == 0 && !constraint.sse && constraint.other.is_none() {
+                self.note_gcc_addressable(info.expression);
+            }
             return Ok(AsmOperandKind::Memory);
         }
         if self.impossible_register(info.ty, constraint) {
@@ -641,6 +646,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         if constraint.memory {
             if !addressable(info) {
                 return Err(AsmFault::InputLvalue);
+            }
+            // GCC's front end makes the object of an operand that must be
+            // in memory addressable.
+            if constraint.general == 0 && !constraint.sse && constraint.other.is_none() {
+                self.note_gcc_addressable(info.expression);
             }
             return Ok(AsmOperandKind::Memory);
         }

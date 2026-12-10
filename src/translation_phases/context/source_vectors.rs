@@ -85,6 +85,7 @@ impl Context<'_> {
         self.expansion_sites[SourceArena::Preprocessor as usize].clear();
         self.expansion_starts[SourceArena::Preprocessor as usize].clear();
         self.paste_sites[SourceArena::Preprocessor as usize].clear();
+        self.fallthrough_marks[SourceArena::Preprocessor as usize].clear();
     }
 
     /// Joins two provenance ranges, preserving `v1`'s vectors followed by
@@ -219,6 +220,9 @@ impl Context<'_> {
         if source.length() != 0 {
             self.copy_expansion_start(target, (arena, start), end - source.length());
             self.copy_paste_site(target, (arena, start), end - source.length());
+            if !self.fallthrough_marks[arena as usize].is_empty() {
+                self.copy_fallthrough_mark(target, (arena, start), end - source.length());
+            }
         }
         if target == SourceArena::ParserTokens {
             for offset in 1..source.length().saturating_sub(1) {
@@ -489,6 +493,55 @@ impl Context<'_> {
             | Some(site) => self.in_system_header(site),
             | None => self.spelled_in_system_header(source),
         }
+    }
+
+    /// Records that the token `source` follows a comment GCC takes for a
+    /// `fallthrough` statement.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn record_fallthrough_mark(&mut self, source: SourceVectors) {
+        if source.length() != 0 {
+            let (arena, start) = SourceArena::decode(source);
+            self.fallthrough_marks[arena as usize].push(start);
+        }
+    }
+
+    /// Whether the first token of `source` follows such a comment: GCC's
+    /// `PREV_FALLTHROUGH` on the token.
+    pub(crate) fn follows_fallthrough_comment(&self, source: SourceVectors) -> bool {
+        if source.length() == 0 {
+            return false;
+        }
+        let (arena, start) = SourceArena::decode(source);
+        let marks = &self.fallthrough_marks[arena as usize];
+        !marks.is_empty() && marks.binary_search(&start).is_ok()
+    }
+
+    /// Records for the vector `to` of `target` the mark recorded for the
+    /// vector `from`, if one is. Vectors are appended, so each arena's
+    /// marks stay in order.
+    #[cold]
+    #[inline(never)]
+    fn copy_fallthrough_mark(&mut self, target: SourceArena, from: (SourceArena, u32), to: u32) {
+        let (arena, index) = from;
+        if arena != target
+            && self.fallthrough_marks[arena as usize]
+                .binary_search(&index)
+                .is_ok()
+        {
+            self.fallthrough_marks[target as usize].push(to);
+        }
+    }
+
+    /// The parser token after the first token of `source`, when `source`
+    /// is made of parser tokens, which are adjacent in output order.
+    pub(crate) fn following_token_vector(&self, source: SourceVectors) -> Option<SourceVectors> {
+        if source.length() == 0 {
+            return None;
+        }
+        let (arena, start) = SourceArena::decode(source);
+        (arena == SourceArena::ParserTokens && (start as usize + 1) < self.arena(arena).len())
+            .then(|| arena.encode(start + 1, start + 2))
     }
 
     /// The first vector of `source` as a range, which belongs to its first

@@ -1220,6 +1220,8 @@ impl CompilerConfiguration {
             fatal_errors: false,
             accepted: 0,
             native: 0,
+            system_header_warnings: false,
+            implicit_fallthrough_level: 0,
             repeated_specifier_warnings: true,
             source_date_epoch: None,
             literal_one_date_macros: false,

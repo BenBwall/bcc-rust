@@ -593,6 +593,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 )
                 .is_some();
         }
+        self.note_gcc_addressable_operand(e, &info);
         // Size/alignment and generic controlling operands are unevaluated.
         // Generic selection already copied only its selected expression.
         let atomic_cast = match e.kind {

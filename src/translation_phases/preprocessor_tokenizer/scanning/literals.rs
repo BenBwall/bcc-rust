@@ -60,6 +60,9 @@ impl Lexer<'_, '_, '_, '_> {
     pub(super) fn skip_line_comment(&mut self, body: usize) -> usize {
         let end = body + byte_scan::find_line_feed(&self.bytes[body..]);
         _ = self.peek(end);
+        if self.fallthrough_level != 0 {
+            self.note_comment(body, end, false);
+        }
         end
     }
 
@@ -84,6 +87,9 @@ impl Lexer<'_, '_, '_, '_> {
                 | Some(b'*') => {
                     end += 1;
                     if self.peek(end) == Some(b'/') {
+                        if self.fallthrough_level != 0 {
+                            self.note_comment(body, end - 1, true);
+                        }
                         return end + 1;
                     }
                 },

@@ -16,6 +16,7 @@ use super::{
     PreprocessorTokenType,
     PreprocessorTokenizerError,
     PreprocessorTokenizerErrorType,
+    TokenSpacing,
 };
 use crate::{
     configuration::{
@@ -30,7 +31,10 @@ use crate::{
         provenance::source_offset,
     },
     util::{
-        bump::Bump,
+        bump::{
+            ArenaVec,
+            Bump,
+        },
         string_cache::StringCacheId,
     },
 };
@@ -55,11 +59,26 @@ impl<'arena> LexingFile<'arena, '_> {
             final_newline_readers,
             lacks_final_newline,
             end_readers,
+            fallthrough_comments,
         } = self;
+        let entries = entries.into_slice();
+        let fallthrough_marks: &[u32] = if fallthrough_comments.is_empty() {
+            &[]
+        } else {
+            let mut marks = ArenaVec::with_capacity_in(
+                fallthrough_comments.len(),
+                *fallthrough_comments.allocator(),
+            );
+            super::scanning::fallthrough::marked_entries(entries, &fallthrough_comments, |entry| {
+                marks.push(entry);
+            });
+            arena.alloc_slice_copy(&marks)
+        };
         LexedFile {
             source_file_index,
             registration: None,
-            entries: entries.into_slice(),
+            entries,
+            fallthrough_marks,
             line_high_starts: arena.alloc_slice_copy(&line_high_starts),
             end_of_tokens,
             eof,
@@ -94,6 +113,10 @@ pub(super) struct LexedFile<'a> {
     /// it was opened there rather than for temporary use.
     pub(super) registration: Option<u32>,
     entries: &'a [Entry],
+    /// The tokens that follow a comment GCC takes for a `fallthrough`
+    /// statement (`scanning/fallthrough.rs`). Sorted, and empty unless
+    /// the command line has GCC read such comments.
+    fallthrough_marks: &'a [u32],
     /// Entry indices where the high byte of the source line changes.
     line_high_starts: &'a [(u32, u8)],
     /// Where the last entry ends.
@@ -307,6 +330,7 @@ impl<'a> LexedFile<'a> {
             source_file_index:     self.source_file_index,
             registration:          None,
             entries:               arena.alloc_slice_copy(self.entries),
+            fallthrough_marks:     arena.alloc_slice_copy(self.fallthrough_marks),
             line_high_starts:      arena.alloc_slice_copy(self.line_high_starts),
             end_of_tokens:         self.end_of_tokens,
             eof:                   self.eof,
@@ -368,6 +392,25 @@ impl<'a> LexedFile<'a> {
     #[inline(always)]
     pub(super) fn contents(&self, entry: usize) -> StringCacheId {
         self.entries[entry].contents()
+    }
+
+    /// The spacing of the token `entry` as a file gives it: nothing, but
+    /// for the mark of a fallthrough comment before it.
+    #[inline(always)]
+    pub(super) fn spacing(&self, entry: usize) -> TokenSpacing {
+        if self.fallthrough_marks.is_empty() {
+            TokenSpacing::NONE
+        } else {
+            self.marked_spacing(entry)
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn marked_spacing(&self, entry: usize) -> TokenSpacing {
+        let marked = u32::try_from(entry)
+            .is_ok_and(|entry| self.fallthrough_marks.binary_search(&entry).is_ok());
+        TokenSpacing::NONE.after_fallthrough_comment(marked)
     }
 
     /// Where `entry` starts, or where the last entry ends for `len()`.

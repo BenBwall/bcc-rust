@@ -367,6 +367,18 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             .is_some_and(|attributes| attributes.used)
     }
 
+    /// Whether a declaration of the function `binding` says GNU `const` or
+    /// `pure`.
+    pub(in crate::translation_phases::semantic_analysis) fn declared_pure(
+        &self,
+        binding: usize,
+    ) -> bool {
+        self.correspondence
+            .existing_entity(binding, self.bindings[binding])
+            .and_then(|entity| self.attributes.entities.get(&entity))
+            .is_some_and(|attributes| attributes.pure)
+    }
+
     /// The storage of the latest declaration of `binding`'s entity.
     pub(in crate::translation_phases::semantic_analysis) fn dll_storage(
         &mut self,

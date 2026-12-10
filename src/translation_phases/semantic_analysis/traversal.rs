@@ -221,6 +221,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 base_expression, ..
             } => self.work.push(Work::Expression(base_expression)),
             | E::StatementExpression(s) => {
+                self.note_statement_expression();
                 // Code generation resumes after the statement expression
                 // even when its body jumps away.
                 self.begin_statement_expression_selections();
@@ -421,6 +422,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 .push(Work::FunctionWork(FunctionWork::RestoreUnvisited(false)));
             self.functions.unvisited = true;
         }
+        self.note_fallthrough_positions(s);
         let outside = self.control.current;
         if let Some(id) = self.control.statement(s) {
             self.control.statements[id.0].elided = self.functions.elided;
@@ -448,6 +450,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             | S::Declaration(d) => self.work.push(Work::Declaration(d)),
             | S::Attributed(s) => {
                 self.check_attribute_list(s.attributes);
+                self.check_fallthrough_attribute(s);
                 self.work.push(Work::Statement(s.statement, new_scope));
             },
             | S::Label(name, child) => {
@@ -533,6 +536,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 condition_expression,
                 body_statement,
             } => {
+                self.note_switch_statement();
                 self.check_empty_body(s);
                 if self.enter_statement_block(false) {
                     self.work.push(Work::PopScope);

@@ -42,6 +42,10 @@ const WHITE: u8 = 2;
 /// the parameter of GCC's `, ## __VA_ARGS__`, its substitution has no padding
 /// of its own.
 const RIGHT_OPERAND: u8 = 64;
+/// A comment GCC takes for a `fallthrough` statement comes before the token
+/// (GCC's `PREV_FALLTHROUGH`). No padding carries it: it is the token's own,
+/// read by the parser's side of phase 7 and by nothing that prints.
+const AFTER_FALLTHROUGH_COMMENT: u8 = 128;
 /// Where the result for a printer that held no source is.
 const FROM_NONE: u8 = 2;
 /// Where the result for a printer that held [`Source::Unspaced`] is. One that
@@ -87,6 +91,21 @@ impl TokenSpacing {
     /// Whether the token itself has white space before it.
     pub(crate) const fn white(self) -> bool {
         self.0 & WHITE != 0
+    }
+
+    /// This spacing, for a token that follows a comment GCC takes for a
+    /// `fallthrough` statement, or for one that does not.
+    pub(crate) const fn after_fallthrough_comment(self, marked: bool) -> Self {
+        Self(if marked {
+            self.0 | AFTER_FALLTHROUGH_COMMENT
+        } else {
+            self.0 & !AFTER_FALLTHROUGH_COMMENT
+        })
+    }
+
+    /// Whether such a comment comes before the token.
+    pub(crate) const fn follows_fallthrough_comment(self) -> bool {
+        self.0 & AFTER_FALLTHROUGH_COMMENT != 0
     }
 
     /// This spacing, for the right operand of a `##` in a replacement list.

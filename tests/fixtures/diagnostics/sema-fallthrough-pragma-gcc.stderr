@@ -1,0 +1,20 @@
+sema-fallthrough-pragma-gcc.c: In function 'f':
+sema-fallthrough-pragma-gcc.c:5:5: warning: this statement may fall through [-Wimplicit-fallthrough=]
+    5 |     g(1);
+      |     ^~~~
+sema-fallthrough-pragma-gcc.c:8:3: note: here
+    8 |   case 2:
+      |   ^~~~
+sema-fallthrough-pragma-gcc.c:12:5: warning: this statement may fall through [-Wimplicit-fallthrough=]
+   12 |     g(1);
+      |     ^~~~
+sema-fallthrough-pragma-gcc.c:14:3: note: here
+   14 |   case 4:
+      |   ^~~~
+sema-fallthrough-pragma-gcc.c:15:5: error: this statement may fall through [-Werror=implicit-fallthrough=]
+   15 |     g(1);
+      |     ^~~~
+sema-fallthrough-pragma-gcc.c:17:3: note: here
+   17 |   case 5:
+      |   ^~~~
+cc1: some warnings being treated as errors

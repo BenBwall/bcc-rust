@@ -154,6 +154,27 @@ impl<'tu> CorrespondenceBuilder<'tu> {
         }
     }
 
+    /// [`Self::entity`] of a binding whose entity exists already.
+    pub(in crate::translation_phases::semantic_analysis) fn existing_entity(
+        &self,
+        index: usize,
+        binding: Binding,
+    ) -> Option<EntityId> {
+        if binding.linkage == Linkage::None {
+            Some(EntityId(index))
+        } else {
+            self.entities
+                .get(
+                    &self
+                        .identities
+                        .get(&index)
+                        .copied()
+                        .unwrap_or(binding.name.name),
+                )
+                .copied()
+        }
+    }
+
     pub(in crate::translation_phases::semantic_analysis) fn entity(
         &mut self,
         index: usize,

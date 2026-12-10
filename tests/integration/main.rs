@@ -37,6 +37,7 @@ mod half_precision;
 mod hosted_cli;
 mod icx_cli;
 mod identity_programs;
+mod implicit_fallthrough;
 mod inline_asm;
 mod language_cli;
 mod late_builtins;

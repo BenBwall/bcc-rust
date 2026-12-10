@@ -45,12 +45,13 @@ use crate::{
 };
 
 impl<'tu> Expander<'_, 'tu, '_, '_> {
-    /// `#pragma GCC diagnostic`, read up to `diagnostic`. Consumes the line.
-    pub(super) fn pragma_diagnostic(&mut self) {
+    /// `#pragma GCC diagnostic`, read up to `diagnostic`; `namespace` is
+    /// where its `GCC` is. Consumes the line.
+    pub(super) fn pragma_diagnostic(&mut self, namespace: SourceVectors) {
         let identity = self.context.configuration.compiler_identity();
         let (tokens, end) = self.pragma_line_tokens();
         match identity {
-            | CompilerIdentity::Gcc => self.gcc_diagnostic_pragma(tokens, end),
+            | CompilerIdentity::Gcc => self.gcc_diagnostic_pragma(tokens, end, namespace),
             | CompilerIdentity::Tcc | CompilerIdentity::Msvc => {},
             | CompilerIdentity::Clang | CompilerIdentity::ClangCl =>
                 self.clang_diagnostic_pragma(tokens, end),
@@ -101,8 +102,15 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
     }
 
     /// GCC's reading: it stops looking once it has what it needs, and warns
-    /// under `-Wpragmas` about what it does not understand.
-    fn gcc_diagnostic_pragma(&mut self, tokens: &[PreprocessorToken], end: SourceVectors) {
+    /// under `-Wpragmas` about what it does not understand. A value of
+    /// `-Wimplicit-fallthrough=` that is no number, or greater than an
+    /// `int` holds, is an error at `namespace`, the pragma's `GCC`.
+    fn gcc_diagnostic_pragma(
+        &mut self,
+        tokens: &[PreprocessorToken],
+        end: SourceVectors,
+        namespace: SourceVectors,
+    ) {
         let Some(&kind) = tokens.first() else {
             self.pragma_diagnostic_problem(Problem::GccMissingKind, end);
             return;
@@ -167,6 +175,23 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
             };
             self.pragma_diagnostic_problem(problem, at);
             return;
+        }
+        // GCC reads the value of an option that takes a number as it
+        // applies it, which `ignored` does not; it checks no range here.
+        // GCC 14, `control_warning_option` in `opts-common.cc`.
+        if class != PragmaClass::Ignored
+            && let Some(value) = warning.and_then(|name| name.strip_prefix("implicit-fallthrough="))
+        {
+            let problem = match crate::configuration::gcc_integral_argument(value) {
+                | _ if value.is_empty() => Some(Problem::GccMissingArgument),
+                | None => Some(Problem::GccNegativeArgument),
+                | Some(value) if value > i64::from(i32::MAX) => Some(Problem::GccArgumentTooLarge),
+                | Some(_) => None,
+            };
+            if let Some(problem) = problem {
+                self.pragma_diagnostic_problem(problem, namespace);
+                return;
+            }
         }
         self.context
             .pragma_diagnostic_class(warning.unwrap_or(""), class, false);

@@ -4765,8 +4765,8 @@ and `-Wextra` enables it from C99 on, before or after the standard option
 `-Wextra` and so the warning, which stays a warning, and the last of
 `-Wextra`, `-Wno-extra` and `-Werror=extra` decides. The other options
 `-Wextra` holds (`-Wsign-compare`, `-Wempty-body`,
-`-Wmissing-field-initializers`, `-Wtype-limits` and, with `-Wunused`, the
-parameter warnings) become errors under `-Werror=extra` unless a form of
+`-Wmissing-field-initializers`, `-Wtype-limits`, `-Wimplicit-fallthrough=`
+and, with `-Wunused`, the parameter warnings) become errors under `-Werror=extra` unless a form of
 their own came first, and a later `-Wno-error=` of one takes that back;
 `-Wno-error=extra` reaches none of them. Clang's `-Werror=extra` and
 `-Wno-error=extra` set each option of its group as the option's own forms
@@ -4791,6 +4791,77 @@ does not cover it; a `case` label's `?:` warns under Clang's overflow check here
 but not there; Clang's refusal of `struct { int b : 4; } t = { 1 << 40 };` is
 not modeled; and
 `int *p = (int *)(2147483647 + 1);` keeps a false `-Wint-to-pointer-cast`.
+
+## Implicit fallthrough (2026-12-07)
+
+`-Wimplicit-fallthrough` warns about a `case` or `default` label that the code
+before it can fall into (C99 §6.8.4.2; the `fallthrough` attribute is C23
+§6.7.13.6). Each identity enables and words it as its compiler does;
+[semantic-analysis.md](semantic-analysis.md#implicit-fallthrough) describes
+the two analyses.
+
+| | GCC | Clang |
+| --- | --- | --- |
+| Enabled by | `-Wextra`, `-Wimplicit-fallthrough`, `-Wimplicit-fallthrough=1` to `5`, `-Werror=extra`, `-Werror=implicit-fallthrough`, `-Werror=implicit-fallthrough=1` to `5` | `-Wimplicit-fallthrough`, `-Weverything`; not `-Wall` or `-Wextra` |
+| Disabled by | `-Wno-implicit-fallthrough`, `-Wimplicit-fallthrough=0` or `-Werror=implicit-fallthrough=0`, before or after `-Wextra`; `-w` | `-Wno-implicit-fallthrough`, `-w` |
+| Level | `=N` says which comments count: any at 1, `falls?[ \t-]*thr(ough\|u)` at 2, the listed spellings at 3 and by case at 4, none at 5. The last option that names the warning sets it: the unnumbered forms and `-Wextra` (when no option of its own does) give 3, `-Werror=implicit-fallthrough=N` gives N, and `-Wno-error=implicit-fallthrough=N` names a level without setting one | none; `=N` is an unknown warning option |
+| Tag | `[-Wimplicit-fallthrough=]`, `[-Werror=implicit-fallthrough=]` | `[-Wimplicit-fallthrough]`, `[-Werror,-Wimplicit-fallthrough]` |
+| Words | `this statement may fall through` at the statement, `note: here` at the label | `unannotated fall-through between switch labels` at the label, with the notes `insert '__attribute__((fallthrough));' to silence this warning` (`[[fallthrough]];` from C23) and `insert 'break;' to avoid fall-through` |
+| Annotation | `__attribute__((fallthrough));`, `[[fallthrough]];`, `[[gnu::fallthrough]];`, or a comment | the same statements; `[[clang::fallthrough]]` is unknown in C, and no comment counts |
+| Misplaced statement | warning `attribute 'fallthrough' not preceding a case label or default label`, under no option; outside any `switch`, the error `invalid use of attribute 'fallthrough'` | errors `fallthrough annotation does not directly precede switch label` and `fallthrough annotation is outside switch statement` |
+| `-fsyntax-only` | says nothing: the middle end gives the warnings | unaffected |
+| Certainty | warns only where bcc's model of GCC's lowering is certain: may miss a warning GCC gives, never gives one GCC does not (a deliberate deviation) | follows Clang's graph |
+| Partly annotated functions | no such option | `-Wimplicit-fallthrough-per-function` alone warns only in a function that has a `fallthrough` statement |
+
+The GCC identity deviates from GCC on purpose. GCC enables the warning with
+`-Wextra`, so a warning GCC does not give would fail a `-Wextra -Werror` build
+that GCC accepts, while a missed one loses only the diagnostic. bcc models the
+statement sequence GCC's gimplifier leaves, and where that sequence rests on a
+step it only approximates (folding beyond integer constant expressions,
+conditional expression statements whose operands GCC may fold or drop, calls
+that do not return inside an expression, calls of `const` and `pure`
+builtins, GNU builtin forms, statement expressions with more than
+declarations and expression statements, and the `break` GCC drops after a
+statement that cannot fall through), the label after it stays quiet unless
+plain statements follow. On the generated and torture corpora this leaves no
+warning GCC 14.2 does not give; the cost is a share of GCC's warnings in
+code built from those constructs, while `case 0: g(); case 1:`, `if (c)
+g();`, loops and calls of ordinary functions warn as in GCC
+([semantic-analysis.md](semantic-analysis.md#implicit-fallthrough)).
+
+`#pragma GCC diagnostic` and `#pragma clang diagnostic` name the option as any
+other, read at the statement GCC reports and at the label Clang reports; a
+pragma naming `-Wextra` reaches it in GCC. GCC's pragma may name the option
+with a level (`"-Wimplicit-fallthrough=2"`), which classifies the warning at
+the places after it. The comments that count are those of the command line's
+level, and none when the command line left the warning off. A `warning` or
+`error` pragma that names the option also sets its value (3 for the unnumbered
+form; a `-Wextra` pragma gives 3 while no option of its own set one), which
+`push` and `pop` do not restore and which GCC reads only once the unit has
+ended: when the last value is 0, no label of the unit warns, so `error
+"-Wimplicit-fallthrough=0"` silences the functions before it too. GCC reads
+the pragma's value as its command line's (decimal or `0x` digits), checks no
+range but that of an `int`, and keeps the value in one: `=256` and
+`=99999999999999999999` turn the warning on, `=9223372036854775808` off, and
+a value that is no number, an empty one or one above `INT_MAX` is an error at
+the pragma's `GCC` that leaves the pragma without effect; `ignored` reads no
+value. Only a pragma that names the option or `-Wextra` makes the GCC
+identity look at a function the command line left the warning off in. A system header's labels
+are quiet unless `-Wsystem-headers` asks for the warnings of system headers,
+as it does for every warning under both identities. GCC's misplaced-statement
+warning is a `pedwarn` with no option: `-Werror` makes it an error tagged
+`[-Werror]`, and `-pedantic-errors` an error.
+
+A comment counts for GCC wherever its mark reaches the label's first token:
+through a macro's replacement list or argument, a `##` whose left operand
+carries it, and an included file's own first label, but not across the end of
+a file or a directive. An annotation's form is checked as each compiler checks
+it: GCC warns of `__attribute__((fallthrough(1)))` (`-Wattributes`) and still
+takes it, ignores the attribute on a declaration, after a user's label, and in
+`[[fallthrough]];` as the body of an `if` or a loop; Clang rejects arguments
+and the attribute on a declaration or after a user's label. The command line
+takes any spelling GCC reads of a level from 0 to 5 (`03`, `0x3`); the `gcc`
+driver personality rejects any other level as GCC does.
 
 ## An address's truth in a constant (2026-11-07)
 

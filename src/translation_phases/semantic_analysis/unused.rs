@@ -205,9 +205,27 @@ pub(super) struct UnusedState<'s> {
     /// The typedefs the left blocks of those functions declared, which GCC
     /// reports at the end of the function.
     local_typedefs: ArenaVec<'s, (usize, Identifier)>,
-    /// What GCC's middle end says of reaching a function's end, which it
-    /// reports once the unit is parsed: the group, the place and the words.
-    late_return_flow: ArenaVec<'s, (G, SourceVectors, &'static str)>,
+    /// What GCC's middle end says of each function, which it reports once
+    /// the unit is parsed, in the order it says it.
+    pub(super) late_return_flow: ArenaVec<'s, Late>,
+    /// The `fallthrough` statements outside every `switch`, which GCC
+    /// rejects after those, each with the function it is in when GCC
+    /// lowers that one only if something uses it.
+    pub(super) late_invalid_fallthrough: ArenaVec<'s, (Option<StringCacheId>, SourceVectors)>,
+    /// The functions GCC may not lower (`static inline` ones, which it
+    /// lowers only when something it lowers uses them, and inline
+    /// definitions), each with its warnings in
+    /// [`Self::late_when_used_entries`].
+    pub(super) late_when_used: ArenaVec<'s, super::reachability::HeldFunction>,
+    pub(super) late_when_used_entries: ArenaVec<'s, Late>,
+    /// Each function definition GCC's rules analyzed, in the order they
+    /// end, by binding, with the lengths of [`Self::late_return_flow`] and
+    /// of the references at its end: GCC lowers the functions it emits in
+    /// that order, with what they use.
+    pub(super) late_emitted: ArenaVec<'s, super::reachability::EmittedFunction>,
+    /// The use each reference came from, while
+    /// [`Self::late_when_used`] holds something.
+    pub(super) reference_uses: ArenaVec<'s, usize>,
     /// What `cl`'s code generator says of the same: the function's binding,
     /// its closing brace, and whether it has no `return` with a value
     /// (C4716).
@@ -342,6 +360,11 @@ impl<'s> UnusedState<'s> {
             gcc_functions: ArenaVec::new_in(scratch),
             local_typedefs: ArenaVec::new_in(scratch),
             late_return_flow: ArenaVec::new_in(scratch),
+            late_invalid_fallthrough: ArenaVec::new_in(scratch),
+            late_when_used: ArenaVec::new_in(scratch),
+            late_when_used_entries: ArenaVec::new_in(scratch),
+            late_emitted: ArenaVec::new_in(scratch),
+            reference_uses: ArenaVec::new_in(scratch),
             cl_return_flow: ArenaVec::new_in(scratch),
             tcc_inline: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             tcc_deferred: ArenaVec::new_in(scratch),
@@ -1202,7 +1225,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         text: &'static str,
     ) {
         if !self.context.configuration.syntax_only() {
-            self.unused.late_return_flow.push((group, site, text));
+            self.unused
+                .late_return_flow
+                .push(Late::ReturnFlow(group, site, text));
         }
     }
 
@@ -1271,9 +1296,24 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             self.report_order = outer;
             return;
         }
-        for i in 0..self.unused.late_return_flow.len() {
-            let (group, site, text) = self.unused.late_return_flow[i];
-            self.return_flow_warning(group, site, text);
+        if self.unused.late_when_used.is_empty() {
+            for i in 0..self.unused.late_return_flow.len() {
+                self.report_late(self.unused.late_return_flow[i]);
+            }
+            self.report_invalid_fallthrough(&[]);
+        } else {
+            let (order, lowered) = self.gcc_late_order();
+            for &entry in &order {
+                self.report_late(entry);
+            }
+            self.report_invalid_fallthrough(&lowered);
+        }
+    }
+
+    fn report_late(&mut self, entry: Late) {
+        match entry {
+            | Late::ReturnFlow(group, site, text) => self.return_flow_warning(group, site, text),
+            | Late::Fallthrough(entry) => self.report_late_fallthrough(entry),
         }
     }
 
@@ -1933,7 +1973,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// `(`, a conditional's its `:` and a subscript's its `[`; a comma's is
     /// the comma, with no range unless parentheses give it one. A name, a
     /// constant and a constant GCC folds have no place of their own.
-    fn gcc_location(&self, e: &'tu Expression<'tu>) -> Option<GccLocation> {
+    pub(super) fn gcc_location(&self, e: &'tu Expression<'tu>) -> Option<GccLocation> {
         let inner = Self::without_parentheses(e);
         if self.expression_info(inner).integer.is_some() {
             return None;
@@ -2486,7 +2526,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         )
     }
 
-    fn is_void_or_unknown(&self, e: &'tu Expression<'tu>) -> bool {
+    pub(super) fn is_void_or_unknown(&self, e: &'tu Expression<'tu>) -> bool {
         let ty = self.expression_info(e).ty;
         self.types.unanalyzed(ty) || self.types.nodes[ty.index] == TypeKind::Scalar(Scalar::Void)
     }
@@ -2498,7 +2538,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         e
     }
 
-    fn operator_site(e: &'tu Expression<'tu>) -> SourceVectors {
+    pub(super) fn operator_site(e: &'tu Expression<'tu>) -> SourceVectors {
         e.operator_source_vectors.unwrap_or(e.source_vectors)
     }
 
@@ -2538,17 +2578,26 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     }
 }
 
+/// A warning of GCC's middle end, held for the end of the unit.
+#[derive(Clone, Copy)]
+pub(super) enum Late {
+    /// About reaching a function's end: the group, the place and the words.
+    ReturnFlow(G, SourceVectors, &'static str),
+    /// About a `case` label or a `fallthrough` statement.
+    Fallthrough(super::reachability::LateFallthrough),
+}
+
 /// Where GCC places a tree: the caret, and the range around it, which is
 /// empty when GCC's location names no range beyond the caret's token.
 #[derive(Clone, Copy)]
-struct GccLocation {
-    caret:  SourceVectors,
-    extent: SourceVectors,
+pub(super) struct GccLocation {
+    pub(super) caret:  SourceVectors,
+    pub(super) extent: SourceVectors,
 }
 
 impl GccLocation {
     /// A token's own place, with no range around it.
-    fn point(caret: SourceVectors) -> Self {
+    pub(super) fn point(caret: SourceVectors) -> Self {
         Self {
             caret,
             extent: SourceVectors::default(),

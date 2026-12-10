@@ -1,0 +1,31 @@
+sema-fallthrough-unreachable-gcc.c: In function 'f':
+sema-fallthrough-unreachable-gcc.c:7:5: warning: this statement may fall through [-Wimplicit-fallthrough=]
+    7 |     g(2);
+      |     ^~~~
+sema-fallthrough-unreachable-gcc.c:8:3: note: here
+    8 |   case 2:
+      |   ^~~~
+sema-fallthrough-unreachable-gcc.c:10:5: warning: this statement may fall through [-Wimplicit-fallthrough=]
+   10 |     g(2);
+      |     ^~~~
+sema-fallthrough-unreachable-gcc.c:11:3: note: here
+   11 |   case 3:
+      |   ^~~~
+sema-fallthrough-unreachable-gcc.c:15:8: warning: this statement may fall through [-Wimplicit-fallthrough=]
+   15 |     if (0) g(1);
+      |        ^
+sema-fallthrough-unreachable-gcc.c:16:3: note: here
+   16 |   case 5:
+      |   ^~~~
+sema-fallthrough-unreachable-gcc.c:21:15: warning: this statement may fall through [-Wimplicit-fallthrough=]
+   21 |     while (0) g(1);
+      |               ^~~~
+sema-fallthrough-unreachable-gcc.c:22:3: note: here
+   22 |   case 8:
+      |   ^~~~
+sema-fallthrough-unreachable-gcc.c:33:5: warning: this statement may fall through [-Wimplicit-fallthrough=]
+   33 |     g(1); m:
+      |     ^~~~
+sema-fallthrough-unreachable-gcc.c:33:11: note: here
+   33 |     g(1); m:
+      |           ^

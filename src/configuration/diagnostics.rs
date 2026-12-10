@@ -274,6 +274,9 @@ impl CompilerConfiguration {
             | DiagnosticGroup::ShadowAll => &[DiagnosticGroup::Shadow],
             | DiagnosticGroup::UnusedLocalTypedefs if clang =>
                 &[DiagnosticGroup::UnusedLocalTypedef],
+            // Clang's `-Wimplicit-fallthrough` holds the per-function form.
+            | DiagnosticGroup::ImplicitFallthrough if clang =>
+                &[DiagnosticGroup::ImplicitFallthroughPerFunction],
             | DiagnosticGroup::Uninitialized if clang => &[
                 DiagnosticGroup::UninitializedSelfReference,
                 DiagnosticGroup::SometimesUninitialized,
@@ -334,6 +337,90 @@ impl CompilerConfiguration {
             | _ => self
                 .with_warning_option(DiagnosticGroup::Format, WarningOption::Enable(true))
                 .with_warning_option(DiagnosticGroup::Format2, WarningOption::Enable(true)),
+        }
+    }
+
+    /// GCC's `-Wimplicit-fallthrough=LEVEL` at its argv position, or its
+    /// `-Werror=` (`error` true) or `-Wno-error=` form. Level 0 is
+    /// `-Wno-implicit-fallthrough`, and each level from 1 to 5 enables the
+    /// warning and says which comments stand for a `fallthrough` statement
+    /// ([`CompilerConfiguration::implicit_fallthrough_level`]). The
+    /// `-Werror=` form sets the level as it makes the warning an error,
+    /// even at 0, where a later option that enables the warning finds the
+    /// error; the `-Wno-error=` form names a level and changes none. GCC
+    /// 14, `control_warning_option` in `opts-common.cc`.
+    /// GNU extension: GCC manual, "Warning Options".
+    pub(crate) fn with_implicit_fallthrough_level(self, level: u8, error: Option<bool>) -> Self {
+        let group = DiagnosticGroup::ImplicitFallthrough;
+        match error {
+            | Some(false) => self.with_warning_option(group, WarningOption::Error(false)),
+            | Some(true) => {
+                let configuration = self
+                    .with_warning_option(group, WarningOption::Error(true))
+                    .with_fallthrough_comment_level(level);
+                if level == 0 {
+                    configuration.with_warning_option(group, WarningOption::Enable(false))
+                } else {
+                    configuration
+                }
+            },
+            | None => self
+                .with_warning_option(group, WarningOption::Enable(level != 0))
+                .with_fallthrough_comment_level(level),
+        }
+    }
+
+    /// `-Wsystem-headers` (true) or `-Wno-system-headers` at its argv
+    /// position: whether a warning is reported where a system header
+    /// writes it, which GCC and Clang withhold otherwise.
+    pub(crate) const fn with_system_header_warnings(mut self, enabled: bool) -> Self {
+        self.system_header_warnings = enabled;
+        self
+    }
+
+    /// Whether `-Wsystem-headers` asks for the warnings of system headers.
+    pub(crate) const fn system_header_warnings(self) -> bool {
+        self.system_header_warnings
+    }
+
+    /// Whether an option of the command line that names
+    /// `-Wimplicit-fallthrough` set its level, which `-Wextra` then leaves.
+    pub(crate) const fn implicit_fallthrough_level_named(self) -> bool {
+        self.implicit_fallthrough_level & FALLTHROUGH_LEVEL_SET != 0
+    }
+
+    /// The level an option of the command line that names
+    /// `-Wimplicit-fallthrough` gives it: 3 for the unnumbered forms and 0
+    /// for `-Wno-implicit-fallthrough`.
+    pub(crate) const fn with_fallthrough_comment_level(mut self, level: u8) -> Self {
+        self.implicit_fallthrough_level = level | FALLTHROUGH_LEVEL_SET;
+        self
+    }
+
+    /// `-Wextra` or `-Wno-extra` on the command line, which gives
+    /// `-Wimplicit-fallthrough=` level 3 or 0 unless an option of its own
+    /// set it, whatever their order (`LangEnabledBy` in GCC's `c.opt`).
+    pub(crate) const fn with_fallthrough_comments_under_extra(mut self, enabled: bool) -> Self {
+        if self.implicit_fallthrough_level & FALLTHROUGH_LEVEL_SET == 0 {
+            self.implicit_fallthrough_level = if enabled { 3 } else { 0 };
+        }
+        self
+    }
+
+    /// Which comments GCC takes for a `fallthrough` statement before a
+    /// label: none at 0, any at 1, one that says "falls through" somewhere
+    /// at 2, the spellings of `lint` and of its own headers at 3 (what
+    /// `-Wextra` and the unnumbered option give) and, by case, at 4, and
+    /// none at 5. This is the command line's level, which GCC hands its
+    /// preprocessor once: a pragma that turns the warning on changes no
+    /// level, so that no comment counts in a unit the command line left
+    /// the warning off in. Other compilers read no comment.
+    /// GNU extension: GCC manual, "Warning Options".
+    pub(crate) fn implicit_fallthrough_level(self) -> u8 {
+        if self.identity == super::CompilerIdentity::Gcc {
+            self.implicit_fallthrough_level & !FALLTHROUGH_LEVEL_SET
+        } else {
+            0
         }
     }
 
@@ -518,6 +605,20 @@ impl CompilerConfiguration {
                 self.with_pragma_group(DiagnosticGroup::PointerQualifiers, class),
             | _ => DiagnosticGroup::parse(name)
                 .map_or(self, |group| self.with_pragma_group(group, class)),
+        }
+    }
+
+    /// The option a pragma that names `name` classifies. GCC's
+    /// `-Wimplicit-fallthrough=N` is its option whatever the level: here
+    /// `error "-Wimplicit-fallthrough=0"` makes the warning an error, and
+    /// the level is the unit's value
+    /// (`Context::gcc_fallthrough_off_in_unit`). GCC finds the option by
+    /// its name, so `ignored`, which reads no value, takes one that is no
+    /// number too; `warning` and `error` reject that before they get here.
+    pub(crate) fn pragma_option_name(self, name: &str) -> &str {
+        match name.strip_prefix("implicit-fallthrough=") {
+            | Some(_) if self.identity == super::CompilerIdentity::Gcc => "implicit-fallthrough",
+            | _ => name,
         }
     }
 
@@ -1400,6 +1501,18 @@ diagnostic_groups! {
     ClSignedConversion => None, Ignored, false;
     /// A braced list that leaves later members zero, under `-Wextra`.
     MissingFieldInitializers => Some("missing-field-initializers"), Ignored, false;
+    /// A `case` or `default` label the statement before it can fall through
+    /// into: under `-Wextra` in GCC, whose option takes a level, and only by
+    /// its own option in Clang.
+    ImplicitFallthrough => Some("implicit-fallthrough"), Ignored, false;
+    /// Clang's group in [`Self::ImplicitFallthrough`] for a function that
+    /// has a `fallthrough` statement, which the option of this name alone
+    /// reports.
+    ImplicitFallthroughPerFunction => Some("implicit-fallthrough-per-function"), Ignored, false;
+    /// GCC's warning about a `fallthrough` statement that precedes no case
+    /// label, which no option controls and `-pedantic-errors` makes an
+    /// error.
+    FallthroughPlacement => None, Warning, true;
     /// GCC's words for a function returning its own automatic object's
     /// address.
     ReturnLocalAddr => Some("return-local-addr"), Warning, false;
@@ -1660,6 +1773,7 @@ impl DiagnosticGroup {
         Self::MissingFieldInitializers,
         Self::EmptyBody,
         Self::TypeLimits,
+        Self::ImplicitFallthrough,
     ];
     /// The groups GCC's `-Wformat` enables, unless their own options say
     /// otherwise.
@@ -1698,6 +1812,7 @@ impl DiagnosticGroup {
         Self::TypeLimits,
         Self::EmptyBody,
         Self::MissingFieldInitializers,
+        Self::ImplicitFallthrough,
         Self::UnusedParameter,
         Self::UnusedButSetParameter,
     ];
@@ -1803,6 +1918,9 @@ impl DiagnosticGroup {
     }
 }
 
+/// The bit of the fallthrough level that says an option of its own set it.
+const FALLTHROUGH_LEVEL_SET: u8 = 0x80;
+
 #[derive(Clone, Copy)]
 pub(crate) enum WarningOption {
     Enable(bool),
@@ -1889,6 +2007,7 @@ impl WarningSettings {
                 | DiagnosticGroup::ImplicitInt
                 | DiagnosticGroup::SignCompare
                 | DiagnosticGroup::MissingFieldInitializers
+                | DiagnosticGroup::ImplicitFallthrough
                 | DiagnosticGroup::TypeLimits
                 | DiagnosticGroup::EmptyBody
                 | DiagnosticGroup::Parentheses
@@ -2005,4 +2124,36 @@ impl GroupMask {
         }
         self
     }
+}
+
+/// GCC's `integral_argument` for the value `text` of an option such as
+/// `-Wimplicit-fallthrough=`: decimal digits, or `0x` and hexadecimal
+/// ones, or `0b` and binary ones, read as an unsigned 64-bit number that
+/// stops at its largest value (`strtoull`) and is then taken as a signed
+/// one. `None` for anything else, an empty value, a sign, whitespace or a
+/// suffix included, which GCC reports as no non-negative integer.
+/// GCC 14, `integral_argument` in `opts-common.cc`.
+pub(crate) fn gcc_integral_argument(text: &str) -> Option<i64> {
+    let (digits, radix) = if text.bytes().all(|byte| byte.is_ascii_digit()) {
+        (text, 10)
+    } else if let Some(digits) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
+        (digits, 16)
+    } else {
+        (
+            text.strip_prefix("0b")
+                .or_else(|| text.strip_prefix("0B"))?,
+            2,
+        )
+    };
+    if digits.is_empty() || !digits.bytes().all(|byte| (byte as char).is_digit(radix)) {
+        return None;
+    }
+    let value = digits.bytes().fold(0_u64, |value, byte| {
+        let digit = u64::from((byte as char).to_digit(radix).unwrap_or(0));
+        value
+            .checked_mul(u64::from(radix))
+            .and_then(|value| value.checked_add(digit))
+            .unwrap_or(u64::MAX)
+    });
+    Some(value.cast_signed())
 }

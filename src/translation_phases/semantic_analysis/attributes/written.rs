@@ -87,6 +87,68 @@ pub(in crate::translation_phases::semantic_analysis) fn known_names<'a>(
         })
 }
 
+/// How `specifier` writes the `fallthrough` attribute, if it does, in a
+/// spelling the compiler knows: GNU's, C23's, or the `gnu::` form of it.
+/// C23: §6.7.13.6p1, p. 146; PDF p. 159. GNU extension: GCC manual,
+/// "Statement Attributes".
+pub(in crate::translation_phases::semantic_analysis) fn fallthrough_form(
+    specifier: &AttributeSpecifier<'_>,
+    context: &Context<'_>,
+) -> Option<FallthroughForm> {
+    let target = context.configuration.target();
+    written(specifier, context)
+        .find(|attribute| {
+            attribute.name == "fallthrough"
+                && super::catalog::rule(
+                    specifier.syntax,
+                    attribute.namespace,
+                    attribute.name,
+                    target,
+                )
+                .is_some()
+        })
+        .map(|attribute| FallthroughForm {
+            // A scoped name begins at its scope, three tokens back: the
+            // attribute tokens spell `::` as two `:` ([`written`]).
+            start:       attribute
+                .namespace
+                .and_then(|_| specifier.tokens.get(attribute.index.checked_sub(3)?))
+                .map_or(attribute.source, |scope| scope.source_vectors),
+            site:        attribute.source,
+            underscored: specifier
+                .tokens
+                .get(attribute.index)
+                .is_some_and(|token| context.string_cache.at(token.contents).starts_with("__")),
+            arguments:   attribute.arguments.is_some_and(|tokens| !tokens.is_empty()),
+            list:        attribute.arguments.is_some(),
+            scoped:      attribute.namespace.is_some(),
+            standard:    specifier.syntax == AttributeSyntax::Standard,
+        })
+}
+
+/// The `fallthrough` attribute as one attribute list writes it.
+#[derive(Clone, Copy)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Each flag is one independent fact about the attribute's spelling."
+)]
+pub(in crate::translation_phases::semantic_analysis) struct FallthroughForm {
+    /// Where it begins: its scope, or its name.
+    pub(in crate::translation_phases::semantic_analysis) start:       SourceVectors,
+    /// Its name.
+    pub(in crate::translation_phases::semantic_analysis) site:        SourceVectors,
+    /// It is written `__fallthrough__`.
+    pub(in crate::translation_phases::semantic_analysis) underscored: bool,
+    /// It has arguments, which it takes none of.
+    pub(in crate::translation_phases::semantic_analysis) arguments:   bool,
+    /// It has an argument list, empty or not.
+    pub(in crate::translation_phases::semantic_analysis) list:        bool,
+    /// It is `gnu::fallthrough`.
+    pub(in crate::translation_phases::semantic_analysis) scoped:      bool,
+    /// It is in `[[...]]`.
+    pub(in crate::translation_phases::semantic_analysis) standard:    bool,
+}
+
 /// Every attribute of `specifier`, in source order.
 pub(super) fn written<'a>(
     specifier: &'a AttributeSpecifier<'_>,

@@ -67,16 +67,28 @@ mod tests {
     /// Compiles `source` with `args` and `-c`, failing if the compiler
     /// exceeds `budget` or does not succeed.
     fn compile_within(source: &str, args: &[&str], budget: Budget) {
+        run_within(source, args, true, budget);
+    }
+
+    /// Runs the compiler on `source` with `args`, and with `-c` if
+    /// `compile`, failing if it exceeds `budget` or does not succeed.
+    fn run_within(source: &str, args: &[&str], compile: bool, budget: Budget) {
         let scratch = Scratch::new();
         let input = scratch.0.join("input.c");
         fs::write(&input, source).unwrap();
         let stderr = fs::File::create(scratch.0.join("stderr.txt")).unwrap();
-        let child = Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
-            .args(args)
-            .arg("-c")
-            .arg(&input)
-            .arg("-o")
-            .arg(scratch.0.join("output.o"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_bcc-rust"));
+        _ = command.args(args);
+        if compile {
+            _ = command
+                .arg("-c")
+                .arg(&input)
+                .arg("-o")
+                .arg(scratch.0.join("output.o"));
+        } else {
+            _ = command.arg(&input);
+        }
+        let child = command
             .env_remove("CPATH")
             .env_remove("C_INCLUDE_PATH")
             .stdin(Stdio::null())
@@ -207,6 +219,180 @@ mod tests {
                 &["-w", optimization],
                 Budget {
                     megabytes: 160,
+                    seconds:   60,
+                },
+            );
+        }
+    }
+
+    /// GCC's check of each `fallthrough` statement looked for the end of
+    /// the scope around it from the start of the `switch` body, so a
+    /// `switch` of annotated cases cost the square of their number: 8 s for
+    /// 30,000 cases, and no end in sight for 100,000.
+    #[test]
+    fn annotated_cases_stay_linear() {
+        let count = 100_000;
+        let mut source = String::from("void g(void);\nvoid f(int n) {\n switch (n) {\n");
+        for index in 0..count {
+            writeln!(source, " case {index}: g(); __attribute__((fallthrough));").unwrap();
+        }
+        source.push_str(" default: g();\n }\n}\n");
+        compile_within(
+            &source,
+            &["--compiler-identity=gcc", "-Wextra"],
+            Budget {
+                megabytes: 1500,
+                seconds:   60,
+            },
+        );
+    }
+
+    /// Each function with a `switch` was looked up among all the earlier
+    /// ones, whether or not the fallthrough warning was on: 7 s for 30,000
+    /// functions with the default options. The time budget is the check: the
+    /// front end holds about 17 KB per function whether or not it has a
+    /// `switch`, 1.7 GB in all, as on `main`. The lookup is semantic
+    /// analysis's, so no code is generated: CI's runner took more than the
+    /// budget to generate the code of 100,000 functions.
+    #[test]
+    fn functions_with_a_switch_stay_linear() {
+        let count = 100_000;
+        let mut source = String::new();
+        for index in 0..count {
+            writeln!(
+                source,
+                "void f{index}(int n) {{ switch (n) {{ case 0: break; }} }}"
+            )
+            .unwrap();
+        }
+        for identity in ["--compiler-identity=gcc", "--compiler-identity=clang"] {
+            run_within(
+                &source,
+                &[identity, "-fsyntax-only"],
+                false,
+                Budget {
+                    megabytes: 2500,
+                    seconds:   60,
+                },
+            );
+        }
+    }
+
+    /// Each comment GCC takes for a `fallthrough` statement looked for the
+    /// next token from where it is, so a run of them cost the square of
+    /// its length: 2 s for 40,000 lines of `/* FALLTHRU */`.
+    #[test]
+    fn fallthrough_comments_stay_linear() {
+        let count = 400_000;
+        let mut source =
+            String::from("void g(void);\nvoid f(int n) {\n switch (n) {\n case 0: g();\n");
+        for _ in 0..count {
+            source.push_str("/* FALLTHRU */\n");
+        }
+        source.push_str(" case 1: g();\n }\n}\n");
+        compile_within(
+            &source,
+            &["--compiler-identity=gcc", "-Wextra"],
+            Budget {
+                megabytes: 1500,
+                seconds:   60,
+            },
+        );
+    }
+
+    /// Each block asked whether the blocks nested in it may fall through,
+    /// and each scope that ends in a `finally` walked into the scopes in it
+    /// for its last statement, so nested blocks cost the square of their
+    /// depth: 15 s for 32,000 blocks under `-Wextra`, against 0.8 s for
+    /// 100,000 with the warning off. Each block here declares an array, so
+    /// that its scope ends in a `finally`.
+    #[test]
+    fn nested_blocks_stay_linear() {
+        let depth = 100_000;
+        for block in ["{ ", "{ int a[2]; (void)a; "] {
+            let source = format!(
+                "void f(int x) {{ switch (x) {{ case 0: {}return;{} case 1: break; }} }}\n",
+                block.repeat(depth),
+                "}".repeat(depth)
+            );
+            run_within(
+                &source,
+                &[
+                    "--compiler-identity=gcc",
+                    "-Wextra",
+                    "-Werror",
+                    "--semantic-types",
+                ],
+                false,
+                Budget {
+                    megabytes: 2500,
+                    seconds:   60,
+                },
+            );
+        }
+    }
+
+    /// GCC's check compared the operands of a conditional expression
+    /// statement for equality, which asked each operation of an operand
+    /// whether the rest of it had a side effect: 9.9 s for operands of
+    /// 8,000 additions, against 0.31 s with the warning off. Conditional
+    /// expressions nested in an operand are the other long shape.
+    #[test]
+    fn conditional_operands_stay_linear() {
+        let count = 100_000;
+        let sum = vec!["v"; count].join(" + ");
+        let nested = "c ? g() : ".repeat(count);
+        for body in [
+            format!("(void)(die() ? ({sum}) : ({sum}));"),
+            format!("(void)(c ? ({sum}) : ({sum}));"),
+            format!("{nested}g();"),
+        ] {
+            let source = format!(
+                "_Noreturn int die(void); void g(void); extern int c;
+void f(int x, unsigned v)                  {{
+ switch (x) {{
+ case 0: {body}
+ break;
+ case 1: g();
+ }}
+}}
+"
+            );
+            run_within(
+                &source,
+                &["--compiler-identity=gcc", "-Wextra", "--semantic-types"],
+                false,
+                Budget {
+                    megabytes: 2500,
+                    seconds:   60,
+                },
+            );
+        }
+    }
+
+    /// GCC's condition folding asked each `&&` of a chain about the whole
+    /// chain on its left, and an unrelated diagnostic pragma turned the
+    /// check on: 9 s for 10,000 operands under `-Wall`. The semantic view
+    /// runs the check (`-fsyntax-only` does not) without generating code,
+    /// which takes more than linear time for such a chain on `main` too.
+    #[test]
+    fn long_conditions_stay_linear() {
+        let count = 100_000;
+        let mut source = String::from(
+            "#pragma GCC diagnostic ignored \"-Wunused-variable\"\nextern int x;\nvoid f(int y) \
+             {\n switch (y) {\n case 0: if (x",
+        );
+        for _ in 1..count {
+            source.push_str(" && x");
+        }
+        source.push_str(") break;\n case 1: ;\n }\n}\n");
+        for warning in ["-Wall", "-Wextra"] {
+            run_within(
+                &source,
+                &["--compiler-identity=gcc", warning, "--semantic-types"],
+                false,
+                Budget {
+                    megabytes: 2500,
                     seconds:   60,
                 },
             );
