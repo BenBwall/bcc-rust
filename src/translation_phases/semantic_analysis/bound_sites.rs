@@ -6,7 +6,10 @@
 use super::{
     Analyzer,
     ArrayBound,
+    BindingKind,
+    BoundEvaluationSite,
     ExtendedType,
+    RecordLayouts,
     SyntaxOperand,
     TypeId,
     TypeKind,
@@ -20,15 +23,15 @@ use crate::{
         },
         preprocessing::KeywordTokenType,
     },
-    util::bump::ArenaVec,
+    util::bump::{
+        ArenaMap,
+        ArenaVec,
+        Bump,
+    },
 };
 
 impl<'tu> Analyzer<'_, 'tu, '_> {
-    pub(super) fn record_bound_origins(
-        &mut self,
-        bounds: &[usize],
-        site: super::BoundEvaluationSite,
-    ) {
+    pub(super) fn record_bound_origins(&mut self, bounds: &[usize], site: BoundEvaluationSite) {
         for &bound in bounds {
             _ = self.bound_origins.entry(bound).or_insert(site);
         }
@@ -96,14 +99,22 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         self.types.tu.alloc_slice_copy(&bounds)
     }
 
+    /// The bounds a type site evaluates, in the order they are written:
+    /// those its specifiers' `typeof` inherited, those written from
+    /// `member_start` in the member lists of records its specifiers define,
+    /// and those its declarator wrote from `start` (a type name's specifiers
+    /// are typed before the bounds of its declarator start).
+    /// C99: §6.7.5.2p5, p. 117; PDF p. 129; GNU extension: GCC manual,
+    /// "Variable Length".
     pub(super) fn site_bounds(
         &self,
         ty: TypeId,
         start: usize,
+        member_start: usize,
         spec: TypeSpecifiers<'tu>,
     ) -> &'tu [usize] {
         let new = self.bound_actions(ty, start);
-        let new = self.with_member_bounds(new, start);
+        let new = self.with_member_bounds(new, member_start);
         let inherited = self.spec_bounds(spec);
         if inherited.is_empty() {
             return new;
@@ -127,13 +138,48 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             && let ArrayBound::Variable(index) = bound
         {
             self.member_bounds.push(index);
+            _ = self.layouts.members.insert(index, ());
         }
         bound
     }
 
-    /// `bounds` and, after them, the bounds written since `start` in the
-    /// member lists of records: GCC lays such a record out, evaluating its
-    /// members' sizes, where its definition is reached.
+    /// Gives back to the records being defined around a type name of type
+    /// `ty` the bounds it wrote, `bounds` (from `member_start`; its
+    /// declarator's from `bound_start`): a type name in a member's type, as
+    /// `struct { typeof (char[n]) a; }` writes, is part of that member's
+    /// type, which the record's layout evaluates, as GCC does where the type
+    /// has variable size; the records the type name defines are laid out
+    /// either way. GCC leaves the bound of `typeof (char (*)[n])` alone.
+    /// GNU extension: GCC manual, "Variable Length".
+    pub(super) fn return_member_bounds(
+        &mut self,
+        bounds: &[usize],
+        member_start: usize,
+        bound_start: usize,
+        ty: TypeId,
+    ) {
+        if self.defining.is_empty() {
+            return;
+        }
+        let variable_size = self.types.layout(ty).is_none();
+        let first = self.member_bounds.len();
+        for &bound in bounds {
+            if bound >= member_start
+                && (bound < bound_start || variable_size)
+                && !self.member_bounds[first..].contains(&bound)
+            {
+                self.member_bounds.push(bound);
+                _ = self.layouts.members.insert(bound, ());
+            }
+        }
+        self.member_bounds[first..].sort_unstable();
+    }
+
+    /// The bounds written since `start` in the member lists of records and,
+    /// after them, `bounds`: GCC lays such a record out, evaluating its
+    /// members' sizes, where its definition is reached, which in a type
+    /// name or declaration is before any declarator's bound, as in
+    /// `sizeof (struct { char a[f ()]; }[g ()])`, which calls `f` first.
     /// GNU extension: GCC manual, "Variable Length".
     pub(super) fn with_member_bounds(&self, bounds: &'tu [usize], start: usize) -> &'tu [usize] {
         let first = self.member_bounds.partition_point(|&bound| bound < start);
@@ -142,13 +188,22 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             return bounds;
         }
         self.types.tu.alloc_slice_fill_iter(
-            bounds.iter().copied().chain(
-                members
+            members.iter().copied().chain(
+                bounds
                     .iter()
                     .copied()
-                    .filter(|bound| !bounds.contains(bound)),
+                    .filter(|bound| !members.contains(bound)),
             ),
         )
+    }
+
+    /// Takes the member bounds written from `start` out of those an
+    /// enclosing declaration or definition would evaluate: the site that
+    /// wrote them evaluates them itself ([`Self::with_member_bounds`]).
+    /// GNU extension: GCC manual, "Variable Length".
+    pub(super) fn claim_member_bounds(&mut self, start: usize) {
+        let first = self.member_bounds.partition_point(|&bound| bound < start);
+        self.member_bounds.truncate(first);
     }
 
     pub(super) fn spec_bounds(&self, spec: TypeSpecifiers<'tu>) -> &'tu [usize] {
@@ -180,6 +235,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             self.inferred_storage_order(info, expression.source_vectors);
         }
         let mut bounds = &[][..];
+        if !self.types.variably_modified(ty) {
+            self.unevaluated_layouts(std::ptr::from_ref(syntax).addr());
+        }
         let evaluations = if self.types.variably_modified(ty) {
             match operand {
                 | SyntaxOperand::Expression(expression) =>
@@ -225,5 +283,160 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         } else {
             Some(&[])
         }
+    }
+}
+
+/// The layouts of GNU records with members of variable size that no
+/// evaluation reaches: a record defined in the operand of a constant
+/// `sizeof`, of `_Alignof`, of a `typeof` whose type is not variably
+/// modified, or in a prototype's parameter. GCC lays such a record out all
+/// the same, as a statement before the statement or declaration it is
+/// written in (`finish_struct` adds a `DECL_EXPR` to the statement list
+/// being built), so `sizeof (struct { char a[f ()]; } *)` calls `f`, and
+/// [`RecordLayouts`] runs the record's member bounds there too.
+/// GNU extension: GCC manual, "Variable Length".
+pub(super) struct UnevaluatedLayouts<'tu, 's> {
+    /// The runtime bounds written in a record's member list.
+    members:            ArenaMap<'s, usize, ()>,
+    /// Where the runtime bounds of a `sizeof`, `_Alignof` or `typeof`
+    /// operand begin, by the address of its syntax.
+    starts:             ArenaMap<'s, usize, usize>,
+    /// Member bounds no evaluation reaches, waiting for the statement or
+    /// declaration around them.
+    pending:            ArenaVec<'s, usize>,
+    /// The statements and declarations being analyzed: the address of each,
+    /// where its part of `pending` begins, and how many bindings there were
+    /// when it began.
+    targets:            ArenaVec<'s, (usize, usize, usize)>,
+    /// `pending`'s length where each function definition being typed began:
+    /// its parameters' records are laid out on entry.
+    definitions:        ArenaVec<'s, usize>,
+    pub(super) hoisted: ArenaMap<'tu, usize, RecordLayouts<'tu>>,
+}
+
+impl<'tu, 's> UnevaluatedLayouts<'tu, 's> {
+    pub(super) fn new(tu: &'tu Bump, scratch: &'s Bump) -> Self {
+        Self {
+            members:     ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, scratch),
+            starts:      ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, scratch),
+            pending:     ArenaVec::new_in(scratch),
+            targets:     ArenaVec::new_in(scratch),
+            definitions: ArenaVec::new_in(scratch),
+            hoisted:     ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, tu),
+        }
+    }
+}
+
+impl Analyzer<'_, '_, '_> {
+    /// Notes where the operand at `syntax` (its address) begins writing
+    /// runtime bounds, for [`Self::unevaluated_layouts`].
+    pub(super) fn note_operand_start(&mut self, syntax: usize) {
+        _ = self
+            .layouts
+            .starts
+            .insert(syntax, self.types.runtime_bounds.len());
+    }
+
+    /// The operand at `syntax` is not evaluated: the member bounds of the
+    /// records defined in it wait for the statement around it.
+    pub(super) fn unevaluated_layouts(&mut self, syntax: usize) {
+        let Some(&start) = self.layouts.starts.get(&syntax) else {
+            return;
+        };
+        for index in start..self.types.runtime_bounds.len() {
+            if self.layouts.members.contains_key(&index) {
+                self.layouts.pending.push(index);
+            }
+        }
+    }
+
+    /// A parameter's specifiers define records whose member bounds were
+    /// written from `member_start` (its declarator's from `bound_start`);
+    /// unless the parameter is a function definition's, which lays them out
+    /// on entry, nothing else evaluates them. A prototype's own bounds stay
+    /// unevaluated, as in GCC.
+    pub(super) fn parameter_layouts(&mut self, member_start: usize, bound_start: usize) {
+        let first = self
+            .member_bounds
+            .partition_point(|&bound| bound < member_start);
+        for index in first..self.member_bounds.len() {
+            let bound = self.member_bounds[index];
+            if bound < bound_start {
+                self.layouts.pending.push(bound);
+            }
+        }
+    }
+
+    /// A function definition's type begins.
+    pub(super) fn begin_definition_layouts(&mut self) {
+        self.layouts.definitions.push(self.layouts.pending.len());
+    }
+
+    /// A function definition's type ends: its parameters' records are its
+    /// own to lay out on entry.
+    pub(super) fn end_definition_layouts(&mut self) {
+        if let Some(length) = self.layouts.definitions.pop() {
+            self.layouts.pending.truncate(length);
+        }
+    }
+
+    /// The statement or declaration at `syntax` (its address) begins; it
+    /// takes the layouts no evaluation inside it reaches.
+    pub(super) fn begin_layout_target(&mut self, syntax: usize) {
+        self.layouts
+            .targets
+            .push((syntax, self.layouts.pending.len(), self.bindings.len()));
+        self.work.push(super::Work::EndLayoutTarget);
+    }
+
+    /// Retains the layouts the statement or declaration that ends runs
+    /// before itself. A bound that reads a parameter of a prototype written
+    /// in it has no value there (GCC reads an indeterminate one), so the
+    /// statement is refused by name instead.
+    pub(super) fn end_layout_target(&mut self) {
+        let Some((syntax, start, bindings)) = self.layouts.targets.pop() else {
+            return;
+        };
+        if self.layouts.pending.len() <= start {
+            return;
+        }
+        let mut bounds = ArenaVec::new_in(self.scratch);
+        bounds.extend_from_slice(&self.layouts.pending[start..]);
+        self.layouts.pending.truncate(start);
+        bounds.sort_unstable();
+        bounds.dedup();
+        let mut work = ArenaVec::new_in(self.scratch);
+        let mut names = ArenaVec::new_in(self.scratch);
+        for &bound in &bounds {
+            work.push(self.types.runtime_bounds[bound]);
+        }
+        while let Some(expression) = work.pop() {
+            if let Some(binding) = self.expression_info(expression).binding {
+                if binding >= bindings && self.bindings[binding].kind == BindingKind::Parameter {
+                    _ = self
+                        .layouts
+                        .hoisted
+                        .insert(syntax, RecordLayouts::Refused(expression.source_vectors));
+                    return;
+                }
+                if let ExpressionType::Identifier(name) = expression.kind {
+                    names.push((binding, name));
+                }
+            }
+            super::emission::labels::expression_children(self.scratch, expression, |child| {
+                work.push(child);
+            });
+        }
+        // What the bounds name is used where they now run, not only in the
+        // operand no evaluation reached.
+        for (binding, name) in names {
+            self.record_binding_use(binding, name);
+        }
+        let bounds = self.types.tu.alloc_slice_copy(&bounds);
+        self.record_bound_origins(bounds, BoundEvaluationSite::Specifiers);
+        _ = self
+            .layouts
+            .hoisted
+            .insert(syntax, RecordLayouts::Evaluate(bounds));
     }
 }

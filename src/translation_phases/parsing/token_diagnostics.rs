@@ -18,6 +18,7 @@ use super::{
     grammar::ProductionKind,
 };
 use crate::{
+    configuration::RuleSet,
     translation_phases::{
         SourceVector,
         preprocessing::{
@@ -54,6 +55,7 @@ impl Parser<'_, '_, '_> {
                     "long long integer constant",
                     "hexadecimal floating constant",
                     "binary integer constant",
+                    BIT_INT_SUFFIX,
                 ]
                 .into_iter()
                 .chain(super::msvc::CONSTANT_DIAGNOSTICS)
@@ -82,10 +84,19 @@ impl Parser<'_, '_, '_> {
                     })
                     .and_then(ArenaQueue::pop_front)
             });
+        // Clang reports a bit-precise constant's suffix as it reads the
+        // token, so `__extension__` does not silence it there, as it does
+        // in GCC.
+        let marked = spelling != BIT_INT_SUFFIX
+            || self.context.configuration.compiler_identity().rules() == RuleSet::Gcc;
         match occurrence {
             | Some(TokenDiagnostic::Extension(suppressed))
-                if self.pedantic_suppression != 0
-                    || matches!(token.kind, TokenType::Keyword(KeywordTokenType::Extension)) =>
+                if marked
+                    && (self.pedantic_suppression != 0
+                        || matches!(
+                            token.kind,
+                            TokenType::Keyword(KeywordTokenType::Extension)
+                        )) =>
                 self.context.suppress_extension(suppressed),
             | Some(TokenDiagnostic::Constant(index))
                 if self.active_production == ProductionKind::Msvc =>
@@ -94,6 +105,10 @@ impl Parser<'_, '_, '_> {
         }
     }
 }
+
+/// The spelling of the extension diagnostic of a `wb` or `uwb` suffix before
+/// C23 (`preprocessing::token_conversion`).
+pub(crate) const BIT_INT_SUFFIX: &str = "_BitInt literal suffix";
 
 /// Each spelling/provenance pair owns its FIFO of diagnostic occurrences.
 /// Macro replacements can share provenance, so occurrences must not be merged.

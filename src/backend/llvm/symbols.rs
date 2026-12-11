@@ -180,9 +180,9 @@ pub(super) fn declare<'id, 'a, 'm>(
         if let Some(Symbol::Function(resolver)) = function.attributes.ifunc {
             let ty = function::signature_type(api, module.signature(function.signature), arena);
             let value = api.ifunc(function.name, ty, functions[resolver.index()]);
-            if function.linkage == IrLinkage::Internal {
-                api.linkage(value, Linkage::Internal);
-            }
+            // Like an alias, an indirect function is a definition: `weak`
+            // makes it a weak one.
+            alias_linkage(api, value, function.linkage);
             visibility(api, value, function.attributes);
             functions[id.index()] = value;
         }

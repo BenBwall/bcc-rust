@@ -44,7 +44,6 @@ impl CompilerConfiguration {
                 | Feature::Digraphs
                 | Feature::Utf8CharacterConstants
                 | Feature::DigitSeparators
-                | Feature::BitIntSuffixes
                 | Feature::OctalPrefix
                 | Feature::DelimitedEscapes
                 | Feature::Restrict

@@ -100,6 +100,126 @@ mod tests {
         }
     }
 
+    /// Records with members of variable size that a type name or a
+    /// parameter's type defines: their bounds are evaluated where the type
+    /// name is evaluated, and on entry to the function, nested or not.
+    /// `tests/fixtures/programs/variable_record_sites.c` says what GCC 15
+    /// prints.
+    #[test]
+    fn variable_records_in_type_names_and_parameters_match_gcc() {
+        run_everywhere("variable_record_sites.c", "2 2 12 7 33 4433\n");
+    }
+
+    /// Such a record's member bounds are evaluated before the bounds of the
+    /// declarator around it, in the order they are written, as GCC does.
+    #[test]
+    fn variable_record_bounds_are_evaluated_in_written_order() {
+        run_everywhere(
+            "variable_record_order.c",
+            concat!(
+                "sizeof 12\ncast 12\nliteral 12\ntypeof 123\nnested 123\n",
+                "parameter 49\nmembers 56\n36 1\n"
+            ),
+        );
+    }
+
+    /// Records whose definition no evaluation reaches are laid out before
+    /// the statement or declaration around them, and a type name in a
+    /// member's type gives the record its bounds, as GCC does.
+    /// `tests/fixtures/programs/variable_record_layouts.c` says what GCC 13
+    /// prints.
+    #[test]
+    fn unevaluated_records_are_laid_out_as_gcc_lays_them_out() {
+        run_everywhere(
+            "variable_record_layouts.c",
+            concat!(
+                "typeof member 1\ntypeof member order 123\ntypeof member array 1234\n",
+                "typeof pointer member 23\nnested typeof member 12\ntypedef member 1\n",
+                "sizeof pointer 1\nsizeof cast 1\nsizeof pointer to array 1\nalignof 1\n",
+                "typeof sizeof 1\nnested sizeof pointer 12\nprototype 1\n",
+                "prototype reads a local 3\nprototype in a member 134\nnot reached 0\n0 1\n",
+            ),
+        );
+    }
+
+    /// Pins a known difference: the dimensions of one declarator are
+    /// evaluated outermost first, where GCC evaluates the innermost first
+    /// (`variable_record_dimensions.c`; `language-standards.md`).
+    #[test]
+    fn declarator_dimensions_are_evaluated_outermost_first() {
+        run_everywhere("variable_record_dimensions.c", "123\n123\n");
+    }
+
+    /// A record in a prototype's parameter whose bound reads one of that
+    /// prototype's parameters would be laid out where the parameter has no
+    /// value (GCC reads an indeterminate one), so bcc refuses it by name.
+    #[test]
+    fn a_prototype_record_reading_its_parameters_is_refused() {
+        let input = temporary("prototype.c");
+        std::fs::write(
+            &input,
+            "int m(int);\nint main(void) {\n    void f(int n, struct { char a[m(n)]; } *p);\n    \
+             return 0;\n}\n",
+        )
+        .unwrap();
+        for mode in [&["--interpret"][..], &["--emit=ir"]] {
+            let output = bcc(&[
+                &[
+                    GCC,
+                    "--target=x86_64-unknown-linux-gnu",
+                    input.to_str().unwrap(),
+                ][..],
+                mode,
+            ]
+            .concat());
+            let stderr = text(&output.stderr);
+            assert!(!output.status.success(), "{mode:?}: {stderr}");
+            assert!(
+                stderr.contains("in a prototype's parameter whose size reads a parameter"),
+                "{mode:?}: {stderr}"
+            );
+            assert!(!stderr.contains("internal error"), "{mode:?}: {stderr}");
+        }
+        std::fs::remove_file(input).unwrap();
+    }
+
+    /// Runs the program `fixture` on every back end, expecting `expected`.
+    fn run_everywhere(fixture: &str, expected: &str) {
+        if !cfg!(all(target_arch = "x86_64", target_os = "linux")) {
+            eprintln!("skipping: the fixture runs on an x86-64 Linux host");
+            return;
+        }
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/programs")
+            .join(fixture);
+        let source = source.to_str().unwrap();
+        for mode in [
+            &["--interpret", "--opt=none"][..],
+            &["--interpret", "--opt=bcc"],
+        ] {
+            let output = bcc(&[&[GCC, source][..], mode].concat());
+            assert_eq!(
+                (output.status.code(), text(&output.stdout).as_str()),
+                (Some(0), expected),
+                "{mode:?}: {}",
+                text(&output.stderr)
+            );
+        }
+        for mode in [&["-O0"][..], &["-O2"], &["--backend=native"]] {
+            let executable = temporary("sites.exe");
+            let built =
+                bcc(&[&[GCC, source, "-o", executable.to_str().unwrap()][..], mode].concat());
+            assert!(built.status.success(), "{mode:?}: {}", text(&built.stderr));
+            let run = run_native(&mut Command::new(&executable)).unwrap();
+            assert_eq!(
+                (run.status.code(), text(&run.stdout).as_str()),
+                (Some(0), expected),
+                "{mode:?}"
+            );
+            std::fs::remove_file(executable).unwrap();
+        }
+    }
+
     /// Microsoft record layout, on a Windows target or by `ms_struct`,
     /// keeps such a record unmodeled, refused by name rather than laid out
     /// as GCC would.

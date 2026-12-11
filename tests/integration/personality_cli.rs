@@ -2219,6 +2219,378 @@ mod tests {
         }
     }
 
+    /// `wb` and `uwb` before C23, which both compilers take, as they take
+    /// `_BitInt`: Clang warns by default under `-Wc23-extensions`, inside
+    /// `__extension__` too; GCC 14 only under `-pedantic`, and not inside
+    /// `__extension__` (GCC 15's gcc.dg/bitint-26.c and bitint-27.c).
+    #[test]
+    fn bit_precise_suffixes_before_c23_are_reported_as_each_compiler_does() {
+        let directory = Directory::new();
+        directory.write(
+            "b.c",
+            "int i = __extension__ 21wb;\n#if 0uwb == 0\nunsigned long long j = 0uwb + \
+             0x1WB;\n#endif\n",
+        );
+        let target = "--target=x86_64-unknown-linux-gnu";
+        let run = |mode: &str, args: &[&str]| {
+            let output = directory.bcc(
+                mode,
+                &[&[target, "-fsyntax-only", "b.c"][..], args].concat(),
+            );
+            (output.status.code(), stderr(&output))
+        };
+        let clang = "'_BitInt' suffix for literals is a C23 extension";
+        let gcc = "ISO C does not support literal 'wb' suffixes before C23";
+        for args in [&["-std=c11"][..], &["-std=gnu17", "-pedantic"]] {
+            let (status, text) = run("--clang-mode", args);
+            assert_eq!(status, Some(0), "{args:?}: {text}");
+            assert_eq!(
+                text.matches(&format!("warning: {clang} [-Wc23-extensions]"))
+                    .count(),
+                4,
+                "{args:?}: {text}"
+            );
+        }
+        let (status, text) = run("--clang-mode", &["-std=c11", "-pedantic-errors"]);
+        assert_eq!(status, Some(1), "{text}");
+        assert_eq!(
+            text.matches(&format!("error: {clang} [-Werror,-Wc23-extensions]"))
+                .count(),
+            4,
+            "{text}"
+        );
+        assert_eq!(run("--gcc-mode", &["-std=c11"]), (Some(0), String::new()));
+        let (status, text) = run("--gcc-mode", &["-std=c11", "-pedantic"]);
+        assert_eq!(status, Some(0), "{text}");
+        assert_eq!(
+            text.matches(&format!("warning: {gcc} [-Wpedantic]"))
+                .count(),
+            3,
+            "{text}"
+        );
+        assert!(!text.contains("b.c:1:"), "{text}");
+        let (status, text) = run("--gcc-mode", &["-std=c11", "-pedantic-errors"]);
+        assert_eq!(status, Some(1), "{text}");
+        assert_eq!(
+            text.matches(&format!("error: {gcc} [-Wpedantic]")).count(),
+            3,
+            "{text}"
+        );
+        for mode in ["--gcc-mode", "--clang-mode"] {
+            assert_eq!(
+                run(mode, &["-std=c23", "-pedantic-errors"]),
+                (Some(0), String::new()),
+                "{mode}"
+            );
+        }
+    }
+
+    /// C23's `unreachable()` in `<stddef.h>`, spelled as each compiler's
+    /// header spells it, from C23 (and GCC's `-std=c2x`) on, and not before.
+    #[test]
+    fn stddef_defines_unreachable_from_c23_as_each_compiler_does() {
+        let directory = Directory::new();
+        directory.write(
+            "u.c",
+            "#include <stddef.h>\nunreachable()\n#ifdef unreachable\nyes\n#endif\n",
+        );
+        let target = "--target=x86_64-unknown-linux-gnu";
+        for (mode, expansion) in [
+            ("--gcc-mode", "(__builtin_unreachable ())"),
+            ("--clang-mode", "__builtin_unreachable()"),
+        ] {
+            for (standard, defined) in [
+                ("-std=c23", true),
+                ("-std=c2x", true),
+                ("-std=gnu2x", true),
+                ("-std=c17", false),
+                ("-std=gnu11", false),
+            ] {
+                let output = directory.bcc(mode, &[target, standard, "-E", "-P", "u.c"]);
+                succeeds(&output);
+                let text = stdout(&output);
+                let last = text
+                    .lines()
+                    .filter(|line| !line.trim().is_empty())
+                    .rev()
+                    .take(2);
+                let lines: Vec<_> = last.collect();
+                if defined {
+                    assert_eq!(lines, ["yes", expansion], "{mode} {standard}: {text}");
+                } else {
+                    assert_eq!(lines[0], "unreachable()", "{mode} {standard}: {text}");
+                }
+            }
+        }
+        // A program reaches it only where it is not reached.
+        directory.write(
+            "r.c",
+            "#include <stddef.h>\nint main(int argc, char **argv) {\n    (void)argv;\n    if \
+             (argc > 100)\n        unreachable();\n    return 0;\n}\n",
+        );
+        for mode in ["--gcc-mode", "--clang-mode"] {
+            let output =
+                directory.bcc(mode, &[target, "-std=c23", "-pedantic-errors", "-c", "r.c"]);
+            succeeds(&output);
+            assert_eq!(stderr(&output), "", "{mode}");
+        }
+    }
+
+    /// `-Wno-ignored-attributes` silences Clang's warning for an alignment
+    /// specifier that aligns nothing, which is in that group, but not
+    /// GCC's, which is in none, so `-Werror` makes it an error.
+    #[test]
+    fn useless_alignment_is_grouped_as_each_compiler_groups_it() {
+        let directory = Directory::new();
+        directory.write("a.c", "_Alignas(0) struct S;\n");
+        let target = "--target=x86_64-unknown-linux-gnu";
+        let args = [
+            target,
+            "-std=c11",
+            "-Werror",
+            "-Wno-ignored-attributes",
+            "-fsyntax-only",
+            "a.c",
+        ];
+        let output = directory.bcc("--gcc-mode", &args);
+        assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+        assert!(
+            stderr(&output).contains("error: useless '_Alignas' in empty declaration"),
+            "{}",
+            stderr(&output)
+        );
+        let output = directory.bcc("--clang-mode", &args);
+        assert_eq!(
+            (output.status.code(), stderr(&output)),
+            (Some(0), String::new())
+        );
+    }
+
+    /// `__need_unreachable` asks Clang's `<stddef.h>` for `unreachable`
+    /// alone; GCC's knows no such request, so it gives the whole header and
+    /// leaves the macro defined.
+    #[test]
+    fn only_clang_s_stddef_takes_a_need_unreachable_request() {
+        let directory = Directory::new();
+        directory.write(
+            "n.c",
+            "#define __need_unreachable\n#include <stddef.h>\n#ifdef \
+             offsetof\nfull\n#endif\n#ifdef __need_unreachable\nkept\n#endif\n#ifdef \
+             unreachable\nunreachable\n#endif\n",
+        );
+        let target = "--target=x86_64-unknown-linux-gnu";
+        for (mode, standard, expected) in [
+            ("--gcc-mode", "-std=c17", &["full", "kept"][..]),
+            ("--gcc-mode", "-std=c2x", &["full", "kept", "unreachable"]),
+            ("--clang-mode", "-std=c17", &["unreachable"]),
+            ("--clang-mode", "-std=c2x", &["unreachable"]),
+        ] {
+            let output = directory.bcc(mode, &[target, standard, "-E", "-P", "n.c"]);
+            succeeds(&output);
+            let text = stdout(&output);
+            let lines: Vec<_> = text
+                .lines()
+                .filter(|line| ["full", "kept", "unreachable"].contains(line))
+                .collect();
+            assert_eq!(lines, expected, "{mode} {standard}: {text}");
+        }
+    }
+
+    /// An alias of an `ifunc`, directly or through another alias, weak or
+    /// not, is another name for the indirect function: GCC and Clang emit
+    /// it as one more `STT_GNU_IFUNC` symbol with the resolver's address,
+    /// so calling it runs what the resolver chose, never the resolver.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn aliases_of_an_ifunc_are_indirect_functions() {
+        let directory = Directory::new();
+        directory.write(
+            "a.c",
+            "static int impl(void) { return 42; }\nstatic int (*r(void))(void) { return impl; \
+             }\nint f(void) __attribute__((ifunc(\"r\")));\nint g(void) \
+             __attribute__((alias(\"f\")));\nint h(void) __attribute__((weak, \
+             alias(\"g\")));\nint main(void) { return f() + g() + h() == 126 ? 0 : 1; }\n",
+        );
+        for mode in ["--gcc-mode", "--clang-mode"] {
+            for backend in [
+                &["-Xbcc", "--backend=llvm"][..],
+                &["-Xbcc", "--backend=native"],
+                &["-Xbcc", "--backend=native", "-Xbcc", "--native-object"],
+            ] {
+                for optimization in ["-O0", "-O2"] {
+                    let args = [backend, &[optimization, "a.c", "-o", "a"]].concat();
+                    let output = directory.bcc(mode, &args);
+                    succeeds(&output);
+                    assert_eq!(stderr(&output), "", "{mode} {backend:?}");
+                    let run = Command::new(directory.path("a")).status().unwrap();
+                    assert_eq!(run.code(), Some(0), "{mode} {backend:?} {optimization}");
+                }
+            }
+            let identity = if mode == "--gcc-mode" {
+                "--compiler-identity=gcc"
+            } else {
+                "--compiler-identity=clang"
+            };
+            let output = directory.bcc("", &[identity, "--interpret", "a.c"]);
+            assert_eq!(output.status.code(), Some(0), "{mode}: {}", stderr(&output));
+            // Each alias is an indirect function on the resolver itself.
+            let listing = stdout(
+                &directory.bcc(mode, &["-Xbcc", "--backend=native", "-S", "a.c", "-o", "-"]),
+            );
+            for line in [
+                "\t.type\tg,@gnu_indirect_function\ng = r\n",
+                "\t.weak\th\n\t.type\th,@gnu_indirect_function\nh = r\n",
+            ] {
+                assert!(listing.contains(line), "{mode}: {line:?} in {listing}");
+            }
+            let ir = stdout(&directory.bcc("", &[identity, "--emit=llvm", "a.c"]));
+            for line in [
+                "@g = ifunc i32 (), ptr @r",
+                "@h = weak ifunc i32 (), ptr @r",
+            ] {
+                assert!(ir.contains(line), "{mode}: {line} in {ir}");
+            }
+        }
+    }
+
+    /// An `ifunc` whose resolver is itself an indirect function: GCC takes
+    /// that function as the resolver, so its type must return a pointer,
+    /// and Clang wants a function definition.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_ifunc_of_an_ifunc_is_checked_as_each_compiler_checks_it() {
+        let directory = Directory::new();
+        let common = "static int impl(void) { return 7; }\ntypedef int (*F)(void);\nstatic F \
+                      resolve(void) { return impl; }\n";
+        directory.write(
+            "bad.c",
+            &format!(
+                "{common}int f(void) __attribute__((ifunc(\"resolve\")));\nint g(void) \
+                 __attribute__((ifunc(\"f\")));\nint main(void) {{ return g(); }}\n"
+            ),
+        );
+        directory.write(
+            "typed.c",
+            &format!(
+                "{common}F first(void) __attribute__((ifunc(\"choose\")));\nstatic F \
+                 alternative(void) {{ return impl; }}\ntypedef F (*R)(void);\nstatic R \
+                 choose(void) {{ return alternative; }}\nint g(void) \
+                 __attribute__((ifunc(\"first\")));\n"
+            ),
+        );
+        for (mode, source, message) in [
+            (
+                "--gcc-mode",
+                "bad.c",
+                Some("ifunc resolver function must return a pointer"),
+            ),
+            (
+                "--clang-mode",
+                "bad.c",
+                Some("ifunc must point to a defined function"),
+            ),
+            ("--gcc-mode", "typed.c", None),
+            (
+                "--clang-mode",
+                "typed.c",
+                Some("ifunc must point to a defined function"),
+            ),
+        ] {
+            let output = directory.bcc(mode, &["-c", source, "-o", "a.o"]);
+            match message {
+                | Some(message) => {
+                    assert!(!output.status.success(), "{mode} {source}");
+                    assert!(
+                        stderr(&output).contains(message),
+                        "{mode} {source}: {}",
+                        stderr(&output)
+                    );
+                },
+                | None => {
+                    succeeds(&output);
+                    assert_eq!(stderr(&output), "", "{mode} {source}");
+                },
+            }
+        }
+    }
+
+    /// The interpreter binds an `ifunc` as the dynamic linker binds one in
+    /// an executable GNU ld links, a weak one too: a pointer to it in
+    /// initialized data holds its choice's address, while code that takes
+    /// its address gets one of its own; a resolver may choose none. Clang
+    /// prints `42 1 0` and `1`, as GCC does (which refuses a weak `ifunc`).
+    #[test]
+    fn interpreted_ifuncs_bind_as_gnu_ld_links_them() {
+        let directory = Directory::new();
+        directory.write(
+            "a.c",
+            "int printf(const char *, ...);\nstatic int impl(void) { return 42; }\nstatic int \
+             (*r(void))(void) { return impl; }\nint f(void) __attribute__((ifunc(\"r\")));\nint \
+             w(void) __attribute__((weak, ifunc(\"r\")));\nint (*p)(void) = f;\nint (*q)(void) = \
+             w;\nint main(void) { printf(\"%d %d %d\\n\", q(), p == impl, (int (*)(void))f == \
+             impl); }\n",
+        );
+        directory.write(
+            "n.c",
+            "int printf(const char *, ...);\nstatic int (*r(void))(void) { return 0; }\nint \
+             f(void) __attribute__((ifunc(\"r\")));\nint (*volatile p)(void) = f;\nint main(void) \
+             { printf(\"%d\\n\", p == 0); }\n",
+        );
+        // Known differences (`language-standards.md`): the interpreter
+        // runs a resolver once per indirect function, where an executable
+        // GNU ld links runs it once per data relocation as well (GCC prints
+        // `3 2`); and an alias of an indirect function is a symbol of its
+        // own, so `f == g` is 0 here, as with Clang, where GCC gives 1.
+        directory.write(
+            "r.c",
+            "int printf(const char *, ...);\nstatic int count;\nstatic int one(void) { return 1; \
+             }\nstatic int two(void) { return 2; }\ntypedef int (*F)(void);\nstatic F \
+             resolver(void) { return ++count == 1 ? one : two; }\nint f(void) \
+             __attribute__((ifunc(\"resolver\")));\nF volatile p = f, q = f;\nint main(void) { \
+             printf(\"%d %d\\n\", p() + q(), count); }\n",
+        );
+        directory.write(
+            "e.c",
+            "static int impl(void) { return 7; }\nstatic int (*resolve(void))(void) { return \
+             impl; }\nint f(void) __attribute__((ifunc(\"resolve\")));\nint g(void) \
+             __attribute__((alias(\"f\")));\nint main(void) { return f == g; }\n",
+        );
+        for identity in ["--compiler-identity=gcc", "--compiler-identity=clang"] {
+            let output = directory.bcc(
+                "",
+                &[
+                    "--target=x86_64-unknown-linux-gnu",
+                    identity,
+                    "--interpret",
+                    "e.c",
+                ],
+            );
+            assert_eq!(
+                output.status.code(),
+                Some(0),
+                "{identity}: {}",
+                stderr(&output)
+            );
+            for (source, expected) in [("a.c", "42 1 0\n"), ("n.c", "1\n"), ("r.c", "2 1\n")] {
+                let output = directory.bcc(
+                    "",
+                    &[
+                        "--target=x86_64-unknown-linux-gnu",
+                        identity,
+                        "--interpret",
+                        source,
+                    ],
+                );
+                assert_eq!(
+                    (output.status.code(), stdout(&output).as_str()),
+                    (Some(0), expected),
+                    "{identity} {source}: {}",
+                    stderr(&output)
+                );
+            }
+        }
+    }
+
     /// `ifunc`: a resolver chooses the definition when the program loads.
     #[cfg(target_os = "linux")]
     #[test]
@@ -2233,12 +2605,22 @@ mod tests {
              (*p)(void) = f;\n    return f() + s() + p() == 6 ? 0 : 1;\n}\n",
         );
         for mode in ["--gcc-mode", "--clang-mode"] {
-            for optimization in ["-O0", "-O2"] {
-                let args = [optimization, "a.c", "-o", "a"];
-                succeeds(&directory.bcc(mode, &args));
-                let run = Command::new(directory.path("a")).status().unwrap();
-                assert_eq!(run.code(), Some(0), "{mode} {optimization}");
+            for backend in ["--backend=llvm", "--backend=native"] {
+                for optimization in ["-O0", "-O2"] {
+                    let args = ["-Xbcc", backend, optimization, "a.c", "-o", "a"];
+                    succeeds(&directory.bcc(mode, &args));
+                    let run = Command::new(directory.path("a")).status().unwrap();
+                    assert_eq!(run.code(), Some(0), "{mode} {backend} {optimization}");
+                }
             }
+            // The interpreter runs each resolver once before the program.
+            let identity = if mode == "--gcc-mode" {
+                "--compiler-identity=gcc"
+            } else {
+                "--compiler-identity=clang"
+            };
+            let output = directory.bcc("", &[identity, "--interpret", "a.c"]);
+            assert_eq!(output.status.code(), Some(0), "{mode}: {}", stderr(&output));
             for (source, why) in [
                 (
                     "int f(void) __attribute__((ifunc(\"r\")));\n",

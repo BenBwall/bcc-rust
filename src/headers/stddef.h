@@ -3,11 +3,13 @@
    __need_ macro defined it provides only the requested subset, the protocol
    C library headers such as glibc's use; otherwise it provides everything.
    Each type has the conventional guard, so a C library's own definition is
-   kept. */
+   kept. Only Clang's header knows __need_unreachable: GCC's ignores it and
+   leaves it defined. */
 #if !defined(__need_ptrdiff_t) && !defined(__need_size_t) &&                  \
     !defined(__need_rsize_t) && !defined(__need_wchar_t) &&                   \
     !defined(__need_NULL) && !defined(__need_max_align_t) &&                   \
-    !defined(__need_offsetof) && !defined(__need_wint_t)
+    !defined(__need_offsetof) && !defined(__need_wint_t) &&                    \
+    (!defined(__need_unreachable) || !defined(__clang__))
 #define __need_ptrdiff_t
 #define __need_size_t
 #ifdef __STDC_WANT_LIB_EXT1__
@@ -26,6 +28,13 @@
 #endif
 #endif
 #define __need_offsetof
+/* C23 §7.21.1 (p. 315; PDF p. 328): GCC defines it after C17, Clang from
+   C23. */
+#ifdef __STDC_VERSION__
+#if __STDC_VERSION__ > 201710L
+#define __BCC_NEED_UNREACHABLE
+#endif
+#endif
 #define __BCC_STDDEF_H
 #endif
 #ifdef __need_ptrdiff_t
@@ -92,4 +101,20 @@ typedef struct { long long __integer; long double __floating; } max_align_t;
 typedef __WINT_TYPE__ wint_t;
 #endif
 #undef __need_wint_t
+#endif
+#if defined(__need_unreachable) && defined(__clang__)
+#define __BCC_NEED_UNREACHABLE
+#undef __need_unreachable
+#endif
+/* As each compiler spells it; a definition made first is kept, as in
+   Clang. */
+#ifdef __BCC_NEED_UNREACHABLE
+#ifndef unreachable
+#ifdef __clang__
+#define unreachable() __builtin_unreachable()
+#else
+#define unreachable() (__builtin_unreachable ())
+#endif
+#endif
+#undef __BCC_NEED_UNREACHABLE
 #endif

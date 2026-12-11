@@ -274,7 +274,6 @@ mod tests {
         for (mode, source) in [
             ("c99", "const char *p=u8\"x\";\nint following;\n"),
             ("c17", "int n=0b10;\nint following;\n"),
-            ("c17", "int n=7uwb;\nint following;\n"),
             ("c23", "int n=0o7;\nint following;\n"),
         ] {
             let flag = format!("-std={mode}");
@@ -285,6 +284,15 @@ mod tests {
                 "{mode}: {tree}"
             );
         }
+        // `wb` before C23 is a reported C23 extension, as `_BitInt` is.
+        let output = run(&["-std=c17"], "int n=7uwb;\nint following;\n");
+        let tree = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            tree.contains("warning: '_BitInt literal suffix' is a C23 extension")
+                && !tree.contains("error:")
+                && tree.contains("declarator following"),
+            "{tree}"
+        );
     }
 
     #[test]

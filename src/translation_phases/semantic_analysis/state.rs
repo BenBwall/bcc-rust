@@ -121,6 +121,7 @@ impl<'c, 'tu, 's> Analyzer<'c, 'tu, 's> {
             bound_origins: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             bound_expression_starts: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             member_bounds: ArenaVec::new_in(scratch),
+            layouts: super::bound_sites::UnevaluatedLayouts::new(tu, scratch),
             bound_scopes: ArenaVec::new_in(scratch),
             next_parameter: 0,
             function_controls: ArenaMap::with_hasher_in(FxBuildHasher, scratch),

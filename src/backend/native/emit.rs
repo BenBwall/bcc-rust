@@ -1526,11 +1526,15 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
     }
 
     /// Each alias as `name = target`, with its binding and, for a function,
-    /// its symbol type.
+    /// its symbol type. A GNU indirect function is written the same way,
+    /// naming its resolver, with the type `@gnu_indirect_function`
+    /// (`STT_GNU_IFUNC`), as GCC and Clang write it; only ELF targets have
+    /// one ([`super::support::check_module`]).
+    /// GNU extension: GCC manual, "Common Function Attributes", ifunc.
     fn aliases(&mut self) -> fmt::Result {
         let module = self.module;
         let functions = module.functions().filter_map(|(_, function)| {
-            let target = function.attributes.alias?;
+            let target = function.attributes.alias.or(function.attributes.ifunc)?;
             Some((
                 function.name,
                 function.linkage,
@@ -1556,7 +1560,12 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
             }
             self.binding(name, linkage, attributes.visibility)?;
             if function && self.elf {
-                writeln!(self.out, "\t.type\t{name},@function")?;
+                let kind = if attributes.ifunc.is_some() {
+                    "@gnu_indirect_function"
+                } else {
+                    "@function"
+                };
+                writeln!(self.out, "\t.type\t{name},{kind}")?;
             }
             writeln!(self.out, "{name} = {}", Name(module.symbol_name(target)))?;
         }

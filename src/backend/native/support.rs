@@ -105,6 +105,12 @@ pub(super) fn check_module<'m>(
         {
             return Err(refuse(Some(function.name), Construct::RuntimeName(name)));
         }
+        // COFF has no symbol the loader resolves by calling a function.
+        if function.attributes.ifunc.is_some()
+            && matches!(target, Target::WindowsGnu | Target::WindowsMsvc)
+        {
+            return Err(refuse(Some(function.name), Construct::IndirectFunction));
+        }
     }
     for (id, global) in module.globals() {
         if !plain_symbol(global.name) {
@@ -486,6 +492,10 @@ pub(crate) enum Construct {
     /// A GNU nested function's static chain on `x86_64-pc-windows-msvc`,
     /// whose stack probe `__chkstk` clobbers the `%r10` it arrives in.
     StaticChain,
+    /// A GNU indirect function (`ifunc`) on a target whose object format
+    /// has none (COFF).
+    /// GNU extension: GCC manual, "Common Function Attributes", ifunc.
+    IndirectFunction,
 }
 
 impl fmt::Display for Unsupported<'_> {
@@ -534,6 +544,8 @@ impl fmt::Display for Unsupported<'_> {
             )?,
             | Construct::StaticChain =>
                 write!(f, "the static chain of a nested function on MSVC targets")?,
+            | Construct::IndirectFunction =>
+                write!(f, "an `ifunc` indirect function on a non-ELF target")?,
         }
         if let Some(function) = self.function {
             write!(f, " (in @{function})")?;

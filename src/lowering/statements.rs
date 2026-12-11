@@ -81,8 +81,34 @@ use crate::{
 };
 
 impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
-    /// Lowers one statement by pushing its parts.
+    /// Lowers one statement by pushing its parts, after the layouts of the
+    /// records it defines where no evaluation reaches them.
     pub(super) fn statement(
+        &mut self,
+        statement: &'tu Statement<'tu>,
+        mode: StatementMode,
+    ) -> Result<(), LoweringError> {
+        self.statement_parts(statement, mode)?;
+        let elided = self
+            .unit
+            .sema
+            .control
+            .statement(statement)
+            .is_none_or(|control| control.elided);
+        if !elided {
+            let mut tasks = ArenaVec::new_in(self.scratch);
+            self.prepare_hoisted_layouts(
+                std::ptr::from_ref(statement).addr(),
+                &mut tasks,
+                statement.source_vectors,
+            )?;
+            self.push_all(&tasks);
+        }
+        Ok(())
+    }
+
+    /// Pushes the parts of one statement.
+    fn statement_parts(
         &mut self,
         statement: &'tu Statement<'tu>,
         mode: StatementMode,
@@ -973,6 +999,11 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                     declaration.source_vectors,
                 )
             })?;
+        self.prepare_hoisted_layouts(
+            std::ptr::from_ref(declaration).addr(),
+            &mut tasks,
+            declaration.source_vectors,
+        )?;
         Self::prepare_site_tasks(site, &mut tasks);
         self.prepare_bound_tasks(site.bounds, &mut tasks, declaration.source_vectors)?;
         for init in declaration.init_declarators {

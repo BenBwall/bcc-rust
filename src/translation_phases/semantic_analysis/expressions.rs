@@ -413,7 +413,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     self.check_conditional_warnings(e, c);
                 }
             },
-            | E::SizeofType(name) | E::AlignofType(name) => info = self.sizeof_type_result(e, name),
+            | E::SizeofType(name) | E::AlignofType(name) => {
+                info = self.sizeof_type_result(e, name);
+                // GNU: a record the operand defines is laid out all the same.
+                if info.ice || matches!(e.kind, E::AlignofType(_)) {
+                    self.unevaluated_layouts(std::ptr::from_ref(e).addr());
+                }
+            },
             | E::SizeofExpr(operand) | E::AlignofExpr(operand) => {
                 let operand_syntax = operand;
                 let operand = self.expression_info(operand);
@@ -441,6 +447,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     && let Some(integer) = info.integer.as_mut()
                 {
                     integer.value = i128::from(alignment);
+                }
+                if info.ice || matches!(e.kind, E::AlignofExpr(_)) {
+                    self.unevaluated_layouts(std::ptr::from_ref(e).addr());
                 }
                 if matches!(e.kind, E::SizeofExpr(_)) {
                     _ = self.size_query_sites.insert(

@@ -18,6 +18,7 @@ use super::{
         Limits,
         Termination,
     },
+    startup::IndirectRelocation,
     trap::{
         EntryError,
         Fault,
@@ -114,6 +115,8 @@ pub(super) enum HostCaller {
     Entry,
     /// The startup code that runs constructors.
     Constructors,
+    /// The dynamic linker, calling a GNU indirect function's resolver.
+    Loader,
     /// The exit code that runs destructors.
     Destructors,
     /// `exit`, calling an `atexit` handler.
@@ -251,15 +254,20 @@ impl<'m, 'ir> Machine<'m, 'ir, '_> {
         // indirect call through a compatible type would: `int f()` may alias
         // `int g(void)`. A weak declaration nothing defines has the null
         // address, and calling it is undefined.
-        // GNU extension: GCC manual, "Common Function Attributes", alias/weak.
+        // A GNU indirect function runs what its resolver chose, likewise.
+        // GNU extension: GCC manual, "Common Function Attributes",
+        // alias/weak/ifunc.
         // C99: §6.5.2.2p9, p. 72; PDF p. 84; §6.7.5.3p15, pp. 119-120;
         // PDF pp. 131-132.
-        let target = self.module.function_definition(func);
+        let target = self.definition(func);
         if target != func && !self.admits(body, target, signature, args) {
             return Err(UbKind::SignatureMismatch.into());
         }
         let func = target;
-        if self.functions[func.index()].provenance.is_none() {
+        // An indirect function whose resolver chose nothing, or has not run.
+        if self.functions[func.index()].provenance.is_none()
+            || self.module.function(func).attributes.ifunc.is_some()
+        {
             return Err(UbKind::CallThroughNonFunction.into());
         }
         let callee = self.module.function(func);
@@ -374,7 +382,16 @@ impl<'m, 'ir> Machine<'m, 'ir, '_> {
             return Ok((func, Some(chain)));
         }
         let func = self.memory.function_at(pointer)?;
-        Ok((self.module.function_definition(func), None))
+        Ok((self.definition(func), None))
+    }
+
+    /// The function a call to `func` runs: the definition an alias names,
+    /// or the function an indirect function's resolver chose, once it has
+    /// run; else `func` itself.
+    /// GNU extension: GCC manual, "Common Function Attributes", alias/ifunc.
+    pub(super) fn definition(&self, func: FuncId) -> FuncId {
+        let func = self.module.function_definition(func);
+        self.indirect[func.index()].unwrap_or(func)
     }
 
     pub(super) fn check_arguments(&self, signature: Signature<'_>) -> Result<(), Fault> {
@@ -803,8 +820,10 @@ impl<'m, 'ir, 'a> Machine<'m, 'ir, 'a> {
         let mut memory = Memory::new(arena, limits.max_object_size);
         let mut functions = ArenaVec::new_in(arena);
         for (func, function) in module.functions() {
+            // A weak indirect function is defined by its resolver.
             let unresolved = function.linkage == Linkage::Weak
                 && function.body.is_none()
+                && function.attributes.ifunc.is_none()
                 && !host.provides(function.name);
             let pointer = if function.attributes.alias.is_some() || unresolved {
                 Pointer::NULL
@@ -933,6 +952,7 @@ impl<'m, 'ir, 'a> Machine<'m, 'ir, 'a> {
         for (id, _) in module.globals() {
             globals[id.index()] = globals[module.global_definition(id).index()];
         }
+        let mut ifunc_relocs = ArenaVec::new_in(arena);
         for ((_, global), &pointer) in module.globals().zip(&globals) {
             if global.init.is_none() {
                 continue;
@@ -944,7 +964,18 @@ impl<'m, 'ir, 'a> Machine<'m, 'ir, 'a> {
             memory.initialize(pointer, bytes);
             for relocation in relocations {
                 let target: Pointer = match relocation.target {
-                    | RelocationTarget::Symbol(Symbol::Function(func)) => functions[func.index()],
+                    | RelocationTarget::Symbol(Symbol::Function(func)) => {
+                        let definition = module.function_definition(func);
+                        if module.function(definition).attributes.ifunc.is_some() {
+                            ifunc_relocs.push(IndirectRelocation {
+                                func:   definition,
+                                object: pointer,
+                                offset: relocation.offset,
+                                addend: relocation.addend,
+                            });
+                        }
+                        functions[func.index()]
+                    },
                     | RelocationTarget::Symbol(Symbol::Global(global)) => globals[global.index()],
                     | RelocationTarget::Label { func, label } => {
                         let base = labels[func.index()].expect("a labeled function");
@@ -994,6 +1025,12 @@ impl<'m, 'ir, 'a> Machine<'m, 'ir, 'a> {
             argument_types: ArenaVec::new_in(arena),
             pending_chain: None,
             host_varargs: ArenaVec::new_in(arena),
+            indirect: {
+                let mut indirect = ArenaVec::with_capacity_in(functions.len(), arena);
+                indirect.resize(functions.len(), None);
+                indirect
+            },
+            ifunc_relocs,
             functions,
             call_sites,
             labels,

@@ -58,6 +58,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if matches!(e.kind, E::SizeofExpr(_) | E::SizeofType(_)) {
             self.enter_sizeof(e);
         }
+        if matches!(
+            e.kind,
+            E::SizeofExpr(_) | E::SizeofType(_) | E::AlignofExpr(_) | E::AlignofType(_)
+        ) {
+            self.note_operand_start(std::ptr::from_ref(e).addr());
+        }
         if matches!(e.kind, E::AlignofExpr(_) | E::AlignofType(_)) {
             self.enter_reference_context(None);
         }
@@ -351,6 +357,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
 
         use super::statements::StatementWork as W;
         self.taint(s.recovered);
+        // A compound statement's own statements and declarations take the
+        // record layouts no evaluation reaches (`bound_sites.rs`).
+        if !matches!(s.kind, S::Compound { .. }) {
+            self.begin_layout_target(std::ptr::from_ref(s).addr());
+        }
         let value_statement = self
             .functions
             .emission

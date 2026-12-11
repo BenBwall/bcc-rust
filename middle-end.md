@@ -3822,7 +3822,31 @@ its members' sizes, and arrays of the record multiply them as for a VLA.
 Formulas are built on demand with an explicit stack, since a record may be
 interned before the member types it needs. The bounds in a record's member
 list are evaluated by the declaration or type name that defines it, once
-for all its declarators, as GCC does.
+for all its declarators, as GCC does, before the bounds of any declarator
+around the record and in the order they are written (`sizeof (struct { char
+a[f ()]; }[g ()])` calls `f` first): a type name where its expression is
+evaluated (a compound literal or cast in a `sizeof` operand too, and a
+`sizeof` of the record's type), and a parameter's type on entry to its
+function, with the parameter, rather than by the function definition's
+definer (GCC 15; GCC 13 stops with an internal error for a nested
+function's, PR c/106465). A type name in a member's type is part of the
+record's layout where that type has variable size (`struct { typeof
+(char[f ()]) a; }`), as GCC has it; `typeof (char (*)[f ()])` there is not.
+Where no evaluation reaches the record's definition, in the operand of a
+constant `sizeof`, of `_Alignof`, of a `typeof` that is not variably modified,
+or in a prototype's parameter, GCC still lays it out, as a statement before
+the statement or declaration it is written in (`finish_struct` adds a
+`DECL_EXPR`), and so does bcc (`RecordLayouts`): `sizeof (struct { char
+a[f ()]; } *)` calls `f`, and `void g (struct { char a[f ()]; } (*)[h ()]);`
+calls `f` but not `h`. A bound there that reads one of the prototype's own
+parameters has no value, so that is refused by name. Known differences: the
+bounds of one declarator's dimensions are evaluated outermost first, where
+GCC evaluates the innermost first (`sizeof (struct { char a[f (1)]; }[f (2)]
+[f (3)])` calls 1, 2, 3 in bcc and 1, 3, 2 in GCC; C leaves the order
+unspecified); and a record defined where evaluation is skipped at run time,
+as in `0 && sizeof (struct { char a[f ()]; })` or the arm a constant `?:`
+does not take, is laid out only if that evaluation happens, where GCC lays
+it out before the statement.
 
 Lowering follows the formulas: an automatic object of such a type is a
 dynamic allocation released like a VLA's, a member's address adds its

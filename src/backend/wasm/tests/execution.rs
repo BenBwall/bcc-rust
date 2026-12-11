@@ -839,3 +839,24 @@ fn machine_entries_are_refused_by_name() {
         assert!(error.contains(name), "{error}");
     }
 }
+
+/// WebAssembly has no loader to call a GNU indirect function's resolver,
+/// so the back end refuses one by name.
+#[test]
+fn indirect_functions_are_refused_by_name() {
+    let text = "abi lowered\nfunction @impl() -> i32 internal {\nblock0:\n    v0 = iconst.i32 \
+                42\n    return v0\n}\n\nfunction @resolve() -> ptr internal {\nblock0:\n    v0 = \
+                func_addr @impl\n    return v0\n}\n\nfunction @magic() -> i32 external ifunc \
+                @resolve\n";
+    let arena = Bump::new();
+    let module = crate::ir::parse_module(&arena, text).unwrap();
+    let code = CodeOptions::default();
+    let error = super::super::compile(&[&module], 1, Target::Wasm32Wasi, code, &arena)
+        .err()
+        .expect("the module must be refused")
+        .to_string();
+    assert!(
+        error.contains("ifunc") && error.contains("magic"),
+        "{error}"
+    );
+}

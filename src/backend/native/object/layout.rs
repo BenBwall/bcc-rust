@@ -6,6 +6,7 @@ use super::{
     Object,
     Reloc,
     Result,
+    STT_GNU_IFUNC,
     Section,
     Symbol,
     encoder,
@@ -315,7 +316,13 @@ impl<'a> Object<'a> {
         if let Some(name) = expression.symbol {
             let id = self.symbol(name);
             let symbol = self.symbols[id];
-            if symbol.binding == 0 && symbol.section.is_some() && matches!(kind, 9 | 41 | 42) {
+            // An internal indirect function's GOT entry holds the
+            // resolver's choice, which the linker relocates by the symbol.
+            if symbol.binding == 0
+                && symbol.section.is_some()
+                && symbol.kind != STT_GNU_IFUNC
+                && matches!(kind, 9 | 41 | 42)
+            {
                 return Err(Error("unsupported GOT reference to local symbol"));
             }
             if matches!(kind, 19..=23) {
@@ -456,11 +463,12 @@ fn padding(offset: u64, align: u64, max: u64) -> u64 {
 
 // COFF function-typed and weak symbols retain linker fixups even within a
 // section; ordinary labels (including globals) can be resolved by the
-// assembler.
+// assembler. On ELF only local symbols can, but not an indirect function,
+// whose address is its resolver's choice.
 fn resolvable(coff: bool, symbol: Symbol<'_>) -> bool {
     if coff {
         symbol.binding != 2 && symbol.kind != 2
     } else {
-        symbol.binding == 0
+        symbol.binding == 0 && symbol.kind != STT_GNU_IFUNC
     }
 }

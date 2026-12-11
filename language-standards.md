@@ -557,7 +557,7 @@ still follows the configured extension policy.
 | `limits.h` | Target-derived signed/unsigned limits; long-long limits from C99 onward. `CHAR_MIN` and `CHAR_MAX` are `0` and `UCHAR_MAX` when `__CHAR_UNSIGNED__` is defined (`-funsigned-char`), as in Clang's header. Hosted, it first reads the C library's `<limits.h>` for its POSIX and other additions, defining `_GCC_LIMITS_H_` in GNU modes so glibc does not look for GCC's header, then replaces the integer limits with the target's, as Clang does. `MB_LEN_MAX` is defined only if the C library did not (glibc 16, musl 4, MSVC 5); the fallback is `4`, since bcc's literals are UTF-8 and 4 bytes cover every stateless encoding. Clang's fallback is `1`. |
 | `stdarg.h` | `va_list` and the four `va_*` macros in every mode, plus GNU `__gnuc_va_list` and `__va_copy`. After C17 `va_start` takes only the list and leaves any further arguments unevaluated (C23 §7.16.1.4), as GCC 15's and Clang's headers define it; under the Clang identities a third argument is an error, as Clang's builtin takes at most two. Like Clang's, it may be included repeatedly; `__need___va_list`, `__need_va_list`, `__need_va_arg`, `__need___va_copy` and `__need_va_copy` request one part, and each part keeps its conventional guard (`__GNUC_VA_LIST`, `_VA_LIST`). The intrinsic type is an array of one opaque 24-byte, 8-aligned SysV record on Linux, and `char *` on Windows. |
 | `stdbool.h` | `__bool_true_false_are_defined`; `bool`, `true`, `false` macros before C23. C23 uses language keywords. |
-| `stddef.h` | `size_t`, `ptrdiff_t`, `wchar_t`, `NULL`, `offsetof`; C11 adds `max_align_t`, and `__STDC_WANT_LIB_EXT1__` adds `rsize_t`. Like Clang's, it may be included repeatedly: `__need_size_t`, `__need_ptrdiff_t`, `__need_wchar_t`, `__need_NULL`, `__need_wint_t`, `__need_rsize_t`, `__need_max_align_t` and `__need_offsetof` request one part, as glibc's headers do. Each type keeps its conventional guard (`_SIZE_T`, `_PTRDIFF_T`, `_WCHAR_T`, `_WINT_T`, `_RSIZE_T`), so a definition the C library made first is kept; a requested `NULL` is always restored to `((void *)0)`. As in Clang, `_MSC_EXTENSIONS` also defines vcruntime.h's `_WCHAR_T_DEFINED` guard with `wchar_t`, and `max_align_t` is `double` on the MSVC target (`_M_X64` without `__MINGW32__`), otherwise the GCC-style record, independently of MSVC extension flags. |
+| `stddef.h` | `size_t`, `ptrdiff_t`, `wchar_t`, `NULL`, `offsetof`; C11 adds `max_align_t`, `__STDC_WANT_LIB_EXT1__` adds `rsize_t`, and after C17 C23's `unreachable()` (§7.21.1) is `__builtin_unreachable()` under the Clang identities and GCC's `(__builtin_unreachable ())` otherwise, unless already defined. C23's `nullptr_t` is not defined yet. Like Clang's, it may be included repeatedly: `__need_size_t`, `__need_ptrdiff_t`, `__need_wchar_t`, `__need_NULL`, `__need_wint_t`, `__need_rsize_t`, `__need_max_align_t` and `__need_offsetof` request one part, as glibc's headers do, and under the Clang identities `__need_unreachable` too (GCC's header knows no such request: it gives the whole header and leaves the macro defined). Each type keeps its conventional guard (`_SIZE_T`, `_PTRDIFF_T`, `_WCHAR_T`, `_WINT_T`, `_RSIZE_T`), so a definition the C library made first is kept; a requested `NULL` is always restored to `((void *)0)`. As in Clang, `_MSC_EXTENSIONS` also defines vcruntime.h's `_WCHAR_T_DEFINED` guard with `wchar_t`, and `max_align_t` is `double` on the MSVC target (`_M_X64` without `__MINGW32__`), otherwise the GCC-style record, independently of MSVC extension flags. |
 | `stdint.h` | All 8/16/32/64 exact, least and fast types, pointer and maximum types, corresponding limits and constant macros; `SIG_ATOMIC`, `SIZE`, `PTRDIFF`, `WCHAR`, `WINT` limits. Hosted, a C library `<stdint.h>` replaces all of these, as with Clang. |
 | `stdalign.h` | Like Clang: `alignas`, `alignof`, and the two indicator macros when `__STDC_VERSION__` exists and precedes C23; empty in C89 and C23/C2y. |
 | `stdatomic.h` | C11 atomic typedefs, `memory_order`, `atomic_flag`, initialization, fences, lock-free queries and all generic operation macros. Hosted, it defers to a following system header except with `_MSC_VER` in C mode, matching the pinned Clang resource header. C17 marks `ATOMIC_VAR_INIT` deprecated through `#pragma clang deprecated`; `_CLANG_DISABLE_CRT_DEPRECATION_WARNINGS` suppresses that marker. C23 removes `ATOMIC_VAR_INIT` and adds `atomic_char8_t` and `ATOMIC_CHAR8_T_LOCK_FREE`. No `__STDC_NO_ATOMICS__` is defined or interpreted, as in Clang. |
@@ -1506,8 +1506,20 @@ prefixes from C11, and under the GCC identity from gnu99 too, as GCC does
 (where it also defines `__STDC_UTF_16__` and `__STDC_UTF_32__`), and `u8`
 character prefixes from C23. Earlier modes keep the identifier followed by a
 literal. C23 digit separators are part of pp-numbers
-and must lie between digits of the constant's radix. C23 binary constants,
+and must lie between digits of the constant's radix. As C23 §6.4.8's grammar
+reads, an `e`, `E`, `p` or `P` right after a separator takes no sign, so
+`0x0'e-0xe` is `0x0'e`, `-`, `0xe`, as GCC and Clang lex it, while `0xe-0xe`
+and `1'2e+1` are one pp-number each. `##` takes a sign onto a number by the
+same rule, so `0x0'e ## -` is an invalid paste, as GCC and Clang report it.
+A universal character name whose spelling ends in `E`, `e` or `P` continues a
+pp-number with a sign under GCC's rules, which read the spelling's last byte
+(`1\u00cE+1` is one pp-number and `1\u00cE ## +` a valid paste), and not
+under Clang's, which read the character. C23 binary constants,
 `wb`/`uwb` suffixes and C2y `0o`/`0O` octal prefixes convert to typed values.
+Before C23, `wb` and `uwb` are a reported C23 extension, as `_BitInt` is: under
+Clang's rules a warning by default (`'_BitInt' suffix for literals is a C23
+extension [-Wc23-extensions]`), under GCC's one `-pedantic` reports (`ISO C
+does not support literal 'wb' suffixes before C23 [-Wpedantic]`).
 Suffix recognition follows the mode gates for pasted tokens too. GNU binary
 constants before C23 report the C23 origin. GNU imaginary `i`/`j` suffixes keep
 the real component's precision and signedness, in either order with ordinary
@@ -3103,6 +3115,14 @@ follow bundled Clang, including its MinGW/MSVC alignment difference.
 GNU `aligned` uses semantic integer constant evaluation; `vector_size` retains
 its token reducer. C11 §6.7.5p4,p6 combines multiple `_Alignas` requests before
 checking natural alignment, including runtime-sized arrays and VLA typedefs.
+In a declaration that declares no object (`_Alignas (0) struct s;`), the
+operand is checked as each compiler checks it (an incomplete structure, union
+or enumeration is an error for both; GCC also rejects an array of unknown size,
+`_Alignas (int[]) struct t;`, and an expression that is no valid alignment,
+which Clang does not read), and then, where the declaration
+declares a tag, the specifier is ignored with a warning: GCC's `useless
+'_Alignas' in empty declaration`, in no group, and Clang's `'_Alignas'
+attribute ignored [-Wignored-attributes]`.
 See [the semantic repair record](semantic-analysis.md#pr-42-round-1-layout-and-alignment-repairs-2026-10-13)
 and [GCC's packed/aligned sections](https://gcc.gnu.org/onlinedocs/gcc/Common-Attributes.html).
 
@@ -3237,7 +3257,8 @@ Implemented meanings, with Clang's applicability diagnostics:
 | Calling conventions | `cdecl`, `regparm`: the x86-64 C convention. `stdcall`, `fastcall`, `thiscall`: accepted on Windows, warning elsewhere; `pascal`: warning everywhere (as Clang). `ms_abi` on Windows and `sysv_abi` on Linux are the default; the opposite one, `vectorcall` (and the `__vectorcall` keyword), `regcall`, `preserve_*`, `swift*`, `intel_ocl_bicc`, `no_callee_saved_registers` and the other non-x86 conventions are refused |
 | Implemented (x86 code features) | `target("...")` on functions: features (`avx2`, `no-avx`, ...), `arch=` and `tune=`, below |
 | Machine entries (Linux targets; refused by lowering on the others) | `interrupt` (handlers, below), `no_caller_saved_registers`, and under GCC's identity `naked` |
-| Refused by lowering (dropping would change behavior) | `ifunc`, `weakref`, `naked` under Clang's identity, `cpu_dispatch`, `cpu_specific`, `target_version`, `address_space`, Swift ABI parameter attributes, `internal_linkage` |
+| Implemented (GNU indirect functions, glibc targets) | `ifunc("resolver")` on a function declaration: the LLVM back end emits an LLVM `ifunc`; the native back end writes the symbol as its resolver with the type `@gnu_indirect_function` (`STT_GNU_IFUNC`) in the listing and the direct ELF encoder, keeps every reference to it a relocation against that symbol and reaches it through the GOT and PLT in `-fpic`/`-fPIC` code, for executables and shared libraries; the interpreter runs each resolver once before the constructors and binds the function to its result as GNU ld links an executable: a pointer to the function in initialized data takes the chosen function's address, while code that takes its address gets one of the function's own, and a null result traps only when the function is called. An alias of an indirect function, directly or through other aliases, weak or not, is another indirect function on the same resolver, as GCC and Clang emit it. An `ifunc` whose resolver is itself an indirect function is an error under Clang's identity (`ifunc must point to a defined function`); under GCC's that function is the resolver, so its type must return a pointer. Known differences: the interpreter runs a resolver once per indirect function, where an executable GNU ld links runs it once per data relocation too (`int (*p)(void) = f, (*q)(void) = f;` calls it three times there); and an alias `g` of an indirect function `f` is a symbol of its own, so `f == g` is 0 in the interpreter and native code, as with Clang, where GCC (and bcc's LLVM arm) give 1. The native back end refuses it by name on COFF and the WebAssembly back end on wasm, where the attribute is unknown anyway |
+| Refused by lowering (dropping would change behavior) | `weakref`, `naked` under Clang's identity, `cpu_dispatch`, `cpu_specific`, `target_version`, `address_space`, Swift ABI parameter attributes, `internal_linkage` |
 | Dropped with a warning | `common` (bcc emits ordinary definitions), `target("default")` (the multiversioning default), `target_clones` (the default version runs), `weak_import` (still weak where the dead-code model folds), `copy` |
 | Supported | `dllimport` and `dllexport`: Clang's diagnostics, `__imp_name` references, export directives, and inline-body retention with COMDAT linkage |
 | Accepted, nothing to honor | hints, diagnostics and optimization promises: `access`, `alloc_align`, `alloc_size`, `artificial`, `assume`, `assume_aligned`, `cold`, `const`, `counted_by`, `deprecated`, `designated_init`, `fallthrough`, `flag_enum`, `flatten`, `format`, `format_arg`, `hot`, `leaf`, `malloc`, `maybe_unused`, `may_alias` (no type-based alias analysis), `musttail`, `no_*` instrumentation and sanitizer controls (`no_sanitize` and its spellings keep a function out of the sanitizers bcc has), `noclone`, `nocommon`, `nonstring`, `noreturn` (its only effect is on which code counts as emitted; see `semantic-analysis.md`), `nothrow`, `optimize`, `pure`, `retain`, `returns_nonnull` (which `-fsanitize=returns-nonnull-attribute` checks), `sentinel`, `simd`, `tls_model`, `unused`, `warn_unused_result`, the thread-safety capability attributes, and the C23 standard attributes; see the catalog for the full list |
@@ -3742,6 +3763,10 @@ number from 2147483648 to 4294967295 are reported only under `-pedantic`, as
 Clang reports them. The line number applies, as in Clang, and a later line
 past 4294967295 wraps to 0; a larger `#line` number is an error and is
 ignored (C99 §6.10.4p3, p. 158; PDF p. 170, leaves these values undefined).
+Under the Clang identities a nonzero line number written with a leading zero,
+with or without digit separators, draws Clang's ungrouped warning `#line
+directive interprets number as decimal, not octal` (`GNU line marker directive
+...` for a line marker); GCC says nothing.
 
 
 ## C type-safety permerrors (2026-11-02)

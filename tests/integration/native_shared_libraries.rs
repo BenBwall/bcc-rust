@@ -190,6 +190,105 @@ int main(void) {
         drop(std::fs::remove_dir_all(&directory));
     }
 
+    /// GNU indirect functions, external and internal, that the resolver
+    /// binds to `two`: called directly, through a pointer the code takes and
+    /// through pointers the library's data holds.
+    /// GNU extension: GCC manual, "Common Function Attributes", ifunc.
+    const IFUNC_LIBRARY: &str = r#"
+static int one(void) { return 1; }
+static int two(void) { return 2; }
+int choice = 2;
+static int (*resolve(void))(void) { return choice == 2 ? two : one; }
+int pick(void) __attribute__((ifunc("resolve")));
+static int local_pick(void) __attribute__((ifunc("resolve")));
+int (*pick_pointer)(void) = pick;
+int (*local_pointer)(void) = local_pick;
+int call_all(void) {
+    int (*p)(void) = local_pick;
+    return pick() * 1000 + local_pick() * 100 + p() * 10 + pick_pointer() + local_pointer();
+}
+"#;
+
+    /// Calls the library's indirect function through `dlsym`, and the
+    /// function that calls it every way.
+    const IFUNC_HOST: &str = r#"
+void *dlopen(const char *, int);
+void *dlsym(void *, const char *);
+char *dlerror(void);
+int printf(const char *, ...);
+int main(int argc, char **argv) {
+    void *library = dlopen(argv[1], 2);
+    if (!library) {
+        printf("%s\n", dlerror());
+        return 2;
+    }
+    int (*call_all)(void) = (int (*)(void))dlsym(library, "call_all");
+    int (*pick)(void) = (int (*)(void))dlsym(library, "pick");
+    printf("%d %d\n", call_all(), pick());
+    return 0;
+}
+"#;
+
+    /// The library's text with `main`, for an executable.
+    const IFUNC_MAIN: &str = "
+int printf(const char *, ...);
+int call_all(void);
+int main(void) {
+    printf(\"%d\\n\", call_all());
+    return 0;
+}
+";
+
+    /// An indirect function is an `STT_GNU_IFUNC` symbol whose references
+    /// the linker sends through the PLT and GOT entries the resolver's
+    /// result fills, in a position-independent or fixed executable and in a
+    /// shared library, through every native pipeline.
+    #[test]
+    fn native_indirect_functions_bind_in_executables_and_libraries() {
+        if !cfg!(all(
+            target_os = "linux",
+            target_env = "gnu",
+            target_arch = "x86_64"
+        )) {
+            eprintln!("skipping: indirect functions run on an x86-64 glibc Linux host");
+            return;
+        }
+        if !clang_path().is_file() {
+            eprintln!("skipping: no bundled clang");
+            return;
+        }
+        let directory = temporary("ifunc");
+        std::fs::create_dir_all(&directory).unwrap();
+        let host = directory.join("ifunc-host");
+        build(IFUNC_HOST, &["--backend=native"], &host);
+        let program = format!("{IFUNC_LIBRARY}{IFUNC_MAIN}");
+        for (index, arm) in ARMS.iter().enumerate() {
+            for pic in ["-fPIC", "-fpic"] {
+                let library = directory.join(format!("libifunc-{index}{pic}.so"));
+                build(IFUNC_LIBRARY, &[*arm, &[pic, "-shared"]].concat(), &library);
+                let ran = run_native(Command::new(&host).arg(&library)).unwrap();
+                assert_eq!(
+                    (ran.status.code(), text(&ran.stdout).as_str()),
+                    (Some(0), "2224 2\n"),
+                    "{arm:?} {pic}: {}",
+                    text(&ran.stderr)
+                );
+            }
+            for relocation in ["-fpie", "-fno-pic"] {
+                let executable = directory.join(format!("ifunc-{index}{relocation}"));
+                build(&program, &[*arm, &[relocation]].concat(), &executable);
+                let ran = run_native(&mut Command::new(&executable)).unwrap();
+                assert_eq!(
+                    (ran.status.code(), text(&ran.stdout).as_str()),
+                    (Some(0), "2224\n"),
+                    "{arm:?} {relocation}: {}",
+                    text(&ran.stderr)
+                );
+            }
+        }
+        drop(std::fs::remove_dir_all(&directory));
+    }
+
     /// Runs the compiler on the inline `source` with `flags`.
     fn bcc(source: &str, flags: &[&str]) -> Output {
         run_native(

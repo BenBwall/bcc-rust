@@ -34,6 +34,7 @@ use crate::{
             PreprocessorTokenType,
             TokenSource,
             TokenSpacing,
+            sign_continues,
         },
     },
     util::bump::{
@@ -361,15 +362,19 @@ impl<'x> Expander<'_, '_, '_, 'x> {
                 | PreprocessorTokenType::Defined
                 | PreprocessorTokenType::Period,
             ) => Some(self.extend_number(lhs, rhs)),
+            // The scanner's own rule decides, so `0x0'e ## -` is no
+            // pp-number where `0xe ## -` is.
             | (
                 PreprocessorTokenType::Number,
                 PreprocessorTokenType::Plus | PreprocessorTokenType::Minus,
-            ) if self
-                .context
-                .string_cache
-                .at(lhs.contents)
-                .trim_end_matches('\0')
-                .ends_with(['e', 'E', 'p', 'P']) =>
+            ) if sign_continues(
+                &self.context.configuration,
+                self.context
+                    .string_cache
+                    .at(lhs.contents)
+                    .trim_end_matches('\0')
+                    .as_bytes(),
+            ) =>
                 Some(self.extend_number(lhs, rhs)),
             | (PreprocessorTokenType::Plus, PreprocessorTokenType::Plus) =>
                 Some(self.merge_token_contents(lhs, rhs, PreprocessorTokenType::PlusPlus)),

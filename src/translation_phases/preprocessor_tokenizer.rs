@@ -79,6 +79,7 @@ pub(crate) use replay::{
     SharedRun,
     SharedToken,
 };
+pub(crate) use scanning::sign_continues;
 pub(crate) use spacing::{
     OutputSpacing,
     TokenSpacing,

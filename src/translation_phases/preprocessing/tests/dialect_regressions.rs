@@ -15,7 +15,10 @@ use super::{
     },
     *,
 };
-use crate::configuration::MsvcFeature;
+use crate::configuration::{
+    CompilerIdentity,
+    MsvcFeature,
+};
 
 /// Runs `observe_paths` on another thread and fails, rather than hanging the
 /// suite, when preprocessing does not finish.
@@ -909,9 +912,12 @@ fn dollar_in_an_angle_header_name_is_not_an_identifier_extension() {
 
 /// C23 §6.4.8p1: a digit separator continues a pp-number only before a
 /// digit or a `nondigit`, which is ASCII. Before a universal character name,
-/// another character, or `$`, the `'` starts a character constant. After
-/// `' nondigit`, `e sign` still continues the pp-number, so `0x1'e+1` is one
-/// (invalid) pp-number, as in GCC.
+/// another character, or `$`, the `'` starts a character constant. The
+/// `e sign` and `p sign` rules extend a pp-number, and the text before
+/// `' nondigit` is none, so an `e` or `p` right after a separator takes no
+/// sign: `0x0'e-0xe` is `0x0'e`, `-`, `0xe`, as GCC and Clang lex it (GCC's
+/// `gcc.dg/c23-digit-separators-1.c`). Without the separator, or after a
+/// digit, the sign continues the pp-number.
 #[test]
 fn digit_separators_follow_the_pp_number_grammar() {
     for (source, expected) in [
@@ -919,13 +925,85 @@ fn digit_separators_follow_the_pp_number_grammar() {
         ("1'\\u00e9' after", "1 '\\u00e9' after"),
         ("1'$' after", "1 '$' after"),
         ("1'2 after", "1'2 after"),
+        ("0x0'e-0xe after", "0x0'e - 0xe after"),
+        ("0x1'p-2 after", "0x1'p - 2 after"),
+        ("0x1'P+2 after", "0x1'P + 2 after"),
+        ("1'E-1 after", "1'E - 1 after"),
+        ("1'_e+1 after", "1'_e+1 after"),
+        ("1'ee+1 after", "1'ee+1 after"),
+        ("1'2e+1 after", "1'2e+1 after"),
+        ("0x1'2p-1 after", "0x1'2p-1 after"),
+        ("0xe-0xe after", "0xe-0xe after"),
     ] {
         let (tokens, _) = observe(&format!("{source}\n"), mode(CStandard::C23));
         assert_eq!(texts(&tokens), expected, "{source}");
     }
-    let (tokens, errors) = observe("0x1'e+1 after\n", mode(CStandard::C23));
-    assert_eq!(errors.len(), 1, "{errors:?}");
-    assert!(spellings(&tokens).contains("0x1'e+1"), "{tokens:?}");
+    let (_, errors) = observe(
+        "_Static_assert(0x0'e-0xe == 0, \"\");\n",
+        mode(CStandard::C23),
+    );
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
+/// `##` forms a pp-number with a sign only where the scanner would lex one:
+/// `0x0'e ## -` is no preprocessing token, as GCC and Clang diagnose,
+/// where `0xe ## -` and `1'2e ## +` are; and strict C90 under GCC's rules
+/// takes no sign after `p`, as it lexes none. A universal character name
+/// that ends in `E` is an exponent under GCC's rules alone.
+#[test]
+fn pasting_a_sign_onto_a_number_follows_the_scanner() {
+    let invalid = |errors: &[String]| {
+        errors
+            .iter()
+            .filter(|error| error.contains("does not give a valid token"))
+            .count()
+    };
+    let source = "#define CAT(a, b) a##b\nCAT(0x0'e, -) CAT(0xe, -) CAT(1'2e, +) CAT(0x1p, -)\n";
+    for identity in [CompilerIdentity::Gcc, CompilerIdentity::Clang] {
+        let (tokens, errors) = observe(
+            source,
+            mode(CStandard::C23).with_compiler_identity(identity),
+        );
+        assert_eq!(invalid(&errors), 1, "{identity:?}: {errors:?}");
+        assert!(
+            texts(&tokens).ends_with("0xe- 1'2e+ 0x1p-"),
+            "{identity:?}: {tokens:?}"
+        );
+    }
+    let source = "#define CAT(a, b) a##b\nCAT(0x1p, -) CAT(1e, +)\n";
+    let gcc = |gnu| {
+        mode(CStandard::C89)
+            .with_compiler_identity(CompilerIdentity::Gcc)
+            .with_gnu_extensions(gnu)
+    };
+    let (_, errors) = observe(source, gcc(false));
+    assert_eq!(invalid(&errors), 1, "{errors:?}");
+    let (_, errors) = observe(source, gcc(true));
+    assert_eq!(invalid(&errors), 0, "{errors:?}");
+    // A universal character name that ends in `E`: GCC reads the
+    // spelling's last byte, Clang the character, in the scanner and in `##`
+    // alike, in every revision with such names in pp-numbers.
+    for standard in [
+        CStandard::C99,
+        CStandard::C11,
+        CStandard::C17,
+        CStandard::C23,
+    ] {
+        for (identity, lexed, pastes) in [
+            (CompilerIdentity::Gcc, "1\\u00cE+1 after", 0),
+            (CompilerIdentity::Clang, "1\\u00cE + 1 after", 1),
+        ] {
+            let config = mode(standard).with_compiler_identity(identity);
+            let (tokens, _) = observe("1\\u00cE+1 after\n", config);
+            assert_eq!(texts(&tokens), lexed, "{standard:?} {identity:?}");
+            let (_, errors) = observe("#define CAT(a, b) a##b\nCAT(1\\u00cE, +)\n", config);
+            assert_eq!(
+                invalid(&errors),
+                pastes,
+                "{standard:?} {identity:?}: {errors:?}"
+            );
+        }
+    }
 }
 
 /// Before C23, GNU modes accept `typeof` as GCC's own keyword, so its
@@ -992,7 +1070,7 @@ fn embed_and_va_opt_constraints_have_specific_diagnostics() {
 /// The configuration of a compiler personality: its identity and language
 /// rules (`--compiler-extensions`).
 fn personality(
-    identity: crate::configuration::CompilerIdentity,
+    identity: CompilerIdentity,
     standard: CStandard,
     policy: ExtensionPolicy,
 ) -> CompilerConfiguration {

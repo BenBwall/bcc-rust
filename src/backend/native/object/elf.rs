@@ -5,6 +5,7 @@ use super::{
     Error,
     Object,
     Result,
+    STT_GNU_IFUNC,
 };
 use crate::util::bump::ArenaVec;
 
@@ -90,12 +91,14 @@ pub(super) fn write<'a>(object: &Object<'a>) -> Result<ArenaVec<'a, u8>> {
     indices.resize(object.symbols.len(), 0_u32);
     let mut section_symbols = ArenaVec::new_in(arena);
     section_symbols.resize(count, 0_u32);
-    // Local references use STT_SECTION plus their offset, as clang does.
+    // Local references use STT_SECTION plus their offset, as clang does,
+    // except to thread-local symbols and indirect functions, which keep
+    // their own.
     for section in &object.sections {
         for reloc in &section.relocs {
             let symbol = object.symbols[reloc.symbol];
             if symbol.binding == 0
-                && symbol.kind != 6
+                && !matches!(symbol.kind, 6 | STT_GNU_IFUNC)
                 && !reloc.named
                 && let Some(target) = symbol.section
                 && section_symbols[target] == 0
@@ -165,7 +168,7 @@ pub(super) fn write<'a>(object: &Object<'a>) -> Result<ArenaVec<'a, u8>> {
             for reloc in &section.relocs {
                 let symbol = object.symbols[reloc.symbol];
                 let (index, addend) = if symbol.binding == 0
-                    && symbol.kind != 6
+                    && !matches!(symbol.kind, 6 | STT_GNU_IFUNC)
                     && !reloc.named
                     && symbol.section.is_some()
                 {
@@ -240,7 +243,12 @@ pub(super) fn write<'a>(object: &Object<'a>) -> Result<ArenaVec<'a, u8>> {
         out.extend_from_slice(&header.align.to_le_bytes());
         out.extend_from_slice(&header.entry.to_le_bytes());
     }
-    out[..16].copy_from_slice(&[0x7F, b'E', b'L', b'F', 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    // An object with a GNU indirect function is marked for the GNU ABI
+    // (`ELFOSABI_GNU`), as MC marks it.
+    let os_abi = u8::from(object.symbols.iter().any(|s| s.kind == STT_GNU_IFUNC)) * 3;
+    out[..16].copy_from_slice(&[
+        0x7F, b'E', b'L', b'F', 2, 1, 1, os_abi, 0, 0, 0, 0, 0, 0, 0, 0,
+    ]);
     out[16..18].copy_from_slice(&1_u16.to_le_bytes());
     out[18..20].copy_from_slice(&62_u16.to_le_bytes());
     out[20..24].copy_from_slice(&1_u32.to_le_bytes());

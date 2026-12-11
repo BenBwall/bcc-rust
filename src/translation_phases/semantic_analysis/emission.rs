@@ -53,7 +53,7 @@ mod noreturn;
 mod switches;
 
 // Statement facts
-mod labels;
+pub(super) mod labels;
 
 pub(super) use branches::Position;
 pub(super) use folding::{

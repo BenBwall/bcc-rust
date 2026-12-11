@@ -126,6 +126,17 @@ pub(crate) fn compile<'a>(
                 construct: "file-scope assembly",
             });
         }
+        // WebAssembly has no loader that calls a resolver.
+        // GNU extension: GCC manual, "Common Function Attributes", ifunc.
+        if let Some((_, function)) = module
+            .functions()
+            .find(|(_, function)| function.attributes.ifunc.is_some())
+        {
+            return Err(WasmError::Unsupported {
+                function:  Some(function.name),
+                construct: "an `ifunc` indirect function",
+            });
+        }
     }
     let linked = link::link(units, program, target, arena)?;
     let mut functions = ArenaVec::with_capacity_in(linked.order.len(), arena);

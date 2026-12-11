@@ -481,6 +481,12 @@ pub(crate) enum PreprocessorErrorType<'tu> {
     ///
     /// C99: §6.10.4 paragraph 3, p. 158; PDF p. 170.
     LineDirectiveNumberZero(&'tu str, ErrorSeverity),
+    /// A nonzero `#line` number (a line marker's when the field is true)
+    /// written with a leading zero, which is still decimal: Clang warns
+    /// that it is not octal, in no group.
+    ///
+    /// C99: §6.10.4 paragraph 3, p. 158; PDF p. 170.
+    LineNumberLeadingZero(bool),
     /// A wide string literal as the `#line` file name; the name is ignored.
     ///
     /// C99: §6.10.4 paragraph 1, p. 158; PDF p. 170.
@@ -1353,6 +1359,9 @@ impl PreprocessorErrorType<'_> {
                 new(format_in!(arena, "line number {number} is out of range"))
                     .label("zero")
                     .note("C99 §6.10.4p3: the line number must be at least 1"),
+            | Self::LineNumberLeadingZero(_) => new("line number with a leading zero")
+                .label("decimal, not octal")
+                .note("C99 §6.10.4p3: the line number is a decimal digit sequence"),
             | Self::WideStringInLineDirective => new("`#line` file name is a wide string literal")
                 .label("not a character string literal")
                 .note("C99 §6.10.4p1: the file name of `#line` shall be a character string literal")
@@ -1674,6 +1683,10 @@ impl PreprocessorErrorType<'_> {
                 "'##' cannot appear at start of macro expansion",
             | Self::MissingRightHandSideOfHashHashOperator =>
                 "'##' cannot appear at end of macro expansion",
+            | Self::LineNumberLeadingZero(false) =>
+                "#line directive interprets number as decimal, not octal",
+            | Self::LineNumberLeadingZero(true) =>
+                "GNU line marker directive interprets number as decimal, not octal",
             | _ => return None,
         })
     }
@@ -2133,6 +2146,7 @@ impl GetSeverity for PreprocessorError<'_> {
             | PreprocessorErrorType::UnknownDirective
             | PreprocessorErrorType::HashMustBeFollowedByIdentifier
             | PreprocessorErrorType::LineDirectiveIsNotASimpleDigitSequence
+            | PreprocessorErrorType::LineNumberLeadingZero(_)
             | PreprocessorErrorType::PragmaDiagnostic(_)
             | PreprocessorErrorType::UnknownPragmaDirective
             | PreprocessorErrorType::IgnoredPragma(_)

@@ -58,7 +58,10 @@ use super::{
     written::WrittenAttribute,
 };
 use crate::{
-    configuration::CompilerIdentity,
+    configuration::{
+        CompilerIdentity,
+        RuleSet,
+    },
     translation_phases::{
         SourceVectors,
         preprocessing::{
@@ -1546,14 +1549,61 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             if !request.emitted || self.context.configuration.syntax_only() {
                 continue;
             }
-            let target = match names.resolve(request.target) {
-                | Ok(target) => target,
+            let clang = self.context.configuration.compiler_identity().rules() == RuleSet::Clang;
+            let (target, indirect) = match names.resolve(request.target) {
+                | Ok(resolved) => resolved,
+                | Err(SemanticErrorKind::AliasTarget) if request.ifunc && clang => {
+                    self.error(SemanticErrorKind::IfuncTarget, request.source, None, None);
+                    continue;
+                },
                 | Err(kind) => {
                     self.error(kind, request.source, None, None);
                     continue;
                 },
             };
-            let definition = self.bindings[target];
+            // An `ifunc` whose resolver is itself an indirect function:
+            // Clang wants a definition; GCC takes the indirect function as
+            // the resolver, so its type must return a pointer.
+            if request.ifunc
+                && let Some(resolver) = indirect
+            {
+                let returns_pointer = match self.types.nodes[self.bindings[resolver].ty.index] {
+                    | TypeKind::Function { result, .. } =>
+                        matches!(self.types.nodes[result.index], TypeKind::Pointer(_)),
+                    | _ => false,
+                };
+                if clang || !returns_pointer {
+                    self.error(
+                        if clang {
+                            SemanticErrorKind::IfuncTarget
+                        } else {
+                            SemanticErrorKind::IfuncResolver
+                        },
+                        request.source,
+                        None,
+                        Some(self.bindings[resolver].name.source_vectors),
+                    );
+                    continue;
+                }
+                aliases.push(AliasFacts {
+                    binding: request.binding,
+                    target,
+                    source: request.source,
+                    ifunc: true,
+                });
+                continue;
+            }
+            // An alias of a GNU indirect function is another name for it,
+            // which GCC and Clang emit as one more indirect function symbol
+            // with the same resolver; its type is the function's, not the
+            // resolver's.
+            // GNU extension: GCC manual, "Common Function Attributes",
+            // alias/ifunc.
+            let request = AliasRequest {
+                ifunc: request.ifunc || indirect.is_some(),
+                ..request
+            };
+            let definition = self.bindings[indirect.unwrap_or(target)];
             let function = alias.kind == BindingKind::Function;
             if function != (definition.kind == BindingKind::Function) {
                 self.error(
@@ -1566,7 +1616,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             }
             // A resolver returns the function to call, and its type says
             // nothing else has to match the declaration's.
-            if request.ifunc {
+            if request.ifunc && indirect.is_none() {
                 let resolver = self.bindings[target].ty;
                 let returns_pointer = match self.types.nodes[resolver.index] {
                     | TypeKind::Function { result, .. } =>
@@ -1651,7 +1701,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         let mut targets = ArenaVec::new_in(self.scratch);
         for request in &self.attributes.aliases {
             if request.emitted
-                && let Ok(target) = names.resolve(request.target)
+                && let Ok((target, _)) = names.resolve(request.target)
             {
                 targets.push((request.binding, target));
             }
@@ -1666,9 +1716,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         };
         for request in &self.attributes.aliases {
             if request.emitted {
-                _ = names
-                    .aliases
-                    .insert(self.alias_symbol(request.binding), request.target);
+                _ = names.aliases.insert(
+                    self.alias_symbol(request.binding),
+                    (request.target, request.ifunc.then_some(request.binding)),
+                );
             }
         }
         for (binding, data) in self.bindings.iter().enumerate() {
@@ -1696,18 +1747,27 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
 /// Linker spellings, independent of the semantic identities that merge C
 /// declarations. Following at most one edge per alias detects every cycle.
 struct AliasSymbols<'s> {
-    aliases:     ArenaMap<'s, StringCacheId, StringCacheId>,
+    /// Each alias's target, and the alias's binding if it is an indirect
+    /// function, whose target is its resolver.
+    aliases:     ArenaMap<'s, StringCacheId, (StringCacheId, Option<usize>)>,
     definitions: ArenaMap<'s, StringCacheId, (usize, bool)>,
 }
 
 impl AliasSymbols<'_> {
-    fn resolve(&self, mut name: StringCacheId) -> Result<usize, SemanticErrorKind> {
+    /// The definition `name` finally names, and the first indirect function
+    /// on the way, whose resolver that definition is.
+    fn resolve(
+        &self,
+        mut name: StringCacheId,
+    ) -> Result<(usize, Option<usize>), SemanticErrorKind> {
+        let mut indirect = None;
         for _ in 0..=self.aliases.len() {
-            if let Some(&next) = self.aliases.get(&name) {
+            if let Some(&(next, ifunc)) = self.aliases.get(&name) {
+                indirect = indirect.or(ifunc);
                 name = next;
             } else {
                 return match self.definitions.get(&name) {
-                    | Some(&(target, true)) => Ok(target),
+                    | Some(&(target, true)) => Ok((target, indirect)),
                     | _ => Err(SemanticErrorKind::AliasTarget),
                 };
             }
