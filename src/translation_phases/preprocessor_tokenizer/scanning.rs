@@ -33,6 +33,8 @@ mod tokens;
 // Entry recording.
 mod spelling;
 
+pub(crate) use tokens::sign_continues;
+
 use super::{
     Lexer,
     PreprocessorTokenType,

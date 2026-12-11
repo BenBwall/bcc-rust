@@ -18,6 +18,7 @@ use super::{
 use crate::{
     configuration::{
         CStandard,
+        CompilerConfiguration,
         CompilerIdentity,
         Feature,
         RuleSet,
@@ -314,31 +315,6 @@ impl Lexer<'_, '_, '_, '_> {
         token
     }
 
-    /// Whether a `+` or `-` after the `pp-number` spelled from `start` to
-    /// `end` continues it. After `e` or `E` it always does. After `p` or `P`
-    /// it does from C99, which added the form for hexadecimal floating
-    /// constants; before C99, GCC lets it in only in its GNU modes (its
-    /// "extended numbers"), so strict C90 reads `0x1p+f` as `0x1p` `+` `f`,
-    /// and Clang only where the number looks like a hexadecimal constant
-    /// (`0x` and no `_`).
-    /// C99: §6.4.8p1, p. 65; PDF p. 77; C90 §6.1.8 has only `e+`, `e-`,
-    /// `E+` and `E-`.
-    fn sign_continues(&self, start: usize, end: usize) -> bool {
-        let configuration = self.context.configuration;
-        match self.bytes[end - 1] {
-            | b'e' | b'E' => true,
-            | b'p' | b'P' if configuration.standard() >= CStandard::C99 => true,
-            | b'p' | b'P' => match configuration.compiler_identity().rules() {
-                | RuleSet::Gcc => configuration.gnu_extensions(),
-                | RuleSet::Clang => {
-                    let number = &self.bytes[start..end];
-                    matches!(number, [b'0', b'x' | b'X', ..]) && !number.contains(&b'_')
-                },
-            },
-            | _ => false,
-        }
-    }
-
     /// Extends a `pp-number`, including exponent sign and identifier suffix.
     /// C99: §6.4.8p1-4, p. 65; PDF p. 77; maximal munch §6.4p4, p. 50;
     /// PDF p. 62.
@@ -347,9 +323,8 @@ impl Lexer<'_, '_, '_, '_> {
         loop {
             let run = byte_scan::number_run(&self.bytes[end..]);
             end += run;
-            if run != 0
-                && matches!(self.peek(end), Some(b'+' | b'-'))
-                && self.sign_continues(start, end)
+            if matches!(self.peek(end), Some(b'+' | b'-'))
+                && sign_continues(&self.context.configuration, &self.bytes[start..end])
             {
                 end += 1;
                 continue;
@@ -430,5 +405,43 @@ impl Lexer<'_, '_, '_, '_> {
             start + character.len_utf8(),
             PreprocessorTokenType::Other,
         )
+    }
+}
+
+/// Whether a `+` or `-` after the pp-number `number` continues it, for the
+/// scanner and for `##` alike. It does after an `e` or `E`, and after a `p`
+/// or `P` from C99, which added the form for hexadecimal floating
+/// constants; before C99, GCC lets it in only in its GNU modes (its
+/// "extended numbers"), so strict C90 reads `0x1p+f` as `0x1p` `+` `f`, and
+/// Clang only where the number looks like a hexadecimal constant (`0x` and
+/// no `_`). The letter must be one the grammar's `pp-number e sign` rule
+/// reads: not the `nondigit` of a C23 digit separator's `' nondigit`, so
+/// `0x0'e-0xe` is `0x0'e`, `-`, `0xe`, as GCC and Clang lex it, and not a
+/// digit of a universal character name.
+/// C99: §6.4.8p1, p. 65; PDF p. 77; C23: §6.4.8p1, p. 70; PDF p. 83; C90
+/// §6.1.8 has only `e+`, `e-`, `E+` and `E-`.
+pub(crate) fn sign_continues(configuration: &CompilerConfiguration, number: &[u8]) -> bool {
+    let [.., before, last] = number else {
+        return false;
+    };
+    let universal = |length: usize, introducer: u8| {
+        number.len() >= length
+            && number[number.len() - length..].starts_with(&[b'\\', introducer])
+            && number[number.len() - length + 2..]
+                .iter()
+                .all(u8::is_ascii_hexdigit)
+    };
+    if *before == b'\'' || universal(6, b'u') || universal(10, b'U') {
+        return false;
+    }
+    match last {
+        | b'e' | b'E' => true,
+        | b'p' | b'P' if configuration.standard() >= CStandard::C99 => true,
+        | b'p' | b'P' => match configuration.compiler_identity().rules() {
+            | RuleSet::Gcc => configuration.gnu_extensions(),
+            | RuleSet::Clang =>
+                matches!(number, [b'0', b'x' | b'X', ..]) && !number.contains(&b'_'),
+        },
+        | _ => false,
     }
 }

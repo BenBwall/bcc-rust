@@ -15,7 +15,10 @@ use super::{
     },
     *,
 };
-use crate::configuration::MsvcFeature;
+use crate::configuration::{
+    CompilerIdentity,
+    MsvcFeature,
+};
 
 /// Runs `observe_paths` on another thread and fails, rather than hanging the
 /// suite, when preprocessing does not finish.
@@ -942,6 +945,45 @@ fn digit_separators_follow_the_pp_number_grammar() {
     assert!(errors.is_empty(), "{errors:?}");
 }
 
+/// `##` forms a pp-number with a sign only where the scanner would lex one:
+/// `0x0'e ## -` is no preprocessing token, as GCC and Clang diagnose,
+/// where `0xe ## -` and `1'2e ## +` are; and strict C90 under GCC's rules
+/// takes no sign after `p`, as it lexes none. A universal character name
+/// that ends in `E` is no exponent either.
+#[test]
+fn pasting_a_sign_onto_a_number_follows_the_scanner() {
+    let invalid = |errors: &[String]| {
+        errors
+            .iter()
+            .filter(|error| error.contains("does not give a valid token"))
+            .count()
+    };
+    let source = "#define CAT(a, b) a##b\nCAT(0x0'e, -) CAT(0xe, -) CAT(1'2e, +) CAT(0x1p, -)\n";
+    for identity in [CompilerIdentity::Gcc, CompilerIdentity::Clang] {
+        let (tokens, errors) = observe(
+            source,
+            mode(CStandard::C23).with_compiler_identity(identity),
+        );
+        assert_eq!(invalid(&errors), 1, "{identity:?}: {errors:?}");
+        assert!(
+            texts(&tokens).ends_with("0xe- 1'2e+ 0x1p-"),
+            "{identity:?}: {tokens:?}"
+        );
+    }
+    let source = "#define CAT(a, b) a##b\nCAT(0x1p, -) CAT(1e, +)\n";
+    let gcc = |gnu| {
+        mode(CStandard::C89)
+            .with_compiler_identity(CompilerIdentity::Gcc)
+            .with_gnu_extensions(gnu)
+    };
+    let (_, errors) = observe(source, gcc(false));
+    assert_eq!(invalid(&errors), 1, "{errors:?}");
+    let (_, errors) = observe(source, gcc(true));
+    assert_eq!(invalid(&errors), 0, "{errors:?}");
+    let (tokens, _) = observe("1\\u00cE+1 after\n", mode(CStandard::C23));
+    assert_eq!(texts(&tokens), "1\\u00cE + 1 after");
+}
+
 /// Before C23, GNU modes accept `typeof` as GCC's own keyword, so its
 /// diagnostic names the GNU origin rather than the later standard.
 #[test]
@@ -1006,7 +1048,7 @@ fn embed_and_va_opt_constraints_have_specific_diagnostics() {
 /// The configuration of a compiler personality: its identity and language
 /// rules (`--compiler-extensions`).
 fn personality(
-    identity: crate::configuration::CompilerIdentity,
+    identity: CompilerIdentity,
     standard: CStandard,
     policy: ExtensionPolicy,
 ) -> CompilerConfiguration {
