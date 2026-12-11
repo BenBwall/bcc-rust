@@ -2352,14 +2352,19 @@ mod tests {
         for mode in ["--gcc-mode", "--clang-mode"] {
             for backend in ["--backend=llvm", "--backend=native"] {
                 for optimization in ["-O0", "-O2"] {
-                    let args = [backend, optimization, "a.c", "-o", "a"];
+                    let args = ["-Xbcc", backend, optimization, "a.c", "-o", "a"];
                     succeeds(&directory.bcc(mode, &args));
                     let run = Command::new(directory.path("a")).status().unwrap();
                     assert_eq!(run.code(), Some(0), "{mode} {backend} {optimization}");
                 }
             }
             // The interpreter runs each resolver once before the program.
-            let output = directory.bcc(mode, &["--interpret", "a.c"]);
+            let identity = if mode == "--gcc-mode" {
+                "--compiler-identity=gcc"
+            } else {
+                "--compiler-identity=clang"
+            };
+            let output = directory.bcc("", &[identity, "--interpret", "a.c"]);
             assert_eq!(output.status.code(), Some(0), "{mode}: {}", stderr(&output));
             for (source, why) in [
                 (
