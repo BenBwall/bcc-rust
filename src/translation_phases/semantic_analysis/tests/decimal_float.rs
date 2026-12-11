@@ -328,3 +328,58 @@ double r(void) { return __builtin_tgmath(f, d, l, 2); }
         );
     }
 }
+
+/// `__builtin_fpclassify`'s class codes are `int` arguments that GCC
+/// requires to be constants: a folded class is the code converted to
+/// `int`, and a code that is no constant is GCC's error for a decimal
+/// operand as for a binary one.
+#[test]
+fn fpclassify_codes_are_constant_ints() {
+    let source = r#"
+_Static_assert(__builtin_fpclassify(0, 1, 4294967298LL, 3, 4, 2.5dd) == 2
+               && __builtin_fpclassify(0, 1, 4294967298LL, 3, 4, 2.5) == 2
+               && __builtin_fpclassify(0, 1, 2.9, 3, 4, 2.5df) == 2, "int codes");
+static long long folded = __builtin_fpclassify(0, 1, 4294967297LL, 3, 4, 1.0dd);
+"#;
+    with_configuration(
+        source,
+        gcc(CStandard::C23, ExtensionPolicy::Allow),
+        |context, _| assert_eq!(context.pending_error_count(), 0, "{:?}", messages(context)),
+    );
+    for (operand, argument) in [("_Decimal64", 2), ("double", 1)] {
+        let codes = if argument == 1 { "k, 1" } else { "0, k" };
+        let source = format!(
+            "int k; int t({operand} x) {{ return __builtin_fpclassify({codes}, 2, 3, 4, x); }}"
+        );
+        let text = format!(
+            "non-const integer argument {argument} in call to function '__builtin_fpclassify'"
+        );
+        with_configuration(
+            &source,
+            gcc(CStandard::C23, ExtensionPolicy::Allow),
+            |context, _| {
+                let errors = context.take_pending_errors();
+                let refused = errors.iter().any(|error| {
+                    matches!(
+                        error,
+                        TranslationError::Semantic(error)
+                            if matches!(
+                                error.kind,
+                                SemanticErrorKind::CompilerRefusal(refusal)
+                                    if context.string_cache.at(refusal) == text
+                            )
+                    )
+                });
+                assert!(refused, "{source}: {errors:?}");
+            },
+        );
+    }
+    // Clang evaluates them.
+    with_configuration(
+        "int k; int t(double x) { return __builtin_fpclassify(k, 1, 2, 3, 4, x); }",
+        CompilerConfiguration::new(CStandard::C23, ExtensionPolicy::Allow)
+            .with_compiler_identity(CompilerIdentity::Clang)
+            .with_target(Target::LinuxGnu),
+        |context, _| assert_eq!(context.pending_error_count(), 0, "{:?}", messages(context)),
+    );
+}

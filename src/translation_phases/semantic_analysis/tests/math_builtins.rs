@@ -177,3 +177,47 @@ fn dynamic_nan_retains_library_call_decay_and_argument_evaluation() {
         },
     );
 }
+
+/// A classification of a binary128 constant folds, in a static
+/// initializer too: `isinf` of a negative infinity to -1 under GCC's
+/// rules (`fold_builtin_classify`), to 1 under Clang's.
+#[test]
+fn binary128_classifications_fold() {
+    for (identity, sign) in [
+        (crate::configuration::CompilerIdentity::Gcc, -1),
+        (crate::configuration::CompilerIdentity::Clang, 1),
+    ] {
+        let source = format!(
+            r#"
+#define Q(x) ((__float128)(x))
+_Static_assert(__builtin_isinf(-Q(__builtin_inf())) == {sign}
+               && __builtin_isinf(Q(__builtin_inf())) == 1
+               && __builtin_isinf_sign(-Q(__builtin_inf())) == -1
+               && __builtin_isnan(Q(__builtin_nan(""))) && !__builtin_isnan(Q(1))
+               && __builtin_isfinite(Q(1)) && !__builtin_isfinite(-Q(__builtin_inf()))
+               && __builtin_isnormal(Q(1)) && !__builtin_isnormal(Q(0))
+               && __builtin_signbit(-Q(0)) && !__builtin_signbit(Q(1))
+               && __builtin_fpclassify(0, 1, 2, 3, 4, Q(__builtin_nan(""))) == 0
+               && __builtin_fpclassify(0, 1, 2, 3, 4, -Q(__builtin_inf())) == 1
+               && __builtin_fpclassify(0, 1, 2, 3, 4, Q(1)) == 2
+               && __builtin_fpclassify(0, 1, 2, 3, 4, Q(1e-4940L)) == 3
+               && __builtin_fpclassify(0, 1, 2, 3, 4, -Q(0)) == 4, "binary128");
+static int negative = __builtin_isinf(-Q(__builtin_inf()));
+"#
+        );
+        with_configuration(
+            &source,
+            crate::configuration::CompilerConfiguration::default()
+                .with_compiler_identity(identity)
+                .with_target(Target::LinuxGnu),
+            |context, unit| {
+                assert_eq!(
+                    unit.errors,
+                    0,
+                    "{identity:?}: {:?}",
+                    context.take_pending_errors()
+                );
+            },
+        );
+    }
+}

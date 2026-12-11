@@ -92,6 +92,10 @@ static const T raw128[] = {
            __builtin_fpclassify(10, 11, 12, 13, 14, x), __builtin_isnormal(x)); \
   }
 
+/* The class codes are `int` arguments: 4294967297 is 1, folded and at
+   run time. */
+#define WIDE(x) __builtin_fpclassify(0, 1, 4294967297LL, 3, 4, x)
+static long long wide = WIDE(1.0dd);
 
 int main(void) {
   PRINT(_Decimal32, d32, folded32, values32)
@@ -104,5 +108,7 @@ int main(void) {
   RAW(_Decimal32, unsigned, raw32)
   RAW(_Decimal64, unsigned long long, raw64)
   RAW(_Decimal128, unsigned __int128, raw128)
+  volatile _Decimal64 one = 1.0dd;
+  printf("%lld %lld\n", wide, (long long)WIDE(one));
   return 0;
 }

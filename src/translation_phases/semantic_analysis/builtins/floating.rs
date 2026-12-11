@@ -132,6 +132,22 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         for &class in classes {
             _ = self.common_argument(class, int);
         }
+        // GCC requires constant class codes
+        // (`check_builtin_function_arguments`); Clang evaluates them.
+        if self.gcc_identity()
+            && let Some(index) = classes.iter().position(|&class| {
+                !self.types.unanalyzed(self.expression_info(class).ty)
+                    && self.class_code(class).is_none()
+            })
+        {
+            let text = crate::diagnostics::format_in!(
+                self.scratch,
+                "non-const integer argument {} in call to function '__builtin_fpclassify'",
+                index + 1
+            );
+            self.compiler_refusal(text, expression.source_vectors);
+            return Self::expression_result(expression, int);
+        }
         let first = self.expression_info(args[0]);
         let operand = if let Some(fixed) = fixed {
             let ty = self.signature_type(fixed);
@@ -228,6 +244,16 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 result.set_binary128(folded.map(Binary128Value::real));
                 self.mark_unfolded_binary128(&mut result);
             }
+        } else if constant
+            && self.binary128_type(operand)
+            && let Some(value) = self.binary128_value(first)
+            && let Some(value) =
+                self.classification(operation, classes, binary128_parts(value.real.to_bits()))
+        {
+            // GCC and Clang fold a binary128 classification as any other.
+            result.integer = Some(Integer::int(value));
+            result.ice = true;
+            result.constant = ConstantClass::Arithmetic;
         } else if constant
             && !self.binary128_type(operand)
             && let Some(value) = self.converted_floating(first, operand)
@@ -557,53 +583,29 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let class = value.class();
         let nan = matches!(class, DecimalClass::Nan { .. });
         let infinite = class == DecimalClass::Infinite;
-        let negative = value.is_negative();
-        let class_argument = |index: usize| {
-            let info = self.expression_info(classes[index]);
-            info.integer.filter(|_| info.ice).map(|value| value.value)
-        };
-        let folded = match operation {
-            | FloatOperation::Signbit => i128::from(negative),
-            | FloatOperation::Isnan => i128::from(nan),
-            | FloatOperation::Isinf if infinite && negative && self.gcc_folds_isinf_sign() => -1,
-            | FloatOperation::Isinf => i128::from(infinite),
-            | FloatOperation::IsinfSign => match (infinite, negative) {
-                | (false, _) => 0,
-                | (true, false) => 1,
-                | (true, true) => -1,
-            },
-            | FloatOperation::Isfinite => i128::from(!nan && !infinite),
-            | FloatOperation::Isnormal => i128::from(value.is_normal()),
-            | FloatOperation::Issignaling => i128::from(matches!(
+        let folded = if operation == FloatOperation::Issignaling {
+            i128::from(matches!(
                 class,
                 DecimalClass::Nan {
                     signaling: true,
                     ..
                 }
-            )),
-            | FloatOperation::Fpclassify => {
-                let Some(folded) = class_argument(if nan {
-                    0
-                } else if infinite {
-                    1
-                } else if value.is_normal() {
-                    2
-                } else if value.is_zero() {
-                    4
-                } else {
-                    3
-                }) else {
-                    return;
-                };
-                folded
-            },
-            // Clang's alone, so never of a decimal operand.
-            | FloatOperation::Isfpclass
-            | FloatOperation::Issubnormal
-            | FloatOperation::Iszero
-            | FloatOperation::Copysign
-            | FloatOperation::Fabs
-            | FloatOperation::Compare(_) => return,
+            ))
+        } else {
+            let Some(folded) = self.classification(
+                operation,
+                classes,
+                Classified {
+                    negative: value.is_negative(),
+                    nan,
+                    infinite,
+                    zero: value.is_zero(),
+                    normal: value.is_normal(),
+                },
+            ) else {
+                return;
+            };
+            folded
         };
         result.integer = Some(Integer::int(folded));
         result.ice = true;
@@ -638,35 +640,63 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let nan = exponent == 0x7FFF && !infinite;
         let zero = significand == 0;
         let normal = exponent != 0x7FFF && !zero && exponent >= minimum_exponent;
-        let class = |index: usize| {
-            let info = self.expression_info(classes[index]);
-            info.integer.filter(|_| info.ice).map(|value| value.value)
-        };
+        self.classification(
+            operation,
+            classes,
+            Classified {
+                negative: sign,
+                nan,
+                infinite,
+                zero,
+                normal,
+            },
+        )
+    }
+
+    /// The value of the classification `operation` of a constant whose
+    /// class is `value`, after `__builtin_fpclassify`'s class codes; `None`
+    /// for an operation folded apart, or a class code that is no constant.
+    /// GCC folds a constant negative infinity's `isinf` to -1, as
+    /// `isinf_sign` (`fold_builtin_classify`), where Clang gives 1.
+    /// C99: §7.12.3, pp. 216-217; PDF pp. 228-229.
+    fn classification(
+        &self,
+        operation: FloatOperation,
+        classes: &[&'tu Expression<'tu>],
+        value: Classified,
+    ) -> Option<i128> {
+        let Classified {
+            negative,
+            nan,
+            infinite,
+            zero,
+            normal,
+        } = value;
         Some(match operation {
-            | FloatOperation::Signbit => i128::from(sign),
-            // GCC folds a constant negative infinity's `isinf` to -1, as
-            // `isinf_sign` (`fold_builtin_classify`), where Clang gives 1.
-            | FloatOperation::Isinf if sign && infinite && self.gcc_folds_isinf_sign() => -1,
+            | FloatOperation::Signbit => i128::from(negative),
+            | FloatOperation::Isinf if negative && infinite && self.gcc_folds_isinf_sign() => -1,
             | FloatOperation::Isinf => i128::from(infinite),
             | FloatOperation::Isnan => i128::from(nan),
-            | FloatOperation::Isfinite => i128::from(exponent != 0x7FFF),
+            | FloatOperation::Isfinite => i128::from(!nan && !infinite),
             | FloatOperation::Isnormal => i128::from(normal),
-            | FloatOperation::IsinfSign => match (infinite, sign) {
+            | FloatOperation::IsinfSign => match (infinite, negative) {
                 | (false, _) => 0,
                 | (true, false) => 1,
                 | (true, true) => -1,
             },
-            | FloatOperation::Fpclassify => class(if nan {
-                0
-            } else if infinite {
-                1
-            } else if normal {
-                2
-            } else if zero {
-                4
-            } else {
-                3
-            })?,
+            | FloatOperation::Fpclassify => self.class_code(
+                classes[if nan {
+                    0
+                } else if infinite {
+                    1
+                } else if normal {
+                    2
+                } else if zero {
+                    4
+                } else {
+                    3
+                }],
+            )?,
             // Folded apart, from the value before rounding.
             | FloatOperation::Issignaling
             | FloatOperation::Isfpclass
@@ -676,6 +706,54 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             | FloatOperation::Fabs
             | FloatOperation::Compare(_) => return None,
         })
+    }
+
+    /// The constant class code `class` of `__builtin_fpclassify` converted
+    /// to the `int` parameter it is passed to, or `None` when it is no
+    /// arithmetic constant: `4294967297LL` is 1, and `2.5` is 2.
+    /// C99: §6.3.1.3 paragraph 3, p. 43; PDF p. 55; §6.3.1.4 paragraph 1,
+    /// p. 43; PDF p. 55.
+    fn class_code(&self, class: &'tu Expression<'tu>) -> Option<i128> {
+        let info = self.expression_info(class);
+        if info.constant != ConstantClass::Arithmetic {
+            return None;
+        }
+        // `int` has 32 bits on every target.
+        let (bits, signed) = (32, true);
+        let value = info
+            .integer
+            .map(|value| self.wide.convert(value, bits, signed))
+            .or_else(|| {
+                info.floating().and_then(|floating| {
+                    super::super::emission::floating_integer(&self.wide, floating, bits, signed)
+                })
+            })?;
+        Some(value.value)
+    }
+}
+
+/// The class of a constant a classification reads.
+#[derive(Clone, Copy)]
+struct Classified {
+    negative: bool,
+    nan:      bool,
+    infinite: bool,
+    zero:     bool,
+    normal:   bool,
+}
+
+/// The class of a binary128 value from its encoding: a sign bit, 15
+/// exponent bits and 112 fraction bits.
+/// IEEE 754-2008: §3.4 (binary interchange formats).
+const fn binary128_parts(bits: u128) -> Classified {
+    let exponent = (bits >> 112) & 0x7FFF;
+    let fraction = bits & ((1 << 112) - 1);
+    Classified {
+        negative: bits >> 127 != 0,
+        nan:      exponent == 0x7FFF && fraction != 0,
+        infinite: exponent == 0x7FFF && fraction == 0,
+        zero:     exponent == 0 && fraction == 0,
+        normal:   exponent != 0 && exponent != 0x7FFF,
     }
 }
 
