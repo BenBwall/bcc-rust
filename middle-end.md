@@ -1616,11 +1616,18 @@ passes keep to this by working per item only on what the item touches:
   the entry block's list.
 
 `optimizer/tests/scaling.rs` bounds each of these on a function built for
-it. Two costs remain above linear: select formation in `simplify-cfg`
-recomputes the predecessors of the whole function after every branch it
-converts, and the inliner inserts into block lists as it expands a call
-(1,024 expansions in one caller take 0.15 s, 2,048 take 0.6 s, in an
-unoptimized build).
+it. Select formation in `simplify-cfg` updates each block's count of incoming
+edges as it converts a branch (`simplify_cfg/select.rs`), and the inliner and
+the always-inline walk split a block at all of its calls in one pass over it
+(`inline.rs`), so the function of 4,096 `_mm_add_epi32` calls spends 0.08 s
+in the inliner. Closing the `is_constant` queries after the pipeline
+(`constant_query.rs`) takes rounds, since a parameter one answer decides may
+decide the branch below it; each round reads only the instructions, branches
+and joins the round before changed (`constant_query/rounds.rs`), so 2,000
+joins decided in turn close in 0.05 s rather than 18 s. What stays above
+linear is work the input asks for: `n` `always_inline` functions that each
+call the next are each optimized, or at `-O0` expanded, with the whole chain
+below them inlined, as LLVM does too.
 
 ## ABI lowering
 

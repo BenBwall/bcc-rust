@@ -45,6 +45,11 @@
 //! queries true. A callee that the inliner refuses, for its size with both
 //! arms of the query still in it, keeps `false`.
 //!
+//! Steps 1 and 2 repeat in rounds until nothing changes, since a parameter
+//! that one round decides may decide a branch below it in the next.
+//! `rounds.rs` runs them and reads, in each round, only the places that
+//! the round before changed.
+//!
 //! The operand of a query is code the source never evaluates. Lowering
 //! emits a query only for an operand whose instructions may run
 //! speculatively (`Analyzer::speculatable_query_operand`), so nothing
@@ -53,15 +58,15 @@
 //! GNU extension: GCC manual, "Other Built-in Functions Provided by GCC",
 //! `__builtin_constant_p`.
 
+mod rounds;
+
 use super::{
     dce,
     draft::{
         Constant,
         Draft,
-        Term,
     },
     fold,
-    report::OptimizationReport,
 };
 use crate::{
     ir::{
@@ -73,7 +78,6 @@ use crate::{
         InstData,
         Module,
         Opcode,
-        Signature,
         Type,
         Value,
         ValueDef,
@@ -129,18 +133,7 @@ fn resolve_function(module: &mut Module<'_>, func: FuncId, scratch: &Bump) {
     let mut decided = ArenaVec::new_in(scratch);
     // What the folded and removed code used, which may now be unused.
     let mut released = ArenaVec::new_in(scratch);
-    // A definition precedes its uses in this order, except through block
-    // parameters, which the rounds after the first take in.
-    loop {
-        decided.resize(draft.value_count(), false);
-        let mut changed = false;
-        for block in draft.reverse_post_order() {
-            changed |= answer_block(&mut draft, block, signature, &mut decided, &mut released);
-        }
-        if !decide_parameters(&mut draft, &edges_before, &mut decided) && !changed {
-            break;
-        }
-    }
+    rounds::run(&mut draft, signature, &edges_before, &mut decided, &mut released);
     answer_unreachable_queries(&mut draft, &mut released);
     let removed = cut_off(&draft, &before);
     release_removed(&draft, &removed, &mut released);
@@ -153,67 +146,6 @@ fn resolve_function(module: &mut Module<'_>, func: FuncId, scratch: &Bump) {
     remove_unused(&mut draft, released);
     draft.sweep();
     draft.lower(module, func);
-}
-
-/// Answers the queries of `block` and folds what uses an answer there, its
-/// terminator included. Returns whether anything changed.
-fn answer_block<'s>(
-    draft: &mut Draft<'_, 's>,
-    block: Block,
-    signature: Signature<'_>,
-    decided: &mut [bool],
-    released: &mut ArenaVec<'s, Value>,
-) -> bool {
-    let mut changed = false;
-    for index in 0..draft.block(block).insts.len() {
-        let inst = draft.block(block).insts[index];
-        if draft.is_removed(inst) || draft.inst_constant(inst).is_some() {
-            continue;
-        }
-        let Some(result) = draft.inst_result(inst) else {
-            continue;
-        };
-        if decided[result.index()] {
-            continue;
-        }
-        let mark = released.len();
-        draft.for_each_operand(inst, |value| released.push(value));
-        let folded = if let InstData::IsConstant { arg } = *draft.inst(inst) {
-            let answer = fold::is_number(draft, arg);
-            draft.set_constant(inst, Constant::Int(Type::I1, u128::from(answer)));
-            true
-        } else {
-            uses_decided(draft, inst, decided) && fold::fold_one(draft, inst, signature)
-        };
-        if folded {
-            decided[result.index()] = true;
-            changed = true;
-        } else {
-            released.truncate(mark);
-        }
-    }
-    let condition = match draft.block(block).term {
-        | Term::Brif { cond, .. } => Some(cond),
-        | Term::Switch { value, .. } => Some(value),
-        | _ => None,
-    };
-    if let Some(value) = condition
-        && is_decided(decided, value)
-    {
-        // The branch gives up its condition and the arguments of the
-        // edges it drops.
-        let mark = released.len();
-        released.push(draft.resolve(value));
-        for edge in draft.block(block).term.edges() {
-            released.extend(edge.args.iter().map(|&arg| draft.resolve(arg)));
-        }
-        if fold::fold_terminator(draft, block, &mut OptimizationReport::new(None)) {
-            changed = true;
-        } else {
-            released.truncate(mark);
-        }
-    }
-    changed
 }
 
 /// Answers the queries in the blocks the rounds did not visit, which
@@ -242,74 +174,6 @@ enum Received {
     Nothing,
     One(Constant),
     Varies,
-}
-
-/// Makes each parameter of a reachable block that receives one constant on
-/// every edge from a reachable block that constant, where the answers
-/// removed an edge into the block (it has fewer than `edges_before`) or an
-/// edge passes it a value an answer changed. A parameter a loop passes
-/// back to itself receives nothing new on that edge. Returns whether it
-/// decided one.
-fn decide_parameters(
-    draft: &mut Draft<'_, '_>,
-    edges_before: &[u32],
-    decided: &mut ArenaVec<'_, bool>,
-) -> bool {
-    let reachable = draft.reachable();
-    let edges_now = incoming_edges(draft, &reachable);
-    let mut received = ArenaVec::new_in(draft.scratch);
-    received.resize(draft.value_count(), Received::Nothing);
-    let mut answered = ArenaVec::new_in(draft.scratch);
-    answered.resize(reachable.len(), false);
-    for block in draft.alive_blocks() {
-        if !reachable[block.index()] {
-            continue;
-        }
-        for edge in draft.block(block).term.edges() {
-            let params = &draft.block(edge.target).params;
-            for (&param, &written) in params.iter().zip(edge.args.iter()) {
-                let arg = draft.resolve(written);
-                if arg == draft.resolve(param) {
-                    continue;
-                }
-                // The argument as written may be a folded instruction that
-                // `fold` replaced by an operand, or a parameter decided in an
-                // earlier round, which now resolves to its constant.
-                answered[edge.target.index()] |=
-                    is_decided(decided, written) || is_decided(decided, arg);
-                let slot = &mut received[param.index()];
-                *slot = match (*slot, draft.constant(arg)) {
-                    | (Received::Nothing, Some(constant)) => Received::One(constant),
-                    | (Received::One(first), Some(constant)) if first == constant => *slot,
-                    | _ => Received::Varies,
-                };
-            }
-        }
-    }
-    let mut changed = false;
-    for index in 0..reachable.len() {
-        if !reachable[index] || !(answered[index] || edges_now[index] < edges_before[index]) {
-            continue;
-        }
-        let block = Block::new(index);
-        for position in 0..draft.block(block).params.len() {
-            let param = draft.block(block).params[position];
-            let Received::One(constant) = received[param.index()] else {
-                continue;
-            };
-            if is_decided(decided, param) {
-                continue;
-            }
-            let value = draft.add_constant(constant);
-            draft.replace(param, value);
-            // Both are decided: an edge out of the block passes the constant.
-            decided.resize(draft.value_count(), false);
-            decided[param.index()] = true;
-            decided[value.index()] = true;
-            changed = true;
-        }
-    }
-    changed
 }
 
 /// How many edges lead to each block from the live blocks `reachable`
@@ -402,10 +266,11 @@ fn poison_dangling_uses(draft: &mut Draft<'_, '_>, removed: &[bool]) {
     for value in dangling {
         // A value listed twice is replaced the first time.
         if draft.resolve(value) == value {
-            let poison = draft.add_constant(Constant::Poison(draft.value_type(value)));
+            let poison = draft.queue_constant(Constant::Poison(draft.value_type(value)));
             draft.replace(value, poison);
         }
     }
+    draft.place_queued_constants();
 }
 
 /// Whether `value` is one an answer changed. A value added after the
