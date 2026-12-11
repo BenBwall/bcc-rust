@@ -79,6 +79,13 @@ mod tests {
         matches_the_claimed_compiler_in("scalar_storage_order.c", "-std=gnu17", true);
     }
 
+    /// GCC's `__builtin_tgmath` selects among functions that round to a
+    /// narrower type by format, not rank: `_Float32x` holds a `double`.
+    #[test]
+    fn tgmath_narrowing_matches_gcc() {
+        matches_gcc_with("tgmath_narrowing.c", &[]);
+    }
+
     /// GCC's `-fsso-struct` names the order of the records that name none,
     /// and the one `#pragma scalar_storage_order default` returns to.
     #[test]

@@ -40,6 +40,11 @@ impl Analyzer<'_, '_, '_> {
             let mut permit = |e: &Expression<'_>| {
                 _ = permitted.insert(std::ptr::from_ref(e).addr(), ());
             };
+            // `__builtin_tgmath` calls one of its functions, as GCC lets it
+            // name builtins.
+            if self.resolved.tgmath_function(info.expression) {
+                permit(info.expression);
+            }
             match info.expression.kind {
                 | ExpressionType::Call {
                     function_expression,

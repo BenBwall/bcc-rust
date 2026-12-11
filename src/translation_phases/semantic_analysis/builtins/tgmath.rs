@@ -8,22 +8,27 @@
 //! different one for each: in a parameter position (or the result) whose
 //! type varies between the functions, every function has `t` there, or
 //! every one the real type corresponding to its `t`. The arguments in those
-//! positions decide the type `u` of the call as the usual arithmetic
-//! conversions would, an integer argument standing for `double`, or for
-//! `_Decimal64` when the functions are all decimal or an argument is, and
-//! any complex argument making `u` complex. The call is to the function
-//! whose `t` is `u`; failing that, when every function has one floating
-//! result type (a TS 18661 function that rounds to a narrower type, such as
-//! `f32addf64`), to the first whose `t` holds every value of `u`.
+//! positions decide the type `u` of the call by the usual arithmetic
+//! conversions, an integer argument standing for `_Float32x` when an
+//! argument has a `_FloatNx` type, else for `_Decimal64` when the functions
+//! are all decimal or an argument is, else for `double`; any complex
+//! argument makes `u` complex. The call is to the function whose `t` is
+//! `u`; failing that, when every function has one real floating result
+//! type (a TS 18661 function that rounds to a narrower type, such as
+//! `f32addf64`), to the first whose `t` has a format with at least the
+//! range and precision of `u`'s.
 //!
 //! For `__builtin_tgmath (sinf, sin, sinl, x)` with a `float x`, `u` is
-//! `float` and the call is `sinf (x)`; with an `int x` it is `sin (x)`.
+//! `float` and the call is `sinf (x)`; with an `int x` it is `sin (x)`. A
+//! builtin among the functions is called as a direct call of it would be,
+//! so the call folds and lowers as that one does.
 //!
 //! GNU extension: GCC manual, "Other Builtins" (`__builtin_tgmath`);
-//! <https://gcc.gnu.org/onlinedocs/gcc/Other-Builtins.html>. The rules are
-//! C99's for `<tgmath.h>`, §7.22 paragraphs 2-3, pp. 335-336; PDF
-//! pp. 347-348, with C23's decimal ones, §7.27 paragraphs 3-5, pp. 368-369;
-//! PDF pp. 381-382 (N3220).
+//! <https://gcc.gnu.org/onlinedocs/gcc/Other-Builtins.html>; GCC's
+//! `c_parser_postfix_expression` (`RID_BUILTIN_TGMATH`) words the errors.
+//! The rules are C99's for `<tgmath.h>`, §7.22 paragraphs 2-3, pp. 335-336;
+//! PDF pp. 347-348, with C23's decimal ones, §7.27 paragraphs 3-5,
+//! pp. 368-369; PDF pp. 381-382 (N3220).
 
 use crate::{
     decimal_float::DecimalFormat,
@@ -37,7 +42,10 @@ use crate::{
             TypeKind,
         },
     },
-    util::bump::ArenaVec,
+    util::{
+        arena_list::ArenaList,
+        bump::ArenaVec,
+    },
 };
 
 /// The floating type a function of `__builtin_tgmath` is the function of,
@@ -63,19 +71,22 @@ impl Generic {
 }
 
 /// How a position (the result, or a parameter) varies between the
-/// functions: not at all, as each function's `t`, or as its real type.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// functions, as GCC's `tgmath_parm_kind` says: not at all, as each
+/// function's real type, or, where some function has a complex type in the
+/// position, as each function's `t` itself.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Position {
     Fixed,
-    Generic,
     Real,
+    Complex,
 }
 
 impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// Types `__builtin_tgmath (functions..., arguments...)` as the call of
     /// the function it selects, whose arguments convert to its parameters
-    /// as a prototyped call's do; [`Self::retain_call`] retains that call.
-    /// An invalid use is GCC's error.
+    /// as a prototyped call's do, and a builtin's as a direct call of it;
+    /// [`Self::retain_call`] retains that call. An invalid use is GCC's
+    /// error.
     pub(in crate::translation_phases::semantic_analysis) fn tgmath_builtin(
         &mut self,
         expression: &'tu Expression<'tu>,
@@ -91,6 +102,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         let Some((count, functions)) = self.tgmath_functions(expression, args) else {
             return unknown;
         };
+        // A builtin may be named here, as in a call.
+        self.resolved.note_tgmath_functions(&args[..count]);
         let arguments = &args[count..];
         let Some((generic, kinds)) = self.tgmath_types(expression, args, functions) else {
             return unknown;
@@ -106,25 +119,41 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         else {
             return unknown;
         };
-        // The selected function's value, and its call's arguments.
-        let function_type = functions[selected];
+        let function = args[selected];
+        self.resolved.select_tgmath(expression, function, count);
+        // A builtin types, checks and folds its operands as when called.
+        let designator = self.selected_designator(function);
+        if self
+            .expression_info(designator)
+            .binding
+            .is_some_and(|binding| self.bindings[binding].origin.is_intrinsic())
+        {
+            let list = ArenaList::copy_from_slice(self.types.tu, arguments);
+            if let Some(info) = self.common_builtin_call(expression, function, list) {
+                return info;
+            }
+        }
         let TypeKind::Function {
             result, parameters, ..
-        } = self.types.nodes[function_type.index]
+        } = self.types.nodes[functions[selected].index]
         else {
             return unknown;
         };
         for (&argument, &parameter) in arguments.iter().zip(parameters) {
             _ = self.common_argument(argument, parameter.unqualified());
         }
-        self.resolved
-            .select_tgmath(expression, args[selected], count);
-        Self::expression_result(expression, result.unqualified())
+        let mut info = Self::expression_result(expression, result.unqualified());
+        self.fold_absolute_value(&mut info, designator, arguments);
+        info
     }
 
     /// Each function's floating type `t` and how each position (the
     /// result, then the parameters) varies with it, or `None` once GCC's
-    /// error about the functions is reported.
+    /// error about the functions is reported. The checks and their order
+    /// are GCC's: the positions that vary, each function against the first
+    /// one; then `t`, each function's type in the first parameter that
+    /// varies as the most varying position does; then every varying
+    /// position against `t`.
     fn tgmath_types(
         &mut self,
         expression: &'tu Expression<'tu>,
@@ -136,57 +165,74 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         let at = |this: &Self, function: usize, position: usize| {
             this.tgmath_position(functions, function, position)
         };
-        let mut generic = ArenaVec::with_capacity_in(count, self.scratch);
-        generic.resize(count, None);
-        let mut kinds = ArenaVec::with_capacity_in(positions, self.scratch);
-        kinds.resize(positions, Position::Fixed);
-        // The parameters first, then the result: a function's `t` is its
-        // type at the first parameter that varies, or a complex type in any
-        // position that varies, as GCC identifies it.
-        for position in (1..positions).chain([0]) {
-            let first = at(self, 0, position);
-            if (1..count).all(|function| at(self, function, position) == first) {
-                continue;
-            }
-            kinds[position] = Position::Generic;
-            for (function, slot) in generic.iter_mut().enumerate() {
-                let Some(ty) = self.generic_type(at(self, function, position)) else {
+        let complex_type = |this: &Self, ty: TypeId| matches!(this.types.nodes[ty.index], TypeKind::Scalar(scalar) if scalar.complex());
+        let mut varies = ArenaVec::with_capacity_in(positions, self.scratch);
+        let mut complex = ArenaVec::with_capacity_in(positions, self.scratch);
+        for position in 0..positions {
+            varies.push(false);
+            complex.push(complex_type(self, at(self, 0, position)));
+        }
+        for function in 1..count {
+            for position in 0..positions {
+                let first = at(self, 0, position);
+                let ty = at(self, function, position);
+                complex[position] |= complex_type(self, ty);
+                if ty == first {
+                    continue;
+                }
+                varies[position] = true;
+                for (culprit, checked) in [(0, first), (function, ty)] {
+                    if self.generic_type(checked).is_some() {
+                        continue;
+                    }
                     let text = if position == 0 {
                         crate::diagnostics::format_in!(
                             self.scratch,
                             "invalid type-generic return type for argument {} of \
                              '__builtin_tgmath'",
-                            function + 1
+                            culprit + 1
                         )
                     } else {
                         crate::diagnostics::format_in!(
                             self.scratch,
-                            "invalid type-generic type for argument {} of '__builtin_tgmath'",
-                            function + 1
+                            "invalid type-generic type for argument {position} of argument {} of \
+                             '__builtin_tgmath'",
+                            culprit + 1
                         )
                     };
-                    self.compiler_refusal(text, args[function].source_vectors);
+                    self.compiler_refusal(text, args[culprit].source_vectors);
                     return None;
-                };
-                if slot.is_none_or(|known: Generic| ty.complex() && !known.complex()) {
-                    *slot = Some(ty);
                 }
             }
         }
-        if kinds.iter().all(|&kind| kind == Position::Fixed) {
+        let mut kinds = ArenaVec::with_capacity_in(positions, self.scratch);
+        kinds.extend(
+            (0..positions).map(|position| match (varies[position], complex[position]) {
+                | (false, _) => Position::Fixed,
+                | (true, false) => Position::Real,
+                | (true, true) => Position::Complex,
+            }),
+        );
+        let most = kinds.iter().copied().max().unwrap_or(Position::Fixed);
+        if most == Position::Fixed {
             self.compiler_refusal(
                 "function arguments of '__builtin_tgmath' all have the same type",
                 expression.source_vectors,
             );
             return None;
         }
-        let mut known = ArenaVec::with_capacity_in(count, self.scratch);
-        for ty in generic {
-            known.push(ty?);
-        }
-        let generic = known;
-        for function in 1..count {
-            if generic[..function].contains(&generic[function]) {
+        // The parameter that gives each function's `t`.
+        let Some(parameter) = (1..positions).find(|&position| kinds[position] == most) else {
+            self.compiler_refusal(
+                "function arguments of '__builtin_tgmath' lack type-generic parameter",
+                expression.source_vectors,
+            );
+            return None;
+        };
+        let mut generic = ArenaVec::with_capacity_in(count, self.scratch);
+        for function in 0..count {
+            let ty = self.generic_type(at(self, function, parameter))?;
+            if generic.contains(&ty) {
                 let text = crate::diagnostics::format_in!(
                     self.scratch,
                     "duplicate type-generic parameter type for function argument {} of \
@@ -196,55 +242,36 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 self.compiler_refusal(text, args[function].source_vectors);
                 return None;
             }
+            generic.push(ty);
         }
-        // A varying position is each function's `t`, or each one's real
-        // type where some function's `t` is complex and that position not.
-        for position in 0..positions {
-            if kinds[position] == Position::Fixed {
-                continue;
-            }
-            let real = (0..count).any(|function| {
-                self.generic_type(at(self, function, position)) != Some(generic[function])
-            });
-            kinds[position] = if real {
-                Position::Real
-            } else {
-                Position::Generic
-            };
-            for function in 0..count {
-                let expected = if real {
-                    generic[function].real()
-                } else {
-                    generic[function]
+        // A varying position is each function's `t`, or its real type.
+        for function in 0..count {
+            for position in 0..positions {
+                let expected = match kinds[position] {
+                    | Position::Fixed => continue,
+                    | Position::Real => generic[function].real(),
+                    | Position::Complex => generic[function],
                 };
-                if self.generic_type(at(self, function, position)) != Some(expected) {
-                    let text = if position == 0 {
-                        crate::diagnostics::format_in!(
-                            self.scratch,
-                            "bad return type for function argument {} of '__builtin_tgmath'",
-                            function + 1
-                        )
-                    } else {
-                        crate::diagnostics::format_in!(
-                            self.scratch,
-                            "bad type for argument {} of function argument {} of \
-                             '__builtin_tgmath'",
-                            position,
-                            function + 1
-                        )
-                    };
-                    self.compiler_refusal(text, args[function].source_vectors);
-                    return None;
+                if self.generic_type(at(self, function, position)) == Some(expected) {
+                    continue;
                 }
+                let text = if position == 0 {
+                    crate::diagnostics::format_in!(
+                        self.scratch,
+                        "bad return type for function argument {} of '__builtin_tgmath'",
+                        function + 1
+                    )
+                } else {
+                    crate::diagnostics::format_in!(
+                        self.scratch,
+                        "bad type for argument {position} of function argument {} of \
+                         '__builtin_tgmath'",
+                        function + 1
+                    )
+                };
+                self.compiler_refusal(text, args[function].source_vectors);
+                return None;
             }
-        }
-        // Some parameter must be each function's `t` itself.
-        if !kinds[1..].contains(&Position::Generic) {
-            self.compiler_refusal(
-                "function arguments of '__builtin_tgmath' lack type-generic parameter",
-                expression.source_vectors,
-            );
-            return None;
         }
         Some((generic, kinds))
     }
@@ -346,6 +373,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         let all_decimal = generic.iter().all(|ty| matches!(ty, Generic::Decimal(_)));
         let all_binary = generic.iter().all(|ty| matches!(ty, Generic::Binary(_)));
         let (mut complex, mut binary, mut decimal) = (all_complex, all_binary, all_decimal);
+        let mut floating_nx = false;
         let mut types = ArenaVec::with_capacity_in(arguments.len(), self.scratch);
         for (index, &argument) in arguments.iter().enumerate() {
             let (ty, _) = self.value_conversion(self.expression_info(argument));
@@ -414,6 +442,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     }
                     binary = true;
                     complex |= scalar.complex();
+                    floating_nx |=
+                        matches!(scalar.real_type(), Scalar::Float32x | Scalar::Float64x);
                 },
                 | TypeKind::Scalar(scalar) if scalar.complex_integer() => {
                     if all_decimal {
@@ -445,15 +475,22 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             }
         }
         // The real type the arguments select, by the usual arithmetic
-        // conversions. An integer stands for `double`, or `_Decimal64`
-        // among decimal arguments, but yields to a floating argument of the
-        // same precision: GCC calls the `_Float32x` function for a
-        // `_Float32x` and an `int` argument (`builtin-tgmath-3.c`), where
-        // C23 §7.27 paragraph 7 would regard the `int` as `double` and the
-        // usual arithmetic conversions choose `double`.
+        // conversions, an integer (or a complex integer's real part)
+        // standing for `_Float32x` beside a `_FloatNx` argument, else for
+        // `_Decimal64` among decimal functions or arguments, else for
+        // `double`: GCC calls the `_Float32x` function for a `_Float32x`
+        // and an `int` argument (`builtin-tgmath-3.c`), where C23 §7.27
+        // paragraph 7 would regard the `int` as `double`, which the usual
+        // arithmetic conversions choose.
+        let integer = if floating_nx {
+            Generic::Binary(Scalar::Float32x)
+        } else if decimal {
+            Generic::Decimal(DecimalFormat::Decimal64)
+        } else {
+            Generic::Binary(Scalar::Double)
+        };
         let long_double_class = self.types.target.long_double_class();
         let mut real: Option<Generic> = None;
-        let mut integer = false;
         for (index, &ty) in types.iter().enumerate() {
             if kinds[index + 1] == Position::Fixed {
                 continue;
@@ -462,43 +499,22 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 | TypeKind::Decimal(format) => Generic::Decimal(format),
                 | TypeKind::Scalar(scalar) if scalar.floating() =>
                     Generic::Binary(scalar.real_type()),
-                | _ => {
-                    integer = true;
-                    continue;
-                },
+                | _ => integer,
             };
-            real = Some(match real {
-                | None => ty,
-                | Some(known) => wider(known, ty, long_double_class),
-            });
+            real = Some(real.map_or(ty, |known| wider(known, ty, long_double_class)));
         }
-        let substitute = if decimal {
-            Generic::Decimal(DecimalFormat::Decimal64)
-        } else {
-            Generic::Binary(Scalar::Double)
-        };
-        let real = match real {
-            | None if integer => substitute,
-            | None => return None,
-            | Some(real)
-                if integer
-                    && precision(substitute, long_double_class)
-                        > precision(real, long_double_class) =>
-                substitute,
-            | Some(real) => real,
-        };
+        let real = real?;
         let selected = match real {
             | Generic::Binary(scalar) if complex => Generic::Binary(scalar.complex_type()),
             | real => real,
         };
+        // The function of the selected type; else a narrowing function's
+        // first whose format holds every value of the selected one.
         let found = generic.iter().position(|&ty| ty == selected).or_else(|| {
             narrowing
                 .then(|| {
                     generic.iter().position(|&ty| {
-                        ty.complex() == complex
-                            && matches!(ty, Generic::Decimal(_))
-                                == matches!(real, Generic::Decimal(_))
-                            && wider(ty.real(), real, long_double_class) == ty.real()
+                        ty.complex() == complex && holds(ty.real(), real, long_double_class)
                     })
                 })
                 .flatten()
@@ -522,13 +538,41 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     }
 }
 
-/// The precision class of a real type: its decimal precision, or its
-/// binary floating rank without the preference among types of one format.
-fn precision(ty: Generic, long_double_class: u8) -> u32 {
-    match ty {
-        | Generic::Binary(scalar) => u32::from(scalar.floating_rank(long_double_class) / 4),
-        | Generic::Decimal(format) => format.precision(),
+/// Whether the format of the real type `wide` has at least the range and
+/// precision of `narrow`'s, as GCC compares their `real_format`s: the same
+/// radix, at least the precision and the greatest exponent, and at most
+/// the least exponent of a subnormal.
+fn holds(wide: Generic, narrow: Generic, long_double_class: u8) -> bool {
+    match (wide, narrow) {
+        | (Generic::Binary(wide), Generic::Binary(narrow)) => {
+            let (wide, narrow) = (
+                binary_format(wide, long_double_class),
+                binary_format(narrow, long_double_class),
+            );
+            narrow.0 <= wide.0 && narrow.1 <= wide.1 && narrow.2 - narrow.0 >= wide.2 - wide.0
+        },
+        // Each wider decimal format holds the narrower ones.
+        | (Generic::Decimal(wide), Generic::Decimal(narrow)) =>
+            wide.precision() >= narrow.precision(),
+        | _ => false,
     }
+}
+
+/// The precision, greatest and least exponent of a real binary type's
+/// format, as GCC's `real_format` gives them (a value is below
+/// `2^emax` and normal from `2^(emin - 1)`).
+/// C99: §5.2.4.2.2 paragraphs 8-9, pp. 24-25; PDF pp. 36-37.
+const fn binary_format(scalar: Scalar, long_double_class: u8) -> (i32, i32, i32) {
+    let (precision, max) = match scalar.real_type().representation() {
+        | Scalar::Float16 | Scalar::Fp16 => (11, 16),
+        | Scalar::BFloat16 => (8, 128),
+        | Scalar::Float => (24, 128),
+        | Scalar::LongDouble if long_double_class == 3 => (64, 16384),
+        | Scalar::LongDouble if long_double_class == 4 => (113, 16384),
+        | Scalar::Float128 => (113, 16384),
+        | _ => (53, 1024),
+    };
+    (precision, max, 3 - max)
 }
 
 /// The common real type of two real types of one kind under the usual

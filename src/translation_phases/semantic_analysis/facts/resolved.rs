@@ -138,6 +138,9 @@ pub(in crate::translation_phases::semantic_analysis) struct ResolvedBuilder<'tu,
     /// Each `__builtin_tgmath` call's selected function and the number of
     /// functions, until the call's facts are retained.
     tgmath: ArenaMap<'s, usize, (&'tu Expression<'tu>, usize)>,
+    /// The functions `__builtin_tgmath` calls choose among, which may name
+    /// builtins that only a call may name.
+    tgmath_functions: ArenaSet<'s, usize>,
     implicit_callees: ArenaSet<'s, usize>,
     #[cfg(test)]
     work: [usize; 2],
@@ -655,6 +658,7 @@ impl<'tu, 's> ResolvedBuilder<'tu, 's> {
             tails:                 ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             conversions:           ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             tgmath:                ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            tgmath_functions:      ArenaSet::with_hasher_in(FxBuildHasher, scratch),
             implicit_callees:      ArenaSet::with_hasher_in(FxBuildHasher, scratch),
             #[cfg(test)]
             work:                  [0; 2],
@@ -688,6 +692,25 @@ impl<'tu, 's> ResolvedBuilder<'tu, 's> {
         count: usize,
     ) {
         _ = self.tgmath.insert(identity(call), (function, count));
+    }
+
+    /// Records the functions a `__builtin_tgmath` call chooses among.
+    pub(in crate::translation_phases::semantic_analysis) fn note_tgmath_functions(
+        &mut self,
+        functions: &[&'tu Expression<'tu>],
+    ) {
+        for &function in functions {
+            _ = self.tgmath_functions.insert(identity(function));
+        }
+    }
+
+    /// Whether `expression` is one of the functions a `__builtin_tgmath`
+    /// call chooses among.
+    pub(in crate::translation_phases::semantic_analysis) fn tgmath_function(
+        &self,
+        expression: &Expression<'tu>,
+    ) -> bool {
+        self.tgmath_functions.contains(&identity(expression))
     }
 
     pub(in crate::translation_phases::semantic_analysis) fn conversion(

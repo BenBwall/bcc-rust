@@ -37,6 +37,11 @@ static _Decimal64 abs64 = __builtin_fabsd64(-__builtin_nand64(""));
 static _Decimal128 abs128 = __builtin_fabsd128(-0.000dl);
 static int constant = __builtin_constant_p(__builtin_infd32());
 static long expected = __builtin_expect(2.5df != 0, 1);
+/* Builtins selected by `__builtin_tgmath` fold and lower as when called. */
+#define FABS(x) __builtin_tgmath(__builtin_fabsd32, __builtin_fabsd64, __builtin_fabsd128, x)
+#define ISNAN(x) __builtin_tgmath(__builtin_isnand32, __builtin_isnand64, __builtin_isnand128, x)
+static _Decimal64 tgabs = FABS(-2.5dd);
+static int tgnan = ISNAN(__builtin_nand128(""));
 
 /* Classifications folded in static initializers. */
 #define FOLDED(T, s, x)                                                     \
@@ -123,6 +128,8 @@ int main(void) {
   P("abs128", abs128);
   P("constant", constant);
   P("expected", expected);
+  P("tgabs", tgabs);
+  P("tgnan", tgnan);
   P("infd64()", __builtin_infd64());
   P("nand128()", __builtin_nand128(""));
   for (unsigned i = 0; i < sizeof folded32 / sizeof folded32[0]; i++)
@@ -150,5 +157,11 @@ int main(void) {
   P("narrow32", __builtin_tgmath(n64, n128, a));
   P("narrow128", __builtin_tgmath(n64, n128, c));
   P("narrowi", __builtin_tgmath(n64, n128, (short)5));
+  volatile _Decimal32 m = -1.5df;
+  volatile _Decimal128 n = -__builtin_nand128("");
+  P("tgabs32", FABS(m));
+  P("tgabs64", FABS(-b));
+  P("tgnan128", ISNAN(n));
+  P("tgnan32", ISNAN(m));
   return 0;
 }

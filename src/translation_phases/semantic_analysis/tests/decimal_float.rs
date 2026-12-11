@@ -277,6 +277,13 @@ _Static_assert(T(G(1.0f)) == 1 && T(G(1)) == 2 && T(G(1.0L)) == 3 && T(G(1.0df))
 _Decimal32 n64(_Decimal64); _Decimal32 n128(_Decimal128);
 _Static_assert(T(__builtin_tgmath(n64, n128, 1.0df)) == 4, "narrowing");
 double r(void) { return __builtin_tgmath(f, d, l, 2); }
+_Static_assert(__builtin_tgmath(__builtin_isnand32, __builtin_isnand64, __builtin_isnand128,
+                                __builtin_nand128("")) == 1, "a selected builtin folds");
+static _Decimal64 magnitude = __builtin_tgmath(__builtin_fabsd32, __builtin_fabsd64,
+                                               __builtin_fabsd128, -2.5dd);
+_Decimal64 m(_Decimal64 x) {
+    return __builtin_tgmath(__builtin_fabsd32, __builtin_fabsd64, __builtin_fabsd128, x);
+}
 "#;
     with_configuration(
         source,
@@ -300,6 +307,15 @@ double r(void) { return __builtin_tgmath(f, d, l, 2); }
         (
             "float f(float); double d(double); void t(void) { __builtin_tgmath(f, d, 1.0df); }",
             "decimal floating-point argument 1 to binary-only type-generic function",
+        ),
+        (
+            "double f(double, int); long double g(long double, long double); int h(void) { \
+             return __builtin_tgmath(f, g, 1, 2); }",
+            "invalid type-generic type for argument 2 of argument 1 of '__builtin_tgmath'",
+        ),
+        (
+            "double f(double); int g(int); void t(void) { __builtin_tgmath(f, g, 1.0); }",
+            "invalid type-generic return type for argument 2 of '__builtin_tgmath'",
         ),
         (
             "float f(float); double d(double); void t(long double x) { __builtin_tgmath(f, d, x); \
