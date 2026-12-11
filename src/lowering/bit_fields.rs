@@ -151,7 +151,8 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
         while position < field.span {
             let size = piece(field.span - position);
             let piece_type = types::int_type(size * 8);
-            let mut part = self.load_piece(address, piece_type, field, position, volatile);
+            let (at_piece, offset) = self.piece_address(address, field, position, piece_type);
+            let mut part = self.load_piece(at_piece, piece_type, field, offset, volatile);
             if working != piece_type {
                 part = self.extend(part, false, working);
             }
@@ -181,7 +182,8 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
     ) -> Value {
         let mut joined = self.iconst(Type::I128, 0);
         for position in 0..field.span {
-            let byte = self.load_piece(address, Type::I8, field, position, volatile);
+            let (at_byte, offset) = self.piece_address(address, field, position, Type::I8);
+            let byte = self.load_piece(at_byte, Type::I8, field, offset, volatile);
             let mut part = self.extend(byte, false, Type::I128);
             part = if position == 0 {
                 self.shift_by(Opcode::Lshr, part, field.shift)
@@ -263,19 +265,22 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
                     let size = piece(stop - position);
                     let piece_type = types::int_type(size * 8);
                     let part = self.field_piece(low, placed, field, position, piece_type);
-                    self.store_piece(address, part, field, position, volatile);
+                    let (at_piece, offset) =
+                        self.piece_address(address, field, position, piece_type);
+                    self.store_piece(at_piece, part, field, offset, volatile);
                     position += size;
                 }
             } else {
                 // A partly covered byte keeps the bits the field does not
                 // own.
                 let part = self.field_piece(low, placed, field, position, Type::I8);
-                let old = self.load_piece(address, Type::I8, field, position, volatile);
+                let (at_byte, offset) = self.piece_address(address, field, position, Type::I8);
+                let old = self.load_piece(at_byte, Type::I8, field, offset, volatile);
                 let old = self.convert(Opcode::Freeze, Type::I8, old);
                 let keep = self.iconst(Type::I8, i128::from(!covered));
                 let kept = self.binary_inst(Opcode::And, InstFlags::empty(), old, keep);
                 let merged = self.binary_inst(Opcode::Or, InstFlags::empty(), kept, part);
-                self.store_piece(address, merged, field, position, volatile);
+                self.store_piece(at_byte, merged, field, offset, volatile);
                 position += 1;
             }
         }
@@ -321,20 +326,31 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
         self.extend(part, false, piece_type)
     }
 
-    /// Loads the `piece_type` of the field at `address` that begins
-    /// `position` bytes into the integer its bytes make: for a field in
-    /// reverse storage order that many bytes before its last byte, with the
-    /// piece's own bytes swapped.
-    fn load_piece(
+    /// The address, and its byte offset in the field's place, of the
+    /// `piece_type` of the field at `address` that begins `position` bytes
+    /// into the integer its bytes make: for a field in reverse storage order
+    /// that many bytes before its last byte.
+    fn piece_address(
         &mut self,
         address: Value,
-        piece_type: Type,
         field: BitField,
         position: u32,
+        piece_type: Type,
+    ) -> (Value, u32) {
+        let offset = piece_offset(field, position, piece_type);
+        (self.offset_address(address, u64::from(offset)), offset)
+    }
+
+    /// Loads the `piece_type` at `addr`, `offset` bytes into the field's
+    /// place, with its bytes swapped for a field in reverse storage order.
+    fn load_piece(
+        &mut self,
+        addr: Value,
+        piece_type: Type,
+        field: BitField,
+        offset: u32,
         volatile: bool,
     ) -> Value {
-        let offset = piece_offset(field, position, piece_type);
-        let addr = self.offset_address(address, u64::from(offset));
         let loaded = self.inst(
             InstData::Load {
                 ty: piece_type,
@@ -352,19 +368,17 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
         }
     }
 
-    /// Stores `value` as the piece of the field at `address` that
-    /// [`Self::load_piece`] reads at `position`.
+    /// Stores `value` as the piece at `addr` that [`Self::load_piece`]
+    /// reads there.
     fn store_piece(
         &mut self,
-        address: Value,
+        addr: Value,
         value: Value,
         field: BitField,
-        position: u32,
+        offset: u32,
         volatile: bool,
     ) {
         let ty = self.draft.value_type(value);
-        let offset = piece_offset(field, position, ty);
-        let addr = self.offset_address(address, u64::from(offset));
         let value = if field.reverse {
             self.byte_swap(value)
         } else {
