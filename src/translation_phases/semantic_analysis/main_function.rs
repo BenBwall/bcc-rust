@@ -20,7 +20,9 @@ use super::{
     Analyzer,
     BindingKind,
     Linkage,
+    ScopeKind,
     SemanticErrorKind,
+    SemanticTranslationUnit,
     functions::function_derivation,
     scopes::Namespace,
     types::{
@@ -35,6 +37,7 @@ use crate::{
         DiagnosticGroup,
     },
     translation_phases::{
+        Context,
         SourceVectors,
         parsing::{
             declaration_syntax::{
@@ -163,6 +166,47 @@ impl MainRule {
             | Self::ClangSecondParameter
             | Self::ClangThirdParameter => None,
         }
+    }
+}
+
+impl SemanticTranslationUnit<'_> {
+    /// How many of `argc`, `argv` and `envp` the file-scope definition of
+    /// `main` declares, as a hosted startup passes them: none for `()` or
+    /// `(void)`, then an `int`, then up to two `char **`, which may be
+    /// written `char *argv[]` and qualified at any level as GCC's `-Wmain`
+    /// takes it (`const char **`, `char *const *`). `None` for any other
+    /// parameter list, a variadic one, or no such definition.
+    /// C99: §5.1.2.2.1 paragraphs 1-2, p. 12; PDF p. 24.
+    pub(crate) fn hosted_main_arguments(&self, context: &Context<'_>) -> Option<usize> {
+        let ty = self.functions.iter().find_map(|function| {
+            let binding = &self.bindings[function.binding?];
+            (self.scopes[binding.scope].kind == ScopeKind::File
+                && context.string_cache.at(binding.name.name) == "main")
+                .then_some(binding.ty)
+        })?;
+        let TypeKind::Function {
+            parameters,
+            variadic: false,
+            ..
+        } = self.types.nodes[ty.index]
+        else {
+            return None;
+        };
+        let node = |ty: TypeId| match self.types.nodes[ty.index] {
+            | TypeKind::Atomic(inner) => self.types.nodes[inner.index],
+            | kind => kind,
+        };
+        let argument_array = |ty: TypeId| {
+            matches!(node(ty), TypeKind::Pointer(pointer)
+                if matches!(node(pointer), TypeKind::Pointer(target)
+                    if node(target) == TypeKind::Scalar(Scalar::Char)))
+        };
+        let fits = parameters.iter().enumerate().all(|(position, &parameter)| match position {
+            | 0 => node(parameter) == TypeKind::Scalar(Scalar::Int),
+            | 1 | 2 => argument_array(parameter),
+            | _ => false,
+        });
+        fits.then_some(parameters.len())
     }
 }
 
@@ -536,7 +580,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     fn defined_at_file_scope(&self) -> bool {
         !self.scopes[self.scope]
             .parent
-            .is_some_and(|scope| self.scopes[scope].kind != super::ScopeKind::File)
+            .is_some_and(|scope| self.scopes[scope].kind != ScopeKind::File)
     }
 
     fn main_rule(&mut self, rule: MainRule, site: SourceVectors) {

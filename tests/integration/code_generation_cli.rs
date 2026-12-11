@@ -233,6 +233,54 @@ int main(void) {
         );
     }
 
+    /// The interpreter passes `main` the prefix of `argc`, `argv` and an
+    /// empty `envp` that its C declaration takes: none, `int` alone, or
+    /// `int` then `char **` once or twice, written as an array or qualified
+    /// at any level as GCC's `-Wmain` allows. It refuses any other
+    /// parameter list, even one whose IR signature matches, such as an
+    /// `int *` environment, which Clang refuses and GCC warns about.
+    /// C99: §5.1.2.2.1 paragraphs 1-2, p. 12; PDF p. 24.
+    #[test]
+    fn interpreted_main_takes_only_the_hosted_parameter_forms() {
+        for (parameters, status) in [
+            ("void", "7"),
+            ("", "7"),
+            ("int argc", "argc + 6"),
+            ("int argc, char **argv", "argc + !argv[1] + !*argv[0] + 4"),
+            ("int argc, char *argv[]", "argc + !argv[1] + 5"),
+            ("const int argc, const char **const argv", "argc + !argv[1] + 5"),
+            ("int argc, char *const *argv", "argc + !argv[1] + 5"),
+            ("int argc, char **argv, char **envp", "argc + !argv[1] + !envp[0] + 4"),
+            ("int argc, char **argv, const char *const envp[]", "argc + !envp[0] + 5"),
+        ] {
+            let source = format!("int main({parameters}) {{ return {status}; }}\n");
+            let result = bcc(&source, &["--compiler-identity=gcc", "--interpret"]);
+            assert_eq!(result.status.code(), Some(7), "{source}{}", text(&result.stderr));
+        }
+        let old_style = "int main(argc, argv) int argc; char **argv; { return argc + !argv[1] + \
+                         5; }\n";
+        let result = bcc(old_style, &["--interpret"]);
+        assert_eq!(result.status.code(), Some(7), "{}", text(&result.stderr));
+        for parameters in [
+            "int argc, char **argv, int *envp",
+            "int argc, int *argv",
+            "int argc, unsigned char **argv",
+            "long count",
+            "char **argv",
+            "int argc, char **argv, char **envp, char **apple",
+            "int argc, ...",
+        ] {
+            let source = format!("int main({parameters}) {{ return 0; }}\n");
+            let result = bcc(&source, &["--compiler-identity=gcc", "--interpret"]);
+            let stderr = text(&result.stderr);
+            assert_eq!(result.status.code(), Some(70), "{source}{stderr}");
+            assert!(
+                stderr.contains("cannot run the entry function: the arguments do not match"),
+                "{source}{stderr}"
+            );
+        }
+    }
+
     /// An unknown escape sequence stands for its character after a
     /// warning in every mode, as GCC and Clang do: `-pedantic-errors` makes
     /// it an error, and its `unknown-escape-sequence` group controls it.

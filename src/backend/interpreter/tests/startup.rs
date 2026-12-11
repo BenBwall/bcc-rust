@@ -172,16 +172,25 @@ fn weak_definitions_run_their_own_body_in_a_single_module() {
     );
 }
 
-/// Hosted main receives the prefix of `argc`, `argv` and `envp` it
-/// declares, as the C library's startup passes all three: `int argc` alone
-/// (GCC's `gcc.dg/sso` tests declare it) is 1, and `envp` is an empty
-/// environment. Another parameter list is refused.
+/// Hosted main receives the prefix of `argc`, `argv` and `envp` that
+/// semantic analysis found its declaration takes, as the C library's
+/// startup passes all three: `int argc` alone (GCC's `gcc.dg/sso` tests
+/// declare it) is 1, and `envp` is an empty environment. Without semantic
+/// facts only none or the standard two run, and a declaration semantic
+/// analysis refused, or one whose count differs from the IR's, is refused.
 /// C99: §5.1.2.2.1 paragraphs 1-2, p. 12; PDF p. 24.
 #[test]
 fn main_receives_the_hosted_arguments_it_declares() {
+    let run = |text: &str, declared| {
+        let arena = Bump::new();
+        let module = parse_module(&arena, text).unwrap_or_else(|error| panic!("{error}\n{text}"));
+        let mut host = DefaultHost::new_in(&arena);
+        run_main_with_limits(&module, &mut host, Limits::default(), declared)
+            .map(|outcome| outcome.termination)
+    };
     let count = "function @main(i32) -> i32 external {\nblock0(v0: i32):\n    return v0\n}\n";
     assert_eq!(
-        run_program(count).0,
+        run(count, MainParameters::Declared(Some(1))),
         Ok(Termination::Returned(Some(RuntimeValue::Int(1))))
     );
     let environment = "\
@@ -201,32 +210,17 @@ block0(v0: i32, v1: ptr, v2: ptr):
 }
 ";
     assert_eq!(
-        run_program(environment).0,
+        run(environment, MainParameters::Declared(Some(3))),
         Ok(Termination::Returned(Some(RuntimeValue::Int(2))))
     );
-    for params in [
-        &["i64"][..],
-        &["ptr"],
-        &["i32", "i32"],
-        &["i32", "ptr", "ptr", "ptr"],
+    let refused = Err(Trap::BadEntry(EntryError::Arguments));
+    for (text, declared) in [
+        (count, MainParameters::Signature),
+        (environment, MainParameters::Signature),
+        (environment, MainParameters::Declared(None)),
+        (environment, MainParameters::Declared(Some(2))),
+        (count, MainParameters::Declared(Some(0))),
     ] {
-        let values: Vec<String> = params
-            .iter()
-            .enumerate()
-            .map(|(index, ty)| format!("v{index}: {ty}"))
-            .collect();
-        let text = format!(
-            "function @main({}) -> i32 external {{\nblock0({}):\n    v{} = iconst.i32 0\n    \
-             return v{}\n}}\n",
-            params.join(", "),
-            values.join(", "),
-            params.len(),
-            params.len()
-        );
-        assert_eq!(
-            run_program(&text).0,
-            Err(Trap::BadEntry(EntryError::Arguments)),
-            "{params:?}"
-        );
+        assert_eq!(run(text, declared), refused, "{declared:?}\n{text}");
     }
 }
