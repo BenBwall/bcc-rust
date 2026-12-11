@@ -2604,6 +2604,16 @@ libgcc's run-time conversion gives `1E0`; GCC itself gives the run-time
 member at `-O0` and the folded one once it propagates a variable's
 constant, and bcc folds wherever its value is a constant.
 
+GCC's folder also drops the middle conversion of `(T)(M)x` when one of
+`x`'s type and `M` is a binary and the other a decimal floating type and
+`M` is at least as precise as `x`'s type (`match.pd`, by `TYPE_PRECISION`:
+16 for `_Float16`, 80 for `long double`, the encoding's width for the
+others), for any arithmetic `T`: `double r = (_Decimal32)f;` stores `f`
+unrounded, where §6.3.1.5 rounds it to seven digits first. bcc follows
+GCC within an expression, at every optimization level as GCC does at
+`-O0` (`lowering/decimal.rs`, `note_dropped_casts`); a constant `x`
+converts to `M` first in both.
+
 Known differences from GCC. GCC folds `_Decimal32` arithmetic in
 `_Decimal32`, while libgcc, and bcc's folding, compute it in `_Decimal64`
 and round back, so a folded `_Decimal32` sum that rounds twice can differ
@@ -2611,7 +2621,15 @@ from GCC's fold in its last digit; and GCC may commute the operands of `+`
 and `*`, which decides which of two NaN operands propagates. libgcc has no
 `__int128` conversions (`__bid_fixddti`, `__bid_floattidd`), so a program
 converting between `__int128` and a decimal type links with neither
-compiler, and the interpreter does not provide them.
+compiler, and the interpreter does not provide them. Nor has libgcc 13 the
+`__bf16` routines GCC calls (`__bid_truncddbf` and its kin, and
+`__bid_extendbfsd`): a run-time decimal value converted to `__bf16` links
+with neither compiler, a constant one folds in both, and bcc converts a
+`__bf16` to `_Decimal32` through its exact `float` value, as GCC converts it
+to the wider decimal types. A `_Decimal32`
+constant with more digits than the format holds, just above the midpoint
+between two neighbours (60 digits), takes the upper neighbour in bcc, as
+§6.4.4.3 rounding to nearest requires, where GCC 13.3 stores the lower one.
 
 GCC 15.2's `gcc.dg/dfp` and `c-c++-common/dfp` executable tests (those
 whose `dg-do` is `run`, by default or for an x86-64 Linux or `lp64`

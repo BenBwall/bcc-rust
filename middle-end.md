@@ -4725,6 +4725,19 @@ libgcc's `__bid_floatsidd` mistakes `INT_MIN`), and a binary floating
 constant converts to GCC's folded cohort member. The interpreter's host
 runs every routine through `crate::decimal_float` (`host/decimal.rs`).
 
+Every truth test of a decimal value (`!`, conditions, `?:`, `&&`, `||`,
+`_Bool`) goes through `FunctionLowerer::truth`, which calls `__bid_ne*2`
+against 0E0. A `_Float16` excess converts to a decimal type from its
+`float` value, as GCC converts it, and a GNU complex integer through its
+real part. A cast between a binary and a decimal floating type whose value
+converts on is dropped where GCC's folder drops it
+(`note_dropped_casts`; language-standards.md, "Decimal floating types").
+Because a carrier is an ordinary binary floating IR type, a path that forgot
+to ask `FunctionLowerer::decimal` would build a binary floating instruction
+that verifies and computes the wrong value; debug builds record every
+decimal operand's value (`decimal_carriers`) and `fcmp`, `fadd` through
+`frem`, `fpext`, `fptrunc`, `fptosi` and `fptoui` panic on one.
+
 The carrier types make the calling convention GCC's without ABI changes:
 the x86-64 psABI classes `_Decimal32` and `_Decimal64` SSE and `_Decimal128`
 SSE then SSEUP, as it classes `float`, `double` and `__float128` (§3.2.3),
