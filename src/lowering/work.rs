@@ -96,6 +96,8 @@ pub(super) enum Task<'tu> {
         offset:    u64,
         ty:        TypeId,
         bit_field: Option<BitFieldBits>,
+        /// GCC's `scalar_storage_order`: the scalar's bytes are reversed.
+        reverse:   bool,
     },
     /// Store the 80 value bits of a constant x87 `f80` as integers at
     /// `offset`, so that no `f80` access views the object.
@@ -296,6 +298,16 @@ pub(super) enum Place {
     /// this hardware encoding (`global_registers.rs`).
     Register(u8),
     Memory(Value),
+    /// A scalar in memory whose bytes are stored in the order opposite the
+    /// target's (`storage_order.rs`). It has no address a pointer may hold.
+    Reversed(Value),
+    /// A part of a volatile complex scalar in reverse order whose whole
+    /// scalar is at `whole`: GCC reads both parts to read one, and writes
+    /// only the part.
+    ReversedPart {
+        whole:     Value,
+        imaginary: bool,
+    },
     /// A bit-field: the address of its storage unit and where in the unit
     /// the field is.
     BitField(Value, BitField),
@@ -309,6 +321,9 @@ pub(super) enum Place {
 pub(super) struct BitFieldBits {
     pub(super) bit_offset: u32,
     pub(super) width:      u32,
+    /// GCC's `scalar_storage_order`: the record counts its bits from the
+    /// other end of each byte (`storage_order.rs`).
+    pub(super) reverse:    bool,
 }
 
 /// Where a bit-field is from its place's address: the bytes its bits touch.
@@ -323,6 +338,9 @@ pub(super) struct BitField {
     pub(super) signed:          bool,
     /// The alignment of the place's address.
     pub(super) align:           Align,
+    /// The field's bytes are read last to first, and `shift` counts from
+    /// the low end of the integer they make that way (`storage_order.rs`).
+    pub(super) reverse:         bool,
     /// What GCC's access to a `volatile` field depends on, under
     /// `-fstrict-volatile-bitfields`.
     pub(super) volatile_access: Option<VolatileAccess>,

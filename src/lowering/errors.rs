@@ -241,6 +241,12 @@ pub(crate) enum Construct {
     /// `-fstrict-volatile-bitfields` whose loads and stores would not be
     /// GCC's. GNU extension: GCC Code Gen Options.
     StrictVolatileBitField,
+    /// A scalar in GCC's reverse storage order with no reverse access: a
+    /// `_BitInt` of more than 128 bits, a bit-field under
+    /// `-fstrict-volatile-bitfields`, or an x87 `long double` or address
+    /// that an initializer stores. GNU extension: GCC manual, "Common Type
+    /// Attributes", `scalar_storage_order`.
+    ReverseStorageOrder,
 }
 
 /// The errors of one translation unit, in the `'ir` arena.
@@ -350,6 +356,9 @@ impl Construct {
             | Self::StrictVolatileBitField =>
                 "this access to a volatile bit-field under -fstrict-volatile-bitfields, whose \
                  loads and stores would not match GCC's",
+            | Self::ReverseStorageOrder =>
+                "this scalar in reverse storage order (scalar_storage_order): a wide _BitInt, an \
+                 x87 long double, an address, or a bit-field under -fstrict-volatile-bitfields",
         }
     }
 }

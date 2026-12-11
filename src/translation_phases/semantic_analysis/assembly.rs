@@ -1049,7 +1049,7 @@ fn addressable(info: ExpressionInfo<'_>) -> bool {
         ValueCategory::Lvalue | ValueCategory::ModifiableLvalue
     ) && info.bit_field.is_none()
         && !info.register
-        && !info.vector_element
+        && !info.vector_element()
 }
 
 /// GCC's limit on the operands of one statement.

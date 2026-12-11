@@ -1718,9 +1718,11 @@ values Clang's evaluator would not fold for a weak entity stay unfolded where
 the dead-code model reads them (`semantic-analysis.md`). Under the GCC
 identity, `#pragma scalar_storage_order big-endian` (GCC reads only `big`),
 `little-endian` and `default` are retained in the same way: a structure or
-union definition that ends while `big-endian` is in effect, without its own
-`scalar_storage_order` attribute, is an error, as for the attribute, so
-`big-endian` followed by `default` before any definition still compiles.
+union definition that ends while one is in effect, without its own
+`scalar_storage_order` attribute, takes that order, so `big-endian` followed
+by `default` before any definition changes nothing. `default` is the order
+`-fsso-struct=big-endian|little-endian|native` names, the target's own
+without the option.
 Another operand is ignored with GCC's `-Wpragmas` warning. Packing is implementation-defined pragma behavior
 under C99 §6.10.6p1, not a GNU/MSVC language-mode gate. Semantic analysis owns
 the cap, bit-field placement and explicit-alignment interaction; see
@@ -2909,16 +2911,15 @@ accepts (`noipa`, `access`, `optimize` and others in the table) keep their
 GNU and `gnu::` spellings, while `__has_attribute` answers Clang's 0 for
 them. Under the GCC identity only, GCC's `scalar_storage_order` (GNU and
 `gnu::` spellings) follows GCC: a missing or invalid argument is GCC's error;
-`"little-endian"` is the native order of every bcc target and is accepted;
-`"big-endian"` on a structure or union definition, or on a typedef of a
-structure or union type, is an error, since ignoring it would store the
-scalars in the other order. On an object, function, parameter, member,
-enumeration definition or a typedef of another type it is ignored with a
-warning, and on a tag that is only named or declared silently, as in GCC.
-Two cases are conservative errors where GCC is lenient: a definition naming
-both orders, whose last one GCC applies, and `[[gnu::scalar_storage_order]]`
-after a body, which GCC ignores; in a type name, such as a cast's, it is
-ignored without GCC's warning. `#pragma scalar_storage_order` is described
+on a structure or union definition the last one names the byte order of the
+record's scalars, `"little-endian"` being the native order of every bcc
+target and `"big-endian"` the reverse one ("Scalar storage order" below). On
+an object, function, parameter, member, enumeration definition or a typedef
+of another type it is ignored with a warning, and on a tag that is only named
+or declared silently, as in GCC. On a typedef of a structure or union type
+GCC makes a variant of the type in the given order; bcc refuses such a
+typedef when the order is not the record's own, and in a type name, such as
+a cast's, ignores the attribute without GCC's warning. `#pragma scalar_storage_order` is described
 with the other pragmas. The other identities keep the unknown-attribute
 warning: Clang and clang-cl ignore the attribute, and TCC compiles it in the
 native order without a diagnostic. Unknown-attribute and dropped-attribute warnings follow
@@ -3023,7 +3024,7 @@ Implemented meanings, with Clang's applicability diagnostics:
 | Dropped with a warning | `common` (bcc emits ordinary definitions), `target("default")` (the multiversioning default), `target_clones` (the default version runs), `weak_import` (still weak where the dead-code model folds), `copy` |
 | Supported | `dllimport` and `dllexport`: Clang's diagnostics, `__imp_name` references, export directives, and inline-body retention with COMDAT linkage |
 | Accepted, nothing to honor | hints, diagnostics and optimization promises: `access`, `alloc_align`, `alloc_size`, `artificial`, `assume`, `assume_aligned`, `cold`, `const`, `counted_by`, `deprecated`, `designated_init`, `fallthrough`, `flag_enum`, `flatten`, `format`, `format_arg`, `hot`, `leaf`, `malloc`, `maybe_unused`, `may_alias` (no type-based alias analysis), `musttail`, `no_*` instrumentation and sanitizer controls (`no_sanitize` and its spellings keep a function out of the sanitizers bcc has), `noclone`, `nocommon`, `nonstring`, `noreturn` (its only effect is on which code counts as emitted; see `semantic-analysis.md`), `nothrow`, `optimize`, `pure`, `retain`, `returns_nonnull` (which `-fsanitize=returns-nonnull-attribute` checks), `sentinel`, `simd`, `tls_model`, `unused`, `warn_unused_result`, the thread-safety capability attributes, and the C23 standard attributes; see the catalog for the full list |
-| GCC identity only | `scalar_storage_order`: little-endian accepted, big-endian refused on records, ignored with a warning elsewhere (see above); unknown under the other identities |
+| GCC identity only | `scalar_storage_order` on a structure or union definition, with `#pragma scalar_storage_order` and `-fsso-struct`: implemented ("Scalar storage order" below); a typedef that changes a record's order is refused; ignored with a warning elsewhere; unknown under the other identities |
 | Unknown (warning, as in bundled Clang) | every other name, including GCC-only `noinit`, `symver` and `persistent`, MSVC `restrict`, `uuid`, `allocate` and `align` through MinGW's `__declspec` macro, a name in the other vendor scope, and target-specific names on other targets |
 
 An x86 `interrupt` function is a handler the processor enters: its first
@@ -3233,6 +3234,111 @@ was run):
   `conflicting types for '__va_start'`), and so is a definition (Clang's
   `definition of builtin function`). Without Microsoft extensions the names
   are ordinary.
+
+### Scalar storage order (2026-12-10)
+
+GCC's `scalar_storage_order("big-endian" | "little-endian")` type attribute,
+`#pragma scalar_storage_order big-endian|little-endian|default` and
+`-fsso-struct=big-endian|little-endian|native` are implemented under the GCC
+identity (GCC manual, "Common Type Attributes", "Scalar Storage Order
+Pragmas" and "Options Controlling C Dialect"). Clang has none of them: its
+identity keeps the unknown-attribute warning, ignores the pragma, and stores
+every record in the target's order, as Clang does. bcc reads `-fsso-struct`
+under every identity and applies it under GCC's only (Clang rejects the
+option). The rules below were verified against GCC 13.3 on x86-64, compiled
+at `-O0` and `-O2`, by raw byte dumps of objects.
+
+- **Which records.** A structure or union definition takes the order of its
+  last `scalar_storage_order` attribute, before the tag or after the closing
+  brace; without one, the pragma in effect where the definition ends; without
+  either, `-fsso-struct`. A nested record, named or anonymous, has its own
+  order: the attribute does not reach it, the pragma and the option do.
+- **Which members.** In a record whose order is not the target's, every
+  integer, `_Bool`, enumeration, floating and complex member is stored with
+  its bytes reversed, a complex one part by part, and so is each such element
+  of an array member, however many dimensions. Pointers and vectors keep the
+  target's order, and so does the byte a `char` is. Layout is unchanged:
+  size, alignment and `__builtin_offsetof` are those of the native record.
+  Reading `__real__` or `__imag__` of a volatile complex member reads both
+  parts, real first, as GCC does; writing one writes only that part.
+- **Bit-fields.** A bit-field keeps the bit offset the native layout gives
+  it, counted from the other end: bits are numbered from the most
+  significant bit of each byte, so a record's bit-fields read as one
+  big-endian bit stream, across byte boundaries and in packed records.
+- **Whole objects.** Assignment, initialization, argument passing, `va_arg`
+  and return of a whole record copy its bytes. A record of one order is not
+  compatible with one of another, which the two distinct tags already imply.
+- **Addresses.** `&` of a scalar in reverse order, a `char` or `_Bool`
+  included, is an error ("cannot take address of scalar with reverse storage
+  order"); a pointer member is not such a scalar. GCC takes the address of
+  a part of a reverse complex scalar (`&__real__ s.z`), and a read through
+  that pointer reads it in the target's order; `&__real__ s.x` of a real
+  scalar is the error. The address of an array in
+  reverse order, by `&` or by array-to-pointer conversion, is the
+  `-Wscalar-storage-order` warning "address of array with reverse scalar
+  storage order requested": an element read through the resulting pointer to
+  a scalar is read in the target's order. Subscripting the array in place
+  (`s.a[i]`, `i[s.a]`, `s.m[i][j]`) is no conversion. An array of `char` or
+  of records is not a reverse array.
+- **Unions.** A union member that is a record, or an array of records, of
+  another order than the union's is the warning "type punning toggles scalar
+  storage order". Scalar members of a reverse union are each reversed.
+- **Pointer conversions.** Converting, as by assignment, between a pointer
+  to a reverse record or array and a pointer to anything else (`void *`
+  included) is the warning "incompatible scalar storage order"; a cast, a
+  null pointer constant (GCC 14, PR c/104822), an argument of a built-in
+  function such as `memcpy`, and the result of an allocation call are silent.
+- **Static initializers.** A constant is stored in the member's order, in
+  the order of the innermost record holding it, through nested casts to
+  unions too. An address constant cannot initialize a scalar of a reverse
+  record, a pointer member included, nor the member of a reverse union a
+  cast to it initializes: "initializer element is not constant". A string literal
+  initializing a wider-than-`char` array member is stored in the target's
+  order, as GCC stores it.
+- **Not implemented by GCC.** Access to an x87 `long double` in reverse
+  order ("sorry, unimplemented: reverse storage order for XFmode"; a static
+  initializer still stores all sixteen bytes reversed) and any access to an
+  `_Atomic` scalar in reverse order (it takes the scalar's address). bcc
+  reports both as errors.
+
+Where bcc differs from GCC:
+
+- GCC makes the order part of a type: `typedef struct S
+  __attribute__((scalar_storage_order("big-endian"))) T;` is a variant of
+  `struct S` in the other order, and an array member's type carries the
+  order, so `__typeof__ (s.a)` and `__auto_type p = &s.a;` declare objects
+  that are read reversed. bcc carries the order on expressions, not types
+  (`semantic-analysis.md`, "GCC scalar storage order"): it refuses such a
+  typedef, `__typeof__` of a reverse array or of a pointer to one, and
+  `__auto_type` from a pointer to one. `(*&s.a)[i]`, `(*s.m)[j]`,
+  `(*(s.m + i))[j]` and `(c ? s.m : s.m)[i][j]` are read reversed as in
+  GCC; a conditional whose arms point to arrays of the two orders is
+  refused.
+- GCC's type of a pointer to an element of a reverse array has no order:
+  GCC reads through it in reverse order only where it folds the access
+  back to the element, so `*(s.a + 1)`, `(s.a + 1)[0]`, `*s.a` and
+  `**&s.m[1]` are reversed, `**(s.m + 1)` is not, and a declared pointer
+  never is. Whether it folds an offset that is not an integer constant
+  (`*(s.a + i - i)` folds, `*(s.a + i)` does not, and a `const` variable
+  folds at `-O2` only), a cast (only to the element's very type, typedef
+  name included), a conditional, or a comma or statement expression
+  depends on GCC's folder, so bcc refuses a read or write through such a
+  pointer: "the scalar storage order of an access through this pointer is
+  not supported". `&*(s.a + 1)` gives back an unfolded pointer, so an
+  access through it is refused too.
+- GCC stores a vector member in the target's order at run time and its
+  static initializer element by element in the record's order; bcc stores
+  both in the target's order. GCC 13.3 emits zero for a static `_Float16`
+  member's initializer in a reverse record; bcc stores the value, reversed.
+- bcc reports the atomic and x87 accesses wherever a member access
+  designates such a scalar, a `sizeof` operand included, where GCC reports
+  only an evaluated access.
+- The warning for a pointer conversion is one sentence for every site, and
+  is not given for the result of any call, where GCC exempts only functions
+  with the `malloc` attribute.
+- A `_BitInt` of more than 128 bits, a bit-field under
+  `-fstrict-volatile-bitfields`, and a packed bit-field that touches
+  seventeen bytes are refused by lowering in a reverse record.
 
 ## GNU labels as values (2026-10-14)
 

@@ -70,6 +70,28 @@ mod tests {
         matches_the_claimed_compiler("float_integer_initializers.c");
     }
 
+    /// GCC's `scalar_storage_order` attribute and pragma: every scalar
+    /// kind, bit-fields, arrays, nested records and unions of a record in
+    /// big-endian order, static and automatic, on every back end. Clang
+    /// ignores both, and so does its identity.
+    #[test]
+    fn scalar_storage_order_matches_the_claimed_compiler() {
+        matches_the_claimed_compiler_in("scalar_storage_order.c", "-std=gnu17", true);
+    }
+
+    /// GCC's `-fsso-struct` names the order of the records that name none,
+    /// and the one `#pragma scalar_storage_order default` returns to.
+    #[test]
+    fn default_storage_order_follows_fsso_struct() {
+        for option in [
+            "-fsso-struct=big-endian",
+            "-fsso-struct=little-endian",
+            "-fsso-struct=native",
+        ] {
+            matches_gcc_with("storage_order_option.c", &[option]);
+        }
+    }
+
     /// Imaginary interchange constants, with each compiler's excess
     /// precision for `_Float16`.
     #[test]
@@ -558,13 +580,51 @@ mod tests {
         } else {
             eprintln!("skipping the GCC identity: no host GCC");
         }
-        for (identity, compiler) in references {
-            let expected = reference(compiler, &source, standard, options);
+        for reference in references {
+            matches_compiler(fixture, &source, reference, standard, options, wasm32);
+        }
+    }
+
+    /// [`matches_the_claimed_compiler_with`] under the GCC identity alone,
+    /// for options only GCC has; skipped without a host GCC.
+    fn matches_gcc_with(fixture: &str, options: &[&str]) {
+        if !cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        )) || Command::new("gcc").arg("--version").output().is_err()
+        {
+            eprintln!("skipping the GCC identity: no host GCC");
+            return;
+        }
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/programs")
+            .join(fixture)
+            .to_str()
+            .unwrap()
+            .to_owned();
+        let reference = ("--compiler-identity=gcc", "gcc");
+        matches_compiler(fixture, &source, reference, "-std=gnu17", options, false);
+    }
+
+    /// `source` under `identity` prints what its build by `compiler` does,
+    /// interpreted before and after optimization, built through LLVM and
+    /// the native back end and, with `wasm32`, for `wasm32-wasip1`.
+    fn matches_compiler(
+        fixture: &str,
+        source: &str,
+        (identity, compiler): (&str, &str),
+        standard: &str,
+        options: &[&str],
+        wasm32: bool,
+    ) {
+        {
+            let expected = reference(compiler, source, standard, options);
             for flags in [
                 &["--interpret", "--opt=none"][..],
                 &["--interpret", "--opt=bcc"],
             ] {
-                let output = bcc(&[&[identity, standard, &source][..], options, flags].concat());
+                let output = bcc(&[&[identity, standard, source][..], options, flags].concat());
                 assert_eq!(
                     output.status.code(),
                     Some(0),
@@ -588,7 +648,7 @@ mod tests {
                     &[
                         identity,
                         standard,
-                        &source,
+                        source,
                         "-o",
                         executable.to_str().unwrap(),
                     ][..],
@@ -616,7 +676,7 @@ mod tests {
                     .filter(|line| !line.starts_with("x86:"))
                     .flat_map(|line| [line, "\n"])
                     .collect();
-                matches_on_wasm32(fixture, &source, identity, standard, &expected);
+                matches_on_wasm32(fixture, source, identity, standard, &expected);
             }
         }
     }

@@ -337,7 +337,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             self.convert(right.expression, operand_ty, kind);
         }
         let mut result = Self::expression_result(e, if assignment { lt.unqualified() } else { ty });
-        result.opaque_vector = comparison && rules == RuleSet::Gcc;
+        if comparison && rules == RuleSet::Gcc {
+            result.vector_role = super::VectorRole::OpaqueMask;
+        }
         // C99 §6.5.16.2p3: a compound assignment computes in the
         // operation's type.
         if assignment {
@@ -447,7 +449,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         from: TypeId,
     ) -> bool {
         self.vector_assignment(to, from)
-            || (source.opaque_vector
+            || (source.opaque_vector()
                 && self.vector(to).is_some()
                 && self.vector_width(to) == self.vector_width(from))
     }

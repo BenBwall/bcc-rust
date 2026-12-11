@@ -134,6 +134,10 @@ pub(crate) enum InitOperation<'tu> {
         value:       InitValueId,
         destination: Subobject,
         bit_field:   Option<BitRange>,
+        /// GCC's `scalar_storage_order`: the scalar is stored with its
+        /// bytes reversed, and a bit-field's bits counted from the other
+        /// end of its bytes.
+        reverse:     bool,
         source:      SourceVectors,
     },
     /// A structure or union receives `value`, an expression of a compatible

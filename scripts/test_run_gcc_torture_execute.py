@@ -27,8 +27,9 @@ class SourceOptionsTests(unittest.TestCase):
 
     def test_code_generation_contracts_are_applied(self):
         flags = ["-fwrapv", "-fno-strict-overflow", "-fno-trapping-math", "-fno-common",
-                 "-fno-inline", "-fno-builtin", "-fno-builtin-abort"]
+                 "-fno-inline", "-fno-builtin", "-fno-builtin-abort", "-fsso-struct=big-endian"]
         self.assertEqual(supported_options(flags), (flags, []))
+        self.assertEqual(supported_options(["-fsso-struct=middle"]), ([], ["-fsso-struct=middle"]))
         self.assertEqual(supported_options(["-fno-builtin-", "-finstrument-functions"]),
                          ([], ["-fno-builtin-", "-finstrument-functions"]))
 

@@ -175,6 +175,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             return;
         };
         let ty = self.operand_type(operand);
+        if let SyntaxOperand::Expression(expression) = operand {
+            let info = self.expression_info(expression);
+            self.inferred_storage_order(info, expression.source_vectors);
+        }
         let mut bounds = &[][..];
         let evaluations = if self.types.variably_modified(ty) {
             match operand {

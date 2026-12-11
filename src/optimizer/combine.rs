@@ -42,13 +42,17 @@
 //!    `true` for the unordered conditions and `false` for the ordered ones, and
 //!    the result of the C library's `fabs` is never less than zero. The
 //!    negation of an `fcmp` (rule 2) is its inverse condition.
+//! 9. **Byte swaps.** `bswap (bswap x)` is `x`: lowering reads and writes a
+//!    scalar in GCC's reverse storage order through a `bswap`, so a value
+//!    forwarded from such a store to a load of it has been swapped twice.
 //!
 //! **Poison.** Each rewrite is poison exactly where the original is, or less:
 //! a comparison or extension is poison exactly when its operand is, and the
 //! two comparisons of a range check or of a pair share their operands, so
 //! the `select`'s masking of its unchosen arm never hides a poison the other
 //! comparison would not also have. Reassociation drops `nsw` and `nuw`: a
-//! wrapping sum is defined wherever the original pair was.
+//! wrapping sum is defined wherever the original pair was. A byte swap is
+//! poison exactly when its operand is.
 //!
 //! The floating rules (6 and 8, and the negation of an `fcmp`) do not apply
 //! in a module that keeps the floating exceptions (`-fsignaling-nans`),
@@ -288,6 +292,19 @@ fn combine(draft: &Draft<'_, '_>, facts: Facts<'_, '_>, data: InstData) -> Optio
             args: [a, b],
             ..
         } if ty.is_int() => reassociate(draft, opcode, ty, a, b),
+        | InstData::Unary {
+            opcode: Opcode::Bswap,
+            ty,
+            arg,
+        } => match definition(draft, arg)? {
+            // Rule 9: the swap of a swap of the same width.
+            | InstData::Unary {
+                opcode: Opcode::Bswap,
+                ty: inner,
+                arg: value,
+            } if inner == ty => Some(Rewrite::Value(draft.resolve(value))),
+            | _ => None,
+        },
         | _ => None,
     }
 }

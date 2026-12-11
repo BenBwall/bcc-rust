@@ -751,11 +751,9 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
         };
         match order {
             | Ok(order) => {
-                let source = self.context.retain_token_source(pragma.source_vectors);
                 self.context.storage_order_pragmas.push(StorageOrderPragma {
                     position: self.context.preprocessed_tokens,
                     order,
-                    source,
                 });
             },
             | Err(missing) => self.context.preprocessor_error(PreprocessorError {

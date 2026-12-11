@@ -204,6 +204,9 @@ pub(crate) struct CompilerConfiguration {
     /// The bit-field layout of records that ask for none (`-mms-bitfields`
     /// true, `-mno-ms-bitfields` false); `None` keeps the target's.
     ms_bitfields: Option<bool>,
+    /// GCC's `-fsso-struct=big-endian`: records that name no scalar storage
+    /// order are big-endian.
+    big_endian_records: bool,
     /// The visibility of definitions that name none (`-fvisibility=`).
     default_visibility: DefaultVisibility,
     /// One bit per [`RelaxedFloatingPoint`] option in effect.

@@ -256,6 +256,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         } else if rules == RuleSet::Gcc && self.gcc_bit_field_type(e) {
             self.types.unmodeled(UnmodeledType::InferredBitField)
         } else {
+            if self.reverse_array_pointer(info) {
+                self.error(
+                    SemanticErrorKind::ReverseStorageType,
+                    e.source_vectors,
+                    None,
+                    None,
+                );
+            }
             let (mut ty, _) = self.value_conversion(info);
             // Clang's deduction removes qualifiers but keeps `_Atomic`,
             // which it models as a distinct type rather than a qualifier.

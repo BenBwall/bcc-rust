@@ -383,3 +383,30 @@ fn complex_register_results_do_not_freeze_meaningful_bytes() {
         assert!(!llvm.contains("freeze"), "{target:?}\n{llvm}");
     }
 }
+
+/// GCC reads a part of a volatile complex scalar in reverse storage order by
+/// reading both parts, real first, and writes only the part; a part of a
+/// complex scalar that is not volatile is read alone.
+#[test]
+fn volatile_reverse_complex_parts_read_both_parts() {
+    let configuration = crate::configuration::CompilerConfiguration::default()
+        .with_compiler_identity(crate::configuration::CompilerIdentity::Gcc);
+    let text = functions(
+        &lower_with(
+            "struct __attribute__((scalar_storage_order(\"big-endian\"))) S { volatile _Complex \
+             float z; _Complex float w; };\nvoid f(struct S *s) { __imag__ s->z += 1.0f; }\nvoid \
+             g(struct S *s) { __imag__ s->z = 1.0f; }\nfloat h(struct S *s) { return __imag__ \
+             s->w; }",
+            configuration,
+        )
+        .unwrap(),
+    );
+    let (f, rest) = text.split_once("function @g").unwrap();
+    let (g, h) = rest.split_once("function @h").unwrap();
+    assert_eq!(f.matches("load.i32 volatile").count(), 2, "{text}");
+    assert_eq!(f.matches("store.i32 volatile").count(), 1, "{text}");
+    assert_eq!(f.matches("bswap.i32").count(), 3, "{text}");
+    assert_eq!(g.matches("load").count(), 0, "{text}");
+    assert_eq!(g.matches("store.i32 volatile").count(), 1, "{text}");
+    assert_eq!(h.matches("load.i32").count(), 1, "{text}");
+}

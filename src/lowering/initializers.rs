@@ -106,6 +106,8 @@ pub(super) enum Leaf<'tu> {
         value:      InitValueId,
         /// For a bit-field, where its bits are from `offset`.
         bit_field:  Option<BitFieldBits>,
+        /// GCC's `scalar_storage_order`: the scalar's bytes are reversed.
+        reverse:    bool,
     },
     /// A character array of `size` bytes initialized by a string literal
     /// (§6.7.8p14-15).
@@ -443,6 +445,7 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
                     expression,
                     value,
                     bit_field,
+                    reverse,
                 } => {
                     // GCC saturates a floating `?:` initializing a bit-field
                     // to the field's width, arm by arm (`saturation.rs`).
@@ -462,6 +465,7 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
                         offset,
                         ty,
                         bit_field,
+                        reverse,
                     });
                 },
                 | Leaf::Copy {
@@ -482,6 +486,7 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
                         offset,
                         ty,
                         bit_field: None,
+                        reverse: false,
                     });
                 },
                 | Leaf::String {
@@ -720,6 +725,7 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
         offset: u64,
         ty: TypeId,
         bit_field: Option<BitFieldBits>,
+        reverse: bool,
     ) -> Result<(), LoweringError> {
         let mut item = self.pop();
         // GNU: an array compound literal initializes an array whole, as a
@@ -756,6 +762,8 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
         let place = if let Some(bits) = bit_field {
             let bit_field = self.bit_field(ty, offset, bits, source)?;
             Place::BitField(self.offset_address(base, offset), bit_field)
+        } else if reverse {
+            Place::Reversed(self.offset_address(base, offset))
         } else {
             Place::Memory(self.offset_address(base, offset))
         };
