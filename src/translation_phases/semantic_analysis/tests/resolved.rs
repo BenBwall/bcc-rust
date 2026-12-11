@@ -461,7 +461,7 @@ fn m3_deep_wrappers_and_labeled_tails_have_bounded_work() {
                 );
             });
         }
-        assert!(!std::mem::needs_drop::<facts::resolved::Designation<'_>>());
+        assert!(!std::mem::needs_drop::<Designation<'_>>());
         assert!(!std::mem::needs_drop::<CallFacts<'_>>());
         assert!(!std::mem::needs_drop::<facts::resolved::MemberFacts>());
         assert!(!std::mem::needs_drop::<

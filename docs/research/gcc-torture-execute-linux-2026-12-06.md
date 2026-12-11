@@ -1,3 +1,5 @@
+Superseded by the [2026-12-11 rerun](gcc-torture-execute-linux-2026-12-11.md), which keeps this record's options and marks each B item's status.
+
 Research date: 2026-12-06.
 
 GCC 15.2.0 `gcc.c-torture/execute` was surveyed through bcc code generation on

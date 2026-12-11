@@ -267,3 +267,56 @@ fn indirect_functions_bind_their_data_references() {
         );
     }
 }
+
+/// Hosted main receives the prefix of `argc`, `argv` and `envp` that
+/// semantic analysis found its declaration takes, as the C library's
+/// startup passes all three: `int argc` alone (GCC's `gcc.dg/sso` tests
+/// declare it) is 1, and `envp` is an empty environment. Without semantic
+/// facts only none or the standard two run, and a declaration semantic
+/// analysis refused, or one whose count differs from the IR's, is refused.
+/// C99: §5.1.2.2.1 paragraphs 1-2, p. 12; PDF p. 24.
+#[test]
+fn main_receives_the_hosted_arguments_it_declares() {
+    let run = |text: &str, declared| {
+        let arena = Bump::new();
+        let module = parse_module(&arena, text).unwrap_or_else(|error| panic!("{error}\n{text}"));
+        let mut host = DefaultHost::new_in(&arena);
+        run_main_with_limits(&module, &mut host, Limits::default(), declared)
+            .map(|outcome| outcome.termination)
+    };
+    let count = "function @main(i32) -> i32 external {\nblock0(v0: i32):\n    return v0\n}\n";
+    assert_eq!(
+        run(count, MainParameters::Declared(Some(1))),
+        Ok(Termination::Returned(Some(RuntimeValue::Int(1))))
+    );
+    let environment = "\
+function @main(i32, ptr, ptr) -> i32 external {
+block0(v0: i32, v1: ptr, v2: ptr):
+    v3 = load.ptr v2, align 8
+    v4 = null
+    v5 = icmp.ptr eq v3, v4
+    v6 = iconst.i64 8
+    v7 = ptr_add v1, v6
+    v8 = load.ptr v7, align 8
+    v9 = icmp.ptr eq v8, v4
+    v10 = and.i1 v5, v9
+    v11 = zext.i32 v10
+    v12 = iadd.i32 v0, v11
+    return v12
+}
+";
+    assert_eq!(
+        run(environment, MainParameters::Declared(Some(3))),
+        Ok(Termination::Returned(Some(RuntimeValue::Int(2))))
+    );
+    let refused = Err(Trap::BadEntry(EntryError::Arguments));
+    for (text, declared) in [
+        (count, MainParameters::Signature),
+        (environment, MainParameters::Signature),
+        (environment, MainParameters::Declared(None)),
+        (environment, MainParameters::Declared(Some(2))),
+        (count, MainParameters::Declared(Some(0))),
+    ] {
+        assert_eq!(run(text, declared), refused, "{declared:?}\n{text}");
+    }
+}

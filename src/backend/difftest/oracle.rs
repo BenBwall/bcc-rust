@@ -22,6 +22,7 @@ use crate::{
     backend::interpreter::{
         DefaultHost,
         Limits,
+        MainParameters,
         Outcome,
         RuntimeValue,
         Termination,
@@ -360,7 +361,7 @@ pub(super) fn observe(module: &Module<'_>) -> Observation {
         steps: STEP_LIMIT,
         ..Limits::default()
     };
-    let result = run_main_with_limits(module, &mut host, limits);
+    let result = run_main_with_limits(module, &mut host, limits, MainParameters::Signature);
     Observation {
         result,
         output: host.output().to_vec(),

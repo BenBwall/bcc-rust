@@ -105,6 +105,7 @@ pub(crate) use host::{
     HostCall,
     HostReturn,
 };
+pub(crate) use main::MainParameters;
 pub(crate) use memory::{
     Memory,
     ObjectKind,
@@ -165,7 +166,7 @@ pub(crate) fn run(
 /// PDF p. 25.
 #[cfg(test)]
 pub(crate) fn run_main(module: &Module<'_>, host: &mut dyn Host) -> Result<Outcome, Trap> {
-    run_main_with_limits(module, host, Limits::default())
+    run_main_with_limits(module, host, Limits::default(), MainParameters::Signature)
 }
 
 /// Loads globals and relocations without executing constructors or user
@@ -180,11 +181,13 @@ pub(crate) fn check_module(
     Machine::load(module, &arena, limits, host).map(|_| ())
 }
 
-/// [`run_main`] stopping at `limits`.
+/// [`run_main`] stopping at `limits`, with the arguments `main` receives
+/// decided as `declared` says.
 pub(crate) fn run_main_with_limits(
     module: &Module<'_>,
     host: &mut dyn Host,
     limits: Limits,
+    declared: MainParameters,
 ) -> Result<Outcome, Trap> {
     let arena = Bump::new();
     let mut machine = Machine::load(module, &arena, limits, &*host)?;
@@ -204,7 +207,7 @@ pub(crate) fn run_main_with_limits(
             | Termination::Aborted | Termination::Signaled(_) => return Ok(outcome),
         }
     }
-    machine.enter_main()?;
+    machine.enter_main(declared)?;
     let outcome = machine.run(host)?;
     if matches!(
         outcome.termination,
