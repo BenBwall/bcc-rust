@@ -723,7 +723,7 @@ mod tests {
             ("void *f(struct S *q) { return q; }\n", &[CONVERSION]),
             (
                 "void f(struct S *q) { void *v = q; q = v; }\n",
-                &[CONVERSION],
+                &[CONVERSION, CONVERSION],
             ),
             (
                 "void ext(void *);\nvoid f(void) { ext(&s); }\n",
