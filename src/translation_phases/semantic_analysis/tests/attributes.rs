@@ -1156,16 +1156,22 @@ fn alignment_specifiers_on_tag_declarations_are_ignored_with_a_warning() {
     for identity in [CompilerIdentity::Gcc, CompilerIdentity::Clang] {
         let configuration = CompilerConfiguration::new(CStandard::C11, ExtensionPolicy::Allow)
             .with_compiler_identity(identity);
+        // GCC's warning is in no group, so `-Wno-ignored-attributes` keeps it.
+        let useless = if identity == CompilerIdentity::Gcc {
+            SemanticErrorKind::UselessGccAlignment
+        } else {
+            SemanticErrorKind::UselessAlignment
+        };
         with_configuration(
             "_Alignas(0) struct s;\n_Alignas(8) union u { int a; };\n_Alignas(int) enum e { E \
              };\n_Alignas(0) int;\n_Alignas(0) int x;\nint following;\n",
             configuration,
             |context, sema| {
                 let errors = context.take_pending_errors();
+                assert_eq!(count(&errors, useless), 3, "{identity:?}: {errors:?}");
                 assert_eq!(
-                    count(&errors, SemanticErrorKind::UselessAlignment),
-                    3,
-                    "{identity:?}: {errors:?}"
+                    useless.group().is_some(),
+                    identity == CompilerIdentity::Clang
                 );
                 assert_eq!(
                     count(&errors, SemanticErrorKind::InvalidStandardAlignment),
@@ -1200,9 +1206,31 @@ fn alignment_specifiers_on_tag_declarations_are_ignored_with_a_warning() {
                     invalid,
                     "{identity:?}: {errors:?}"
                 );
+                assert_eq!(count(&errors, useless), 1, "{identity:?}: {errors:?}");
+            },
+        );
+        // The operand is checked first: an incomplete type is an error for
+        // both; one too large, not a constant, or no power of two only for
+        // GCC, in a declaration of no tag too, which Clang does not read.
+        with_configuration(
+            "struct U;\n_Alignas(struct U) struct S;\n_Alignas(struct U) int;\nint \
+             n;\n_Alignas(536870912) struct L;\n_Alignas(n) struct N;\n_Alignas(3) \
+             int;\n_Alignas(void) struct V;\n",
+            configuration,
+            |context, _| {
+                let errors = context.take_pending_errors();
+                let (invalid, excessive, warned) = if identity == CompilerIdentity::Gcc {
+                    (4, 1, 4)
+                } else {
+                    (2, 0, 3)
+                };
                 assert_eq!(
-                    count(&errors, SemanticErrorKind::UselessAlignment),
-                    1,
+                    (
+                        count(&errors, SemanticErrorKind::InvalidStandardAlignment),
+                        count(&errors, SemanticErrorKind::ExcessiveAlignment),
+                        count(&errors, useless),
+                    ),
+                    (invalid, excessive, warned),
                     "{identity:?}: {errors:?}"
                 );
             },

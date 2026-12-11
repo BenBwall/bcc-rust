@@ -2336,6 +2336,36 @@ mod tests {
         }
     }
 
+    /// `-Wno-ignored-attributes` silences Clang's warning for an alignment
+    /// specifier that aligns nothing, which is in that group, but not
+    /// GCC's, which is in none, so `-Werror` makes it an error.
+    #[test]
+    fn useless_alignment_is_grouped_as_each_compiler_groups_it() {
+        let directory = Directory::new();
+        directory.write("a.c", "_Alignas(0) struct S;\n");
+        let target = "--target=x86_64-unknown-linux-gnu";
+        let args = [
+            target,
+            "-std=c11",
+            "-Werror",
+            "-Wno-ignored-attributes",
+            "-fsyntax-only",
+            "a.c",
+        ];
+        let output = directory.bcc("--gcc-mode", &args);
+        assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+        assert!(
+            stderr(&output).contains("error: useless '_Alignas' in empty declaration"),
+            "{}",
+            stderr(&output)
+        );
+        let output = directory.bcc("--clang-mode", &args);
+        assert_eq!(
+            (output.status.code(), stderr(&output)),
+            (Some(0), String::new())
+        );
+    }
+
     /// An alias of an `ifunc`, directly or through another alias, weak or
     /// not, is another name for the indirect function: GCC and Clang emit
     /// it as one more `STT_GNU_IFUNC` symbol with the resolver's address,

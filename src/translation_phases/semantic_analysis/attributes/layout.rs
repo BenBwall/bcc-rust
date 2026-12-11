@@ -685,24 +685,26 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
     }
 
-    /// An alignment specifier in a declaration that declares no object,
-    /// only a tag (`alignas (0) struct s;`): it aligns nothing, so GCC and
-    /// Clang warn that it is ignored, GCC once for the declaration and Clang
-    /// for each specifier. GCC still rejects an operand that is no valid
-    /// alignment, which Clang does not look at. In a declaration that
-    /// declares neither, which both report as such, neither mentions it.
-    /// C11: §6.7.5 paragraphs 2 and 6, p. 127; PDF p. 145; §6.7p2, p. 108;
-    /// PDF p. 126.
+    /// An alignment specifier in a declaration that declares no object
+    /// (`alignas (0) struct s;`, `alignas (8) int;`): it aligns nothing.
+    /// Its operand is checked first, as each compiler checks it: an
+    /// incomplete structure, union or enumeration is an error for both,
+    /// and GCC also rejects an expression that is no integer constant, no
+    /// power of two or zero, or larger than [`MAXIMUM_ALIGNMENT`], which
+    /// Clang does not look at. Then, where the declaration declares a tag,
+    /// GCC and Clang warn that the specifier is ignored, GCC once for the
+    /// declaration and Clang for each valid specifier. A declaration that
+    /// declares neither, which both report as such, never mentions it.
+    /// C11: §6.7.5 paragraphs 2, 3 and 6, p. 127; PDF p. 145; §6.7p2,
+    /// p. 108; PDF p. 126.
     pub(in crate::translation_phases::semantic_analysis) fn useless_standard_alignment(
         &mut self,
         spec: DeclarationSpecifiers<'tu>,
     ) {
-        if !matches!(
+        let tag = matches!(
             spec.type_specifiers,
             TypeSpecifiers::StructOrUnion(_) | TypeSpecifiers::Enum(_)
-        ) {
-            return;
-        }
+        );
         let gcc = self.gcc_identity();
         let mut chain = spec.extensions;
         let mut warned = false;
@@ -711,20 +713,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             let SpecifierExtensionKind::Alignment(operand) = item.kind else {
                 continue;
             };
-            if gcc
-                && let super::super::SyntaxOperand::Expression(expression) = operand
-                && self
-                    .alignment_value(expression)
-                    .is_some_and(|value| value != 0 && !value.is_power_of_two())
-            {
-                self.error(
-                    SemanticErrorKind::InvalidStandardAlignment,
-                    item.source_vectors,
-                    None,
-                    None,
-                );
-            }
-            if gcc && warned {
+            let valid = self.ignored_alignment_operand(operand, item.source_vectors);
+            if !tag || (gcc && warned) || (!gcc && !valid) {
                 continue;
             }
             warned = true;
@@ -737,12 +727,51 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             };
             let name = self.context.string_cache.intern(spelling);
             self.error(
-                SemanticErrorKind::UselessAlignment,
+                if gcc {
+                    SemanticErrorKind::UselessGccAlignment
+                } else {
+                    SemanticErrorKind::UselessAlignment
+                },
                 item.source_vectors,
                 Some(name),
                 None,
             );
         }
+    }
+
+    /// Checks the operand of an alignment specifier that aligns nothing, as
+    /// [`Self::useless_standard_alignment`] describes, and reports whether
+    /// it is valid.
+    fn ignored_alignment_operand(
+        &mut self,
+        operand: super::super::SyntaxOperand<'tu>,
+        source: SourceVectors,
+    ) -> bool {
+        let valid = match operand {
+            | super::super::SyntaxOperand::Type(_) => {
+                let ty = self.operand_type(operand);
+                !matches!(self.types.nodes[ty.index], TypeKind::Tag(_))
+                    || self.types.alignment(ty).is_some()
+            },
+            | super::super::SyntaxOperand::Expression(_) if !self.gcc_identity() => true,
+            | super::super::SyntaxOperand::Expression(expression) =>
+                match self.alignment_value(expression) {
+                    | Some(0) => true,
+                    // `honours_alignment` reports one that is too large.
+                    | Some(value) if value.is_power_of_two() =>
+                        return self.honours_alignment(value, source),
+                    | _ => false,
+                },
+        };
+        if !valid {
+            self.error(
+                SemanticErrorKind::InvalidStandardAlignment,
+                source,
+                None,
+                None,
+            );
+        }
+        valid
     }
 
     /// C11 §6.7.5p2, p. 127; PDF p. 145: alignment is an object
