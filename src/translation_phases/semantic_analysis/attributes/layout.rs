@@ -15,6 +15,7 @@ use super::super::{
     SpecifierExtension,
     SpecifierExtensionKind,
     types::{
+        ArrayBound,
         Scalar,
         TypeId,
         TypeKind,
@@ -689,14 +690,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// (`alignas (0) struct s;`, `alignas (8) int;`): it aligns nothing.
     /// Its operand is checked first, as each compiler checks it: an
     /// incomplete structure, union or enumeration is an error for both,
-    /// and GCC also rejects an expression that is no integer constant, no
-    /// power of two or zero, or larger than [`MAXIMUM_ALIGNMENT`], which
-    /// Clang does not look at. Then, where the declaration declares a tag,
-    /// GCC and Clang warn that the specifier is ignored, GCC once for the
-    /// declaration and Clang for each valid specifier. A declaration that
-    /// declares neither, which both report as such, never mentions it.
-    /// C11: §6.7.5 paragraphs 2, 3 and 6, p. 127; PDF p. 145; §6.7p2,
-    /// p. 108; PDF p. 126.
+    /// and GCC also rejects an array of unknown size and an expression that
+    /// is no integer constant, no power of two or zero, or larger than
+    /// [`MAXIMUM_ALIGNMENT`], which Clang does not look at. Then, where the
+    /// declaration declares a tag, GCC and Clang warn that the specifier is
+    /// ignored, GCC once for the declaration and Clang for each valid
+    /// specifier. A declaration that declares neither, which both report as
+    /// such, never mentions it. C11: §6.7.5 paragraphs 2, 3 and 6, p. 127; PDF
+    /// p. 145; §6.7p2, p. 108; PDF p. 126.
     pub(in crate::translation_phases::semantic_analysis) fn useless_standard_alignment(
         &mut self,
         spec: DeclarationSpecifiers<'tu>,
@@ -750,8 +751,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let valid = match operand {
             | super::super::SyntaxOperand::Type(_) => {
                 let ty = self.operand_type(operand);
-                !matches!(self.types.nodes[ty.index], TypeKind::Tag(_))
-                    || self.types.alignment(ty).is_some()
+                // GCC also takes no alignment of an array of unknown size.
+                let incomplete_array = matches!(
+                    self.types.nodes[ty.index],
+                    TypeKind::Array(_, ArrayBound::Incomplete)
+                );
+                (!matches!(self.types.nodes[ty.index], TypeKind::Tag(_))
+                    || self.types.alignment(ty).is_some())
+                    && !(incomplete_array && self.gcc_identity())
             },
             | super::super::SyntaxOperand::Expression(_) if !self.gcc_identity() => true,
             | super::super::SyntaxOperand::Expression(expression) =>

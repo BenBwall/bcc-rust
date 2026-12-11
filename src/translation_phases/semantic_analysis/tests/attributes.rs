@@ -1211,18 +1211,19 @@ fn alignment_specifiers_on_tag_declarations_are_ignored_with_a_warning() {
         );
         // The operand is checked first: an incomplete type is an error for
         // both; one too large, not a constant, or no power of two only for
-        // GCC, in a declaration of no tag too, which Clang does not read.
+        // GCC, in a declaration of no tag too, which Clang does not read,
+        // and so is an array of unknown size.
         with_configuration(
             "struct U;\n_Alignas(struct U) struct S;\n_Alignas(struct U) int;\nint \
              n;\n_Alignas(536870912) struct L;\n_Alignas(n) struct N;\n_Alignas(3) \
-             int;\n_Alignas(void) struct V;\n",
+             int;\n_Alignas(void) struct V;\n_Alignas(int[]) struct A;\n",
             configuration,
             |context, _| {
                 let errors = context.take_pending_errors();
                 let (invalid, excessive, warned) = if identity == CompilerIdentity::Gcc {
-                    (4, 1, 4)
+                    (5, 1, 5)
                 } else {
-                    (2, 0, 3)
+                    (2, 0, 4)
                 };
                 assert_eq!(
                     (
