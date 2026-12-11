@@ -26,6 +26,7 @@ use crate::{
                 BinaryOperator,
                 Expression,
                 ExpressionType,
+                UnaryOperator,
             },
         },
         semantic_analysis::{
@@ -42,7 +43,10 @@ use crate::{
             integer::Integer,
         },
     },
-    util::arena_list::ArenaList,
+    util::{
+        arena_list::ArenaList,
+        bump::ArenaVec,
+    },
 };
 
 impl<'tu> Analyzer<'_, 'tu, '_> {
@@ -286,32 +290,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     info.constant = ConstantClass::Arithmetic;
                 }
             },
-            // GCC (`fold_builtin_expect`) and Clang's evaluator fold the
-            // call to its first operand converted to `long` when every
-            // operand is constant, so it may initialize a static object, and
-            // it is an integer constant expression where they all are.
-            | CommonBuiltin::Expect(_) => {
-                let operands = args.iter().map(|&argument| self.expression_info(argument));
-                let ice = operands.clone().all(|operand| operand.ice);
-                let constant = operands
-                    .clone()
-                    .all(|operand| operand.constant == ConstantClass::Arithmetic);
-                let value = self.expression_info(args[0]);
-                if constant
-                    && let Some((bits, signed)) = self.integer_type(result)
-                    && let Some(value) = value.integer.or_else(|| {
-                        value.floating().and_then(|floating| {
-                            super::super::emission::floating_integer(
-                                &self.wide, floating, bits, signed,
-                            )
-                        })
-                    })
-                {
-                    info.integer = Some(self.wide.convert(value, bits, signed));
-                    info.ice = ice;
-                    info.constant = ConstantClass::Arithmetic;
-                }
-            },
+            | CommonBuiltin::Expect(_) => self.fold_expectation(&mut info, args),
             | CommonBuiltin::Constant => {
                 info.integer = Some(self.constant_query_integer(args[0]));
                 info.runtime_query = self.constant_query_differs_at_runtime(args[0]);
@@ -542,6 +521,129 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             | CommonBuiltin::Assume => self.check_assumption(args[0]),
         }
         Some(info)
+    }
+
+    /// Folds `__builtin_expect` and `__builtin_expect_with_probability`
+    /// whose value operand is a constant to the claimed compiler to that
+    /// value converted to `long`, as GCC and Clang do: the call is then an
+    /// integer constant expression, in an enumerator, an array bound, a
+    /// `case` label, `_Static_assert` and a static initializer, whatever
+    /// the expected value is (`__builtin_expect (3, g)` with a variable
+    /// `g`). Both then drop the expected value, so code never evaluates its
+    /// side effects (`__builtin_expect (8, f ())` calls nothing), nor does
+    /// a constant query in it make the call one answered late. The
+    /// probability is a constant the arguments' check requires. A decimal
+    /// or binary128 value converts as the others do
+    /// (`__builtin_expect (2.5df, 1)` is 2).
+    ///
+    /// GCC folds the call as it builds it (`fold_builtin_expect`), when the
+    /// value is already a constant tree: a comma or a subscript, as in
+    /// `(1, 8)` or `"ab"[0]`, is not one yet, so the call is no constant
+    /// and the expected value is evaluated. Clang's evaluator folds those,
+    /// and a `__builtin_constant_p` it leaves to the optimizer
+    /// ([`Self::unanswered_query`]) only in a constant context: code then
+    /// evaluates the call as written, as a query whose constant-context
+    /// value differs from its run-time one.
+    /// GNU extension: GCC manual, "Other Builtins", `__builtin_expect`.
+    /// C99: §6.3.1.4 paragraph 1, p. 43; PDF p. 55 (a floating value's
+    /// conversion); §6.6 paragraph 6, p. 95; PDF p. 107. C23: §6.3.1.4
+    /// paragraph 2, p. 47; PDF p. 60 (a decimal value's).
+    fn fold_expectation(&mut self, info: &mut ExpressionInfo<'tu>, args: &[&'tu Expression<'tu>]) {
+        let value = self.expression_info(args[0]);
+        let Some((bits, signed)) = self.integer_type(info.ty) else {
+            return;
+        };
+        if value.constant != ConstantClass::Arithmetic {
+            return;
+        }
+        let Some(unanswered) = self.expectation_folds(args[0]) else {
+            return;
+        };
+        let integer = value.integer.or_else(|| {
+            value
+                .floating()
+                .and_then(|floating| {
+                    super::super::emission::floating_integer(&self.wide, floating, bits, signed)
+                })
+                .or_else(|| {
+                    let converted = if let Some(decimal) = value.decimal() {
+                        decimal.to_integer(signed, bits)
+                    } else {
+                        value.binary128()?.real.to_integer(signed, bits)
+                    }?;
+                    Some(Integer::int(converted.cast_signed()))
+                })
+        });
+        if let Some(integer) = integer {
+            info.integer = Some(integer.cast(bits, signed));
+            info.ice = true;
+            info.constant = ConstantClass::Arithmetic;
+            info.runtime_query |= unanswered;
+            self.resolved.fold_expectation(info.expression);
+        }
+    }
+
+    /// Whether the claimed compiler folds `__builtin_expect` of the
+    /// arithmetic constant `value`, and if so whether only in a constant
+    /// context: GCC not when a comma, subscript or indirection is evaluated
+    /// in it, Clang only there when it holds a query its evaluator leaves
+    /// unanswered outside one.
+    fn expectation_folds(&mut self, value: &'tu Expression<'tu>) -> Option<bool> {
+        let gcc = self.context.configuration.compiler_identity().rules()
+            == crate::configuration::RuleSet::Gcc;
+        let mut unanswered = false;
+        let mut work = ArenaVec::new_in(self.scratch);
+        work.push(value);
+        while let Some(expression) = work.pop() {
+            match expression.kind {
+                // Not evaluated.
+                | ExpressionType::SizeofExpr(_)
+                | ExpressionType::SizeofType(_)
+                | ExpressionType::AlignofExpr(_)
+                | ExpressionType::AlignofType(_) => continue,
+                | ExpressionType::Binary {
+                    operator: BinaryOperator::Comma | BinaryOperator::Subscript,
+                    ..
+                }
+                | ExpressionType::Unary {
+                    operator: UnaryOperator::Indirection,
+                    ..
+                } if gcc => return None,
+                | ExpressionType::Call { arguments, .. } if self.constant_query(expression) => {
+                    unanswered |= !gcc && self.unanswered_query(arguments.as_slice()[0]);
+                    continue;
+                },
+                | _ => {},
+            }
+            super::super::emission::expression_children(self.scratch, expression, |child| {
+                work.push(child);
+            });
+        }
+        Some(unanswered)
+    }
+
+    /// Whether `call` is `__builtin_constant_p`.
+    fn constant_query(&self, call: &'tu Expression<'tu>) -> bool {
+        let ExpressionType::Call {
+            function_expression,
+            ..
+        } = call.kind
+        else {
+            return false;
+        };
+        self.expression_info(self.selected_designator(function_expression))
+            .binding
+            .and_then(|binding| self.bindings[binding].origin.descriptor())
+            .is_some_and(|descriptor| descriptor.operation == CommonBuiltin::Constant)
+    }
+
+    /// Whether Clang's evaluator leaves `__builtin_constant_p (operand)`
+    /// to the optimizer outside a constant context: an operand that is no
+    /// constant and has no side effects (`ExprConstant.cpp`,
+    /// `BI__builtin_constant_p`).
+    fn unanswered_query(&mut self, operand: &'tu Expression<'tu>) -> bool {
+        self.expression_info(operand).constant != ConstantClass::Arithmetic
+            && !self.query_has_side_effects(operand)
     }
 
     /// Folds a call of `__builtin_abs`, `__builtin_labs`, `__builtin_llabs`

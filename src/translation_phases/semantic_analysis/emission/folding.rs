@@ -1913,7 +1913,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         self.side_effects(expression, EffectRules::Clang { evaluation })
     }
 
-    fn query_has_side_effects(&self, expression: &'tu Expression<'tu>) -> bool {
+    pub(in crate::translation_phases::semantic_analysis) fn query_has_side_effects(
+        &self,
+        expression: &'tu Expression<'tu>,
+    ) -> bool {
         if self.effects_pure(expression, super::super::EffectContext::Value) {
             return false;
         }

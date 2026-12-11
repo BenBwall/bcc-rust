@@ -37,6 +37,8 @@ static _Decimal64 abs64 = __builtin_fabsd64(-__builtin_nand64(""));
 static _Decimal128 abs128 = __builtin_fabsd128(-0.000dl);
 static int constant = __builtin_constant_p(__builtin_infd32());
 static long expected = __builtin_expect(2.5df != 0, 1);
+/* A decimal value converts to `long`. */
+static long truncated = __builtin_expect(2.5df, 1);
 /* Builtins selected by `__builtin_tgmath` fold and lower as when called. */
 #define FABS(x) __builtin_tgmath(__builtin_fabsd32, __builtin_fabsd64, __builtin_fabsd128, x)
 #define ISNAN(x) __builtin_tgmath(__builtin_isnand32, __builtin_isnand64, __builtin_isnand128, x)
@@ -128,6 +130,7 @@ int main(void) {
   P("abs128", abs128);
   P("constant", constant);
   P("expected", expected);
+  P("truncated", truncated);
   P("tgabs", tgabs);
   P("tgnan", tgnan);
   P("infd64()", __builtin_infd64());

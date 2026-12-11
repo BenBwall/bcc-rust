@@ -141,6 +141,9 @@ pub(in crate::translation_phases::semantic_analysis) struct ResolvedBuilder<'tu,
     /// The functions `__builtin_tgmath` calls choose among, which may name
     /// builtins that only a call may name.
     tgmath_functions: ArenaSet<'s, usize>,
+    /// The `__builtin_expect` calls folded to their value, whose expected
+    /// value is never evaluated.
+    folded_expectations: ArenaSet<'s, usize>,
     implicit_callees: ArenaSet<'s, usize>,
     #[cfg(test)]
     work: [usize; 2],
@@ -659,6 +662,7 @@ impl<'tu, 's> ResolvedBuilder<'tu, 's> {
             conversions:           ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             tgmath:                ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             tgmath_functions:      ArenaSet::with_hasher_in(FxBuildHasher, scratch),
+            folded_expectations:   ArenaSet::with_hasher_in(FxBuildHasher, scratch),
             implicit_callees:      ArenaSet::with_hasher_in(FxBuildHasher, scratch),
             #[cfg(test)]
             work:                  [0; 2],
@@ -702,6 +706,23 @@ impl<'tu, 's> ResolvedBuilder<'tu, 's> {
         for &function in functions {
             _ = self.tgmath_functions.insert(identity(function));
         }
+    }
+
+    /// Records that the `__builtin_expect` call `call` folded.
+    pub(in crate::translation_phases::semantic_analysis) fn fold_expectation(
+        &mut self,
+        call: &Expression<'tu>,
+    ) {
+        _ = self.folded_expectations.insert(identity(call));
+    }
+
+    /// Whether the `__builtin_expect` call `call` folded, so that its
+    /// expected value is never evaluated.
+    pub(in crate::translation_phases::semantic_analysis) fn folded_expectation(
+        &self,
+        call: &Expression<'tu>,
+    ) -> bool {
+        self.folded_expectations.contains(&identity(call))
     }
 
     /// Whether `expression` is one of the functions a `__builtin_tgmath`

@@ -79,6 +79,14 @@ mod tests {
         matches_the_claimed_compiler_in("scalar_storage_order.c", "-std=gnu17", true);
     }
 
+    /// `__builtin_expect` of a value each compiler takes for a constant
+    /// folds without evaluating the expected value, in code and in
+    /// constant contexts; GCC evaluates it after a comma or a subscript.
+    #[test]
+    fn expect_folding_matches_the_claimed_compiler() {
+        matches_the_claimed_compiler("expect_folding.c");
+    }
+
     /// GCC's `__builtin_tgmath` selects among functions that round to a
     /// narrower type by format, not rank: `_Float32x` holds a `double`.
     #[test]

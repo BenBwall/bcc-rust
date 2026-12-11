@@ -399,3 +399,17 @@ static long long folded = __builtin_fpclassify(0, 1, 4294967297LL, 3, 4, 1.0dd);
         |context, _| assert_eq!(context.pending_error_count(), 0, "{:?}", messages(context)),
     );
 }
+
+/// `__builtin_expect` folds a decimal value converted to `long`.
+#[test]
+fn expect_converts_a_decimal_value() {
+    let source = r#"
+_Static_assert(__builtin_expect(2.5df, 1) == 2 && __builtin_expect(-7.9dl, 0) == -7, "folded");
+static long truncated = __builtin_expect(2.5dd, 1);
+"#;
+    with_configuration(
+        source,
+        gcc(CStandard::C23, ExtensionPolicy::Allow),
+        |context, _| assert_eq!(context.pending_error_count(), 0, "{:?}", messages(context)),
+    );
+}
