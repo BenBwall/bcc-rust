@@ -1004,6 +1004,11 @@ pub(crate) enum SemanticErrorKind {
     /// array in reverse storage order or a pointer to one; a bcc type does
     /// not carry the order (`expressions/storage_order.rs`).
     ReverseStorageType,
+    /// A read or write of a scalar through a pointer into an array in
+    /// reverse storage order whose order GCC decides by folding the
+    /// pointer's expression, in forms bcc does not model
+    /// (`expressions/storage_order.rs`).
+    ReverseStorageFold,
     /// GCC's `-Wscalar-storage-order` for a union member whose structure or
     /// union type has another storage order than the union.
     StorageOrderPunning,
@@ -1283,8 +1288,9 @@ impl SemanticErrorKind {
             | Self::StorageOrderArgument => "expected \"big-endian\" or \"little-endian\"",
             | Self::ReverseStorageAddress | Self::ReverseStorageAtomic =>
                 "this scalar is stored in reverse byte order",
-            | Self::ReverseStorageArrayAddress | Self::ReverseStorageType =>
-                "this array is stored in reverse byte order",
+            | Self::ReverseStorageArrayAddress
+            | Self::ReverseStorageType
+            | Self::ReverseStorageFold => "this array is stored in reverse byte order",
             | Self::ReverseStorageExtended => "an x87 extended value in reverse byte order",
             | Self::StorageOrderPunning => "this member has another storage order",
             | Self::StorageOrderConversion => "the pointed-to storage orders differ",
@@ -2119,6 +2125,14 @@ impl SemanticErrorKind {
                 "reverse storage order is not implemented for the x87 extended format",
                 "GCC scalar_storage_order: GCC reports \"reverse storage order for XFmode\" as \
                  unimplemented where such a `long double` is read or written",
+            ),
+            | Self::ReverseStorageFold => (
+                "the scalar storage order of an access through this pointer is not supported",
+                "GCC scalar_storage_order: GCC reads an element through a pointer into an array in \
+                 reverse storage order in reverse order only when it folds the pointer to the \
+                 array's address plus a constant, which casts, conditionals, comma and statement \
+                 expressions, and offsets that are not integer constants make unknown; subscript \
+                 the array instead",
             ),
             | Self::ReverseStorageType => (
                 "the type of an array with reverse scalar storage order cannot be inferred",

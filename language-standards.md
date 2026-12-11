@@ -3247,6 +3247,8 @@ at `-O0` and `-O2`, by raw byte dumps of objects.
   of an array member, however many dimensions. Pointers and vectors keep the
   target's order, and so does the byte a `char` is. Layout is unchanged:
   size, alignment and `__builtin_offsetof` are those of the native record.
+  Reading `__real__` or `__imag__` of a volatile complex member reads both
+  parts, real first, as GCC does; writing one writes only that part.
 - **Bit-fields.** A bit-field keeps the bit offset the native layout gives
   it, counted from the other end: bits are numbered from the most
   significant bit of each byte, so a record's bit-fields read as one
@@ -3256,7 +3258,10 @@ at `-O0` and `-O2`, by raw byte dumps of objects.
   compatible with one of another, which the two distinct tags already imply.
 - **Addresses.** `&` of a scalar in reverse order, a `char` or `_Bool`
   included, is an error ("cannot take address of scalar with reverse storage
-  order"); a pointer member is not such a scalar. The address of an array in
+  order"); a pointer member is not such a scalar. GCC takes the address of
+  a part of a reverse complex scalar (`&__real__ s.z`), and a read through
+  that pointer reads it in the target's order; `&__real__ s.x` of a real
+  scalar is the error. The address of an array in
   reverse order, by `&` or by array-to-pointer conversion, is the
   `-Wscalar-storage-order` warning "address of array with reverse scalar
   storage order requested": an element read through the resulting pointer to
@@ -3271,9 +3276,11 @@ at `-O0` and `-O2`, by raw byte dumps of objects.
   included) is the warning "incompatible scalar storage order"; a cast, a
   null pointer constant (GCC 14, PR c/104822), an argument of a built-in
   function such as `memcpy`, and the result of an allocation call are silent.
-- **Static initializers.** A constant is stored in the member's order. An
-  address constant cannot initialize a scalar of a reverse record, a pointer
-  member included: "initializer element is not constant". A string literal
+- **Static initializers.** A constant is stored in the member's order, in
+  the order of the innermost record holding it, through nested casts to
+  unions too. An address constant cannot initialize a scalar of a reverse
+  record, a pointer member included, nor the member of a reverse union a
+  cast to it initializes: "initializer element is not constant". A string literal
   initializing a wider-than-`char` array member is stored in the target's
   order, as GCC stores it.
 - **Not implemented by GCC.** Access to an x87 `long double` in reverse
@@ -3291,11 +3298,22 @@ Where bcc differs from GCC:
   that are read reversed. bcc carries the order on expressions, not types
   (`semantic-analysis.md`, "GCC scalar storage order"): it refuses such a
   typedef, `__typeof__` of a reverse array or of a pointer to one, and
-  `__auto_type` from a pointer to one. `(*&s.a)[i]`, `(*s.m)[j]` and
-  `(*(s.m + i))[j]` are read reversed as in GCC; a pointer to a reverse
-  array that passes through a conditional, comma or statement expression
-  before it is subscripted is read in the target's order, after GCC's
-  warning for the conversion.
+  `__auto_type` from a pointer to one. `(*&s.a)[i]`, `(*s.m)[j]`,
+  `(*(s.m + i))[j]` and `(c ? s.m : s.m)[i][j]` are read reversed as in
+  GCC; a conditional whose arms point to arrays of the two orders is
+  refused.
+- GCC's type of a pointer to an element of a reverse array has no order:
+  GCC reads through it in reverse order only where it folds the access
+  back to the element, so `*(s.a + 1)`, `(s.a + 1)[0]`, `*s.a` and
+  `**&s.m[1]` are reversed, `**(s.m + 1)` is not, and a declared pointer
+  never is. Whether it folds an offset that is not an integer constant
+  (`*(s.a + i - i)` folds, `*(s.a + i)` does not, and a `const` variable
+  folds at `-O2` only), a cast (only to the element's very type, typedef
+  name included), a conditional, or a comma or statement expression
+  depends on GCC's folder, so bcc refuses a read or write through such a
+  pointer: "the scalar storage order of an access through this pointer is
+  not supported". `&*(s.a + 1)` gives back an unfolded pointer, so an
+  access through it is refused too.
 - GCC stores a vector member in the target's order at run time and its
   static initializer element by element in the record's order; bcc stores
   both in the target's order. GCC 13.3 emits zero for a static `_Float16`

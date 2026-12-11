@@ -203,7 +203,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 self.object_category(target)
             };
             info.static_address = self.address_value(operand);
-            info.reverse_storage = self.indirection_storage_order(operand, target);
+            info.reverse_storage = self.indirection_storage_order(e, operand, target);
             return info;
         }
         if matches!(
@@ -381,7 +381,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// Whether `offset` can move an address constant: an integer constant
     /// expression, or a value that only folding exceptional operands gave.
     /// C99: §6.6 paragraph 7, p. 96; PDF p. 108.
-    fn folded_offset(offset: ExpressionInfo<'tu>) -> bool {
+    pub(super) fn folded_offset(offset: ExpressionInfo<'tu>) -> bool {
         (offset.ice || offset.folding.exceptional()) && offset.integer.is_some()
     }
 
@@ -533,7 +533,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let subscripted = |operand: ExpressionInfo<'tu>| ExpressionInfo {
             register: operand.register && !gcc_subscript,
             reverse_storage: if op == B::Subscript {
-                super::ReverseStorage::None
+                super::ReverseStorage::NONE
             } else {
                 operand.reverse_storage
             },
@@ -545,6 +545,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if op == B::Comma {
             let mut result = Self::expression_result(e, rt);
             result.promotion_width = right.promotion_width;
+            result.reverse_storage = self.sequence_storage_order(right);
             // Extension permitted by C99 §6.6p10 (p. 96; PDF p. 108):
             // fold a comma only when neither operand requires evaluation.
             // It remains ineligible as an integer constant expression.
@@ -596,8 +597,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 } else {
                     self.object_category(target)
                 };
-                info.reverse_storage = self.subscript_storage_order(e, pointer, target);
                 let index = Self::subscript_index(pointer, [left, right]);
+                info.reverse_storage = self.subscript_storage_order(e, pointer, index, target);
                 self.char_subscript_warning(e, index);
                 info.static_address = self.address_value(pointer) && Self::folded_offset(index);
                 // Array decay retains the designated register object, which
@@ -634,7 +635,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     if self.integer_type(rt).is_some() {
                         self.report_void_arithmetic(e, target);
                         info.ty = lt;
-                        info.reverse_storage = self.pointer_sum_storage_order(left);
+                        info.reverse_storage = self.pointer_sum_storage_order(left, right);
                         if self.address_value(left) && Self::folded_offset(right) {
                             if op == B::Addition && Self::pointer_value(left) == Some(0) {
                                 self.error(
@@ -682,7 +683,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                         self.report_void_arithmetic(e, target);
                     }
                     info.ty = rt;
-                    info.reverse_storage = self.pointer_sum_storage_order(right);
+                    info.reverse_storage = self.pointer_sum_storage_order(right, left);
                     if self.address_value(right) && Self::folded_offset(left) {
                         if Self::pointer_value(right) == Some(0) {
                             self.error(
@@ -1095,6 +1096,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         self.convert(left.expression, ty, ConversionKind::Arithmetic);
         self.convert(right.expression, ty, ConversionKind::Arithmetic);
         let mut info = Self::expression_result(e, ty);
+        info.reverse_storage = self.conditional_storage_order(e, ty, [left, right]);
         if self.arithmetic(ty)
             && condition.constant == ConstantClass::Arithmetic
             && left.constant == ConstantClass::Arithmetic
@@ -2067,7 +2069,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             promotion_width: None,
             register: false,
             vector_role: super::VectorRole::None,
-            reverse_storage: super::ReverseStorage::None,
+            reverse_storage: super::ReverseStorage::NONE,
             static_address: false,
             unfolded_binary128: false,
             folded: None,

@@ -299,6 +299,15 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             // eligibility.
             result.static_address = operand.static_address;
             result.vector_role = operand.vector_role;
+            // GCC takes the address of a part of a reverse complex scalar,
+            // which it does not of a reverse scalar named by `__real__`.
+            if operand.reverse_storage.reverse_scalar() {
+                result.reverse_storage = if complex {
+                    super::ReverseStorage::scalar(true)
+                } else {
+                    operand.reverse_storage
+                };
+            }
         }
         if scalar.complex_integer() {
             // A GNU complex integer constant's part is an integer constant,

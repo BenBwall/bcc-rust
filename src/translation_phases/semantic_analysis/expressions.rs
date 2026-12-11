@@ -477,7 +477,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     .get(&super::type_name_identity(target_type))
                     .copied()
                     .unwrap_or_else(|| self.types.unknown());
-                info = self.type_cast(e, target, self.expression_info(operand_expression));
+                info = self.cast_with_order(e, target, self.expression_info(operand_expression));
             },
             | E::DirectMember {
                 base_expression,
@@ -558,6 +558,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     let (ty, _) = self.value_conversion(tail);
                     info = Self::expression_result(e, ty);
                     info.unfolded_binary128 = tail.unfolded_binary128;
+                    info.reverse_storage = self.sequence_storage_order(tail);
                     // GCC keeps a bit-field tail's own type: `({ s.u40; }) +
                     // 1`.
                     info.promotion_width = tail.promotion_width.filter(|_| self.gcc_identity());

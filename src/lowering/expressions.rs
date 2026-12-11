@@ -67,7 +67,6 @@ use crate::{
             Callee,
             ConversionKind,
             ExpressionInfo,
-            ReverseStorage,
             SubobjectArgument,
             TypeId,
             TypeKind,
@@ -746,7 +745,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                     self.inherit_member(base, address);
                 }
                 // GCC: an element of an array in reverse storage order.
-                let place = if info.reverse_storage == ReverseStorage::Scalar {
+                let place = if info.reverse_storage.reverse_scalar() {
                     Place::Reversed(address)
                 } else {
                     Place::Memory(address)
@@ -807,7 +806,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 self.retain_alignment(address, align);
                 let access_ty = member.access_type;
                 // GCC: a scalar of a record in reverse storage order.
-                let reverse = info.reverse_storage == ReverseStorage::Scalar;
+                let reverse = info.reverse_storage.reverse_scalar();
                 let place = if let Some(width) = field.width {
                     let bits = BitFieldBits {
                         bit_offset: field.bit_offset,
@@ -2178,7 +2177,13 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         }
         let result = match operator {
             | U::AddressOf => match operand.operand {
-                | Operand::Place(Place::Memory(address)) => Operand::Value(address),
+                // GCC: `&*p`, and a part of a reverse complex scalar, whose
+                // address semantic analysis allows.
+                | Operand::Place(Place::Memory(address) | Place::Reversed(address)) =>
+                    Operand::Value(address),
+                | Operand::Place(Place::ReversedPart { whole, imaginary }) => Operand::Value(
+                    self.reversed_part_address(whole, imaginary, operand.ty, source)?,
+                ),
                 | Operand::Place(Place::Function(func)) =>
                     Operand::Value(self.nested_address(func, source)?),
                 | _ =>
@@ -2189,7 +2194,13 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             },
             | U::Indirection => {
                 let address = self.value(operand, source)?;
-                Operand::Place(Place::Memory(address))
+                // GCC folds `*(s.a + 1)` to the element `s.a[1]` of a
+                // reverse array.
+                if info.reverse_storage.reverse_scalar() {
+                    Operand::Place(Place::Reversed(address))
+                } else {
+                    Operand::Place(Place::Memory(address))
+                }
             },
             | U::Plus | U::Extension => operand.operand,
             | U::Minus if matches!(operand.operand, Operand::Complex(_)) => {

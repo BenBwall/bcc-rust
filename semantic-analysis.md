@@ -3613,39 +3613,52 @@ GCC makes the order part of a type; a record type and each array type of a
 member whose innermost element is a scalar wider than a byte carry it. bcc's
 records are nominal and its array types hash-consed and shared, so the order
 is a fact of an expression instead, `ExpressionInfo::reverse_storage`
-(`expressions/storage_order.rs`):
+(`expressions/storage_order.rs`), a `ReverseFact` packed in one byte:
 
 | Fact | Set for | Used by |
 | --- | --- | --- |
-| `Scalar` | a member of a reverse record with an integer, `_Bool`, enumeration, floating or complex type, bit-fields included; a subscript of an `Array` whose result is such a scalar | lowering reverses the access; `&` is an error |
-| `Array` | an array member of a reverse record whose innermost element is neither a record nor one byte; a subscript of an `Array` or `ArrayPointer` whose result is an array; `*` of an `ArrayPointer` | subscripts; decay and `&` warn |
-| `ArrayPointer` | `&` of an `Array`; the decay of an `Array` of arrays, through `+` and `-` with an integer | `*` and `[]` reach the `Array` again |
+| `Scalar` | a member of a reverse record with an integer, `_Bool`, enumeration, floating or complex type, bit-fields included; a subscript of a reverse `Array` whose result is such a scalar; `*` and `[]` of a `Pointer` that folds (`Fold::Reverse`); a part of a reverse complex scalar (its address allowed, as GCC takes it) | lowering reverses the access; `&` of a member or array subscript is an error |
+| `Array { reverse, fold, indirect }` | an array member of a reverse record whose innermost element is neither a record nor one byte; a subscript of a reverse `Array` whose result is an array; `*` and `[]` of a `Pointer` to an array (`indirect`, but for `*&x`, which GCC folds to `x`) | subscripts read reverse storage when `reverse`; decay and `&` warn when `reverse` and not `indirect`, as GCC's decay of `*p` takes back `p` |
+| `Pointer { to_reverse_array, fold }` | `&` of an `Array`; the decay of an `Array`; `+` and `-` with an integer; casts, conditionals, comma and statement expressions (`fold` unknown) | `*` and `[]` reach the `Array` or `Scalar` again |
 
-Parentheses, `__extension__` and selections copy the operand's record, so
-they keep the fact; every other operator starts from a fresh record and
-loses it, as a declared pointer type has no order in GCC. The array operand
-of a subscript does not decay for this purpose (`type_binary` clears the fact
-on the copy it converts), so `s.a[i]` neither warns nor loses the order.
-Where GCC's type would carry the order into a declaration, `__typeof__` of
-an `Array` or `ArrayPointer` (`finish_typeof`) and `__auto_type` from an
-`ArrayPointer` (`infer_type`), bcc reports `ReverseStorageType`; a typedef
+`to_reverse_array` is GCC's type: the pointer points to an array whose
+type is in reverse order, which conditionals (both arms so, or one a null
+pointer constant), comma and statement expressions keep; a conditional
+whose arms point to arrays of the two orders, whose GCC type is the
+composite of both, is refused (`ReverseStorageType`). `fold` is what an
+indirection to a scalar reached from the pointer reads, which GCC decides
+by folding (`fold_indirect_ref_1` in `fold-const.cc`): the pointer folds
+back to an element of a reverse array of that scalar when it is the
+array's address moved by integer constants (`Fold::Reverse`: `*(s.a + 1)`
+is `s.a[1]`); a pointer into a reverse array of arrays never folds to the
+scalar (`Fold::Native`: `**(s.m + 1)` is read in the target's order, while
+`**&s.m[1]` folds); and an offset that is no integer constant, or a cast,
+conditional, comma or statement expression on the way, leaves it to GCC's
+folder (`*(s.a + i - i)` and `*(0, s.a)` fold, `*(s.a + i)` and `*(i,
+s.a)` do not, and a cast folds only to the element's very type, typedef
+name included), so bcc refuses such an access (`ReverseStorageFold`).
+Every other operator starts from a fresh record and loses the fact, as a
+declared pointer has no order in GCC. The array operand of a subscript
+does not decay for this purpose (`type_binary` clears the fact on the copy
+it converts), so `s.a[i]` neither warns nor loses the order. Where GCC's
+type would carry the order into a declaration, `__typeof__` of a reverse
+`Array` or of a `Pointer` to one (`finish_typeof`) and `__auto_type` from
+such a pointer (`infer_type`), bcc reports `ReverseStorageType`; a typedef
 of a record type naming another order than the record's is
-`UnsupportedScalarStorageOrder`. A pointer to a reverse array that reaches a
-subscript through a conditional, comma or statement expression is read in
-the target's order: this is the one silent difference from GCC, after GCC's
-own warning for the conversion.
+`UnsupportedScalarStorageOrder`.
 
 Diagnostics, all in GCC's words: `ReverseStorageAddress` (error, `&` of a
 `Scalar`); `ReverseStorageArrayAddress`, `StorageOrderPunning` (a union
 member whose record type, through arrays, has another order than the union,
 at completion) and `StorageOrderConversion` (an assignment-like conversion
 between pointers when exactly one pointee is a reverse record or the source
-is an `ArrayPointer`; not for a null pointer constant, an argument of a
+is a `Pointer` to a reverse array; not for a null pointer constant, an argument of a
 library builtin or a call's result) under the new warning group
 `-Wscalar-storage-order`; `ReverseStorageAtomic` and
 `ReverseStorageExtended` (errors where a member access designates an atomic
 scalar or an x87 `long double` in reverse order, which GCC refuses or does
-not implement).
+not implement); `ReverseStorageFold` (error, an access GCC's folding
+decides).
 
 Initializer plans carry the order to lowering: a `Container` and a `Site`
 (`initializers/plan.rs`) know whether the container stores its scalars
@@ -3653,7 +3666,8 @@ reversed (a record by its own flag, an array by its container's), and
 `InitOperation::Store::reverse` is set for a scalar GCC reverses there. A
 static scalar in a reverse container, a pointer included, takes only an
 arithmetic constant: an address constant is `NonConstantInitializer`, as GCC
-cannot emit a relocation in reverse order. A static scalar initialized by a
+cannot emit a relocation in reverse order; so is one that a cast to a
+reverse union gives its member (`check_static_union_cast`). A static scalar initialized by a
 compound literal of its type is stored as a value, not copied as the
 literal's bytes, in a reverse container. String literals are stored as GCC
 stores them, in the target's order whatever the array's element type.
