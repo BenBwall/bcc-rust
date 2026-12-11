@@ -252,6 +252,7 @@ pub(crate) fn select<'a>(
     selector.func.keep_frame_ptr =
         (options.keep_frame_pointer || links_frame) && function.entry != EntryConvention::Naked;
     selector.func.general_regs = module.general_regs_only();
+    selector.func.fixed = super::support::fixed_registers(module);
     // A handler aligns its own stack, which leaves `%rsp` no fixed distance
     // from the processor's frame, and addresses its frame from `%rbp`. Neither
     // it nor a naked function names a return address or a caller's frame.

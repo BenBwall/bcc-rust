@@ -28,6 +28,7 @@ pub(super) mod correspondence;
 pub(super) mod effects;
 pub(super) mod entities;
 mod function_extensions;
+pub(super) mod global_registers;
 mod initializer_plans;
 mod parameters;
 mod reachability;

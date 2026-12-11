@@ -291,6 +291,7 @@ pub(crate) fn analyze<'tu>(
     }
     analyzer.assert_balanced();
     analyzer.finish_translation_unit();
+    analyzer.check_late_register_clobbers();
     let mut symbols = analyzer.finish_attributes();
     analyzer.finish_function_abi(&symbols);
     analyzer.finish_aliases(&mut symbols);
@@ -328,6 +329,13 @@ pub(crate) fn analyze<'tu>(
             ));
     let unit_arena = analyzer.types.tu;
     let symbol_requests = analyzer.symbol_requests;
+    let mut global_registers = ArenaVec::new_in(&scratch);
+    global_registers.extend(
+        analyzer
+            .global_registers
+            .iter()
+            .map(|variable| (variable.name, variable.register)),
+    );
     let mut optional_local_bindings = ArenaMap::with_hasher_in(FxBuildHasher, unit_arena);
     for (&scope, &()) in &analyzer.functions.optional_local_bindings {
         _ = optional_local_bindings.insert(scope, ());
@@ -373,7 +381,14 @@ pub(crate) fn analyze<'tu>(
         union_cast_members: analyzer.union_cast_members,
         errors: analyzer.error_diagnostics,
     };
-    result.entities = EntityFacts::retain(context, &result, &scratch, unit_arena, &symbol_requests);
+    result.entities = EntityFacts::retain(
+        context,
+        &result,
+        &scratch,
+        unit_arena,
+        &symbol_requests,
+        &global_registers,
+    );
     initializers::bss::check(context, &mut result, &scratch);
     result
 }
@@ -588,6 +603,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     parameters,
                 );
                 self.record_bound_origins(bounds, BoundEvaluationSite::Declaration(id));
+                // GCC's warnings about a global register variable, held
+                // back until the occurrence above was accepted.
+                self.global_register_warnings();
                 if let Some(binding) = binding {
                     let subject = self.declaration_subject(binding, d, s, initialized);
                     self.attributes.declaration_start = Some(s.source_vectors);
@@ -2308,231 +2326,239 @@ enum Work<'tu, 's> {
 }
 
 struct Analyzer<'a, 'tu, 's> {
-    references:              ArenaVec<'tu, EntityReference>,
+    references:               ArenaVec<'tu, EntityReference>,
     // Deterministic scaling-test counts: VM ancestors, offset members,
     // initializer type nodes, initializer plan steps, expressions read for
     // a side effect. They are absent from production compilation.
     #[cfg(test)]
-    review_steps:            Cell<[usize; 5]>,
-    context:                 &'a mut Context<'tu>,
-    scratch:                 &'s Bump,
-    types:                   TypeInterner<'tu, 's>,
-    pack_alignments:         &'s [(usize, u32)],
-    bindings:                ArenaVec<'tu, Binding>,
-    symbol_requests:         ArenaVec<'s, entities::PendingSymbolRequest<'tu>>,
-    definitions:             ArenaVec<'tu, Definition>,
+    review_steps:             Cell<[usize; 5]>,
+    context:                  &'a mut Context<'tu>,
+    scratch:                  &'s Bump,
+    types:                    TypeInterner<'tu, 's>,
+    pack_alignments:          &'s [(usize, u32)],
+    bindings:                 ArenaVec<'tu, Binding>,
+    symbol_requests:          ArenaVec<'s, entities::PendingSymbolRequest<'tu>>,
+    definitions:              ArenaVec<'tu, Definition>,
     /// Indexed by the function definition's traversal id.
-    function_records:        ArenaVec<'tu, FunctionRecord<'tu>>,
+    function_records:         ArenaVec<'tu, FunctionRecord<'tu>>,
     /// Each enumerator with its tag and value, kept only for debug
     /// information; other phases read an enumerator through its binding.
-    enumerators:             ArenaVec<'tu, RetainedEnumerator>,
-    scopes:                  ArenaVec<'tu, Scope>,
-    type_names:              ArenaVec<'s, (&'tu TypeName<'tu>, TypeId)>,
-    retained_type_names:     ArenaMap<'tu, usize, TypeNameId>,
-    declaration_sites:       ArenaMap<'tu, usize, BoundSiteFacts<'tu>>,
+    enumerators:              ArenaVec<'tu, RetainedEnumerator>,
+    scopes:                   ArenaVec<'tu, Scope>,
+    type_names:               ArenaVec<'s, (&'tu TypeName<'tu>, TypeId)>,
+    retained_type_names:      ArenaMap<'tu, usize, TypeNameId>,
+    declaration_sites:        ArenaMap<'tu, usize, BoundSiteFacts<'tu>>,
     /// The bounds a nested function definition's own type writes, by
     /// definition identity, which its definer evaluates (GNU).
-    definition_bounds:       ArenaMap<'tu, usize, &'tu [usize]>,
-    type_name_sites:         ArenaMap<'s, usize, BoundSiteFacts<'tu>>,
-    size_query_sites:        ArenaMap<'tu, usize, SizeQueryFacts<'tu>>,
-    typeof_sites:            ArenaMap<'s, usize, BoundSiteFacts<'tu>>,
-    scope:                   usize,
-    entries:                 ArenaVec<'s, Entry>,
-    visible:                 ArenaMap<'s, (Namespace, StringCacheId), usize>,
-    external:                ArenaMap<'s, StringCacheId, usize>,
-    scope_entries:           ArenaVec<'s, &'s Collection<'s, usize>>,
-    parameters:              ArenaMap<'s, usize, (&'tu [Parameter<'tu>], usize)>,
-    work:                    ArenaVec<'s, Work<'tu, 's>>,
-    values:                  ArenaVec<'s, TypeId>,
-    integers:                ArenaVec<'s, Option<Integer>>,
+    definition_bounds:        ArenaMap<'tu, usize, &'tu [usize]>,
+    type_name_sites:          ArenaMap<'s, usize, BoundSiteFacts<'tu>>,
+    size_query_sites:         ArenaMap<'tu, usize, SizeQueryFacts<'tu>>,
+    typeof_sites:             ArenaMap<'s, usize, BoundSiteFacts<'tu>>,
+    scope:                    usize,
+    entries:                  ArenaVec<'s, Entry>,
+    visible:                  ArenaMap<'s, (Namespace, StringCacheId), usize>,
+    external:                 ArenaMap<'s, StringCacheId, usize>,
+    scope_entries:            ArenaVec<'s, &'s Collection<'s, usize>>,
+    parameters:               ArenaMap<'s, usize, (&'tu [Parameter<'tu>], usize)>,
+    work:                     ArenaVec<'s, Work<'tu, 's>>,
+    values:                   ArenaVec<'s, TypeId>,
+    integers:                 ArenaVec<'s, Option<Integer>>,
     /// The exact values of folded constants of bit-precise types wider
     /// than 128 bits that `i128` does not hold.
-    wide:                    WideIntegers<'tu>,
-    tainted:                 bool,
+    wide:                     WideIntegers<'tu>,
+    tainted:                  bool,
     /// The operands Clang underlines beside the caret of what is reported
     /// now; see [`Self::with_highlights`].
-    highlights:              [SourceVectors; 2],
+    highlights:               [SourceVectors; 2],
     /// The notes that follow what is reported now; see
     /// [`Self::with_related_notes`].
-    related_notes:           RelatedNotes,
+    related_notes:            RelatedNotes,
     /// The range GCC underlines around the caret of what is reported now;
     /// see [`Self::with_gcc_extent`].
-    gcc_extent:              SourceVectors,
+    gcc_extent:               SourceVectors,
     /// The edit Clang suggests for the conversion reported now, which its
     /// words name; see [`Self::clang_conversion_hint`].
-    conversion_fix_it:       Option<errors::ConversionFixIt>,
+    conversion_fix_it:        Option<errors::ConversionFixIt>,
     /// The expression or token whose location Clang takes as the context of
     /// the implicit conversion checked now (`CC` in `CheckImplicitConversion`),
     /// or an empty range when none is known; see
     /// [`Self::with_conversion_context`].
-    conversion_context:      SourceVectors,
+    conversion_context:       SourceVectors,
     /// Where a diagnostic reported now falls among the others; see
     /// [`Self::with_report_order`].
-    report_order:            ReportOrder,
-    function_name:           Option<Identifier>,
-    old_parameter_mode:      bool,
+    report_order:             ReportOrder,
+    function_name:            Option<Identifier>,
+    old_parameter_mode:       bool,
     /// Exceptional evaluation yields a variable array bound, not an error.
-    runtime_bound:           bool,
+    runtime_bound:            bool,
     /// How many enclosing unevaluated or skipped operands silence warnings
     /// about evaluation, as GCC's `c_inhibit_evaluation_warnings` does.
     /// C99: §6.5.3.4 paragraph 2, p. 80; PDF p. 92; §6.5.13-§6.5.15,
     /// pp. 89-91; PDF pp. 101-103.
-    inhibited_evaluations:   u32,
+    inhibited_evaluations:    u32,
     /// How many enclosing `__extension__` operators silence `-pedantic`, as
     /// GCC's `disable_extension_diagnostics` and Clang's
     /// `ExtensionRAIIObject` do for the operand.
     /// GNU extension: GCC manual, "Alternate Keywords".
-    extension_operands:      u32,
+    extension_operands:       u32,
     /// How many enclosing declarations or function definitions marked
     /// `__extension__` silence `-pedantic` as an operand does, except for a
     /// folded array bound (see [`Self::report_folded_constant`]).
     /// GNU extension: GCC manual, "Alternate Keywords".
-    extension_declarations:  u32,
+    extension_declarations:   u32,
     /// How many enclosing contexts require a constant expression: Clang's
     /// `ConstantEvaluated`, which silences its warnings about code.
-    constant_contexts:       u32,
+    constant_contexts:        u32,
     /// How many enclosing integer constant expressions are folded during
     /// translation outside [`Self::constant_contexts`]: an array designator
     /// and a `_BitInt` width.
-    translation_nans:        u32,
+    translation_nans:         u32,
     /// How many constant contexts enclosed the innermost expression that
     /// stores or calls at run time, whose operands keep the hardware's NaN
     /// in a function unless a constant context nested deeper requires a
     /// constant ([`Self::nan_source`]); `None` outside every such expression.
-    runtime_floor:           Option<u32>,
+    runtime_floor:            Option<u32>,
     /// What requires the constant the next `Work::Eval` evaluates.
-    constant_site:           exceptional_constants::ConstantSite,
+    constant_site:            exceptional_constants::ConstantSite,
     /// Expressions being typed around the current one, up to its full
     /// expression, and where that full expression's overflows start.
-    expression_depth:        u32,
-    full_expression_start:   usize,
-    pending_overflows:       ArenaVec<'s, exceptional_constants::PendingOverflow<'tu>>,
+    expression_depth:         u32,
+    full_expression_start:    usize,
+    pending_overflows:        ArenaVec<'s, exceptional_constants::PendingOverflow<'tu>>,
     /// The `~` operators Clang reports once what takes their values is
     /// known, and where those of the current full expression begin.
-    bool_negations:          ArenaVec<'s, bool_operation::PendingNegation<'tu>>,
-    negations_start:         usize,
+    bool_negations:           ArenaVec<'s, bool_operation::PendingNegation<'tu>>,
+    negations_start:          usize,
     /// The value of the return statement being analyzed, which converts to
     /// the function's result type once it is typed.
-    return_value:            Option<usize>,
+    return_value:             Option<usize>,
     /// Counts the initializers checked, and the count when one last
     /// reported an out-of-range value for a static bit-field under Clang's
     /// rules: Clang's evaluator stops at the first, so one initializer
     /// reports it once.
-    initializer_checks:      u32,
-    bit_field_overflowed:    u32,
+    initializer_checks:       u32,
+    bit_field_overflowed:     u32,
     /// Reported constraint diagnostics, warnings included: local checks
     /// compare it with an earlier value to learn whether a check failed.
-    semantic_errors:         usize,
+    semantic_errors:          usize,
     /// Reported diagnostics of error severity only, retained for lowering.
-    error_diagnostics:       usize,
+    error_diagnostics:        usize,
     /// Errors outside any warning group, which Clang's
     /// `DiagnosticErrorTrap` counts as unrecoverable.
-    hard_errors:             usize,
+    hard_errors:              usize,
     /// [`Self::hard_errors`] when each scope began, by scope.
-    scope_hard_errors:       ArenaVec<'s, usize>,
-    member_indices:          ArenaMap<'s, (usize, StringCacheId), usize>,
-    member_names:            ArenaMap<'s, (usize, StringCacheId), SourceVectors>,
-    tag_declarations:        ArenaVec<'tu, (usize, usize)>,
+    scope_hard_errors:        ArenaVec<'s, usize>,
+    member_indices:           ArenaMap<'s, (usize, StringCacheId), usize>,
+    member_names:             ArenaMap<'s, (usize, StringCacheId), SourceVectors>,
+    tag_declarations:         ArenaVec<'tu, (usize, usize)>,
     /// The type Clang's library builtins take a stream as: that of the
     /// latest translation-unit declaration named `FILE`, a typedef or a
     /// tag ([`Self::declares_stdio_file`]).
-    stdio_file:              Option<TypeId>,
-    resolved_type_names:     ArenaMap<'s, usize, TypeId>,
-    correspondence:          correspondence::CorrespondenceBuilder<'tu>,
-    runtime_bounds:          ArenaVec<'tu, RuntimeBound<'tu>>,
-    bound_origins:           ArenaMap<'s, usize, BoundEvaluationSite>,
-    bound_expression_starts: ArenaMap<'s, usize, usize>,
+    stdio_file:               Option<TypeId>,
+    resolved_type_names:      ArenaMap<'s, usize, TypeId>,
+    correspondence:           correspondence::CorrespondenceBuilder<'tu>,
+    runtime_bounds:           ArenaVec<'tu, RuntimeBound<'tu>>,
+    bound_origins:            ArenaMap<'s, usize, BoundEvaluationSite>,
+    bound_expression_starts:  ArenaMap<'s, usize, usize>,
     /// The runtime bounds written in a record's member list, in order: the
     /// declaration or type name that defines the record evaluates them, as
     /// GCC does (GNU).
-    member_bounds:           ArenaVec<'s, usize>,
+    member_bounds:            ArenaVec<'s, usize>,
     /// The scope each runtime bound is written in, by bound index.
-    bound_scopes:            ArenaVec<'s, usize>,
-    integer_models:          ArenaMap<'s, usize, Option<(u32, bool)>>,
-    resolved:                resolved::ResolvedBuilder<'tu, 's>,
-    expressions:             ArenaVec<'tu, ExpressionInfo<'tu>>,
-    effects:                 effects::EffectBuilder<'tu, 's>,
-    expression_actions:      ArenaMap<'tu, usize, BoundSiteFacts<'tu>>,
-    binding_bounds:          ArenaMap<'tu, usize, &'tu [usize]>,
-    next_parameter:          usize,
-    function_controls:       ArenaMap<'s, usize, (FunctionControl, Option<RegionId>)>,
-    expression_indices:      ArenaMap<'s, usize, usize>,
-    flexible_arrays:         ArenaMap<'tu, usize, FlexibleArray>,
-    initializers:            InitializerFacts<'tu>,
+    bound_scopes:             ArenaVec<'s, usize>,
+    integer_models:           ArenaMap<'s, usize, Option<(u32, bool)>>,
+    resolved:                 resolved::ResolvedBuilder<'tu, 's>,
+    expressions:              ArenaVec<'tu, ExpressionInfo<'tu>>,
+    effects:                  effects::EffectBuilder<'tu, 's>,
+    expression_actions:       ArenaMap<'tu, usize, BoundSiteFacts<'tu>>,
+    binding_bounds:           ArenaMap<'tu, usize, &'tu [usize]>,
+    next_parameter:           usize,
+    function_controls:        ArenaMap<'s, usize, (FunctionControl, Option<RegionId>)>,
+    expression_indices:       ArenaMap<'s, usize, usize>,
+    flexible_arrays:          ArenaMap<'tu, usize, FlexibleArray>,
+    initializers:             InitializerFacts<'tu>,
     /// The initializer checker's working storage between initializers.
-    initializer_buffers:     Option<initializers::CheckBuffers<'tu, 's>>,
+    initializer_buffers:      Option<initializers::CheckBuffers<'tu, 's>>,
     /// Unions whose definition requests `transparent_union`, until their
     /// completion decides whether they qualify.
-    transparent_unions:      ArenaMap<'s, usize, SourceVectors>,
+    transparent_unions:       ArenaMap<'s, usize, SourceVectors>,
     /// Conversion records in the order they were applied, grouped by
     /// expression when analysis ends.
-    conversions:             ArenaVec<'s, Conversion<'tu>>,
-    const_members:           ArenaMap<'s, usize, bool>,
+    conversions:              ArenaVec<'s, Conversion<'tu>>,
+    const_members:            ArenaMap<'s, usize, bool>,
     /// Intrinsic alignment before an object/member declaration adds storage
     /// alignment.
-    declarator_alignments:   ArenaMap<'s, usize, u32>,
-    binding_alignments:      ArenaMap<'s, usize, u32>,
+    declarator_alignments:    ArenaMap<'s, usize, u32>,
+    binding_alignments:       ArenaMap<'s, usize, u32>,
     /// Explicit linked-object alignment requests, independently of typedefs.
-    object_alignments:       ArenaMap<'s, usize, (u32, bool)>,
-    member_alignments:       ArenaMap<'s, (usize, StringCacheId), u32>,
-    register_bindings:       ArenaMap<'s, usize, bool>,
+    object_alignments:        ArenaMap<'s, usize, (u32, bool)>,
+    member_alignments:        ArenaMap<'s, (usize, StringCacheId), u32>,
+    register_bindings:        ArenaMap<'s, usize, bool>,
     /// Function declarations whose result or a parameter is spelled through a
     /// typedef name or another type specifier `cl` writes by name, which
     /// `cl`'s words for a call keep and bcc's type printer does not.
-    cl_spelled_by_name:      ArenaMap<'s, usize, ()>,
+    cl_spelled_by_name:       ArenaMap<'s, usize, ()>,
     /// How each binding's declaration wrote its type, under the `cl`
     /// identity, whose conversion warnings name it (`cl_warnings.rs`).
-    cl_written:              ArenaMap<'s, usize, cl_warnings::Written<'tu>>,
+    cl_written:               ArenaMap<'s, usize, cl_warnings::Written<'tu>>,
     /// The same for each member, by its declaring tag and name.
-    cl_written_fields:       ArenaMap<'s, (usize, StringCacheId), cl_warnings::Written<'tu>>,
+    cl_written_fields:        ArenaMap<'s, (usize, StringCacheId), cl_warnings::Written<'tu>>,
     /// The binding whose declaration's initializer is being checked.
-    cl_initialized:          Option<usize>,
+    cl_initialized:           Option<usize>,
     /// The initializer conversions of the current function's automatic
     /// objects, which `cl` reports at its end.
-    cl_initializers:         ArenaVec<'s, cl_warnings::ClFinding<'s>>,
+    cl_initializers:          ArenaVec<'s, cl_warnings::ClFinding<'s>>,
     /// The general register each GNU local register variable names.
-    register_variables:      ArenaMap<'s, usize, u8>,
-    ice_operands:            ArenaMap<'s, (usize, bool), bool>,
-    functions:               functions::State<'tu, 's>,
-    parameter_notes:         parameter_notes::State<'s>,
-    prototypes:              prototypes::State<'s>,
-    va_list_type:            Option<TypeId>,
-    statements:              statements::State<'tu, 's>,
-    unused:                  unused::UnusedState<'s>,
-    reachability:            reachability::ReachabilityState<'s>,
-    uninitialized:           uninitialized::UninitializedState<'s>,
-    control:                 builder::Builder<'tu, 's>,
-    function_extensions:     FunctionExtensions<'tu>,
+    register_variables:       ArenaMap<'s, usize, u8>,
+    /// The register of each GNU global register variable, by the
+    /// variable's name, in declaration order.
+    global_registers:         ArenaVec<'s, global_registers::GlobalRegister>,
+    /// The `asm` operands that name a linked object without a register,
+    /// in statements that clobber general registers: the binding, the
+    /// clobbered registers and the operand, checked at the end of the unit
+    /// (`assembly.rs`).
+    global_register_clobbers: ArenaVec<'s, (usize, u16, SourceVectors)>,
+    ice_operands:             ArenaMap<'s, (usize, bool), bool>,
+    functions:                functions::State<'tu, 's>,
+    parameter_notes:          parameter_notes::State<'s>,
+    prototypes:               prototypes::State<'s>,
+    va_list_type:             Option<TypeId>,
+    statements:               statements::State<'tu, 's>,
+    unused:                   unused::UnusedState<'s>,
+    reachability:             reachability::ReachabilityState<'s>,
+    uninitialized:            uninitialized::UninitializedState<'s>,
+    control:                  builder::Builder<'tu, 's>,
+    function_extensions:      FunctionExtensions<'tu>,
     /// Checked statement-level `asm` facts, by statement identity.
-    assembly:                ArenaMap<'tu, usize, AsmFacts<'tu>>,
-    extension_parameters:    ArenaMap<'s, usize, SizeParameter>,
-    overload_previous:       ArenaMap<'s, usize, usize>,
-    attributes:              attributes::AttributeState<'tu, 's>,
+    assembly:                 ArenaMap<'tu, usize, AsmFacts<'tu>>,
+    extension_parameters:     ArenaMap<'s, usize, SizeParameter>,
+    overload_previous:        ArenaMap<'s, usize, usize>,
+    attributes:               attributes::AttributeState<'tu, 's>,
     /// Tags whose member or enumerator list is open.
-    defining:                ArenaMap<'s, usize, ()>,
+    defining:                 ArenaMap<'s, usize, ()>,
     /// Least and greatest enumerator values of an open enumeration.
-    enum_ranges:             ArenaMap<'s, usize, (i128, i128)>,
+    enum_ranges:              ArenaMap<'s, usize, (i128, i128)>,
     /// Inferred declarations whose initializers are being analyzed,
     /// innermost last.
-    inferences:              ArenaVec<'s, inference::Inference>,
+    inferences:               ArenaVec<'s, inference::Inference>,
     /// The type a declaration's first inferred declarator deduced, by the
     /// declaration's identity, for Clang's check of the others.
-    inferred_leaves:         ArenaMap<'s, usize, TypeId>,
+    inferred_leaves:          ArenaMap<'s, usize, TypeId>,
     /// `constexpr` objects by binding, with the semantic error count before
     /// their initializer was analyzed.
-    constexpr_objects:       ArenaMap<'s, usize, usize>,
+    constexpr_objects:        ArenaMap<'s, usize, usize>,
     /// The initializer of each `constexpr` object that is a named constant,
     /// by binding; redeclarations share it.
-    named_objects:           ArenaMap<'s, usize, &'tu Initializer<'tu>>,
+    named_objects:            ArenaMap<'s, usize, &'tu Initializer<'tu>>,
     /// The named constant subobject an expression designates, by the
     /// expression's identity.
-    named_constants:         ArenaMap<'tu, usize, ConstantPlace<'tu>>,
+    named_constants:          ArenaMap<'tu, usize, ConstantPlace<'tu>>,
     /// The member a cast to a union type initializes, by the cast's
     /// identity.
-    union_cast_members:      ArenaMap<'tu, usize, u32>,
+    union_cast_members:       ArenaMap<'tu, usize, u32>,
     /// The `constexpr` declarations and compound literals being analyzed,
     /// inside which GCC rejects declaring a tag.
-    underspecified:          u32,
+    underspecified:           u32,
 }
 
 // Tests

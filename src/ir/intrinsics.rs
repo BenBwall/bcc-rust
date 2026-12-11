@@ -358,6 +358,79 @@ intrinsics! {
         => sig(Some(I32), &[I8X16, I32, I8X16, I32], Some(Type::I8), "llvm.x86.sse42.pcmpestris128"),
     Pcmpestriz128 = "x86.pcmpestriz128"
         => sig(Some(I32), &[I8X16, I32, I8X16, I32], Some(Type::I8), "llvm.x86.sse42.pcmpestriz128"),
+    /// The 64 bits of a general register the module fixes
+    /// ([`FixedRegisters`]), which the immediate names by its hardware
+    /// encoding: a read of a GNU global register variable. A call may
+    /// change the register, since the callee may assign the variable. The
+    /// stack pointer (encoding 4) can be read in any module, for a register
+    /// variable in it: an address in the function's frame, at or below
+    /// every object of the frame on a machine, and in a naked function
+    /// the value the function was entered with. The
+    /// LLVM back end emits a `mov` in assembly, not the `llvm.read_register`
+    /// named here, which LLVM takes from the register too late.
+    /// GNU extension: GCC manual, "Global Register Variables"; LLVM
+    /// Language Reference, "`llvm.read_register`".
+    ReadRegister = "x86.read_register"
+        => overloaded(sig(Some(I64), &[], Some(Type::I8), "llvm.read_register")),
+    /// Writes the 64 bits of a fixed general register: an assignment to a
+    /// GNU global register variable, which every function called
+    /// afterwards may read.
+    WriteRegister = "x86.write_register"
+        => overloaded(sig(None, &[I64], Some(Type::I8), "llvm.write_register")),
+}
+
+/// The general registers a module takes from its functions for the whole
+/// program: each holds a GNU global register variable, so no function of
+/// the module may keep another value in it, save it or restore it, as
+/// under GCC's `-ffixed-reg`. A set of hardware encodings (`%rax` is 0,
+/// `%rbx` 3, `%r15` 15). The textual form lists them by name:
+///
+/// ```text
+/// fixed registers rbx, r12
+/// ```
+///
+/// GNU extension: GCC manual, "Global Register Variables".
+/// <https://gcc.gnu.org/onlinedocs/gcc/Global-Register-Variables.html>
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub(crate) struct FixedRegisters(u16);
+
+impl FixedRegisters {
+    /// The 64-bit names of the general registers, by hardware encoding.
+    pub(crate) const NAMES: [&'static str; 16] = [
+        "rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12",
+        "r13", "r14", "r15",
+    ];
+    /// The hardware encoding of `%rsp`, which `x86.read_register` reads
+    /// without the module fixing it.
+    pub(crate) const STACK_POINTER: u8 = 4;
+
+    pub(crate) const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// Whether the set holds the register with this hardware encoding.
+    pub(crate) const fn contains(self, register: u8) -> bool {
+        register < 16 && self.0 & (1 << register) != 0
+    }
+
+    /// Adds the register with this hardware encoding, which is below 16.
+    pub(crate) const fn insert(&mut self, register: u8) {
+        debug_assert!(register < 16, "sixteen general registers");
+        self.0 |= 1 << (register & 15);
+    }
+
+    /// The registers of the set, by rising hardware encoding.
+    pub(crate) fn iter(self) -> impl Iterator<Item = u8> {
+        (0..16).filter(move |&register| self.contains(register))
+    }
+
+    /// The register the textual form names `name`.
+    pub(crate) fn from_name(name: &str) -> Option<u8> {
+        Self::NAMES
+            .iter()
+            .position(|&register| register == name)
+            .and_then(|register| u8::try_from(register).ok())
+    }
 }
 
 impl Intrinsic {

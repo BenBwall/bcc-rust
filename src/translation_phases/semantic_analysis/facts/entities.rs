@@ -80,6 +80,11 @@ pub(crate) struct EntityFacts<'tu> {
     /// sorted by binding. Only an `asm` operand places one in its register.
     /// GNU extension: GCC manual, "Local Register Variables".
     pub(crate) register_variables: &'tu [(usize, RegisterVariable)],
+    /// GNU global register variables, `register int x asm("reg")` at file
+    /// scope: each variable's name and register, in declaration order. The
+    /// variable is that register throughout the unit and has no storage.
+    /// GNU extension: GCC manual, "Global Register Variables".
+    pub(crate) global_registers: &'tu [(StringCacheId, RegisterVariable)],
 }
 
 impl<'tu> EntityFacts<'tu> {
@@ -90,6 +95,20 @@ impl<'tu> EntityFacts<'tu> {
             .binary_search_by_key(&binding, |&(variable, _)| variable)
             .ok()
             .map(|index| self.register_variables[index].1)
+    }
+
+    /// The register of the GNU global register variable `binding` names,
+    /// if it names one: a linked object of a registered name, whichever
+    /// declaration of it the binding is.
+    pub(crate) fn global_register(&self, binding: Binding) -> Option<RegisterVariable> {
+        (binding.kind == BindingKind::Object && binding.linkage != Linkage::None)
+            .then(|| {
+                self.global_registers
+                    .iter()
+                    .find(|&&(name, _)| name == binding.name.name)
+            })
+            .flatten()
+            .map(|&(_, register)| register)
     }
 
     pub(crate) fn entity(&self, id: EntityId) -> Option<Entity<'tu>> {
@@ -150,6 +169,7 @@ impl<'tu> EntityFacts<'tu> {
             functions:          &mut [],
             refusals:           &[],
             register_variables: &[],
+            global_registers:   &[],
         }
     }
 
@@ -161,6 +181,7 @@ impl<'tu> EntityFacts<'tu> {
         scratch: &Bump,
         tu: &'tu Bump,
         requests: &[PendingSymbolRequest<'tu>],
+        global_registers: &[(StringCacheId, RegisterVariable)],
     ) -> Self {
         // Sort only policy-bearing IDs: automatic locals must not leave holes
         // in the retained table. Policy tables have their final capacity.
@@ -306,6 +327,16 @@ impl<'tu> EntityFacts<'tu> {
                 register_variables.push((binding, register));
                 continue;
             }
+            // A global register variable's label names its register, not
+            // a symbol.
+            if data.kind == BindingKind::Object
+                && data.linkage != Linkage::None
+                && global_registers
+                    .iter()
+                    .any(|&(name, _)| name == data.name.name)
+            {
+                continue;
+            }
             let name = request.name.filter(|_| {
                 matches!(data.kind, BindingKind::Object | BindingKind::Function)
                     && (data.linkage != Linkage::None || data.duration.is_static_or_thread())
@@ -428,6 +459,7 @@ impl<'tu> EntityFacts<'tu> {
                 register_variables.sort_unstable_by_key(|&(binding, _)| binding);
                 tu.alloc_slice_copy(&register_variables)
             },
+            global_registers: tu.alloc_slice_copy(global_registers),
         }
     }
 }
@@ -664,7 +696,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     }
 
     /// The text of an assembler label, if it spells a usable name.
-    fn asm_label_text(&self, label: &Asm<'tu>) -> Option<&'tu str> {
+    pub(super) fn asm_label_text(&self, label: &Asm<'tu>) -> Option<&'tu str> {
         let Some(TokenType::String(StringTokenType::String(id))) =
             label.template.map(|t| t.kind).filter(|_| !label.recovered)
         else {

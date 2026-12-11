@@ -743,8 +743,17 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         clobbers: AsmClobbers,
     ) -> bool {
         for (operand, facts) in asm.operands.iter().zip(operands) {
-            // A local register variable's operand takes its register, as GCC
-            // and Clang reject when the statement also clobbers it.
+            // A register variable's operand takes its register, as GCC
+            // and Clang reject when the statement also clobbers it; a
+            // global register variable's as a local one's. GCC 13.3 also
+            // rejects an input tied to an output (`"0" (x)`), which Clang
+            // 18 accepts.
+            let gcc = self.context.configuration.compiler_identity().rules() == RuleSet::Gcc;
+            let placed = match facts.kind {
+                | AsmOperandKind::Register(AsmRegisterClass::General(_)) => true,
+                | AsmOperandKind::Tied(_) => gcc,
+                | _ => false,
+            };
             let mut expression = facts.expression;
             while let crate::translation_phases::parsing::syntax::ExpressionType::Parenthesized {
                 expression: inner,
@@ -752,17 +761,33 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             {
                 expression = inner;
             }
-            if let AsmOperandKind::Register(AsmRegisterClass::General(_)) = facts.kind
-                && let Some(binding) = self.expression_info(expression).binding
-                && let Some(&register) = self.register_variables.get(&binding)
-                && clobbers.general & (1 << register) != 0
-            {
-                self.assembly_error(
-                    AsmFault::RegisterVariableClobbered,
-                    operand.expression.source_vectors,
-                    None,
+            if placed && let Some(binding) = self.expression_info(expression).binding {
+                let register = self.register_variables.get(&binding).copied().or(
+                    match self.global_register_of(binding) {
+                        | Some(super::RegisterVariable::General(register)) => Some(register),
+                        | _ => None,
+                    },
                 );
-                return false;
+                let source = operand.expression.source_vectors;
+                match register {
+                    | Some(register) if clobbers.general & (1 << register) != 0 => {
+                        self.assembly_error(AsmFault::RegisterVariableClobbered, source, None);
+                        return false;
+                    },
+                    | Some(_) => {},
+                    // A later declaration may make the object a global
+                    // register variable in a clobbered register.
+                    | None => {
+                        let data = self.bindings[binding];
+                        if data.kind == super::BindingKind::Object
+                            && data.linkage != super::Linkage::None
+                            && clobbers.general != 0
+                        {
+                            self.global_register_clobbers
+                                .push((binding, clobbers.general, source));
+                        }
+                    },
+                }
             }
             if let AsmOperandKind::Register(AsmRegisterClass::General(mask)) = facts.kind
                 && mask.is_power_of_two()
@@ -777,6 +802,23 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             }
         }
         true
+    }
+
+    /// Reports the operands of a linked object that a declaration after
+    /// their statement made a global register variable in a register the
+    /// statement clobbers, as GCC 13.3 rejects `extern long x;`, the
+    /// statement, then `register long x asm ("r12");`.
+    /// GNU extension: GCC manual, "Global Register Variables".
+    pub(super) fn check_late_register_clobbers(&mut self) {
+        for index in 0..self.global_register_clobbers.len() {
+            let (binding, clobbers, source) = self.global_register_clobbers[index];
+            if let Some(super::RegisterVariable::General(register)) =
+                self.global_register_of(binding)
+                && clobbers & (1 << register) != 0
+            {
+                self.assembly_error(AsmFault::RegisterVariableClobbered, source, None);
+            }
+        }
     }
 
     /// The x87 registers the statement clobbers, read before the operands'

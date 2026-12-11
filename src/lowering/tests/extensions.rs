@@ -656,6 +656,291 @@ fn binary128_comparison_builtins_stay_quiet() {
     assert!(!plain.contains("uno"), "{plain}");
 }
 
+/// A GNU global register variable fixes its register in the module, used
+/// or not, defines no global, and is read and written through the whole
+/// register: a narrow variable is truncated and extended by its sign, and
+/// a pointer converts. A read of `%rsp` reads the register, which is no
+/// saved stack state.
+/// GNU extension: GCC manual, "Global Register Variables".
+#[test]
+fn global_register_variables_are_fixed_registers() {
+    use crate::configuration::{
+        CompilerConfiguration,
+        CompilerIdentity,
+    };
+    let gcc = CompilerConfiguration::default().with_compiler_identity(CompilerIdentity::Gcc);
+    let text = lower_with(
+        "register long unused __asm__(\"r15\");
+         register signed char c __asm__(\"rbx\");
+         register int *p __asm__(\"r12\");
+         register unsigned long sp __asm__(\"rsp\");
+         int before(void) { return 1; }
+         void set(signed char v, int *q) { c = v; p = q; }
+         int get(void) { return c + *p; }
+         unsigned long stack(void) { extern unsigned long sp; return sp; }",
+        gcc,
+    )
+    .unwrap();
+    assert!(text.contains("fixed registers rbx, r12, r15\n"), "{text}");
+    assert!(!text.contains("global @"), "{text}");
+    for line in [
+        "v2 = sext.i64 v0\n    intrinsic x86.write_register 3, v2",
+        "v3 = ptrtoint.i64 v1\n    intrinsic x86.write_register 12, v3",
+        "v0 = intrinsic x86.read_register 3\n    v1 = trunc.i8 v0",
+        "= intrinsic x86.read_register 12\n",
+        "inttoptr.ptr",
+        "v0 = intrinsic x86.read_register 4\n",
+    ] {
+        assert!(text.contains(line), "{line}\n{text}");
+    }
+}
+
+/// Lowering refuses, at the declaration and used or not, a register a
+/// call may change, the frame pointer, a register outside the general
+/// ones, a type that is no integer or pointer of at most 64 bits, an
+/// assignment to the stack pointer, and every such variable on
+/// WebAssembly.
+#[test]
+fn unsupported_global_register_variables_are_refused() {
+    use crate::configuration::{
+        CompilerConfiguration,
+        CompilerIdentity,
+    };
+    let gcc = CompilerConfiguration::default().with_compiler_identity(CompilerIdentity::Gcc);
+    for (configuration, source) in [
+        (gcc, "register long x __asm__(\"rax\");"),
+        (gcc, "register long x __asm__(\"rdi\");"),
+        (gcc, "register long x __asm__(\"r10\");"),
+        (gcc, "register long x __asm__(\"rbp\");"),
+        (gcc, "register long x __asm__(\"xmm15\");"),
+        (gcc, "register double x __asm__(\"r15\");"),
+        (gcc, "register __int128 x __asm__(\"r12\");"),
+        (gcc, "register struct { long a; } x __asm__(\"r15\");"),
+        (gcc, "register int x __asm__(\"rsp\");"),
+        (
+            gcc.with_target(Target::Wasm32Wasi),
+            "register long x __asm__(\"r15\");",
+        ),
+        (
+            CompilerConfiguration::default(),
+            "register long x __asm__(\"rbp\");",
+        ),
+    ] {
+        let errors = lower_with(source, configuration).expect_err(source);
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.contains("a global register variable other than")),
+            "{source}: {errors:?}"
+        );
+    }
+    let errors = lower_with(
+        "register long sp __asm__(\"rsp\"); void f(long v) { sp = v; }",
+        gcc,
+    )
+    .expect_err("an assignment to the stack pointer");
+    assert!(
+        errors.iter().any(
+            |error| error.contains("an assignment to a register variable in the stack pointer")
+        ),
+        "{errors:?}"
+    );
+}
+
+/// A non-local goto, which `longjmp` performs, carries the fixed registers
+/// to the label: the jump saves them after the receiver's `jmp_buf` and
+/// the dispatch restores them (GCC PR rtl-optimization/51447).
+#[test]
+fn a_nonlocal_goto_carries_the_global_registers() {
+    use crate::configuration::{
+        CompilerConfiguration,
+        CompilerIdentity,
+    };
+    let text = lower_with(
+        "register long x __asm__(\"r12\");
+         long f(void) {
+             __label__ out;
+             void g(long v) { x = v; goto out; }
+             g(3);
+             return 0;
+         out:
+             return x;
+         }",
+        CompilerConfiguration::default().with_compiler_identity(CompilerIdentity::Gcc),
+    )
+    .unwrap();
+    // The receiver has a word for the register after its 216 bytes.
+    assert!(text.contains("stack_slot 224, align 16"), "{text}");
+    let jump = text
+        .split("function @g")
+        .nth(1)
+        .expect("the nested function");
+    let saved = jump.find("x86.read_register 12").expect("the jump saves");
+    assert!(saved < jump.find("call @longjmp").unwrap(), "{text}");
+    let resumed = text.split("function @g").next().unwrap();
+    assert!(
+        resumed.contains("iconst.i64 216") && resumed.matches("x86.write_register 12").count() == 1,
+        "{text}"
+    );
+}
+
+/// A global register variable that is an `asm` operand is its register,
+/// as an input, an output and both, so the operand's constraint names the
+/// register alone; a constraint that excludes the register takes a copy.
+/// A fixed register a constraint names for another value is borrowed:
+/// read before the statement and written back after it, also with goto
+/// labels, as GCC 13.3 keeps the variable's value.
+/// GNU extension: GCC manual, "Global Register Variables".
+#[test]
+fn asm_operands_respect_the_global_registers() {
+    use crate::configuration::{
+        CompilerConfiguration,
+        CompilerIdentity,
+    };
+    let gcc = CompilerConfiguration::default().with_compiler_identity(CompilerIdentity::Gcc);
+    let function = |body: &str| {
+        let source = format!(
+            "register long x __asm__(\"rbx\");
+             register long y __asm__(\"r12\");
+             long f(long in) {{ long out = 0; {body} return out; }}"
+        );
+        lower_with(&source, gcc).unwrap()
+    };
+    // The variable is `%rbx` (`{rbx}` in LLVM's spelling of the IR's
+    // constraint), read for the input and assigned from the output.
+    let bound = function("__asm__(\"incq %0\" : \"+r\"(x));");
+    assert!(
+        bound.contains("out \"{rbx}\" i64") && !bound.contains("out \"r\""),
+        "{bound}"
+    );
+    assert_eq!(bound.matches("x86.read_register 3").count(), 1, "{bound}");
+    assert_eq!(bound.matches("x86.write_register 3").count(), 1, "{bound}");
+    let input = function("__asm__(\"mov %1, %0\" : \"=r\"(out) : \"r\"(y));");
+    assert!(input.contains("in \"{r12}\" i64"), "{input}");
+    assert!(!input.contains("x86.write_register"), "{input}");
+    // `%rax` cannot be the variable in `%rbx`: a copy, in and out.
+    let copied = function("__asm__(\"incq %0\" : \"+a\"(x));");
+    assert!(
+        copied.contains("out \"{rax}\" i64") && !copied.contains("{rbx}"),
+        "{copied}"
+    );
+    // An input tied to the output needs its register, which another
+    // input holds as the variable: the output takes a free register.
+    let displaced = function("__asm__(\"addq %1, %0\" : \"=r\"(y) : \"r\"(y), \"0\"(in));");
+    assert!(
+        displaced.contains("(out \"r\" i64") && displaced.contains("in \"{r12}\" i64"),
+        "{displaced}"
+    );
+    // `b` for another value borrows `%rbx`.
+    for body in [
+        "__asm__ volatile(\"mov $11, %0\" : \"=b\"(out));",
+        "__asm__ volatile(\"nop\" : : \"b\"(in));",
+        "__asm__ goto(\"jmp %l1\" : : \"b\"(in) : : done); done:;",
+        "__asm__ volatile(\"nop\" : : \"b\"(y));",
+    ] {
+        let text = function(body);
+        let saved = text.find("x86.read_register 3").expect(body);
+        let statement = text.find("asm ").expect(body);
+        let restored = text.find("x86.write_register 3").expect(body);
+        assert!(saved < statement && statement < restored, "{body}\n{text}");
+    }
+    // A clobber is the template's own assignment: nothing is restored.
+    let clobbered = function("__asm__ volatile(\"mov $11, %%rbx\" : : : \"rbx\");");
+    assert!(!clobbered.contains("x86.write_register"), "{clobbered}");
+    // Inputs that are the variable twice are one read of the register.
+    let twice = function("__asm__(\"leaq (%1,%2), %0\" : \"=r\"(out) : \"r\"(y), \"r\"(y));");
+    assert_eq!(twice.matches("in \"{r12}\" i64").count(), 2, "{twice}");
+    let operands = twice.split("asm ").nth(1).expect("the statement");
+    let line = operands.lines().next().expect("the statement");
+    let values: Vec<&str> = line
+        .split("in \"{r12}\" i64 ")
+        .skip(1)
+        .map(|rest| rest.split([',', ')']).next().unwrap_or_default())
+        .collect();
+    assert_eq!(values[0], values[1], "{twice}");
+    // The declaration that names the register may follow the statement:
+    // the completed facts bind the operand.
+    let late = lower_with(
+        "extern long y;
+         void f(void) { __asm__(\"incq %0\" : \"+r\"(y)); }
+         register long y __asm__(\"r12\");",
+        gcc,
+    )
+    .unwrap();
+    assert!(
+        late.contains("out \"{r12}\" i64") && !late.contains("out \"r\""),
+        "{late}"
+    );
+}
+
+/// A local register variable in a register a global register variable
+/// fixes is refused at its declaration, used or not and of any type: GCC
+/// keeps both in the register, which lowering does not implement. One in
+/// a register no global variable fixes stays a local value.
+/// GNU extension: GCC manual, "Local Register Variables".
+#[test]
+fn a_local_in_a_global_register_variable_s_register_is_refused() {
+    use crate::configuration::{
+        CompilerConfiguration,
+        CompilerIdentity,
+    };
+    let gcc = CompilerConfiguration::default().with_compiler_identity(CompilerIdentity::Gcc);
+    for body in [
+        "register long t __asm__(\"r12\") = in; return t;",
+        "register unsigned char t __asm__(\"r12\") = 0; __asm__(\"incb %0\" : \"+r\"(t)); return \
+         t;",
+        "register double t __asm__(\"r12\") = 1; return (long)t;",
+        "register long t __asm__(\"r12\"); return in;",
+        "register long t __asm__(\"r12\") = in; long g(void) { return t; } return g();",
+    ] {
+        let source = format!("register long y __asm__(\"r12\"); long f(long in) {{ {body} }}");
+        let errors = lower_with(&source, gcc).expect_err(body);
+        assert!(
+            errors.iter().any(|error| error.contains(
+                "a local register variable in the register of a global register variable"
+            )),
+            "{body}: {errors:?}"
+        );
+    }
+    let other = lower_with(
+        "register long y __asm__(\"r12\");
+         long f(long in) { register long t __asm__(\"r13\") = in; __asm__(\"incq %0\" : \
+         \"+r\"(t)); return t; }",
+        gcc,
+    )
+    .unwrap();
+    assert!(other.contains("out \"{r13}\" i64"), "{other}");
+    assert!(!other.contains("x86.write_register 13"), "{other}");
+}
+
+/// An address of a global register variable taken before the declaration
+/// that names its register, which semantic analysis cannot reject yet, is
+/// refused by name (GCC 13.3 reports an internal error): no global and no
+/// relocation stands in for the register.
+#[test]
+fn an_early_address_of_a_global_register_variable_is_refused() {
+    use crate::configuration::{
+        CompilerConfiguration,
+        CompilerIdentity,
+    };
+    let gcc = CompilerConfiguration::default().with_compiler_identity(CompilerIdentity::Gcc);
+    for source in [
+        "extern long x; long *p = &x; register long x __asm__(\"r12\");",
+        "extern long x; long *f(void) { return &x; } register long x __asm__(\"r12\");",
+        // A memory operand takes the address.
+        "extern long x; void f(void) { __asm__(\"incq %0\" : \"+m\"(x)); } register long x \
+         __asm__(\"r12\");",
+    ] {
+        let errors = lower_with(source, gcc).expect_err(source);
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.contains("the address of a global register variable")),
+            "{source}: {errors:?}"
+        );
+    }
+}
+
 /// GCC's untyped calls lower to `apply_args`, `apply` with the byte count
 /// as an `i64`, and `apply_return`, after which nothing runs; a target
 /// without System V's registers refuses them by name. GNU extension: GCC

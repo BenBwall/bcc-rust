@@ -106,6 +106,12 @@ pub(crate) struct MFunction<'a> {
     pub(crate) asm:              ArenaVec<'a, AsmMachine<'a>>,
     /// Whether each block keeps its [`MBlockData::sources`].
     pub(crate) tracks_sources:   bool,
+    /// The general registers the module fixes, each a GNU global register
+    /// variable: no value is allocated one, no operand of an `asm` is
+    /// placed in one, and the prologue saves none, since the function's
+    /// caller reads what the function leaves there.
+    /// GNU extension: GCC manual, "Global Register Variables".
+    pub(crate) fixed:            PRegSet,
 }
 
 impl<'a> MFunction<'a> {
@@ -134,6 +140,7 @@ impl<'a> MFunction<'a> {
             indirect_symbols: ArenaVec::new_in(arena),
             asm:              ArenaVec::new_in(arena),
             tracks_sources:   false,
+            fixed:            PRegSet::EMPTY,
         }
     }
 

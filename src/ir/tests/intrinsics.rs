@@ -69,3 +69,42 @@ fn the_verifier_checks_intrinsic_operands() {
         "{errors:?}"
     );
 }
+
+const REGISTERS: &str = "\
+fixed registers rbx, r12
+
+function @f(i64) -> i64 external {
+block0(v0: i64):
+    intrinsic x86.write_register 3, v0
+    v1 = intrinsic x86.read_register 12
+    return v1
+}
+";
+
+/// A module's fixed registers and the reads and writes of them round-trip.
+#[test]
+fn fixed_registers_round_trip_and_verify() {
+    assert_round_trip(REGISTERS);
+    assert!(
+        verify_text(REGISTERS).is_empty(),
+        "{:?}",
+        verify_text(REGISTERS)
+    );
+}
+
+/// A register access names a register the module fixes; the line names
+/// general registers only.
+#[test]
+fn the_verifier_wants_a_fixed_register() {
+    let text = REGISTERS.replace("rbx, r12", "rbx");
+    let errors = verify_text(&text);
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("the register is not one the module fixes")),
+        "{errors:?}"
+    );
+    let arena = Bump::new();
+    let error = parse_module(&arena, "fixed registers xmm0\n").unwrap_err();
+    assert!(error.to_string().contains("a general register"), "{error}");
+}
