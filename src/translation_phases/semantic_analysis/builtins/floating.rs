@@ -9,8 +9,15 @@ use crate::{
     builtins::{
         FloatCompare,
         FloatOperation,
+        SignatureType,
+        SpecialValue,
     },
     configuration::CompilerIdentity,
+    decimal_float::{
+        Class as DecimalClass,
+        Decimal,
+        DecimalFormat,
+    },
     float_parsing::LongDouble,
     translation_phases::{
         parsing::syntax::{
@@ -46,12 +53,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         &mut self,
         expression: &'tu Expression<'tu>,
         args: &[&'tu Expression<'tu>],
-        scalar: Scalar,
-        nan: bool,
+        ty: SignatureType,
+        special: SpecialValue,
     ) -> ExpressionInfo<'tu> {
-        let ty = self.types.scalar(scalar);
+        let ty = self.signature_type(ty);
         let mut result = Self::expression_result(expression, ty);
-        let tag = if nan {
+        let tag = if special.nan() {
             let mut literal = args[0];
             while let ExpressionType::Parenthesized { expression } = literal.kind {
                 literal = expression;
@@ -67,6 +74,26 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         } else {
             None
         };
+        // GCC 14 encodes a decimal NaN without the tag's payload, whatever
+        // the tag (`real.cc`, `encode_decimal32` and its kin), and signals
+        // only through the signaling bit.
+        // C23: §5.2.5.3.4 paragraph 7, p. 32; PDF p. 45 (`DEC_NAN`).
+        if let Some(format) = self.decimal_format(ty) {
+            result.set_decimal(Some(match special {
+                | SpecialValue::Infinity => Decimal::infinity(format, false),
+                | SpecialValue::QuietNan => Decimal::nan(format, false, false, 0),
+                | SpecialValue::SignalingNan => Decimal::nan(format, false, true, 0),
+            }));
+            result.constant = ConstantClass::Arithmetic;
+            return result;
+        }
+        // The binary signaling NaNs are binary128 primitives (`Math128`).
+        let TypeKind::Scalar(scalar) = self.types.nodes[ty.index] else {
+            return result;
+        };
+        if special == SpecialValue::SignalingNan {
+            return result;
+        }
         result.constant = ConstantClass::Arithmetic;
         // `long double` is binary128 on WebAssembly, so its constants are
         // binary128 values there, as Clang folds them.
@@ -95,7 +122,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         expression: &'tu Expression<'tu>,
         args: &[&'tu Expression<'tu>],
         operation: FloatOperation,
-        scalar: Option<Scalar>,
+        fixed: Option<SignatureType>,
     ) -> ExpressionInfo<'tu> {
         if let FloatOperation::Compare(compare) = operation {
             return self.floating_compare_builtin(expression, args, compare);
@@ -106,8 +133,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             _ = self.common_argument(class, int);
         }
         let first = self.expression_info(args[0]);
-        let operand = if let Some(scalar) = scalar {
-            let ty = self.types.scalar(scalar);
+        let operand = if let Some(fixed) = fixed {
+            let ty = self.signature_type(fixed);
             for &argument in args {
                 let info = self.expression_info(argument);
                 if !self.types.unanalyzed(info.ty) && !self.assignment_compatible(ty, info) {
@@ -123,11 +150,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             ty
         } else {
             let ty = self.converted(first);
+            // GCC classifies a decimal operand too.
             if !self.types.unanalyzed(ty)
                 && !matches!(
                     self.types.nodes[ty.index],
                     TypeKind::Scalar(s) if s.floating() && !s.complex()
                 )
+                && self.decimal_format(ty).is_none()
             {
                 return self.invalid_expression(expression, SemanticErrorKind::InvalidArgumentType);
             }
@@ -140,6 +169,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         };
         let mut result = Self::expression_result(expression, result_type);
         result.operation_type = Some(operand);
+        if let Some(format) = self.decimal_format(operand) {
+            self.fold_decimal_classification(&mut result, operation, (classes, args), format);
+            return result;
+        }
         if matches!(
             operation,
             FloatOperation::Isfpclass | FloatOperation::Issubnormal | FloatOperation::Iszero
@@ -479,6 +512,104 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         result
     }
 
+    /// Whether `__builtin_isinf` of a constant negative infinity folds to
+    /// -1, as GCC's `fold_builtin_classify` folds it; Clang folds 1. At run
+    /// time both give 1.
+    fn gcc_folds_isinf_sign(&self) -> bool {
+        self.context.configuration.compiler_identity() == CompilerIdentity::Gcc
+    }
+
+    /// Folds a classification or `fabs` of a decimal constant, as GCC folds
+    /// those it folds; `__builtin_isnormal` and `__builtin_fpclassify`, on
+    /// which GCC 13 fails with an internal error, fold to their C23
+    /// meaning. A decimal operand converts to the fixed type of
+    /// `__builtin_isnand32` and its kin first.
+    /// C23: §7.12.3, pp. 238-241; PDF pp. 251-254; §5.2.5.3.4 paragraph 5,
+    /// p. 31; PDF p. 44 (`DEC32_MIN`, the least normal value).
+    fn fold_decimal_classification(
+        &self,
+        result: &mut ExpressionInfo<'tu>,
+        operation: FloatOperation,
+        (classes, args): (&[&'tu Expression<'tu>], &[&'tu Expression<'tu>]),
+        format: DecimalFormat,
+    ) {
+        let constant = classes
+            .iter()
+            .chain(args)
+            .all(|arg| self.expression_info(arg).constant == ConstantClass::Arithmetic);
+        let Some(value) = constant
+            .then(|| {
+                super::super::decimal_constant(
+                    &self.expression_info(args[0]),
+                    format,
+                    &self.types.nodes,
+                )
+            })
+            .flatten()
+        else {
+            return;
+        };
+        if operation == FloatOperation::Fabs {
+            result.set_decimal(Some(value.abs()));
+            result.constant = ConstantClass::Arithmetic;
+            return;
+        }
+        let class = value.class();
+        let nan = matches!(class, DecimalClass::Nan { .. });
+        let infinite = class == DecimalClass::Infinite;
+        let negative = value.is_negative();
+        let class_argument = |index: usize| {
+            let info = self.expression_info(classes[index]);
+            info.integer.filter(|_| info.ice).map(|value| value.value)
+        };
+        let folded = match operation {
+            | FloatOperation::Signbit => i128::from(negative),
+            | FloatOperation::Isnan => i128::from(nan),
+            | FloatOperation::Isinf if infinite && negative && self.gcc_folds_isinf_sign() => -1,
+            | FloatOperation::Isinf => i128::from(infinite),
+            | FloatOperation::IsinfSign => match (infinite, negative) {
+                | (false, _) => 0,
+                | (true, false) => 1,
+                | (true, true) => -1,
+            },
+            | FloatOperation::Isfinite => i128::from(!nan && !infinite),
+            | FloatOperation::Isnormal => i128::from(value.is_normal()),
+            | FloatOperation::Issignaling => i128::from(matches!(
+                class,
+                DecimalClass::Nan {
+                    signaling: true,
+                    ..
+                }
+            )),
+            | FloatOperation::Fpclassify => {
+                let Some(folded) = class_argument(if nan {
+                    0
+                } else if infinite {
+                    1
+                } else if value.is_normal() {
+                    2
+                } else if value.is_zero() {
+                    4
+                } else {
+                    3
+                }) else {
+                    return;
+                };
+                folded
+            },
+            // Clang's alone, so never of a decimal operand.
+            | FloatOperation::Isfpclass
+            | FloatOperation::Issubnormal
+            | FloatOperation::Iszero
+            | FloatOperation::Copysign
+            | FloatOperation::Fabs
+            | FloatOperation::Compare(_) => return,
+        };
+        result.integer = Some(Integer::int(folded));
+        result.ice = true;
+        result.constant = ConstantClass::Arithmetic;
+    }
+
     /// Folds a classification of a constant already rounded to `operand`,
     /// from its exact x87 parts. A value is normal in its own format when its
     /// exponent reaches that format's minimum: binary32 and binary64
@@ -513,6 +644,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         };
         Some(match operation {
             | FloatOperation::Signbit => i128::from(sign),
+            // GCC folds a constant negative infinity's `isinf` to -1, as
+            // `isinf_sign` (`fold_builtin_classify`), where Clang gives 1.
+            | FloatOperation::Isinf if sign && infinite && self.gcc_folds_isinf_sign() => -1,
             | FloatOperation::Isinf => i128::from(infinite),
             | FloatOperation::Isnan => i128::from(nan),
             | FloatOperation::Isfinite => i128::from(exponent != 0x7FFF),

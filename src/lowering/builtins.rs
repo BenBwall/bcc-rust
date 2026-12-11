@@ -9,12 +9,14 @@
 //! <https://gcc.gnu.org/onlinedocs/gcc/Stack-Allocation.html>
 //!
 //! `atomic.rs` lowers the atomic builtins, `floating.rs` the floating
-//! classifications, `bits.rs` the type-generic bit builtins and
-//! `clear_padding.rs` `__builtin_clear_padding`.
+//! classifications, `decimal.rs` those of a decimal operand, `bits.rs` the
+//! type-generic bit builtins and `clear_padding.rs`
+//! `__builtin_clear_padding`.
 
 mod atomic;
 mod bits;
 mod clear_padding;
+mod decimal;
 mod floating;
 
 use super::{
@@ -551,7 +553,12 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         };
         if matches!(
             instance.operation,
-            CommonBuiltin::Library | CommonBuiltin::FloatConstant(_, true)
+            CommonBuiltin::Library
+                | CommonBuiltin::FloatConstant(
+                    _,
+                    crate::builtins::SpecialValue::QuietNan
+                        | crate::builtins::SpecialValue::SignalingNan
+                )
         ) {
             return Ok(false);
         }
@@ -998,17 +1005,23 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 self.store(carried, address, instance.result_type, source)?;
                 Operand::Value(result)
             },
-            | CommonBuiltin::FloatConstant(_, nan) => {
-                if nan {
+            | CommonBuiltin::FloatConstant(_, special) => {
+                if special.nan() {
                     return Err(LoweringError::missing(
                         "NaN constructor must use library scheduling",
                         source,
                     ));
                 }
-                let ty = self.value_type(instance.result_type, source)?;
-                let bits = super::floats::constant_parts((false, 0x7FFF, 1 << 63), ty)
-                    .ok_or_else(|| LoweringError::unsupported(super::Construct::Builtin, source))?;
-                Operand::Value(self.fconst(ty, bits))
+                if let Some(format) = self.decimal(instance.result_type) {
+                    Operand::Value(self.decimal_infinity(format))
+                } else {
+                    let ty = self.value_type(instance.result_type, source)?;
+                    let bits = super::floats::constant_parts((false, 0x7FFF, 1 << 63), ty)
+                        .ok_or_else(|| {
+                            LoweringError::unsupported(super::Construct::Builtin, source)
+                        })?;
+                    Operand::Value(self.fconst(ty, bits))
+                }
             },
             | CommonBuiltin::Powi(_) => {
                 let base = self.value(items[0], source)?;

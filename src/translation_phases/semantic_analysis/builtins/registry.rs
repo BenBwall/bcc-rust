@@ -45,6 +45,7 @@ impl Analyzer<'_, '_, '_> {
     ) -> TypeId {
         match pattern {
             | SignatureType::Scalar(scalar) => self.types.scalar(scalar),
+            | SignatureType::Decimal(format) => self.types.intern(TypeKind::Decimal(format)),
             | SignatureType::Size => self.types.scalar(self.types.target.size_t),
             | SignatureType::IntMax => self.types.scalar(self.types.target.intmax_t),
             | SignatureType::Unsigned(bits) => {

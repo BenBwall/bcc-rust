@@ -90,6 +90,10 @@ pub(crate) struct CallFacts<'tu> {
     pub(crate) prototype:     bool,
     pub(crate) variadic:      bool,
     pub(crate) arguments:     &'tu [ArgumentFacts],
+    /// The call is GCC's `__builtin_tgmath`, of the function it selected:
+    /// `callee` is that function, and `arguments` are the call's arguments
+    /// after the functions.
+    pub(crate) selected:      bool,
 }
 
 /// An expression ordinal references its retained contextual conversion run.
@@ -131,6 +135,9 @@ pub(in crate::translation_phases::semantic_analysis) struct ResolvedBuilder<'tu,
     decided_conditions: ArenaSet<'tu, usize>,
     tails: ArenaMap<'s, usize, Option<&'tu Expression<'tu>>>,
     conversions: ArenaMap<'s, usize, ConversionSummary>,
+    /// Each `__builtin_tgmath` call's selected function and the number of
+    /// functions, until the call's facts are retained.
+    tgmath: ArenaMap<'s, usize, (&'tu Expression<'tu>, usize)>,
     implicit_callees: ArenaSet<'s, usize>,
     #[cfg(test)]
     work: [usize; 2],
@@ -261,6 +268,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 prototype:     false,
                 variadic:      false,
                 arguments:     &[],
+                selected:      false,
             },
         );
     }
@@ -295,6 +303,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         expression: &'tu Expression<'tu>,
         arguments: &[&'tu Expression<'tu>],
     ) {
+        // `__builtin_tgmath` calls the function it selected with the
+        // arguments past the functions.
+        let tgmath = self.resolved.tgmath.remove(&identity(info.expression));
+        let (expression, arguments) = match tgmath {
+            | Some((function, count)) => (function, &arguments[count..]),
+            | None => (expression, arguments),
+        };
         let mut designation = self.designation(expression);
         let selected = self.function_extensions.call(info.expression);
         if let Some(selected) = selected {
@@ -390,6 +405,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 prototype,
                 variadic,
                 arguments,
+                selected: tgmath.is_some(),
             },
         );
     }
@@ -638,6 +654,7 @@ impl<'tu, 's> ResolvedBuilder<'tu, 's> {
             decided_conditions:    ArenaSet::with_hasher_in(FxBuildHasher, tu),
             tails:                 ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             conversions:           ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            tgmath:                ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             implicit_callees:      ArenaSet::with_hasher_in(FxBuildHasher, scratch),
             #[cfg(test)]
             work:                  [0; 2],
@@ -660,6 +677,17 @@ impl<'tu, 's> ResolvedBuilder<'tu, 's> {
         self.conversions
             .get(&identity(expression))
             .map_or(original, |c| c.ty)
+    }
+
+    /// Records that the `__builtin_tgmath` call `call` selected `function`
+    /// among its first `count` arguments.
+    pub(in crate::translation_phases::semantic_analysis) fn select_tgmath(
+        &mut self,
+        call: &'tu Expression<'tu>,
+        function: &'tu Expression<'tu>,
+        count: usize,
+    ) {
+        _ = self.tgmath.insert(identity(call), (function, count));
     }
 
     pub(in crate::translation_phases::semantic_analysis) fn conversion(

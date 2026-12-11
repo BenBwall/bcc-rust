@@ -25,6 +25,8 @@
 //!   `__builtin_popcountg`, its siblings and the `__builtin_stdc_*` forms.
 //! - Operand-typed memory operations: `clear_padding.rs` checks
 //!   `__builtin_clear_padding` and retains the type whose padding it clears.
+//! - Type-generic calls: `tgmath.rs` selects the function GCC's
+//!   `__builtin_tgmath` calls.
 //! - Target and overloaded calls: `x86_builtins.rs` checks generated x86
 //!   immediates and the overloaded vector builtins. Vector shuffles,
 //!   conversions and bit casts are in `../vectors.rs`; type classification,
@@ -54,6 +56,9 @@ mod bits;
 
 // Operand-typed memory operations
 mod clear_padding;
+
+// Type-generic calls
+mod tgmath;
 
 // Target immediates and overloaded operands
 mod x86_builtins;

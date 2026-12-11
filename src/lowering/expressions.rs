@@ -424,7 +424,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 arguments,
             } => {
                 let call = self.call_facts(expression)?;
-                if call.arguments.len() != arguments.len() {
+                if call.arguments.len() != arguments.len() && !call.selected {
                     return Err(LoweringError::missing(
                         "call argument facts are not retained",
                         source,
@@ -768,7 +768,12 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 self.operands.push(result);
             },
             | E::Unary { operator, .. } => self.unary(operator, info, source)?,
-            | E::Call { arguments, .. } => self.call(arguments.len(), info, source)?,
+            | E::Call { .. } => {
+                // `__builtin_tgmath`'s call passes the arguments past its
+                // functions.
+                let count = self.call_facts(expression)?.arguments.len();
+                self.call(count, info, source)?;
+            },
             | E::DirectMember { .. } | E::IndirectMember { .. } => {
                 let base = self.pop();
                 let base_ty = base.ty;

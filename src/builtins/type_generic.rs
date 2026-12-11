@@ -3,8 +3,9 @@
 //! and folded, or selected, by `semantic_analysis/type_generic.rs`;
 //! lowering reads the retained constant or selected operand. The binary128
 //! spellings are the Clang primitives behind glibc's older-compiler
-//! `_Float128` aliases; their constants fold to binary128 values. No
-//! `__builtin_tgmath` support is invented.
+//! `_Float128` aliases; their constants fold to binary128 values.
+//! `__builtin_tgmath` selects a function as `<tgmath.h>` would
+//! (`semantic_analysis/builtins/tgmath.rs`), and lowering calls it.
 //!
 //! GNU extension: GCC manual, "Other Builtins" and "Floating Types".
 //! <https://gcc.gnu.org/onlinedocs/gcc/Other-Builtins.html>
@@ -48,6 +49,21 @@ pub(super) const BUILTINS: &[BuiltinDescriptor] = &[
         O::TypesCompatible,
         2,
     ),
+    // GCC's `__builtin_tgmath (functions..., arguments...)`: at least two
+    // functions and one argument. GNU extension: GCC manual, "Other
+    // Builtins". Clang has none.
+    BuiltinDescriptor {
+        arity: (3, usize::MAX),
+        ..descriptor(
+            Id::Tgmath,
+            "__builtin_tgmath",
+            Some(Feature::GccOnlyBuiltins),
+            SyntaxForm::OrdinaryCall,
+            TypeRule::Tgmath,
+            O::Tgmath,
+            3,
+        )
+    },
     descriptor(
         Id::ChooseExpr,
         "__builtin_choose_expr",

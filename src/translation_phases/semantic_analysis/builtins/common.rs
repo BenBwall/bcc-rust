@@ -86,6 +86,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 return Some(self.math128_builtin(e, rule, &arguments)),
             | crate::builtins::TypeRule::ClearPadding =>
                 return Some(self.clear_padding_builtin(e, arguments.as_slice())),
+            | crate::builtins::TypeRule::Tgmath =>
+                return Some(self.tgmath_builtin(e, arguments.as_slice())),
             | crate::builtins::TypeRule::GenericBit => {
                 let CommonBuiltin::GenericBit(operation) = builtin else {
                     return None;
@@ -218,15 +220,15 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 }
                 return Some(self.complex_builtin(e, args));
             },
-            | CommonBuiltin::FloatConstant(scalar, nan) => {
-                if nan {
+            | CommonBuiltin::FloatConstant(ty, value) => {
+                if value.nan() {
                     // A dynamic tag lowers as a library call. Retain its
                     // ordinary function decay on the original callee,
                     // including transparent selections and parentheses.
                     // C99: §6.3.2.1p4, p. 46; PDF p. 58.
                     _ = self.converted(self.expression_info(function));
                 }
-                return Some(self.floating_constant_builtin(e, args, scalar, nan));
+                return Some(self.floating_constant_builtin(e, args, ty, value));
             },
             | CommonBuiltin::Rotate(width, right) => {
                 let value = self.expression_info(args[0]);
