@@ -121,27 +121,30 @@ pub(super) fn run(draft: &mut Draft<'_, '_>, report: &mut OptimizationReport) ->
 /// What the pass knows while it moves instructions.
 struct Hoisting<'a, 's> {
     /// The loops, with the preheaders added so far.
-    forest:     LoopForest<'s>,
+    forest:          LoopForest<'s>,
     /// The edges as the pass found them. A preheader takes over edges into
     /// its own header only, so the predecessors of a header whose loop is
     /// still to be walked are as listed.
-    cfg:        &'a ControlFlowGraph<'s>,
+    cfg:             &'a ControlFlowGraph<'s>,
     /// Where each block comes in the walk, by block index: the reachable
     /// blocks in reverse post-order, each added preheader just before its
     /// header, so a block's dominators come before it.
-    places:     ArenaVec<'s, u64>,
+    places:          ArenaVec<'s, u64>,
     /// The blocks whose innermost loop is each loop, as rows of one array
     /// in reverse post-order, with each loop's first row.
-    own:        ArenaVec<'s, Block>,
-    own_starts: ArenaVec<'s, u32>,
+    own:             ArenaVec<'s, Block>,
+    own_starts:      ArenaVec<'s, u32>,
     /// The other blocks each loop's walk covers, by loop: the preheaders of
     /// the loops directly inside it, and the blocks of those that kept
     /// everything.
-    inner:      ArenaVec<'s, ArenaVec<'s, Block>>,
-    /// Whether an `indirect_br` lists the block, by block index.
-    addressed:  ArenaVec<'s, bool>,
+    inner:           ArenaVec<'s, ArenaVec<'s, Block>>,
+    /// The blocks whose `indirect_br` lists each block, as rows of one
+    /// array, with each block's first row. A source comes once for each
+    /// time it lists the block.
+    indirect:        ArenaVec<'s, Block>,
+    indirect_starts: ArenaVec<'s, u32>,
     /// The block that defines each value now, by value index.
-    defined_in: ArenaVec<'s, Option<Block>>,
+    defined_in:      ArenaVec<'s, Option<Block>>,
 }
 
 impl<'a, 's> Hoisting<'a, 's> {
@@ -180,12 +183,28 @@ impl<'a, 's> Hoisting<'a, 's> {
         }
         let mut inner = ArenaVec::with_capacity_in(loops, scratch);
         inner.resize_with(loops, || ArenaVec::new_in(scratch));
-        let mut addressed = ArenaVec::with_capacity_in(blocks, scratch);
-        addressed.resize(blocks, false);
+        let mut indirect_starts = ArenaVec::with_capacity_in(blocks + 1, scratch);
+        indirect_starts.resize(blocks + 1, 0_u32);
         for block in draft.alive_blocks() {
             if let Term::IndirectBr { dests, .. } = &draft.block(block).term {
                 for edge in dests {
-                    addressed[edge.target.index()] = true;
+                    indirect_starts[edge.target.index() + 1] += 1;
+                }
+            }
+        }
+        for index in 1..indirect_starts.len() {
+            indirect_starts[index] += indirect_starts[index - 1];
+        }
+        let mut cursors = ArenaVec::with_capacity_in(blocks, scratch);
+        cursors.extend_from_slice(&indirect_starts[..blocks]);
+        let mut indirect = ArenaVec::with_capacity_in(indirect_starts[blocks] as usize, scratch);
+        indirect.resize(indirect_starts[blocks] as usize, Draft::entry());
+        for block in draft.alive_blocks() {
+            if let Term::IndirectBr { dests, .. } = &draft.block(block).term {
+                for edge in dests {
+                    let cursor = &mut cursors[edge.target.index()];
+                    indirect[*cursor as usize] = block;
+                    *cursor += 1;
                 }
             }
         }
@@ -198,7 +217,8 @@ impl<'a, 's> Hoisting<'a, 's> {
             own,
             own_starts,
             inner,
-            addressed,
+            indirect,
+            indirect_starts,
             defined_in,
         }
     }
@@ -217,7 +237,7 @@ impl<'a, 's> Hoisting<'a, 's> {
         blocks.extend_from_slice(
             &self.own[self.own_starts[position] as usize..self.own_starts[position + 1] as usize],
         );
-        if !self.has_preheader_entries(draft, lp) {
+        if !self.has_preheader_entries(lp) {
             // Everything stayed, so the loop around walks these blocks too.
             if let Some(parent) = self.forest.parent(lp) {
                 self.inner[self.forest.position(parent)].extend_from_slice(&blocks);
@@ -274,19 +294,16 @@ impl<'a, 's> Hoisting<'a, 's> {
     }
 
     /// Whether every edge entering `lp` from outside can be redirected
-    /// through a preheader: none comes from an `indirect_br`.
-    fn has_preheader_entries(&self, draft: &Draft<'_, '_>, lp: Loop) -> bool {
-        let header = self.forest.header(lp);
-        if !self.addressed[header.index()] {
-            return true;
-        }
-        draft.alive_blocks().all(|block| {
-            self.forest.contains(lp, block)
-                || !matches!(
-                    &draft.block(block).term,
-                    Term::IndirectBr { dests, .. } if dests.iter().any(|edge| edge.target == header)
-                )
-        })
+    /// through a preheader: none comes from an `indirect_br`. The pass
+    /// leaves every `indirect_br` as it found it, so the sources listed
+    /// for the header at the start still are the ones.
+    fn has_preheader_entries(&self, lp: Loop) -> bool {
+        let header = self.forest.header(lp).index();
+        let sources =
+            self.indirect_starts[header] as usize..self.indirect_starts[header + 1] as usize;
+        self.indirect[sources]
+            .iter()
+            .all(|&source| self.forest.contains(lp, source))
     }
 
     /// The preheader of `lp`: the existing one, or a new block that every

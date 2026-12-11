@@ -11,7 +11,10 @@
 //! many branches, 5 s in `licm` for 2,000 loops, 2 s in `sccp` for a join
 //! of 4,000 parameters and in `known-bits` for a `switch` of 8,000 cases.
 //! Each takes its pass under 0.05 s here now; [`BOUND`] lies between the
-//! two with room for a slow machine.
+//! two with room for a slow machine. The shapes added later are sized the
+//! same way. Those for `gvn`'s index of written bytes have less room,
+//! since the index cost a large factor rather than a square: 2.3 s for
+//! 480,000 stores of 16 bytes, and 0.35 s without it.
 
 use std::{
     fmt::Write as _,
@@ -366,6 +369,169 @@ fn combine_adds_many_constants_without_moving_the_entry_block() {
         Pass::Combine,
         COUNT as u64 - 1,
     );
+}
+
+/// A loop whose body steps one pointer `count` times with a store at each
+/// step, and a load after it so that GVN keeps memory facts: entering the
+/// header, GVN reads the body's stores before any of their addresses is
+/// numbered.
+fn pointer_steps_in_a_loop(count: usize) -> String {
+    let mut text = Text::new("function @f(ptr, i32, i8) -> i8 external {\n");
+    text.line(format_args!(
+        "block0(v0: ptr, v1: i32, v2: i8):\n    v3 = iconst.i64 1\n    v4 = iconst.i32 1\n    \
+         jump block1(v0, v1)\nblock1(v5: ptr, v6: i32):"
+    ));
+    text.next = 7;
+    let mut pointer = 5;
+    for _ in 0..count {
+        let v = text.values(1);
+        text.line(format_args!(
+            "    v{v} = ptr_add inbounds v{pointer}, v3\n    store.i8 v2, v{v}, align 1"
+        ));
+        pointer = v;
+    }
+    let v = text.values(3);
+    text.line(format_args!(
+        "    v{v} = isub.i32 v6, v4\n    v{test} = icmp.i32 ne v{v}, v4\n    brif v{test}, \
+         block1(v{pointer}, v{v}), block2\nblock2:\n    v{load} = load.i8 v0, align 1\n    return \
+         v{load}\n}}",
+        test = v + 1,
+        load = v + 2,
+    ));
+    text.out
+}
+
+#[test]
+fn gvn_follows_a_loop_bodys_pointer_steps_once_at_its_header() {
+    assert_scales(&pointer_steps_in_a_loop(8000), &[Pass::Gvn], Pass::Gvn, 0);
+}
+
+/// `count` scalar slots and one `switch` with two cases for each: the first
+/// stores the slot and falls into the second, which loads it. Every slot
+/// gets a parameter in a join of its own, with one edge from the `switch`.
+fn slots_across_switch_cases(count: usize) -> String {
+    let mut text = Text::new("function @sink(i32) external\nfunction @f(i32, i32) external {\n");
+    for slot in 0..count {
+        text.line(format_args!("    slot{slot} = stack_slot 4, align 4"));
+    }
+    text.line(format_args!("block0(v0: i32, v1: i32):"));
+    text.next = 2;
+    let addresses = text.values(count);
+    for slot in 0..count {
+        text.line(format_args!(
+            "    v{v} = stack_addr slot{slot}\n    store.i32 v1, v{v}, align 4",
+            v = addresses + slot
+        ));
+    }
+    text.out.push_str("    switch v0, block1, [");
+    for case in 0..2 * count {
+        let separator = if case == 0 { "" } else { ", " };
+        write!(text.out, "{separator}{case}: block{}", case + 2).unwrap();
+    }
+    text.out.push_str("]\nblock1:\n    return\n");
+    for slot in 0..count {
+        let x = text.values(1);
+        let v = addresses + slot;
+        text.line(format_args!(
+            "block{}:\n    store.i32 v0, v{v}, align 4\n    jump block{}",
+            2 * slot + 2,
+            2 * slot + 3
+        ));
+        text.line(format_args!(
+            "block{}:\n    v{x} = load.i32 v{v}, align 4\n    call @sink(v{x})\n    return",
+            2 * slot + 3
+        ));
+    }
+    text.out.push_str("}\n");
+    text.out
+}
+
+#[test]
+fn promote_passes_a_value_on_the_edges_into_each_join_only() {
+    const COUNT: usize = 10_000;
+    assert_scales(
+        &slots_across_switch_cases(COUNT),
+        &[Pass::Promote],
+        Pass::Promote,
+        COUNT as u64,
+    );
+}
+
+/// One `indirect_br` to `count` blocks that each loop on themselves: no
+/// loop can get a preheader, and each must find that out from the
+/// `indirect_br`s that list its own header.
+fn addressed_loops(count: usize) -> String {
+    let mut text = Text::new("function @f(ptr, i32, i32) -> i32 external {\n");
+    for index in 0..count {
+        text.line(format_args!(
+            "    label{index} = block_label block{}",
+            index + 1
+        ));
+    }
+    text.out
+        .push_str("block0(v0: ptr, v1: i32, v2: i32):\n    indirect_br v0, [");
+    for index in 0..count {
+        let separator = if index == 0 { "" } else { ", " };
+        write!(text.out, "{separator}block{}", index + 1).unwrap();
+    }
+    text.out.push_str("]\n");
+    text.next = 3;
+    for index in 0..count {
+        let v = text.values(2);
+        text.line(format_args!(
+            "block{header}:\n    v{v} = imul.i32 v1, v2\n    v{test} = icmp.i32 slt v{v}, v1\n    \
+             brif v{test}, block{header}, block{exit}",
+            header = index + 1,
+            test = v + 1,
+            exit = count + 1,
+        ));
+    }
+    text.line(format_args!("block{}:\n    return v1\n}}", count + 1));
+    text.out
+}
+
+#[test]
+fn licm_finds_the_indirect_entries_of_each_header_directly() {
+    assert_scales(&addressed_loops(80_000), &[Pass::Licm], Pass::Licm, 0);
+}
+
+/// A pointer stepped `steps` times with eight stores of 16 bytes at each
+/// step, and then, with `load`, a load through another pointer, for which
+/// GVN has no fact to check against the stores.
+fn wide_stores(steps: usize, load: bool) -> String {
+    let mut text = Text::new("function @f(ptr, ptr, i128) -> i32 external {\n");
+    text.line(format_args!(
+        "block0(v0: ptr, v1: ptr, v2: i128):\n    v3 = iconst.i64 16\n    v4 = iconst.i32 0"
+    ));
+    text.next = 5;
+    let mut pointer = 0;
+    for _ in 0..steps {
+        for _ in 0..8 {
+            text.line(format_args!("    store.i128 v2, v{pointer}, align 16"));
+        }
+        let v = text.values(1);
+        text.line(format_args!("    v{v} = ptr_add inbounds v{pointer}, v3"));
+        pointer = v;
+    }
+    if load {
+        let v = text.values(1);
+        text.line(format_args!(
+            "    v{v} = load.i32 v1, align 4\n    return v{v}\n}}"
+        ));
+    } else {
+        text.line(format_args!("    return v4\n}}"));
+    }
+    text.out
+}
+
+#[test]
+fn gvn_keeps_no_memory_facts_in_a_function_without_loads() {
+    assert_scales(&wide_stores(60_000, false), &[Pass::Gvn], Pass::Gvn, 0);
+}
+
+#[test]
+fn gvn_indexes_no_bytes_of_stores_before_a_load_asks_about_them() {
+    assert_scales(&wide_stores(60_000, true), &[Pass::Gvn], Pass::Gvn, 0);
 }
 
 /// A query whose answer decides the first of `count` joins, each of which

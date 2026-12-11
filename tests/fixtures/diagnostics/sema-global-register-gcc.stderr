@@ -1,0 +1,25 @@
+sema-global-register-gcc.c:11:15: warning: call-clobbered register used for global register variable: `b`
+   11 | register long b __asm__("rax");
+      |               ^
+sema-global-register-gcc.c:12:15: warning: register used for multiple global register variables: `c`
+   12 | register long c __asm__("r15");
+      |               ^
+sema-global-register-gcc.c:13:15: error: global register variable has initial value: `d`
+   13 | register long d __asm__("r14") = 3;
+      |               ^
+sema-global-register-gcc.c:14:22: error: stack register used for global register variable: `e`
+   14 | register long double e __asm__("st");
+      |                      ^
+sema-global-register-gcc.c:15:17: error: invalid register name for the register variable: `f`
+   15 | register long f __asm__("nope");
+      |                 ^~~~~~~~~~~~~~~
+sema-global-register-gcc.c:16:17: error: the register specified for the variable is not general enough to be used as a register variable: `g`
+   16 | register long g __asm__("flags");
+      |                 ^~~~~~~~~~~~~~~~
+sema-global-register-gcc.c:17:15: error: auto and register are not permitted at file scope: `h`
+   17 | register long h;
+      |               ^
+sema-global-register-gcc.c: In function 'address':
+sema-global-register-gcc.c:20:30: error: address operator requires an addressable object or function
+   20 | long *address(void) { return &a; }
+      |                              ^

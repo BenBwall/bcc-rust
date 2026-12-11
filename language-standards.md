@@ -1199,7 +1199,19 @@ labels) and retains it for lowering; see
 [middle-end.md](middle-end.md#gnu-inline-assembly-2026-10-26). A declarator
 assembly label on a `register` automatic object makes a GNU local register
 variable under both identities, as in GCC and Clang: an ordinary object that a
-general-register `asm` operand places in the named register. Builtins keep their type/expression operands and `__builtin_offsetof`
+general-register `asm` operand places in the named register. The same label on
+a file-scope `register` object makes a GNU global register variable (GCC
+manual, "Global Register Variables"), which is that register in every function
+of the unit and has no storage, address or initializer. Each identity checks
+it as its compiler does: GCC takes any register a variable can live in,
+refuses an initializer and an x87 register, and warns for a register a call
+may change or two variables name; the bundled Clang 23 takes only `rsp`,
+`esp`, `rbp` and `ebp`, of an integer or pointer type of the register's size,
+and reports any other register as unsuitable. What is compiled is narrower
+(integers and pointers in `%rbx` and `%r12` to `%r15`, and reads of `%rsp`;
+a local register variable in a register a global one fixes is refused);
+see [middle-end.md](middle-end.md#gnu-global-register-variables-2026-12-10).
+Builtins keep their type/expression operands and `__builtin_offsetof`
 member paths. Statement expressions, local labels, label addresses, computed
 goto, omitted conditional operands, GNU initializers and nested definitions
 also have inspectable syntax nodes.
@@ -4690,7 +4702,7 @@ A C23 compound literal's storage-class specifiers declare its object as
 | `static` (with `constexpr` too) | static | static: one object, initialized once before the program starts, keeping its value between evaluations |
 | `thread_local` with `static` | thread | thread |
 | `thread_local` alone | thread | error, as for a declaration (§6.7.2p3) |
-| `register` | error (§6.9p2) | automatic; neither `&` nor an array's conversion to a pointer takes its address |
+| `register` | error (§6.9p2); a file-scope `register` object with a register for its assembler label is a GNU global register variable instead | automatic; neither `&` nor an array's conversion to a pointer takes its address |
 | `typedef`, `auto`, `extern` | error | error |
 
 A static literal's initializer must be constant, as a static object's is,

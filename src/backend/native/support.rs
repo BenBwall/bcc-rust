@@ -15,7 +15,14 @@
 
 use std::fmt;
 
-use super::RUNTIME_SYMBOLS;
+use super::{
+    RUNTIME_SYMBOLS,
+    mir::{
+        PReg,
+        PRegSet,
+        Width,
+    },
+};
 use crate::{
     ir::{
         AtomicOp,
@@ -45,6 +52,27 @@ use crate::{
 /// signed 32-bit displacements of `%rsp`-relative operands.
 pub(crate) const MAX_FRAME_BYTES: u64 = 1 << 30;
 
+/// The general registers a module may fix for its global register
+/// variables: those a call preserves in both conventions and that no
+/// instruction, argument, result, spill or frame needs. `%rax`, `%rcx` and
+/// `%rdx` hold division, shift and wide operands, `%rsi` and `%rdi` those
+/// of `rep movs` and `rep stos`, `%r10` and `%r11` are the spill scratch
+/// registers, and the others carry arguments in one convention or the
+/// other.
+/// GNU extension: GCC manual, "Global Register Variables".
+pub(crate) const FIXABLE: PRegSet =
+    PRegSet::of(&[PReg::Rbx, PReg::R12, PReg::R13, PReg::R14, PReg::R15]);
+
+/// The registers `module` fixes ([`crate::ir::FixedRegisters`]).
+pub(crate) fn fixed_registers(module: &Module<'_>) -> PRegSet {
+    module
+        .fixed_registers()
+        .iter()
+        .fold(PRegSet::EMPTY, |set, register| {
+            set.with(PReg::ALL[usize::from(register)])
+        })
+}
+
 /// Checks the whole module against its incoming references.
 pub(super) fn check_module<'m>(
     module: &'m Module<'_>,
@@ -57,6 +85,16 @@ pub(super) fn check_module<'m>(
     };
     if module.profile() != Profile::PostAbi {
         return Err(refuse(None, Construct::NotAbiLowered));
+    }
+    if let Some(register) = module
+        .fixed_registers()
+        .iter()
+        .find(|&register| !FIXABLE.contains(PReg::ALL[usize::from(register)]))
+    {
+        return Err(refuse(
+            None,
+            Construct::FixedRegister(PReg::ALL[usize::from(register)]),
+        ));
     }
     for (_, function) in module.functions() {
         if !plain_symbol(function.name) {
@@ -431,6 +469,8 @@ pub(crate) enum Construct {
     RuntimeName(&'static str),
     /// The module was not lowered for the ABI.
     NotAbiLowered,
+    /// A global register variable in a register outside [`FIXABLE`].
+    FixedRegister(PReg),
     /// A thread-local global placed in a named section.
     ThreadLocalSection,
     /// Inline assembly the back end cannot place, named by the reason.
@@ -480,6 +520,11 @@ impl fmt::Display for Unsupported<'_> {
                 "a module-local definition of the runtime symbol `{name}`"
             )?,
             | Construct::NotAbiLowered => write!(f, "a module not lowered for the ABI")?,
+            | Construct::FixedRegister(register) => write!(
+                f,
+                "a global register variable in %{}, which the generated code needs",
+                register.name(Width::B64)
+            )?,
             | Construct::ThreadLocalSection =>
                 write!(f, "a thread-local global in a named section")?,
             | Construct::Atomic(op, ty) => write!(f, "an atomic `{op}` of {ty} values")?,
