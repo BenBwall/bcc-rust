@@ -171,3 +171,54 @@ fn weak_definitions_run_their_own_body_in_a_single_module() {
         Ok(Termination::Returned(Some(RuntimeValue::Int(9))))
     );
 }
+
+/// Hosted main receives the prefix of `argc`, `argv` and `envp` it
+/// declares, as the C library's startup passes all three: `int argc` alone
+/// (GCC's `gcc.dg/sso` tests declare it) is 1, and `envp` is an empty
+/// environment. Another parameter list is refused.
+/// C99: §5.1.2.2.1 paragraphs 1-2, p. 12; PDF p. 24.
+#[test]
+fn main_receives_the_hosted_arguments_it_declares() {
+    let count = "function @main(i32) -> i32 external {\nblock0(v0: i32):\n    return v0\n}\n";
+    assert_eq!(run_program(count).0, Ok(Termination::Returned(Some(RuntimeValue::Int(1)))));
+    let environment = "\
+function @main(i32, ptr, ptr) -> i32 external {
+block0(v0: i32, v1: ptr, v2: ptr):
+    v3 = load.ptr v2, align 8
+    v4 = null
+    v5 = icmp.ptr eq v3, v4
+    v6 = iconst.i64 8
+    v7 = ptr_add v1, v6
+    v8 = load.ptr v7, align 8
+    v9 = icmp.ptr eq v8, v4
+    v10 = and.i1 v5, v9
+    v11 = zext.i32 v10
+    v12 = iadd.i32 v0, v11
+    return v12
+}
+";
+    assert_eq!(
+        run_program(environment).0,
+        Ok(Termination::Returned(Some(RuntimeValue::Int(2))))
+    );
+    for params in [&["i64"][..], &["ptr"], &["i32", "i32"], &["i32", "ptr", "ptr", "ptr"]] {
+        let values: Vec<String> = params
+            .iter()
+            .enumerate()
+            .map(|(index, ty)| format!("v{index}: {ty}"))
+            .collect();
+        let text = format!(
+            "function @main({}) -> i32 external {{\nblock0({}):\n    v{} = iconst.i32 0\n    \
+             return v{}\n}}\n",
+            params.join(", "),
+            values.join(", "),
+            params.len(),
+            params.len()
+        );
+        assert_eq!(
+            run_program(&text).0,
+            Err(Trap::BadEntry(EntryError::Arguments)),
+            "{params:?}"
+        );
+    }
+}
