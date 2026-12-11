@@ -176,12 +176,13 @@ fn a_type_too_large_to_describe_is_refused_by_name() {
 #[test]
 fn a_pointee_semantic_analysis_does_not_model_is_refused_at_lowering() {
     let errors = lower_with(
-        "void f(_Decimal32 *p) { __builtin_clear_padding(p); }",
+        "typedef int Ext __attribute__((ext_vector_type(4)));\nvoid f(Ext *p) { \
+         __builtin_clear_padding(p); }",
         gcc(),
     )
     .unwrap_err();
     assert!(
-        errors.iter().any(|error| error.contains("_Decimal32")),
+        errors.iter().any(|error| error.contains("ext_vector_type")),
         "{errors:?}"
     );
 }
