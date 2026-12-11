@@ -90,14 +90,20 @@ mod tests {
     /// refuses the module instead of allocating the register.
     #[test]
     fn rbx_runs_natively_and_llvm_refuses_it() {
-        let source = fixture("global_register.c");
+        // The refusal needs no headers, so every host checks it.
+        let unit = temporary("rbx.c");
+        std::fs::write(
+            &unit,
+            "register long x asm(\"rbx\");\nlong f(void) { return x; }\n",
+        )
+        .unwrap();
         let refused = bcc(&[
             GCC,
-            RBX,
-            &source,
+            unit.to_str().unwrap(),
             "--target=x86_64-unknown-linux-gnu",
             "--emit=llvm",
         ]);
+        std::fs::remove_file(unit).unwrap();
         assert!(!refused.status.success(), "{refused:?}");
         assert!(
             text(&refused.stderr).contains(
@@ -109,6 +115,7 @@ mod tests {
         if !linux() {
             return;
         }
+        let source = fixture("global_register.c");
         let expected = expected();
         let output = bcc(&[GCC, RBX, &source, "--interpret"]);
         assert_eq!(text(&output.stdout), expected, "{output:?}");
