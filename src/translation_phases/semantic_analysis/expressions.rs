@@ -278,30 +278,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 info.ice = true;
                 info.constant = ConstantClass::Arithmetic;
             },
-            | E::Constant(Constant::Float(FloatTokenType::Float128(value))) => {
-                info.ty = self.types.scalar(Scalar::Float128);
-                info.set_binary128(Some(Binary128Value::real(value)));
-                info.constant = ConstantClass::Arithmetic;
-            },
-            | E::Constant(Constant::Float(FloatTokenType::LongDouble128(value))) => {
-                info.ty = self.types.scalar(Scalar::LongDouble);
-                info.set_binary128(Some(Binary128Value::real(value)));
-                info.constant = ConstantClass::Arithmetic;
-            },
-            | E::Constant(Constant::Float(FloatTokenType::ImaginaryLongDouble128(value))) => {
-                info.ty = self.types.scalar(Scalar::ComplexLongDouble);
-                info.set_binary128(Some(Binary128Value {
-                    real: crate::binary128::Binary128::zero(false),
-                    imag: value,
-                }));
-                info.constant = ConstantClass::Arithmetic;
-            },
-            | E::Constant(Constant::Float(FloatTokenType::ImaginaryFloat128(value))) => {
-                info.ty = self.types.scalar(Scalar::ComplexFloat128);
-                info.set_binary128(Some(Binary128Value {
-                    real: crate::binary128::Binary128::zero(false),
-                    imag: value,
-                }));
+            | E::Constant(Constant::Float(value))
+                if let Some((scalar, folded)) = binary128_constant(value) =>
+            {
+                info.ty = self.types.scalar(scalar);
+                info.set_binary128(Some(folded));
                 info.constant = ConstantClass::Arithmetic;
             },
             // C23 §6.4.4.3p5: a decimal floating constant has the type its
@@ -1075,4 +1056,21 @@ fn literal_storage_class(specifiers: DeclarationSpecifiers<'_>) -> bool {
         chain = item.next;
     }
     specifiers.storage_class.is_some()
+}
+
+/// The type and value of a binary128 floating constant: `__float128`'s
+/// `q` suffix, or `long double` where it is binary128, real or imaginary.
+fn binary128_constant(value: FloatTokenType) -> Option<(Scalar, Binary128Value)> {
+    let imaginary = |imag| Binary128Value {
+        real: crate::binary128::Binary128::zero(false),
+        imag,
+    };
+    Some(match value {
+        | FloatTokenType::Float128(value) => (Scalar::Float128, Binary128Value::real(value)),
+        | FloatTokenType::LongDouble128(value) => (Scalar::LongDouble, Binary128Value::real(value)),
+        | FloatTokenType::ImaginaryLongDouble128(value) =>
+            (Scalar::ComplexLongDouble, imaginary(value)),
+        | FloatTokenType::ImaginaryFloat128(value) => (Scalar::ComplexFloat128, imaginary(value)),
+        | _ => return None,
+    })
 }

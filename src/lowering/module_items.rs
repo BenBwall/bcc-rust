@@ -2539,7 +2539,7 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
             let value = crate::translation_phases::semantic_analysis::decimal_constant(
                 info,
                 format,
-                &self.sema.types.nodes,
+                self.sema.types.nodes,
             )
             .ok_or_else(unsupported)?;
             let target = bytes.get_mut(start..start + size).ok_or_else(unsupported)?;
