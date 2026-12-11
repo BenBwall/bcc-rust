@@ -38,6 +38,7 @@ use super::super::{
     TypeKind,
 };
 use crate::{
+    builtins::BuiltinOperation as CommonBuiltin,
     translation_phases::parsing::{
         declaration_syntax::TypeQualifiers,
         syntax::{
@@ -69,6 +70,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// - `+ - ~ !`, a cast, and `* + - << >> < > <= >= == != & ^ |` of such
     ///   operands, and `/` and `%` by a constant that is not 0 and, in a signed
     ///   division, not -1, or of floating operands;
+    /// - a nested `__builtin_constant_p` answered late itself;
     /// - a comma of two such operands.
     ///
     /// Every subexpression's type is a real arithmetic type of at most 128
@@ -116,6 +118,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             }
             match expression.kind {
                 | ExpressionType::Constant(_) | ExpressionType::Boolean(_) => {},
+                // A nested query answered late lowers to an `is_constant`
+                // of an operand that passed this predicate when it was
+                // marked.
+                | ExpressionType::Call { .. }
+                    if info.late_query && self.constant_query_call(expression) => {},
                 | ExpressionType::Identifier(_) => {
                     let Some(binding) = info.binding else {
                         return false;
@@ -191,6 +198,27 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             }
         }
         true
+    }
+
+    /// Whether `expression` calls `__builtin_constant_p`, whose
+    /// [`late_query`](super::super::ExpressionInfo::late_query) mark is its
+    /// own answer, not one of a query in its operand.
+    /// GNU extension: GCC manual, "Other Builtins", `__builtin_constant_p`.
+    pub(in crate::translation_phases::semantic_analysis) fn constant_query_call(
+        &self,
+        expression: &'tu Expression<'tu>,
+    ) -> bool {
+        let ExpressionType::Call {
+            function_expression,
+            ..
+        } = expression.kind
+        else {
+            return false;
+        };
+        self.expression_info(self.selected_designator(function_expression))
+            .binding
+            .and_then(|binding| self.bindings[binding].origin.descriptor())
+            .is_some_and(|descriptor| descriptor.operation == CommonBuiltin::Constant)
     }
 
     /// Whether `binding` is an object whose storage this unit certainly

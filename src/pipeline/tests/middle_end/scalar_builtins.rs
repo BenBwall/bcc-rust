@@ -318,6 +318,45 @@ fn gcc_scalar_builtins_execute_in_all_stages() {
     }
 }
 
+/// A `__builtin_constant_p` inside the operand of another evaluates
+/// nothing unless the outer query is answered late, and is then an
+/// `is_constant` that may run anywhere. GCC 13 and Clang 23 at `-O1` and
+/// `-O2` answer one for `sum (3)` and `comma (3)` after inlining and zero
+/// for a run-time `x`; neither calls `bump`. Unoptimized, every query
+/// below but the last is zero.
+/// GNU extension: GCC manual, "Other Builtins", `__builtin_constant_p`.
+#[test]
+fn nested_constant_queries_answer_late_without_evaluating() {
+    let source = r"
+int n;
+static int bump(void) { return ++n; }
+static inline int sum(int x) { return __builtin_constant_p(__builtin_constant_p(x) + x); }
+static inline int comma(int x) { return __builtin_constant_p((__builtin_constant_p(x), x)); }
+static inline int call(int x) { return __builtin_constant_p(bump() + __builtin_constant_p(x)); }
+int main(void) {
+  volatile int v = 2; int x = v;
+  if (sum(x) || comma(x) || call(x) || call(3) || n) return 1;
+  if (!__builtin_constant_p(__builtin_constant_p(x))) return 2;
+  return sum(3) * 10 + comma(3) * 20;
+}";
+    for (optimize, profile) in STAGES {
+        with_module(
+            source,
+            Target::LinuxGnu,
+            optimize,
+            profile,
+            |module, target| {
+                let expected = if optimize { 30 } else { 0 };
+                assert_eq!(
+                    interpret(module, target).0,
+                    expected,
+                    "{profile:?}\n{module}"
+                );
+            },
+        );
+    }
+}
+
 #[test]
 fn overflow_predicate_effect_analysis_has_linear_work() {
     crate::test_support::on_compilation_stack(|| {
