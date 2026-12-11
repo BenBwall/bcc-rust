@@ -2285,6 +2285,57 @@ mod tests {
         }
     }
 
+    /// C23's `unreachable()` in `<stddef.h>`, spelled as each compiler's
+    /// header spells it, from C23 (and GCC's `-std=c2x`) on, and not before.
+    #[test]
+    fn stddef_defines_unreachable_from_c23_as_each_compiler_does() {
+        let directory = Directory::new();
+        directory.write(
+            "u.c",
+            "#include <stddef.h>\nunreachable()\n#ifdef unreachable\nyes\n#endif\n",
+        );
+        let target = "--target=x86_64-unknown-linux-gnu";
+        for (mode, expansion) in [
+            ("--gcc-mode", "(__builtin_unreachable ())"),
+            ("--clang-mode", "__builtin_unreachable()"),
+        ] {
+            for (standard, defined) in [
+                ("-std=c23", true),
+                ("-std=c2x", true),
+                ("-std=gnu2x", true),
+                ("-std=c17", false),
+                ("-std=gnu11", false),
+            ] {
+                let output = directory.bcc(mode, &[target, standard, "-E", "-P", "u.c"]);
+                succeeds(&output);
+                let text = stdout(&output);
+                let last = text
+                    .lines()
+                    .filter(|line| !line.trim().is_empty())
+                    .rev()
+                    .take(2);
+                let lines: Vec<_> = last.collect();
+                if defined {
+                    assert_eq!(lines, ["yes", expansion], "{mode} {standard}: {text}");
+                } else {
+                    assert_eq!(lines[0], "unreachable()", "{mode} {standard}: {text}");
+                }
+            }
+        }
+        // A program reaches it only where it is not reached.
+        directory.write(
+            "r.c",
+            "#include <stddef.h>\nint main(int argc, char **argv) {\n    (void)argv;\n    if \
+             (argc > 100)\n        unreachable();\n    return 0;\n}\n",
+        );
+        for mode in ["--gcc-mode", "--clang-mode"] {
+            let output =
+                directory.bcc(mode, &[target, "-std=c23", "-pedantic-errors", "-c", "r.c"]);
+            succeeds(&output);
+            assert_eq!(stderr(&output), "", "{mode}");
+        }
+    }
+
     /// `ifunc`: a resolver chooses the definition when the program loads.
     #[cfg(target_os = "linux")]
     #[test]

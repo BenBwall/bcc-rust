@@ -7,7 +7,8 @@
 #if !defined(__need_ptrdiff_t) && !defined(__need_size_t) &&                  \
     !defined(__need_rsize_t) && !defined(__need_wchar_t) &&                   \
     !defined(__need_NULL) && !defined(__need_max_align_t) &&                   \
-    !defined(__need_offsetof) && !defined(__need_wint_t)
+    !defined(__need_offsetof) && !defined(__need_wint_t) &&                    \
+    !defined(__need_unreachable)
 #define __need_ptrdiff_t
 #define __need_size_t
 #ifdef __STDC_WANT_LIB_EXT1__
@@ -26,6 +27,13 @@
 #endif
 #endif
 #define __need_offsetof
+/* C23 §7.21.1 (p. 315; PDF p. 328): GCC defines it after C17, Clang from
+   C23. */
+#ifdef __STDC_VERSION__
+#if __STDC_VERSION__ > 201710L
+#define __need_unreachable
+#endif
+#endif
 #define __BCC_STDDEF_H
 #endif
 #ifdef __need_ptrdiff_t
@@ -92,4 +100,16 @@ typedef struct { long long __integer; long double __floating; } max_align_t;
 typedef __WINT_TYPE__ wint_t;
 #endif
 #undef __need_wint_t
+#endif
+/* As each compiler spells it; a definition made first is kept, as in
+   Clang. */
+#ifdef __need_unreachable
+#ifndef unreachable
+#ifdef __clang__
+#define unreachable() __builtin_unreachable()
+#else
+#define unreachable() (__builtin_unreachable ())
+#endif
+#endif
+#undef __need_unreachable
 #endif
