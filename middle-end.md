@@ -3817,7 +3817,12 @@ its members' sizes, and arrays of the record multiply them as for a VLA.
 Formulas are built on demand with an explicit stack, since a record may be
 interned before the member types it needs. The bounds in a record's member
 list are evaluated by the declaration or type name that defines it, once
-for all its declarators, as GCC does.
+for all its declarators, as GCC does: a type name where its expression is
+evaluated (a compound literal or cast in a `sizeof` operand too, and a
+`sizeof` of the record's type), and a parameter's type on entry to its
+function, with the parameter, rather than by the function definition's
+definer (GCC 15; GCC 13 stops with an internal error for a nested
+function's, PR c/106465).
 
 Lowering follows the formulas: an automatic object of such a type is a
 dynamic allocation released like a VLA's, a member's address adds its
