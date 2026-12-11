@@ -392,7 +392,7 @@ fn scalar<'tu>(
                 bits::binary128_to_integer(value.real, width, signed)?.cast_signed()
             } else if let Some(value) = info.decimal() {
                 let (width, signed) = sema.types.target.integer(s)?;
-                value.to_integer(signed, width)?.cast_signed()
+                value.saturated_integer(signed, width).0.cast_signed()
             } else if address || info.constant == ConstantClass::LabelDifference {
                 return fixup(image, start, width);
             } else {

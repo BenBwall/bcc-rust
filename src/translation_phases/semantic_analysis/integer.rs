@@ -590,6 +590,15 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     ) -> Option<Integer> {
         use super::super::preprocessing::FloatTokenType as F;
         let (bits, signed) = self.integer_type(ty)?;
+        // A decimal constant truncates toward zero (C23 §6.3.1.4 paragraph
+        // 2, p. 47; PDF p. 60); `_Bool` compares it with zero.
+        if let Some(decimal) = value.decimal_value() {
+            if matches!(self.types.nodes[ty.index], TypeKind::Scalar(Scalar::Bool)) {
+                return Some(Integer::int(i128::from(!decimal.is_zero())).cast(1, false));
+            }
+            let value = decimal.to_integer(signed, bits)?;
+            return Some(Integer::int(value.cast_signed()).cast(bits, signed));
+        }
         let (negative, mantissa, shift) = match value {
             | F::Float(value) | F::Float32(value) => float_parts(f64::from(value)),
             | F::Float16(value) => float_parts(f64::from(

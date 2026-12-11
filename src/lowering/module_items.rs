@@ -2552,9 +2552,9 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
             if representation == Repr::Bool {
                 Some(i128::from(!folded.is_zero()))
             } else {
+                // GCC saturates a value out of the integer's range.
                 let (width, signed) = integer_destination(representation);
-                let bits = folded.to_integer(signed, width);
-                Some(bits.ok_or_else(unsupported)?.cast_signed())
+                Some(folded.saturated_integer(signed, width).0.cast_signed())
             }
         } else if let Some(folded) = info.binary128()
             && matches!(representation, Repr::Int { .. } | Repr::Bool)

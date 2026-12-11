@@ -44,6 +44,13 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
     ) -> Result<Operand, LoweringError> {
         let value = self.value(items[operation.operand_index()], source)?;
         let ty = self.draft.value_type(value);
+        if let FloatOperation::Compare(compare) = operation
+            && let Some(format) = self.decimal(operand)
+        {
+            let other = self.value(items[1], source)?;
+            let truth = self.decimal_builtin_compare(compare, [value, other], format, source)?;
+            return Ok(Operand::Value(self.extend(truth, false, Type::I32)));
+        }
         if let FloatOperation::Compare(compare) = operation {
             let other = self.value(items[1], source)?;
             return Ok(Operand::Value(

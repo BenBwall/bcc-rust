@@ -1805,6 +1805,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             info.constant = ConstantClass::Arithmetic;
             self.convert_decimal(operand, target, info);
             info.ice = info.integer.is_some()
+                && info.folding != ConstantFolding::Overflow
                 && (operand.ice
                     || matches!(immediate.kind, ExpressionType::Constant(Constant::Float(_))));
             return;

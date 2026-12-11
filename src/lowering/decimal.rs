@@ -127,6 +127,44 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
         Ok(self.icmp(test, result, zero))
     }
 
+    /// `__builtin_isless` and its siblings on decimal operands: libgcc's
+    /// comparisons, which are false for an unordered pair, and its `unord`
+    /// routine.
+    /// C23: §7.12.17, pp. 280-282; PDF pp. 293-295.
+    pub(super) fn decimal_builtin_compare(
+        &mut self,
+        compare: crate::builtins::FloatCompare,
+        operands: [Value; 2],
+        format: DecimalFormat,
+        source: SourceVectors,
+    ) -> Result<Value, LoweringError> {
+        use crate::builtins::FloatCompare as F;
+        Ok(match compare {
+            | F::Less => self.decimal_compare(IntCC::Slt, operands, format, source)?,
+            | F::LessEqual => self.decimal_compare(IntCC::Sle, operands, format, source)?,
+            | F::Greater => self.decimal_compare(IntCC::Sgt, operands, format, source)?,
+            | F::GreaterEqual => self.decimal_compare(IntCC::Sge, operands, format, source)?,
+            | F::EqualSignaling => self.decimal_compare(IntCC::Eq, operands, format, source)?,
+            | F::LessGreater => {
+                let less = self.decimal_compare(IntCC::Slt, operands, format, source)?;
+                let greater = self.decimal_compare(IntCC::Sgt, operands, format, source)?;
+                self.binary_inst(Opcode::Or, crate::ir::InstFlags::empty(), less, greater)
+            },
+            | F::Unordered => {
+                let carrier = carrier(format);
+                let result = self.bid_call(
+                    UNORDERED[index(format)],
+                    &[carrier, carrier],
+                    Type::I64,
+                    &operands,
+                    source,
+                )?;
+                let zero = self.iconst(Type::I64, 0);
+                self.icmp(IntCC::Ne, result, zero)
+            },
+        })
+    }
+
     /// Whether the decimal `value` is nonzero, a NaN included: GCC tests
     /// `value != 0` with `__bid_ne{sd,dd,td}2`.
     /// C23: §6.3.1.2 paragraph 1, p. 47; PDF p. 60.
@@ -177,6 +215,39 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
         let from = self.repr(item.ty, source)?;
         let unsupported =
             || LoweringError::missing("a decimal conversion has no lowering", source);
+        // A complex value converts through its real part, and a decimal
+        // value to a complex type gives its real part, the imaginary part
+        // zero (C23 §6.3.1.7, p. 48; PDF p. 61).
+        if let (Repr::Complex { component }, Repr::Decimal { ty }) = (from, target) {
+            let binary = binary_index(component).ok_or_else(unsupported)?;
+            let [real, _] = self.complex_parts(item, source)?;
+            let value = self.bid_call(
+                FROM_BINARY[binary][index(format_of(ty))],
+                &[component],
+                ty,
+                &[real],
+                source,
+            )?;
+            return Ok(Item {
+                operand: Operand::Value(value),
+                ty:      to,
+            });
+        }
+        if let (Repr::Decimal { ty }, Repr::Complex { component }) = (from, target)
+            && let Operand::Value(value) = item.operand
+        {
+            let binary = binary_index(component).ok_or_else(unsupported)?;
+            let real = self.bid_call(
+                TO_BINARY[index(format_of(ty))][binary],
+                &[ty],
+                component,
+                &[value],
+                source,
+            )?;
+            let zero = self.fconst(component, 0);
+            let operand = self.complex_pair([real, zero]);
+            return Ok(Item { operand, ty: to });
+        }
         let value = match item.operand {
             | Operand::Truth(truth) => self.extend(truth, false, Type::I32),
             | Operand::Value(value) => value,
@@ -209,6 +280,16 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
             | (Repr::Decimal { ty }, Repr::Bool) => {
                 let truth = self.decimal_truth(value, format_of(ty), source)?;
                 self.extend(truth, false, Type::I8)
+            },
+            // GCC folds a constant's conversion, saturated to the integer's
+            // range, where libgcc's routine gives the integer indefinite.
+            | (Repr::Decimal { ty }, Repr::Int { ty: int, signed, width })
+                if let Some(bits) = self.draft.float_constant(value) =>
+            {
+                let (bits, _) = Decimal::from_bits(bits, format_of(ty))
+                    .saturated_integer(signed, u32::from(width));
+                let converted = self.iconst(int, bits.cast_signed());
+                self.normalize(converted, target)
             },
             | (Repr::Decimal { ty }, Repr::Int { ty: int, signed, .. }) => {
                 let (routine, result) = integer_routine(int, signed);
@@ -421,6 +502,9 @@ const COMPARISON: [[&str; 3]; 6] = [
     ["__bid_gesd2", "__bid_gedd2", "__bid_getd2"],
 ];
 
+/// `__bid_unord` by format: nonzero when an operand is a NaN.
+const UNORDERED: [&str; 3] = ["__bid_unordsd2", "__bid_unorddd2", "__bid_unordtd2"];
+
 /// Between the decimal formats, by source and then destination format.
 const DECIMAL: [[&str; 3]; 3] = [
     ["", "__bid_extendsddd2", "__bid_extendsdtd2"],
@@ -491,6 +575,7 @@ pub(crate) fn routines() -> impl Iterator<Item = &'static str> {
     ARITHMETIC
         .iter()
         .chain(&COMPARISON)
+        .chain([&UNORDERED])
         .chain(&DECIMAL)
         .chain(&TO_INTEGER)
         .chain(&FROM_INTEGER)

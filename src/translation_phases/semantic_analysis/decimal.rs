@@ -101,10 +101,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// Records `operand`'s arithmetic constant converted to `ty` in `info`
     /// when either type is decimal: a decimal value for a decimal type, and
     /// from a decimal value an integer (truncated), a `_Bool` or a binary
-    /// floating value (rounded once). A conversion that does not fold
-    /// leaves `info` no constant: one to an integer type the value does not
-    /// fit, which libgcc answers at run time, and one to a complex or
-    /// 16-bit floating type.
+    /// floating value (rounded once). An integer the value does not fit
+    /// takes GCC's saturated fold ([`Decimal::saturated_integer`]). A
+    /// conversion to a complex or 16-bit floating type does not fold and
+    /// leaves `info` no constant.
     /// C23: §6.3.1.2, §6.3.1.4 and §6.3.1.5, pp. 47-48; PDF pp. 60-61.
     pub(super) fn convert_decimal(
         &self,
@@ -133,10 +133,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             return;
         }
         if let Some((bits, signed)) = self.integer_type(ty) {
-            info.integer = (bits <= 128)
-                .then(|| value.to_integer(signed, bits))
-                .flatten()
-                .map(|value| Integer::int(value.cast_signed()).cast(bits, signed));
+            // GCC folds a value out of the integer's range saturated, and
+            // the result is no integer constant expression.
+            let (value, overflow) = value.saturated_integer(signed, bits.min(128));
+            info.integer = Some(Integer::int(value.cast_signed()).cast(bits, signed));
+            if overflow {
+                info.folding = super::ConstantFolding::Overflow;
+                info.ice = false;
+            }
         } else if self.binary128_type(ty) && !self.complex_type(ty) {
             info.set_binary128(Some(super::constants::Binary128Value::real(
                 Binary128::from_bits(value.to_binary(BinaryFormat::Binary128)),

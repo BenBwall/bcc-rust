@@ -238,6 +238,26 @@ impl Decimal {
         }
     }
 
+    /// What GCC folds a constant's conversion to a `bits`-bit integer to:
+    /// the value truncated toward zero, saturated to the integer's range,
+    /// and 0 for a NaN (`fold_convert_const_int_from_real`), where the
+    /// behavior is undefined (C23 §6.3.1.4 paragraph 2, p. 47; PDF p. 60).
+    /// Also whether the value was out of range.
+    pub(crate) fn saturated_integer(self, signed: bool, bits: u32) -> (u128, bool) {
+        if let Some(value) = self.to_integer(signed, bits) {
+            return (value, false);
+        }
+        let mask = u128::MAX >> (128 - bits);
+        let value = match self.class() {
+            | Class::Nan { .. } => 0,
+            | _ if self.is_negative() && signed => 1 << (bits - 1),
+            | _ if self.is_negative() => 0,
+            | _ if signed => mask >> 1,
+            | _ => mask,
+        };
+        (value, true)
+    }
+
     /// What libgcc's `__bid_fix*` routines give: the value truncated
     /// toward zero, or for a NaN, an infinity or a value out of the
     /// integer's range the integer indefinite, `1 << (bits - 1)`, from the
@@ -402,17 +422,33 @@ impl Decimal {
     /// same sign and the payload's bits ([`align_payload`]).
     pub(crate) fn to_binary(self, binary: BinaryFormat) -> u128 {
         let negative = self.is_negative();
-        let (coefficient, exponent) = match self.class() {
+        // libgcc's decimal32 and decimal64 conversions read a non-canonical
+        // coefficient or decimal32 payload as its bits give it; only the
+        // decimal128 ones take it as zero.
+        let class = if self.format == DecimalFormat::Decimal128 {
+            self.class()
+        } else {
+            self.raw_class()
+        };
+        let (coefficient, exponent) = match class {
             | Class::Finite {
                 coefficient,
                 exponent,
             } => (coefficient, exponent),
             | Class::Infinite => return binary.infinity(negative),
-            | Class::Nan { payload, .. } =>
+            | Class::Nan { payload, .. } => {
+                let payload = if self.format == DecimalFormat::Decimal64
+                    && payload >= self.format.coefficient_limit() / 10
+                {
+                    0
+                } else {
+                    payload
+                };
                 return binary.quiet_nan(
                     negative,
                     align_payload(payload, self.format.payload_bits(), binary.payload_bits()),
-                ),
+                );
+            },
         };
         let mut magnitude = Long::new(coefficient);
         if exponent >= 0 {

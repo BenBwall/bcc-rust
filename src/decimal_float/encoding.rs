@@ -194,19 +194,37 @@ impl Decimal {
         }
     }
 
-    /// Reads the encoding's fields; the sign is [`Self::is_negative`].
+    /// Reads the encoding's fields; the sign is [`Self::is_negative`]. A
+    /// non-canonical coefficient or payload reads as zero.
     pub(crate) const fn class(self) -> Class {
+        let class = self.raw_class();
+        let limit = self.format.coefficient_limit();
+        match class {
+            | Class::Finite {
+                coefficient,
+                exponent,
+            } if coefficient >= limit => Class::Finite {
+                coefficient: 0,
+                exponent,
+            },
+            | Class::Nan { signaling, payload } if payload >= limit / 10 => Class::Nan {
+                signaling,
+                payload: 0,
+            },
+            | _ => class,
+        }
+    }
+
+    /// [`Self::class`] with a non-canonical coefficient or payload as its
+    /// bits give it.
+    pub(super) const fn raw_class(self) -> Class {
         let format = self.format;
         let bits = self.bits;
         if bits & format.special(0b11111) == format.special(0b11111) {
             let payload = bits & ((1 << format.payload_bits()) - 1);
             return Class::Nan {
                 signaling: bits & format.signaling_bit() != 0,
-                payload:   if payload < format.coefficient_limit() / 10 {
-                    payload
-                } else {
-                    0
-                },
+                payload,
             };
         }
         if bits & format.special(0b11110) == format.special(0b11110) {
@@ -223,12 +241,8 @@ impl Decimal {
             (bits >> width & exponent_mask, bits & ((1 << width) - 1))
         };
         Class::Finite {
-            coefficient: if coefficient < format.coefficient_limit() {
-                coefficient
-            } else {
-                0
-            },
-            exponent:    biased as i32 - format.bias(),
+            coefficient,
+            exponent: biased as i32 - format.bias(),
         }
     }
 
