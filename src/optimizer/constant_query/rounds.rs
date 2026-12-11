@@ -27,7 +27,12 @@
 //!   the first is decided, and in the order of the blocks, as one look at every
 //!   block did. A candidate is a block that lost an edge or receives a value an
 //!   answer changed this round; any other block receives what it did when it
-//!   was last looked at.
+//!   was last looked at. A candidate reads its own incoming edges, indexed by
+//!   target when the rounds begin, not every edge of each predecessor: a
+//!   `switch` that jumps to each of `n` joins decided one per round was read
+//!   whole in each round, 2.5 s for 8,000 joins in an unoptimized build. An
+//!   edge keeps its place among its branch's edges until the branch folds,
+//!   which leaves the one edge of a jump.
 //! - The blocks reachable after a round's branches folded are those with an
 //!   edge from a reachable block that comes before them in the reverse
 //!   post-order: in a function whose every retreating edge is a back edge, a
@@ -45,7 +50,6 @@ use super::{
 use crate::{
     ir::{
         Block,
-        ControlFlowGraph,
         DominatorTree,
         Entity,
         Inst,
@@ -115,7 +119,6 @@ const NONE: u32 = u32::MAX;
 
 /// The state the rounds share.
 struct Rounds<'s> {
-    graph:       ControlFlowGraph<'s>,
     tree:        DominatorTree<'s>,
     /// The instructions that may fold, block by block in order:
     /// `insts[starts[b]..starts[b + 1]]` for block `b`.
@@ -144,6 +147,15 @@ struct Rounds<'s> {
     irreducible: bool,
     /// The edges this round's folded branches dropped, by source and target.
     dropped:     ArenaVec<'s, (Block, Block)>,
+    /// The edges from the reachable blocks into each block, as each source
+    /// and the edge's place among its branch's edges, by target in order:
+    /// `incoming[into[b]..into[b + 1]]` for block `b`, those of one source
+    /// together.
+    incoming:    ArenaVec<'s, (Block, u32)>,
+    into:        ArenaVec<'s, u32>,
+    /// Whether a round folded each block's branch to a jump, whose one edge
+    /// is no longer at the place [`Self::incoming`] gives.
+    folded:      ArenaVec<'s, bool>,
     /// The blocks whose parameters the round looks at, and whether each
     /// block is one.
     candidates:  ArenaVec<'s, Block>,
@@ -154,9 +166,6 @@ struct Rounds<'s> {
     received:    ArenaVec<'s, Received>,
     edges_now:   ArenaVec<'s, u32>,
     answered:    ArenaVec<'s, bool>,
-    /// The round in which each block's edges were last read.
-    seen:        ArenaVec<'s, u32>,
-    round:       u32,
 }
 
 impl<'s> Rounds<'s> {
@@ -168,6 +177,9 @@ impl<'s> Rounds<'s> {
         let graph = draft.control_flow_graph();
         let tree = DominatorTree::from_cfg(&graph, scratch);
         let mut rounds = Self {
+            incoming: ArenaVec::new_in(scratch),
+            into: filled(scratch, blocks + 1, 0),
+            folded: filled(scratch, blocks, false),
             insts: ArenaVec::new_in(scratch),
             starts: filled(scratch, blocks + 1, 0),
             keys: filled(scratch, draft.inst_count(), None),
@@ -186,9 +198,6 @@ impl<'s> Rounds<'s> {
             received: filled(scratch, draft.value_count(), Received::Nothing),
             edges_now: filled(scratch, blocks, 0),
             answered: filled(scratch, blocks, false),
-            seen: filled(scratch, blocks, 0),
-            round: 0,
-            graph,
             tree,
         };
         for index in 0..blocks {
@@ -219,6 +228,7 @@ impl<'s> Rounds<'s> {
             }
         }
         rounds.starts[blocks] = len_u32(rounds.insts.len());
+        rounds.index_incoming(draft);
         // The first walk reads every place.
         for index in 0..rounds.insts.len() {
             let inst = rounds.insts[index];
@@ -230,6 +240,32 @@ impl<'s> Rounds<'s> {
             }
         }
         rounds
+    }
+
+    /// Fills [`Self::incoming`] with the edges out of the reachable blocks,
+    /// by target, each target's in the order of their sources.
+    fn index_incoming(&mut self, draft: &Draft<'_, 's>) {
+        let blocks = draft.block_count();
+        for index in (0..blocks).filter(|&index| self.reachable[index]) {
+            for edge in draft.block(Block::new(index)).term.edges() {
+                self.into[edge.target.index() + 1] += 1;
+            }
+        }
+        for index in 0..blocks {
+            self.into[index + 1] += self.into[index];
+        }
+        let mut next = filled(draft.scratch, blocks, 0);
+        next.copy_from_slice(&self.into[..blocks]);
+        self.incoming
+            .resize(self.into[blocks] as usize, (Draft::entry(), 0));
+        for index in (0..blocks).filter(|&index| self.reachable[index]) {
+            let source = Block::new(index);
+            for (ordinal, edge) in draft.block(source).term.edges().enumerate() {
+                let slot = &mut next[edge.target.index()];
+                self.incoming[*slot as usize] = (source, len_u32(ordinal));
+                *slot += 1;
+            }
+        }
     }
 
     /// Counts the edge from reachable `source` to `target` in
@@ -352,6 +388,7 @@ impl<'s> Rounds<'s> {
         let Term::Jump(kept) = &draft.block(block).term else {
             unreachable!("a folded branch jumps")
         };
+        self.folded[block.index()] = true;
         let kept = self.dropped[first..]
             .iter()
             .position(|&(_, target)| target == kept.target)
@@ -423,24 +460,32 @@ impl<'s> Rounds<'s> {
         edges_before: &[u32],
         decided: &mut ArenaVec<'s, bool>,
     ) -> bool {
-        self.round += 1;
         let mut candidates =
             std::mem::replace(&mut self.candidates, ArenaVec::new_in(draft.scratch));
-        // Each edge into a candidate, from each of its reachable
-        // predecessors, read once.
+        // Each edge into a reachable candidate from a reachable block, read
+        // once: in place while its branch is whole, or as the jump's edge,
+        // once for its source, after the branch folded.
         for &block in &candidates {
             if !self.reachable[block.index()] {
                 continue;
             }
-            for at in 0..self.graph.predecessors(block).len() {
-                let source = self.graph.predecessors(block)[at];
-                if !self.reachable[source.index()] || self.seen[source.index()] == self.round {
+            let mut last_folded = None;
+            let range = self.into[block.index()] as usize..self.into[block.index() + 1] as usize;
+            for at in range {
+                let (source, ordinal) = self.incoming[at];
+                if !self.reachable[source.index()] {
                     continue;
                 }
-                self.seen[source.index()] = self.round;
-                for edge in draft.block(source).term.edges() {
-                    if self.candidate[edge.target.index()] {
-                        self.receive(draft, edge.target, &edge.args, decided);
+                let term = &draft.block(source).term;
+                if !self.folded[source.index()] {
+                    let edge = term
+                        .edge(ordinal as usize)
+                        .expect("an edge of a whole branch keeps its place");
+                    self.receive(draft, block, &edge.args, decided);
+                } else if last_folded != Some(source) {
+                    last_folded = Some(source);
+                    for edge in term.edges().filter(|edge| edge.target == block) {
+                        self.receive(draft, block, &edge.args, decided);
                     }
                 }
             }

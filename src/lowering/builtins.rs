@@ -373,7 +373,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
     /// instruction count) went into that block, which is still the current
     /// one, and may run where the program runs nothing: constants,
     /// addresses of stack slots and of string literals, non-volatile loads,
-    /// comparisons,
+    /// comparisons, `is_constant` queries,
     /// conversions and arithmetic, a division only by a constant that is
     /// not 0 and, if the division is signed, not -1. The operand of a late
     /// `__builtin_constant_p` is such code by
@@ -420,7 +420,8 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             | InstData::Const { .. }
             | InstData::WideConst { .. }
             | InstData::StackAddr { .. }
-            | InstData::GlobalAddr { .. } => true,
+            | InstData::GlobalAddr { .. }
+            | InstData::IsConstant { .. } => true,
             | _ => false,
         }
     }

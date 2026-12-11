@@ -317,3 +317,43 @@ fn other_identities_are_silent() {
         }
     }
 }
+
+/// The interpreter's startup reads how many of `argc`, `argv` and `envp`
+/// the file-scope `main` takes from its C type, whatever spelling and
+/// typedefs it uses; any other list is `None`.
+/// C99: §5.1.2.2.1 paragraphs 1-2, p. 12; PDF p. 24.
+#[test]
+fn hosted_main_arguments_follow_the_declared_type() {
+    for (source, expected) in [
+        ("int main(void) { return 0; }", Some(0)),
+        ("int main() { return 0; }", Some(0)),
+        ("int main(int c) { return 0; }", Some(1)),
+        (
+            "typedef int I; typedef char *S; int main(I c, S v[]) { return 0; }",
+            Some(2),
+        ),
+        (
+            "int main(int, char **);\nint main(int c, char *v[]) { return 0; }",
+            Some(2),
+        ),
+        (
+            "int main(_Atomic int c, char **v, char *const *volatile e) { return 0; }",
+            Some(3),
+        ),
+        ("int main(int c, char **v, int *e) { return 0; }", None),
+        ("int main(int c, void **v) { return 0; }", None),
+        ("int main(int c, signed char **v) { return 0; }", None),
+        ("int main(int c, char *v) { return 0; }", None),
+        ("int main(int c, ...) { return 0; }", None),
+        ("int f(void) { return 0; }", None),
+        (
+            "int f(void) { int main(int a, int *b) { return a; } return main(0, 0); }\nint \
+             main(int c, char **v) { return f(); }",
+            Some(2),
+        ),
+    ] {
+        with_configuration(source, gcc(), |context, sema| {
+            assert_eq!(sema.hosted_main_arguments(context), expected, "{source}");
+        });
+    }
+}

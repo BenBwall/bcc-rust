@@ -708,8 +708,9 @@ wrong results produce a nonzero survey exit. `--match`, `--limit`, and
 `--recursive` select samples or include the nested `ieee/` and `builtins/` tests.
 GCC target skips are recorded without applying them, and only the `dg-options`
 bcc implements are applied, so read the
-[October 2026 execute results](docs/research/gcc-torture-execute-results.md) (Windows) and the
-[December 2026 Linux results](docs/research/gcc-torture-execute-linux-2026-12-06.md)
+[October 2026 execute results](docs/research/gcc-torture-execute-results.md) (Windows), the
+[December 2026 Linux results](docs/research/gcc-torture-execute-linux-2026-12-06.md) and their
+[2026-12-11 rerun](docs/research/gcc-torture-execute-linux-2026-12-11.md), which adds `gcc.dg` run tests,
 before treating a failure as a miscompile.
 
 ### libc header survey

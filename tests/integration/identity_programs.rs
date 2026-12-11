@@ -252,6 +252,14 @@ mod tests {
         matches_the_claimed_compiler("complex_integers.c");
     }
 
+    /// The addresses of GNU `__real__` and `__imag__` parts of complex
+    /// objects and of `__real__` of real ones (the object itself): locals,
+    /// parameters, statics, globals, members and array elements.
+    #[test]
+    fn complex_part_addresses_match_the_claimed_compiler() {
+        matches_the_claimed_compiler("complex_part_addresses.c");
+    }
+
     /// GCC's and Clang's library aliases (`__builtin_strcat`,
     /// `__builtin_mempcpy`, `__builtin_bcopy`, ...), carry, aligned
     /// `alloca`, complex-part and `_Float16`/`__float128` sign builtins,
