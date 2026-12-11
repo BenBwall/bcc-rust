@@ -210,7 +210,7 @@ No cause in this group is wrong native code or a compiler crash.
 | B6 | Global register variables (`register void *p asm ("rbx");`) | pr51447 (GCC id) | Open; large in both back ends |
 | B7 | `scalar_storage_order` | 20230630-2, 20230630-4, pr86659-1, pr87623 | Open; large |
 | B8 | `__builtin_apply`, `__builtin_apply_args`, `__builtin_return` | pr47237 | Fixed 2026-12-10: implemented for the GCC identity on the Linux targets (middle-end.md, "GCC's untyped calls"); pr47237 goes from lowering-unsupported on all six arms (U/U/U/U/U/U) to pass on all six |
-| B9 | Decimal floating point (`0.DD`, `_Decimal64`) | pr80692 | Open; large |
+| B9 | Decimal floating point (`0.DD`, `_Decimal64`) | pr80692 | Fixed under the GCC identity on 2026-12-11: `_Decimal32`, `_Decimal64` and `_Decimal128` as GCC's BID types, folded by a software model of libgcc's routines and lowered to calls of them (language-standards.md, "Decimal floating types"); pr80692 goes from frontend-error in all six arms to pass in all six with `--compiler-identity=gcc`. Under the default Clang identity it stays a frontend error, as Clang refuses the types on x86-64 |
 | B10 | A static initializer for a flexible array member of a structure that is itself a union member (`union B { struct A a; char b[...]; } b = { { 1, "..." } };`); GCC accepts it, Clang and bcc reject it under both identities | pr28865 | Open; small to medium |
 | B11 | Interpreter host: no `signal` | 20101011-1, ieee/fp-cmp-1, ieee/fp-cmp-2, ieee/fp-cmp-3 | Open; medium (needs asynchronous delivery of `SIGFPE` and `SIGILL`) |
 | B12 | Interpreter host: no f80 or f128 library functions | ieee/cdivchkld | Open; medium |
