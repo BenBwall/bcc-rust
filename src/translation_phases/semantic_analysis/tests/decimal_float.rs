@@ -309,8 +309,8 @@ _Decimal64 m(_Decimal64 x) {
             "decimal floating-point argument 1 to binary-only type-generic function",
         ),
         (
-            "double f(double, int); long double g(long double, long double); int h(void) { \
-             return __builtin_tgmath(f, g, 1, 2); }",
+            "double f(double, int); long double g(long double, long double); int h(void) { return \
+             __builtin_tgmath(f, g, 1, 2); }",
             "invalid type-generic type for argument 2 of argument 1 of '__builtin_tgmath'",
         ),
         (

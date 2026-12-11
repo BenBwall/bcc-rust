@@ -1005,8 +1005,8 @@ int f(int x) {
         ("sizeof(\"ab\"[0])", true, true),
     ] {
         let source = format!(
-            "extern long hint;\nenum {{ A = __builtin_expect({value}, 0) }};\n\
-             static long s = __builtin_expect({value}, hint);"
+            "extern long hint;\nenum {{ A = __builtin_expect({value}, 0) }};\nstatic long s = \
+             __builtin_expect({value}, hint);"
         );
         for (identity, folds) in [
             (CompilerIdentity::Gcc, gcc_folds),

@@ -592,17 +592,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 }
             ))
         } else {
-            let Some(folded) = self.classification(
-                operation,
-                classes,
-                Classified {
-                    negative: value.is_negative(),
-                    nan,
-                    infinite,
-                    zero: value.is_zero(),
-                    normal: value.is_normal(),
-                },
-            ) else {
+            let class = FloatClass::of(nan, infinite, value.is_zero(), value.is_normal());
+            let Some(folded) =
+                self.classification(operation, classes, (value.is_negative(), class))
+            else {
                 return;
             };
             folded
@@ -640,21 +633,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let nan = exponent == 0x7FFF && !infinite;
         let zero = significand == 0;
         let normal = exponent != 0x7FFF && !zero && exponent >= minimum_exponent;
-        self.classification(
-            operation,
-            classes,
-            Classified {
-                negative: sign,
-                nan,
-                infinite,
-                zero,
-                normal,
-            },
-        )
+        let class = FloatClass::of(nan, infinite, zero, normal);
+        self.classification(operation, classes, (sign, class))
     }
 
-    /// The value of the classification `operation` of a constant whose
-    /// class is `value`, after `__builtin_fpclassify`'s class codes; `None`
+    /// The value of the classification `operation` of a constant of sign
+    /// `negative` and class `class`, after `__builtin_fpclassify`'s class
+    /// codes; `None`
     /// for an operation folded apart, or a class code that is no constant.
     /// GCC folds a constant negative infinity's `isinf` to -1, as
     /// `isinf_sign` (`fold_builtin_classify`), where Clang gives 1.
@@ -663,40 +648,23 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         &self,
         operation: FloatOperation,
         classes: &[&'tu Expression<'tu>],
-        value: Classified,
+        (negative, class): (bool, FloatClass),
     ) -> Option<i128> {
-        let Classified {
-            negative,
-            nan,
-            infinite,
-            zero,
-            normal,
-        } = value;
+        let infinite = class == FloatClass::Infinite;
+        let nan = class == FloatClass::Nan;
         Some(match operation {
             | FloatOperation::Signbit => i128::from(negative),
             | FloatOperation::Isinf if negative && infinite && self.gcc_folds_isinf_sign() => -1,
             | FloatOperation::Isinf => i128::from(infinite),
             | FloatOperation::Isnan => i128::from(nan),
             | FloatOperation::Isfinite => i128::from(!nan && !infinite),
-            | FloatOperation::Isnormal => i128::from(normal),
+            | FloatOperation::Isnormal => i128::from(class == FloatClass::Normal),
             | FloatOperation::IsinfSign => match (infinite, negative) {
                 | (false, _) => 0,
                 | (true, false) => 1,
                 | (true, true) => -1,
             },
-            | FloatOperation::Fpclassify => self.class_code(
-                classes[if nan {
-                    0
-                } else if infinite {
-                    1
-                } else if normal {
-                    2
-                } else if zero {
-                    4
-                } else {
-                    3
-                }],
-            )?,
+            | FloatOperation::Fpclassify => self.class_code(classes[class as usize])?,
             // Folded apart, from the value before rounding.
             | FloatOperation::Issignaling
             | FloatOperation::Isfpclass
@@ -732,29 +700,46 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     }
 }
 
-/// The class of a constant a classification reads.
-#[derive(Clone, Copy)]
-struct Classified {
-    negative: bool,
-    nan:      bool,
-    infinite: bool,
-    zero:     bool,
-    normal:   bool,
+/// The class of a constant a classification reads, numbered as the
+/// class codes of `__builtin_fpclassify` are ordered.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FloatClass {
+    Nan,
+    Infinite,
+    Normal,
+    Subnormal,
+    Zero,
 }
 
-/// The class of a binary128 value from its encoding: a sign bit, 15
-/// exponent bits and 112 fraction bits.
+impl FloatClass {
+    const fn of(nan: bool, infinite: bool, zero: bool, normal: bool) -> Self {
+        if nan {
+            Self::Nan
+        } else if infinite {
+            Self::Infinite
+        } else if normal {
+            Self::Normal
+        } else if zero {
+            Self::Zero
+        } else {
+            Self::Subnormal
+        }
+    }
+}
+
+/// The sign and class of a binary128 value from its encoding: a sign bit,
+/// 15 exponent bits and 112 fraction bits.
 /// IEEE 754-2008: §3.4 (binary interchange formats).
-const fn binary128_parts(bits: u128) -> Classified {
+const fn binary128_parts(bits: u128) -> (bool, FloatClass) {
     let exponent = (bits >> 112) & 0x7FFF;
     let fraction = bits & ((1 << 112) - 1);
-    Classified {
-        negative: bits >> 127 != 0,
-        nan:      exponent == 0x7FFF && fraction != 0,
-        infinite: exponent == 0x7FFF && fraction == 0,
-        zero:     exponent == 0 && fraction == 0,
-        normal:   exponent != 0 && exponent != 0x7FFF,
-    }
+    let class = FloatClass::of(
+        exponent == 0x7FFF && fraction != 0,
+        exponent == 0x7FFF && fraction == 0,
+        exponent == 0 && fraction == 0,
+        exponent != 0 && exponent != 0x7FFF,
+    );
+    (bits >> 127 != 0, class)
 }
 
 /// GCC/glibc numeric NaN tags accept an unsigned integer in base 0. An empty
