@@ -180,7 +180,10 @@ fn weak_definitions_run_their_own_body_in_a_single_module() {
 #[test]
 fn main_receives_the_hosted_arguments_it_declares() {
     let count = "function @main(i32) -> i32 external {\nblock0(v0: i32):\n    return v0\n}\n";
-    assert_eq!(run_program(count).0, Ok(Termination::Returned(Some(RuntimeValue::Int(1)))));
+    assert_eq!(
+        run_program(count).0,
+        Ok(Termination::Returned(Some(RuntimeValue::Int(1))))
+    );
     let environment = "\
 function @main(i32, ptr, ptr) -> i32 external {
 block0(v0: i32, v1: ptr, v2: ptr):
@@ -201,7 +204,12 @@ block0(v0: i32, v1: ptr, v2: ptr):
         run_program(environment).0,
         Ok(Termination::Returned(Some(RuntimeValue::Int(2))))
     );
-    for params in [&["i64"][..], &["ptr"], &["i32", "i32"], &["i32", "ptr", "ptr", "ptr"]] {
+    for params in [
+        &["i64"][..],
+        &["ptr"],
+        &["i32", "i32"],
+        &["i32", "ptr", "ptr", "ptr"],
+    ] {
         let values: Vec<String> = params
             .iter()
             .enumerate()
