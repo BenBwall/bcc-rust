@@ -666,14 +666,14 @@ const fn binary_format(ty: Type) -> Option<BinaryFormat> {
 
 /// The row of an integer conversion routine for an integer of IR type `ty`
 /// and its signedness, and the integer type the routine takes or gives: a
-/// type narrower than `int` converts as `int`, as GCC's code does, and only
-/// `unsigned int`, `unsigned long` and `unsigned __int128` use the unsigned
-/// routines.
+/// type narrower than `int` converts as `int` or `unsigned int` by its own
+/// signedness, as GCC's code does (`(unsigned char)x` calls
+/// `__bid_fixunsddsi`, whose flags for a negative value differ from
+/// `__bid_fixddsi`'s).
 const fn integer_routine(ty: Type, signed: bool) -> (usize, Type) {
     let unsigned = if signed { 0 } else { 1 };
     match ty {
-        | Type::I1 | Type::I8 | Type::I16 => (0, Type::I32),
-        | Type::I32 => (unsigned, Type::I32),
+        | Type::I1 | Type::I8 | Type::I16 | Type::I32 => (unsigned, Type::I32),
         | Type::I64 => (2 + unsigned, Type::I64),
         | _ => (4 + unsigned, Type::I128),
     }

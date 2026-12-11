@@ -2749,18 +2749,40 @@ flags (2026-12-11, later; middle-end.md, "Decimal floating types"), and its
 two arms pass 79: `convert-dfp-round-thread.c` creates threads, which the
 interpreter does not run (`pthread_barrier_init` stops it).
 
-A generated probe set (`__dfp_set_round` modes 0 to 4 × arithmetic,
-comparisons, every conversion between the decimal formats, integers and
-the binary formats × 27 boundary operands of each format, pairs of them for
-the binary operations: 60,285 results with their flags) prints the same
-bytes in all six arms as under GCC 13.3. Two GCC behaviours differ from
-bcc's outside the default mode, both conforming without `FENV_ACCESS`
-(which GCC ignores): GCC converts `(_Decimal32)-x` as `-(_Decimal32)x`,
-even at `-O0`, so a directed mode rounds the magnitude the other way, and
-at `-O1` and above it folds a decimal operation whose operands it can
-propagate as constants, rounding to nearest and raising nothing, where
-bcc's arms all call libgcc. Both compilers fold an operation on constants
-(`1.DD / 3.DD`) to nearest.
+A generated probe set prints the same bytes in all six arms as GCC 13.3
+`-O0`: `__dfp_set_round` modes 0 to 4 × arithmetic, comparisons, every
+conversion between the decimal formats, integers and the binary formats ×
+27 boundary operands of each format, pairs of them for the binary
+operations (60,285 results with their flags), and a band of products,
+quotients and conversions around each format's least normal magnitude,
+decimal and binary (11,550). libgcc decides tininess after rounding, so a
+result that rounds up to the least normal value raises inexact without
+underflow (`decimal_float::Environment`).
+
+Three GCC behaviours differ from bcc's outside the default environment,
+all conforming without `FENV_ACCESS` (which GCC ignores):
+- GCC converts `(_Decimal32)-x` as `-(_Decimal32)x`, even at `-O0`, so a
+  directed mode rounds the magnitude the other way.
+- At `-O1` and above, GCC folds a decimal operation whose operands it can
+  propagate as constants, rounding to nearest and raising nothing; bcc's
+  arms all call libgcc.
+- At `-O1` and above, GCC treats libgcc's routines as `const` and moves
+  them across `__dfp_clear_except`, so the flags a program reads differ.
+
+Both compilers fold an operation on constants (`1.DD / 3.DD`) to nearest.
+
+A conversion to an integer type narrower than `int` calls libgcc's
+routine for `int` or `unsigned int` by the destination's signedness, as
+GCC's code does: `(unsigned char)-1.25DD` calls `__bid_fixunsddsi`, which
+gives 0 with the invalid flag, where `__bid_fixddsi` would give -1 with the
+inexact flag (fixed 2026-12-11, `decimal_float_narrow.c`).
+
+A conversion between a decimal type and `_Float16` at run time goes
+through `float`, as libgcc's `__bid_truncddhf` and `__bid_extendhfdd` do,
+so it rounds twice: `(_Float16)1.000488281250001DD` is `0x3C00`, GCC's
+result, where the interpreter rounded it once to `0x3C01` before
+2026-12-11. The interpreter keeps libgcc's result, which every compiled arm
+gets from libgcc itself (`decimal_float_rounding.c`, `tie->f16`).
 
 A matrix of 7,818 decimal expressions (every operator, conversion,
 assignment and builtin, at run time and in static initializers, for each

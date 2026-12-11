@@ -98,6 +98,15 @@ mod tests {
         program_matches_gcc("decimal_float_rounding");
     }
 
+    /// A conversion to an integer type narrower than `int` calls libgcc's
+    /// routine of the destination's signedness, as GCC's code does, so the
+    /// values and flags of in-range, out-of-range and negative values match
+    /// GCC's in every arm.
+    #[test]
+    fn decimal_narrow_conversions_match_gcc() {
+        program_matches_gcc("decimal_float_narrow");
+    }
+
     /// libgcc's flag and mode functions (`__dfp_clear_except`,
     /// `__dfp_test_except`, `__dfp_raise_except`, `__dfp_set_round`,
     /// `__dfp_get_round`) behave as libgcc's in every arm.
@@ -108,7 +117,10 @@ mod tests {
 
     /// The interpreter stores a decimal rounding mode libgcc does not
     /// define, as libgcc does, but refuses by name an operation that would
-    /// round in it, where libgcc reads past its tables; it refuses the
+    /// round in it, where libgcc reads past its tables; a conversion that
+    /// cannot round (`int` to `_Decimal64`, `long` to `_Decimal128`, a
+    /// wider decimal format) still runs, since libgcc's takes no mode; it
+    /// refuses the
     /// binary floating environment's functions, and C23's
     /// `fe_dec_setround`, which glibc lacks, by name too.
     #[test]
@@ -118,14 +130,24 @@ mod tests {
         }
         for (body, refusal) in [
             (
-                "__dfp_set_round(5); if (__dfp_get_round() != 5) return 1;                  \
-                 volatile _Decimal64 a = 1.DD; a = a / 3.DD;",
+                "__dfp_set_round(5); if (__dfp_get_round() != 5) return 1; volatile _Decimal64 a \
+                 = 1.DD; a = a / 3.DD;",
                 "a decimal floating operation in a rounding mode libgcc does not define",
             ),
             (
-                "__dfp_set_round(-1); volatile _Decimal64 a = 1.DD;                  return a < \
-                 2.DD && (int) a == 1 ? 3 : 4;",
+                "__dfp_set_round(-1); volatile _Decimal64 a = 1.DD; return a < 2.DD && (int) a == \
+                 1 ? 3 : 4;",
                 "",
+            ),
+            (
+                "__dfp_set_round(-1); volatile int i = 42; volatile long l = -7; volatile \
+                 _Decimal32 f = 2.DF; volatile _Decimal64 d = i; volatile _Decimal128 q = l; q = \
+                 f; d = f; q = d; return d == 2.DD && q == 2.DL ? 3 : 4;",
+                "",
+            ),
+            (
+                "__dfp_set_round(-1); volatile int i = 42; volatile _Decimal32 f = i;",
+                "a decimal floating operation in a rounding mode libgcc does not define",
             ),
             (
                 "return fesetround(FE_UPWARD);",
