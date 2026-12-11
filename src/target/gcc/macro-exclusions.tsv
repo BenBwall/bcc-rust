@@ -18,6 +18,29 @@ __BFLT16_MIN__	Interchange floating characteristics follow the types the identit
 __BFLT16_NORM_MAX__	Interchange floating characteristics follow the types the identity provides (target/interchange_floats.rs).
 __BITINT_MAXWIDTH__	The widest _BitInt follows the compiler identity; defined beside the identity macros.
 __DBL_IS_IEC_60559__	Part of the GCC identity claim, written beside the identity macros.
+__DEC128_EPSILON__	Decimal floating characteristics follow the targets that have the types (target/interchange_floats.rs).
+__DEC128_MANT_DIG__	Decimal floating characteristics follow the targets that have the types (target/interchange_floats.rs).
+__DEC128_MAX_EXP__	Decimal floating characteristics follow the targets that have the types (target/interchange_floats.rs).
+__DEC128_MAX__	Decimal floating characteristics follow the targets that have the types (target/interchange_floats.rs).
+__DEC128_MIN_EXP__	Decimal floating characteristics follow the targets that have the types (target/interchange_floats.rs).
+__DEC128_MIN__	Decimal floating characteristics follow the targets that have the types (target/interchange_floats.rs).
+__DEC128_SUBNORMAL_MIN__	Decimal floating characteristics follow the targets that have the types (target/interchange_floats.rs).
+__DEC32_EPSILON__	Decimal floating characteristics follow the targets that have the types (target/interchange_floats.rs).
+__DEC32_MANT_DIG__	Decimal floating characteristics follow the targets that have the types (target/interchange_floats.rs).
+__DEC32_MAX_EXP__	Decimal floating characteristics follow the targets that have the types (target/interchange_floats.rs).
+__DEC32_MAX__	Decimal floating characteristics follow the targets that have the types (target/interchange_floats.rs).
+__DEC32_MIN_EXP__	Decimal floating characteristics follow the targets that have the types (target/interchange_floats.rs).
+__DEC32_MIN__	Decimal floating characteristics follow the targets that have the types (target/interchange_floats.rs).
+__DEC32_SUBNORMAL_MIN__	Decimal floating characteristics follow the targets that have the types (target/interchange_floats.rs).
+__DEC64_EPSILON__	Decimal floating characteristics follow the targets that have the types (target/interchange_floats.rs).
+__DEC64_MANT_DIG__	Decimal floating characteristics follow the targets that have the types (target/interchange_floats.rs).
+__DEC64_MAX_EXP__	Decimal floating characteristics follow the targets that have the types (target/interchange_floats.rs).
+__DEC64_MAX__	Decimal floating characteristics follow the targets that have the types (target/interchange_floats.rs).
+__DEC64_MIN_EXP__	Decimal floating characteristics follow the targets that have the types (target/interchange_floats.rs).
+__DEC64_MIN__	Decimal floating characteristics follow the targets that have the types (target/interchange_floats.rs).
+__DEC64_SUBNORMAL_MIN__	Decimal floating characteristics follow the targets that have the types (target/interchange_floats.rs).
+__DECIMAL_BID_FORMAT__	Decimal floating characteristics follow the targets that have the types (target/interchange_floats.rs).
+__DEC_EVAL_METHOD__	Decimal floating characteristics follow the targets that have the types (target/interchange_floats.rs).
 __FLT128_DECIMAL_DIG__	Interchange floating characteristics follow the types the identity provides (target/interchange_floats.rs).
 __FLT128_DENORM_MIN__	Interchange floating characteristics follow the types the identity provides (target/interchange_floats.rs).
 __FLT128_DIG__	Interchange floating characteristics follow the types the identity provides (target/interchange_floats.rs).

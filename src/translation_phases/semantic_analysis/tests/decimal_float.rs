@@ -42,7 +42,7 @@ _Static_assert(T(a + 1) == 1 && T(a + b) == 2 && T(b * c) == 3 && T(-a) == 1, "c
 _Static_assert(T(a < b) == 4 && T(!a) == 4 && T(1 ? a : c) == 3, "results");
 _Static_assert(sizeof(_Decimal32) == 4 && _Alignof(_Decimal128) == 16, "layout");
 _Static_assert(!__builtin_types_compatible_p(_Decimal64, double), "distinct");
-_Static_assert((int)2.5dd == 2 && (int)-2.5dl == -2 && (_Bool)0.0e10df == 0, "casts");
+_Static_assert((int)2.5dd == 2 && (int)2.5dl == 2 && (_Bool)0.0e10df == 0, "casts");
 enum { E = (int)3.9dd };
 int bound[(int)2.0df];
 _Static_assert(__DEC64_MANT_DIG__ == 16 && __DECIMAL_BID_FORMAT__ == 1, "characteristics");

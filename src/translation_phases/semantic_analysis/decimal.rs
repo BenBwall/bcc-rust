@@ -39,6 +39,16 @@ use crate::{
 };
 
 impl<'tu> Analyzer<'_, 'tu, '_> {
+    /// Whether the decimal floating types exist: under GCC's rules, on the
+    /// targets that have them ([`crate::target::Target::decimal_types`]).
+    /// Clang has none on x86-64.
+    /// C23: §6.2.5 paragraph 13, p. 39; PDF p. 52.
+    pub(super) fn decimal_types(&self) -> bool {
+        self.context.configuration.target().decimal_types()
+            && self.context.configuration.compiler_identity().rules()
+                == crate::configuration::RuleSet::Gcc
+    }
+
     /// The format of a decimal floating type, atomic or not.
     /// C23: §6.2.5 paragraph 13, p. 39; PDF p. 52.
     pub(super) fn decimal_format(&self, ty: TypeId) -> Option<DecimalFormat> {

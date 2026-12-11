@@ -3307,6 +3307,66 @@ operation gives the NaN of its [`NanSource`](#folded-nans-2026-11-20): the
 positive one GCC and Clang fold in a static initializer, or, in a function,
 the negative default NaN libgcc gives at run time.
 
+## Decimal floating arithmetic and folding (2026-12-11)
+
+`crate::decimal_float` computes the decimal floating types in software, bit
+for bit as libgcc's BID routines compute them on x86-64 in the default
+rounding mode: addition, subtraction, multiplication, division and
+comparison of each format, conversions between the three formats, to and
+from 32- and 64-bit integers, and to and from binary16, binary32, binary64,
+the x87 format and binary128. A value is a sign, an integer coefficient of
+at most 7, 16 or 34 digits and an exponent; each operation computes the
+exact result with the operation's preferred exponent (the lesser operand
+exponent for a sum, their sum for a product, their difference for a
+quotient) and rounds once to nearest even, so `1.0 + 2.00` is `3.00` and
+`1.0 / 4` is `0.25`. Exact intermediates are fixed-capacity naturals on the
+stack (`natural.rs`); nothing allocates.
+
+libgcc's own choices are kept where IEEE 754 leaves them open or where it
+departs from it: of two NaN operands the first propagates, quieted, with
+its sign and canonical payload, and an invalid operation gives the positive
+default NaN; `_Decimal32` arithmetic is computed in `_Decimal64` and
+rounded back (`_addsub_sd.c`); a `_Decimal64` NaN converted to `_Decimal32`
+keeps the low 32 bits of its payload divided by 10^9; a NaN converted to or
+from a binary format keeps its payload's bits aligned to the top of the
+other payload field, and a non-canonical payload reads as zero; the
+signed integer conversions give the integer indefinite for a NaN, an
+infinity or a value out of range and the unsigned ones 0; `__bid_floatsisd`
+and `__bid_floatsidd` mistake `INT_MIN` (as `-NaN` and as the encoding
+`0xffffffff80000000`), which only the run-time routines reproduce; and the
+comparison routines return `long` values the caller tests against zero
+(`le` gives -1 or 1, `ge` 1 or -1).
+
+`src/decimal_float/libgcc_harness.c` prints libgcc's results for every pair
+of 26 edge values per format (zeros of several exponents, cohort members,
+ties, the extreme finite values, subnormals, infinities, quiet and
+signaling NaNs with payloads, a non-canonical coefficient) and for random
+operands; `every_routine_matches_libgcc_bit_for_bit` compiles it with the
+host GCC and compares the directed cases and a sweep, and fixed vectors pin
+GCC's constant encodings and a sample of libgcc's results where GCC is
+absent. Against GCC 13.3's libgcc, the 10,738 directed cases and a
+1,605,000-case random sweep match bit for bit.
+
+Semantic analysis keeps a folded decimal value in the same byte-aligned
+slot as a binary128 one (`FoldedFloating::Decimal`, read through
+`ExpressionInfo::decimal`), so the record keeps its size; only a constant of
+decimal type keeps one (`constrain_constant`). Folding (`decimal.rs`):
+
+- a `df`/`dd`/`dl` literal is its parsed value;
+- unary `+` and `-` (a sign flip, NaNs included), binary `+ - * /`,
+  comparisons (false for an unordered pair except `!=`), `!`, `&&`, `||`,
+  conditionals and casts fold;
+- a conversion folds from any arithmetic constant: an integer rounds once,
+  a binary floating value converts as GCC folds it, through its scientific
+  spelling with at most 48 significant digits (`Cohort::Compiler`), and a
+  decimal value converts to a binary type with one rounding, to an integer
+  type by truncation (an out-of-range value does not fold), and to
+  `_Bool` by comparison with zero;
+- `(int)2.5dd` is an integer constant expression (C23 §6.6 paragraph 8,
+  p. 95; PDF p. 108: a floating constant cast to an integer type), and
+  static initializers store the folded value converted to the object's
+  type.
+
 ## Folded NaNs (2026-11-20)
 
 An invalid operation (`0/0`, `∞ - ∞`, `0 × ∞`, `∞/∞`) gives a NaN whose

@@ -422,31 +422,49 @@ impl Decimal {
     /// same sign and the payload's bits ([`align_payload`]).
     pub(crate) fn to_binary(self, binary: BinaryFormat) -> u128 {
         let negative = self.is_negative();
-        // libgcc's decimal32 and decimal64 conversions read a non-canonical
-        // coefficient or decimal32 payload as its bits give it; only the
-        // decimal128 ones take it as zero.
-        let class = if self.format == DecimalFormat::Decimal128 {
-            self.class()
-        } else {
-            self.raw_class()
-        };
-        let (coefficient, exponent) = match class {
+        let (coefficient, exponent) = match self.raw_class() {
+            | Class::Finite {
+                coefficient,
+                exponent,
+            } if coefficient >= self.format.coefficient_limit() => {
+                // libgcc's decimal32 and decimal64 conversions read a
+                // non-canonical coefficient as zero, but test the exponent
+                // for overflow first, as if it had the format's precision:
+                // `float` and `_Float16` overflow from 10^(39-p), `double`
+                // from 10^(309-p) (`bid32_to_binary32.c` and its kin).
+                let threshold = match binary {
+                    | BinaryFormat::Binary16 | BinaryFormat::Binary32 => Some(39),
+                    | BinaryFormat::Binary64 => Some(309),
+                    | BinaryFormat::X87 | BinaryFormat::Binary128 => None,
+                };
+                let overflow = self.format != DecimalFormat::Decimal128
+                    && threshold.is_some_and(|threshold| {
+                        exponent >= threshold - self.format.precision() as i32
+                    });
+                return if overflow {
+                    binary.infinity(negative)
+                } else {
+                    binary.pack(negative, 0, 0)
+                };
+            },
             | Class::Finite {
                 coefficient,
                 exponent,
             } => (coefficient, exponent),
             | Class::Infinite => return binary.infinity(negative),
+            // A decimal32 payload converts as its bits give it, a
+            // non-canonical one included; a decimal64 or decimal128 one
+            // past the canonical payloads is zero.
             | Class::Nan { payload, .. } => {
-                let payload = if self.format == DecimalFormat::Decimal64
-                    && payload >= self.format.coefficient_limit() / 10
-                {
-                    0
-                } else {
-                    payload
-                };
+                let canonical = self.format == DecimalFormat::Decimal32
+                    || payload < self.format.coefficient_limit() / 10;
                 return binary.quiet_nan(
                     negative,
-                    align_payload(payload, self.format.payload_bits(), binary.payload_bits()),
+                    align_payload(
+                        if canonical { payload } else { 0 },
+                        self.format.payload_bits(),
+                        binary.payload_bits(),
+                    ),
                 );
             },
         };

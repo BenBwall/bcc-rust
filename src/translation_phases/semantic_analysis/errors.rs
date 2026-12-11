@@ -909,9 +909,9 @@ pub(crate) enum SemanticErrorKind {
     /// GNU extension: GCC manual, "Floating Types".
     /// <https://gcc.gnu.org/onlinedocs/gcc/Floating-Types.html>
     UnsupportedFloat128,
-    /// The target has no decimal floating types: GCC provides them, in the
-    /// BID encoding, where its `--enable-decimal-float` default applies,
-    /// and bcc on the x86-64 Linux targets.
+    /// No decimal floating types: bcc provides them as GCC does, in the BID
+    /// encoding, under the GCC identity on the x86-64 Linux targets; Clang
+    /// has none on x86-64.
     /// C23: §6.2.5 paragraph 13, p. 39; PDF p. 52 (the types are
     /// conditional: `__STDC_IEC_60559_DFP__`, §6.10.10.4).
     UnsupportedDecimal,
@@ -2045,8 +2045,8 @@ impl SemanticErrorKind {
             ),
             | Self::UnsupportedDecimal => (
                 "decimal floating types are not supported on this target",
-                "C23 §6.2.5p12: the decimal floating types are optional; bcc provides them, as \
-                 GCC's BID encoding, on the x86-64 Linux targets",
+                "C23 §6.2.5p13: the decimal floating types are optional; bcc provides them, as \
+                 GCC's BID encoding, under the GCC identity on the x86-64 Linux targets",
             ),
             | Self::MixedDecimalOperands(other) => (
                 match other {

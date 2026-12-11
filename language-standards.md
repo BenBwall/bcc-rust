@@ -26,8 +26,14 @@ feature matrix, is implemented through the batch pipeline. These limits remain:
   diagnostic covers literal zero bounds (parenthesized too), and semantic
   analysis reports any other bound that folds to zero under the same
   extension policy.
-- Decimal type keywords parse, but the decimal floating suffixes `df`, `dd` and
-  `dl` and decimal values are not implemented.
+- The decimal floating types `_Decimal32`, `_Decimal64` and `_Decimal128`
+  exist only under the GCC identity on the x86-64 Linux targets, as GCC's BID
+  types; the Clang identity refuses them as Clang does, and the Windows and
+  WebAssembly targets refuse them by name. GCC's `__builtin_infd32`,
+  `__builtin_nand64` and their kin, `DEC_INFINITY`, `DEC_NAN` and the
+  `DECN_SNAN` macros, decimal debug information and `printf`'s decimal
+  conversions are missing (see
+  [Decimal floating types](#decimal-floating-types-2026-12-11)).
 - Integer constants are limited to 64-bit magnitudes, except `wb` and `uwb`
   constants, which reach `BITINT_MAXWIDTH`; larger magnitudes are diagnosed.
   Preprocessing expressions use a 64-bit intmax/uintmax model.
@@ -847,7 +853,7 @@ mode gate and policy diagnostics (`Imaginary` reports an unsupported type); a
 | C23Keywords | - | - | - | - | - | Y | Y | native | preprocessor/parser |
 | Attributes | - | - | - | - | - | Y | Y | extension | parser |
 | BitInt | - | - | - | - | - | Y | Y | extension | parser |
-| DecimalTypes | - | - | - | - | - | Y | Y | extension | parser |
+| DecimalTypes | - | - | - | - | - | Y | Y | extension | parser, sema, lowering, interpreter, LLVM, native |
 | EmptyInitializers | - | - | - | - | - | Y | Y | extension | parser |
 | EnumUnderlyingType | - | - | - | - | - | Y | Y | extension | parser |
 | AutoTypeInference | - | - | - | - | - | Y | Y | extension | parser |
@@ -2202,7 +2208,7 @@ frozen listing too.
 | `__BFLT16_*`, `__FLT128_*`, `__FLT16_*`, `__FLT32X_*`, `__FLT32_*`, `__FLT64X_*`, `__FLT64_*`, `__FLT_EVAL_METHOD_TS_18661_3__` | Interchange floating characteristics follow the types the identity provides (target/interchange_floats.rs). |
 | `__BITINT_MAXWIDTH__` | The widest _BitInt follows the compiler identity; defined beside the identity macros. |
 | `__DBL_IS_IEC_60559__`, `__FLT_IS_IEC_60559__`, `__LDBL_IS_IEC_60559__`, `__VERSION__` | Part of the GCC identity claim, written beside the identity macros. |
-| `__DEC128_*`, `__DEC32_*`, `__DEC64_*`, `__DECIMAL_BID_FORMAT__`, `__DEC_EVAL_METHOD__` | Decimal floating types are not implemented. |
+| `__DEC128_*`, `__DEC32_*`, `__DEC64_*`, `__DECIMAL_BID_FORMAT__`, `__DEC_EVAL_METHOD__` | Decimal floating characteristics follow the targets that have the types (target/interchange_floats.rs). |
 | `__FLT_EVAL_METHOD__`, `__GCC_IEC_559`, `__GCC_IEC_559_COMPLEX`, `__LONG_LONG_WIDTH__`, `__NO_INLINE__`, `__SCHAR_WIDTH__`, `__STDC_UTF_16__`, `__STDC_UTF_32__` | Follows the options and language mode; written by the GCC identity's macros. |
 | `__FXSR__`, `__GCC_CONSTRUCTIVE_SIZE`, `__GCC_DESTRUCTIVE_SIZE`, `__SEG_FS`, `__SEG_GS` | Vector/CPU intrinsics, inline assembly and address-space semantics are not implemented. |
 | `__GCC_HAVE_DWARF2_CFI_ASM` | DWARF CFI assembly and unwind code generation are not implemented. |
@@ -2526,6 +2532,76 @@ matches Clang in each.
 Separately, a scalar compound literal in a static initializer, such as
 `static double d = (double)((double){0x1p20});`, is refused as not
 constant for every type (also on `main`); GCC and Clang accept it.
+
+## Decimal floating types (2026-12-11)
+
+C23's decimal floating types, `_Decimal32`, `_Decimal64` and `_Decimal128`
+(§6.2.5 paragraph 13, p. 39; PDF p. 52), are a conditional feature
+(§6.10.10.4). bcc provides them as GCC does on x86-64 Linux, in the binary
+integer decimal (BID) encoding with libgcc's `__bid_*` routines, under the
+GCC identity on the `x86_64-unknown-linux-gnu` and `-musl` targets
+(`Target::decimal_types`). The keywords are `Feature::DecimalTypes`, an
+extension before C23 that `-pedantic` reports ("'_Decimal32' is a C23
+extension" and "'decimal floating constant' is a C23 extension", where GCC
+says "ISO C does not support decimal floating-point before C2X" and
+"decimal float constants are a C2X feature"); under the Clang identity
+they stay what the pinned Clang makes of them, an error ("GNU decimal type
+extension not supported"), and a `dd` constant an invalid suffix. The
+Windows and WebAssembly targets report "decimal floating types are not
+supported on this target": GCC's MinGW conventions for them are unverified,
+and neither compiler has them on WebAssembly. GCC defines no
+`__STDC_IEC_60559_DFP__`, and bcc defines none either.
+
+Types. Each is a real floating type of its own (`TypeKind::Decimal`, not a
+`Scalar`, whose floating types are binary), 4, 8 or 16 bytes with the same
+alignment. `sizeof`, `_Generic`, casts, `_Atomic` objects, arrays and
+members work as for the other scalar types. The usual arithmetic
+conversions (§6.3.1.8 paragraph 1, pp. 48-49; PDF pp. 61-62) take the
+wider decimal type and convert an integer operand to it; a standard
+floating, complex or vector operand beside a decimal one is an error
+("cannot mix operands of decimal floating and other floating types", with
+GCC's wording for complex and vector operands), as are `%`, shifts,
+bitwise operators and `~` on decimals, decimal bit-fields, array bounds,
+`switch` operands, conversions to and from pointers, and `_Complex`,
+`unsigned` or `long` with a decimal type. Assignment, initialization, casts
+and arguments convert between decimal and binary floating types, as GCC
+allows; no default argument promotion applies to a decimal type.
+
+Constants. A constant with the suffix `df`, `dd` or `dl` (or `DF`, `DD`,
+`DL`, not mixed in case; never on a hexadecimal constant, §6.4.4.3
+paragraphs 1-2) keeps its digits as its coefficient (§6.4.4.3 paragraph 7):
+`1.0dd` is 10 × 10^-1 and `1.00dd` 100 × 10^-2, rounded to nearest even
+past 7, 16 or 34 digits. A value beyond the greatest finite one becomes an
+infinity and a nonzero one that rounds to zero warns, as GCC warns
+(`-Woverflow`). GCC's predefined `__DEC32_MANT_DIG__` through
+`__DEC128_SUBNORMAL_MIN__`, `__DEC_EVAL_METHOD__` and
+`__DECIMAL_BID_FORMAT__` are predefined for the GCC identity on those
+targets, and `<float.h>` gives `DEC32_MANT_DIG` through `DEC128_MIN`,
+`DEC_EVAL_METHOD`, the `*_SUBNORMAL_MIN` and `*_TRUE_MIN` macros under the
+same conditions as GCC's header. `DEC_INFINITY`, `DEC_NAN` and the
+`DECN_SNAN` macros are missing, since bcc has none of GCC's decimal
+constant builtins (`__builtin_infd32`, `__builtin_nand64`, ...).
+
+Folding and code. Semantic analysis folds decimal constants (arithmetic,
+comparisons, conversions, static initializers) with `crate::decimal_float`,
+which computes what libgcc's routines compute bit for bit, and lowering
+calls those routines (see [middle-end.md](middle-end.md), "Decimal floating
+types"). A binary floating constant converted to a decimal type folds to
+the cohort member GCC's fold gives (`(_Decimal64)1.0` is `10E-1`), where
+libgcc's run-time conversion gives `1E0`; GCC itself gives the run-time
+member at `-O0` and the folded one once it propagates a variable's
+constant, and bcc folds wherever its value is a constant.
+
+Known differences from GCC. GCC folds `_Decimal32` arithmetic in
+`_Decimal32`, while libgcc, and bcc's folding, compute it in `_Decimal64`
+and round back, so a folded `_Decimal32` sum that rounds twice can differ
+from GCC's fold in its last digit; and GCC may commute the operands of `+`
+and `*`, which decides which of two NaN operands propagates. libgcc has no
+`__int128` conversions (`__bid_fixddti`, `__bid_floattidd`), so a program
+converting between `__int128` and a decimal type links with neither
+compiler, and the interpreter does not provide them.
+
+DFP_RESULTS
 
 ## GNU vectors and x86 SIMD resources (2026-10-09)
 

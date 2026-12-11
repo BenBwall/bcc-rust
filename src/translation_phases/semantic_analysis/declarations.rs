@@ -332,17 +332,6 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     self.work.push(Work::TypeName(name, false));
                     return;
                 }
-                // Clang parses the decimal types only to refuse them.
-                if matches!(
-                    extended,
-                    super::ExtendedType::Decimal32
-                        | super::ExtendedType::Decimal64
-                        | super::ExtendedType::Decimal128
-                ) && self.context.configuration.compiler_extensions()
-                    && self.context.configuration.compiler_identity().rules() == RuleSet::Clang
-                {
-                    self.compiler_refusal("GNU decimal type extension not supported", source);
-                }
                 let decimal = match *extended {
                     | super::ExtendedType::Decimal32 => Some(DecimalFormat::Decimal32),
                     | super::ExtendedType::Decimal64 => Some(DecimalFormat::Decimal64),
@@ -350,11 +339,23 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     | _ => None,
                 };
                 if let Some(format) = decimal {
-                    // C23 §6.2.5p12: the types are optional by target.
-                    let ty = if self.context.configuration.target().decimal_types() {
+                    // C23 §6.2.5p13: the types are conditional. Clang parses
+                    // them only to refuse them, in its own words under its
+                    // personality.
+                    let ty = if self.decimal_types() {
                         self.types.intern(TypeKind::Decimal(format))
                     } else {
-                        self.error(SemanticErrorKind::UnsupportedDecimal, source, None, None);
+                        if self.context.configuration.compiler_extensions()
+                            && self.context.configuration.compiler_identity().rules()
+                                == RuleSet::Clang
+                        {
+                            self.compiler_refusal(
+                                "GNU decimal type extension not supported",
+                                source,
+                            );
+                        } else {
+                            self.error(SemanticErrorKind::UnsupportedDecimal, source, None, None);
+                        }
                         self.types.unknown()
                     };
                     self.values.push(ty);
