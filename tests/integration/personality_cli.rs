@@ -2219,6 +2219,72 @@ mod tests {
         }
     }
 
+    /// `wb` and `uwb` before C23, which both compilers take, as they take
+    /// `_BitInt`: Clang warns by default under `-Wc23-extensions`, inside
+    /// `__extension__` too; GCC 14 only under `-pedantic`, and not inside
+    /// `__extension__` (GCC 15's gcc.dg/bitint-26.c and bitint-27.c).
+    #[test]
+    fn bit_precise_suffixes_before_c23_are_reported_as_each_compiler_does() {
+        let directory = Directory::new();
+        directory.write(
+            "b.c",
+            "int i = __extension__ 21wb;\n#if 0uwb == 0\nunsigned long long j = 0uwb + \
+             0x1WB;\n#endif\n",
+        );
+        let target = "--target=x86_64-unknown-linux-gnu";
+        let run = |mode: &str, args: &[&str]| {
+            let output = directory.bcc(
+                mode,
+                &[&[target, "-fsyntax-only", "b.c"][..], args].concat(),
+            );
+            (output.status.code(), stderr(&output))
+        };
+        let clang = "'_BitInt' suffix for literals is a C23 extension";
+        let gcc = "ISO C does not support literal 'wb' suffixes before C23";
+        for args in [&["-std=c11"][..], &["-std=gnu17", "-pedantic"]] {
+            let (status, text) = run("--clang-mode", args);
+            assert_eq!(status, Some(0), "{args:?}: {text}");
+            assert_eq!(
+                text.matches(&format!("warning: {clang} [-Wc23-extensions]"))
+                    .count(),
+                4,
+                "{args:?}: {text}"
+            );
+        }
+        let (status, text) = run("--clang-mode", &["-std=c11", "-pedantic-errors"]);
+        assert_eq!(status, Some(1), "{text}");
+        assert_eq!(
+            text.matches(&format!("error: {clang} [-Werror,-Wc23-extensions]"))
+                .count(),
+            4,
+            "{text}"
+        );
+        assert_eq!(run("--gcc-mode", &["-std=c11"]), (Some(0), String::new()));
+        let (status, text) = run("--gcc-mode", &["-std=c11", "-pedantic"]);
+        assert_eq!(status, Some(0), "{text}");
+        assert_eq!(
+            text.matches(&format!("warning: {gcc} [-Wpedantic]"))
+                .count(),
+            3,
+            "{text}"
+        );
+        assert!(!text.contains("b.c:1:"), "{text}");
+        let (status, text) = run("--gcc-mode", &["-std=c11", "-pedantic-errors"]);
+        assert_eq!(status, Some(1), "{text}");
+        assert_eq!(
+            text.matches(&format!("error: {gcc} [-Wpedantic]")).count(),
+            3,
+            "{text}"
+        );
+        for mode in ["--gcc-mode", "--clang-mode"] {
+            assert_eq!(
+                run(mode, &["-std=c23", "-pedantic-errors"]),
+                (Some(0), String::new()),
+                "{mode}"
+            );
+        }
+    }
+
     /// `ifunc`: a resolver chooses the definition when the program loads.
     #[cfg(target_os = "linux")]
     #[test]

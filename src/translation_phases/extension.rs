@@ -851,6 +851,17 @@ impl ToDiagnostic for ExtensionDiagnostic<'_> {
                 ExtensionGroup::Vla | ExtensionGroup::DeclarationAfterStatement,
                 FeatureOrigin::Standard(crate::configuration::CStandard::C99),
             ) => format_in!(arena, "ISO C90 forbids {} [{option}]", self.spelling),
+            // Each compiler's words for a bit-precise integer constant
+            // before C23 (GCC 14's `cpp_classify_number`, Clang's
+            // `ext_c23_bitint_suffix`).
+            | (F::Gcc, ..) if self.feature == Some(Feature::BitIntSuffixes) => format_in!(
+                arena,
+                "ISO C does not support literal 'wb' suffixes before C23 [{option}]"
+            ),
+            | (F::Clang, ..) if self.feature == Some(Feature::BitIntSuffixes) => format_in!(
+                arena,
+                "'_BitInt' suffix for literals is a C23 extension [{option}]"
+            ),
             | _ => format_in!(arena, "{self} [{option}]"),
         };
         let explanation = Explanation::new(arena, message).option_suffix();

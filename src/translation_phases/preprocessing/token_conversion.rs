@@ -1264,6 +1264,16 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
             .accepts(Feature::MsIntTypes)
             .then(|| microsoft_suffix(tail))
             .flatten();
+        // GCC and Clang take the suffixes before C23 too, as they take
+        // `_BitInt`; Clang warns by default, GCC under `-pedantic`.
+        // C23: §6.4.4.1 paragraph 1, p. 57; PDF p. 70.
+        if bit_precise {
+            self.context.report_extension_outside_pedantic(
+                Feature::BitIntSuffixes,
+                crate::translation_phases::parsing::BIT_INT_SUFFIX,
+                token.source_vectors,
+            );
+        }
         if did_overflow
             && bit_precise
             && representation == IntegerRepresentation::Target

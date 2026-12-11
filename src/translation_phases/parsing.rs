@@ -135,6 +135,7 @@ pub(crate) use syntax::ExternalDeclaration;
 #[cfg(test)]
 use syntax_log::SyntaxLog;
 use token_cursor::TokenCursor;
+pub(crate) use token_diagnostics::BIT_INT_SUFFIX;
 pub(crate) use translation_unit::{
     ParsedTranslationUnit,
     PreprocessedTranslationUnit,

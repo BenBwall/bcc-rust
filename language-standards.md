@@ -1509,6 +1509,10 @@ reads, an `e`, `E`, `p` or `P` right after a separator takes no sign, so
 `0x0'e-0xe` is `0x0'e`, `-`, `0xe`, as GCC and Clang lex it, while `0xe-0xe`
 and `1'2e+1` are one pp-number each. C23 binary constants,
 `wb`/`uwb` suffixes and C2y `0o`/`0O` octal prefixes convert to typed values.
+Before C23, `wb` and `uwb` are a reported C23 extension, as `_BitInt` is: under
+Clang's rules a warning by default (`'_BitInt' suffix for literals is a C23
+extension [-Wc23-extensions]`), under GCC's one `-pedantic` reports (`ISO C
+does not support literal 'wb' suffixes before C23 [-Wpedantic]`).
 Suffix recognition follows the mode gates for pasted tokens too. GNU binary
 constants before C23 report the C23 origin. GNU imaginary `i`/`j` suffixes keep
 the real component's precision and signedness, in either order with ordinary
