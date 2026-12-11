@@ -297,9 +297,10 @@ impl Decimal {
     /// the greatest finite value overflows to an infinity or to that value,
     /// as the direction says; one below the least exponent loses digits to
     /// it (a subnormal, or zero). An inexact result raises the inexact
-    /// flag, and the underflow flag too when the exact value is below the
-    /// least normal magnitude `10^emin` (tininess before rounding); an
-    /// overflow raises the overflow and inexact flags.
+    /// flag, and the underflow flag too when it is tiny after rounding: the
+    /// value rounded to `p` digits with an unbounded exponent is below the
+    /// least normal magnitude `10^emin`, as libgcc's `get_BID64` and its kin
+    /// decide it; an overflow raises the overflow and inexact flags.
     ///
     /// IEEE 754-2008: §4.3 (rounding-direction attributes), §7.4
     /// (overflow), §7.5 (underflow), §7.6 (inexact), §3.5.1 (cohorts and
@@ -326,7 +327,18 @@ impl Decimal {
         // `coefficient × 10^exponent` with `d` digits lies in
         // `[10^(d - 1 + exponent), 10^(d + exponent))`, and so does the true
         // value with its fraction of a unit.
-        let tiny = !coefficient.is_zero() && digits + exponent <= precision - 1 + least;
+        let boundary = precision - 1 + least;
+        let tiny = !coefficient.is_zero()
+            && digits + exponent <= boundary
+            && !(digits + exponent == boundary
+                && digits > precision
+                && Self::carries(
+                    coefficient,
+                    digits - precision,
+                    inexact,
+                    negative,
+                    environment,
+                ));
         let drop = if coefficient.is_zero() {
             0
         } else {
@@ -386,5 +398,36 @@ impl Decimal {
             });
         }
         Self::finite(format, negative, coefficient, exponent as i32)
+    }
+}
+
+impl Decimal {
+    /// Whether rounding `coefficient` to its leading digits, dropping
+    /// `drop` of them (and a nonzero tail when `inexact`), carries into a
+    /// new leading digit: the kept digits are all nines and the direction
+    /// adds a unit.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "`drop` is positive and below the coefficient's digit count."
+    )]
+    fn carries<const N: usize>(
+        mut coefficient: Natural<N>,
+        drop: i64,
+        inexact: bool,
+        negative: bool,
+        environment: &Environment,
+    ) -> bool {
+        let rest = coefficient.div_pow10((drop - 1) as u32) || inexact;
+        let digit = coefficient.div_small(10);
+        let kept = coefficient.digits();
+        let mut nines = coefficient;
+        nines.add_small(1);
+        nines.digits() > kept
+            && environment.rounding.increments(
+                negative,
+                Discarded::from_digit(digit, rest),
+                coefficient.is_odd(),
+            )
     }
 }

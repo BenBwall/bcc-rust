@@ -22,6 +22,7 @@ use super::{
     DecimalFormat,
     Environment,
     Flags,
+    Rounding,
     environment::Discarded,
     natural::{
         Long,
@@ -180,9 +181,14 @@ impl BinaryFormat {
 
     /// `magnitude × 2^exponent`, greater by less than one unit of
     /// `magnitude` when `inexact`, rounded once in `environment`'s
-    /// direction, raising the flags rounding raises: inexact, underflow
-    /// for an inexact result below the least normal magnitude (tininess
-    /// before rounding), and overflow.
+    /// direction, raising the flags rounding raises: inexact, overflow,
+    /// and underflow for an inexact result that is tiny after rounding, as
+    /// libgcc's `__bid64_to_binary32` and its kin decide it
+    /// (`bid_binarydecimal.c`): a subnormal result, or one rounded up to
+    /// the least normal magnitude that a bit more precision would have
+    /// left below it, which libgcc judges from the discarded bits alone (in
+    /// the nearest modes, below three quarters of a subnormal unit; rounding
+    /// away from zero, below half of one).
     /// IEEE 754-2008: §4.3, §7.4-§7.6.
     fn round(
         self,
@@ -196,9 +202,10 @@ impl BinaryFormat {
             return self.pack(negative, 0, 0);
         }
         let precision = self.precision();
-        // Below `2^(1 - bias)`, the least normal magnitude.
-        let tiny = i64::from(magnitude.bits()) + exponent <= 1 - i64::from(self.bias());
         let mut discarded = Discarded::Zero;
+        // Whether the discarded part is at least three quarters of a unit.
+        let mut three_quarters = false;
+        let mut incremented = false;
         // The exponent of the result's least significant bit.
         let mut unit = (i64::from(magnitude.bits()) - i64::from(precision) + exponent)
             .max(i64::from(self.least_exponent()));
@@ -207,6 +214,7 @@ impl BinaryFormat {
             let (half, rest) = match u32::try_from(shift) {
                 | Ok(shift) => {
                     let half = magnitude.bit(shift - 1);
+                    three_quarters = half && shift >= 2 && magnitude.bit(shift - 2);
                     let rest = inexact || magnitude.any_below(shift - 1);
                     _ = magnitude.shr(shift);
                     (half, rest)
@@ -222,12 +230,27 @@ impl BinaryFormat {
                 .increments(negative, discarded, magnitude.is_odd())
             {
                 magnitude.add_small(1);
+                incremented = true;
             }
         } else {
             debug_assert!(!inexact, "an inexact magnitude is longer than the format");
             magnitude.shl((-shift) as u32);
         }
         let mut significand = magnitude.low();
+        let tiny = if significand >> (precision - 1) == 0 {
+            true
+        } else if incremented
+            && significand == 1 << (precision - 1)
+            && unit == i64::from(self.least_exponent())
+        {
+            // Rounded up from below the least normal magnitude.
+            match environment.rounding {
+                | Rounding::NearestEven | Rounding::NearestAway => !three_quarters,
+                | _ => discarded == Discarded::BelowHalf,
+            }
+        } else {
+            false
+        };
         if significand >> precision != 0 {
             significand >>= 1;
             unit += 1;
@@ -614,10 +637,14 @@ impl Decimal {
                     && threshold.is_some_and(|threshold| {
                         exponent >= threshold - self.format.precision() as i32
                     });
-                return if overflow {
+                if !overflow {
+                    return binary.pack(negative, 0, 0);
+                }
+                environment.raise(Flags::OVERFLOW | Flags::INEXACT);
+                return if environment.rounding.overflows_to_infinity(negative) {
                     binary.infinity(negative)
                 } else {
-                    binary.pack(negative, 0, 0)
+                    binary.greatest(negative)
                 };
             },
             | Class::Finite {

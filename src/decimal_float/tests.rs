@@ -347,6 +347,255 @@ fn each_rounding_mode_rounds_and_raises_as_libgcc() {
     );
 }
 
+/// libgcc's results and flags (GCC 13.3) in each mode, as the harness
+/// prints them, for cases a review found and the sweep missed: tininess
+/// decided after rounding (a result that rounds up to the least normal
+/// magnitude raises no underflow; `decimal_float_rounding.c` too), in
+/// conversions to and from the binary formats, narrowing conversions and
+/// arithmetic; a non-canonical coefficient that overflows a binary
+/// format, which overflows in the mode's direction with the flags; and
+/// the `_Float16` conversion through binary32, which rounds this midpoint
+/// down where a single rounding would round it up.
+const LIBGCC_VECTORS: [(i32, &str, u128, u128, u128, u32); 50] = [
+    (0, "tob3264", 0x2C00_0000_0701_A97A, 0, 0x0080_0000, 0x20),
+    (
+        0,
+        "conv128to32",
+        0x2F72_0000_0000_0000_0000_0000_05F5_E0FB,
+        0,
+        0x000F_4240,
+        0x20,
+    ),
+    (0, "fromb6432", 0x2C35_5C20_74F4_E734, 0, 0x000F_4240, 0x20),
+    (0, "mul32", 0x600A_B75D, 0x3180_000B, 0x000F_4240, 0x20),
+    (
+        0,
+        "mul64",
+        0x00C0_0000_3B9A_C9FF,
+        0x30A0_0000_3B9A_CA01,
+        0x0003_8D7E_A4C6_8000,
+        0x20,
+    ),
+    (
+        0,
+        "mul128",
+        0x0022_0000_0000_0000_0DE0_B6B3_A763_FFFF,
+        0x3018_0000_0000_0000_0DE0_B6B3_A764_0001,
+        0x314D_C644_8D93_38C1_5B0A_0000_0000,
+        0x20,
+    ),
+    (0, "tob3232", 0x70BF_FFFF, 0, 0x7F80_0000, 0x28),
+    (
+        0,
+        "tob6464",
+        0x75E7_FFFF_FFFF_FFFF,
+        0,
+        0x7FF0_0000_0000_0000,
+        0x28,
+    ),
+    (0, "tob1664", 0x2FE3_8DF0_549B_18D1, 0, 0x3C00, 0x20),
+    (
+        0,
+        "div64",
+        0x6003_86F2_6FC0_FFFE,
+        0x6BFB_86F2_6FC0_FFFF,
+        0x0003_8D7E_A4C6_8000,
+        0x30,
+    ),
+    (1, "tob3264", 0x2C00_0000_0701_A97A, 0, 0x007F_FFFF, 0x30),
+    (
+        1,
+        "conv128to32",
+        0x2F72_0000_0000_0000_0000_0000_05F5_E0FB,
+        0,
+        0x000F_423F,
+        0x30,
+    ),
+    (1, "fromb6432", 0x2C35_5C20_74F4_E734, 0, 0x000F_423F, 0x30),
+    (1, "mul32", 0x600A_B75D, 0x3180_000B, 0x000F_423F, 0x30),
+    (
+        1,
+        "mul64",
+        0x00C0_0000_3B9A_C9FF,
+        0x30A0_0000_3B9A_CA01,
+        0x0003_8D7E_A4C6_7FFF,
+        0x30,
+    ),
+    (
+        1,
+        "mul128",
+        0x0022_0000_0000_0000_0DE0_B6B3_A763_FFFF,
+        0x3018_0000_0000_0000_0DE0_B6B3_A764_0001,
+        0x314D_C644_8D93_38C1_5B09_FFFF_FFFF,
+        0x30,
+    ),
+    (1, "tob3232", 0x70BF_FFFF, 0, 0x7F7F_FFFF, 0x28),
+    (
+        1,
+        "tob6464",
+        0x75E7_FFFF_FFFF_FFFF,
+        0,
+        0x7FEF_FFFF_FFFF_FFFF,
+        0x28,
+    ),
+    (1, "tob1664", 0x2FE3_8DF0_549B_18D1, 0, 0x3C00, 0x20),
+    (
+        1,
+        "div64",
+        0x6003_86F2_6FC0_FFFE,
+        0x6BFB_86F2_6FC0_FFFF,
+        0x0003_8D7E_A4C6_7FFF,
+        0x30,
+    ),
+    (2, "tob3264", 0x2C00_0000_0701_A97A, 0, 0x0080_0000, 0x20),
+    (
+        2,
+        "conv128to32",
+        0x2F72_0000_0000_0000_0000_0000_05F5_E0FB,
+        0,
+        0x000F_4240,
+        0x20,
+    ),
+    (2, "fromb6432", 0x2C35_5C20_74F4_E734, 0, 0x000F_4240, 0x20),
+    (2, "mul32", 0x600A_B75D, 0x3180_000B, 0x000F_4240, 0x20),
+    (
+        2,
+        "mul64",
+        0x00C0_0000_3B9A_C9FF,
+        0x30A0_0000_3B9A_CA01,
+        0x0003_8D7E_A4C6_8000,
+        0x20,
+    ),
+    (
+        2,
+        "mul128",
+        0x0022_0000_0000_0000_0DE0_B6B3_A763_FFFF,
+        0x3018_0000_0000_0000_0DE0_B6B3_A764_0001,
+        0x314D_C644_8D93_38C1_5B0A_0000_0000,
+        0x20,
+    ),
+    (2, "tob3232", 0x70BF_FFFF, 0, 0x7F80_0000, 0x28),
+    (
+        2,
+        "tob6464",
+        0x75E7_FFFF_FFFF_FFFF,
+        0,
+        0x7FF0_0000_0000_0000,
+        0x28,
+    ),
+    (2, "tob1664", 0x2FE3_8DF0_549B_18D1, 0, 0x3C01, 0x20),
+    (
+        2,
+        "div64",
+        0x6003_86F2_6FC0_FFFE,
+        0x6BFB_86F2_6FC0_FFFF,
+        0x0003_8D7E_A4C6_8000,
+        0x30,
+    ),
+    (3, "tob3264", 0x2C00_0000_0701_A97A, 0, 0x007F_FFFF, 0x30),
+    (
+        3,
+        "conv128to32",
+        0x2F72_0000_0000_0000_0000_0000_05F5_E0FB,
+        0,
+        0x000F_423F,
+        0x30,
+    ),
+    (3, "fromb6432", 0x2C35_5C20_74F4_E734, 0, 0x000F_423F, 0x30),
+    (3, "mul32", 0x600A_B75D, 0x3180_000B, 0x000F_423F, 0x30),
+    (
+        3,
+        "mul64",
+        0x00C0_0000_3B9A_C9FF,
+        0x30A0_0000_3B9A_CA01,
+        0x0003_8D7E_A4C6_7FFF,
+        0x30,
+    ),
+    (
+        3,
+        "mul128",
+        0x0022_0000_0000_0000_0DE0_B6B3_A763_FFFF,
+        0x3018_0000_0000_0000_0DE0_B6B3_A764_0001,
+        0x314D_C644_8D93_38C1_5B09_FFFF_FFFF,
+        0x30,
+    ),
+    (3, "tob3232", 0x70BF_FFFF, 0, 0x7F7F_FFFF, 0x28),
+    (
+        3,
+        "tob6464",
+        0x75E7_FFFF_FFFF_FFFF,
+        0,
+        0x7FEF_FFFF_FFFF_FFFF,
+        0x28,
+    ),
+    (3, "tob1664", 0x2FE3_8DF0_549B_18D1, 0, 0x3C00, 0x20),
+    (
+        3,
+        "div64",
+        0x6003_86F2_6FC0_FFFE,
+        0x6BFB_86F2_6FC0_FFFF,
+        0x0003_8D7E_A4C6_7FFF,
+        0x30,
+    ),
+    (4, "tob3264", 0x2C00_0000_0701_A97A, 0, 0x0080_0000, 0x20),
+    (
+        4,
+        "conv128to32",
+        0x2F72_0000_0000_0000_0000_0000_05F5_E0FB,
+        0,
+        0x000F_4240,
+        0x20,
+    ),
+    (4, "fromb6432", 0x2C35_5C20_74F4_E734, 0, 0x000F_4240, 0x20),
+    (4, "mul32", 0x600A_B75D, 0x3180_000B, 0x000F_4240, 0x20),
+    (
+        4,
+        "mul64",
+        0x00C0_0000_3B9A_C9FF,
+        0x30A0_0000_3B9A_CA01,
+        0x0003_8D7E_A4C6_8000,
+        0x20,
+    ),
+    (
+        4,
+        "mul128",
+        0x0022_0000_0000_0000_0DE0_B6B3_A763_FFFF,
+        0x3018_0000_0000_0000_0DE0_B6B3_A764_0001,
+        0x314D_C644_8D93_38C1_5B0A_0000_0000,
+        0x20,
+    ),
+    (4, "tob3232", 0x70BF_FFFF, 0, 0x7F80_0000, 0x28),
+    (
+        4,
+        "tob6464",
+        0x75E7_FFFF_FFFF_FFFF,
+        0,
+        0x7FF0_0000_0000_0000,
+        0x28,
+    ),
+    (4, "tob1664", 0x2FE3_8DF0_549B_18D1, 0, 0x3C00, 0x20),
+    (
+        4,
+        "div64",
+        0x6003_86F2_6FC0_FFFE,
+        0x6BFB_86F2_6FC0_FFFF,
+        0x0003_8D7E_A4C6_8000,
+        0x30,
+    ),
+];
+
+#[test]
+fn review_vectors_match_libgcc() {
+    for (mode, op, a, b, result, flags) in LIBGCC_VECTORS {
+        let rounding = Rounding::from_libgcc(mode).unwrap();
+        assert_eq!(
+            evaluate(op, a, b, rounding),
+            (result, Flags::from_bits(flags)),
+            "mode {mode} {op} {a:#x} {b:#x}"
+        );
+    }
+}
+
 /// What bcc's routines give for one line of the harness's output, and the
 /// flags they raise, in `rounding`.
 fn evaluate(op: &str, a: u128, b: u128, rounding: Rounding) -> (u128, Flags) {
@@ -435,8 +684,9 @@ fn evaluate_in(op: &str, a: u128, b: u128, environment: &mut Environment) -> u12
 }
 
 /// Compiles the harness with the host's GCC 13 ([`libgcc_13`]) and compares
-/// every directed case and a random sweep with bcc's routines, results and
-/// exception flags, in each of libgcc's five rounding modes. A host
+/// every directed case, a band of results near each least normal
+/// magnitude and a random sweep with bcc's routines, results and exception
+/// flags, in each of libgcc's five rounding modes. A host
 /// without one, or whose GCC has no decimal support, skips it.
 #[test]
 #[expect(
@@ -465,7 +715,11 @@ fn every_routine_matches_libgcc_bit_for_bit() {
     let mut mismatches = std::collections::BTreeMap::new();
     for (number, mode) in (0..).zip(["0", "1", "2", "3", "4"]) {
         let rounding = Rounding::from_libgcc(number).unwrap();
-        for arguments in [&["directed", mode][..], &["400", "11", mode]] {
+        for arguments in [
+            &["directed", mode][..],
+            &["tiny", mode],
+            &["400", "11", mode],
+        ] {
             let output = run_native(Command::new(&harness).args(arguments)).unwrap();
             assert!(output.status.success());
             for line in String::from_utf8(output.stdout).unwrap().lines() {

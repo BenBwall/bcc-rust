@@ -57,6 +57,13 @@ static void binary(const char *what, double x) {
   flags();
 }
 
+static void half(const char *what, _Float16 x) {
+  unsigned short bits;
+  memcpy(&bits, &x, sizeof bits);
+  printf("  %-12s %04x", what, bits);
+  flags();
+}
+
 static void single(const char *what, float x) {
   unsigned bits;
   memcpy(&bits, &x, sizeof bits);
@@ -83,7 +90,17 @@ volatile _Decimal128 one128 = 1.DL, three128 = 3.DL, half128 = 0.5DL,
 volatile int int_tie = 12345675, int_long = 123456789;
 volatile long long long_tie = 12345678901234565LL;
 volatile double tenth = 0.1, negative_tenth = -0.1, minute = 1e-100,
-                vast = 1e300;
+                vast = 1e300, below95 = 9.99999995e-96;
+/* Just below the least normal magnitudes: libgcc decides tininess after
+   rounding, so a result rounding up to the least normal value raises no
+   underflow. */
+volatile _Decimal64 below_float = 1.17549434e-38DD,
+                    product64 = 999999999e-392DD, factor64 = 1.000000001DD;
+volatile _Decimal128 below32 = 9.9999995e-96DL;
+volatile _Decimal32 product32 = 9090909e-101DF, factor32 = 0.11DF;
+/* Midway between two _Float16 values by a hair: libgcc converts through
+   float, which rounds it to the midpoint, and then to even. */
+volatile _Decimal64 half_tie = 1.000488281250001DD;
 
 static void run(int mode) {
   __dfp_set_round(mode);
@@ -136,6 +153,12 @@ static void run(int mode) {
   d32("1e-100->32", minute);
   d32("1e300->32", vast);
   d128("1e300->128", vast);
+  single("tiny->float", below_float);
+  d32("tiny 128->32", below32);
+  d32("tiny dbl->32", below95);
+  d32("tiny mul32", product32 * factor32);
+  d64("tiny mul64", product64 * factor64);
+  half("tie->f16", half_tie);
 }
 
 int main(void) {
