@@ -4814,6 +4814,24 @@ that verifies and computes the wrong value; debug builds record every
 decimal operand's value (`decimal_carriers`) and `fcmp`, `fadd` through
 `frem`, `fpext`, `fptrunc`, `fptosi` and `fptoui` panic on one.
 
+GCC's decimal builtins (2026-12-11; `lowering/builtins/decimal.rs`) read
+the encoding: the value is stored and the word holding the sign and the
+combination field loaded (the high word of a `_Decimal128`), and the six
+bits below the sign tell an infinity (`11110x`), a quiet NaN (`111110`) and
+a signaling one (`111111`). `isnan`, `isinf`, `isinf_sign`, `isfinite`,
+`issignaling`, `signbit` and `fabs` are bit operations on it; GCC 13 calls
+`__bid_unordsd2` for `isnan` and libgcc's `isinfd32` for
+`__builtin_isinfd32`, which give the same answers. `isnormal` and
+`fpclassify`, which GCC 13 cannot compile for a decimal operand, also call
+`__bid_nesd2` against zero and `__bid_ltsd2` of the magnitude against
+`10^emin`. `signbit` gives what GCC's code gives: the sign bit in place for
+a `_Decimal32` (`INT_MIN`), 1 for the wider formats.
+
+A `__builtin_tgmath` call reaches lowering as an ordinary call of the
+function it selected, with the arguments past the functions
+(`CallFacts::selected`); the call's own operand count is that of its
+retained arguments, not its syntax.
+
 The carrier types make the calling convention GCC's without ABI changes:
 the x86-64 psABI classes `_Decimal32` and `_Decimal64` SSE and `_Decimal128`
 SSE then SSEUP, as it classes `float`, `double` and `__float128` (§3.2.3),
