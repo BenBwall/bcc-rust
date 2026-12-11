@@ -15,6 +15,8 @@
 //! every load: [`WriteLog`] keeps, for each kind of write and for each byte
 //! of each object written, the last write of it, and the alias rules of
 //! [`AliasCheck::may_alias`] say which of those a location has to ask for.
+//! Only a load with a fact to check asks, so the index is built when the
+//! first one does, and a function without loads keeps no facts at all.
 //! This is an IR transformation; no C type-based alias assumptions are used.
 
 use rustc_hash::FxBuildHasher;
@@ -65,6 +67,9 @@ pub(super) struct MemoryFacts<'s, 'm, 'ir> {
     /// instruction is numbered after everything its address is computed from,
     /// so what is remembered for a numbered instruction's address stays true.
     origins: Addresses<'s>,
+    /// Whether the function has a non-volatile load. Only such a load reads
+    /// a fact or the write log, so without one nothing is recorded.
+    reads:   bool,
 }
 
 impl<'s, 'm, 'ir> MemoryFacts<'s, 'm, 'ir> {
@@ -76,6 +81,9 @@ impl<'s, 'm, 'ir> MemoryFacts<'s, 'm, 'ir> {
         inst: Inst,
         report: &mut OptimizationReport,
     ) -> bool {
+        if !self.reads {
+            return false;
+        }
         let data = *draft.inst(inst);
         let write = memory_write(draft, data, |addr| self.origins.origin(draft, addr));
         self.log(write);
@@ -175,6 +183,9 @@ impl<'s, 'm, 'ir> MemoryFacts<'s, 'm, 'ir> {
     /// barrier when the region is unknown. A fact from the dominator then
     /// survives exactly when no write on any incoming path may alias it.
     pub(super) fn join(&mut self, draft: &Draft<'_, '_>, region: Option<&[Block]>) {
+        if !self.reads {
+            return;
+        }
         let Some(region) = region else {
             self.barrier();
             return;
@@ -183,14 +194,18 @@ impl<'s, 'm, 'ir> MemoryFacts<'s, 'm, 'ir> {
             for &inst in &draft.block(block).insts {
                 if !draft.is_removed(inst) {
                     // The region's blocks may be numbered later, when their
-                    // addresses may have changed: nothing is remembered.
+                    // addresses may have changed: an origin is remembered
+                    // for this scan only, in which the draft stays as it is,
+                    // so that a pointer the region steps `n` times is not
+                    // followed back from each of its `n` stores.
                     let write = memory_write(draft, *draft.inst(inst), |addr| {
-                        self.origins.peek(draft, addr)
+                        self.origins.origin_in_scan(draft, addr)
                     });
                     self.log(write);
                 }
             }
         }
+        self.origins.end_scan();
     }
 
     fn remember(&mut self, key: Key, value: Value) {
@@ -211,8 +226,21 @@ impl<'s, 'm, 'ir> MemoryFacts<'s, 'm, 'ir> {
             writes:  WriteLog::new(draft.scratch),
             aliases: AliasCheck::compute(draft, module),
             origins: Addresses::new(draft, true, draft.scratch),
+            reads:   has_loads(draft),
         }
     }
+}
+
+/// Whether a live block of the function has a non-volatile load, the only
+/// instruction [`MemoryFacts::number`] reads a fact for.
+fn has_loads(draft: &Draft<'_, '_>) -> bool {
+    draft.alive_blocks().any(|block| {
+        draft.block(block).insts.iter().any(|&inst| {
+            !draft.is_removed(inst)
+                && matches!(draft.inst(inst), InstData::Load { .. })
+                && !draft.inst(inst).flags().contains(InstFlags::VOLATILE)
+        })
+    })
 }
 
 /// What one instruction may write, as GVN sees it.
@@ -293,6 +321,12 @@ fn memory_write(
 /// - both are in one object and the extent of either is unknown: `last` also
 ///   maps each object to its last write and to its last write of unknown
 ///   extent.
+///
+/// `last` has an entry for every byte written, which for a function of many
+/// wide stores is several times the log. It is filled when the first
+/// question is asked ([`WriteLog::written_since`]) and kept up from then on:
+/// a log nothing asks about, or a path left before anything does, costs the
+/// log alone.
 struct WriteLog<'s> {
     writes:    ArenaVec<'s, Option<Location>>,
     /// The summary of the log up to and including each write.
@@ -303,6 +337,9 @@ struct WriteLog<'s> {
     /// this list before each write.
     undo:      ArenaVec<'s, (Extent, Option<usize>)>,
     marks:     ArenaVec<'s, usize>,
+    /// Whether `last`, `undo` and `marks` cover the log; they are empty
+    /// until then.
+    indexed:   bool,
 }
 
 /// One more than the index of the last write of each kind in a prefix of
@@ -338,6 +375,7 @@ impl<'s> WriteLog<'s> {
             last:      ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             undo:      ArenaVec::new_in(scratch),
             marks:     ArenaVec::new_in(scratch),
+            indexed:   false,
         }
     }
 
@@ -346,13 +384,19 @@ impl<'s> WriteLog<'s> {
     }
 
     /// Whether a write logged at `generation` or later is a barrier or may
-    /// alias `location`.
+    /// alias `location`. The first call files the log so far in the index.
     fn written_since(
-        &self,
+        &mut self,
         generation: usize,
         location: Location,
         aliases: &AliasCheck<'_, '_, '_>,
     ) -> bool {
+        if !self.indexed {
+            self.indexed = true;
+            for index in 0..self.writes.len() {
+                self.index(self.writes[index], index + 1, aliases);
+            }
+        }
         let written = self.last_alias(location, aliases) > generation;
         // The index must agree with the alias rules it restates; a short
         // stretch of the log is cheap to read as well.
@@ -401,36 +445,46 @@ impl<'s> WriteLog<'s> {
     fn push(&mut self, write: Option<Location>, aliases: &AliasCheck<'_, '_, '_>) {
         let end = self.writes.len() + 1;
         let mut summary = self.summaries.last().copied().unwrap_or_default();
-        self.marks.push(self.undo.len());
         match write.map(|location| aliases.canonical(location)) {
             | None => summary.barrier = end,
-            | Some(location) => {
-                match location.base {
-                    | Base::Stack(slot) =>
-                        if aliases.escaped[slot.index()] {
-                            summary.escaped_slot = end;
-                        },
-                    | Base::Global(_) => summary.global = end,
-                    | Base::Other(pointer) => {
-                        if summary.opaque_base != Some(pointer) {
-                            summary.opaque_distinct = summary.opaque;
-                            summary.opaque_base = Some(pointer);
-                        }
-                        summary.opaque = end;
+            | Some(location) => match location.base {
+                | Base::Stack(slot) =>
+                    if aliases.escaped[slot.index()] {
+                        summary.escaped_slot = end;
                     },
-                }
-                self.set_last(Extent::Any(location.base), end);
-                match location.bytes() {
-                    | Some(bytes) =>
-                        for offset in bytes {
-                            self.set_last(Extent::Byte(location.base, offset), end);
-                        },
-                    | None => self.set_last(Extent::Unknown(location.base), end),
-                }
+                | Base::Global(_) => summary.global = end,
+                | Base::Other(pointer) => {
+                    if summary.opaque_base != Some(pointer) {
+                        summary.opaque_distinct = summary.opaque;
+                        summary.opaque_base = Some(pointer);
+                    }
+                    summary.opaque = end;
+                },
             },
+        }
+        if self.indexed {
+            self.index(write, end, aliases);
         }
         self.writes.push(write);
         self.summaries.push(summary);
+    }
+
+    /// Files the write that is number `end` of the log, counted from one,
+    /// in `last`. The writes are filed in the order of the log.
+    fn index(&mut self, write: Option<Location>, end: usize, aliases: &AliasCheck<'_, '_, '_>) {
+        debug_assert_eq!(self.marks.len() + 1, end, "the writes before are filed");
+        self.marks.push(self.undo.len());
+        let Some(location) = write.map(|location| aliases.canonical(location)) else {
+            return;
+        };
+        self.set_last(Extent::Any(location.base), end);
+        match location.bytes() {
+            | Some(bytes) =>
+                for offset in bytes {
+                    self.set_last(Extent::Byte(location.base, offset), end);
+                },
+            | None => self.set_last(Extent::Unknown(location.base), end),
+        }
     }
 
     fn set_last(&mut self, extent: Extent, end: usize) {
@@ -440,18 +494,17 @@ impl<'s> WriteLog<'s> {
 
     /// Forgets the writes from `generation` on.
     fn truncate(&mut self, generation: usize) {
-        let Some(&mark) = self.marks.get(generation) else {
-            return;
-        };
-        while self.undo.len() > mark {
-            let (extent, previous) = self.undo.pop().expect("the write has an undo entry");
-            if let Some(previous) = previous {
-                _ = self.last.insert(extent, previous);
-            } else {
-                _ = self.last.remove(&extent);
+        if let Some(&mark) = self.marks.get(generation) {
+            while self.undo.len() > mark {
+                let (extent, previous) = self.undo.pop().expect("the write has an undo entry");
+                if let Some(previous) = previous {
+                    _ = self.last.insert(extent, previous);
+                } else {
+                    _ = self.last.remove(&extent);
+                }
             }
+            self.marks.truncate(generation);
         }
-        self.marks.truncate(generation);
         self.writes.truncate(generation);
         self.summaries.truncate(generation);
     }

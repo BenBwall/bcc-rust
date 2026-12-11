@@ -1569,13 +1569,19 @@ passes keep to this by working per item only on what the item touches:
   the instructions it adds once, when all components are rewritten
   (`sroa/place.rs`). `promote` visits, for a slot, only the blocks that access
   it, the joins that get a parameter and the sources of their edges, in
-  preorder of the dominator tree.
+  preorder of the dominator tree, and passes a value on the edges into those
+  joins alone, found in an index of incoming edges, so a wide `switch` is not
+  read for every slot.
 - `optimizer/addresses.rs` remembers where each pointer's chain of `ptr_add`s
   starts, for `sroa` and `gvn`, so a pointer stepped `n` times is followed
-  once. GVN's write log (`memory.rs`) indexes the last write of each kind and
-  of each byte of each object, so a load does not read the log back to its
-  fact.
-- `licm` walks the blocks whose innermost loop is the loop at hand; `sccp`
+  once. Entering a join or loop header, GVN remembers the origins of the
+  region's addresses for that scan only, so a loop body that steps a pointer
+  `n` times is followed once there too. GVN's write log (`memory.rs`) indexes
+  the last write of each kind and of each byte of each object, so a load does
+  not read the log back to its fact; the index of bytes is filled when the
+  first load asks, and a function without loads keeps no memory facts.
+- `licm` walks the blocks whose innermost loop is the loop at hand and finds
+  the `indirect_br`s that enter a loop in a table by target; `sccp`
   revisits one parameter when one edge argument drops; `sccp` and `dce` drop
   the dead parameters of a block together; `known-bits` finds a block's edge
   from a `switch` in a table; and `combine`, `known-bits` and `sccp` queue the
