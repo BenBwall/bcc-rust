@@ -163,6 +163,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         };
         self.work.push(Work::Qualify(q, source));
         if let S::Extended(syntax @ super::ExtendedType::Typeof { operand, .. }) = spec {
+            self.note_operand_start(std::ptr::from_ref(syntax).addr());
             self.enter_reference_context(Some(syntax));
             self.work.push(Work::TypeofDone(syntax));
             self.work.push(Work::Unevaluated(false));

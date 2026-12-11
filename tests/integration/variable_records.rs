@@ -123,6 +123,58 @@ mod tests {
         );
     }
 
+    /// Records whose definition no evaluation reaches are laid out before
+    /// the statement or declaration around them, and a type name in a
+    /// member's type gives the record its bounds, as GCC does.
+    /// `tests/fixtures/programs/variable_record_layouts.c` says what GCC 13
+    /// prints.
+    #[test]
+    fn unevaluated_records_are_laid_out_as_gcc_lays_them_out() {
+        run_everywhere(
+            "variable_record_layouts.c",
+            concat!(
+                "typeof member 1\ntypeof member order 123\ntypeof member array 1234\n",
+                "typeof pointer member 23\nnested typeof member 12\ntypedef member 1\n",
+                "sizeof pointer 1\nsizeof cast 1\nsizeof pointer to array 1\nalignof 1\n",
+                "typeof sizeof 1\nnested sizeof pointer 12\nprototype 1\n",
+                "prototype reads a local 3\nprototype in a member 134\nnot reached 0\n0 1\n",
+            ),
+        );
+    }
+
+    /// A record in a prototype's parameter whose bound reads one of that
+    /// prototype's parameters would be laid out where the parameter has no
+    /// value (GCC reads an indeterminate one), so bcc refuses it by name.
+    #[test]
+    fn a_prototype_record_reading_its_parameters_is_refused() {
+        let input = temporary("prototype.c");
+        std::fs::write(
+            &input,
+            "int m(int);\nint main(void) {\n    void f(int n, struct { char a[m(n)]; } *p);\n    \
+             return 0;\n}\n",
+        )
+        .unwrap();
+        for mode in [&["--interpret"][..], &["--emit=ir"]] {
+            let output = bcc(&[
+                &[
+                    GCC,
+                    "--target=x86_64-unknown-linux-gnu",
+                    input.to_str().unwrap(),
+                ][..],
+                mode,
+            ]
+            .concat());
+            let stderr = text(&output.stderr);
+            assert!(!output.status.success(), "{mode:?}: {stderr}");
+            assert!(
+                stderr.contains("in a prototype's parameter whose size reads a parameter"),
+                "{mode:?}: {stderr}"
+            );
+            assert!(!stderr.contains("internal error"), "{mode:?}: {stderr}");
+        }
+        std::fs::remove_file(input).unwrap();
+    }
+
     /// Runs the program `fixture` on every back end, expecting `expected`.
     fn run_everywhere(fixture: &str, expected: &str) {
         if !cfg!(all(target_arch = "x86_64", target_os = "linux")) {

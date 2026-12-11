@@ -146,6 +146,11 @@ pub(crate) enum Construct {
     /// that lowering does not implement. GNU extension: GCC manual,
     /// "Variable Length".
     VariableSizeRecord,
+    /// A GNU record with a member of variable size, defined in a
+    /// prototype's parameter, whose bound reads one of the prototype's
+    /// parameters: GCC lays it out where the prototype is, reading a
+    /// parameter that has no value there.
+    PrototypeRecordLayout,
     /// A vector of 32 bytes or more by value in a function other objects can
     /// reach, where an option or attribute bcc ignores changes its convention.
     ForeignVectorAbi,
@@ -294,6 +299,9 @@ impl Construct {
             | Self::VariableLengthArray => "variable length arrays",
             | Self::VariableSizeRecord =>
                 "this use of a structure or union with a member of variable size",
+            | Self::PrototypeRecordLayout =>
+                "a structure or union with a member of variable size in a prototype's parameter \
+                 whose size reads a parameter of that prototype",
             | Self::ForeignVectorAbi =>
                 "passing a vector of 32 bytes or more by value to or from another object when a \
                  target attribute, or a -march= or -m option that bcc ignores, changes how it \

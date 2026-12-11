@@ -179,6 +179,7 @@ pub(crate) use results::{
     FlexibleArray,
     FunctionRecord,
     Linkage,
+    RecordLayouts,
     RetainedEnumerator,
     Scope,
     ScopeKind,
@@ -381,6 +382,7 @@ pub(crate) fn analyze<'tu>(
         type_name_indices: analyzer.retained_type_names,
         declaration_sites: analyzer.declaration_sites,
         definition_bounds: analyzer.definition_bounds,
+        hoisted_layouts: analyzer.layouts.hoisted,
         size_query_sites: analyzer.size_query_sites,
         tag_declarations: analyzer.tag_declarations.leak(),
         wide_integers: analyzer.wide.into_values(),
@@ -464,6 +466,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     return;
                 }
                 self.taint(d.recovered);
+                self.begin_layout_target(std::ptr::from_ref(d).addr());
                 self.enter_extension_declaration(d.declaration_specifiers);
                 self.validate_declaration_list_item(d);
                 self.report_empty_declaration(d);
@@ -634,6 +637,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 }
                 self.implicit_return_type(f);
                 self.prepare_function(f);
+                self.begin_definition_layouts();
                 self.work
                     .push(Work::FunctionBase(f, self.types.runtime_bounds.len()));
                 _ = self.misplaced_inference(
@@ -651,6 +655,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             },
             | Work::FunctionBody(f, bound_start) => {
                 let ty = self.take_type();
+                self.end_definition_layouts();
                 // GNU: a nested function's own type may be variably
                 // modified; its definer evaluates the bounds written in its
                 // result and specifiers where the definition is, as GCC
@@ -911,6 +916,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 }
             },
             | Work::TypeofDone(syntax) => self.finish_typeof(syntax),
+            | Work::EndLayoutTarget => self.end_layout_target(),
             | Work::VectorAttributes(chain, site) => {
                 self.work.push(Work::VectorAttributesDone(chain, site));
                 self.attribute_chain_operands(chain);
@@ -1100,8 +1106,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         );
                     }
                     // GNU: the expression the type name is in lays out a
-                    // record it defines where it is evaluated.
+                    // record it defines where it is evaluated, unless the
+                    // type name is part of a member's type.
                     self.claim_member_bounds(member_start);
+                    self.return_member_bounds(bounds, member_start, bound_start, ty);
                 },
             | Work::Declarator(d, base, parameter, fold_bounds) => {
                 self.check_declarator_attributes(d);
@@ -1364,7 +1372,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 // GNU: a record a parameter's type defines is laid out on
                 // entry, with the parameter, so the bounds of its members
                 // are the parameter's, not the function definition's, whose
-                // definer could not see the parameters.
+                // definer could not see the parameters. A prototype's
+                // parameter is never entered.
+                self.parameter_layouts(member_start, bound_start);
                 self.claim_member_bounds(member_start);
                 let array_minimum = if let TypeKind::Array(_, bound) = self.types.nodes[ty.index] {
                     p.declarator
@@ -2362,6 +2372,9 @@ enum Work<'tu, 's> {
     SizeofDone(bool, SourceVectors),
     Atomic(SourceVectors),
     TypeofDone(&'tu ExtendedType<'tu>),
+    /// The statement or declaration that takes unevaluated record layouts
+    /// ends (`bound_sites.rs`).
+    EndLayoutTarget,
 }
 
 struct Analyzer<'a, 'tu, 's> {
@@ -2503,6 +2516,8 @@ struct Analyzer<'a, 'tu, 's> {
     /// declaration or type name that defines the record evaluates them, as
     /// GCC does (GNU).
     member_bounds:            ArenaVec<'s, usize>,
+    /// Record layouts no evaluation reaches (GNU; `bound_sites.rs`).
+    layouts:                  bound_sites::UnevaluatedLayouts<'tu, 's>,
     /// The scope each runtime bound is written in, by bound index.
     bound_scopes:             ArenaVec<'s, usize>,
     integer_models:           ArenaMap<'s, usize, Option<(u32, bool)>>,

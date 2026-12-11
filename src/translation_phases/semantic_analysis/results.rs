@@ -79,6 +79,7 @@ pub(crate) struct SemanticTranslationUnit<'tu> {
     pub(super) type_name_indices:       ArenaMap<'tu, usize, super::TypeNameId>,
     pub(super) declaration_sites:       ArenaMap<'tu, usize, BoundSiteFacts<'tu>>,
     pub(super) definition_bounds:       ArenaMap<'tu, usize, &'tu [usize]>,
+    pub(super) hoisted_layouts:         ArenaMap<'tu, usize, RecordLayouts<'tu>>,
     pub(super) size_query_sites:        ArenaMap<'tu, usize, super::SizeQueryFacts<'tu>>,
     /// Typed results in child-before-parent order; an expression's ordinal
     /// is its index here.
@@ -150,6 +151,19 @@ pub(crate) struct BoundSiteFacts<'tu> {
     /// New runtime-bound identities at this written site, in type order.
     pub(crate) bounds:              &'tu [usize],
     pub(crate) operand_evaluations: &'tu [&'tu Expression<'tu>],
+}
+
+/// The record layouts a statement or declaration runs before itself: the
+/// member bounds of records with members of variable size it defines in an
+/// operand no evaluation reaches (a constant `sizeof`, `_Alignof`, a `typeof`
+/// that is not variably modified, a prototype's parameter), which GCC lays
+/// out there all the same. `Refused` names a bound that reads a prototype's
+/// parameter, which has no value there.
+/// GNU extension: GCC manual, "Variable Length".
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum RecordLayouts<'tu> {
+    Evaluate(&'tu [usize]),
+    Refused(crate::translation_phases::SourceVectors),
 }
 
 /// The flexible array member a static object's initializer leaves with
@@ -355,6 +369,14 @@ impl<'tu> SemanticTranslationUnit<'tu> {
             .get(&std::ptr::from_ref(definition).addr())
             .copied()
             .unwrap_or_default()
+    }
+
+    /// The layouts of records with members of variable size that the
+    /// statement or declaration at `syntax` (its address) defines where no
+    /// evaluation reaches them, which run before it (GNU;
+    /// [`RecordLayouts`]).
+    pub(crate) fn hoisted_layouts(&self, syntax: usize) -> Option<RecordLayouts<'tu>> {
+        self.hoisted_layouts.get(&syntax).copied()
     }
 
     /// Identity-indexed type-site execution; provenance is not a binding join.

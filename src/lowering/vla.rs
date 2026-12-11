@@ -73,6 +73,29 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         Ok(())
     }
 
+    /// The layouts of GNU records with members of variable size that the
+    /// statement or declaration at `syntax` (its address) defines where no
+    /// evaluation reaches them, which GCC runs before it; one whose bound
+    /// reads a prototype's parameter is refused by name.
+    /// GNU extension: GCC manual, "Variable Length".
+    pub(super) fn prepare_hoisted_layouts(
+        &mut self,
+        syntax: usize,
+        tasks: &mut ArenaVec<'_, Task<'tu>>,
+        source: SourceVectors,
+    ) -> Result<(), LoweringError> {
+        use crate::translation_phases::semantic_analysis::RecordLayouts;
+        match self.unit.sema.hoisted_layouts(syntax) {
+            | None => Ok(()),
+            | Some(RecordLayouts::Evaluate(bounds)) =>
+                self.prepare_bound_tasks(bounds, tasks, source),
+            | Some(RecordLayouts::Refused(at)) => Err(LoweringError::unsupported(
+                super::Construct::PrototypeRecordLayout,
+                at,
+            )),
+        }
+    }
+
     pub(super) fn prepare_bound_tasks(
         &mut self,
         bounds: &[usize],
