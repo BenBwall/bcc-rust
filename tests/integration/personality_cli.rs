@@ -2366,6 +2366,36 @@ mod tests {
         );
     }
 
+    /// `__need_unreachable` asks Clang's `<stddef.h>` for `unreachable`
+    /// alone; GCC's knows no such request, so it gives the whole header and
+    /// leaves the macro defined.
+    #[test]
+    fn only_clang_s_stddef_takes_a_need_unreachable_request() {
+        let directory = Directory::new();
+        directory.write(
+            "n.c",
+            "#define __need_unreachable\n#include <stddef.h>\n#ifdef \
+             offsetof\nfull\n#endif\n#ifdef __need_unreachable\nkept\n#endif\n#ifdef \
+             unreachable\nunreachable\n#endif\n",
+        );
+        let target = "--target=x86_64-unknown-linux-gnu";
+        for (mode, standard, expected) in [
+            ("--gcc-mode", "-std=c17", &["full", "kept"][..]),
+            ("--gcc-mode", "-std=c2x", &["full", "kept", "unreachable"]),
+            ("--clang-mode", "-std=c17", &["unreachable"]),
+            ("--clang-mode", "-std=c2x", &["unreachable"]),
+        ] {
+            let output = directory.bcc(mode, &[target, standard, "-E", "-P", "n.c"]);
+            succeeds(&output);
+            let text = stdout(&output);
+            let lines: Vec<_> = text
+                .lines()
+                .filter(|line| ["full", "kept", "unreachable"].contains(line))
+                .collect();
+            assert_eq!(lines, expected, "{mode} {standard}: {text}");
+        }
+    }
+
     /// An alias of an `ifunc`, directly or through another alias, weak or
     /// not, is another name for the indirect function: GCC and Clang emit
     /// it as one more `STT_GNU_IFUNC` symbol with the resolver's address,
