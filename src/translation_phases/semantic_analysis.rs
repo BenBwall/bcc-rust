@@ -1021,7 +1021,13 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     self.values.push(site.ty);
                     return;
                 }
-                self.work.push(Work::TypeNameBase(name, fold_bounds));
+                // A record the specifiers define writes its members' bounds
+                // before the declarator's.
+                self.work.push(Work::TypeNameBase(
+                    name,
+                    fold_bounds,
+                    self.types.runtime_bounds.len(),
+                ));
                 _ = self.misplaced_inference(
                     name.declaration_specifiers.type_specifiers,
                     inference::InferenceFault::NotAllowedHere,
@@ -1029,10 +1035,13 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 );
                 self.spec(name.declaration_specifiers, false);
             },
-            | Work::TypeNameBase(name, fold_bounds) => {
+            | Work::TypeNameBase(name, fold_bounds, member_start) => {
                 let base = self.take_type();
-                self.work
-                    .push(Work::TypeNameDone(name, self.types.runtime_bounds.len()));
+                self.work.push(Work::TypeNameDone(
+                    name,
+                    self.types.runtime_bounds.len(),
+                    member_start,
+                ));
                 self.reject_standard_alignment(name.declaration_specifiers.extensions);
                 self.work.push(Work::DeclaredAlignment(DeclaredAlignment {
                     extensions: name.declaration_specifiers.extensions,
@@ -1049,7 +1058,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     self.values.push(base);
                 }
             },
-            | Work::TypeNameDone(name, bound_start) =>
+            | Work::TypeNameDone(name, bound_start, member_start) =>
                 if let Some(&ty) = self.values.last() {
                     if self.context.configuration.target() == crate::target::Target::WindowsMsvc {
                         let written = self
@@ -1062,6 +1071,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     let bounds = self.site_bounds(
                         ty,
                         bound_start,
+                        member_start,
                         name.declaration_specifiers.type_specifiers,
                     );
                     self.record_bound_origins(
@@ -1081,6 +1091,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                                 bounds: self.site_bounds(
                                     ty,
                                     bound_start,
+                                    member_start,
                                     name.declaration_specifiers.type_specifiers,
                                 ),
                                 ty,
@@ -1088,6 +1099,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                             },
                         );
                     }
+                    // GNU: the expression the type name is in lays out a
+                    // record it defines where it is evaluated.
+                    self.claim_member_bounds(member_start);
                 },
             | Work::Declarator(d, base, parameter, fold_bounds) => {
                 self.check_declarator_attributes(d);
@@ -1259,6 +1273,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         p,
                         params,
                         std::ptr::from_ref(&list.as_slice()[index]).addr(),
+                        self.types.runtime_bounds.len(),
                     ));
                     self.implicit_parameter_type(p.declaration_specifiers, p.declarator);
                     // A C23 `auto` parameter already reports its storage
@@ -1304,13 +1319,14 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         variadic,
                     }));
                 },
-            | Work::ParameterBase(p, params, identity) => {
+            | Work::ParameterBase(p, params, identity, member_start) => {
                 let base = self.take_type();
                 self.work.push(Work::ParameterDone(
                     p,
                     params,
                     self.types.runtime_bounds.len(),
                     identity,
+                    member_start,
                 ));
                 self.reject_standard_alignment(p.declaration_specifiers.extensions);
                 self.work.push(Work::DeclaredAlignment(DeclaredAlignment {
@@ -1328,7 +1344,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     self.values.push(base);
                 }
             },
-            | Work::ParameterDone(p, params, bound_start, _identity) => {
+            | Work::ParameterDone(p, params, bound_start, _identity, member_start) => {
                 let mut ty = self.take_type();
                 let written_functions =
                     self.written_function_types(p.declaration_specifiers, p.declarator);
@@ -1341,9 +1357,15 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         bounds: self.site_bounds(
                             original,
                             bound_start,
+                            member_start,
                             p.declaration_specifiers.type_specifiers,
                         ),
                     });
+                // GNU: a record a parameter's type defines is laid out on
+                // entry, with the parameter, so the bounds of its members
+                // are the parameter's, not the function definition's, whose
+                // definer could not see the parameters.
+                self.claim_member_bounds(member_start);
                 let array_minimum = if let TypeKind::Array(_, bound) = self.types.nodes[ty.index] {
                     p.declarator
                         .filter(|d| {
@@ -2237,8 +2259,12 @@ enum Work<'tu, 's> {
     SpecDone(TypeSpecifiers<'tu>, TypeQualifiers, SourceVectors, bool),
     Qualify(TypeQualifiers, SourceVectors),
     TypeName(&'tu TypeName<'tu>, bool),
-    TypeNameBase(&'tu TypeName<'tu>, bool),
-    TypeNameDone(&'tu TypeName<'tu>, usize),
+    /// A type name whose specifiers are typed, and where the runtime bounds
+    /// they wrote began.
+    TypeNameBase(&'tu TypeName<'tu>, bool, usize),
+    /// A typed type name, where its declarator's runtime bounds began and
+    /// where its specifiers' did.
+    TypeNameDone(&'tu TypeName<'tu>, usize, usize),
     Declarator(Declarator<'tu>, TypeId, bool, bool),
     DeclaratorDone(Declarator<'tu>, TypeId, bool, bool),
     Direct(&'tu DirectDeclarator<'tu>, SourceVectors, bool, bool),
@@ -2259,14 +2285,20 @@ enum Work<'tu, 's> {
         SourceVectors,
         usize,
     ),
+    /// A parameter whose specifiers are typed: its list, its identity, and
+    /// where the runtime bounds its specifiers wrote began.
     ParameterBase(
         ParameterDeclaration<'tu>,
         &'s Collection<'s, Parameter<'tu>>,
         usize,
+        usize,
     ),
+    /// A typed parameter: its list, where its declarator's runtime bounds
+    /// began, its identity, and where its specifiers' did.
     ParameterDone(
         ParameterDeclaration<'tu>,
         &'s Collection<'s, Parameter<'tu>>,
+        usize,
         usize,
         usize,
     ),

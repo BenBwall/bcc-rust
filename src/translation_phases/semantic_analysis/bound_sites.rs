@@ -96,14 +96,22 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         self.types.tu.alloc_slice_copy(&bounds)
     }
 
+    /// The bounds a type site evaluates: those its specifiers' `typeof`
+    /// inherited, those its declarator wrote from `start`, and those written
+    /// from `member_start` in the member lists of records its specifiers
+    /// define (a type name's specifiers are typed before the bounds of its
+    /// declarator start).
+    /// C99: §6.7.5.2p5, p. 117; PDF p. 129; GNU extension: GCC manual,
+    /// "Variable Length".
     pub(super) fn site_bounds(
         &self,
         ty: TypeId,
         start: usize,
+        member_start: usize,
         spec: TypeSpecifiers<'tu>,
     ) -> &'tu [usize] {
         let new = self.bound_actions(ty, start);
-        let new = self.with_member_bounds(new, start);
+        let new = self.with_member_bounds(new, member_start);
         let inherited = self.spec_bounds(spec);
         if inherited.is_empty() {
             return new;
@@ -149,6 +157,15 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     .filter(|bound| !bounds.contains(bound)),
             ),
         )
+    }
+
+    /// Takes the member bounds written from `start` out of those an
+    /// enclosing declaration or definition would evaluate: the site that
+    /// wrote them evaluates them itself ([`Self::with_member_bounds`]).
+    /// GNU extension: GCC manual, "Variable Length".
+    pub(super) fn claim_member_bounds(&mut self, start: usize) {
+        let first = self.member_bounds.partition_point(|&bound| bound < start);
+        self.member_bounds.truncate(first);
     }
 
     pub(super) fn spec_bounds(&self, spec: TypeSpecifiers<'tu>) -> &'tu [usize] {

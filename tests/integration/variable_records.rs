@@ -100,6 +100,48 @@ mod tests {
         }
     }
 
+    /// Records with members of variable size that a type name or a
+    /// parameter's type defines: their bounds are evaluated where the type
+    /// name is evaluated, and on entry to the function, nested or not.
+    /// `tests/fixtures/programs/variable_record_sites.c` says what GCC 15
+    /// prints.
+    #[test]
+    fn variable_records_in_type_names_and_parameters_match_gcc() {
+        if !cfg!(all(target_arch = "x86_64", target_os = "linux")) {
+            eprintln!("skipping: the fixture runs on an x86-64 Linux host");
+            return;
+        }
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/programs/variable_record_sites.c");
+        let source = source.to_str().unwrap();
+        let expected = "2 2 12 7 33 4433\n";
+        for mode in [
+            &["--interpret", "--opt=none"][..],
+            &["--interpret", "--opt=bcc"],
+        ] {
+            let output = bcc(&[&[GCC, source][..], mode].concat());
+            assert_eq!(
+                (output.status.code(), text(&output.stdout).as_str()),
+                (Some(0), expected),
+                "{mode:?}: {}",
+                text(&output.stderr)
+            );
+        }
+        for mode in [&["-O0"][..], &["-O2"], &["--backend=native"]] {
+            let executable = temporary("sites.exe");
+            let built =
+                bcc(&[&[GCC, source, "-o", executable.to_str().unwrap()][..], mode].concat());
+            assert!(built.status.success(), "{mode:?}: {}", text(&built.stderr));
+            let run = run_native(&mut Command::new(&executable)).unwrap();
+            assert_eq!(
+                (run.status.code(), text(&run.stdout).as_str()),
+                (Some(0), expected),
+                "{mode:?}"
+            );
+            std::fs::remove_file(executable).unwrap();
+        }
+    }
+
     /// Microsoft record layout, on a Windows target or by `ms_struct`,
     /// keeps such a record unmodeled, refused by name rather than laid out
     /// as GCC would.
