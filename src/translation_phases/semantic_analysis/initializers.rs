@@ -366,7 +366,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                                 )
                             } else {
                                 if list.elements.as_slice().is_empty() {
-                                    plan.empty_scalar(destination, init.source_vectors);
+                                    plan.empty_scalar(
+                                        destination,
+                                        site.bits.is_some(),
+                                        init.source_vectors,
+                                    );
                                 }
                                 (
                                     PlanBuilder::NO_SCOPE,

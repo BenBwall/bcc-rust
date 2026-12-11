@@ -1,0 +1,127 @@
+//! Gaps the GCC `gcc.dg` run tests exposed
+//! (`docs/research/gcc-dg-failures-2026-12-12.md`), each pinned by a small
+//! original program run on every back end: the IR interpreter, LLVM and
+//! the native back end, each without and with bcc's optimizer. A fixture
+//! under `tests/fixtures/programs/gcc_dg_*.c` exits 0 and prints what GCC
+//! prints.
+
+#[cfg(test)]
+#[expect(
+    clippy::disallowed_types,
+    clippy::disallowed_methods,
+    clippy::disallowed_macros,
+    reason = "Tests own process output and temporary files."
+)]
+mod tests {
+    use std::{
+        path::{
+            Path,
+            PathBuf,
+        },
+        process::{
+            Command,
+            Output,
+        },
+        sync::atomic::{
+            AtomicU32,
+            Ordering,
+        },
+    };
+
+    use crate::native::run_native;
+
+    /// C23's empty initializer gives a scalar zero (N3220 §6.7.11p11), in
+    /// a static or automatic object, a register-like local or one whose
+    /// address is taken, as GCC 14 and Clang do. A bit-field's `{}` stays
+    /// refused: its leaf would clear the bit-field's whole storage unit.
+    #[test]
+    fn empty_initializers_give_scalars_zero() {
+        run_everywhere(
+            "gcc_dg_empty_scalar_initializer.c",
+            &["-std=c23"],
+            "0 0 0 0 0 0\n",
+        );
+        let output = bcc(&[
+            "-std=c23",
+            "--emit=ir",
+            "--input",
+            "struct s { int a : 3, b : 3; } v = { 1, {} };",
+        ]);
+        let stderr = text(&output.stderr);
+        assert!(!output.status.success(), "{stderr}");
+        assert!(
+            stderr.contains("not yet supported by lowering: this initializer"),
+            "{stderr}"
+        );
+        assert!(!stderr.contains("internal error"), "{stderr}");
+    }
+
+    /// Runs the program `fixture` with `options` under the GCC identity on
+    /// every back end, expecting exit status 0 and `expected` on stdout.
+    fn run_everywhere(fixture: &str, options: &[&str], expected: &str) {
+        if !cfg!(all(target_arch = "x86_64", target_os = "linux")) {
+            eprintln!("skipping: the fixture runs on an x86-64 Linux host");
+            return;
+        }
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/programs")
+            .join(fixture);
+        let source = source.to_str().unwrap();
+        let common = [&["--compiler-identity=gcc", source][..], options].concat();
+        for optimizer in ["--opt=none", "--opt=bcc"] {
+            let output = bcc(&[&common[..], &["--interpret", optimizer]].concat());
+            assert_eq!(
+                (output.status.code(), text(&output.stdout).as_str()),
+                (Some(0), expected),
+                "interpreter {optimizer}: {}",
+                text(&output.stderr)
+            );
+            for backend in ["--backend=llvm", "--backend=native"] {
+                let executable = temporary("program.exe");
+                let built = bcc(&[
+                    &common[..],
+                    &[backend, optimizer, "-o", executable.to_str().unwrap()],
+                ]
+                .concat());
+                assert!(
+                    built.status.success(),
+                    "{backend} {optimizer}: {}",
+                    text(&built.stderr)
+                );
+                let run = run_native(&mut Command::new(&executable)).unwrap();
+                assert_eq!(
+                    (run.status.code(), text(&run.stdout).as_str()),
+                    (Some(0), expected),
+                    "{backend} {optimizer}"
+                );
+                std::fs::remove_file(executable).unwrap();
+            }
+        }
+    }
+
+    fn bcc(args: &[&str]) -> Output {
+        run_native(
+            Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
+                .args(args)
+                .env("NO_COLOR", "1")
+                .env_remove("CLICOLOR_FORCE")
+                .env_remove("CPATH")
+                .env_remove("C_INCLUDE_PATH"),
+        )
+        .unwrap()
+    }
+
+    /// Output bytes as text, with Windows line ends made plain.
+    fn text(bytes: &[u8]) -> String {
+        String::from_utf8_lossy(bytes).replace("\r\n", "\n")
+    }
+
+    fn temporary(name: &str) -> PathBuf {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        std::env::temp_dir().join(format!(
+            "bcc-gcc-dg-{}-{}-{name}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ))
+    }
+}

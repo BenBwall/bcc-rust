@@ -350,10 +350,31 @@ fn replay<'tu, 's>(
                 },
             | InitOperation::EmptyScalar {
                 destination,
+                bit_field,
                 source,
             } => {
-                _ = check(destination.ty, source)?;
-                return Err(LoweringError::unsupported(Construct::Initializer, source));
+                // C23 (N3220) §6.7.11p11: an empty initializer initializes
+                // the scalar as an object with static storage duration is,
+                // to zero; it is a brace scope holding nothing but itself.
+                // A bit-field's leaf would clear its whole storage unit, so
+                // it stays refused.
+                if bit_field {
+                    return Err(LoweringError::unsupported(Construct::Initializer, source));
+                }
+                if !check(destination.ty, source)? {
+                    return Err(LoweringError::missing(
+                        "an empty scalar initializer names a non-scalar",
+                        source,
+                    ));
+                }
+                let leaf = leaves.len();
+                leaves.push(Leaf::Zero {
+                    offset: place(destination.offset, source)?,
+                    size:   size(destination.ty, source)?,
+                    ty:     destination.ty,
+                    end:    leaf + 1,
+                    scope:  leaf,
+                });
             },
             | InitOperation::Unmodeled {
                 destination,
