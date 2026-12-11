@@ -222,6 +222,14 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 | _ => {},
             }
         }
+        // A folded decimal constant is its encoding, in its carrier type.
+        if let Some(folded) = info.decimal().filter(|_| folded_value)
+            && let Ok(Repr::Decimal { ty }) = repr(&self.unit.sema.types, info.ty)
+        {
+            let value = self.fconst(ty, folded.bits);
+            self.push_item(Operand::Value(value), info.ty);
+            return Ok(());
+        }
         if let Some(folded) = info.floating().filter(|_| folded_value)
             && let Ok(Repr::Complex { component }) = repr(&self.unit.sema.types, info.ty)
         {
@@ -1192,6 +1200,9 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 return Ok(Item { ty: to, ..item }),
             | _ => self.settle(item),
         };
+        if self.decimal(to).is_some() || self.decimal(item.ty).is_some() {
+            return self.convert_decimal(item, to, target, source);
+        }
         if self.wide_bit_int(to).is_some() || self.wide_bit_int(item.ty).is_some() {
             return self.wide_convert(item, to, source);
         }
@@ -1427,6 +1438,11 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         item: Item,
         source: SourceVectors,
     ) -> Result<Value, LoweringError> {
+        if let Some(format) = self.decimal(item.ty)
+            && let Operand::Value(value) = item.operand
+        {
+            return self.decimal_truth(value, format, source);
+        }
         let value = match item.operand {
             | Operand::Truth(truth) => return Ok(truth),
             | Operand::Complex(id) => {
@@ -1911,6 +1927,15 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         let left_pointer = self.is_pointer(left.ty);
         let right_pointer = self.is_pointer(right.ty);
         if let Some(cc) = comparison(operator) {
+            if let Some(format) = self.decimal(left.ty) {
+                let a = self.value(left, source)?;
+                let b = self.value(right, source)?;
+                let truth = self.decimal_compare(cc, [a, b], format, source)?;
+                return Ok(Item {
+                    operand: Operand::Truth(truth),
+                    ty,
+                });
+            }
             if matches!(self.repr(left.ty, source)?, Repr::Float { .. }) {
                 // C99 Annex F: `!=` is true for a NaN operand; the rest are
                 // ordered and false.
@@ -1986,6 +2011,9 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         let mut b = self.value(right, source)?;
         // The shift count before the shift narrows it, for its check.
         let count = b;
+        if matches!(representation, Repr::Decimal { .. }) {
+            return self.decimal_binary(operator, [a, b], ty, source);
+        }
         if matches!(representation, Repr::Float { .. }) {
             let opcode = match operator {
                 | B::Multiplication => Opcode::Fmul,
@@ -2191,8 +2219,14 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 self.complex_pair(pair)
             },
             | U::Minus => {
+                let decimal = self.decimal(operand.ty).is_some();
                 let value = self.value(operand, source)?;
                 let ty = self.draft.value_type(value);
+                if decimal {
+                    let negated = self.decimal_negate(value);
+                    self.push_item(Operand::Value(negated), info.ty);
+                    return Ok(());
+                }
                 if ty.is_float() {
                     let negated = self.convert(Opcode::Fneg, ty, value);
                     self.push_item(Operand::Value(negated), info.ty);
@@ -2229,7 +2263,10 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 Operand::Value(self.normalize(inverted, representation))
             },
             | U::LogicalNot => match operand.operand {
-                | Operand::Value(value) if self.draft.value_type(value).is_float() => {
+                | Operand::Value(value)
+                    if self.draft.value_type(value).is_float()
+                        && self.decimal(operand.ty).is_none() =>
+                {
                     let value = if self.draft.value_type(value).half_format().is_some() {
                         self.widen_half(value)
                     } else {
@@ -2321,6 +2358,8 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         }
         let value = self.value(item, source)?;
         let operand = match self.repr(item.ty, source)? {
+            | Repr::Decimal { .. } =>
+                Operand::Value(self.decimal_step(value, item.ty, increment, source)?),
             | Repr::Bool if increment => Operand::Value(self.iconst(Type::I8, 1)),
             | Repr::Bool => {
                 let one = self.iconst(Type::I8, 1);

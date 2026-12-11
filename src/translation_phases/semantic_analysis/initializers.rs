@@ -1235,6 +1235,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 && (info.integer.is_some()
                     || info.floating().is_some()
                     || info.binary128().is_some()
+                    || info.decimal().is_some()
                     || info.unfolded_binary128))
                 // GNU extension: GCC "Labels as
                 // Values"; as in Clang, not into a

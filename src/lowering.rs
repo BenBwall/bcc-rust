@@ -87,6 +87,9 @@ mod builtin_effects;
 mod builtins;
 mod cleanup;
 mod complex;
+mod decimal;
+#[cfg(test)]
+pub(crate) use decimal::routines as decimal_routines;
 mod elementwise;
 mod expressions;
 mod general_regs;

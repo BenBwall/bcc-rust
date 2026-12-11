@@ -2495,11 +2495,34 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
             }
             return Ok(());
         }
+        // C23 §6.3.1.4-§6.3.1.5: a decimal object holds the constant's
+        // value converted to its format, and a decimal constant converts to
+        // a binary floating object with one rounding.
+        if let Repr::Decimal { .. } = representation {
+            let TypeKind::Decimal(format) =
+                self.sema.types.kind(self.sema.types.non_atomic(ty))
+            else {
+                return Err(unsupported());
+            };
+            let value = crate::translation_phases::semantic_analysis::decimal_constant(
+                &info, format,
+            )
+            .ok_or_else(unsupported)?;
+            let target = bytes.get_mut(start..start + size).ok_or_else(unsupported)?;
+            for (byte, bits) in target.iter_mut().zip(floats::bytes(value.bits, size)) {
+                *byte = bits;
+            }
+            return Ok(());
+        }
         if let Repr::Float { ty: float } = representation {
             // A value of another format converts as by assignment
             // (§6.7.8p11), which quiets a signaling NaN.
             let context = self.context;
             let bits = match (info.floating(), integer) {
+                | _ if let Some(value) = info.decimal() =>
+                    crate::translation_phases::semantic_analysis::decimal_float_bits(
+                        value, float,
+                    ),
                 | _ if let Some(folded) = info.binary128() =>
                     SemanticTranslationUnit::stored_binary128_bits(context, folded.real, float),
                 | (Some(folded), _) =>
@@ -2523,6 +2546,16 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
             } else {
                 value.value
             })
+        } else if let Some(folded) = info.decimal()
+            && matches!(representation, Repr::Int { .. } | Repr::Bool)
+        {
+            if representation == Repr::Bool {
+                Some(i128::from(!folded.is_zero()))
+            } else {
+                let (width, signed) = integer_destination(representation);
+                let bits = folded.to_integer(signed, width);
+                Some(bits.ok_or_else(unsupported)?.cast_signed())
+            }
         } else if let Some(folded) = info.binary128()
             && matches!(representation, Repr::Int { .. } | Repr::Bool)
         {

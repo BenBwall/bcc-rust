@@ -232,6 +232,14 @@ impl Decimal {
         }
     }
 
+    /// What libgcc's `__bid_fix*` routines give: the value truncated
+    /// toward zero, or for a NaN, an infinity or a value out of the
+    /// integer's range the integer indefinite, `1 << (bits - 1)`, as the
+    /// BID library's `*_xint` conversions give it.
+    pub(crate) fn libgcc_fix(self, signed: bool, bits: u32) -> u128 {
+        self.to_integer(signed, bits).unwrap_or(1 << (bits - 1))
+    }
+
     /// The value in another decimal format: exactly, with its exponent,
     /// when that format holds it, else rounded. A NaN keeps its sign and
     /// the leading digits of its payload and is quieted.

@@ -39,6 +39,20 @@ impl Target {
         _ = out.write_str("#define __FLT_EVAL_METHOD_TS_18661_3__ 0\n");
     }
 
+    /// Appends GCC's characteristics macros of the decimal floating types,
+    /// which its `<float.h>` reads, where the target has them: GCC 13's
+    /// x86-64 values, in every language mode, with
+    /// `__DECIMAL_BID_FORMAT__` for the BID encoding and
+    /// `__DEC_EVAL_METHOD__` 2, though bcc, as GCC, evaluates each
+    /// operation in its own format. GCC defines no
+    /// `__STDC_IEC_60559_DFP__`, and neither does bcc.
+    /// C23: §5.2.5.3.4 paragraphs 2-4, pp. 32-34; PDF pp. 45-47.
+    pub(crate) fn write_decimal_float_macros(self, out: &mut impl Write) {
+        if self.decimal_types() {
+            _ = out.write_str(DECIMAL);
+        }
+    }
+
     /// Appends GCC's characteristics macros of `_Float16` and `__bf16`,
     /// which it defines whenever the types exist, apart from the other
     /// interchange types.
@@ -228,3 +242,30 @@ const CHARACTERISTICS: [InterchangeCharacteristics; 5] = [
         iec_60559:   true,
     },
 ];
+
+/// GCC's decimal floating characteristics on x86-64 (`gcc -dM -E`).
+const DECIMAL: &str = "\
+#define __DEC32_MANT_DIG__ 7
+#define __DEC32_MIN_EXP__ (-94)
+#define __DEC32_MAX_EXP__ 97
+#define __DEC32_MIN__ 1E-95DF
+#define __DEC32_MAX__ 9.999999E96DF
+#define __DEC32_EPSILON__ 1E-6DF
+#define __DEC32_SUBNORMAL_MIN__ 0.000001E-95DF
+#define __DEC64_MANT_DIG__ 16
+#define __DEC64_MIN_EXP__ (-382)
+#define __DEC64_MAX_EXP__ 385
+#define __DEC64_MIN__ 1E-383DD
+#define __DEC64_MAX__ 9.999999999999999E384DD
+#define __DEC64_EPSILON__ 1E-15DD
+#define __DEC64_SUBNORMAL_MIN__ 0.000000000000001E-383DD
+#define __DEC128_MANT_DIG__ 34
+#define __DEC128_MIN_EXP__ (-6142)
+#define __DEC128_MAX_EXP__ 6145
+#define __DEC128_MIN__ 1E-6143DL
+#define __DEC128_MAX__ 9.999999999999999999999999999999999E6144DL
+#define __DEC128_EPSILON__ 1E-33DL
+#define __DEC128_SUBNORMAL_MIN__ 0.000000000000000000000000000000001E-6143DL
+#define __DEC_EVAL_METHOD__ 2
+#define __DECIMAL_BID_FORMAT__ 1
+";

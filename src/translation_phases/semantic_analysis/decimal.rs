@@ -88,46 +88,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         Some(Ok(self.types.intern(TypeKind::Decimal(format))))
     }
 
-    /// An arithmetic constant converted to the decimal `format`: a decimal
-    /// value of another format rounded once, an integer rounded once, and a
-    /// binary floating value as GCC folds the conversion.
-    /// C23: §6.3.1.4 paragraph 3 and §6.3.1.5, pp. 47-48; PDF pp. 60-61.
+    /// An arithmetic constant converted to the decimal `format`
+    /// ([`decimal_constant`]).
     pub(super) fn decimal_value(
         &self,
         info: ExpressionInfo<'tu>,
         format: DecimalFormat,
     ) -> Option<Decimal> {
-        if let Some(value) = info.decimal() {
-            return Some(if value.format == format {
-                value
-            } else {
-                value.convert(format)
-            });
-        }
-        if let Some(value) = info.binary128() {
-            return Some(Decimal::from_binary(
-                format,
-                BinaryFormat::Binary128,
-                value.real.to_bits(),
-                Cohort::Compiler,
-            ));
-        }
-        if let Some(value) = info.floating() {
-            return Some(Decimal::from_binary(
-                format,
-                BinaryFormat::X87,
-                value.real.to_x87().to_bits(),
-                Cohort::Compiler,
-            ));
-        }
-        let integer = info.integer.filter(|integer| integer.wide.is_none())?;
-        let negative = integer.signed && integer.value < 0;
-        let magnitude = if negative {
-            integer.value.unsigned_abs()
-        } else {
-            integer.value.cast_unsigned()
-        };
-        Some(Decimal::from_integer(format, negative, magnitude))
+        decimal_constant(&info, format)
     }
 
     /// Records `operand`'s arithmetic constant converted to `ty` in `info`
@@ -238,3 +206,60 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         Some(Integer::int(i128::from(truth)))
     }
 }
+
+/// An arithmetic constant converted to the decimal `format`: a decimal
+/// value of another format rounded once, an integer rounded once, and a
+/// binary floating value as GCC folds the conversion. Semantic analysis
+/// folds with it, and static initializers store what it gives.
+/// C23: §6.3.1.4 paragraph 3 and §6.3.1.5, pp. 47-48; PDF pp. 60-61.
+pub(crate) fn decimal_constant(info: &ExpressionInfo<'_>, format: DecimalFormat) -> Option<Decimal> {
+    if let Some(value) = info.decimal() {
+        return Some(if value.format == format {
+            value
+        } else {
+            value.convert(format)
+        });
+    }
+    if let Some(value) = info.binary128() {
+        return Some(Decimal::from_binary(
+            format,
+            BinaryFormat::Binary128,
+            value.real.to_bits(),
+            Cohort::Compiler,
+        ));
+    }
+    if let Some(value) = info.floating() {
+        return Some(Decimal::from_binary(
+            format,
+            BinaryFormat::X87,
+            value.real.to_x87().to_bits(),
+            Cohort::Compiler,
+        ));
+    }
+    let integer = info.integer.filter(|integer| integer.wide.is_none())?;
+    let negative = integer.signed && integer.value < 0;
+    let magnitude = if negative {
+        integer.value.unsigned_abs()
+    } else {
+        integer.value.cast_unsigned()
+    };
+    Some(Decimal::from_integer(format, negative, magnitude))
+}
+
+/// The encoding of `value` converted to the binary floating format `float`
+/// with one rounding, as libgcc's `__bid_truncddsf` and its kin convert it;
+/// `None` for a format bcc has no such conversion to (bfloat16).
+/// C23: §6.3.1.5 paragraph 1, p. 48; PDF p. 61.
+pub(crate) fn decimal_float_bits(value: Decimal, float: crate::ir::Type) -> Option<u128> {
+    use crate::ir::Type;
+    let format = match float {
+        | Type::F16 => BinaryFormat::Binary16,
+        | Type::F32 => BinaryFormat::Binary32,
+        | Type::F64 => BinaryFormat::Binary64,
+        | Type::F80 => BinaryFormat::X87,
+        | Type::F128 => BinaryFormat::Binary128,
+        | _ => return None,
+    };
+    Some(value.to_binary(format))
+}
+
