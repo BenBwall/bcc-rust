@@ -1,9 +1,13 @@
 // Emits libgcc's results for decimal operands, one case per line:
-//   <op> <hex operand a> <hex operand b or 0> <hex result>
-// `harness N [SEED]` draws N random operands per operation; `harness
-// directed` runs every pair of a fixed list of edge values. The tests of
-// src/decimal_float compile it with the host GCC and compare bcc's
-// software routines with libgcc's bit for bit.
+//   <op> <hex operand a> <hex operand b or 0> <hex result> <hex flags>
+// `harness N SEED [MODE]` draws N random operands per operation; `harness
+// directed [MODE]` runs every pair of a fixed list of edge values, and
+// `harness tiny [MODE]` results near each least normal magnitude. MODE is
+// libgcc's decimal rounding mode (`__dfp_set_round`), 0 by default; the
+// flags are the exception flags the case raised (`__dfp_test_except`, in
+// `<fenv.h>`'s x86 bits). The tests of src/decimal_float compile it with
+// the host GCC and compare bcc's software routines with libgcc's bit for
+// bit.
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
@@ -49,7 +53,9 @@ static u128 gen(int f,int near){
   if(e<0)e=0; if(e>EMAX[f])e=EMAX[f];
   return enc(f,below(2),c,e);}
 static int biased(int f,u128 v){int w=W[f],t=w-1-EB[f];if(((v>>(w-3))&3)==3)return (v>>(t-2))&((1<<EB[f])-1);return (v>>t)&((1<<EB[f])-1);}
-static void out(const char*op,u128 a,u128 b,u128 r){printf("%s %016lx%016lx %016lx%016lx %016lx%016lx\n",op,(uint64_t)(a>>64),(uint64_t)a,(uint64_t)(b>>64),(uint64_t)b,(uint64_t)(r>>64),(uint64_t)r);}
+void __dfp_set_round(int);int __dfp_test_except(int);void __dfp_clear_except(void);
+// Each case's flags are those raised since the previous case's line.
+static void out(const char*op,u128 a,u128 b,u128 r){printf("%s %016lx%016lx %016lx%016lx %016lx%016lx %x\n",op,(uint64_t)(a>>64),(uint64_t)a,(uint64_t)(b>>64),(uint64_t)b,(uint64_t)(r>>64),(uint64_t)r,__dfp_test_except(0x3d));__dfp_clear_except();}
 #define LOAD(T,v,x) T v; {u128 t_=(x); memcpy(&v,&t_,sizeof v);}
 #define BITS(v) ({u128 t_=0; memcpy(&t_,&v,sizeof v); t_;})
 static u128 pair_b(int f,u128 a){
@@ -106,13 +112,17 @@ static int edges(int f,u128*v){
   v[n++]=enc(f,0,pow10u(p-1),0);v[n++]=enc(f,0,top,b-p);v[n++]=enc(f,0,7,b+p);v[n++]=enc(f,0,2,b-p-1);
   v[n++]=(u128)0x1e<<(w-6);v[n++]=(u128)0x3e<<(w-6);
   v[n++]=(u128)0x1f<<(w-6)|123;v[n++]=(u128)0x3f<<(w-6)|45;v[n++]=(u128)0x1f<<(w-6)|(u128)1<<(w-7)|7;
-  v[n++]=((u128)3<<(w-3))|((u128)b<<(w-1-EB[f]-2))|(((u128)1<<(w-1-EB[f]-2))-1); // non-canonical
+  // Non-canonical coefficients (read as zero) at the bias, the least and
+  // the greatest exponent, and an exponent where a conversion to a
+  // binary format tests for overflow.
+  for(int k=0;k<4;k++){int e2=k==0?b:k==1?0:k==2?e:b+P[f]+40;if(e2>e)e2=e;
+    v[n++]=((u128)3<<(w-3))|((u128)e2<<(w-1-EB[f]-2))|(((u128)1<<(w-1-EB[f]-2))-1)|(k==2?(u128)1<<(w-1):0);}
   return n;}
-#define DIRECTED(F,T,sfx,m) {u128 v[32];int n=edges(F,v);for(int i=0;i<n;i++)for(int j=0;j<n;j++){LOAD(T,x,v[i])LOAD(T,y,v[j]) ARITH_CALLS(sfx,m,x,y,v[i],v[j]) \
+#define DIRECTED(F,T,sfx,m) {u128 v[34];int n=edges(F,v);for(int i=0;i<n;i++)for(int j=0;j<n;j++){LOAD(T,x,v[i])LOAD(T,y,v[j]) ARITH_CALLS(sfx,m,x,y,v[i],v[j]) \
   out("cmp" sfx,v[i],v[j],(u128)((x==y)|(x!=y)<<1|(x<y)<<2|(x<=y)<<3|(x>y)<<4|(x>=y)<<5|__builtin_isunordered(x,y)<<6));}}
-#define DIRECTED_CONV(F,T,sfx,U,sfx2) {u128 v[32];int n=edges(F,v);for(int i=0;i<n;i++){LOAD(T,x,v[i]) volatile U r=(U)x;out("conv" sfx sfx2,v[i],0,BITS(r));}}
-#define DIRECTED_TOBIN(F,T,sfx,BT,bs) {u128 v[32];int n=edges(F,v);for(int i=0;i<n;i++){LOAD(T,x,v[i]) volatile BT r=(BT)x;u128 rb=0;memcpy(&rb,(void*)&r,sizeof(BT)==16&&__builtin_types_compatible_p(BT,long double)?10:sizeof(BT));out("to" bs sfx,v[i],0,rb);}}
-#define DIRECTED_TOINT(F,T,sfx) {u128 v[32];int n=edges(F,v);for(int i=0;i<n;i++){LOAD(T,x,v[i]) \
+#define DIRECTED_CONV(F,T,sfx,U,sfx2) {u128 v[34];int n=edges(F,v);for(int i=0;i<n;i++){LOAD(T,x,v[i]) volatile U r=(U)x;out("conv" sfx sfx2,v[i],0,BITS(r));}}
+#define DIRECTED_TOBIN(F,T,sfx,BT,bs) {u128 v[34];int n=edges(F,v);for(int i=0;i<n;i++){LOAD(T,x,v[i]) volatile BT r=(BT)x;u128 rb=0;memcpy(&rb,(void*)&r,sizeof(BT)==16&&__builtin_types_compatible_p(BT,long double)?10:sizeof(BT));out("to" bs sfx,v[i],0,rb);}}
+#define DIRECTED_TOINT(F,T,sfx) {u128 v[34];int n=edges(F,v);for(int i=0;i<n;i++){LOAD(T,x,v[i]) \
   {volatile int r=(int)x;out("fixsi" sfx,v[i],0,(u128)(uint32_t)r);}{volatile unsigned r=(unsigned)x;out("fixunssi" sfx,v[i],0,(u128)r);} \
   {volatile long r=(long)x;out("fixdi" sfx,v[i],0,(u128)(uint64_t)r);}{volatile unsigned long r=(unsigned long)x;out("fixunsdi" sfx,v[i],0,(u128)r);}}}
 static void directed(void){
@@ -124,9 +134,68 @@ static void directed(void){
   DIRECTED_TOBIN(0,_Decimal32,"32",float,"b32") DIRECTED_TOBIN(1,_Decimal64,"64",double,"b64") DIRECTED_TOBIN(2,_Decimal128,"128",long double,"x87")
   DIRECTED_TOBIN(2,_Decimal128,"128",__float128,"b128") DIRECTED_TOBIN(0,_Decimal32,"32",_Float16,"b16")
 }
+// Results near each format's least normal magnitude, where tininess
+// decides the underflow flag: products and quotients of each decimal
+// format, narrowing decimal conversions, decimal to binary conversions
+// near each binary format's least normal, and binary to decimal ones near
+// decimal32's and decimal64's. `harness tiny [MODE]`.
+static int ndigits(u128 c){int d=0;while(c){c/=10;d++;}return d;}
+// A coefficient of `d` digits: random, all nines but the last few, or a
+// leading run of nines followed by a 5 and a tail.
+static u128 coef(int d){
+  int k=below(6);u128 top=pow10u(d)-1;
+  if(k==0) return top-below(3);
+  if(k==1) return top-pow10u(below(d))*below(10);
+  if(k==2&&d>1) return (pow10u(d-1)-1)*10+(below(3)?5:4);
+  if(k==3) return pow10u(d-1)+below(3);
+  return pow10u(d-1)+rnd128()%(pow10u(d)-pow10u(d-1));}
+static int clampe(int f,int e){return e<0?0:e>EMAX[f]?EMAX[f]:e;}
+#define TINY_PAIR(F,T,sfx,m) for(long i=0;i<n;i++){ \
+  u128 c1=coef(1+below(P[F])),c2=coef(1+below(P[F]));int d1=ndigits(c1),d2=ndigits(c2),delta=(int)below(4)-1; \
+  /* biased exponents: product at about 10^(emin + delta), quotient likewise */ \
+  int pe=(P[F]-1-BIAS[F])-(d1+d2)+delta+2*BIAS[F];int ea=BIAS[F]/2+(int)below(BIAS[F]);int eb=clampe(F,pe-ea);ea=clampe(F,pe-eb); \
+  u128 a=enc(F,below(2),c1,ea),b=enc(F,below(2),c2,eb);LOAD(T,x,a)LOAD(T,y,b){volatile T r=__bid_mul##m##3(x,y);out("mul" sfx,a,b,BITS(r));} \
+  int qe=(P[F]-1-BIAS[F])-(d1-d2)+delta;int qb=clampe(F,-qe+(int)below(20));int qa=clampe(F,qe+qb); \
+  u128 a2=enc(F,below(2),c1,qa),b2=enc(F,0,c2,qb);LOAD(T,x2,a2)LOAD(T,y2,b2){volatile T r=__bid_div##m##3(x2,y2);out("div" sfx,a2,b2,BITS(r));}}
+// A decimal value of format `F` with at least `G`'s precision plus one
+// digit, near `G`'s least normal magnitude.
+#define TINY_NARROW(F,T,sfx,G,U,sfx2) for(long i=0;i<n;i++){ \
+  int d=P[G]+1+(int)below(P[F]-P[G]);u128 c=coef(d);int q=(P[G]-1-BIAS[G])-d+(int)below(2); \
+  u128 a=enc(F,below(2),c,clampe(F,q+BIAS[F]));LOAD(T,x,a) volatile U r=(U)x;out("conv" sfx sfx2,a,0,BITS(r));}
+// The decimal digits of a binary value from printf, as an encoding of
+// format F, moved a few units.
+static u128 from_text(int F,const char*text){
+  u128 c=0;int e=0,d=0;const char*t=text;int neg=0;if(*t=='-'){neg=1;t++;}
+  for(;*t&&*t!='e';t++){if(*t=='.')continue;if(d<P[F]){c=c*10+(*t-'0');d++;}}
+  if(*t=='e')e+=atoi(t+1);
+  // `text` is d.ddd…e±x: the point follows the first digit.
+  e-=d-1;
+  c+=below(5);c-=below(5);if(c>=pow10u(P[F]))c=pow10u(P[F])-1;
+  return enc(F,neg,c,clampe(F,e+BIAS[F]));}
+#define TINY_TOBIN(F,T,sfx,BT,bs,LEAST,FMT) for(long i=0;i<n;i++){char text[80]; \
+  long double v=(long double)(LEAST);int k=below(4);if(k==0)v=v*(1-1e-7L*below(1000));else if(k==1)v=v*(1+1e-7L*below(1000));else if(k==2)v=v*(1-1e-15L*below(1000)); \
+  snprintf(text,sizeof text,"%.*Le",P[F]+2,v);u128 a=from_text(F,text);LOAD(T,x,a) volatile BT r=(BT)x;u128 rb=0; \
+  memcpy(&rb,(void*)&r,sizeof(BT)==16&&__builtin_types_compatible_p(BT,long double)?10:sizeof(BT));out("to" bs sfx,a,0,rb);}
+#define TINY_FROMBIN(BT,bs,F,T,sfx,TEXT) for(long i=0;i<n;i++){ \
+  long double v=strtold(TEXT,0);int k=below(5);if(k==0)v=v*(1-1e-6L*below(100));else if(k==1)v=v*(1-5e-8L*below(40));else if(k==2)v=v*(1+1e-8L*below(100));else if(k==3)v=v*(1-1e-17L*below(100)); \
+  volatile BT b=(BT)v;if(below(3)==0)b=-b;u128 a=0;memcpy(&a,(void*)&b,sizeof(BT)==16&&__builtin_types_compatible_p(BT,long double)?10:sizeof(BT)); \
+  volatile T r=(T)b;out("from" bs sfx,a,0,BITS(r));}
+static void tiny(long n){
+  TINY_PAIR(0,_Decimal32,"32",sd) TINY_PAIR(1,_Decimal64,"64",dd) TINY_PAIR(2,_Decimal128,"128",td)
+  TINY_NARROW(1,_Decimal64,"64",0,_Decimal32,"to32") TINY_NARROW(2,_Decimal128,"128",0,_Decimal32,"to32") TINY_NARROW(2,_Decimal128,"128",1,_Decimal64,"to64")
+  TINY_TOBIN(0,_Decimal32,"32",float,"b32",0x1p-126L,0) TINY_TOBIN(1,_Decimal64,"64",float,"b32",0x1p-126L,0) TINY_TOBIN(2,_Decimal128,"128",float,"b32",0x1p-126L,0)
+  TINY_TOBIN(1,_Decimal64,"64",double,"b64",0x1p-1022L,0) TINY_TOBIN(2,_Decimal128,"128",double,"b64",0x1p-1022L,0)
+  TINY_TOBIN(2,_Decimal128,"128",long double,"x87",0x1p-16382L,0) TINY_TOBIN(2,_Decimal128,"128",__float128,"b128",0x1p-16382L,0)
+  TINY_TOBIN(0,_Decimal32,"32",_Float16,"b16",0x1p-14L,0) TINY_TOBIN(1,_Decimal64,"64",_Float16,"b16",0x1p-14L,0)
+  TINY_FROMBIN(double,"b64",0,_Decimal32,"32","9.9999995e-96") TINY_FROMBIN(double,"b64",0,_Decimal32,"32","1e-95")
+  TINY_FROMBIN(long double,"x87",1,_Decimal64,"64","9.9999999999999995e-384") TINY_FROMBIN(long double,"x87",1,_Decimal64,"64","1e-383")
+  TINY_FROMBIN(__float128,"b128",1,_Decimal64,"64","9.9999999999999995e-384") TINY_FROMBIN(__float128,"b128",1,_Decimal64,"64","1e-383")
+  TINY_FROMBIN(long double,"x87",0,_Decimal32,"32","9.9999995e-96")
+}
 int main(int argc,char**argv){
-  if(argc>1&&!strcmp(argv[1],"directed")){directed();return 0;}
-  long n=argc>1?atol(argv[1]):1000; if(argc>2){s[0]^=strtoull(argv[2],0,0);}
+  if(argc>1&&!strcmp(argv[1],"tiny")){if(argc>2)__dfp_set_round(atoi(argv[2]));tiny(4000);return 0;}
+  if(argc>1&&!strcmp(argv[1],"directed")){if(argc>2)__dfp_set_round(atoi(argv[2]));directed();return 0;}
+  long n=argc>1?atol(argv[1]):1000; if(argc>2){s[0]^=strtoull(argv[2],0,0);} if(argc>3)__dfp_set_round(atoi(argv[3]));
   ARITH(0,_Decimal32,"32",sd) ARITH(1,_Decimal64,"64",dd) ARITH(2,_Decimal128,"128",td)
   RAWCMP(0,_Decimal32,"32",sd) RAWCMP(1,_Decimal64,"64",dd) RAWCMP(2,_Decimal128,"128",td)
   CONVD(0,_Decimal32,"32",1,_Decimal64,"to64") CONVD(0,_Decimal32,"32",2,_Decimal128,"to128")

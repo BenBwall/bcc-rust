@@ -16,6 +16,12 @@
 use super::{
     Decimal,
     DecimalFormat,
+    environment::{
+        Discarded,
+        Environment,
+        Flags,
+        Rounding,
+    },
     natural::Natural,
 };
 
@@ -284,22 +290,29 @@ impl Decimal {
         }
     }
 
-    /// Rounds `coefficient × 10^exponent` to the format, to nearest with
-    /// ties to even: the exact value with that exponent when the format
-    /// holds it, else the nearest `p`-digit coefficient. `inexact` says the
-    /// true magnitude is greater by less than one unit of the coefficient,
-    /// which then has more than `p` digits. A result beyond the greatest
-    /// finite value is an infinity; one below the least exponent loses
-    /// digits to it (a subnormal, or zero).
+    /// Rounds `coefficient × 10^exponent` to the format in `environment`'s
+    /// direction: the exact value with that exponent when the format holds
+    /// it, else the `p`-digit coefficient the direction picks. `inexact`
+    /// says the true magnitude is greater by less than one unit of the
+    /// coefficient, which then has more than `p` digits. A result beyond
+    /// the greatest finite value overflows to an infinity or to that value,
+    /// as the direction says; one below the least exponent loses digits to
+    /// it (a subnormal, or zero). An inexact result raises the inexact
+    /// flag, and the underflow flag too when it is tiny after rounding: the
+    /// value rounded to `p` digits with an unbounded exponent is below the
+    /// least normal magnitude `10^emin`, as libgcc's `get_BID64` and its kin
+    /// decide it; an overflow raises the overflow and inexact flags.
     ///
-    /// IEEE 754-2008: §4.3.1 (roundTiesToEven), §7.4 (overflow), §3.5.1
-    /// (cohorts and the preferred exponent).
+    /// IEEE 754-2008: §4.3 (rounding-direction attributes), §7.4
+    /// (overflow), §7.5 (underflow), §7.6 (inexact), §3.5.1 (cohorts and
+    /// the preferred exponent).
     pub(super) fn round<const N: usize>(
         format: DecimalFormat,
         negative: bool,
         mut coefficient: Natural<N>,
         mut exponent: i64,
         mut inexact: bool,
+        environment: &mut Environment,
     ) -> Self {
         // Shorten a long coefficient first; what remains has over 38 digits.
         while coefficient.bits() > 192 {
@@ -312,11 +325,27 @@ impl Decimal {
             i64::from(format.min_exponent()),
             i64::from(format.max_exponent()),
         );
+        // `coefficient × 10^exponent` with `d` digits lies in
+        // `[10^(d - 1 + exponent), 10^(d + exponent))`, and so does the true
+        // value with its fraction of a unit.
+        let boundary = precision - 1 + least;
+        let tiny = !coefficient.is_zero()
+            && digits + exponent <= boundary
+            && !(digits + exponent == boundary
+                && digits > precision
+                && Self::carries(
+                    coefficient,
+                    digits - precision,
+                    inexact,
+                    negative,
+                    environment.rounding,
+                ));
         let drop = if coefficient.is_zero() {
             0
         } else {
             (digits - precision).max(least - exponent).max(0)
         };
+        let mut discarded = Discarded::Zero;
         if drop > 0 {
             let digit = if drop > digits + 1 {
                 inexact = true;
@@ -328,7 +357,11 @@ impl Decimal {
                 coefficient.div_small(10)
             };
             exponent += drop;
-            if digit > 5 || (digit == 5 && (inexact || coefficient.is_odd())) {
+            discarded = Discarded::from_digit(digit, inexact);
+            if environment
+                .rounding
+                .increments(negative, discarded, coefficient.is_odd())
+            {
                 coefficient.add_small(1);
             }
         }
@@ -346,8 +379,56 @@ impl Decimal {
             exponent -= 1;
         }
         if exponent > greatest {
-            return Self::infinity(format, negative);
+            environment.raise(Flags::OVERFLOW | Flags::INEXACT);
+            return if environment.rounding.overflows_to_infinity(negative) {
+                Self::infinity(format, negative)
+            } else {
+                Self::finite(
+                    format,
+                    negative,
+                    format.coefficient_limit() - 1,
+                    greatest as i32,
+                )
+            };
+        }
+        if discarded != Discarded::Zero {
+            environment.raise(if tiny {
+                Flags::UNDERFLOW | Flags::INEXACT
+            } else {
+                Flags::INEXACT
+            });
         }
         Self::finite(format, negative, coefficient, exponent as i32)
+    }
+}
+
+impl Decimal {
+    /// Whether rounding `coefficient` to its leading digits, dropping
+    /// `drop` of them (and a nonzero tail when `inexact`), carries into a
+    /// new leading digit: the kept digits are all nines and the direction
+    /// adds a unit.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "`drop` is positive and below the coefficient's digit count."
+    )]
+    fn carries<const N: usize>(
+        mut coefficient: Natural<N>,
+        drop: i64,
+        inexact: bool,
+        negative: bool,
+        rounding: Rounding,
+    ) -> bool {
+        let rest = coefficient.div_pow10((drop - 1) as u32) || inexact;
+        let digit = coefficient.div_small(10);
+        let kept = coefficient.digits();
+        let mut nines = coefficient;
+        nines.add_small(1);
+        nines.digits() > kept
+            && rounding.increments(
+                negative,
+                Discarded::from_digit(digit, rest),
+                coefficient.is_odd(),
+            )
     }
 }

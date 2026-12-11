@@ -8,7 +8,9 @@
 //! coefficient by a power of five into a quotient a few bits longer than
 //! the format's precision, with the remainder as a sticky bit, and rounds
 //! once to nearest even at the format's precision, or at a subnormal's.
-//! Both directions are correctly rounded, as libgcc's BID routines are.
+//! Both directions are correctly rounded, as libgcc's BID routines are, in
+//! the rounding direction of the `_in` forms' [`Environment`], where they
+//! also raise the exception flags.
 //!
 //! C23: §6.3.1.4 (real floating and integer), §6.3.1.5 (real floating
 //! types). IEEE 754-2008: §5.4.1 (convertFromInt), §5.4.2
@@ -18,11 +20,16 @@ use super::{
     Class,
     Decimal,
     DecimalFormat,
+    Environment,
+    Flags,
+    Rounding,
+    environment::Discarded,
     natural::{
         Long,
         Short,
     },
 };
+use crate::half_precision::HalfFormat;
 
 /// A binary floating format a decimal value converts to or from, as its
 /// encoding in the low bits of a `u128`.
@@ -64,7 +71,10 @@ enum Binary {
     },
     Infinite,
     /// A NaN, with the payload below its quiet bit.
-    Nan(u128),
+    Nan {
+        payload:   u128,
+        signaling: bool,
+    },
 }
 
 #[expect(
@@ -123,7 +133,10 @@ impl BinaryFormat {
             if fraction == 0 {
                 Binary::Infinite
             } else {
-                Binary::Nan(fraction & ((1 << (self.precision() - 2)) - 1))
+                Binary::Nan {
+                    payload:   fraction & ((1 << (self.precision() - 2)) - 1),
+                    signaling: fraction >> (self.precision() - 2) == 0,
+                }
             }
         } else {
             Binary::Finite {
@@ -160,44 +173,107 @@ impl BinaryFormat {
         self.precision() - 2
     }
 
+    /// The greatest finite magnitude, with sign `negative`.
+    fn greatest(self, negative: bool) -> u128 {
+        let all = (1 << self.stored_bits()) - 1;
+        self.pack(negative, (1 << self.exponent_bits()) - 2, all)
+    }
+
     /// `magnitude × 2^exponent`, greater by less than one unit of
-    /// `magnitude` when `inexact`, rounded once to nearest even.
-    /// IEEE 754-2008: §4.3.1, §7.4-§7.5.
-    fn round(self, negative: bool, mut magnitude: Long, exponent: i64, inexact: bool) -> u128 {
+    /// `magnitude` when `inexact`, rounded once in `environment`'s
+    /// direction, raising the flags rounding raises: inexact, overflow,
+    /// and underflow for an inexact result that is tiny after rounding, as
+    /// libgcc's `__bid64_to_binary32` and its kin decide it
+    /// (`bid_binarydecimal.c`): a subnormal result, or one rounded up to
+    /// the least normal magnitude that a bit more precision would have
+    /// left below it, which libgcc judges from the discarded bits alone (in
+    /// the nearest modes, below three quarters of a subnormal unit; rounding
+    /// away from zero, below half of one).
+    /// IEEE 754-2008: §4.3, §7.4-§7.6.
+    fn round(
+        self,
+        negative: bool,
+        mut magnitude: Long,
+        exponent: i64,
+        inexact: bool,
+        environment: &mut Environment,
+    ) -> u128 {
         if magnitude.is_zero() {
             return self.pack(negative, 0, 0);
         }
         let precision = self.precision();
+        let mut discarded = Discarded::Zero;
+        // Whether the discarded part is at least three quarters of a unit.
+        let mut three_quarters = false;
+        let mut incremented = false;
         // The exponent of the result's least significant bit.
         let mut unit = (i64::from(magnitude.bits()) - i64::from(precision) + exponent)
             .max(i64::from(self.least_exponent()));
         let shift = unit - exponent;
         if shift > 0 {
-            let Ok(shift) = u32::try_from(shift) else {
-                return self.pack(negative, 0, 0);
+            let (half, rest) = match u32::try_from(shift) {
+                | Ok(shift) => {
+                    let half = magnitude.bit(shift - 1);
+                    three_quarters = half && shift >= 2 && magnitude.bit(shift - 2);
+                    let rest = inexact || magnitude.any_below(shift - 1);
+                    _ = magnitude.shr(shift);
+                    (half, rest)
+                },
+                | Err(_) => {
+                    magnitude = Long::new(0);
+                    (false, true)
+                },
             };
-            let half = magnitude.bit(shift - 1);
-            let rest = inexact || magnitude.any_below(shift - 1);
-            _ = magnitude.shr(shift);
-            if half && (rest || magnitude.is_odd()) {
+            discarded = Discarded::from_bit(half, rest);
+            if environment
+                .rounding
+                .increments(negative, discarded, magnitude.is_odd())
+            {
                 magnitude.add_small(1);
+                incremented = true;
             }
         } else {
             debug_assert!(!inexact, "an inexact magnitude is longer than the format");
             magnitude.shl((-shift) as u32);
         }
         let mut significand = magnitude.low();
+        let tiny = if significand >> (precision - 1) == 0 {
+            true
+        } else if incremented
+            && significand == 1 << (precision - 1)
+            && unit == i64::from(self.least_exponent())
+        {
+            // Rounded up from below the least normal magnitude.
+            match environment.rounding {
+                | Rounding::NearestEven | Rounding::NearestAway => !three_quarters,
+                | _ => discarded == Discarded::BelowHalf,
+            }
+        } else {
+            false
+        };
         if significand >> precision != 0 {
             significand >>= 1;
             unit += 1;
         }
+        let biased = unit + i64::from(precision) - 1 + i64::from(self.bias());
+        if significand >> (precision - 1) != 0 && biased >= (1 << self.exponent_bits()) - 1 {
+            environment.raise(Flags::OVERFLOW | Flags::INEXACT);
+            return if environment.rounding.overflows_to_infinity(negative) {
+                self.infinity(negative)
+            } else {
+                self.greatest(negative)
+            };
+        }
+        if discarded != Discarded::Zero {
+            environment.raise(if tiny {
+                Flags::UNDERFLOW | Flags::INEXACT
+            } else {
+                Flags::INEXACT
+            });
+        }
         if significand >> (precision - 1) == 0 {
             // Subnormal, or zero after rounding.
             return self.pack(negative, 0, significand);
-        }
-        let biased = unit + i64::from(precision) - 1 + i64::from(self.bias());
-        if biased >= (1 << self.exponent_bits()) - 1 {
-            return self.infinity(negative);
         }
         let field = if self == Self::X87 {
             significand
@@ -212,7 +288,23 @@ impl Decimal {
     /// An integer's value, rounded when it has more than `p` digits.
     /// C23: §6.3.1.4 paragraph 3, p. 47; PDF p. 60.
     pub(crate) fn from_integer(format: DecimalFormat, negative: bool, magnitude: u128) -> Self {
-        Self::round(format, negative, Short::new(magnitude), 0, false)
+        Self::from_integer_in(format, negative, magnitude, &mut Environment::default())
+    }
+
+    pub(crate) fn from_integer_in(
+        format: DecimalFormat,
+        negative: bool,
+        magnitude: u128,
+        environment: &mut Environment,
+    ) -> Self {
+        Self::round(
+            format,
+            negative,
+            Short::new(magnitude),
+            0,
+            false,
+            environment,
+        )
     }
 
     /// The value truncated toward zero as an integer of `bits` bits, in
@@ -277,25 +369,62 @@ impl Decimal {
     /// toward zero, or for a NaN, an infinity or a value out of the
     /// integer's range the integer indefinite, `1 << (bits - 1)`, from the
     /// signed routines and 0 from the unsigned ones.
-    pub(crate) fn libgcc_fix(self, signed: bool, bits: u32) -> u128 {
-        self.to_integer(signed, bits)
-            .unwrap_or(if signed { 1 << (bits - 1) } else { 0 })
+    /// It raises the flags libgcc's routines raise (they call
+    /// `__bid64_to_int32_xint` and its kin): invalid when there is no such
+    /// integer, and inexact when the value has a nonzero fraction that
+    /// truncation drops.
+    pub(crate) fn libgcc_fix_in(
+        self,
+        signed: bool,
+        bits: u32,
+        environment: &mut Environment,
+    ) -> u128 {
+        let Some(value) = self.to_integer(signed, bits) else {
+            environment.raise(Flags::INVALID);
+            return if signed { 1 << (bits - 1) } else { 0 };
+        };
+        if !self.is_integer() {
+            environment.raise(Flags::INEXACT);
+        }
+        value
+    }
+
+    /// Whether a finite value has no fraction.
+    fn is_integer(self) -> bool {
+        match self.class() {
+            | Class::Finite {
+                coefficient,
+                exponent,
+            } =>
+                exponent >= 0
+                    || coefficient == 0
+                    || 10u128
+                        .checked_pow(exponent.unsigned_abs())
+                        .is_some_and(|scale| coefficient % scale == 0),
+            | _ => false,
+        }
     }
 
     /// What libgcc's `__bid_float*` routines give for a `bits`-bit integer
-    /// `value`: its value rounded once, but for the most negative `int`,
-    /// which `__bid_floatsisd` gives as `-NaN` and `__bid_floatsidd` as the
-    /// encoding `0xffffffff80000000`, from negating it in `int`.
-    pub(crate) fn libgcc_float(
+    /// `value`: its value rounded once in `environment`'s direction, but
+    /// for the most negative `int`, which `__bid_floatsidd` gives as the
+    /// encoding `0xffffffff80000000`, from negating it in `int`, a
+    /// signaling NaN, and `__bid_floatsisd` as `-NaN`, narrowing that NaN
+    /// with the invalid flag.
+    pub(crate) fn libgcc_float_in(
         format: DecimalFormat,
         signed: bool,
         bits: u32,
         value: u128,
+        environment: &mut Environment,
     ) -> Self {
         let negative = signed && value >> (bits - 1) & 1 == 1;
         if negative && bits == 32 && value == 1 << 31 {
             match format {
-                | DecimalFormat::Decimal32 => return Self::from_bits(0xFC00_0000, format),
+                | DecimalFormat::Decimal32 => {
+                    environment.raise(Flags::INVALID);
+                    return Self::from_bits(0xFC00_0000, format);
+                },
                 | DecimalFormat::Decimal64 =>
                     return Self::from_bits(0xFFFF_FFFF_8000_0000, format),
                 | DecimalFormat::Decimal128 => {},
@@ -306,18 +435,27 @@ impl Decimal {
         } else {
             value
         };
-        Self::from_integer(format, negative, magnitude)
+        Self::from_integer_in(format, negative, magnitude, environment)
     }
 
     /// The value in another decimal format: exactly, with its exponent,
     /// when that format holds it, else rounded. A NaN keeps its sign and
     /// the leading digits of its payload and is quieted.
     /// C23: §6.3.1.5 paragraphs 1-2, p. 48; PDF p. 61.
+    pub(crate) fn convert(self, format: DecimalFormat) -> Self {
+        self.convert_in(format, &mut Environment::default())
+    }
+
+    /// [`Self::convert`], rounding in `environment`'s direction; a
+    /// signaling NaN raises the invalid flag.
     #[expect(
         clippy::cast_possible_truncation,
         reason = "libgcc keeps only the low 32 bits of a decimal64 payload for decimal32."
     )]
-    pub(crate) fn convert(self, format: DecimalFormat) -> Self {
+    pub(crate) fn convert_in(self, format: DecimalFormat, environment: &mut Environment) -> Self {
+        if self.is_signaling() {
+            environment.raise(Flags::INVALID);
+        }
         let negative = self.is_negative();
         match self.class() {
             | Class::Finite {
@@ -329,6 +467,7 @@ impl Decimal {
                 Short::new(coefficient),
                 i64::from(exponent),
                 false,
+                environment,
             ),
             | Class::Infinite => Self::infinity(format, negative),
             // libgcc's decimal64 to decimal32 conversion reads the low 32
@@ -362,6 +501,18 @@ impl Decimal {
         bits: u128,
         cohort: Cohort,
     ) -> Self {
+        Self::from_binary_in(format, binary, bits, cohort, &mut Environment::default())
+    }
+
+    /// [`Self::from_binary`], rounding in `environment`'s direction; a
+    /// signaling NaN raises the invalid flag.
+    pub(crate) fn from_binary_in(
+        format: DecimalFormat,
+        binary: BinaryFormat,
+        bits: u128,
+        cohort: Cohort,
+        environment: &mut Environment,
+    ) -> Self {
         let (negative, class) = binary.unpack(bits);
         let (significand, exponent) = match class {
             | Binary::Finite {
@@ -369,7 +520,10 @@ impl Decimal {
                 exponent,
             } => (significand, exponent),
             | Binary::Infinite => return Self::infinity(format, negative),
-            | Binary::Nan(payload) => {
+            | Binary::Nan { payload, signaling } => {
+                if signaling {
+                    environment.raise(Flags::INVALID);
+                }
                 let payload = align_payload(payload, binary.payload_bits(), format.payload_bits());
                 // A payload past the canonical ones reads as zero.
                 let canonical = payload < format.coefficient_limit() / 10;
@@ -400,8 +554,10 @@ impl Decimal {
             i64::from(exponent)
         };
         match cohort {
-            | Cohort::Library => Self::round(format, negative, coefficient, exponent, false),
-            | Cohort::Compiler => Self::from_spelling(format, negative, coefficient, exponent),
+            | Cohort::Library =>
+                Self::round(format, negative, coefficient, exponent, false, environment),
+            | Cohort::Compiler =>
+                Self::from_spelling(format, negative, coefficient, exponent, environment),
         }
     }
 
@@ -413,6 +569,7 @@ impl Decimal {
         negative: bool,
         mut coefficient: Long,
         mut exponent: i64,
+        environment: &mut Environment,
     ) -> Self {
         const DIGITS: u32 = 48;
         let digits = coefficient.digits();
@@ -439,17 +596,26 @@ impl Decimal {
             coefficient.mul_small(10);
             exponent -= 1;
         }
-        Self::round(format, negative, coefficient, exponent, false)
+        Self::round(format, negative, coefficient, exponent, false, environment)
     }
 
     /// The nearest value of a binary format, as its encoding. An infinity
     /// converts to an infinity and a NaN to the format's quiet NaN with the
     /// same sign and the payload's bits ([`align_payload`]).
+    pub(crate) fn to_binary(self, binary: BinaryFormat) -> u128 {
+        self.to_binary_in(binary, &mut Environment::default())
+    }
+
+    /// [`Self::to_binary`], rounding in `environment`'s direction; a
+    /// signaling NaN raises the invalid flag.
     #[expect(
         clippy::cast_possible_truncation,
         reason = "The divisor's width estimate is below 2^16 for every decimal exponent."
     )]
-    pub(crate) fn to_binary(self, binary: BinaryFormat) -> u128 {
+    pub(crate) fn to_binary_in(self, binary: BinaryFormat, environment: &mut Environment) -> u128 {
+        if self.is_signaling() {
+            environment.raise(Flags::INVALID);
+        }
         let negative = self.is_negative();
         let (coefficient, exponent) = match self.raw_class() {
             | Class::Finite {
@@ -471,10 +637,14 @@ impl Decimal {
                     && threshold.is_some_and(|threshold| {
                         exponent >= threshold - self.format.precision() as i32
                     });
-                return if overflow {
+                if !overflow {
+                    return binary.pack(negative, 0, 0);
+                }
+                environment.raise(Flags::OVERFLOW | Flags::INEXACT);
+                return if environment.rounding.overflows_to_infinity(negative) {
                     binary.infinity(negative)
                 } else {
-                    binary.pack(negative, 0, 0)
+                    binary.greatest(negative)
                 };
             },
             | Class::Finite {
@@ -501,7 +671,7 @@ impl Decimal {
         let mut magnitude = Long::new(coefficient);
         if exponent >= 0 {
             magnitude.mul_pow10(exponent as u32);
-            return binary.round(negative, magnitude, 0, false);
+            return binary.round(negative, magnitude, 0, false, environment);
         }
         // `c / 10^k` is `(c << t) / 5^k × 2^(-t - k)`; `t` leaves a quotient
         // of at least three bits more than the precision.
@@ -515,7 +685,55 @@ impl Decimal {
             magnitude,
             -i64::from(shift) - i64::from(power),
             inexact,
+            environment,
         )
+    }
+}
+
+impl Decimal {
+    /// What libgcc's routine converting to `binary` gives
+    /// (`__bid_truncddsf` and its kin): [`Self::to_binary_in`], but
+    /// `_Float16` through binary32, since `__bid_truncsdhf` calls
+    /// `__bid32_to_binary32` and narrows its result as C converts `float`
+    /// to `_Float16` (`__truncsfhf2`), outside the decimal environment.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "A binary32 encoding is in the low bits."
+    )]
+    pub(crate) fn libgcc_to_binary_in(
+        self,
+        binary: BinaryFormat,
+        environment: &mut Environment,
+    ) -> u128 {
+        if binary != BinaryFormat::Binary16 {
+            return self.to_binary_in(binary, environment);
+        }
+        let single = self.to_binary_in(BinaryFormat::Binary32, environment) as u32;
+        u128::from(HalfFormat::Binary16.round_f32(f32::from_bits(single)))
+    }
+
+    /// What libgcc's routine converting from `binary` gives
+    /// (`__bid_extendsfdd` and its kin): [`Self::from_binary_in`] with
+    /// libgcc's cohort, but `_Float16` widened to binary32 first, as
+    /// `__bid_extendhfsd` widens it (`__extendhfsf2`, which quiets a
+    /// signaling NaN outside the decimal environment).
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "A binary16 encoding is in the low bits."
+    )]
+    pub(crate) fn libgcc_from_binary_in(
+        format: DecimalFormat,
+        binary: BinaryFormat,
+        bits: u128,
+        environment: &mut Environment,
+    ) -> Self {
+        let (binary, bits) = if binary == BinaryFormat::Binary16 {
+            let single = HalfFormat::Binary16.widen(bits as u16);
+            (BinaryFormat::Binary32, u128::from(single.to_bits()))
+        } else {
+            (binary, bits)
+        };
+        Self::from_binary_in(format, binary, bits, Cohort::Library, environment)
     }
 }
 

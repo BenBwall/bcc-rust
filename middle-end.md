@@ -1832,6 +1832,14 @@ results and NaN constructors. Native libm evaluates float and double in their
 own precision; guest pointers stay in interpreter memory. Long double follows
 the target representation: binary64 on MSVC, and x87 `f80` on the GNU targets.
 
+Binary floating arithmetic, conversions and the math functions compute in
+the default floating-point environment (round to nearest even, exception
+flags not kept), which the optimizers assume too; `<fenv.h>`'s functions
+(`fesetround`, `fetestexcept`, `fegetenv`, …) stop the program by name
+rather than run silently wrong. The decimal types have libgcc's own
+environment, which the host keeps (see
+[Decimal floating types](#decimal-floating-types-2026-12-11)).
+
 `f16` and `bf16` values are their bits, converted by
 `src/half_precision.rs`, which rounds once from each format bit for bit as
 libgcc's `__trunc*hf2` and `__trunc*bf2` routines do. `f128` values compute in `src/binary128.rs`, IEEE binary128 arithmetic in
@@ -4829,6 +4837,22 @@ define. Constant operands fold: an integer constant converts exactly (where
 libgcc's `__bid_floatsidd` mistakes `INT_MIN`), and a binary floating
 constant converts to GCC's folded cohort member. The interpreter's host
 runs every routine through `crate::decimal_float` (`host/decimal.rs`).
+
+libgcc keeps a decimal rounding mode and exception flags for these
+routines, which programs reach through `__dfp_set_round`, `__dfp_get_round`,
+`__dfp_clear_except`, `__dfp_test_except` and `__dfp_raise_except` (GCC's
+`gcc.dg/dfp` tests do). The interpreter's host keeps the same state
+(2026-12-11): each routine rounds in the stored mode and raises libgcc's
+flags (`decimal_float::Environment`), and a test compares every routine,
+result and flags, with the host's libgcc in all five modes. A mode number
+libgcc does not define is stored and read back, as libgcc does, and a
+routine that would round in it stops the program by name, since libgcc's
+would read past its tables. The routine calls are opaque to the bcc
+optimizer, which keeps them where and as often as the program makes them,
+so no rounding moves across a mode change; operations on constants fold in
+the default mode, as GCC folds them. `<fenv.h>`'s binary environment
+(`fesetround`, `fetestexcept`, …) and C23's `fe_dec_setround` and
+`fe_dec_getround`, which glibc does not define, are refused by name.
 
 Every truth test of a decimal value (`!`, conditions, `?:`, `&&`, `||`,
 `_Bool`) goes through `FunctionLowerer::truth`, which calls `__bid_ne*2`

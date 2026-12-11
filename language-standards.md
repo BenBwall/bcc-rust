@@ -30,8 +30,7 @@ feature matrix, is implemented through the batch pipeline. These limits remain:
   exist only under the GCC identity on the x86-64 Linux targets, as GCC's BID
   types; the Clang identity refuses them as Clang does, and the Windows and
   WebAssembly targets refuse them by name. Decimal debug information and
-  `printf`'s decimal conversions are missing, and the interpreter has no
-  decimal rounding modes or exception flags (see
+  `printf`'s decimal conversions are missing (see
   [Decimal floating types](#decimal-floating-types-2026-12-11)).
 - Integer constants are limited to 64-bit magnitudes, except `wb` and `uwb`
   constants, which reach `BITINT_MAXWIDTH`; larger magnitudes are diagnosed.
@@ -2752,14 +2751,50 @@ passes, `main` at `a4b9758cc` compiled none in any arm; with the decimal
 types (2026-12-11) the LLVM and native arms passed 63 and the
 interpreter's two arms 59, the 17 others calling GCC builtins bcc lacked.
 With the decimal builtins and `__builtin_tgmath` (2026-12-11, later) the
-LLVM and native arms pass all 80 and the interpreter's two arms 75. The
-interpreter fails the two that change libgcc's decimal rounding mode
+LLVM and native arms pass all 80 and the interpreter's two arms 75: the
+interpreter failed the two that change libgcc's decimal rounding mode
 (`__dfp_set_round`, `__dfp_get_round`: `convert-dfp-round.c` and
 `convert-dfp-round-thread.c`) and the three that read its exception flags
 (`__dfp_clear_except`, `__dfp_test_except`: `fe-binop.c`, `fe-convert-1.c`
-and `fe-convert-2.c`): `crate::decimal_float` computes in the default
-rounding mode and keeps no flags, so the host provides neither. The
-compiled arms link libgcc's and pass them.
+and `fe-convert-2.c`). The interpreter's host now keeps libgcc's mode and
+flags (2026-12-11, later; middle-end.md, "Decimal floating types"), and its
+two arms pass 79: `convert-dfp-round-thread.c` creates threads, which the
+interpreter does not run (`pthread_barrier_init` stops it).
+
+A generated probe set prints the same bytes in all six arms as GCC 13.3
+`-O0`: `__dfp_set_round` modes 0 to 4 × arithmetic, comparisons, every
+conversion between the decimal formats, integers and the binary formats ×
+27 boundary operands of each format, pairs of them for the binary
+operations (60,285 results with their flags), and a band of products,
+quotients and conversions around each format's least normal magnitude,
+decimal and binary (11,550). libgcc decides tininess after rounding, so a
+result that rounds up to the least normal value raises inexact without
+underflow (`decimal_float::Environment`).
+
+Three GCC behaviours differ from bcc's outside the default environment,
+all conforming without `FENV_ACCESS` (which GCC ignores):
+- GCC converts `(_Decimal32)-x` as `-(_Decimal32)x`, even at `-O0`, so a
+  directed mode rounds the magnitude the other way.
+- At `-O1` and above, GCC folds a decimal operation whose operands it can
+  propagate as constants, rounding to nearest and raising nothing; bcc's
+  arms all call libgcc.
+- At `-O1` and above, GCC treats libgcc's routines as `const` and moves
+  them across `__dfp_clear_except`, so the flags a program reads differ.
+
+Both compilers fold an operation on constants (`1.DD / 3.DD`) to nearest.
+
+A conversion to an integer type narrower than `int` calls libgcc's
+routine for `int` or `unsigned int` by the destination's signedness, as
+GCC's code does: `(unsigned char)-1.25DD` calls `__bid_fixunsddsi`, which
+gives 0 with the invalid flag, where `__bid_fixddsi` would give -1 with the
+inexact flag (fixed 2026-12-11, `decimal_float_narrow.c`).
+
+A conversion between a decimal type and `_Float16` at run time goes
+through `float`, as libgcc's `__bid_truncddhf` and `__bid_extendhfdd` do,
+so it rounds twice: `(_Float16)1.000488281250001DD` is `0x3C00`, GCC's
+result, where the interpreter rounded it once to `0x3C01` before
+2026-12-11. The interpreter keeps libgcc's result, which every compiled arm
+gets from libgcc itself (`decimal_float_rounding.c`, `tie->f16`).
 
 A matrix of 7,818 decimal expressions (every operator, conversion,
 assignment and builtin, at run time and in static initializers, for each
