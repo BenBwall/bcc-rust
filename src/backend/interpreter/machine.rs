@@ -114,6 +114,8 @@ pub(super) enum HostCaller {
     Entry,
     /// The startup code that runs constructors.
     Constructors,
+    /// The dynamic linker, calling a GNU indirect function's resolver.
+    Loader,
     /// The exit code that runs destructors.
     Destructors,
     /// `exit`, calling an `atexit` handler.
@@ -251,10 +253,12 @@ impl<'m, 'ir> Machine<'m, 'ir, '_> {
         // indirect call through a compatible type would: `int f()` may alias
         // `int g(void)`. A weak declaration nothing defines has the null
         // address, and calling it is undefined.
-        // GNU extension: GCC manual, "Common Function Attributes", alias/weak.
+        // A GNU indirect function runs what its resolver chose, likewise.
+        // GNU extension: GCC manual, "Common Function Attributes",
+        // alias/weak/ifunc.
         // C99: §6.5.2.2p9, p. 72; PDF p. 84; §6.7.5.3p15, pp. 119-120;
         // PDF pp. 131-132.
-        let target = self.module.function_definition(func);
+        let target = self.definition(func);
         if target != func && !self.admits(body, target, signature, args) {
             return Err(UbKind::SignatureMismatch.into());
         }
@@ -374,7 +378,16 @@ impl<'m, 'ir> Machine<'m, 'ir, '_> {
             return Ok((func, Some(chain)));
         }
         let func = self.memory.function_at(pointer)?;
-        Ok((self.module.function_definition(func), None))
+        Ok((self.definition(func), None))
+    }
+
+    /// The function a call to `func` runs: the definition an alias names,
+    /// or the function an indirect function's resolver chose, once it has
+    /// run; else `func` itself.
+    /// GNU extension: GCC manual, "Common Function Attributes", alias/ifunc.
+    pub(super) fn definition(&self, func: FuncId) -> FuncId {
+        let func = self.module.function_definition(func);
+        self.indirect[func.index()].unwrap_or(func)
     }
 
     pub(super) fn check_arguments(&self, signature: Signature<'_>) -> Result<(), Fault> {
@@ -994,6 +1007,11 @@ impl<'m, 'ir, 'a> Machine<'m, 'ir, 'a> {
             argument_types: ArenaVec::new_in(arena),
             pending_chain: None,
             host_varargs: ArenaVec::new_in(arena),
+            indirect: {
+                let mut indirect = ArenaVec::with_capacity_in(functions.len(), arena);
+                indirect.resize(functions.len(), None);
+                indirect
+            },
             functions,
             call_sites,
             labels,

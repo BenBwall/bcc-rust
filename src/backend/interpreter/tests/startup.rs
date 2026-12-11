@@ -171,3 +171,37 @@ fn weak_definitions_run_their_own_body_in_a_single_module() {
         Ok(Termination::Returned(Some(RuntimeValue::Int(9))))
     );
 }
+
+/// A GNU indirect function's resolver runs once, before the constructors,
+/// and every call of the function, direct or through its address, runs
+/// the function the resolver returned; a resolver that returns no function
+/// traps before the program starts.
+#[test]
+fn indirect_functions_run_what_their_resolver_chose_once() {
+    let mut text = String::from(PUTCHAR);
+    text.push_str(&printer("ctor", 'c'));
+    text.push_str(
+        "constructor @ctor priority 65535\nfunction @impl() -> i32 internal {\nblock0:\n    v0 = \
+         iconst.i32 20\n    return v0\n}\nfunction @resolve() -> ptr internal {\nblock0:\n    v0 \
+         = iconst.i32 114\n    v1 = call @putchar(v0)\n    v2 = func_addr @impl\n    return \
+         v2\n}\nfunction @magic() -> i32 external ifunc @resolve\nfunction @main() -> i32 \
+         external {\nblock0:\n    v0 = call @magic()\n    v1 = func_addr @magic\n    v2 = \
+         call_indirect v1() : () -> i32\n    v3 = iadd.i32 v0, v2\n    v4 = call @magic()\n    v5 \
+         = iadd.i32 v3, v4\n    return v5\n}\n",
+    );
+    let (result, output) = run_program(&text);
+    assert_eq!(
+        result,
+        Ok(Termination::Returned(Some(RuntimeValue::Int(60))))
+    );
+    assert_eq!(output, "rc");
+    let null = text.replace("v2 = func_addr @impl", "v2 = null");
+    let (result, _) = run_program(&null);
+    assert!(
+        matches!(
+            result,
+            Err(Trap::UndefinedBehavior(UbKind::CallThroughNonFunction, _))
+        ),
+        "{result:?}"
+    );
+}

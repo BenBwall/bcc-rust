@@ -364,6 +364,25 @@ fn elf_attributes_tls_groups_aliases_and_initializers() {
     .unwrap();
 }
 
+/// A GNU indirect function keeps its own `STT_GNU_IFUNC` symbol, local or
+/// global, and every reference to it, even from its own section, stays a
+/// relocation against that symbol, which marks the object `ELFOSABI_GNU`,
+/// as MC writes it.
+#[test]
+fn elf_indirect_functions_keep_their_symbols_and_relocations() {
+    equivalent(
+        ".text\n.type impl,@function\nimpl:\nmovl $42, %eax\nretq\n.size impl, .-impl\n.type \
+         resolve,@function\nresolve:\nleaq impl(%rip), %rax\nretq\n.size resolve, \
+         .-resolve\n.globl f\n.type f,@function\nf:\ncallq magic@PLT\ncallq magic\ncallq \
+         smagic\nmovq smagic@GOTPCREL(%rip), %rax\nleaq smagic(%rip), %rcx\nretq\n.size f, \
+         .-f\n.data\n.quad magic\n.quad smagic\n.globl magic\n.type \
+         magic,@gnu_indirect_function\nmagic = resolve\n.type \
+         smagic,@gnu_indirect_function\nsmagic = resolve\n.section \
+         .note.GNU-stack,\"\",@progbits\n",
+    )
+    .unwrap();
+}
+
 #[test]
 fn branch_relaxation_boundaries_and_cascades() {
     for gap in [0, 1, 126, 127, 128, 129, 255, 256] {

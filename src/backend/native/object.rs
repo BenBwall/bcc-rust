@@ -124,6 +124,13 @@ struct Symbol<'a> {
     common:     bool,
 }
 
+/// The ELF symbol type of a GNU indirect function, whose value is its
+/// resolver's: the linker calls through a PLT entry the dynamic linker fills
+/// with the resolver's result (`R_X86_64_IRELATIVE`), so every reference to
+/// it stays a relocation against the symbol itself.
+/// GNU extension: "Linux Extensions to gABI", `STT_GNU_IFUNC`.
+const STT_GNU_IFUNC: u8 = 10;
+
 struct Item<'a> {
     section: usize,
     offset:  u64,

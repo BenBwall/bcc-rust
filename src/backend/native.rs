@@ -176,12 +176,15 @@ pub(crate) const RUNTIME_SYMBOLS: [&str; 68] = [
 ];
 
 /// Whether the module defines `symbol`: a function body, a global's
-/// initializer, or an alias, which names a definition.
+/// initializer, an alias, which names a definition, or a GNU indirect
+/// function, which its resolver chooses.
 pub(crate) fn defines(module: &Module<'_>, symbol: Symbol) -> bool {
     match symbol {
         | Symbol::Function(func) => {
             let function = module.function(func);
-            function.body.is_some() || function.attributes.alias.is_some()
+            function.body.is_some()
+                || function.attributes.alias.is_some()
+                || function.attributes.ifunc.is_some()
         },
         | Symbol::Global(global) => {
             let global = module.global(global);
@@ -199,11 +202,22 @@ pub(crate) fn defines(module: &Module<'_>, symbol: Symbol) -> bool {
 /// must then bind to that definition. Internal symbols and hidden or
 /// protected ones cannot be preempted. GCC and Clang decide the same way
 /// (Clang's `shouldAssumeDSOLocal`); there a weak definition is preemptible
-/// too.
+/// too. A GNU indirect function (`ifunc`) has no address until the
+/// dynamic linker runs its resolver, so shared-library code reaches even an
+/// internal one through the GOT and PLT, where an `R_X86_64_IRELATIVE`
+/// relocation puts the resolver's choice; an executable's PC-relative
+/// references to one the linker sends through a PLT entry of its own, as
+/// Clang relies on.
 /// System V gABI, "Symbol Table", symbol visibility; psABI §3.5.4 "Data
-/// Objects" and §3.5.5 "Function Calls".
+/// Objects" and §3.5.5 "Function Calls"; GNU extension: GCC manual, "Common
+/// Function Attributes", ifunc.
 pub(crate) fn binds_locally(module: &Module<'_>, symbol: Symbol, pic: bool) -> bool {
     if !defines(module, symbol) {
+        return false;
+    }
+    if pic
+        && matches!(symbol, Symbol::Function(func) if module.function(func).attributes.ifunc.is_some())
+    {
         return false;
     }
     let linkage = match symbol {

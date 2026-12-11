@@ -8,6 +8,7 @@ use super::{
     Loc,
     Object,
     Result,
+    STT_GNU_IFUNC,
     encoder,
     line_table::{
         sleb128,
@@ -158,6 +159,7 @@ pub(super) fn parse<'a>(text: &'a str, arena: &'a Bump) -> Result<Object<'a>> {
                             let kind = match parts.next() {
                                 | Some("@function") => 2,
                                 | Some("@object") => 1,
+                                | Some("@gnu_indirect_function") => STT_GNU_IFUNC,
                                 | _ => return Err(Error("unknown symbol type")),
                             };
                             if symbol.kind != 0 && symbol.kind != kind {

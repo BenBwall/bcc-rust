@@ -39,8 +39,9 @@
 //!   `callbacks.rs` `qsort` and `bsearch`, which call back into the program;
 //!   `signals.rs` `raise` and `abort`, which enter the program's handlers.
 //!   `main.rs` supplies writable arguments for hosted C entry; `startup.rs`
-//!   orders and runs constructors and destructors around it, and `exit.rs` the
-//!   exit functions and the handlers they run.
+//!   runs indirect functions' resolvers before it and orders and runs
+//!   constructors and destructors around it, and `exit.rs` the exit functions
+//!   and the handlers they run.
 //! - Semantics of values: `value.rs` defines runtime values and pointers;
 //!   `arithmetic.rs` the arithmetic, comparisons and conversions; `memory.rs`
 //!   objects, loads, stores, copies and provenance.
@@ -133,6 +134,7 @@ pub(crate) use value::{
 
 use crate::{
     ir::{
+        FuncId,
         Module,
         Type,
     },
@@ -187,6 +189,12 @@ pub(crate) fn run_main_with_limits(
     let arena = Bump::new();
     let mut machine = Machine::load(module, &arena, limits, &*host)?;
     let (constructors, destructors) = startup::order(module, &arena);
+    if let Some(outcome) = machine.resolve_indirect_functions(host)? {
+        return match outcome.termination {
+            | Termination::Exited(_) => exit(&mut machine, &destructors, outcome, host),
+            | _ => Ok(outcome),
+        };
+    }
     for &func in &constructors {
         machine.enter_constructor(func)?;
         let outcome = machine.run(host)?;
@@ -236,6 +244,9 @@ pub(crate) fn run_with_limits(
 ) -> Result<Outcome, Trap> {
     let arena = Bump::new();
     let mut machine = Machine::load(module, &arena, limits, &*host)?;
+    if let Some(outcome) = machine.resolve_indirect_functions(host)? {
+        return Ok(outcome);
+    }
     machine.enter(entry, args, machine::HostCaller::Entry)?;
     machine.run(host)
 }
@@ -299,6 +310,9 @@ struct Machine<'m, 'ir, 'a> {
     host_varargs:   ArenaVec<'a, RuntimeValue>,
     /// The address of each function, by `FuncId`.
     functions:      ArenaVec<'a, Pointer>,
+    /// The function each GNU indirect function's resolver chose, by
+    /// `FuncId`, once it has run (`startup.rs`); `None` for the others.
+    indirect:       ArenaVec<'a, Option<FuncId>>,
     /// The number of instructions in the functions before each function,
     /// by `FuncId` index, which numbers every call site of the module (see
     /// `Machine::return_address`). It saturates.

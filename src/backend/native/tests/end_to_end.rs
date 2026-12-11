@@ -1301,3 +1301,33 @@ fn unwinding_through_a_red_zone_leaf_in_a_signal_handler() {
         }
     }
 }
+
+/// A GNU indirect function is written as its resolver's symbol of type
+/// `@gnu_indirect_function` on ELF, and refused by name on COFF, which has
+/// no such symbol.
+#[test]
+fn indirect_functions_are_elf_symbols_and_refused_on_coff() {
+    let text = "abi lowered\nfunction @impl() -> i32 internal {\nblock0:\n    v0 = iconst.i32 \
+                42\n    return v0\n}\n\nfunction @resolve() -> ptr internal {\nblock0:\n    v0 = \
+                func_addr @impl\n    return v0\n}\n\nfunction @magic() -> i32 external ifunc \
+                @resolve\n";
+    let arena = Bump::new();
+    let module = crate::ir::parse_module(&arena, text).unwrap();
+    let mut assembly = String::new();
+    emit_assembly(&module, Target::LinuxGnu, &mut assembly).unwrap();
+    assert!(
+        assembly.contains("\t.globl\tmagic\n")
+            && assembly.contains("\t.type\tmagic,@gnu_indirect_function\nmagic = resolve\n"),
+        "{assembly}"
+    );
+    for target in [Target::WindowsGnu, Target::WindowsMsvc] {
+        let error = emit_assembly(&module, target, &mut String::new())
+            .err()
+            .expect("COFF has no indirect functions")
+            .to_string();
+        assert!(
+            error.contains("ifunc") && error.contains("@magic"),
+            "{target:?}: {error}"
+        );
+    }
+}

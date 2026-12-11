@@ -2350,12 +2350,17 @@ mod tests {
              (*p)(void) = f;\n    return f() + s() + p() == 6 ? 0 : 1;\n}\n",
         );
         for mode in ["--gcc-mode", "--clang-mode"] {
-            for optimization in ["-O0", "-O2"] {
-                let args = [optimization, "a.c", "-o", "a"];
-                succeeds(&directory.bcc(mode, &args));
-                let run = Command::new(directory.path("a")).status().unwrap();
-                assert_eq!(run.code(), Some(0), "{mode} {optimization}");
+            for backend in ["--backend=llvm", "--backend=native"] {
+                for optimization in ["-O0", "-O2"] {
+                    let args = [backend, optimization, "a.c", "-o", "a"];
+                    succeeds(&directory.bcc(mode, &args));
+                    let run = Command::new(directory.path("a")).status().unwrap();
+                    assert_eq!(run.code(), Some(0), "{mode} {backend} {optimization}");
+                }
             }
+            // The interpreter runs each resolver once before the program.
+            let output = directory.bcc(mode, &["--interpret", "a.c"]);
+            assert_eq!(output.status.code(), Some(0), "{mode}: {}", stderr(&output));
             for (source, why) in [
                 (
                     "int f(void) __attribute__((ifunc(\"r\")));\n",
