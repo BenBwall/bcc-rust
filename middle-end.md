@@ -3843,10 +3843,19 @@ parameters has no value, so that is refused by name. Known differences: the
 bounds of one declarator's dimensions are evaluated outermost first, where
 GCC evaluates the innermost first (`sizeof (struct { char a[f (1)]; }[f (2)]
 [f (3)])` calls 1, 2, 3 in bcc and 1, 3, 2 in GCC; C leaves the order
-unspecified); and a record defined where evaluation is skipped at run time,
-as in `0 && sizeof (struct { char a[f ()]; })` or the arm a constant `?:`
-does not take, is laid out only if that evaluation happens, where GCC lays
-it out before the statement.
+unspecified); and a record defined in an expression that is evaluated
+(here, a `sizeof` of variable size) is laid out where that evaluation
+happens, where GCC 13 lays every record an expression defines out once
+before the statement, at `-O0` and `-O2` alike. So `0 && sizeof (struct {
+char a[f ()]; })`, the arm a `?:` does not take (constant or not) and each
+pass through `for (...) r = i && sizeof (...)` call `f` in GCC only, and
+`(g (), sizeof (struct { char a[f ()]; }))` calls `f` before `g` in GCC and
+after it in bcc; a dimension outside the member list (`[h ()]` in
+`sizeof (struct {...}[h ()])`) stays where it is in both. Matching GCC
+means taking the member bounds out of every evaluated `sizeof` and `typeof`
+of variable size and laying them out before the statement, including in
+the operands semantic analysis elides (a constant `&&`'s or `?:`'s), whose
+references it drops.
 
 Lowering follows the formulas: an automatic object of such a type is a
 dynamic allocation released like a VLA's, a member's address adds its
