@@ -218,15 +218,8 @@ fn evaluate(op: &str, a: u128, b: u128) -> u128 {
         return Decimal::from_bits(a, f).to_binary(binary(target));
     }
     let (x, y) = (Decimal::from_bits(a, f), Decimal::from_bits(b, f));
-    let integer = |signed: bool, value: u128, bits: u32| {
-        let negative = signed && value >> (bits - 1) & 1 == 1;
-        let magnitude = if negative {
-            value.wrapping_neg() & (u128::MAX >> (128 - bits))
-        } else {
-            value
-        };
-        Decimal::from_integer(f, negative, magnitude).bits
-    };
+    let integer =
+        |signed: bool, value: u128, bits: u32| Decimal::libgcc_float(f, signed, bits, value).bits;
     match name {
         | "add" => x.add(y).bits,
         | "sub" => x.sub(y).bits,

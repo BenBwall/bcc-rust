@@ -28,6 +28,8 @@ use super::{
 };
 use crate::{
     decimal_float::{
+        BinaryFormat,
+        Cohort,
         Decimal,
         DecimalFormat,
     },
@@ -251,6 +253,16 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
                     source,
                 )?
             },
+            // GCC folds the conversion of a constant, to the cohort member
+            // its scientific spelling names, where libgcc's routine keeps an
+            // integer's exponent 0: `(_Decimal64)1.0` is 10E-1, not 1E0.
+            | (Repr::Float { ty: float }, Repr::Decimal { ty })
+                if let Some(bits) = self.draft.float_constant(value)
+                    && let Some(binary) = binary_format(float) =>
+                self.fconst(
+                    ty,
+                    Decimal::from_binary(format_of(ty), binary, bits, Cohort::Compiler).bits,
+                ),
             | (Repr::Float { ty: float }, Repr::Decimal { ty }) => {
                 let binary = binary_index(float).ok_or_else(unsupported)?;
                 self.bid_call(
@@ -344,6 +356,18 @@ const fn binary_index(ty: Type) -> Option<usize> {
         | Type::F64 => 2,
         | Type::F80 => 3,
         | Type::F128 => 4,
+        | _ => return None,
+    })
+}
+
+/// The binary format of a binary floating IR type.
+const fn binary_format(ty: Type) -> Option<BinaryFormat> {
+    Some(match ty {
+        | Type::F16 => BinaryFormat::Binary16,
+        | Type::F32 => BinaryFormat::Binary32,
+        | Type::F64 => BinaryFormat::Binary64,
+        | Type::F80 => BinaryFormat::X87,
+        | Type::F128 => BinaryFormat::Binary128,
         | _ => return None,
     })
 }

@@ -3167,6 +3167,9 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             | Repr::Void => &[],
             | Repr::Aggregate | Repr::Pointer => &[Type::Ptr],
             | Repr::Bool => &[Type::I8],
+            | Repr::Decimal { ty: Type::F32 } => &[Type::F32],
+            | Repr::Decimal { ty: Type::F64 } => &[Type::F64],
+            | Repr::Decimal { .. } => &[Type::F128],
             // GCC's `?:` keeps a `_Complex _Float16` excess in `f32` parts.
             | Repr::Complex {
                 component: Type::F16,

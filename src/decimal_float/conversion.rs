@@ -60,7 +60,8 @@ enum Binary {
         exponent:    i32,
     },
     Infinite,
-    Nan,
+    /// A NaN, with the payload below its quiet bit.
+    Nan(u128),
 }
 
 impl BinaryFormat {
@@ -113,7 +114,7 @@ impl BinaryFormat {
             if fraction == 0 {
                 Binary::Infinite
             } else {
-                Binary::Nan
+                Binary::Nan(fraction & ((1 << (self.precision() - 2)) - 1))
             }
         } else {
             Binary::Finite {
@@ -138,9 +139,14 @@ impl BinaryFormat {
         self.pack(negative, (1 << self.exponent_bits()) - 1, integer)
     }
 
-    /// The quiet NaN libgcc's conversions give for any decimal NaN.
-    fn quiet_nan(self, negative: bool) -> u128 {
-        self.infinity(negative) | 1 << (self.precision() - 2)
+    /// The quiet NaN with `payload` below its quiet bit.
+    fn quiet_nan(self, negative: bool, payload: u128) -> u128 {
+        self.infinity(negative) | 1 << (self.precision() - 2) | payload
+    }
+
+    /// The width of a NaN's payload below its quiet bit.
+    const fn payload_bits(self) -> u32 {
+        self.precision() - 2
     }
 
     /// `magnitude × 2^exponent`, greater by less than one unit of
@@ -234,10 +240,32 @@ impl Decimal {
 
     /// What libgcc's `__bid_fix*` routines give: the value truncated
     /// toward zero, or for a NaN, an infinity or a value out of the
-    /// integer's range the integer indefinite, `1 << (bits - 1)`, as the
-    /// BID library's `*_xint` conversions give it.
+    /// integer's range the integer indefinite, `1 << (bits - 1)`, from the
+    /// signed routines and 0 from the unsigned ones.
     pub(crate) fn libgcc_fix(self, signed: bool, bits: u32) -> u128 {
-        self.to_integer(signed, bits).unwrap_or(1 << (bits - 1))
+        self.to_integer(signed, bits)
+            .unwrap_or(if signed { 1 << (bits - 1) } else { 0 })
+    }
+
+    /// What libgcc's `__bid_float*` routines give for a `bits`-bit integer
+    /// `value`: its value rounded once, but for the most negative `int`,
+    /// which `__bid_floatsisd` gives as `-NaN` and `__bid_floatsidd` as the
+    /// encoding `0xffffffff80000000`, from negating it in `int`.
+    pub(crate) fn libgcc_float(format: DecimalFormat, signed: bool, bits: u32, value: u128) -> Self {
+        let negative = signed && value >> (bits - 1) & 1 == 1;
+        if negative && bits == 32 && value == 1 << 31 {
+            match format {
+                | DecimalFormat::Decimal32 => return Self::from_bits(0xfc00_0000, format),
+                | DecimalFormat::Decimal64 => return Self::from_bits(0xffff_ffff_8000_0000, format),
+                | DecimalFormat::Decimal128 => {},
+            }
+        }
+        let magnitude = if negative {
+            value.wrapping_neg() & (u128::MAX >> (128 - bits))
+        } else {
+            value
+        };
+        Self::from_integer(format, negative, magnitude)
     }
 
     /// The value in another decimal format: exactly, with its exponent,
@@ -258,6 +286,16 @@ impl Decimal {
                 false,
             ),
             | Class::Infinite => Self::infinity(format, negative),
+            // libgcc's decimal64 to decimal32 conversion reads the low 32
+            // bits of the payload field only (`bid64_to_bid32.c`).
+            | Class::Nan { .. }
+                if self.format == DecimalFormat::Decimal64 && format == DecimalFormat::Decimal32 =>
+                Self::nan(
+                    format,
+                    negative,
+                    false,
+                    u128::from(self.bits as u32) / 10u128.pow(9),
+                ),
             | Class::Nan { payload, .. } => {
                 let (from, to) = (self.format.precision(), format.precision());
                 let payload = if to >= from {
@@ -285,7 +323,13 @@ impl Decimal {
                 exponent,
             } => (significand, exponent),
             | Binary::Infinite => return Self::infinity(format, negative),
-            | Binary::Nan => return Self::nan(format, negative, false, 0),
+            | Binary::Nan(payload) =>
+                return Self::nan(
+                    format,
+                    negative,
+                    false,
+                    align_payload(payload, binary.payload_bits(), format.payload_bits()),
+                ),
         };
         if significand == 0 {
             return Self::finite(
@@ -354,8 +398,8 @@ impl Decimal {
     }
 
     /// The nearest value of a binary format, as its encoding. An infinity
-    /// converts to an infinity and any NaN to the format's quiet NaN with
-    /// the same sign.
+    /// converts to an infinity and a NaN to the format's quiet NaN with the
+    /// same sign and the payload's bits ([`align_payload`]).
     pub(crate) fn to_binary(self, binary: BinaryFormat) -> u128 {
         let negative = self.is_negative();
         let (coefficient, exponent) = match self.class() {
@@ -364,7 +408,14 @@ impl Decimal {
                 exponent,
             } => (coefficient, exponent),
             | Class::Infinite => return binary.infinity(negative),
-            | Class::Nan { .. } => return binary.quiet_nan(negative),
+            | Class::Nan { .. } => {
+                let width = self.format.payload_bits();
+                let payload = self.bits & ((1 << width) - 1);
+                return binary.quiet_nan(
+                    negative,
+                    align_payload(payload, width, binary.payload_bits()),
+                );
+            },
         };
         let mut magnitude = Long::new(coefficient);
         if exponent >= 0 {
@@ -384,5 +435,17 @@ impl Decimal {
             -i64::from(shift) - i64::from(power),
             inexact,
         )
+    }
+}
+
+/// A NaN's payload moved between formats as libgcc's conversions move it:
+/// the field of `from` bits aligned to the top of the field of `to` bits,
+/// its low bits dropped or zeros appended. A decimal payload converts by
+/// its bits, not its value, and need not be canonical.
+fn align_payload(payload: u128, from: u32, to: u32) -> u128 {
+    if to >= from {
+        payload << (to - from)
+    } else {
+        payload >> (from - to)
     }
 }

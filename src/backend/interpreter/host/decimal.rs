@@ -321,17 +321,10 @@ pub(super) fn call(call: HostCall<'_>) -> Option<Result<HostReturn, Fault>> {
             signed,
             bits,
         } => {
-            let Some(bits_value) = call.args[0].as_int() else {
+            let Some(value) = call.args[0].as_int() else {
                 return mismatch();
             };
-            let sign = 1 << (bits - 1);
-            let negative = signed && bits_value & sign != 0;
-            let magnitude = if negative {
-                bits_value.wrapping_neg() & (u128::MAX >> (128 - bits))
-            } else {
-                bits_value
-            };
-            carried(Decimal::from_integer(format, negative, magnitude))
+            carried(Decimal::libgcc_float(format, signed, bits, value))
         },
         | Routine::ToBinary(format, binary) => {
             let Some(value) = decimal(call.args[0], format) else {

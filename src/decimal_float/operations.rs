@@ -18,24 +18,47 @@ use std::cmp::Ordering;
 use super::{
     Class,
     Decimal,
+    DecimalFormat,
     natural::Short,
 };
 
 impl Decimal {
     pub(crate) fn add(self, other: Self) -> Self {
-        add(self, other)
+        self.through_64(other, |a, b| add(a, b))
     }
 
     /// `self - other` is `self + (-other)`, a NaN `other` keeping its sign.
     pub(crate) fn sub(self, other: Self) -> Self {
-        if other.is_nan() {
-            add(self, other)
-        } else {
-            add(self, other.negate())
-        }
+        self.through_64(other, |a, b| {
+            if b.is_nan() {
+                add(a, b)
+            } else {
+                add(a, b.negate())
+            }
+        })
     }
 
     pub(crate) fn mul(self, other: Self) -> Self {
+        self.through_64(other, Self::mul_exact)
+    }
+
+    pub(crate) fn div(self, other: Self) -> Self {
+        self.through_64(other, Self::div_exact)
+    }
+
+    /// `operation` of two values, computed for decimal32 as libgcc computes
+    /// it: in decimal64, whose result then converts back (`_addsub_sd.c`
+    /// and its kin), so a decimal32 result is rounded twice and a NaN's
+    /// payload takes [`Decimal::convert`]'s path back.
+    fn through_64(self, other: Self, operation: impl Fn(Self, Self) -> Self) -> Self {
+        if self.format != DecimalFormat::Decimal32 {
+            return operation(self, other);
+        }
+        let wide = DecimalFormat::Decimal64;
+        operation(self.convert(wide), other.convert(wide)).convert(DecimalFormat::Decimal32)
+    }
+
+    fn mul_exact(self, other: Self) -> Self {
         let format = self.format;
         if let Some(nan) = nan_operand(self, other) {
             return nan;
@@ -68,7 +91,7 @@ impl Decimal {
         }
     }
 
-    pub(crate) fn div(self, other: Self) -> Self {
+    fn div_exact(self, other: Self) -> Self {
         let format = self.format;
         if let Some(nan) = nan_operand(self, other) {
             return nan;
@@ -172,7 +195,7 @@ impl Decimal {
     }
 
     /// A zero whose exponent is the one in range nearest `exponent`.
-    fn zero_at(format: super::DecimalFormat, negative: bool, exponent: i64) -> Self {
+    fn zero_at(format: DecimalFormat, negative: bool, exponent: i64) -> Self {
         Self::round(format, negative, Short::new(0), exponent, false)
     }
 }
@@ -270,15 +293,22 @@ fn add(x: Decimal, y: Decimal) -> Decimal {
 
 impl Decimal {
     /// The result of libgcc's comparison routine `name` (`eq`, `ne`, `lt`,
-    /// `le`, `gt`, `ge` or `unord`), whose callers compare it with zero.
+    /// `le`, `gt`, `ge` or `unord`), whose callers compare it with zero:
+    /// `eq` and `ne` give 0 for equal operands and 1 otherwise, `lt` -1 or 0,
+    /// `le` -1 or 1, `gt` 1 or 0, `ge` 1 or -1, and `unord` 1 for a NaN
+    /// operand (`dfp-bit.c`).
     pub(crate) fn libgcc_compare(self, name: &str, other: Self) -> i32 {
         let order = self.compare(other);
+        let less_or_equal = matches!(order, Some(Ordering::Less | Ordering::Equal));
+        let greater_or_equal = matches!(order, Some(Ordering::Greater | Ordering::Equal));
         match name {
             | "eq" | "ne" => i32::from(order != Some(Ordering::Equal)),
             | "lt" => -i32::from(order == Some(Ordering::Less)),
-            | "le" => i32::from(!matches!(order, Some(Ordering::Less | Ordering::Equal))),
+            | "le" if less_or_equal => -1,
+            | "le" => 1,
             | "gt" => i32::from(order == Some(Ordering::Greater)),
-            | "ge" => -i32::from(!matches!(order, Some(Ordering::Greater | Ordering::Equal))),
+            | "ge" if greater_or_equal => 1,
+            | "ge" => -1,
             | _ => i32::from(order.is_none()),
         }
     }

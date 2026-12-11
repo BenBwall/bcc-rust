@@ -181,6 +181,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                             parts.push(Part::Type(result));
                         },
                         | TypeKind::Nullptr => output.push_str("Dn"),
+                        // The Itanium C++ ABI's `Df`, `Dd` and `De`.
+                        | TypeKind::Decimal(format) => output.push_str(match format {
+                            | crate::decimal_float::DecimalFormat::Decimal32 => "Df",
+                            | crate::decimal_float::DecimalFormat::Decimal64 => "Dd",
+                            | crate::decimal_float::DecimalFormat::Decimal128 => "De",
+                        }),
                         // Clang's `DB <width> _` and `DU <width> _`.
                         | TypeKind::BitInt { width, signed } =>
                             output.push_str(crate::diagnostics::format_in!(

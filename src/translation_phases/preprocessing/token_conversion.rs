@@ -1554,12 +1554,9 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
             && self.context.configuration.compiler_identity().rules() == RuleSet::Gcc
             && let Some((format, length)) = decimal_suffix(contents)
         {
-            return self.parse_decimal(
-                invalid_float_literal_error,
-                token,
-                &contents[..contents.len() - 1 - length],
-                format,
-            );
+            let mut digits = ArenaString::new_in(self.scratch);
+            digits.push_str(&contents[..contents.len() - 1 - length]);
+            return self.parse_decimal(invalid_float_literal_error, token, &digits, format);
         }
         // A target without the type has no suffix for it either: the pinned
         // Clang calls `1.5f16` an invalid suffix on WebAssembly.

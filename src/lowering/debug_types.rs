@@ -220,7 +220,9 @@ impl<'ir> Unit<'_, '_, 'ir> {
 
     fn new_debug_type(&mut self, ty: TypeId) -> Option<DebugType> {
         match self.sema.types.kind(ty) {
-            | TypeKind::Unknown | TypeKind::Unmodeled(_) => None,
+            // The IR's debug information has no decimal encoding
+            // (`DW_ATE_decimal_float`), so a decimal object has no type.
+            | TypeKind::Unknown | TypeKind::Unmodeled(_) | TypeKind::Decimal(_) => None,
             | TypeKind::Nullptr =>
                 Some(self.add_debug_type(DebugTypeData::Pointer { pointee: None })),
             | TypeKind::Scalar(scalar) => self.scalar_type(scalar),

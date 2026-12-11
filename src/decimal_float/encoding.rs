@@ -109,7 +109,7 @@ impl DecimalFormat {
     }
 
     /// The NaN payload's width: the coefficient continuation.
-    const fn payload_bits(self) -> u32 {
+    pub(super) const fn payload_bits(self) -> u32 {
         self.bits() - self.exponent_bits() - 4
     }
 }
@@ -131,7 +131,8 @@ impl Decimal {
         }
     }
 
-    /// A NaN with a canonical payload (below `10^(p-1)`).
+    /// A NaN with `payload` in its payload field; a canonical payload is
+    /// below `10^(p-1)`.
     pub(crate) const fn nan(
         format: DecimalFormat,
         negative: bool,

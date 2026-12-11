@@ -873,6 +873,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                         if signed { "" } else { "unsigned " }
                     ),
                 | TypeKind::Nullptr => break "nullptr_t",
+                | TypeKind::Decimal(format) => break format.name(),
                 | TypeKind::Atomic(value) =>
                     break crate::diagnostics::format_in!(
                         self.scratch,

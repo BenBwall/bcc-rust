@@ -67,6 +67,17 @@ pub(crate) enum DecimalFormat {
     Decimal128,
 }
 
+impl DecimalFormat {
+    /// The type's keyword.
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            | Self::Decimal32 => "_Decimal32",
+            | Self::Decimal64 => "_Decimal64",
+            | Self::Decimal128 => "_Decimal128",
+        }
+    }
+}
+
 /// A decimal floating value: its BID encoding in the low bits of `bits`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(crate) struct Decimal {
