@@ -125,6 +125,7 @@ pub(crate) use entities::{
 };
 pub(crate) use function::{
     Body,
+    SlotScope,
     StackSlotData,
     ValueData,
     ValueDef,
@@ -161,6 +162,7 @@ pub(crate) use instructions::{
     ValueList,
 };
 pub(crate) use intrinsics::{
+    FixedRegisters,
     Intrinsic,
     IntrinsicOperand,
 };
@@ -236,6 +238,9 @@ pub(crate) struct Module<'ir> {
     /// File-scope assembly blocks, in source order, each passed to the
     /// assembler verbatim before any function or global.
     asm_blocks:            ArenaVec<'ir, &'ir str>,
+    /// The general registers that hold GNU global register variables,
+    /// which no function of the module may use for anything else.
+    fixed_registers:       FixedRegisters,
     /// The library functions a back end may recognize by name in the
     /// module's functions and replace or transform.
     library_builtins:      crate::configuration::LibraryBuiltins<'ir>,

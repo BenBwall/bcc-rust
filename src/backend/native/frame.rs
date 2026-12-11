@@ -182,6 +182,9 @@ impl<'a> Frame<'a> {
         if func.entry == EntryConvention::Interrupt {
             written = written.with(PReg::Rax);
         }
+        // A global register variable's register is the caller's to read
+        // after the call: nothing saves or restores it.
+        let preserved = func.fixed.iter().fold(preserved, PRegSet::without);
         let frame_pointer = func.frame_pointer();
         // A System V frame pointer links the frames: it addresses the slot
         // its push saved the caller's in. A handler's addresses its aligned
@@ -382,6 +385,17 @@ impl<'a> Frame<'a> {
     /// address (the caller's `%rsp` before the call).
     pub(crate) fn cfa_offset(&self) -> u32 {
         self.allocation() + 8 * u32::try_from(self.saved.len()).expect("at most 16 registers") + 8
+    }
+
+    /// Where IR stack slot `slot` is from the canonical frame address,
+    /// which debug information places variables from. [`Self::address`]
+    /// counts from `%rsp` after the prologue, or from `%rbp` in a frame
+    /// whose stack moves, which a linked frame sets [`Self::rbp_offset`]
+    /// above that.
+    pub(crate) fn slot_from_cfa(&self, slot: u32) -> i64 {
+        let (_, offset) = self.address(FrameObject::Slot(slot));
+        let base = if self.rbp_based { self.rbp_offset() } else { 0 };
+        offset + i64::from(base) - i64::from(self.cfa_offset())
     }
 }
 

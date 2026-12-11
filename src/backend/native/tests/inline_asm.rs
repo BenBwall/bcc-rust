@@ -64,6 +64,35 @@ fn fixed_registers_are_set_around_the_statement() {
     assert!(before.contains("%rcx"), "the input is set before:\n{cpuid}");
 }
 
+/// Two inputs that are one value in one fixed register, as a global
+/// register variable named twice is, hold the register together; two
+/// values that need it are refused.
+#[test]
+fn inputs_of_one_value_share_their_fixed_register() {
+    let module = |second: &str| {
+        format!(
+            "abi lowered
+fixed registers r12
+
+function @f(i64) -> i64 external {{
+    slot0 = stack_slot 8, align 8
+block0(v0: i64):
+    v1 = stack_addr slot0
+    v2 = intrinsic x86.read_register 12
+    asm \"leaq ($1,$2), $0\" (out \"r\" i64 v1, in \"{{r12}}\" i64 v2, in \"{{r12}}\" i64 {second})
+    v3 = load.i64 v1, align 8
+    return v3
+}}
+"
+        )
+    };
+    let text = listing(&module("v2"), Target::LinuxGnu);
+    assert_eq!(statements(&text), ["\tleaq (%r12,%r12), %rax"]);
+    assert!(
+        refusal(&module("v0"), Target::LinuxGnu).contains("operands that need the same register")
+    );
+}
+
 /// Free registers, immediates, symbols, memory, modifiers, `%=` and the
 /// AT&T dialect alternative.
 #[test]

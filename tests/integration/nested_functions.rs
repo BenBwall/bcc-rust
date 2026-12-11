@@ -693,11 +693,9 @@ mod tests {
     /// `noinline`, `noipa` and `always_inline` bind a nested function as
     /// they bind any other: bcc's inliner keeps the calls of the first two,
     /// which once lost the attribute and expanded both calls, and the third
-    /// is marked for LLVM's always-inliner. Like an ordinary internal
-    /// `always_inline` function, that one keeps its calls at -O0 on the
-    /// native back end and the interpreter, so only `noinline` runs here.
-    /// GNU extension: GCC manual, "Common Function Attributes", `noinline`,
-    /// `noipa`, `always_inline`.
+    /// is marked for LLVM's always-inliner, whose walk bcc repeats for the
+    /// other back ends at -O0. GNU extension: GCC manual, "Common Function
+    /// Attributes", `noinline`, `noipa`, `always_inline`.
     #[test]
     fn inline_attributes_bind_nested_functions() {
         for (attribute, calls, marker) in [
@@ -733,17 +731,27 @@ mod tests {
             return;
         }
         // Not expanded, the nested function has a frame of its own at
-        // every optimization level, as with GCC.
-        let input = temporary("noinline.c");
-        std::fs::write(
-            &input,
-            "#include <stdio.h>\nint main(void) {\n  __attribute__((noinline)) void *frame(void) \
-             { return __builtin_frame_address(0); }\n  void *own = __builtin_frame_address(0);\n  \
-             puts(frame() != own ? \"own frame\" : \"parent frame\");\n  return 0;\n}\n",
-        )
-        .unwrap();
-        prints_on_every_back_end(input.to_str().unwrap(), "own frame\n");
-        std::fs::remove_file(input).unwrap();
+        // every optimization level, as with GCC; expanded, it takes its
+        // caller's at every level and on every back end, as GCC expands an
+        // `always_inline` function at -O0 too.
+        for (attribute, expected) in [
+            ("noinline", "own frame\n"),
+            ("always_inline", "parent frame\n"),
+        ] {
+            let input = temporary(&format!("{attribute}.c"));
+            std::fs::write(
+                &input,
+                format!(
+                    "#include <stdio.h>\nint main(void) {{\n  __attribute__(({attribute})) void \
+                     *frame(void) {{ return __builtin_frame_address(0); }}\n  void *own = \
+                     __builtin_frame_address(0);\n  puts(frame() != own ? \"own frame\" : \
+                     \"parent frame\");\n  return 0;\n}}\n"
+                ),
+            )
+            .unwrap();
+            prints_on_every_back_end(input.to_str().unwrap(), expected);
+            std::fs::remove_file(input).unwrap();
+        }
     }
 
     /// A module whose trampolines run on the stack marks it executable, as

@@ -144,6 +144,12 @@ const RETURN_SITES: u64 = super::memory::ADDRESS_LIMIT + 0x1_0000;
 /// one, as an unwinder's "address within the call" is, names no other.
 const RETURN_SITE_SPACING: u64 = 16;
 
+/// The stack pointer before the first frame ([`Machine::stack_pointer`]),
+/// and how far each frame lowers it. The frames the depth limit allows
+/// stay far above the return sites.
+const STACK_TOP: u64 = 0xFFFF_FFFF_FFFF_F000;
+const STACK_FRAME: u64 = 0x1000;
+
 impl<'m, 'ir> Machine<'m, 'ir, '_> {
     /// Calls `entry` with `args` as `caller` does: checks them against its
     /// signature and pushes its frame.
@@ -706,6 +712,20 @@ impl<'m, 'ir> Machine<'m, 'ir, '_> {
             .ok_or(Fault::Unsupported(Unsupported::AddressSpace))
     }
 
+    /// The value a read of `%rsp` gives in the executing frame. The
+    /// interpreter's objects are not laid out on a machine stack, so this
+    /// is an address of none of them, from the top of the machine's own
+    /// addresses ([`super::memory::ADDRESS_LIMIT`]): never null, aligned to
+    /// 16 bytes as the psABI aligns the stack pointer, and lower in every
+    /// deeper frame, as a stack that grows downward. It cannot be
+    /// dereferenced.
+    /// GNU extension: GCC manual, "Global Register Variables" and "Local
+    /// Register Variables". System V AMD64 psABI 1.0, §3.2.2 "The Stack
+    /// Frame".
+    pub(super) fn stack_pointer(&self) -> u64 {
+        STACK_TOP - STACK_FRAME * self.frames.len() as u64
+    }
+
     /// Whether `address` lies in the two words at a frame address
     /// (`frame_address`) of an active frame, where a machine frame keeps its
     /// caller's frame address and its return address.
@@ -967,6 +987,7 @@ impl<'m, 'ir, 'a> Machine<'m, 'ir, 'a> {
             values: ArenaVec::new_in(arena),
             slots: ArenaVec::new_in(arena),
             dynamic_slots: ArenaVec::new_in(arena),
+            registers: [RuntimeValue::Int(0); 16],
             varargs: ArenaVec::new_in(arena),
             argument_abis: ArenaVec::new_in(arena),
             arguments: ArenaVec::new_in(arena),

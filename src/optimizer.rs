@@ -74,8 +74,9 @@
 //! - Not a pipeline: [`fold_constant_branches`] runs `fold`, `simplify-cfg` and
 //!   `dce` on one function for lowering, at every optimization level.
 //! - Not a pass: `always_inline.rs` ([`resolve_inline_copies`]) makes LLVM's
-//!   always-inliner choices between inline definitions and external ones for
-//!   the interpreter and the native back end, after the pipeline if it runs.
+//!   always-inliner choices between inline definitions and external ones, and
+//!   its expansions of `always_inline` calls, for the interpreter, the native
+//!   back end and WebAssembly, after the pipeline if it runs.
 //!   `constant_query.rs` ([`resolve_constant_queries`]) then closes the
 //!   `is_constant` queries no pass answered, folding only what an answer
 //!   decides, and `object_size.rs` ([`resolve_object_sizes`]) answers the

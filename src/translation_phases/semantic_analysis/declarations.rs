@@ -895,6 +895,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         } else {
             ty
         };
+        // GNU: a file-scope `register` object with a register for its
+        // assembler label is a global register variable.
+        let global_register = file
+            && spec.storage_class == Some(StorageClass::Register)
+            && !function
+            && !typedef
+            && self.global_register_variable(declarator, name, ty, initialized);
         if file
             && matches!(
                 spec.storage_class,
@@ -903,6 +910,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             && !(spec.storage_class == Some(StorageClass::Auto)
                 && self.context.configuration.standard() >= CStandard::C23
                 && self.types.unanalyzed(ty))
+            && !global_register
         {
             self.error(
                 SemanticErrorKind::InvalidStorage,

@@ -262,6 +262,7 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
     ) -> ArenaVec<'a, (&'tu FunctionRecord<'tu>, Option<FuncId>)> {
         self.reachable = self.reachable_items();
         self.check_extensions(errors);
+        self.fix_global_registers(errors);
         self.file_scope_asm(syntax, errors);
         // Reserve every user spelling before any initializer or body creates
         // internal storage (GNU labels extend C99 §6.2.2p2).
@@ -288,10 +289,13 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
         // the alias's C identifier differs (GNU extension to C99 §6.2.2p2).
         for definition in self.sema.definitions {
             let binding = self.sema.bindings[definition.binding];
+            // An initialized global register variable, which Clang
+            // accepts, defines no object.
             if matches!(
                 definition.kind,
                 DefinitionKind::Object | DefinitionKind::Tentative
             ) && binding.linkage != Linkage::None
+                && self.sema.entities.global_register(binding).is_none()
             {
                 if definition.kind == DefinitionKind::Tentative {
                     _ = self
@@ -362,6 +366,7 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
                 DefinitionKind::Object | DefinitionKind::Tentative
             ) || binding.linkage == Linkage::None
                 || !self.reachable.contains(&definition.binding)
+                || self.sema.entities.global_register(binding).is_some()
             {
                 continue;
             }
@@ -1461,6 +1466,14 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
             return self.weak_object(binding, weakref);
         }
         let data = self.sema.bindings[binding];
+        // A global register variable has no object: only an address taken
+        // before the declaration that names its register reaches here
+        // (GCC 13.3 reports an internal error for one).
+        if self.sema.entities.global_register(data).is_some() {
+            return Err(LoweringErrorKind::Unsupported(
+                Construct::RegisterVariableAddress,
+            ));
+        }
         if data.linkage == Linkage::Internal && !self.reachable.contains(&binding) {
             return Err(LoweringErrorKind::MissingFact(
                 "lowering referenced an omitted internal object",

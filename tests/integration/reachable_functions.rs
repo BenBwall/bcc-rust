@@ -926,6 +926,48 @@ int main(void) { return f(-1.5f)!=1.5f || l(-2.5L)!=2.5L; }";
         }
     }
 
+    /// An internal `always_inline` function whose calls were all expanded
+    /// has no code of its own, on any back end and at every level, as with
+    /// GCC and Clang. The native back end kept the body beside its copy, so
+    /// the label an assembly statement defines was assembled twice and the
+    /// assembler refused the unit. One whose address is taken keeps its
+    /// body. GNU extension: GCC manual, "Common Function Attributes",
+    /// `always_inline`.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn expanded_internal_always_inline_functions_are_not_emitted() {
+        let source = "static inline __attribute__((always_inline)) int f(void) { __asm__ \
+                      volatile(\".Lhere:\\n\\tnop\" ::: \"memory\"); return 4; } static inline \
+                      __attribute__((always_inline)) int kept(void) { return 5; } int (*volatile \
+                      address)(void) = kept; int main(void) { return f() + kept() + address() - \
+                      14; }";
+        let root = std::env::temp_dir().join(format!("bcc-expanded-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        for flags in [
+            &["--backend=native"][..],
+            &["--backend=native", "-g"],
+            &["--backend=native", "--opt=bcc"],
+            &[],
+        ] {
+            let common = ["--target=x86_64-unknown-linux-gnu", "-O0"];
+            let listing = bcc(source, &[flags, &common[..], &["--emit=asm"]].concat());
+            assert!(listing.status.success(), "{flags:?}: {listing:?}");
+            let text = String::from_utf8_lossy(&listing.stdout);
+            assert_eq!(text.matches(".Lhere:").count(), 1, "{flags:?}\n{text}");
+            assert!(text.contains("\nkept:"), "{flags:?}\n{text}");
+            assert!(!text.contains("\nf:"), "{flags:?}\n{text}");
+            let program = root.join("expanded");
+            let built = bcc(
+                source,
+                &[flags, &common[..], &["-o", program.to_str().unwrap()]].concat(),
+            );
+            assert!(built.status.success(), "{flags:?}: {built:?}");
+            let status = run_native(&mut Command::new(&program)).unwrap().status;
+            assert_eq!(status.code(), Some(0), "{flags:?}");
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     /// A referenced `always_inline` inline body is emitted at every level,
     /// so its reference through a redeclaration without `dllimport` decides
     /// the import, as in Clang (#109 review). Clang's own O0 module has

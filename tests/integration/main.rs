@@ -34,6 +34,7 @@ mod explorer;
 mod extension_marks;
 mod file_scope_asm;
 mod freestanding_cli;
+mod global_register_variables;
 mod half_precision;
 mod hosted_cli;
 mod icx_cli;

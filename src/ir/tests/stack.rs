@@ -226,6 +226,48 @@ fn dynamic_stack_alignment_survives_text_and_llvm_emission() {
     }
 }
 
+/// Where the locals live in memory, two slots never in use at once share an
+/// offset only if no debugger could be shown both objects at once: variables
+/// of sibling blocks, or of two inlined copies side by side. Variables of
+/// one block, of nested blocks, or of an inlined copy and the function
+/// around it do not, and a temporary shares only with temporaries.
+/// C99: §6.2.1 paragraph 4, pp. 29-30; PDF pp. 41-42.
+#[test]
+fn slot_scopes_decide_which_slots_may_share() {
+    let scope = |depth, open, close| SlotScope { depth, open, close };
+    // `f` { `first` { `inner` } `second` }: scopes 0 to 3.
+    let (function, first, inner, second) = (
+        scope(0, 0, 4),
+        scope(0, 1, 3),
+        scope(0, 2, 3),
+        scope(0, 3, 4),
+    );
+    let temporary = SlotScope::TEMPORARY;
+    let allowed = |left: SlotScope, right: SlotScope| {
+        assert_eq!(left.may_share(right), right.may_share(left));
+        left.may_share(right)
+    };
+    assert!(allowed(first, second));
+    assert!(allowed(inner, second));
+    assert!(!allowed(first, first));
+    assert!(!allowed(first, inner));
+    for block in [function, first, inner, second] {
+        assert!(!allowed(function, block));
+        assert!(!allowed(temporary, block));
+    }
+    assert!(allowed(temporary, temporary));
+    // Two copies of a body with scopes 0 and 1, inlined after those four.
+    let (one, other) = (scope(0, 0, 2).inlined(4), scope(0, 1, 2).inlined(6));
+    assert_eq!((one, other), (scope(1, 4, 6), scope(1, 7, 8)));
+    assert!(allowed(one, other));
+    assert!(!allowed(one, scope(0, 1, 2).inlined(4)));
+    // The caller's block that holds the call is not recorded.
+    assert!(!allowed(one, first));
+    assert!(!allowed(one, second));
+    assert!(!allowed(one, one.inlined(8)));
+    assert_eq!(temporary.inlined(4), temporary);
+}
+
 /// GCC's `__builtin_apply_args`, `__builtin_apply` and `__builtin_return`
 /// as `apply_args`, `apply` and `apply_return`. LLVM has no intrinsic for
 /// them: the argument block is filled from the parameters and the frame

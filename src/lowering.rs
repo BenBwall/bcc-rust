@@ -93,6 +93,7 @@ pub(crate) use decimal::routines as decimal_routines;
 mod elementwise;
 mod expressions;
 mod general_regs;
+mod global_registers;
 mod gnu;
 mod half;
 mod initializers;
@@ -516,6 +517,10 @@ impl<'u, 'a, 'tu, 'ir, 's> FunctionLowerer<'u, 'a, 'tu, 'ir, 's> {
             | Task::CleanupKeepStack(statement) => self.cleanup_normal(statement, true),
             | Task::RestoreDebugScope(scope) => {
                 self.debug_scope = Some(scope);
+                Ok(())
+            },
+            | Task::CloseSlotScope(parent) => {
+                self.draft.close_scope(parent);
                 Ok(())
             },
             | Task::Enter { block, seal } => {

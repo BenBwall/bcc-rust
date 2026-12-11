@@ -404,10 +404,7 @@ impl Cli {
                     && self.code_generation.optimization_macros().0,
             )
             .with_debug_info(self.code_generation.debug_options(self.target))
-            .with_stack_locals(
-                (self.code_generation.stack_locals || self.driver.driver_name.is_some())
-                    && self.code_generation.stack_locals_apply(self.target),
-            )
+            .with_stack_locals(self.stack_locals())
             .with_source_date_epoch(self.source_date_epoch.and_then(|epoch| epoch.0))
             .with_literal_one_date_macros(self.literal_one_date_macros)
             .with_suppress_warnings(self.suppress_warnings)
@@ -575,6 +572,14 @@ impl Cli {
             no_jump_tables: self.last_of("-fno-jump-tables", "-fjump-tables"),
             shared_library: self.code_generation.shared,
         }
+    }
+
+    /// Whether the locals live in memory: `--stack-locals` or a compiler
+    /// personality asks, and no optimizer runs for a back end that
+    /// describes variables.
+    fn stack_locals(&self) -> bool {
+        (self.code_generation.stack_locals || self.driver.driver_name.is_some())
+            && self.code_generation.stack_locals_apply(self.target)
     }
 
     /// The run-time checks the options ask for, each from its last option,

@@ -7,10 +7,11 @@
 //! file gets a `.file` the first time a row or an entry names it. Around
 //! the code it records labels: where each function begins and ends, and
 //! where the scope of the code changes, which is what bounds a lexical
-//! block. Once every function is written, [`DebugWriter::finish`] writes
-//! the debugging information entries (`description.rs`) and their
-//! abbreviations (`entries.rs`) as data directives in `.debug_info` and
-//! `.debug_abbrev`, with the range lists of `.debug_rnglists`.
+//! block and the copy of an inlined call. Once every function is written,
+//! [`DebugWriter::finish`] writes the debugging information entries
+//! (`description.rs`) and their abbreviations (`entries.rs`) as data directives
+//! in `.debug_info` and `.debug_abbrev`, with the range lists of
+//! `.debug_rnglists`.
 //!
 //! For `int add(int a, int b) { return a + b; }` at `-O0`, with its
 //! parameters in memory, the listing reads `.Ldebug_begin0:` at the function,
@@ -47,6 +48,8 @@ use std::fmt::{
     Write,
 };
 
+use rustc_hash::FxBuildHasher;
+
 use self::lines::Lines;
 use super::{
     frame::Frame,
@@ -54,6 +57,7 @@ use super::{
 };
 use crate::{
     ir::{
+        DebugLoc,
         DebugScope,
         DebugVariable,
         EntryConvention,
@@ -62,6 +66,7 @@ use crate::{
         Scope,
     },
     util::bump::{
+        ArenaMap,
         ArenaVec,
         Bump,
     },
@@ -91,13 +96,26 @@ struct Described<'d> {
     /// an interrupt handler has no caller frame and a naked function no
     /// frame of its own, so neither places a variable.
     frame_base: bool,
-    /// Where each placed variable is, from the canonical frame address.
-    variables:  ArenaVec<'d, (DebugVariable, i64)>,
+    /// Where each placed variable is, from the canonical frame address: a
+    /// variable of the function itself, or of the copy of its function
+    /// inlined at a call.
+    variables:  ArenaMap<'d, (DebugVariable, Option<DebugLoc>), i64>,
     /// The runs of code in one scope, each up to the next one's start or
     /// the function's end.
-    runs:       ArenaVec<'d, (DebugScope, Mark)>,
+    runs:       ArenaVec<'d, (Instance, Mark)>,
     /// The scope of the code being written.
-    open_scope: Option<DebugScope>,
+    open_scope: Option<Instance>,
+}
+
+/// A scope as one piece of a function's code has it: the function's own
+/// scope or a block of it, or those of a function inlined into it, which
+/// each inlined call has a copy of (DWARF 5 §3.3.8.2).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+struct Instance {
+    scope: DebugScope,
+    /// The call the scope's function was inlined for; `None` in the
+    /// function's own code.
+    at:    Option<DebugLoc>,
 }
 
 /// A label the writer puts in a function's code.
@@ -165,16 +183,16 @@ impl<'d, 'm, 'ir> DebugWriter<'d, 'm, 'ir> {
             number,
             in_text,
             frame_base: !matches!(entry, EntryConvention::Interrupt | EntryConvention::Naked),
-            variables: ArenaVec::new_in(self.arena),
+            variables: ArenaMap::with_hasher_in(FxBuildHasher, self.arena),
             runs: ArenaVec::new_in(self.arena),
-            open_scope: Some(scope),
+            open_scope: Some(Instance { scope, at: None }),
         });
         writeln!(out, "{}:", Mark::Begin(number))?;
         self.functions
             .last_mut()
             .expect("pushed above")
             .runs
-            .push((scope, Mark::Begin(number)));
+            .push((Instance { scope, at: None }, Mark::Begin(number)));
         self.lines.begin(subprogram.file, subprogram.scope_line);
         Ok(())
     }
@@ -220,7 +238,10 @@ impl<'d, 'm, 'ir> DebugWriter<'d, 'm, 'ir> {
             return Ok(());
         };
         if let Some(location) = location {
-            let scope = lines::outer_scope(debug, location);
+            let scope = Instance {
+                scope: location.scope,
+                at:    location.inlined_at,
+            };
             if described.open_scope != Some(scope) {
                 let mark = Mark::Run(self.runs);
                 self.runs += 1;

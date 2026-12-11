@@ -252,6 +252,7 @@ pub(crate) fn select<'a>(
     selector.func.keep_frame_ptr =
         (options.keep_frame_pointer || links_frame) && function.entry != EntryConvention::Naked;
     selector.func.general_regs = module.general_regs_only();
+    selector.func.fixed = super::support::fixed_registers(module);
     // A handler aligns its own stack, which leaves `%rsp` no fixed distance
     // from the processor's frame, and addresses its frame from `%rbp`. Neither
     // it nor a naked function names a return address or a caller's frame.
@@ -325,8 +326,8 @@ fn lay_out_added_blocks<'a>(
 #[derive(Clone, Copy)]
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "Shared-library code, returns-twice calls, source notes, frame pointers and jump \
-              tables are independent options."
+    reason = "Shared-library code, returns-twice calls, source notes, frame pointers, jump tables \
+              and slot sharing are independent options."
 )]
 pub(crate) struct SelectOptions {
     /// Whether the code is for a shared library (ELF `-fpic` or `-fPIC`),

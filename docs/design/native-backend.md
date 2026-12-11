@@ -129,9 +129,10 @@ source of truth for the convention stays in `src/abi`.
 
 One difference is deliberate: the LLVM back end receives the private copies
 of inline-only definitions (`inline_copy_of`) and lets LLVM's always-inliner
-choose between each copy and its external definition, while the native back
-end receives a module in which the middle end has already made those choices
-(`optimizer/always_inline.rs`, #109). Every call that remains names the
+choose between each copy and its external definition, and expand the
+internal `always_inline` functions, while the native back end receives a
+module in which the middle end has already made those choices and
+expansions (`optimizer/always_inline.rs`, #109). Every call that remains names the
 external function, so a recursive `__forceinline` function calls the external
 definition, as LLVM and Clang do at O0. See `middle-end.md`, "Inputs".
 
@@ -180,7 +181,9 @@ convention defines, stack arguments aligned above a page, vectors in YMM
 registers other than a 32-byte argument or a 32- or 64-byte result,
 frames larger than 1 GiB, stack arguments (chiefly `byval` structures) of
 more than 1 GiB in one signature, whose offsets and copy lengths would leave
-32-bit operands, and thread-local globals in named sections. Frame layout
+32-bit operands, thread-local globals in named sections, and a module that
+fixes a register outside `%rbx` and `%r12`-`%r15` ("Register allocation",
+fixed registers). Frame layout
 then refuses a frame whose combined outgoing arguments, spills, locals and
 incoming stack parameters would still need offsets beyond 32-bit
 displacements.
@@ -681,6 +684,38 @@ layout"). SSE registers go `%xmm0`-`%xmm13`; on Win64 `%xmm6` and up are
 callee-saved and saved by the frame when written. x87 values are never
 allocated (see "Legalization").
 
+**Fixed registers.** A module names the general registers its GNU global
+register variables live in (`Module::fixed_registers`, the IR's `fixed
+registers` line; GCC manual, "Global Register Variables"), and every function
+of the module treats them as GCC treats a register under `-ffixed-reg`,
+whether it was defined before the declaration or after it:
+
+- `Scan::order` leaves them out of the allocation order, so no interval and
+  no split piece gets one, and a hint that names one is ignored;
+- `Frame::layout` takes them out of the registers the function preserves, so
+  the prologue never pushes one, whatever writes it (an assignment, an `asm`
+  clobber, a handler's body): the caller reads what the function left there;
+- `isel/asm.rs` takes them out of the registers an `asm` operand may be
+  placed in. An operand whose constraint names one alone (`"b"` with `%rbx`
+  fixed) is placed there, as GCC places it, and overwrites the variable;
+- `x86.read_register` and `x86.write_register` are a `mov` from and to the
+  physical register. Liveness records them as fixed ranges of a register no
+  interval can take, and the checker follows them as any other precolored
+  copy.
+
+`support::FIXABLE` is `%rbx` and `%r12`-`%r15`: the registers a call
+preserves in both conventions that nothing else in the back end names. The
+others are refused, because generated code needs them wherever the source
+does not say so: `%rax` and `%rdx` hold results and the operands of
+divisions and wide multiplications, `%rcx` a shift count, `%rsi` and `%rdi`
+the operands of `rep movs` and `rep stos` (and they carry arguments on
+System V), `%r8` and `%r9` arguments, `%r10` the static chain, `%r10` and
+`%r11` the spill scratch values, and `%rbp` the frame of a function whose
+stack moves. `%rsp` needs no reservation and is read by `stack_save`.
+`tests/allocation.rs` fixes all five under pressure in both conventions and
+checks that no value lives in one, that none is saved, and that the
+allocation checker accepts the result.
+
 ```rust
 /// One piece of a vreg's lifetime (`regalloc/intervals.rs`).
 struct Interval<'a> {
@@ -764,7 +799,12 @@ aligned, except within the prolog"). Every call is made at that alignment.
   a slot whose address escapes keeps its own offset for the whole function,
   which covers the block its object lives in (C99 §6.2.4p5). A function
   that calls one that returns twice shares neither kind: a value live across
-  `setjmp` may be dead on the path to the `longjmp` that resumes it. In
+  `setjmp` may be dead on the path to the `longjmp` that resumes it. Where
+  the locals live in memory for a debugger (`--stack-locals`, which does not
+  depend on `-g`), two variables' slots are shared only if their scopes are
+  disjoint too (`ir::SlotScope`), as GCC shares those of sibling blocks at
+  `-O0`: each variable's entry places it in its slot wherever it is in
+  scope. In
   CPython 3.12's `_PyEval_EvalFrameDefault`, one function with a case per
   opcode, sharing takes the frame from 5448 bytes to 344 (LLVM's: 328).
 - **System V red zone.** A leaf function may use the 128 bytes below `%rsp`
@@ -1144,10 +1184,22 @@ and each run of one scope's code begin and end. After the globals it writes
 the entries (`DW_TAG_compile_unit`, the types, globals, subprograms, lexical
 blocks bounded by their runs, and variables) as data directives in
 `.debug_info` and `.debug_abbrev`, with `.debug_rnglists` for a block of
-several runs. The frame base is `DW_OP_call_frame_cfa`, which the `.cfi_*`
+several runs. A run's scope is a scope instance: the scope of its location
+and the call that location was inlined for, so the runs also bound each copy
+of an inlined call, which is a `DW_TAG_inlined_subroutine` under the scope of
+its call with the copy's variables and blocks inside it, and names the
+abstract instance of its function (`DW_AT_inline`, DWARF 5 §3.3.8). Each run
+adds its range to its instance and the instances around it, so describing a
+function costs its runs times their nesting, however many calls were
+expanded into it. The frame base is `DW_OP_call_frame_cfa`, which the `.cfi_*`
 directives already define however `%rsp` moves, and a variable in a stack
 slot is at `DW_OP_fbreg`, its slot's offset from that address, which holds for
-the whole function. A variable kept in registers has no location (the
+the whole function (`Frame::slot_from_cfa`: a frame whose stack moves
+addresses the slot from `%rbp`, which a linked frame sets 16 bytes below
+that address). Where the locals live in memory for a debugger
+(`--stack-locals`), a slot is shared only by variables never in scope
+together, so that offset is the variable's alone wherever a debugger shows
+it. A variable kept in registers has no location (the
 allocator's per-range locations are not followed), so at `-O1` and above most
 read as optimized out. The direct encoder turns `.file` and `.loc` into
 `.debug_line` and `.debug_line_str` as MC does (`object/line_table.rs`), byte
