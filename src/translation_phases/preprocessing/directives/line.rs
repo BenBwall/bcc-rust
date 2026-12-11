@@ -123,10 +123,23 @@ impl Expander<'_, '_, '_, '_> {
             .try_fold(0u32, |value, digit| {
                 value.checked_mul(10)?.checked_add(u32::from(digit - b'0'))
             });
+        // Clang notes that a leading zero does not make a nonzero line
+        // number octal; GCC says nothing.
+        let clang = self.context.configuration.compiler_identity().rules() == RuleSet::Clang;
+        if clang && digits.starts_with('0') && value.is_some_and(|value| value != 0) {
+            self.context.preprocessor_error(PreprocessorError {
+                error_type:     PreprocessorErrorType::LineNumberLeadingZero(marker),
+                source_vectors: token.source_vectors,
+            });
+        }
+        let digits = self
+            .context
+            .string_cache
+            .at(token.contents)
+            .trim_end_matches('\0');
         // Clang files these under `-Wpedantic`, so a pragma naming it governs
         // them. GCC's pragma can only turn its preprocessor's pedantic checks
         // on, and they stay ungrouped warnings the command line decides.
-        let clang = self.context.configuration.compiler_identity().rules() == RuleSet::Clang;
         let here = self
             .context
             .configuration_at(token.source_vectors)

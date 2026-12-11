@@ -8,6 +8,7 @@ use crate::{
     configuration::{
         CStandard,
         CompilerConfiguration,
+        CompilerIdentity,
         ExtensionPolicy,
     },
     test_support::TempDir,
@@ -1120,6 +1121,48 @@ fn push_and_pop_macro_name_identifiers_beyond_ascii() {
     );
 }
 
+/// A line number with a leading zero is decimal; Clang warns that it is
+/// not octal, for `#line` and a GNU line marker, with or without digit
+/// separators, unless it is zero; GCC says nothing.
+/// C99: §6.10.4 paragraph 3, p. 158; PDF p. 170.
+#[test]
+fn line_numbers_with_a_leading_zero_are_decimal() {
+    for identity in [CompilerIdentity::Clang, CompilerIdentity::Gcc] {
+        let configuration = CompilerConfiguration::new(CStandard::C23, ExtensionPolicy::Allow)
+            .with_compiler_identity(identity);
+        with_configured_directive_tokens(
+            "#line 0123\n__LINE__\n#line 0'45\n__LINE__\n# 012 \"x.c\"\n__LINE__\n#line \
+             00\n__LINE__\n",
+            Path::new("main.c"),
+            configuration,
+            |tokens, context| {
+                assert_eq!(
+                    tokens.iter().map(|token| token.kind).collect::<Vec<_>>(),
+                    [123, 45, 12, 0].map(|line| TokenType::Integer(IntegerTokenType::Int(line))),
+                    "{identity:?}"
+                );
+                let warnings: Vec<_> = context
+                    .take_pending_errors()
+                    .into_iter()
+                    .filter_map(|error| match error {
+                        | TranslationError::Preprocessing(error) => match error.error_type {
+                            | PreprocessorErrorType::LineNumberLeadingZero(marker) => Some(marker),
+                            | _ => None,
+                        },
+                        | _ => None,
+                    })
+                    .collect();
+                let expected: &[bool] = if identity == CompilerIdentity::Clang {
+                    &[false, false, true]
+                } else {
+                    &[]
+                };
+                assert_eq!(warnings, expected, "{identity:?}");
+            },
+        );
+    }
+}
+
 /// C23 §6.10.6p4: the line number is read as a decimal digit sequence
 /// ignoring its digit separators, as GCC and Clang read it (GCC's
 /// gcc.dg/c23-digit-separators-1.c); a separator not between digits
@@ -1139,7 +1182,18 @@ fn line_numbers_ignore_c23_digit_separators() {
                     TokenType::Integer(IntegerTokenType::Int(456_789)),
                 ]
             );
-            assert!(context.take_pending_errors().is_empty());
+            // Only Clang's note that the leading zero is not octal.
+            let errors = context.take_pending_errors();
+            assert!(
+                errors.iter().all(|error| matches!(
+                    error,
+                    TranslationError::Preprocessing(error) if matches!(
+                        error.error_type,
+                        PreprocessorErrorType::LineNumberLeadingZero(false)
+                    )
+                )),
+                "{errors:#?}"
+            );
         },
     );
     with_configured_directive_tokens(
