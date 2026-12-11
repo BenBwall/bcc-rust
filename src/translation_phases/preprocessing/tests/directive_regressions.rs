@@ -1119,3 +1119,45 @@ fn push_and_pop_macro_name_identifiers_beyond_ascii() {
         ["8"]
     );
 }
+
+/// C23 §6.10.6p4: the line number is read as a decimal digit sequence
+/// ignoring its digit separators, as GCC and Clang read it (GCC's
+/// gcc.dg/c23-digit-separators-1.c); a separator not between digits
+/// leaves it no digit sequence.
+#[test]
+fn line_numbers_ignore_c23_digit_separators() {
+    let configuration = CompilerConfiguration::new(CStandard::C23, ExtensionPolicy::Warn);
+    with_configured_directive_tokens(
+        "#line 0'123\n__LINE__\n#line 4'56'7'8'9\n__LINE__\n",
+        Path::new("main.c"),
+        configuration,
+        |tokens, context| {
+            assert_eq!(
+                tokens.iter().map(|token| token.kind).collect::<Vec<_>>(),
+                [
+                    TokenType::Integer(IntegerTokenType::Int(123)),
+                    TokenType::Integer(IntegerTokenType::Int(456_789)),
+                ]
+            );
+            assert!(context.take_pending_errors().is_empty());
+        },
+    );
+    with_configured_directive_tokens(
+        "#line 1'a\n__LINE__\n",
+        Path::new("main.c"),
+        configuration,
+        |_, context| {
+            let errors = context.take_pending_errors();
+            assert!(
+                errors.iter().any(|error| matches!(
+                    error,
+                    TranslationError::Preprocessing(error) if matches!(
+                        error.error_type,
+                        PreprocessorErrorType::LineDirectiveIsNotASimpleDigitSequence
+                    )
+                )),
+                "{errors:#?}"
+            );
+        },
+    );
+}

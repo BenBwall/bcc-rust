@@ -95,7 +95,19 @@ impl Expander<'_, '_, '_, '_> {
             .string_cache
             .at(token.contents)
             .trim_end_matches('\0');
-        if !digits.bytes().all(|b| b.is_ascii_digit()) {
+        // C23: the digit sequence may hold digit separators, which the
+        // number ignores. C23: §6.10.6 paragraph 4, p. 185; PDF p. 198.
+        let separated = self
+            .context
+            .configuration
+            .accepts(crate::configuration::Feature::DigitSeparators)
+            && digits.starts_with(|c: char| c.is_ascii_digit())
+            && digits.ends_with(|c: char| c.is_ascii_digit())
+            && !digits.contains("''");
+        if !digits
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (separated && b == b'\''))
+        {
             self.context.preprocessor_error(PreprocessorError {
                 error_type:     PreprocessorErrorType::LineDirectiveIsNotASimpleDigitSequence,
                 source_vectors: token.source_vectors,
@@ -105,9 +117,12 @@ impl Expander<'_, '_, '_, '_> {
         }
         // Clang applies zero and numbers up to 4294967295, reporting them as
         // extensions only under -pedantic, and rejects larger numbers.
-        let value = digits.bytes().try_fold(0u32, |value, digit| {
-            value.checked_mul(10)?.checked_add(u32::from(digit - b'0'))
-        });
+        let value = digits
+            .bytes()
+            .filter(|&byte| byte != b'\'')
+            .try_fold(0u32, |value, digit| {
+                value.checked_mul(10)?.checked_add(u32::from(digit - b'0'))
+            });
         // Clang files these under `-Wpedantic`, so a pragma naming it governs
         // them. GCC's pragma can only turn its preprocessor's pedantic checks
         // on, and they stay ungrouped warnings the command line decides.
