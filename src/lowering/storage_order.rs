@@ -2,7 +2,7 @@
 //! stores in the byte order opposite the target's.
 //!
 //! Semantic analysis marks each expression that designates such a scalar
-//! (`ReverseStorage::Scalar`); its place is a [`Place::Reversed`], or a
+//! (`ReverseStorage::reverse_scalar`); its place is a [`Place::Reversed`], or a
 //! [`Place::BitField`] whose [`BitField::reverse`] is set. A read loads the
 //! scalar's bytes as an integer of its size, swaps them with `bswap` and
 //! reinterprets the result as the scalar's type; a write does the opposite.
@@ -119,6 +119,48 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
         let value = self.value(value, source)?;
         self.store_reversed(value, address, flags, align);
         Ok(())
+    }
+
+    /// Reads the part, of C type `ty`, of the volatile complex scalar in
+    /// reverse order at `whole`, as GCC does: both parts, real first, each
+    /// a volatile access.
+    pub(super) fn read_reversed_part(
+        &mut self,
+        whole: Value,
+        imaginary: bool,
+        ty: TypeId,
+        source: SourceVectors,
+    ) -> Result<Operand, LoweringError> {
+        let representation = self.reversible(ty, source)?;
+        let layout = types::layout(&self.unit.sema.types, ty).map_err(|kind| at(kind, source))?;
+        let align = self.place_alignment(whole, types::align(layout));
+        let value_type = representation
+            .value_type()
+            .ok_or_else(|| LoweringError::missing("a read has no value type", source))?;
+        let flags = access_flags(true);
+        let real = self.load_reversed(whole, value_type, flags, align);
+        let address = self.offset_address(whole, layout.size);
+        let imag = self.load_reversed(address, value_type, flags, align);
+        let loaded = if imaginary { imag } else { real };
+        Ok(Operand::Value(self.normalize(loaded, representation)))
+    }
+
+    /// The address of the part, of C type `ty`, of the complex scalar at
+    /// `whole`.
+    pub(super) fn reversed_part_address(
+        &mut self,
+        whole: Value,
+        imaginary: bool,
+        ty: TypeId,
+        source: SourceVectors,
+    ) -> Result<Value, LoweringError> {
+        if !imaginary {
+            return Ok(whole);
+        }
+        let size = types::layout(&self.unit.sema.types, ty)
+            .map_err(|kind| at(kind, source))?
+            .size;
+        Ok(self.offset_address(whole, size))
     }
 
     /// The place at `address` of the member of type `member` that a cast to

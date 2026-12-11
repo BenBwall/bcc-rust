@@ -297,6 +297,13 @@ pub(super) enum Place {
     /// A scalar in memory whose bytes are stored in the order opposite the
     /// target's (`storage_order.rs`). It has no address a pointer may hold.
     Reversed(Value),
+    /// A part of a volatile complex scalar in reverse order whose whole
+    /// scalar is at `whole`: GCC reads both parts to read one, and writes
+    /// only the part.
+    ReversedPart {
+        whole:     Value,
+        imaginary: bool,
+    },
     /// A bit-field: the address of its storage unit and where in the unit
     /// the field is.
     BitField(Value, BitField),
