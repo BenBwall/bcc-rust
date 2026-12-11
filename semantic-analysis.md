@@ -2831,10 +2831,12 @@ missing), which keeps `__has_builtin` and implicit declarations in step
 with the types without a per-builtin feature. GCC's `__builtin_tgmath` is a
 type-generic family descriptor (`TypeRule::Tgmath`,
 `SemanticOperation::Tgmath`): `builtins/tgmath.rs` selects the function,
-converts the trailing arguments to its parameters, and records the
+converts the trailing arguments to its parameters (or types a selected
+builtin as a direct call of it, with its checks and folds), and records the
 selection; `retain_call` then retains the call's facts as a call of that
 function with those arguments (`CallFacts::selected`), so lowering emits an
-ordinary direct or indirect call and never sees the builtin
+ordinary direct or indirect call, or the selected builtin, and never sees
+`__builtin_tgmath`
 ([language-standards.md](language-standards.md#decimal-floating-types-2026-12-11)
 has the selection rules).
 

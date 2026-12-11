@@ -2630,21 +2630,35 @@ string literal; bcc computes the first in place and refuses the second
 constant, which GCC 13 does not fold in a static initializer. The ordinary
 names GCC also gives `isinfd32`, `isnand32`, `finited32`, `signbitd32` and
 `nand32` in its GNU modes are not builtins in bcc: they stay the program's
-own. `__builtin_expect` of constant operands folds to its first operand
-converted to `long`, as GCC and Clang fold it, so
-`static long x = __builtin_expect(2.5df != 0, 1);` compiles.
+own. `__builtin_expect` of a value the claimed compiler takes for a
+constant folds to that value converted to `long`, as GCC and Clang fold it,
+without evaluating the expected value, which need not be constant, so
+`static long x = __builtin_expect(2.5df, 1);` is 2 and
+`enum { b = __builtin_expect(2, hint) };` compiles under
+`-pedantic-errors`. GCC folds as it builds the call, before a comma or a
+subscript is a constant (`__builtin_expect((1, 8), ++n)` evaluates `++n`
+and is no integer constant expression); Clang folds both, and folds a
+`__builtin_constant_p` its evaluator leaves to the optimizer only in a
+constant context. `__builtin_fpclassify`'s class codes are `int`
+arguments, which the GCC identity requires to be constants, as GCC does.
+A classification of a binary128 constant folds, `isinf` of a negative
+infinity to -1 under the GCC identity and 1 under Clang's.
 
 GCC's `__builtin_tgmath (functions..., arguments...)` (GNU extension; GCC
 manual, "Other Builtins") calls the function `<tgmath.h>`'s rules select
 for the arguments, decimal functions among them, under the GCC identity
 (`semantic_analysis/builtins/tgmath.rs`): an integer argument stands for
-`_Decimal64` among decimal ones, and when the functions share one real
-floating result type (a TS 18661 function that rounds to a narrower type)
-a narrower argument calls the first function at least as wide. GCC treats
-an integer argument as a `double` that yields to a floating argument of
-the same precision (`__builtin_tgmath (..., f32x, 1)` calls the `_Float32x`
-function, where C23 §7.27 paragraph 7 would choose `double`), and so does
-bcc. GCC's errors keep their words. GCC 15.2's `builtin-tgmath-1.c`,
+`_Float32x` beside a `_FloatNx` argument, else for `_Decimal64` among
+decimal functions or arguments, else for `double` (so `__builtin_tgmath
+(..., f32x, 1)` calls the `_Float32x` function, where C23 §7.27 paragraph 7
+would choose `double`); and when no function has the selected type and the
+functions share one real floating result type (a TS 18661 function that
+rounds to a narrower type), the call is to the first function whose type's
+format has at least the range and precision of the selected type's, as GCC
+compares the formats, not the ranks: a `double` argument calls a
+`_Float32x` function listed before a `long double` one. A builtin among the
+functions may be named there and is called as a direct call of it, so it
+folds and lowers as one. GCC's errors keep their words. GCC 15.2's `builtin-tgmath-1.c`,
 `-2.c`, `-3.c` and `builtin-tgmath-dfp.c` run in every arm, and every
 `dg-error` line of `builtin-tgmath-err-1.c`, `-err-2.c` and
 `builtin-tgmath-dfp-err.c` gets the expected error.
