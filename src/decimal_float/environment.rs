@@ -165,14 +165,6 @@ pub(crate) struct Environment {
 }
 
 impl Environment {
-    /// An environment rounding in `rounding`, with no flags raised.
-    pub(crate) const fn new(rounding: Rounding) -> Self {
-        Self {
-            rounding,
-            flags: Flags::empty(),
-        }
-    }
-
     pub(super) fn raise(&mut self, flags: Flags) {
         self.flags = self.flags | flags;
     }

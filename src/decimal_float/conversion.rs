@@ -343,14 +343,10 @@ impl Decimal {
     /// toward zero, or for a NaN, an infinity or a value out of the
     /// integer's range the integer indefinite, `1 << (bits - 1)`, from the
     /// signed routines and 0 from the unsigned ones.
-    pub(crate) fn libgcc_fix(self, signed: bool, bits: u32) -> u128 {
-        self.libgcc_fix_in(signed, bits, &mut Environment::default())
-    }
-
-    /// [`Self::libgcc_fix`], raising the flags libgcc's routines raise
-    /// (they call `__bid64_to_int32_xint` and its kin): invalid when there
-    /// is no such integer, and inexact when the value has a nonzero
-    /// fraction that truncation drops.
+    /// It raises the flags libgcc's routines raise (they call
+    /// `__bid64_to_int32_xint` and its kin): invalid when there is no such
+    /// integer, and inexact when the value has a nonzero fraction that
+    /// truncation drops.
     pub(crate) fn libgcc_fix_in(self, signed: bool, bits: u32, environment: &mut Environment) -> u128 {
         let Some(value) = self.to_integer(signed, bits) else {
             environment.raise(Flags::INVALID);
@@ -381,9 +377,10 @@ impl Decimal {
 
     /// What libgcc's `__bid_float*` routines give for a `bits`-bit integer
     /// `value`: its value rounded once in `environment`'s direction, but
-    /// for the most negative `int`, which `__bid_floatsisd` gives as `-NaN`
-    /// and `__bid_floatsidd` as the encoding `0xffffffff80000000`, from
-    /// negating it in `int`.
+    /// for the most negative `int`, which `__bid_floatsidd` gives as the
+    /// encoding `0xffffffff80000000`, from negating it in `int`, a
+    /// signaling NaN, and `__bid_floatsisd` as `-NaN`, narrowing that NaN
+    /// with the invalid flag.
     pub(crate) fn libgcc_float_in(
         format: DecimalFormat,
         signed: bool,
@@ -394,7 +391,10 @@ impl Decimal {
         let negative = signed && value >> (bits - 1) & 1 == 1;
         if negative && bits == 32 && value == 1 << 31 {
             match format {
-                | DecimalFormat::Decimal32 => return Self::from_bits(0xFC00_0000, format),
+                | DecimalFormat::Decimal32 => {
+                    environment.raise(Flags::INVALID);
+                    return Self::from_bits(0xFC00_0000, format);
+                },
                 | DecimalFormat::Decimal64 =>
                     return Self::from_bits(0xFFFF_FFFF_8000_0000, format),
                 | DecimalFormat::Decimal128 => {},

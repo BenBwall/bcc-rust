@@ -405,14 +405,10 @@ impl Decimal {
     /// `eq` and `ne` give 0 for equal operands and 1 otherwise, `lt` -1 or 0,
     /// `le` -1 or 1, `gt` 1 or 0, `ge` 1 or -1, and `unord` 1 for a NaN
     /// operand (`dfp-bit.c`).
-    pub(crate) fn libgcc_compare(self, name: &str, other: Self) -> i32 {
-        self.libgcc_compare_in(name, other, &mut Environment::default())
-    }
-
-    /// [`Self::libgcc_compare`], raising the invalid flag for a signaling
-    /// NaN operand: libgcc's comparison routines all call the quiet
-    /// predicates (`__bid64_quiet_less` and its kin), so a quiet NaN raises
-    /// nothing, even for `<`.
+    /// It raises the invalid flag for a signaling NaN operand: libgcc's
+    /// comparison routines all call the quiet predicates
+    /// (`__bid64_quiet_less` and its kin), so a quiet NaN raises nothing,
+    /// even for `<`.
     pub(crate) fn libgcc_compare_in(
         self,
         name: &str,
