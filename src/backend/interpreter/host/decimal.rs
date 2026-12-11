@@ -364,12 +364,14 @@ mod tests {
     /// Every routine lowering calls is one the host runs.
     #[test]
     fn the_host_provides_every_routine_lowering_calls() {
-        // libgcc has no `__int128` conversions, so neither does the host.
+        // libgcc has no `__int128` or `__bf16` conversions, so neither does
+        // the host.
         for name in crate::lowering::decimal_routines() {
-            let int128 = name.ends_with("ti")
+            let missing = name.ends_with("ti")
+                || name.ends_with("bf")
                 || name.starts_with("__bid_floatti")
                 || name.starts_with("__bid_floatunsti");
-            assert_eq!(provides(name), !int128, "{name}");
+            assert_eq!(provides(name), !missing, "{name}");
         }
         assert!(!provides("__bid_addxd3"));
         assert!(!provides("__bid_extendsdsd2"));

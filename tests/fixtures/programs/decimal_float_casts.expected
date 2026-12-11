@@ -1,0 +1,24 @@
+implicit 0x1.d6f346p+26
+explicit 0x1.d6f346p+26
+argument 0x1.d6f346p+26
+return 0x1.d6f346p+26
+int 123456792
+chain 123456792
+bool 0
+complex 0x1.d6f346p+26
+double 0x1.5555555555555p-2
+half 0x1.ffcp+10
+decimal 31c00000075bcd18
+arithmetic 31a00000499602fa
+kept 0xa.aaaaaaaaaaaa5ddp-5
+q 0x1.5555555555555p-2
+float 32000001
+sum 32000002
+wider 32000001
+double 31a0000000000001
+long double 31a0000000000001
+narrow kept 2fc38d7ea5a9dfa9
+binary128 303e0000000000000000000000000001
+x87 kept 2ffc314dc6448d9338c1675d71912365
+constant 2f0f4240
+constant 0x1.d6f348p+26

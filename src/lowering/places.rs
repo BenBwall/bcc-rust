@@ -571,6 +571,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
     }
 
     pub(super) fn push_item(&mut self, operand: Operand, ty: TypeId) {
+        self.note_decimal_carrier(operand, ty);
         self.operands.push(Item { operand, ty });
     }
 }
@@ -833,6 +834,9 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
         a: Value,
         b: Value,
     ) -> Value {
+        if opcode.is_float_binary() {
+            self.assert_binary_floating(opcode, &[a, b]);
+        }
         let ty = self.draft.value_type(a);
         self.inst(
             InstData::Binary {
@@ -865,6 +869,7 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
     }
 
     pub(super) fn fcmp(&mut self, cond: FloatCC, a: Value, b: Value) -> Value {
+        self.assert_binary_floating(Opcode::Fcmp, &[a, b]);
         let ty = self.draft.value_type(a);
         self.inst(
             InstData::FloatCompare {
@@ -877,6 +882,12 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
     }
 
     pub(super) fn convert(&mut self, opcode: Opcode, to: Type, value: Value) -> Value {
+        if matches!(
+            opcode,
+            Opcode::Fpext | Opcode::Fptrunc | Opcode::Fptosi | Opcode::Fptoui
+        ) {
+            self.assert_binary_floating(opcode, &[value]);
+        }
         self.inst(
             InstData::Unary {
                 opcode,

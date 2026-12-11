@@ -500,6 +500,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 ..
             } => {
                 _ = self.distribute(expression, &[], None)?;
+                self.note_dropped_casts(expression)?;
                 self.note_parent(base_expression, Parent::Cast(expression));
                 self.tasks.push(Task::Finish(expression));
                 self.tasks.push(Task::Evaluate(base_expression));
@@ -852,10 +853,18 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 let item = self.pop();
                 self.operands.push(item);
             },
-            | E::Cast { .. } => {
-                // A cast rounds an excess, but not GCC's widened value.
+            // GCC's folder dropped this conversion (`decimal.rs`).
+            | E::Cast { .. } if self.dropped_cast(expression) => {
                 let item = self.pop_excess();
-                let item = if self.widened(item) {
+                self.operands.push(item);
+            },
+            | E::Cast {
+                operand_expression, ..
+            } => {
+                // A cast rounds an excess, but not GCC's widened value, nor
+                // the excess whose cast GCC's folder dropped.
+                let item = self.pop_excess();
+                let item = if self.widened(item) || self.dropped_cast(operand_expression) {
                     item
                 } else {
                     self.settle(item)
@@ -1023,6 +1032,11 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 return Err(self.opaque_builtin(expression).unwrap_or_else(|| {
                     LoweringError::unanalyzed(&self.unit.sema.types, conversion.ty, source)
                 }));
+            }
+            if conversion.kind != ConversionKind::Lvalue
+                && self.dropped_conversion(expression, conversion.ty)
+            {
+                continue;
             }
             item = match conversion.kind {
                 | ConversionKind::Lvalue => match item.operand {
@@ -2284,7 +2298,12 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                     let zero = self.fconst(ty, 0);
                     Operand::Truth(self.fcmp(FloatCC::Oeq, value, zero))
                 },
-                | Operand::Value(value) if self.draft.constant(value).is_none() => {
+                // A decimal carrier is no integer: its zero test calls
+                // libgcc through `truth` below.
+                | Operand::Value(value)
+                    if self.draft.constant(value).is_none()
+                        && self.decimal(operand.ty).is_none() =>
+                {
                     let ty = self.draft.value_type(value);
                     let zero = if ty == Type::Ptr {
                         self.nullary(Opcode::Null)

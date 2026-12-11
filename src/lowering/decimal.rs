@@ -42,12 +42,19 @@ use crate::{
     },
     translation_phases::{
         SourceVectors,
-        parsing::syntax::BinaryOperator,
-        semantic_analysis::TypeId,
+        parsing::syntax::{
+            BinaryOperator,
+            Expression,
+            ExpressionType,
+        },
+        semantic_analysis::{
+            ConstantClass,
+            TypeId,
+        },
     },
 };
 
-impl FunctionLowerer<'_, '_, '_, '_, '_> {
+impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
     /// The decimal format of a value of type `ty`, atomic or not.
     pub(super) fn decimal(&self, ty: TypeId) -> Option<DecimalFormat> {
         match super::types::repr(&self.unit.sema.types, ty) {
@@ -174,8 +181,14 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
         format: DecimalFormat,
         source: SourceVectors,
     ) -> Result<Value, LoweringError> {
-        let zero = self.fconst(carrier(format), Decimal::zero(format, false).bits);
+        let zero = self.decimal_zero(format);
         self.decimal_compare(IntCC::Ne, [value, zero], format, source)
+    }
+
+    /// The decimal zero 0E0 of `format`, GCC's `__imag__` of a real decimal
+    /// value.
+    pub(super) fn decimal_zero(&mut self, format: DecimalFormat) -> Value {
+        self.fconst(carrier(format), Decimal::zero(format, false).bits)
     }
 
     /// `value` plus or minus one, for `++` and `--`.
@@ -213,39 +226,47 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
         source: SourceVectors,
     ) -> Result<Item, LoweringError> {
         let from = self.repr(item.ty, source)?;
+        self.convert_decimal_from(item, from, to, target, source)
+    }
+
+    /// [`Self::convert_decimal`] of `item` represented as `from`, which
+    /// for a `_Float16` excess is its `float` carrier.
+    pub(super) fn convert_decimal_from(
+        &mut self,
+        item: Item,
+        from: Repr,
+        to: TypeId,
+        target: Repr,
+        source: SourceVectors,
+    ) -> Result<Item, LoweringError> {
         let unsupported = || LoweringError::missing("a decimal conversion has no lowering", source);
         // A complex value converts through its real part, and a decimal
         // value to a complex type gives its real part, the imaginary part
-        // zero (C23 §6.3.1.7, p. 48; PDF p. 61).
-        if let (Repr::Complex { component }, Repr::Decimal { ty }) = (from, target) {
-            let binary = binary_index(component).ok_or_else(unsupported)?;
-            let [real, _] = self.complex_parts(item, source)?;
-            let value = self.bid_call(
-                FROM_BINARY[binary][index(format_of(ty))],
-                &[component],
-                ty,
-                &[real],
-                source,
-            )?;
-            return Ok(Item {
-                operand: Operand::Value(value),
-                ty:      to,
-            });
+        // zero (C23 §6.3.1.7, p. 48; PDF p. 61), for GNU complex integer
+        // types as for the floating ones.
+        if let Repr::Complex { .. } = from {
+            return self.convert_complex(item, to, source);
         }
-        if let (Repr::Decimal { ty }, Repr::Complex { component }) = (from, target)
-            && let Operand::Value(value) = item.operand
+        if let Repr::Complex { .. } = target
+            && let Operand::Value(_) = item.operand
         {
-            let binary = binary_index(component).ok_or_else(unsupported)?;
-            let real = self.bid_call(
-                TO_BINARY[index(format_of(ty))][binary],
-                &[ty],
-                component,
-                &[value],
-                source,
-            )?;
-            let zero = self.fconst(component, 0);
+            let part = self.part_repr(to, source)?;
+            let real = self.convert_decimal_from(item, from, to, part, source)?;
+            let real = self.value(real, source)?;
+            let zero = self.part_zero(part);
             let operand = self.complex_pair([real, zero]);
             return Ok(Item { operand, ty: to });
+        }
+        // GCC widens a `__bf16` exactly to `float` first (`__extendbfsf2`).
+        if let (Repr::Float { ty: Type::BF16 }, Repr::Decimal { .. }) = (from, target)
+            && let Operand::Value(value) = item.operand
+        {
+            let wide = Item {
+                operand: Operand::Value(self.widen_half(value)),
+                ty:      item.ty,
+            };
+            let float = Repr::Float { ty: Type::F32 };
+            return self.convert_decimal_from(wide, float, to, target, source);
         }
         let value = match item.operand {
             | Operand::Truth(truth) => self.extend(truth, false, Type::I32),
@@ -312,6 +333,14 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
                 let converted = self.extend(converted, signed, int);
                 self.normalize(converted, target)
             },
+            // GCC folds a constant's conversion to `__bf16`, which has no
+            // routine to call.
+            | (Repr::Decimal { ty }, Repr::Float { ty: Type::BF16 })
+                if let Some(bits) = self.draft.float_constant(value) =>
+                self.fconst(
+                    Type::BF16,
+                    Decimal::from_bits(bits, format_of(ty)).to_binary(BinaryFormat::BFloat16),
+                ),
             | (Repr::Decimal { ty }, Repr::Float { ty: float }) => {
                 let binary = binary_index(float).ok_or_else(unsupported)?;
                 self.bid_call(
@@ -378,9 +407,11 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
                     Decimal::from_binary(format_of(ty), binary, bits, Cohort::Compiler).bits,
                 ),
             | (Repr::Float { ty: float }, Repr::Decimal { ty }) => {
-                let binary = binary_index(float).ok_or_else(unsupported)?;
+                let routines = binary_index(float)
+                    .and_then(|binary| FROM_BINARY.get(binary))
+                    .ok_or_else(unsupported)?;
                 self.bid_call(
-                    FROM_BINARY[binary][index(format_of(ty))],
+                    routines[index(format_of(ty))],
                     &[float],
                     ty,
                     &[value],
@@ -393,6 +424,115 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
             operand: Operand::Value(converted),
             ty:      to,
         })
+    }
+
+    /// Notes the casts around `cast` whose conversion GCC's folder drops:
+    /// `(T)(M)x`, where one of `x`'s type and `M` is a binary and the other
+    /// a decimal floating type and `M` has at least the precision of `x`'s,
+    /// is `(T)x` for an arithmetic `T` (GCC's `fold_unary`, through
+    /// `match.pd`: "the intermediate and initial types are either both
+    /// float [...] we don't need the middle conversion if the former is
+    /// wider than the latter"). The conversion to `T` may be another cast
+    /// or the one recorded on `cast`: `double r = (_Decimal32)f;` stores
+    /// `f`, where C23 §6.3.1.5 rounds it to `_Decimal32` first. A constant
+    /// operand's conversion folds before the outer one, and stays.
+    pub(super) fn note_dropped_casts(
+        &mut self,
+        cast: &'tu Expression<'tu>,
+    ) -> Result<(), LoweringError> {
+        let ExpressionType::Cast {
+            operand_expression, ..
+        } = cast.kind
+        else {
+            return Ok(());
+        };
+        let mut inner = operand_expression;
+        while let ExpressionType::Parenthesized { expression } = inner.kind {
+            inner = expression;
+        }
+        let outer = self.info(cast)?.ty;
+        if self.drops_middle_conversion(inner, outer)? {
+            self.drop_cast(inner)?;
+        }
+        if let Some(conversion) = self.conversions(cast).first()
+            && self.drops_middle_conversion(cast, conversion.ty)?
+        {
+            self.drop_cast(cast)?;
+        }
+        Ok(())
+    }
+
+    /// Drops the conversion of the cast `cast`, which semantic analysis
+    /// records on its operand: the cast then yields its operand's value.
+    fn drop_cast(&mut self, cast: &'tu Expression<'tu>) -> Result<(), LoweringError> {
+        let ExpressionType::Cast {
+            operand_expression, ..
+        } = cast.kind
+        else {
+            return Ok(());
+        };
+        let ty = self.info(cast)?.ty;
+        _ = self.dropped_casts.insert(std::ptr::from_ref(cast).addr());
+        _ = self
+            .dropped_conversions
+            .insert(std::ptr::from_ref(operand_expression).addr(), ty);
+        Ok(())
+    }
+
+    /// Whether the conversion of `operand` to `ty` belongs to a cast whose
+    /// conversion GCC's folder drops ([`Self::note_dropped_casts`]).
+    pub(super) fn dropped_conversion(&self, operand: &'tu Expression<'tu>, ty: TypeId) -> bool {
+        self.dropped_conversions
+            .get(&std::ptr::from_ref(operand).addr())
+            .is_some_and(|cast| cast.index == ty.index)
+    }
+
+    /// Whether GCC's folder dropped the conversion of the cast
+    /// `expression` ([`Self::note_dropped_casts`]).
+    pub(super) fn dropped_cast(&self, expression: &'tu Expression<'tu>) -> bool {
+        let mut expression = expression;
+        while let ExpressionType::Parenthesized { expression: inner } = expression.kind {
+            expression = inner;
+        }
+        self.dropped_casts
+            .contains(&std::ptr::from_ref(expression).addr())
+    }
+
+    /// Whether GCC drops the cast `middle` when its value converts on to
+    /// `to` ([`Self::note_dropped_casts`]).
+    fn drops_middle_conversion(
+        &self,
+        middle: &'tu Expression<'tu>,
+        to: TypeId,
+    ) -> Result<bool, LoweringError> {
+        let ExpressionType::Cast {
+            operand_expression, ..
+        } = middle.kind
+        else {
+            return Ok(false);
+        };
+        let info = self.info(middle)?;
+        if info.constant == ConstantClass::Arithmetic {
+            return Ok(false);
+        }
+        let types = &self.unit.sema.types;
+        // A real floating type's precision, and whether it is decimal.
+        let real = |ty| match super::types::repr(types, ty) {
+            | Ok(Repr::Float { ty }) => Some((ty.bits(), false)),
+            | Ok(Repr::Decimal { ty }) => Some((ty.bits(), true)),
+            | _ => None,
+        };
+        let (Some((precision, decimal)), Some((inside, inside_decimal))) =
+            (real(info.ty), real(self.info(operand_expression)?.ty))
+        else {
+            return Ok(false);
+        };
+        let arithmetic = match super::types::repr(types, to) {
+            | Ok(Repr::Int { .. } | Repr::Bool | Repr::Float { .. } | Repr::Decimal { .. }) => true,
+            | Ok(Repr::Complex { component }) => component.is_float(),
+            | _ => false,
+        };
+        Ok(decimal != inside_decimal && precision >= inside && arithmetic)
     }
 
     /// Calls libgcc's routine `name`, whose parameters are `params` and
@@ -427,6 +567,33 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
         Ok(self
             .call_runtime(function, args, Some(result))
             .expect("a decimal routine has a result"))
+    }
+
+    /// Records, in debug builds, that `operand` carries a value of the
+    /// decimal type `ty`, for [`Self::assert_binary_floating`].
+    pub(super) fn note_decimal_carrier(&mut self, operand: Operand, ty: TypeId) {
+        if cfg!(debug_assertions)
+            && let Operand::Value(value) = operand
+            && self.decimal(ty).is_some()
+        {
+            _ = self.decimal_carriers.insert(value);
+        }
+    }
+
+    /// Panics, in debug builds, when the binary floating instruction
+    /// `opcode` would read a decimal carrier: the carrier holds a BID
+    /// encoding, which only libgcc's routines and `fneg` interpret, so the
+    /// instruction would compute a wrong value rather than fail. A lowering
+    /// path that forgets to ask [`Self::decimal`] fails here in tests.
+    pub(super) fn assert_binary_floating(&self, opcode: Opcode, operands: &[Value]) {
+        if cfg!(debug_assertions) {
+            for operand in operands {
+                assert!(
+                    !self.decimal_carriers.contains(operand),
+                    "lowering built a binary floating `{opcode}` on the decimal value {operand}"
+                );
+            }
+        }
     }
 
     /// `-value` of a decimal: its sign bit flipped, a NaN's too, as GCC
@@ -470,6 +637,7 @@ const fn binary_index(ty: Type) -> Option<usize> {
         | Type::F64 => 2,
         | Type::F80 => 3,
         | Type::F128 => 4,
+        | Type::BF16 => 5,
         | _ => return None,
     })
 }
@@ -564,13 +732,18 @@ const FROM_INTEGER: [[&str; 3]; 6] = [
 
 /// To a binary format, by decimal format and then `hf`, `sf`, `df`, `xf`,
 /// `tf`. libgcc names a conversion to a wider format `extend`.
-const TO_BINARY: [[&str; 5]; 3] = [
+/// To `_Float16`, `float`, `double`, `long double`, `__float128` and
+/// `__bf16`; libgcc 13 defines no `__bid_trunc*bf`, so a program that
+/// converts a run-time decimal value to `__bf16` links with neither GCC nor
+/// bcc.
+const TO_BINARY: [[&str; 6]; 3] = [
     [
         "__bid_truncsdhf",
         "__bid_truncsdsf",
         "__bid_extendsddf",
         "__bid_extendsdxf",
         "__bid_extendsdtf",
+        "__bid_truncsdbf",
     ],
     [
         "__bid_truncddhf",
@@ -578,6 +751,7 @@ const TO_BINARY: [[&str; 5]; 3] = [
         "__bid_truncdddf",
         "__bid_extendddxf",
         "__bid_extendddtf",
+        "__bid_truncddbf",
     ],
     [
         "__bid_trunctdhf",
@@ -585,6 +759,7 @@ const TO_BINARY: [[&str; 5]; 3] = [
         "__bid_trunctddf",
         "__bid_trunctdxf",
         "__bid_trunctdtf",
+        "__bid_trunctdbf",
     ],
 ];
 

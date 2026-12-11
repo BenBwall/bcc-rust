@@ -188,6 +188,9 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
                 _ = self.read(place, item.ty, item.ty, source)?;
             }
             let ty = self.value_type(result, source)?;
+            if let Some(format) = self.decimal(result) {
+                return Ok(Operand::Value(self.decimal_zero(format)));
+            }
             return Ok(Operand::Value(if ty.is_float() {
                 self.fconst(ty, 0)
             } else {
@@ -228,6 +231,17 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
                 self.complex_pair(pair)
             },
             | Repr::Void => Operand::Void,
+            // To a decimal type through the real part, as GCC converts it
+            // (C23 §6.3.1.7, p. 48; PDF p. 61).
+            | Repr::Decimal { .. } => {
+                let real = self.complex_parts(item, source)?[0];
+                let old = self.parts_repr(item.ty, real, source)?;
+                let real = Item {
+                    operand: Operand::Value(real),
+                    ty:      item.ty,
+                };
+                return self.convert_decimal_from(real, old, to, target, source);
+            },
             | Repr::Bool => {
                 let truth = self.truth(item, source)?;
                 Operand::Value(self.extend(truth, false, Type::I8))
@@ -283,7 +297,7 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
     }
 
     /// Zero in a part of representation `part`.
-    fn part_zero(&mut self, part: Repr) -> Value {
+    pub(super) fn part_zero(&mut self, part: Repr) -> Value {
         match part {
             | Repr::Float { ty } => self.fconst(ty, 0),
             | Repr::Int { ty, .. } => self.iconst(ty, 0),

@@ -216,7 +216,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     pub(super) fn evaluates_to_number(&mut self, expression: &'tu Expression<'tu>) -> bool {
         matches!(
             self.evaluate_value(expression, 0),
-            Some(Value::Integer(_) | Value::Floating(_))
+            Some(Value::Integer(_) | Value::Floating(_) | Value::Decimal(_))
         )
     }
 
@@ -380,6 +380,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             }
             if let Some(floating) = info.floating() {
                 return Some(Value::Floating(floating));
+            }
+            if let Some(decimal) = info.decimal() {
+                return Some(Value::Decimal(decimal));
             }
         }
         if depth > DEPTH {
@@ -808,7 +811,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 | Value::Integer(integer) =>
                     self.integer_floating(integer, ty).map(Value::Floating),
                 | Value::Other => Some(Value::Other),
-                | Value::Address(..) | Value::String(..) | Value::CastString(..) => None,
+                // Semantic analysis folds a decimal value's conversions.
+                | Value::Address(..)
+                | Value::String(..)
+                | Value::CastString(..)
+                | Value::Decimal(_) => None,
             },
             | _ => {
                 let (bits, signed) = self.integer_type(ty)?;
@@ -2404,6 +2411,9 @@ pub(in crate::translation_phases::semantic_analysis) enum Value {
     /// another pointer type, which the evaluator no longer reads through.
     CastString(StringTokenType, i128),
     Floating(Floating),
+    /// A decimal floating value (C23 §6.2.5 paragraph 13, p. 39; PDF
+    /// p. 52).
+    Decimal(crate::decimal_float::Decimal),
     /// A converted floating or a void value, which only matters as
     /// evaluated.
     Other,
@@ -2416,6 +2426,8 @@ impl Value {
             | Self::Integer(integer) => Some(!integer.is_zero()),
             | Self::Address(..) | Self::String(..) | Self::CastString(..) => Some(true),
             | Self::Floating(floating) => Some(floating.truth()),
+            // A NaN is nonzero (C23 §6.3.1.2 paragraph 1, p. 47; PDF p. 60).
+            | Self::Decimal(decimal) => Some(!decimal.is_zero()),
             | Self::Other => None,
         }
     }

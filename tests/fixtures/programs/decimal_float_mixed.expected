@@ -1,0 +1,32 @@
+excess 0x1.001p+0 0x1.001p+0 0x1.001p+0
+assigned 0x1.001p+0
+rounded 0x1p+0
+bf16 3f81 3f81 c020
+from bf16 3060000254a0e6f9
+from bf16 128 302a0000000000000000000254a0e6f9
+h 0x1.4p+0 0x1.998p-4
+c 0x1.4p+0 0x0p+0 0x1.4p+0 0x0p+0
+cf 0x1.99999ap-4 0x0p+0
+cl 0xc.ccccccccccccccdp-7 0x0p+0
+cq 0x1.999999999999ap-4 0x0p+0
+ch 0x1.998p-4 0x0p+0
+ci 2 0 -7 0 255 0
+from_complex 31c0000000000003
+from_complex_double 3200000f
+to complex int 2 0 -7 0 44 0
+from complex int 31c0000000000003
+from complex ull 32800005
+from complex short b0400000000000000000000000000009
+from complex double 31a000000000000f
+assigned complex int 31c0000000000003
+to complex 0x1.4p+1 0x0p+0 0x1.99999ap-4 0x0p+0 0x1.998p-4 0x0p+0
+to half 0x1.4p+1
+real 31a0000000000019
+imag 31c0000000000000
+imag32 32800000
+imag128 30400000000000000000000000000000
+real_static 31a0000000000019
+imag_static 31c0000000000000
+real lvalue 31a000000000000f
+classify 8 8 8 8
+constant_p 1 1 1

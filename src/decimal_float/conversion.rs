@@ -29,6 +29,9 @@ use super::{
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum BinaryFormat {
     Binary16,
+    /// bfloat16, the top half of a binary32 encoding, which only GCC's
+    /// folding converts to (libgcc 13 has no `__bid_truncddbf`).
+    BFloat16,
     Binary32,
     Binary64,
     /// The x87 80-bit extended format, whose integer bit is explicit.
@@ -74,6 +77,7 @@ impl BinaryFormat {
     const fn precision(self) -> u32 {
         match self {
             | Self::Binary16 => 11,
+            | Self::BFloat16 => 8,
             | Self::Binary32 => 24,
             | Self::Binary64 => 53,
             | Self::X87 => 64,
@@ -84,7 +88,7 @@ impl BinaryFormat {
     const fn exponent_bits(self) -> u32 {
         match self {
             | Self::Binary16 => 5,
-            | Self::Binary32 => 8,
+            | Self::BFloat16 | Self::Binary32 => 8,
             | Self::Binary64 => 11,
             | Self::X87 | Self::Binary128 => 15,
         }
@@ -458,7 +462,8 @@ impl Decimal {
                 // `float` and `_Float16` overflow from 10^(39-p), `double`
                 // from 10^(309-p) (`bid32_to_binary32.c` and its kin).
                 let threshold = match binary {
-                    | BinaryFormat::Binary16 | BinaryFormat::Binary32 => Some(39),
+                    | BinaryFormat::Binary16 | BinaryFormat::BFloat16 | BinaryFormat::Binary32 =>
+                        Some(39),
                     | BinaryFormat::Binary64 => Some(309),
                     | BinaryFormat::X87 | BinaryFormat::Binary128 => None,
                 };

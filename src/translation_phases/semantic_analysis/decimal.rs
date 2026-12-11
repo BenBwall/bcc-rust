@@ -34,6 +34,7 @@ use crate::{
         DecimalFormat,
     },
     float_parsing::LongDouble,
+    half_precision::HalfFormat,
     target::Scalar,
     translation_phases::parsing::syntax::BinaryOperator,
 };
@@ -81,8 +82,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if let Some(format) = self.decimal_format(operand_type)
             && left.constant == ConstantClass::Arithmetic
             && right.constant == ConstantClass::Arithmetic
-            && let Some((left, right)) =
-                decimal_constant(&left, format).zip(decimal_constant(&right, format))
+            && let Some((left, right)) = decimal_constant(&left, format, &self.types.nodes)
+                .zip(decimal_constant(&right, format, &self.types.nodes))
         {
             if self.decimal_format(info.ty).is_some() {
                 info.set_decimal(Self::decimal_binary(op, left, right));
@@ -164,7 +165,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             info.integer = None;
             info.set_floating(None);
             info.set_binary128(None);
-            info.set_decimal(decimal_constant(&operand, format));
+            info.set_decimal(decimal_constant(&operand, format, &self.types.nodes));
             if info.decimal().is_none() {
                 info.constant = ConstantClass::None;
                 info.ice = false;
@@ -188,29 +189,57 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 info.folding = super::ConstantFolding::Overflow;
                 info.ice = false;
             }
-        } else if self.binary128_type(ty) && !self.complex_type(ty) {
+        } else if self.binary128_type(ty) {
+            // A complex type's imaginary part is zero (C23 §6.3.1.7, p. 48;
+            // PDF p. 61).
             info.set_binary128(Some(super::constants::Binary128Value::real(
                 Binary128::from_bits(value.to_binary(BinaryFormat::Binary128)),
             )));
             return;
-        } else if let TypeKind::Scalar(scalar) = self.types.nodes[ty.index]
-            && !scalar.complex()
-            && scalar.half_format().is_none()
-            && let Some(precision) = self.floating_precision(scalar)
-        {
-            let carrier = match precision {
-                | 1 => LongDouble::from_double(f64::from(f32::from_bits(
-                    value.to_binary(BinaryFormat::Binary32) as u32,
-                ))),
-                | 2 => LongDouble::from_double(f64::from_bits(
-                    value.to_binary(BinaryFormat::Binary64) as u64,
+        } else if let TypeKind::Scalar(scalar) = self.types.nodes[ty.index] {
+            let part = scalar.real_type();
+            let carrier = match part.half_format() {
+                | Some(HalfFormat::Binary16) => Some(LongDouble::from_x87(
+                    HalfFormat::Binary16.to_x87(value.to_binary(BinaryFormat::Binary16) as u16),
                 )),
-                | _ => LongDouble::from_x87(crate::x87::X87::from_bits(
-                    value.to_binary(BinaryFormat::X87),
+                // GCC folds this conversion, which libgcc 13 has no routine
+                // for, rounding once.
+                | Some(HalfFormat::BFloat16) => Some(LongDouble::from_x87(
+                    HalfFormat::BFloat16.to_x87(value.to_binary(BinaryFormat::BFloat16) as u16),
                 )),
+                | None => match self.floating_precision(part) {
+                    | Some(1) => Some(LongDouble::from_double(f64::from(f32::from_bits(
+                        value.to_binary(BinaryFormat::Binary32) as u32,
+                    )))),
+                    | Some(2) => Some(LongDouble::from_double(f64::from_bits(
+                        value.to_binary(BinaryFormat::Binary64) as u64,
+                    ))),
+                    | Some(_) => Some(LongDouble::from_x87(crate::x87::X87::from_bits(
+                        value.to_binary(BinaryFormat::X87),
+                    ))),
+                    // A GNU complex integer type's real part truncates, as
+                    // a conversion to its real type does.
+                    | None if scalar.complex_integer() => self
+                        .types
+                        .target
+                        .integer(part)
+                        .and_then(|(bits, signed)| {
+                            let (value, _) = value.saturated_integer(signed, bits.min(128));
+                            let value = Integer::int(value.cast_signed()).cast(bits, signed);
+                            crate::float_parsing::bits::from_integer(
+                                value.value,
+                                crate::ir::Type::F80,
+                            )
+                        })
+                        .map(|bits| LongDouble::from_x87(crate::x87::X87::from_bits(bits))),
+                    | None => None,
+                },
             };
-            info.set_floating(Some(super::Floating::real(carrier)));
-            return;
+            if let Some(carrier) = carrier {
+                // A complex type's imaginary part is zero.
+                info.set_floating(Some(super::Floating::real(carrier)));
+                return;
+            }
         }
         if info.integer.is_none() {
             info.constant = ConstantClass::None;
@@ -251,13 +280,16 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
 }
 
 /// An arithmetic constant converted to the decimal `format`: a decimal
-/// value of another format rounded once, an integer rounded once, and a
-/// binary floating value as GCC folds the conversion. Semantic analysis
-/// folds with it, and static initializers store what it gives.
-/// C23: §6.3.1.4 paragraph 3 and §6.3.1.5, pp. 47-48; PDF pp. 60-61.
+/// value of another format rounded once, an integer rounded once (a GNU
+/// complex integer's real part too), and a binary floating value as GCC
+/// folds the conversion. Semantic analysis folds with it, and static
+/// initializers store what it gives.
+/// C23: §6.3.1.4 paragraph 3, §6.3.1.5 and §6.3.1.7, pp. 47-48; PDF
+/// pp. 60-61.
 pub(crate) fn decimal_constant(
     info: &ExpressionInfo<'_>,
     format: DecimalFormat,
+    nodes: &[TypeKind<'_>],
 ) -> Option<Decimal> {
     if let Some(value) = info.decimal() {
         return Some(if value.format == format {
@@ -265,6 +297,24 @@ pub(crate) fn decimal_constant(
         } else {
             value.convert(format)
         });
+    }
+    // The floating carrier holds a GNU complex integer constant's parts
+    // exactly; the real part converts as the integer it is, to the cohort
+    // member of exponent 0, as GCC folds it.
+    let kind = match nodes[info.ty.index] {
+        | TypeKind::Atomic(value) => nodes[value.index],
+        | kind => kind,
+    };
+    if let TypeKind::Scalar(scalar) = kind
+        && scalar.complex_integer()
+    {
+        let real = info.floating()?.real;
+        let value = crate::float_parsing::bits::to_integer(&real, 128, true)?.cast_signed();
+        return Some(Decimal::from_integer(
+            format,
+            value < 0,
+            value.unsigned_abs(),
+        ));
     }
     if let Some(value) = info.binary128() {
         return Some(Decimal::from_binary(
@@ -293,13 +343,14 @@ pub(crate) fn decimal_constant(
 }
 
 /// The encoding of `value` converted to the binary floating format `float`
-/// with one rounding, as libgcc's `__bid_truncddsf` and its kin convert it;
-/// `None` for a format bcc has no such conversion to (bfloat16).
+/// with one rounding, as libgcc's `__bid_truncddsf` and its kin convert it,
+/// and GCC folds the conversion to bfloat16; `None` for another type.
 /// C23: §6.3.1.5 paragraph 1, p. 48; PDF p. 61.
 pub(crate) fn decimal_float_bits(value: Decimal, float: crate::ir::Type) -> Option<u128> {
     use crate::ir::Type;
     let format = match float {
         | Type::F16 => BinaryFormat::Binary16,
+        | Type::BF16 => BinaryFormat::BFloat16,
         | Type::F32 => BinaryFormat::Binary32,
         | Type::F64 => BinaryFormat::Binary64,
         | Type::F80 => BinaryFormat::X87,

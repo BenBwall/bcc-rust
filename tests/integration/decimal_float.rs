@@ -38,11 +38,41 @@ mod tests {
     /// through LLVM and the native back end.
     #[test]
     fn decimal_programs_match_gcc() {
+        program_matches_gcc("decimal_float");
+    }
+
+    /// Every truth test of a decimal value (`!`, `if`, the loops, `?:`,
+    /// `&&`, `||`, `_Bool`, `__builtin_expect`) calls libgcc's comparison
+    /// with zero: every zero encoding is false, and a NaN true.
+    #[test]
+    fn decimal_truth_values_match_gcc() {
+        program_matches_gcc("decimal_float_truth");
+    }
+
+    /// Decimal values meet `_Float16` excess precision, binary and GNU
+    /// integer complex types, `__real__`, `__imag__` and GCC's builtins as in
+    /// GCC, at run time and in static initializers.
+    #[test]
+    fn decimal_mixed_conversions_match_gcc() {
+        program_matches_gcc("decimal_float_mixed");
+    }
+
+    /// A cast between a binary and a decimal floating type converted on
+    /// takes GCC's folded value, which skips the cast.
+    #[test]
+    fn decimal_cast_chains_match_gcc() {
+        program_matches_gcc("decimal_float_casts");
+    }
+
+    /// The program `name.c` prints `name.expected`, GCC 13.3's output, in
+    /// every arm: the interpreter, LLVM and the native back end, each with
+    /// and without bcc's optimizer.
+    fn program_matches_gcc(name: &str) {
         if !linux_x86_64() {
             return;
         }
-        let source = fixture("decimal_float.c");
-        let expected = std::fs::read_to_string(fixture("decimal_float.expected")).unwrap();
+        let source = fixture(&format!("{name}.c"));
+        let expected = std::fs::read_to_string(fixture(&format!("{name}.expected"))).unwrap();
         if host_gcc_compiles(&source, &[]) {
             assert_eq!(reference(&[&source]), expected, "the host GCC");
         }
@@ -62,6 +92,7 @@ mod tests {
         for flags in [
             &["-O0"][..],
             &["-O2"],
+            &["--backend=llvm", "--opt=bcc"],
             &["--backend=native"],
             &["--backend=native", "--opt=bcc"],
         ] {

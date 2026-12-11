@@ -74,6 +74,7 @@ use crate::{
     },
     util::bump::{
         ArenaMap,
+        ArenaSet,
         ArenaVec,
         Bump,
     },
@@ -1145,6 +1146,9 @@ impl<'u, 'a, 'tu, 'ir, 's> FunctionLowerer<'u, 'a, 'tu, 'ir, 's> {
             tasks: ArenaVec::new_in(scratch),
             operands: ArenaVec::new_in(scratch),
             complex_values: ArenaVec::new_in(scratch),
+            decimal_carriers: ArenaSet::with_hasher_in(rustc_hash::FxBuildHasher, scratch),
+            dropped_casts: ArenaSet::with_hasher_in(rustc_hash::FxBuildHasher, scratch),
+            dropped_conversions: ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, scratch),
             widened: ArenaVec::new_in(scratch),
             widened_constants: ArenaVec::new_in(scratch),
             runtime_constants: ArenaVec::new_in(scratch),

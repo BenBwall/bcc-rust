@@ -273,6 +273,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 self.types.tags[id].compatible.get(),
             | TypeKind::Unknown | TypeKind::Unmodeled(_) =>
                 return Self::expression_result(e, operand.ty),
+            | TypeKind::Decimal(format) => return Self::decimal_real_imag(e, op, operand, format),
             | _ => return self.invalid_expression(e, SemanticErrorKind::InvalidUnaryOperand),
         };
         if scalar == Scalar::Void {
@@ -290,15 +291,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let mut result = Self::expression_result(e, ty);
         result.folding = operand.folding;
         if complex || op == UnaryOperator::Real {
-            result.category = operand.category;
-            result.register = operand.register;
-            result.bit_field = operand.bit_field;
-            result.promotion_width = operand.promotion_width;
-            result.binding = operand.binding;
-            // GNU component designations preserve C99 §6.6p9 address
-            // eligibility.
-            result.static_address = operand.static_address;
-            result.vector_element = operand.vector_element;
+            keep_designation(&mut result, &operand);
         }
         if scalar.complex_integer() {
             // A GNU complex integer constant's part is an integer constant,
@@ -362,6 +355,30 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         result
     }
 
+    /// GNU `__real__` and `__imag__` of a real decimal operand, as GCC has
+    /// them: the operand itself, and a zero rvalue of its type (0E0).
+    /// GNU extension: GCC manual, "Complex".
+    fn decimal_real_imag(
+        e: &'tu Expression<'tu>,
+        op: UnaryOperator,
+        operand: ExpressionInfo<'tu>,
+        format: crate::decimal_float::DecimalFormat,
+    ) -> ExpressionInfo<'tu> {
+        let mut result = Self::expression_result(e, operand.ty);
+        result.folding = operand.folding;
+        result.constant = operand.constant;
+        if op == UnaryOperator::Real {
+            keep_designation(&mut result, &operand);
+            result.set_decimal(operand.decimal());
+        } else {
+            result.category = ValueCategory::Rvalue;
+            if operand.constant == ConstantClass::Arithmetic {
+                result.set_decimal(Some(crate::decimal_float::Decimal::zero(format, false)));
+            }
+        }
+        result
+    }
+
     /// GCC Other Builtins: expression arguments undergo default argument
     /// conversions for classification, without evaluating their value.
     /// GNU extension: GCC manual, "Other Builtins".
@@ -381,7 +398,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 | TypeKind::Scalar(s) if s.integer() => 1,
                 | TypeKind::Scalar(Scalar::Void) => 0,
                 | TypeKind::Scalar(s) if s.complex() => 9,
-                | TypeKind::Scalar(_) => 8,
+                // GCC's `real_type_class` covers the decimal types.
+                | TypeKind::Scalar(_) | TypeKind::Decimal(_) => 8,
                 | TypeKind::Pointer(_) => 5,
                 | TypeKind::Tag(id) => match self.types.tags[id].kind {
                     | TagKind::Struct => 12,
@@ -399,6 +417,19 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         result.constant = ConstantClass::Arithmetic;
         result
     }
+}
+
+/// Gives `result`, a GNU component designation of `operand`, the operand's
+/// value category and place: GNU component designations preserve C99
+/// §6.6p9 address eligibility.
+fn keep_designation<'tu>(result: &mut ExpressionInfo<'tu>, operand: &ExpressionInfo<'tu>) {
+    result.category = operand.category;
+    result.register = operand.register;
+    result.bit_field = operand.bit_field;
+    result.promotion_width = operand.promotion_width;
+    result.binding = operand.binding;
+    result.static_address = operand.static_address;
+    result.vector_element = operand.vector_element;
 }
 
 /// GNU type compatibility and constant selection keep their own
