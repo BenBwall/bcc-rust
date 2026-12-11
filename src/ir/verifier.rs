@@ -1247,6 +1247,20 @@ impl InstChecker<'_, '_, '_, '_, '_> {
                 "an intrinsic without an immediate has one",
             ));
         }
+        // Only a register the module takes from every function holds a
+        // value from one instruction to the next; the stack pointer can
+        // always be read.
+        if matches!(
+            intrinsic,
+            super::Intrinsic::ReadRegister | super::Intrinsic::WriteRegister
+        ) && !self.verifier.module.fixed_registers().contains(immediate)
+            && !(intrinsic == super::Intrinsic::ReadRegister
+                && immediate == super::FixedRegisters::STACK_POINTER)
+        {
+            self.report(VerifierErrorKind::Intrinsic(
+                "the register is not one the module fixes",
+            ));
+        }
         let expected = signature
             .has_destination()
             .then_some(Type::Ptr)

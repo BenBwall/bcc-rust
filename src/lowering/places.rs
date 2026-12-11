@@ -87,8 +87,12 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 // A thread-local global's address is the evaluating
                 // thread's copy (C11 §6.2.4p4).
                 | Duration::Static | Duration::Thread => {
-                    let global = self.unit.object(binding).map_err(|kind| at(kind, source))?;
-                    Place::Memory(self.inst(InstData::GlobalAddr { global }, Type::Ptr))
+                    if let Some(register) = self.unit.sema.entities.global_register(data) {
+                        self.global_register_place(register, data.ty, source)?
+                    } else {
+                        let global = self.unit.object(binding).map_err(|kind| at(kind, source))?;
+                        Place::Memory(self.inst(InstData::GlobalAddr { global }, Type::Ptr))
+                    }
                 },
                 | _ => match self.locals.get(&binding).copied() {
                     | Some(Local::Variable(var)) => Place::Variable(var),
@@ -294,13 +298,13 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 Operand::Aggregate(address)
             },
             | (Place::Variable(var), _) => Operand::Value(self.draft.use_var(var)),
+            | (Place::Register(register), representation) => {
+                let value = self.read_register(register, representation);
+                Operand::Value(self.normalize(value, representation))
+            },
             | (Place::StackPointer, _) => {
-                let pointer = self.nullary(Opcode::StackSave);
-                Operand::Value(if self.repr(ty, source)?.value_type() == Some(Type::I64) {
-                    self.convert(Opcode::Ptrtoint, Type::I64, pointer)
-                } else {
-                    pointer
-                })
+                let representation = self.repr(ty, source)?;
+                Operand::Value(self.read_stack_pointer(representation))
             },
             // `*pv` with `pv` a `void *` designates no object, so its value
             // is a void expression and nothing is accessed (DR 106).
@@ -413,6 +417,12 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             | (Place::Variable(var), _) => {
                 let value = self.value(value, source)?;
                 self.draft.def_var(var, value);
+                Operand::Value(value)
+            },
+            | (Place::Register(register), _) => {
+                let value = self.value(value, source)?;
+                let representation = self.repr(ty, source)?;
+                self.write_register(register, representation, value);
                 Operand::Value(value)
             },
             | (Place::BitField(address, field), _) if self.wide_bit_int(ty).is_some() =>

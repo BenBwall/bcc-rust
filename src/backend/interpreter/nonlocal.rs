@@ -73,6 +73,10 @@ const JMP_BUF_WORDS: usize = 5;
 /// `jmp_buf` and `__ss` in musl's.
 const MASK_SAVED: u64 = 1 << 63;
 const MASK_WORD: usize = 9;
+/// The first of the words that hold the module's fixed registers, one each
+/// in rising order: at most the five a call preserves, after the mask's
+/// first word and within glibc's and musl's 25 words.
+const REGISTER_WORD: usize = 10;
 
 impl Machine<'_, '_, '_> {
     /// Runs the environment operation `contract` of the function `name`
@@ -157,6 +161,26 @@ impl Machine<'_, '_, '_> {
                 Align::BYTE,
             )?;
         }
+        // `setjmp` saves the registers a call preserves, which a GNU global
+        // register variable lives in, and `longjmp` restores them: the
+        // variable gets back the value it had here (GCC manual, "Global
+        // Register Variables").
+        for (index, register) in self.module.fixed_registers().iter().enumerate() {
+            let address = self.word(buffer, REGISTER_WORD + index);
+            let value = self.registers[usize::from(register)];
+            self.memory.store(Type::I64, value, address, Align::BYTE)?;
+        }
+        Ok(())
+    }
+
+    /// Gives each fixed register the value the `setjmp` that filled
+    /// `buffer` saved.
+    fn restore_registers(&mut self, buffer: RuntimeValue) -> Result<(), Fault> {
+        for (index, register) in self.module.fixed_registers().iter().enumerate() {
+            let address = self.word(buffer, REGISTER_WORD + index);
+            self.registers[usize::from(register)] =
+                self.memory.load(Type::I64, address, Align::BYTE)?;
+        }
         Ok(())
     }
 
@@ -201,9 +225,11 @@ impl Machine<'_, '_, '_> {
                 self.frames[caller].next -= 1;
                 return Ok(None);
             }
-            return self.resume(saved, value, saving_call).map(|()| None);
+            self.resume(saved, value, saving_call)?;
+            return self.restore_registers(buffer).map(|()| None);
         }
         self.resume(saved, value, saving_call)?;
+        self.restore_registers(buffer)?;
         let Some(blocked) = blocked else {
             return Ok(None);
         };

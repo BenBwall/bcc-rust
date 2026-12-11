@@ -56,6 +56,7 @@ use crate::{
         AsmOperand,
         InlineAsm,
         InstData,
+        Intrinsic,
         Opcode,
         Type,
         Value,
@@ -63,6 +64,7 @@ use crate::{
     translation_phases::{
         SourceVectors,
         parsing::syntax::{
+            ExpressionType,
             Statement,
             StatementType,
         },
@@ -74,6 +76,7 @@ use crate::{
             AsmRegisterClass,
             AsmRole,
             ControlTarget,
+            RegisterVariable,
             TypeId,
             TypeKind,
         },
@@ -141,6 +144,11 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
         // widest of them, as in GCC; each reference prints at its own
         // operand's width.
         let widths = self.tied_widths(facts, source)?;
+        // The fixed registers operands borrow ([`Self::pinned`]).
+        let mut borrowed = 0_u16;
+        // The inputs that are a global register variable in its register.
+        let mut held: ArenaVec<'_, (u16, Type, Value)> = ArenaVec::new_in(self.scratch);
+        let displaced = self.displaced_outputs(facts);
         let mut prints = ArenaVec::with_capacity_in(facts.operands.len(), self.scratch);
         for operand in facts.operands {
             let source = operand.expression.source_vectors;
@@ -152,8 +160,14 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
             if operand.role.writes() {
                 let place = next()?;
                 let widened = widths[outputs.len()];
-                let (descriptor, value, print) =
-                    self.output_operand(operand, place, widened, &mut writes)?;
+                let pin = displaced & (1 << outputs.len()) == 0;
+                let (descriptor, value, print) = self.output_operand(
+                    operand,
+                    place,
+                    widened,
+                    &mut writes,
+                    pin.then_some(&mut borrowed),
+                )?;
                 prints.push(print);
                 if operand.role == AsmRole::Update && operand.kind == AsmOperandKind::Memory {
                     reads.push((
@@ -189,7 +203,24 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
                     | AsmOperandKind::Immediate { symbolic: false } => None,
                     | _ => Some(next()?),
                 };
-                let (descriptor, value, print) = self.input_operand(operand, item, &outputs)?;
+                let (descriptor, mut value, print) =
+                    self.input_operand(operand, item, &outputs, &mut borrowed)?;
+                // Inputs that are one global register variable in its
+                // register are one value, which the register holds once
+                // (`"r" (x), "r" (x)` is `%r12` twice for GCC 13.3).
+                if let AsmConstraint::General(mask) = descriptor.constraint
+                    && let Some((RegisterVariable::General(register), true)) =
+                        self.register_variable_operand(operand)
+                    && mask == 1 << register
+                {
+                    match held
+                        .iter()
+                        .find(|&&(other, ty, _)| other == mask && ty == descriptor.ty)
+                    {
+                        | Some(&(_, _, first)) => value = first,
+                        | None => held.push((mask, descriptor.ty, value)),
+                    }
+                }
                 prints.push(print);
                 inputs.push((descriptor, value));
             }
@@ -244,7 +275,27 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
                 source,
             ));
         }
+        // A fixed register an operand borrows keeps its variable's value:
+        // the outputs assigned below include the variable's own.
+        let mut saved = ArenaVec::new_in(self.scratch);
+        for register in (0..16).filter(|register| borrowed & (1 << register) != 0) {
+            let bits = self
+                .draft
+                .push(
+                    Op::Intrinsic(Intrinsic::ReadRegister, register, &[]),
+                    Some(Type::I64),
+                )
+                .ok_or_else(|| LoweringError::missing("a register read has no result", source))?;
+            saved.push((register, bits));
+        }
         _ = self.draft.push(Op::InlineAsm(asm, args.leak()), None);
+        for &(register, bits) in &saved {
+            let args = self.scratch.alloc_slice_copy(&[bits]);
+            _ = self.draft.push(
+                Op::Intrinsic(Intrinsic::WriteRegister, register, args),
+                None,
+            );
+        }
         for &(slot, place, register, value_type, ty) in &writes {
             let value = self.load_register(slot, register);
             // A widened output keeps its low bits, a flag zero-extends, and
@@ -269,51 +320,147 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
         Ok(())
     }
 
-    /// `constraint`, narrowed to the register a GNU local register variable
-    /// operand names, as GCC and Clang place one: the only effect of its
-    /// register (GCC manual, "Local Register Variables"). Without `register`
-    /// GCC and Clang ignore the label. A register lowering cannot place the
-    /// operand in (not a general register, or outside the operand's class,
-    /// as `%rsp` is outside `r`) is refused, never ignored.
+    /// `constraint`, narrowed to the register a GNU register variable
+    /// operand names, as GCC and Clang place one: the only effect of a local
+    /// variable's register (GCC manual, "Local Register Variables"). Without
+    /// `register` GCC and Clang ignore the label. A local variable's
+    /// register that lowering cannot place the operand in (not a general
+    /// register, or outside the operand's class, as `%rsp` is outside `r`)
+    /// is refused, never ignored.
+    ///
+    /// A global register variable is its register as an input, an output
+    /// and both, so the template reads and assigns the variable through the
+    /// operand and through the register's name alike. One whose register
+    /// the constraint excludes (`"a"` for a variable in `%rbx`) is copied
+    /// to and from the constraint's register, as GCC 13.3 copies it.
+    ///
+    /// `borrowed` collects the fixed registers the statement takes from the
+    /// global register variables in them: each one a constraint names
+    /// (`"b"` where `%rbx` is fixed) for an operand that is not a register
+    /// variable in it. GCC 13.3 keeps the variable's value over such a
+    /// statement, at `-O0` by saving and restoring the register: after
+    /// `asm ("mov $11, %0" : "=b" (out));` the variable in `%rbx` is
+    /// unchanged and `out` is 11. The global register variable in the
+    /// register is the register, and a clobber is the template's own
+    /// assignment, which GCC leaves there.
+    /// GNU extension: GCC manual, "Global Register Variables".
     fn pinned(
         &self,
         operand: &AsmOperandFacts<'tu>,
         constraint: AsmConstraint,
+        borrowed: &mut u16,
     ) -> Result<AsmConstraint, LoweringError> {
-        let mut expression = operand.expression;
-        while let crate::translation_phases::parsing::syntax::ExpressionType::Parenthesized {
-            expression: inner,
-        } = expression.kind
+        let fixed = self.unit.module.fixed_registers();
+        let variable = self.register_variable_operand(operand);
+        let pinned = match variable {
+            | None => constraint,
+            | Some((register, true)) => match (constraint, register) {
+                | (AsmConstraint::General(mask), RegisterVariable::General(register))
+                    if mask & (1 << register) != 0 && fixed.contains(register) =>
+                    AsmConstraint::General(1 << register),
+                | _ => constraint,
+            },
+            | Some((register, false)) => {
+                let refused = || {
+                    LoweringError::unsupported(
+                        Construct::RegisterVariableOperand,
+                        operand.expression.source_vectors,
+                    )
+                };
+                let (AsmConstraint::General(mask), RegisterVariable::General(register)) =
+                    (constraint, register)
+                else {
+                    return Err(refused());
+                };
+                if mask & (1 << register) == 0 {
+                    return Err(refused());
+                }
+                AsmConstraint::General(1 << register)
+            },
+        };
+        // A fixed register the constraint names for another value is
+        // borrowed from the variable in it.
+        if let AsmConstraint::General(mask) = pinned
+            && mask.is_power_of_two()
+            && fixed.iter().any(|register| mask == 1 << register)
+            && !matches!(
+                variable,
+                Some((RegisterVariable::General(register), _)) if mask == 1 << register
+            )
         {
+            *borrowed |= mask;
+        }
+        Ok(pinned)
+    }
+
+    /// The outputs, as a set of output numbers, that are global register
+    /// variables but cannot be their register in the statement: an input
+    /// that is another value is tied to the output and so needs its
+    /// register, while a further input is the variable and holds the
+    /// register. GCC 13.3 gives such an output another register and assigns
+    /// the variable afterwards (`asm ("addq %1, %0" : "=r" (x) : "r" (x),
+    /// "0" (y));` adds in `%rax`).
+    fn displaced_outputs(&self, facts: &AsmFacts<'tu>) -> u32 {
+        let variable =
+            |operand: &AsmOperandFacts<'tu>| match self.register_variable_operand(operand) {
+                | Some((RegisterVariable::General(register), true)) => Some(register),
+                | _ => None,
+            };
+        let mut displaced = 0;
+        let outputs = facts
+            .operands
+            .iter()
+            .filter(|operand| operand.role.writes());
+        for (number, output) in outputs.enumerate().take(32) {
+            let Some(register) = variable(output) else {
+                continue;
+            };
+            let tied = facts.operands.iter().any(|operand| {
+                u32::try_from(number)
+                    .is_ok_and(|number| operand.kind == AsmOperandKind::Tied(number))
+                    && variable(operand) != Some(register)
+            });
+            let held = facts.operands.iter().any(|operand| {
+                !operand.role.writes()
+                    && matches!(operand.kind, AsmOperandKind::Register(_))
+                    && variable(operand) == Some(register)
+            });
+            if tied && held {
+                displaced |= 1 << number;
+            }
+        }
+        displaced
+    }
+
+    /// The register of the GNU register variable an operand's expression
+    /// names, and whether the variable is a global one.
+    fn register_variable_operand(
+        &self,
+        operand: &AsmOperandFacts<'tu>,
+    ) -> Option<(RegisterVariable, bool)> {
+        let mut expression = operand.expression;
+        while let ExpressionType::Parenthesized { expression: inner } = expression.kind {
             expression = inner;
         }
-        let Some(register) = self
-            .info(expression)
-            .ok()
-            .filter(|info| info.register)
-            .and_then(|info| info.binding)
-            .and_then(|binding| self.unit.sema.entities.register_variable(binding))
-        else {
-            return Ok(constraint);
-        };
-        let refused = || {
-            LoweringError::unsupported(
-                Construct::RegisterVariableOperand,
-                operand.expression.source_vectors,
-            )
-        };
-        let (
-            AsmConstraint::General(mask),
-            crate::translation_phases::semantic_analysis::RegisterVariable::General(register),
-        ) = (constraint, register)
-        else {
-            return Err(refused());
-        };
-        let pinned = 1_u16 << register;
-        if mask & pinned == 0 {
-            return Err(refused());
+        if !matches!(expression.kind, ExpressionType::Identifier(_)) {
+            return None;
         }
-        Ok(AsmConstraint::General(pinned))
+        let info = self.info(expression).ok()?;
+        let binding = info.binding?;
+        // The unit's completed facts say whether the name is a global
+        // register variable: the declaration that names the register may
+        // follow the statement, so the expression's own `register` fact
+        // decides only for a local variable.
+        let entities = &self.unit.sema.entities;
+        entities
+            .global_register(self.unit.sema.bindings[binding])
+            .map(|register| (register, true))
+            .or_else(|| {
+                entities
+                    .register_variable(binding)
+                    .filter(|_| info.register)
+                    .map(|register| (register, false))
+            })
     }
 
     /// The descriptor and value of an output: its address for memory, else
@@ -325,6 +472,7 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
         place: Item,
         widened: Option<Type>,
         writes: &mut ArenaVec<'_, Write>,
+        borrowed: Option<&mut u16>,
     ) -> Result<(AsmOperand, Value, Option<Type>), LoweringError> {
         let source = operand.expression.source_vectors;
         if operand.kind == AsmOperandKind::Memory {
@@ -346,7 +494,12 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
         let (constraint, register) = match operand.kind {
             | AsmOperandKind::Register(class) => {
                 let (constraint, register) = register_class(class, value_type, source)?;
-                (self.pinned(operand, constraint)?, register)
+                // A displaced output takes any register of its class.
+                let constraint = match borrowed {
+                    | Some(borrowed) => self.pinned(operand, constraint, borrowed)?,
+                    | None => constraint,
+                };
+                (constraint, register)
             },
             | AsmOperandKind::Flag(condition) if value_type.is_int() => {
                 let index = ASM_CONDITIONS
@@ -433,6 +586,7 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
         operand: &AsmOperandFacts<'tu>,
         item: Option<Item>,
         outputs: &[(AsmOperand, Value)],
+        borrowed: &mut u16,
     ) -> Result<(AsmOperand, Value, Option<Type>), LoweringError> {
         let source = operand.expression.source_vectors;
         let missing = || LoweringError::missing("an asm input was not evaluated", source);
@@ -460,7 +614,7 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
                 let item = item.ok_or_else(missing)?;
                 let value_type = self.register_type(item.ty, source)?;
                 let (constraint, register) = register_class(class, value_type, source)?;
-                let constraint = self.pinned(operand, constraint)?;
+                let constraint = self.pinned(operand, constraint, borrowed)?;
                 let value = self.register_value(item, register, source)?;
                 (descriptor(constraint, register), value)
             },
@@ -518,6 +672,13 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
         let address = match place.operand {
             | Operand::Place(Place::Memory(address)) | Operand::Aggregate(address) => address,
             | Operand::Place(Place::Function(func)) => self.nested_address(func, source)?,
+            // Semantic analysis rejects a register variable it knows; a
+            // global one's declaration may follow the statement.
+            | Operand::Place(Place::Register(_) | Place::StackPointer) =>
+                return Err(LoweringError::unsupported(
+                    Construct::RegisterVariableAddress,
+                    source,
+                )),
             | _ =>
                 return Err(LoweringError::missing(
                     "an asm memory operand is not in memory",

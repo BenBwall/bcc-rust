@@ -748,6 +748,318 @@ fn register_variable_operands_conflict_with_their_clobbers() {
     );
 }
 
+/// An operand of a linked object that a later declaration makes a global
+/// register variable conflicts with a clobber of its register all the
+/// same (GCC 13.3), and an input tied to an output is a local register
+/// variable's register for GCC but not for Clang 18.
+#[test]
+fn register_variable_clobbers_are_checked_late_and_through_ties() {
+    use SemanticErrorKind as K;
+
+    use crate::configuration::CompilerIdentity::{
+        Clang,
+        Gcc,
+    };
+    let conflict = [K::InvalidAsm(AsmFault::RegisterVariableClobbered)];
+    for (body, register, expected) in [
+        (
+            "__asm__(\"nop\" : : \"r\"(x) : \"r12\");",
+            "r12",
+            &conflict[..],
+        ),
+        (
+            "long out; __asm__(\"incq %0\" : \"=r\"(out) : \"0\"(x) : \"r12\");",
+            "r12",
+            &conflict,
+        ),
+        ("__asm__(\"nop\" : : \"r\"(x) : \"r12\");", "r13", &[]),
+        ("__asm__(\"nop\" : : \"r\"(x) : \"cc\");", "r12", &[]),
+    ] {
+        let source = format!(
+            "extern long x; void f(void) {{ {body} }} register long x __asm__(\"{register}\");"
+        );
+        assert_eq!(file_scope_kinds(Gcc, &source), expected, "{source}");
+    }
+    // No register declaration follows: an ordinary object.
+    assert_eq!(
+        file_scope_kinds(
+            Gcc,
+            "extern long x; void f(void) { __asm__(\"nop\" : : \"r\"(x) : \"r12\"); }"
+        ),
+        []
+    );
+    let tied = "long f(long v) { register long t __asm__(\"r12\") = v; long out; __asm__(\"incq \
+                %0\" : \"=r\"(out) : \"0\"(t) : \"r12\"); return out; }";
+    assert_eq!(file_scope_kinds(Gcc, tied), conflict);
+    assert_eq!(file_scope_kinds(Clang, tied), []);
+}
+
+/// The diagnostics a file-scope `source` gets under `identity`.
+fn file_scope_kinds(
+    identity: crate::configuration::CompilerIdentity,
+    source: &str,
+) -> Vec<SemanticErrorKind> {
+    let mut kinds = Vec::new();
+    with_configuration(
+        source,
+        crate::configuration::CompilerConfiguration::default().with_compiler_identity(identity),
+        |context, _| {
+            kinds.extend(
+                context
+                    .take_pending_errors()
+                    .iter()
+                    .filter_map(|e| match e {
+                        | TranslationError::Semantic(e) => Some(e.kind),
+                        | _ => None,
+                    }),
+            );
+        },
+    );
+    kinds
+}
+
+/// GNU global register variables as `gcc -m64` 13.3 checks them: any
+/// register a variable can live in, with a warning where a call may change
+/// it or two variables share it, no initializer and no x87 register; a
+/// later `register` declaration without a label is the same variable.
+/// GNU extension: GCC manual, "Global Register Variables".
+#[test]
+fn gcc_takes_global_register_variables_in_any_register() {
+    use SemanticErrorKind as K;
+
+    use crate::configuration::CompilerIdentity::Gcc;
+    for (source, expected) in [
+        ("register long x __asm__(\"r15\");", &[][..]),
+        ("register long x __asm__(\"%rbx\");", &[]),
+        ("register char x __asm__(\"r12\");", &[]),
+        ("register void (*x)(void) __asm__(\"r13\");", &[]),
+        ("register double x __asm__(\"r14\");", &[]),
+        ("register struct { long a; } x __asm__(\"r15\");", &[]),
+        ("register long x __asm__(\"rsp\");", &[]),
+        ("register long x __asm__(\"rbp\");", &[]),
+        ("register long x __asm__(\"r15\"); register long x;", &[]),
+        (
+            "register long x __asm__(\"r15\"); register long x __asm__(\"r14\");",
+            &[],
+        ),
+        (
+            "register long x __asm__(\"r15\"); void f(void) { extern long x; x = 1; }",
+            &[],
+        ),
+        (
+            "int f(void) { return 1; } register long x __asm__(\"r15\");",
+            &[],
+        ),
+        (
+            "register long x __asm__(\"rax\");",
+            &[K::GlobalRegisterCallClobbered],
+        ),
+        (
+            "register long x __asm__(\"rdi\");",
+            &[K::GlobalRegisterCallClobbered],
+        ),
+        (
+            "register double x __asm__(\"xmm15\");",
+            &[K::GlobalRegisterCallClobbered],
+        ),
+        (
+            "register __int128 x __asm__(\"r15\");",
+            &[K::GlobalRegisterCallClobbered],
+        ),
+        (
+            "register long x __asm__(\"r15\"); register long y __asm__(\"r15\");",
+            &[K::GlobalRegisterShared],
+        ),
+        (
+            "register long x __asm__(\"r15\") = 3;",
+            &[K::GlobalRegisterInitializer],
+        ),
+        (
+            "register long double x __asm__(\"st\");",
+            &[K::GlobalRegisterStack],
+        ),
+        (
+            "register long x __asm__(\"nope\");",
+            &[K::InvalidRegisterName],
+        ),
+        (
+            "register long x __asm__(\"r15d\");",
+            &[K::InvalidRegisterName],
+        ),
+        (
+            "register long x __asm__(\"flags\");",
+            &[K::RegisterNotGeneral],
+        ),
+        (
+            "register long x __asm__(\"k1\");",
+            &[K::InaccessibleRegister],
+        ),
+        ("register long x;", &[K::InvalidStorage]),
+    ] {
+        assert_eq!(file_scope_kinds(Gcc, source), expected, "{source}");
+    }
+    // The variable has no address, as a memory operand or otherwise.
+    assert_eq!(
+        file_scope_kinds(
+            Gcc,
+            "register long x __asm__(\"r15\"); long *f(void) { return &x; }"
+        ),
+        [K::InvalidAddressOperand]
+    );
+}
+
+/// Every declaration of a global register variable is the variable: GCC
+/// reads the register through a later `extern long x;`, a `long x;` and a
+/// block-scope `extern`, so none of them gives it an address or a memory
+/// operand (GCC 13.3 reports an internal error for `&x` there), and an
+/// operand in its register conflicts with a clobber of the register.
+#[test]
+fn every_declaration_of_a_global_register_variable_is_the_register() {
+    use SemanticErrorKind as K;
+
+    use crate::configuration::CompilerIdentity::Gcc;
+    const X: &str = "register long x __asm__(\"r12\");";
+    for (rest, expected) in [
+        ("extern long x; long f(void) { return x; }", &[][..]),
+        ("long x; long f(void) { return x; }", &[]),
+        ("extern long x; long *p = &x;", &[K::InvalidAddressOperand]),
+        (
+            "extern long x; long *f(void) { return &x; }",
+            &[K::InvalidAddressOperand],
+        ),
+        (
+            "long x; long *f(void) { return &x; }",
+            &[K::InvalidAddressOperand],
+        ),
+        (
+            "long *f(void) { extern long x; return &x; }",
+            &[K::InvalidAddressOperand],
+        ),
+        (
+            "extern long x; void f(void) { __asm__(\"incq %0\" : \"+m\"(x)); }",
+            &[K::InvalidAsm(AsmFault::OutputLvalue)],
+        ),
+        (
+            "void f(void) { __asm__(\"incq %0\" : \"+r\"(x) : : \"r12\"); }",
+            &[K::InvalidAsm(AsmFault::RegisterVariableClobbered)],
+        ),
+        (
+            "void f(void) { __asm__(\"nop\" : : \"r\"(x) : \"r12\"); }",
+            &[K::InvalidAsm(AsmFault::RegisterVariableClobbered)],
+        ),
+        (
+            "extern long x; void f(void) { __asm__(\"nop\" : : \"r\"((x)) : \"r12\"); }",
+            &[K::InvalidAsm(AsmFault::RegisterVariableClobbered)],
+        ),
+        // An input tied to an output is the variable too.
+        (
+            "long f(void) { long out; __asm__(\"incq %0\" : \"=r\"(out) : \"0\"(x) : \"r12\"); \
+             return out; }",
+            &[K::InvalidAsm(AsmFault::RegisterVariableClobbered)],
+        ),
+        // Another register's clobber, and a clobber without the operand.
+        (
+            "void f(void) { __asm__(\"incq %0\" : \"+r\"(x) : : \"r13\"); }",
+            &[],
+        ),
+        ("void f(void) { __asm__(\"nop\" : : : \"r12\"); }", &[]),
+    ] {
+        let source = format!("{X} {rest}");
+        assert_eq!(file_scope_kinds(Gcc, &source), expected, "{source}");
+    }
+}
+
+/// Windows preserves `%rsi` and `%rdi` across calls, so GCC does not warn
+/// about them there.
+#[test]
+fn the_call_clobbered_warning_follows_the_target() {
+    use crate::configuration::{
+        CompilerConfiguration,
+        CompilerIdentity,
+    };
+    let mut kinds = Vec::new();
+    with_configuration(
+        "register long x __asm__(\"rsi\"); register long y __asm__(\"r10\");",
+        CompilerConfiguration::default()
+            .with_compiler_identity(CompilerIdentity::Gcc)
+            .with_target(crate::target::Target::WindowsGnu),
+        |context, _| {
+            kinds.extend(
+                context
+                    .take_pending_errors()
+                    .iter()
+                    .filter_map(|e| match e {
+                        | TranslationError::Semantic(e) => Some((e.kind, e.name)),
+                        | _ => None,
+                    }),
+            );
+        },
+    );
+    assert_eq!(kinds.len(), 1, "{kinds:?}");
+    assert_eq!(kinds[0].0, SemanticErrorKind::GlobalRegisterCallClobbered);
+}
+
+/// The bundled Clang 23 reserves only the stack and frame pointers on
+/// x86-64, under their 64- and 32-bit names, for an integer or a pointer
+/// of the register's size; it ignores an initializer.
+#[test]
+fn clang_takes_global_register_variables_in_reserved_registers_only() {
+    use SemanticErrorKind as K;
+
+    use crate::configuration::CompilerIdentity::Clang;
+    for (source, expected) in [
+        ("register long x __asm__(\"rsp\");", &[][..]),
+        ("register long *x __asm__(\"rbp\");", &[]),
+        ("register int x __asm__(\"esp\");", &[]),
+        ("register enum { A } x __asm__(\"ebp\");", &[]),
+        ("register long x __asm__(\"rsp\") = 0;", &[]),
+        (
+            "register long x __asm__(\"r15\");",
+            &[K::GlobalRegisterUnsuitable],
+        ),
+        (
+            "register long x __asm__(\"rbx\");",
+            &[K::GlobalRegisterUnsuitable],
+        ),
+        (
+            "register long x __asm__(\"sp\");",
+            &[K::GlobalRegisterUnsuitable],
+        ),
+        (
+            "register long x __asm__(\"st\");",
+            &[K::GlobalRegisterUnsuitable],
+        ),
+        (
+            "register double x __asm__(\"r15\");",
+            &[K::GlobalRegisterUnsuitable, K::GlobalRegisterType],
+        ),
+        (
+            "register struct { long a; } x __asm__(\"rsp\");",
+            &[K::GlobalRegisterType],
+        ),
+        ("register int x __asm__(\"rsp\");", &[K::GlobalRegisterSize]),
+        (
+            "register _Bool x __asm__(\"rsp\");",
+            &[K::GlobalRegisterSize],
+        ),
+        (
+            "register long x __asm__(\"nope\");",
+            &[K::UnknownRegisterName],
+        ),
+        (
+            "register long x __asm__(\"spl\");",
+            &[K::UnknownRegisterName],
+        ),
+        (
+            "register long x __asm__(\"rsp\"); register long x;",
+            &[K::InvalidStorage],
+        ),
+        ("register long x;", &[K::InvalidStorage]),
+    ] {
+        assert_eq!(file_scope_kinds(Clang, source), expected, "{source}");
+    }
+}
+
 /// GCC checks the x87 operands (`t`, `u`, `f`) against its register-stack
 /// rules; Clang's front end takes each statement. The errors are those GCC
 /// 13.3 reports at `-O0` and at `-O2`; a statement it accepts at either

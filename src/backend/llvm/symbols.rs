@@ -455,6 +455,12 @@ fn code_features<'id>(
         return;
     }
     let mut features = ArenaString::new_in(arena);
+    let fixed = module.fixed_registers();
+    // The list below replaces the machine's, which a function without a
+    // `target` attribute otherwise has.
+    if data.target.is_none() && !fixed.is_empty() {
+        features.push_str(api.machine_features());
+    }
     if let Some(target) = data.target {
         if let Some(cpu) = target.llvm_cpu() {
             api.string_attribute(function, "target-cpu", cpu);
@@ -472,6 +478,14 @@ fn code_features<'id>(
     }
     if data.entry == EntryConvention::Interrupt && module.user_interrupts() {
         push_feature(&mut features, "+uintr");
+    }
+    // A global register variable's register is out of the allocator's
+    // hands in every function, as Clang's `-ffixed-r15` puts it, so that
+    // the copies from and to it are the only code that names it. GNU
+    // extension: GCC manual, "Global Register Variables".
+    for register in fixed.iter() {
+        push_feature(&mut features, "+reserve-");
+        features.push_str(crate::ir::FixedRegisters::NAMES[usize::from(register)]);
     }
     if data.target.is_some() || !features.is_empty() {
         api.string_attribute(function, "target-features", &features);

@@ -291,8 +291,12 @@ pub(super) enum Operand {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Place {
     Variable(Var),
-    /// The stack pointer, as a GNU local register variable names it.
+    /// The stack pointer, as a GNU local or global register variable names
+    /// it.
     StackPointer,
+    /// A GNU global register variable: the fixed general register with
+    /// this hardware encoding (`global_registers.rs`).
+    Register(u8),
     Memory(Value),
     /// A scalar in memory whose bytes are stored in the order opposite the
     /// target's (`storage_order.rs`). It has no address a pointer may hold.

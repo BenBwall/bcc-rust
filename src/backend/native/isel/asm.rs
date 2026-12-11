@@ -171,10 +171,19 @@ impl Selector<'_, '_, '_> {
                 continue;
             }
             let register = PReg::ALL[mask.trailing_zeros() as usize];
+            // Two inputs that are one value hold one fixed register: a
+            // global register variable named twice (`"r" (x), "r" (x)`).
+            let repeated = !operand.output
+                && self.func.fixed.contains(register)
+                && (0..index).any(|earlier| {
+                    registers[earlier] == Some(register)
+                        && !operands[earlier].output
+                        && values[earlier] == values[index]
+                });
             let taken = if operand.output {
                 outputs.contains(register) || (operand.early_clobber && inputs.contains(register))
             } else {
-                inputs.contains(register) || early.contains(register)
+                (inputs.contains(register) && !repeated) || early.contains(register)
             };
             if reserved.contains(register) || taken {
                 return Err(Construct::InlineAsm("operands that need the same register"));
@@ -223,6 +232,7 @@ impl Selector<'_, '_, '_> {
                 (class == RegClass::Xmm || mask & (1 << register.index()) != 0)
                     && !reserved.contains(register)
                     && !taken.contains(register)
+                    && !self.func.fixed.contains(register)
             }));
             pending.push((index, candidates));
         }

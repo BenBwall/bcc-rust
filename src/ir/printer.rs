@@ -19,6 +19,7 @@ use std::fmt::{
 use super::{
     Body,
     DebugTypeData,
+    FixedRegisters,
     FuncId,
     GlobalId,
     Module,
@@ -74,6 +75,20 @@ impl<'ir> Module<'ir> {
         if located && self.debug_info().unit().is_some() {
             f.write_str(separator)?;
             self.write_debug_info(f)?;
+            separator = "\n";
+        }
+        if !self.fixed_registers().is_empty() {
+            f.write_str(separator)?;
+            f.write_str("fixed registers")?;
+            for (index, register) in self.fixed_registers().iter().enumerate() {
+                let comma = if index == 0 { "" } else { "," };
+                write!(
+                    f,
+                    "{comma} {}",
+                    FixedRegisters::NAMES[usize::from(register)]
+                )?;
+            }
+            writeln!(f)?;
             separator = "\n";
         }
         if !self.module_asm().is_empty() {

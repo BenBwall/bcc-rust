@@ -20,8 +20,11 @@
 //!
 //! An answer is remembered as the draft stood when it was computed. A pass
 //! that edits the draft between queries may remember only chains its edits
-//! leave alone; [`Addresses::peek`] reads what is remembered without adding
-//! to it, for a chain that may still change.
+//! leave alone. For chains that may still change, a pass asks through
+//! [`Addresses::origin_in_scan`] while it leaves the draft alone, and calls
+//! [`Addresses::end_scan`] before it edits again: the scan's answers are
+//! remembered among themselves, so a chain many of them share is still
+//! followed once, and forgotten together.
 
 use super::draft::{
     Constant,
@@ -48,6 +51,8 @@ pub(super) struct Addresses<'s> {
     known:          ArenaVec<'s, Option<Origin>>,
     /// The `ptr_add` results of the walk in progress, from the use down.
     chain:          ArenaVec<'s, (Value, Option<Sum>)>,
+    /// The values remembered only until the scan in progress ends.
+    scanned:        ArenaVec<'s, Value>,
     /// Whether a `ptr_add` folded to a constant still continues a chain.
     through_folded: bool,
 }
@@ -81,6 +86,7 @@ impl<'s> Addresses<'s> {
         Self {
             known,
             chain: ArenaVec::new_in(scratch),
+            scanned: ArenaVec::new_in(scratch),
             through_folded,
         }
     }
@@ -88,6 +94,27 @@ impl<'s> Addresses<'s> {
     /// The origin of `addr`, remembered for it and for every `ptr_add`
     /// between it and its root.
     pub(super) fn origin(&mut self, draft: &Draft<'_, '_>, addr: Value) -> Origin {
+        debug_assert!(self.scanned.is_empty(), "the last scan has ended");
+        self.walk(draft, addr, false)
+    }
+
+    /// The origin of `addr`, remembered like [`Addresses::origin`] but only
+    /// until [`Addresses::end_scan`]. The draft must not change in between.
+    pub(super) fn origin_in_scan(&mut self, draft: &Draft<'_, '_>, addr: Value) -> Origin {
+        self.walk(draft, addr, true)
+    }
+
+    /// Forgets what [`Addresses::origin_in_scan`] remembered.
+    pub(super) fn end_scan(&mut self) {
+        for value in self.scanned.drain(..) {
+            self.known[value.index()] = None;
+        }
+    }
+
+    /// Follows the chain of `addr` down to a remembered value or its root
+    /// and remembers the origin of every value passed, for the scan in
+    /// progress only if `in_scan`.
+    fn walk(&mut self, draft: &Draft<'_, '_>, addr: Value, in_scan: bool) -> Origin {
         self.chain.clear();
         let mut value = draft.resolve(addr);
         let mut origin = loop {
@@ -107,32 +134,12 @@ impl<'s> Addresses<'s> {
             origin.sum = Sum::then(sum, origin.sum);
             if let Some(entry) = self.known.get_mut(value.index()) {
                 *entry = Some(origin);
+                if in_scan {
+                    self.scanned.push(value);
+                }
             }
         }
         origin
-    }
-
-    /// The origin of `addr` without remembering it: a walk that stops at the
-    /// first remembered value.
-    pub(super) fn peek(&self, draft: &Draft<'_, '_>, addr: Value) -> Origin {
-        let mut value = draft.resolve(addr);
-        let mut above = Some(Sum::NONE);
-        loop {
-            if let Some(known) = self.known.get(value.index()).copied().flatten() {
-                return Origin {
-                    root: known.root,
-                    sum:  Sum::then(above, known.sum),
-                };
-            }
-            let Some((base, sum)) = self.step(draft, value) else {
-                return Origin {
-                    root: value,
-                    sum:  above,
-                };
-            };
-            above = Sum::then(above, sum);
-            value = draft.resolve(base);
-        }
     }
 
     /// The base of the `ptr_add` that defines `value` and the constant it

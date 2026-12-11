@@ -1304,6 +1304,12 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
     ) -> Result<Option<Val<'id>>, EmitError<'m>> {
         let api = self.emitter.api;
         let signature = intrinsic.signature();
+        if matches!(
+            intrinsic,
+            Intrinsic::ReadRegister | Intrinsic::WriteRegister
+        ) {
+            return self.fixed_register(immediate, args);
+        }
         let vector = |lane: Type, count: u8| api.vector(api.ty(lane), u32::from(count));
         let (destination, operands) = if signature.has_destination() {
             let (&destination, operands) = args.split_first().ok_or(std::fmt::Error)?;
@@ -1378,6 +1384,58 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
             | (Some(IntrinsicOperand::Scalar(_)), _) => Ok(Some(call)),
             | _ => Ok(None),
         }
+    }
+
+    /// A read (no operand) or a write of the fixed general register with
+    /// the hardware encoding `register`, which every function of the module
+    /// reserves (`symbols::code_features`): a `mov` in assembly with side
+    /// effects, which LLVM keeps where it is.
+    ///
+    /// `llvm.read_register` and `llvm.write_register`, which Clang calls for
+    /// a global register variable, are not sound here: LLVM 23's coalescer
+    /// joins the copy from a reserved register with the value read, so a
+    /// read before a call is taken from the register after it, where the
+    /// callee has assigned the variable (`long a = x; bump(); return a;`
+    /// returns the new value from `clang -ffixed-r12 -O2` too).
+    /// GNU extension: GCC manual, "Global Register Variables".
+    fn fixed_register(
+        &self,
+        register: u8,
+        args: &[Value],
+    ) -> Result<Option<Val<'id>>, EmitError<'m>> {
+        let api = self.emitter.api;
+        let arena = self.emitter.arena;
+        let name = crate::ir::FixedRegisters::NAMES[usize::from(register & 15)];
+        let word = api.ty(Type::I64);
+        let intel = api.intel_syntax();
+        if let Some(&value) = args.first() {
+            let template = if intel {
+                format_in!(arena, "mov {name}, $0")
+            } else {
+                format_in!(arena, "movq $0, %{name}")
+            };
+            let ty = api.signature(api.void(), &[word], false);
+            let asm = api.inline_asm(ty, template, "r", true);
+            _ = api.call(ty, asm, &[self.value(value)?]);
+            return Ok(None);
+        }
+        // What a register variable in `%rsp` reads in a naked function
+        // is the entry `%rsp`, above the room made for the frame.
+        let frame = self.naked_frame;
+        let template = if register == crate::ir::FixedRegisters::STACK_POINTER && frame > 0 {
+            if intel {
+                format_in!(arena, "lea $0, [rsp + {frame}]")
+            } else {
+                format_in!(arena, "leaq {frame}(%rsp), $0")
+            }
+        } else if intel {
+            format_in!(arena, "mov $0, {name}")
+        } else {
+            format_in!(arena, "movq %{name}, $0")
+        };
+        let ty = api.signature(word, &[], false);
+        let asm = api.inline_asm(ty, template, "=r", true);
+        Ok(Some(api.call(ty, asm, &[])))
     }
 
     /// The mnemonic of a named instruction the function runs as assembly,

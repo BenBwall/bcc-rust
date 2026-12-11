@@ -90,6 +90,7 @@ use super::{
     draft::{
         Constant,
         Draft,
+        IncomingEdges,
     },
     frontiers::DominanceFrontiers,
     report::OptimizationReport,
@@ -309,6 +310,9 @@ struct Promoter<'a, 's> {
     cfg:         &'a ControlFlowGraph<'s>,
     tree:        &'a DominatorTree<'s>,
     frontiers:   &'a DominanceFrontiers<'s>,
+    /// Every edge into each block. Promotion adds arguments to edges and
+    /// leaves their targets, so the edges stay as listed.
+    incoming:    IncomingEdges<'s>,
     /// Each block's accesses of the slot, as a range of its rows.
     ranges:      ArenaVec<'s, (u32, u32)>,
     /// Whether the block stores the slot.
@@ -325,8 +329,6 @@ struct Promoter<'a, 's> {
     exits:       ArenaVec<'s, Option<Value>>,
     /// Whether renaming visits the block.
     visited:     ArenaVec<'s, bool>,
-    /// Whether the block's edges were given their arguments.
-    passed:      ArenaVec<'s, bool>,
     worklist:    ArenaVec<'s, Block>,
     /// The blocks that access the slot, in layout order.
     accessing:   ArenaVec<'s, Block>,
@@ -339,8 +341,6 @@ struct Promoter<'a, 's> {
     /// The blocks renaming visits, then the stack of its walk.
     visits:      ArenaVec<'s, Block>,
     dominators:  ArenaVec<'s, Block>,
-    /// The blocks whose edges were given their arguments.
-    sources:     ArenaVec<'s, Block>,
     /// The `poison` constant of each type, once added.
     poison:      [Option<Value>; Type::ALL.len()],
     /// The `freeze` of that constant, once added.
@@ -372,6 +372,7 @@ impl<'a, 's> Promoter<'a, 's> {
             cfg,
             tree,
             frontiers,
+            incoming: draft.incoming_edges(),
             ranges,
             stores: flags(),
             live_in: flags(),
@@ -380,7 +381,6 @@ impl<'a, 's> Promoter<'a, 's> {
             params: values(),
             exits: values(),
             visited: flags(),
-            passed: flags(),
             worklist: list(),
             accessing: list(),
             live: list(),
@@ -388,7 +388,6 @@ impl<'a, 's> Promoter<'a, 's> {
             joins: list(),
             visits: list(),
             dominators: list(),
-            sources: list(),
             poison: [None; Type::ALL.len()],
             frozen: [None; Type::ALL.len()],
         }
@@ -437,15 +436,11 @@ impl<'a, 's> Promoter<'a, 's> {
             self.visited[block.index()] = false;
             self.exits[block.index()] = None;
         }
-        for &block in &self.sources {
-            self.passed[block.index()] = false;
-        }
         self.accessing.clear();
         self.live.clear();
         self.frontier.clear();
         self.joins.clear();
         self.visits.clear();
-        self.sources.clear();
     }
 
     /// Records each block's range of rows, which stores the slot, and which
@@ -623,23 +618,23 @@ impl<'a, 's> Promoter<'a, 's> {
         current
     }
 
-    /// Step 4: appends each block's exit value to its edges into blocks with
-    /// a new parameter.
+    /// Step 4: appends its source's exit value to each edge into a block
+    /// with a new parameter. The edges come from the index, not from a scan
+    /// of each source's terminator: a `switch` with a case for each of many
+    /// slots would be read whole for every one of them.
     fn pass_exits(&mut self, draft: &mut Draft<'_, 's>, ty: Type) {
         for index in 0..self.joins.len() {
             let join = self.joins[index];
-            for &block in self.cfg.predecessors(join) {
-                if self.passed[block.index()] {
-                    continue;
-                }
-                self.passed[block.index()] = true;
-                self.sources.push(block);
+            for row in 0..self.incoming.of(join).len() {
+                let (block, edge) = self.incoming.of(join)[row];
                 let value = self.materialize(draft, self.exits[block.index()], ty);
-                for edge in draft.block_mut(block).term.edges_mut() {
-                    if self.params[edge.target.index()].is_some() {
-                        edge.args.push(value);
-                    }
-                }
+                let edge = draft
+                    .block_mut(block)
+                    .term
+                    .edge_mut(edge as usize)
+                    .expect("the edge was listed from this terminator");
+                debug_assert_eq!(edge.target, join, "the edges are as they were listed");
+                edge.args.push(value);
             }
         }
     }

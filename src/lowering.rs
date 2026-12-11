@@ -90,6 +90,7 @@ mod complex;
 mod elementwise;
 mod expressions;
 mod general_regs;
+mod global_registers;
 mod gnu;
 mod half;
 mod initializers;

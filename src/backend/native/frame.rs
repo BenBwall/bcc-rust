@@ -182,6 +182,9 @@ impl<'a> Frame<'a> {
         if func.entry == EntryConvention::Interrupt {
             written = written.with(PReg::Rax);
         }
+        // A global register variable's register is the caller's to read
+        // after the call: nothing saves or restores it.
+        let preserved = func.fixed.iter().fold(preserved, PRegSet::without);
         let frame_pointer = func.frame_pointer();
         // A System V frame pointer links the frames: it addresses the slot
         // its push saved the caller's in. A handler's addresses its aligned
