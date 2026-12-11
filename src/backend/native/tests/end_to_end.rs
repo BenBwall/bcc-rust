@@ -1322,8 +1322,7 @@ fn indirect_functions_are_elf_symbols_and_refused_on_coff() {
     );
     for target in [Target::WindowsGnu, Target::WindowsMsvc] {
         let error = emit_assembly(&module, target, &mut String::new())
-            .err()
-            .expect("COFF has no indirect functions")
+            .expect_err("COFF has no indirect functions")
             .to_string();
         assert!(
             error.contains("ifunc") && error.contains("@magic"),
