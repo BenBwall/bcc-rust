@@ -446,9 +446,10 @@ impl DefaultHost<'_> {
         call: HostCall<'_>,
         memory: &mut Memory<'_>,
     ) -> Result<HostReturn, Fault> {
-        if let Some(index) = (0..).zip(FLOATING_ENVIRONMENT).find_map(|(index, name)| {
-            (name == call.name).then_some(index)
-        }) {
+        if let Some(index) = (0..)
+            .zip(FLOATING_ENVIRONMENT)
+            .find_map(|(index, name)| (name == call.name).then_some(index))
+        {
             return Err(Fault::Unsupported(Unsupported::FloatingEnvironment(index)));
         }
         if crate::builtins::external_signature(call.name).is_some()
@@ -797,7 +798,8 @@ const HOST_FUNCTIONS: [&str; 26] = [
 /// glibc's extensions, and C23's decimal `fe_dec_getround` and
 /// `fe_dec_setround`, which glibc lacks (libgcc's `__dfp_*` functions are
 /// the decimal environment, `decimal.rs`).
-/// C99: §7.6.2-§7.6.4, pp. 188-193; PDF pp. 200-205. C23: §7.6.7.
+/// C99: §7.6.2-§7.6.4, pp. 190-195; PDF pp. 202-207. C23 (N3220):
+/// §7.6.5.3 and §7.6.5.6, pp. 218-220; PDF pp. 231-233.
 pub(super) const FLOATING_ENVIRONMENT: [&str; 20] = [
     "feclearexcept",
     "fegetexceptflag",

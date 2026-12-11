@@ -86,10 +86,9 @@ fn access(name: &str) -> Option<Access> {
 /// libgcc's own.
 fn access_call(access: Access, call: HostCall<'_>, state: &mut State) -> Result<HostReturn, Fault> {
     let (params, result): (&[Type], _) = match access {
-        | Access::SetRound | Access::RaiseExcept => (&[Type::I32], None),
-        | Access::GetRound => (&[], Some(Type::I32)),
         | Access::ClearExcept if call.arg_types.is_empty() => (&[], None),
-        | Access::ClearExcept => (&[Type::I32], None),
+        | Access::SetRound | Access::RaiseExcept | Access::ClearExcept => (&[Type::I32], None),
+        | Access::GetRound => (&[], Some(Type::I32)),
         | Access::TestExcept => (&[Type::I32], Some(Type::I32)),
     };
     if call.result != result || call.arg_types != params || call.args.len() != params.len() {
@@ -443,7 +442,8 @@ fn evaluate(
             let order = a.libgcc_compare_in(COMPARISONS[usize::from(name)], b, environment);
             RuntimeValue::int(Type::I64, i128::from(order).cast_unsigned())
         },
-        | Routine::Decimal(from, to) => carried(decimal(args[0], from)?.convert_in(to, environment)),
+        | Routine::Decimal(from, to) =>
+            carried(decimal(args[0], from)?.convert_in(to, environment)),
         | Routine::ToInteger {
             format,
             signed,
@@ -542,11 +542,19 @@ mod tests {
     #[test]
     fn the_rounding_mode_is_libgccs() {
         let mut state = State::default();
-        let get = |state: &mut State| returned_int(run(state, "__dfp_get_round", &[], &[], Some(Type::I32)));
+        let get = |state: &mut State| {
+            returned_int(run(state, "__dfp_get_round", &[], &[], Some(Type::I32)))
+        };
         assert_eq!(get(&mut state), 0);
         assert_eq!(third(&mut state), Ok(0x2FCB_D7A6_2540_5555));
         for mode in [-7, 2, 5, 4] {
-            let set = run(&mut state, "__dfp_set_round", &[int(mode)], &[Type::I32], None);
+            let set = run(
+                &mut state,
+                "__dfp_set_round",
+                &[int(mode)],
+                &[Type::I32],
+                None,
+            );
             assert_eq!(set, Ok(HostReturn::Value(None)));
             assert_eq!(get(&mut state), mode);
         }
@@ -613,7 +621,13 @@ mod tests {
         );
         assert_eq!(raised, Ok(HostReturn::Value(None)));
         assert_eq!(test(&mut state, -1), 0x29);
-        let cleared = run(&mut state, "__dfp_clear_except", &[int(0x20)], &[Type::I32], None);
+        let cleared = run(
+            &mut state,
+            "__dfp_clear_except",
+            &[int(0x20)],
+            &[Type::I32],
+            None,
+        );
         assert_eq!(cleared, Ok(HostReturn::Value(None)));
         assert_eq!(test(&mut state, -1), 0);
         _ = third(&mut state);

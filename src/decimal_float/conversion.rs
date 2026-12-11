@@ -70,7 +70,10 @@ enum Binary {
     },
     Infinite,
     /// A NaN, with the payload below its quiet bit.
-    Nan { payload: u128, signaling: bool },
+    Nan {
+        payload:   u128,
+        signaling: bool,
+    },
 }
 
 #[expect(
@@ -347,7 +350,12 @@ impl Decimal {
     /// `__bid64_to_int32_xint` and its kin): invalid when there is no such
     /// integer, and inexact when the value has a nonzero fraction that
     /// truncation drops.
-    pub(crate) fn libgcc_fix_in(self, signed: bool, bits: u32, environment: &mut Environment) -> u128 {
+    pub(crate) fn libgcc_fix_in(
+        self,
+        signed: bool,
+        bits: u32,
+        environment: &mut Environment,
+    ) -> u128 {
         let Some(value) = self.to_integer(signed, bits) else {
             environment.raise(Flags::INVALID);
             return if signed { 1 << (bits - 1) } else { 0 };
@@ -364,13 +372,12 @@ impl Decimal {
             | Class::Finite {
                 coefficient,
                 exponent,
-            } => {
+            } =>
                 exponent >= 0
                     || coefficient == 0
                     || 10u128
                         .checked_pow(exponent.unsigned_abs())
-                        .is_some_and(|scale| coefficient % scale == 0)
-            },
+                        .is_some_and(|scale| coefficient % scale == 0),
             | _ => false,
         }
     }
@@ -412,16 +419,16 @@ impl Decimal {
     /// when that format holds it, else rounded. A NaN keeps its sign and
     /// the leading digits of its payload and is quieted.
     /// C23: §6.3.1.5 paragraphs 1-2, p. 48; PDF p. 61.
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "libgcc keeps only the low 32 bits of a decimal64 payload for decimal32."
-    )]
     pub(crate) fn convert(self, format: DecimalFormat) -> Self {
         self.convert_in(format, &mut Environment::default())
     }
 
     /// [`Self::convert`], rounding in `environment`'s direction; a
     /// signaling NaN raises the invalid flag.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "libgcc keeps only the low 32 bits of a decimal64 payload for decimal32."
+    )]
     pub(crate) fn convert_in(self, format: DecimalFormat, environment: &mut Environment) -> Self {
         if self.is_signaling() {
             environment.raise(Flags::INVALID);

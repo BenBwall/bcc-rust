@@ -10,9 +10,10 @@
 //! interpreter keeps one environment for the program and passes it to
 //! every routine it runs.
 //!
-//! C23: §7.6 paragraph 1 (the floating-point environment), §7.6.3 (the
-//! decimal rounding directions, `FE_DEC_*`). IEEE 754-2008: §4.3
-//! (rounding-direction attributes), §7 (default exception handling).
+//! C99: §7.6 paragraph 1 (the floating-point environment), p. 187; PDF
+//! p. 199. C23 (N3220): §7.6 paragraph 14 (the decimal rounding
+//! directions, `FE_DEC_*`), pp. 211-212; PDF pp. 224-225. IEEE 754-2008:
+//! §4.3 (rounding-direction attributes), §7 (default exception handling).
 
 use std::ops::BitOr;
 
@@ -55,7 +56,8 @@ impl Rounding {
     /// IEEE 754-2008: §4.3.1-§4.3.2.
     pub(super) const fn increments(self, negative: bool, discarded: Discarded, odd: bool) -> bool {
         match (self, discarded) {
-            | (_, Discarded::Zero) | (Self::TowardZero, _) => false,
+            | (_, Discarded::Zero)
+            | (Self::TowardZero, _)
             | (Self::NearestEven | Self::NearestAway, Discarded::BelowHalf) => false,
             | (Self::NearestEven | Self::NearestAway, Discarded::AboveHalf)
             | (Self::NearestAway, Discarded::Half) => true,
@@ -117,14 +119,14 @@ impl Discarded {
 pub(crate) struct Flags(u8);
 
 impl Flags {
-    pub(crate) const INVALID: Self = Self(0x01);
-    pub(crate) const DIVIDE_BY_ZERO: Self = Self(0x04);
-    pub(crate) const OVERFLOW: Self = Self(0x08);
-    pub(crate) const UNDERFLOW: Self = Self(0x10);
-    pub(crate) const INEXACT: Self = Self(0x20);
     /// Every flag the routines raise. libgcc's x87-style denormal flag
     /// (0x02) is never raised by a decimal routine.
     pub(crate) const ALL: Self = Self(0x3D);
+    pub(crate) const DIVIDE_BY_ZERO: Self = Self(0x04);
+    pub(crate) const INEXACT: Self = Self(0x20);
+    pub(crate) const INVALID: Self = Self(0x01);
+    pub(crate) const OVERFLOW: Self = Self(0x08);
+    pub(crate) const UNDERFLOW: Self = Self(0x10);
 
     pub(crate) const fn empty() -> Self {
         Self(0)
@@ -151,8 +153,8 @@ impl Flags {
 impl BitOr for Flags {
     type Output = Self;
 
-    fn bitor(self, other: Self) -> Self {
-        Self(self.0 | other.0)
+    fn bitor(self, rhs: Self) -> Self {
+        Self(self.0 | rhs.0)
     }
 }
 

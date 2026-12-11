@@ -245,7 +245,14 @@ impl Decimal {
         exponent: i64,
         environment: &mut Environment,
     ) -> Self {
-        Self::round(format, negative, Short::new(0), exponent, false, environment)
+        Self::round(
+            format,
+            negative,
+            Short::new(0),
+            exponent,
+            false,
+            environment,
+        )
     }
 
     /// The default NaN of an invalid operation, which raises the invalid
@@ -275,7 +282,11 @@ fn digits(coefficient: u128) -> u32 {
 /// The result when an operand is a NaN: the first such operand, quieted,
 /// with its sign and its canonical payload. A signaling one raises the
 /// invalid flag.
-pub(super) fn nan_operand(a: Decimal, b: Decimal, environment: &mut Environment) -> Option<Decimal> {
+pub(super) fn nan_operand(
+    a: Decimal,
+    b: Decimal,
+    environment: &mut Environment,
+) -> Option<Decimal> {
     if a.is_signaling() || b.is_signaling() {
         environment.raise(Flags::INVALID);
     }

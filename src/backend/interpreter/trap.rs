@@ -301,7 +301,7 @@ pub(crate) enum Unsupported {
     /// A function of the floating-point environment (`<fenv.h>`), by its
     /// index in the host's list, which the interpreter does not model for
     /// binary types.
-    /// C99: §7.6, p. 186; PDF p. 198.
+    /// C99: §7.6, p. 187; PDF p. 199.
     FloatingEnvironment(u8),
 }
 
@@ -345,8 +345,8 @@ impl fmt::Display for Unsupported {
             | Self::FloatingEnvironment(index) =>
                 return write!(
                     f,
-                    "{}, of the floating-point environment, which the interpreter does not \
-                     model; compile it with -o instead",
+                    "{}, of the floating-point environment, which the interpreter does not model; \
+                     compile it with -o instead",
                     super::host::FLOATING_ENVIRONMENT
                         .get(usize::from(*index))
                         .copied()

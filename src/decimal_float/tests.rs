@@ -168,14 +168,28 @@ fn comparisons_ignore_cohorts_and_order_nans_out() {
     );
     let nan = Decimal::default_nan(D64);
     assert_eq!(nan.compare(nan), None);
-    assert_eq!(nan.libgcc_compare_in("ne", nan, &mut Environment::default()), 1);
-    assert_eq!(nan.libgcc_compare_in("eq", nan, &mut Environment::default()), 1);
     assert_eq!(
-        one_point_zero.libgcc_compare_in("lt", d64(0x31C0_0000_0000_0002), &mut Environment::default()),
+        nan.libgcc_compare_in("ne", nan, &mut Environment::default()),
+        1
+    );
+    assert_eq!(
+        nan.libgcc_compare_in("eq", nan, &mut Environment::default()),
+        1
+    );
+    assert_eq!(
+        one_point_zero.libgcc_compare_in(
+            "lt",
+            d64(0x31C0_0000_0000_0002),
+            &mut Environment::default()
+        ),
         -1
     );
     assert_eq!(
-        one_point_zero.libgcc_compare_in("ge", d64(0x31C0_0000_0000_0002), &mut Environment::default()),
+        one_point_zero.libgcc_compare_in(
+            "ge",
+            d64(0x31C0_0000_0000_0002),
+            &mut Environment::default()
+        ),
         -1
     );
 }
@@ -209,7 +223,10 @@ fn conversions_round_once() {
         Decimal::from_bits(0xB1A0_0000_0000_000F, D64).to_integer(true, 32),
         Some(u128::from(u32::MAX))
     );
-    assert_eq!(Decimal::default_nan(D64).libgcc_fix_in(true, 32, &mut Environment::default()), 0x8000_0000);
+    assert_eq!(
+        Decimal::default_nan(D64).libgcc_fix_in(true, 32, &mut Environment::default()),
+        0x8000_0000
+    );
     // A decimal64 value with 16 digits converts to decimal32 with one
     // rounding.
     assert_eq!(
@@ -240,30 +257,83 @@ fn each_rounding_mode_rounds_and_raises_as_libgcc() {
     let (greatest, least) = (d64(0x77FB_86F2_6FC0_FFFF), d64(0x0000_0000_0000_0001));
     // Per mode: 1/3, max*10, -max*10, least/2, -least/2, 1-1.
     let expected: [[u64; 6]; 5] = [
-        [0x2FCB_D7A6_2540_5555, 0x7800_0000_0000_0000, 0xF800_0000_0000_0000, 0, 0x8000_0000_0000_0000, 0x31C0_0000_0000_0000],
-        [0x2FCB_D7A6_2540_5555, 0x77FB_86F2_6FC0_FFFF, 0xF800_0000_0000_0000, 0, 0x8000_0000_0000_0001, 0xB1C0_0000_0000_0000],
-        [0x2FCB_D7A6_2540_5556, 0x7800_0000_0000_0000, 0xF7FB_86F2_6FC0_FFFF, 1, 0x8000_0000_0000_0000, 0x31C0_0000_0000_0000],
-        [0x2FCB_D7A6_2540_5555, 0x77FB_86F2_6FC0_FFFF, 0xF7FB_86F2_6FC0_FFFF, 0, 0x8000_0000_0000_0000, 0x31C0_0000_0000_0000],
-        [0x2FCB_D7A6_2540_5555, 0x7800_0000_0000_0000, 0xF800_0000_0000_0000, 1, 0x8000_0000_0000_0001, 0x31C0_0000_0000_0000],
+        [
+            0x2FCB_D7A6_2540_5555,
+            0x7800_0000_0000_0000,
+            0xF800_0000_0000_0000,
+            0,
+            0x8000_0000_0000_0000,
+            0x31C0_0000_0000_0000,
+        ],
+        [
+            0x2FCB_D7A6_2540_5555,
+            0x77FB_86F2_6FC0_FFFF,
+            0xF800_0000_0000_0000,
+            0,
+            0x8000_0000_0000_0001,
+            0xB1C0_0000_0000_0000,
+        ],
+        [
+            0x2FCB_D7A6_2540_5556,
+            0x7800_0000_0000_0000,
+            0xF7FB_86F2_6FC0_FFFF,
+            1,
+            0x8000_0000_0000_0000,
+            0x31C0_0000_0000_0000,
+        ],
+        [
+            0x2FCB_D7A6_2540_5555,
+            0x77FB_86F2_6FC0_FFFF,
+            0xF7FB_86F2_6FC0_FFFF,
+            0,
+            0x8000_0000_0000_0000,
+            0x31C0_0000_0000_0000,
+        ],
+        [
+            0x2FCB_D7A6_2540_5555,
+            0x7800_0000_0000_0000,
+            0xF800_0000_0000_0000,
+            1,
+            0x8000_0000_0000_0001,
+            0x31C0_0000_0000_0000,
+        ],
     ];
     for (mode, expected) in (0..).zip(expected) {
         let rounding = Rounding::from_libgcc(mode).unwrap();
-        let operations: [(&dyn Fn(&mut Environment) -> Decimal, u32); 6] = [
-            (&|environment| one.div_in(three, environment), INEXACT),
-            (&|environment| greatest.mul_in(ten, environment), OVERFLOW),
-            (&|environment| greatest.negate().mul_in(ten, environment), OVERFLOW),
-            (&|environment| least.div_in(two, environment), UNDERFLOW),
-            (&|environment| least.negate().div_in(two, environment), UNDERFLOW),
-            (&|environment| one.sub_in(one, environment), 0),
-        ];
-        for ((operation, flags), bits) in operations.into_iter().zip(expected) {
+        let run = |operation: &dyn Fn(&mut Environment) -> Decimal| {
             let mut environment = Environment {
                 rounding,
                 flags: Flags::empty(),
             };
             let result = operation(&mut environment);
-            assert_eq!(result.bits, u128::from(bits), "mode {mode}: {bits:#x}");
-            assert_eq!(environment.flags, Flags::from_bits(flags), "mode {mode}: {bits:#x}");
+            (result.bits, environment.flags)
+        };
+        let results = [
+            (run(&|environment| one.div_in(three, environment)), INEXACT),
+            (
+                run(&|environment| greatest.mul_in(ten, environment)),
+                OVERFLOW,
+            ),
+            (
+                run(&|environment| greatest.negate().mul_in(ten, environment)),
+                OVERFLOW,
+            ),
+            (
+                run(&|environment| least.div_in(two, environment)),
+                UNDERFLOW,
+            ),
+            (
+                run(&|environment| least.negate().div_in(two, environment)),
+                UNDERFLOW,
+            ),
+            (run(&|environment| one.sub_in(one, environment)), 0),
+        ];
+        for ((actual, flags), bits) in results.into_iter().zip(expected) {
+            assert_eq!(
+                actual,
+                (u128::from(bits), Flags::from_bits(flags)),
+                "mode {mode}: {bits:#x}"
+            );
         }
     }
     assert_eq!(Rounding::from_libgcc(5), None);
@@ -271,7 +341,10 @@ fn each_rounding_mode_rounds_and_raises_as_libgcc() {
     // `__bid_floatsisd (INT_MIN)` narrows a signaling NaN.
     let mut environment = Environment::default();
     let minimum = Decimal::libgcc_float_in(D32, true, 32, 1 << 31, &mut environment);
-    assert_eq!((minimum.bits, environment.flags), (0xFC00_0000, Flags::INVALID));
+    assert_eq!(
+        (minimum.bits, environment.flags),
+        (0xFC00_0000, Flags::INVALID)
+    );
 }
 
 /// What bcc's routines give for one line of the harness's output, and the
@@ -390,10 +463,9 @@ fn every_routine_matches_libgcc_bit_for_bit() {
     }
     let mut cases = 0_usize;
     let mut mismatches = std::collections::BTreeMap::new();
-    for mode in 0..5 {
-        let rounding = Rounding::from_libgcc(mode).unwrap();
-        let mode = mode.to_string();
-        for arguments in [&["directed", &mode][..], &["400", "11", &mode]] {
+    for (number, mode) in (0..).zip(["0", "1", "2", "3", "4"]) {
+        let rounding = Rounding::from_libgcc(number).unwrap();
+        for arguments in [&["directed", mode][..], &["400", "11", mode]] {
             let output = run_native(Command::new(&harness).args(arguments)).unwrap();
             assert!(output.status.success());
             for line in String::from_utf8(output.stdout).unwrap().lines() {
@@ -401,14 +473,14 @@ fn every_routine_matches_libgcc_bit_for_bit() {
                 let op = fields.next().unwrap();
                 let [a, b, expected, flags] =
                     [(); 4].map(|()| u128::from_str_radix(fields.next().unwrap(), 16).unwrap());
-                let expected = (expected, Flags::from_bits(flags as u32));
+                let expected = (expected, Flags::from_bits(u32::try_from(flags).unwrap()));
                 cases += 1;
                 let actual = evaluate(op, a, b, rounding);
                 if actual != expected {
                     // One example of each kind of mismatch, with a count.
                     let kind = (
-                        mode.clone(),
-                        op.to_owned(),
+                        mode,
+                        String::from(op),
                         actual.0 == expected.0,
                         expected.1.bits() ^ actual.1.bits(),
                     );
@@ -418,8 +490,8 @@ fn every_routine_matches_libgcc_bit_for_bit() {
                             (
                                 0,
                                 format!(
-                                    "mode {mode} {op} {a:#x} {b:#x}: libgcc {:#x} {:#x}, bcc {:#x} \
-                                     {:#x}",
+                                    "mode {mode} {op} {a:#x} {b:#x}: libgcc {:#x} {:#x}, bcc \
+                                     {:#x} {:#x}",
                                     expected.0,
                                     expected.1.bits(),
                                     actual.0,

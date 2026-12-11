@@ -118,11 +118,13 @@ mod tests {
         }
         for (body, refusal) in [
             (
-                "__dfp_set_round(5); if (__dfp_get_round() != 5) return 1;                  volatile _Decimal64 a = 1.DD; a = a / 3.DD;",
+                "__dfp_set_round(5); if (__dfp_get_round() != 5) return 1;                  \
+                 volatile _Decimal64 a = 1.DD; a = a / 3.DD;",
                 "a decimal floating operation in a rounding mode libgcc does not define",
             ),
             (
-                "__dfp_set_round(-1); volatile _Decimal64 a = 1.DD;                  return a < 2.DD && (int) a == 1 ? 3 : 4;",
+                "__dfp_set_round(-1); volatile _Decimal64 a = 1.DD;                  return a < \
+                 2.DD && (int) a == 1 ? 3 : 4;",
                 "",
             ),
             (
@@ -134,15 +136,18 @@ mod tests {
                 "return fetestexcept(FE_INEXACT);",
                 "fetestexcept, of the floating-point environment",
             ),
-            ("return fe_dec_setround(1);", "fe_dec_setround, of the floating-point environment"),
+            (
+                "return fe_dec_setround(1);",
+                "fe_dec_setround, of the floating-point environment",
+            ),
         ] {
             let source = temporary("environment.c");
             std::fs::write(
                 &source,
                 format!(
-                    "#include <fenv.h>\nextern void __dfp_set_round(int);\n\
-                     extern int __dfp_get_round(void);\nint fe_dec_setround(int);\n\
-                     int main(void) {{ {body} return 0; }}\n"
+                    "#include <fenv.h>\nextern void __dfp_set_round(int);\nextern int \
+                     __dfp_get_round(void);\nint fe_dec_setround(int);\nint main(void) {{ {body} \
+                     return 0; }}\n"
                 ),
             )
             .unwrap();
