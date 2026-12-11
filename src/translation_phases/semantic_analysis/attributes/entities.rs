@@ -58,7 +58,10 @@ use super::{
     written::WrittenAttribute,
 };
 use crate::{
-    configuration::CompilerIdentity,
+    configuration::{
+        CompilerIdentity,
+        RuleSet,
+    },
     translation_phases::{
         SourceVectors,
         preprocessing::{
@@ -1546,13 +1549,50 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             if !request.emitted || self.context.configuration.syntax_only() {
                 continue;
             }
+            let clang = self.context.configuration.compiler_identity().rules() == RuleSet::Clang;
             let (target, indirect) = match names.resolve(request.target) {
                 | Ok(resolved) => resolved,
+                | Err(SemanticErrorKind::AliasTarget) if request.ifunc && clang => {
+                    self.error(SemanticErrorKind::IfuncTarget, request.source, None, None);
+                    continue;
+                },
                 | Err(kind) => {
                     self.error(kind, request.source, None, None);
                     continue;
                 },
             };
+            // An `ifunc` whose resolver is itself an indirect function:
+            // Clang wants a definition; GCC takes the indirect function as
+            // the resolver, so its type must return a pointer.
+            if request.ifunc
+                && let Some(resolver) = indirect
+            {
+                let returns_pointer = match self.types.nodes[self.bindings[resolver].ty.index] {
+                    | TypeKind::Function { result, .. } =>
+                        matches!(self.types.nodes[result.index], TypeKind::Pointer(_)),
+                    | _ => false,
+                };
+                if clang || !returns_pointer {
+                    self.error(
+                        if clang {
+                            SemanticErrorKind::IfuncTarget
+                        } else {
+                            SemanticErrorKind::IfuncResolver
+                        },
+                        request.source,
+                        None,
+                        Some(self.bindings[resolver].name.source_vectors),
+                    );
+                    continue;
+                }
+                aliases.push(AliasFacts {
+                    binding: request.binding,
+                    target,
+                    source: request.source,
+                    ifunc: true,
+                });
+                continue;
+            }
             // An alias of a GNU indirect function is another name for it,
             // which GCC and Clang emit as one more indirect function symbol
             // with the same resolver; its type is the function's, not the

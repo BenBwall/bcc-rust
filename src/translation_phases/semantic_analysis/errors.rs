@@ -1165,6 +1165,10 @@ pub(crate) enum SemanticErrorKind {
     /// Clang: an alias names a definition of this translation unit.
     /// GNU extension: GCC manual, "Common Function Attributes", alias.
     AliasTarget,
+    /// Clang: an `ifunc` names a function definition of this translation
+    /// unit, which another `ifunc` is not.
+    /// GNU extension: GCC manual, "Common Function Attributes", ifunc.
+    IfuncTarget,
     /// Clang: a function aliases a function and a variable a variable.
     AliasKind,
     /// An `ifunc` resolver that returns no pointer.
@@ -1363,6 +1367,7 @@ impl SemanticErrorKind {
             | Self::WeakInternal => "weak declaration without external linkage",
             | Self::AliasDefinition => "definition with an alias attribute",
             | Self::AliasTarget => "alias target is not defined here",
+            | Self::IfuncTarget => "no function defined here",
             | Self::AliasKind => "alias and target differ in kind",
             | Self::IfuncResolver => "this resolver returns no pointer",
             | Self::WeakrefLinkage => "this has external linkage",
@@ -1656,6 +1661,7 @@ impl SemanticErrorKind {
             | Self::WeakInternal
             | Self::AliasDefinition
             | Self::AliasTarget
+            | Self::IfuncTarget
             | Self::AliasKind
             | Self::IfuncResolver
             | Self::WeakrefLinkage
@@ -3253,6 +3259,11 @@ impl SemanticErrorKind {
                 "alias must point to a defined variable or function",
                 "GCC Common Function Attributes: the target names a definition in the same \
                  translation unit, by its emitted symbol name",
+            ),
+            | Self::IfuncTarget => (
+                "ifunc must point to a defined function",
+                "GCC Common Function Attributes: the resolver is a function defined in the same \
+                 translation unit",
             ),
             | Self::WeakrefLinkage => (
                 "weakref declaration must have internal linkage",

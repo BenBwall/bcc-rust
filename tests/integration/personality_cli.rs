@@ -2453,6 +2453,67 @@ mod tests {
         }
     }
 
+    /// An `ifunc` whose resolver is itself an indirect function: GCC takes
+    /// that function as the resolver, so its type must return a pointer,
+    /// and Clang wants a function definition.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_ifunc_of_an_ifunc_is_checked_as_each_compiler_checks_it() {
+        let directory = Directory::new();
+        let common = "static int impl(void) { return 7; }\ntypedef int (*F)(void);\nstatic F \
+                      resolve(void) { return impl; }\n";
+        directory.write(
+            "bad.c",
+            &format!(
+                "{common}int f(void) __attribute__((ifunc(\"resolve\")));\nint g(void) \
+                 __attribute__((ifunc(\"f\")));\nint main(void) {{ return g(); }}\n"
+            ),
+        );
+        directory.write(
+            "typed.c",
+            &format!(
+                "{common}F first(void) __attribute__((ifunc(\"choose\")));\nstatic F \
+                 alternative(void) {{ return impl; }}\ntypedef F (*R)(void);\nstatic R \
+                 choose(void) {{ return alternative; }}\nint g(void) \
+                 __attribute__((ifunc(\"first\")));\n"
+            ),
+        );
+        for (mode, source, message) in [
+            (
+                "--gcc-mode",
+                "bad.c",
+                Some("ifunc resolver function must return a pointer"),
+            ),
+            (
+                "--clang-mode",
+                "bad.c",
+                Some("ifunc must point to a defined function"),
+            ),
+            ("--gcc-mode", "typed.c", None),
+            (
+                "--clang-mode",
+                "typed.c",
+                Some("ifunc must point to a defined function"),
+            ),
+        ] {
+            let output = directory.bcc(mode, &["-c", source, "-o", "a.o"]);
+            match message {
+                | Some(message) => {
+                    assert!(!output.status.success(), "{mode} {source}");
+                    assert!(
+                        stderr(&output).contains(message),
+                        "{mode} {source}: {}",
+                        stderr(&output)
+                    );
+                },
+                | None => {
+                    succeeds(&output);
+                    assert_eq!(stderr(&output), "", "{mode} {source}");
+                },
+            }
+        }
+    }
+
     /// The interpreter binds an `ifunc` as the dynamic linker binds one in
     /// an executable GNU ld links, a weak one too: a pointer to it in
     /// initialized data holds its choice's address, while code that takes
