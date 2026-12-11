@@ -107,14 +107,32 @@ mod tests {
     /// prints.
     #[test]
     fn variable_records_in_type_names_and_parameters_match_gcc() {
+        run_everywhere("variable_record_sites.c", "2 2 12 7 33 4433\n");
+    }
+
+    /// Such a record's member bounds are evaluated before the bounds of the
+    /// declarator around it, in the order they are written, as GCC does.
+    #[test]
+    fn variable_record_bounds_are_evaluated_in_written_order() {
+        run_everywhere(
+            "variable_record_order.c",
+            concat!(
+                "sizeof 12\ncast 12\nliteral 12\ntypeof 123\nnested 123\n",
+                "parameter 49\nmembers 56\n36 1\n"
+            ),
+        );
+    }
+
+    /// Runs the program `fixture` on every back end, expecting `expected`.
+    fn run_everywhere(fixture: &str, expected: &str) {
         if !cfg!(all(target_arch = "x86_64", target_os = "linux")) {
             eprintln!("skipping: the fixture runs on an x86-64 Linux host");
             return;
         }
         let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/programs/variable_record_sites.c");
+            .join("tests/fixtures/programs")
+            .join(fixture);
         let source = source.to_str().unwrap();
-        let expected = "2 2 12 7 33 4433\n";
         for mode in [
             &["--interpret", "--opt=none"][..],
             &["--interpret", "--opt=bcc"],

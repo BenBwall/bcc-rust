@@ -96,11 +96,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         self.types.tu.alloc_slice_copy(&bounds)
     }
 
-    /// The bounds a type site evaluates: those its specifiers' `typeof`
-    /// inherited, those its declarator wrote from `start`, and those written
-    /// from `member_start` in the member lists of records its specifiers
-    /// define (a type name's specifiers are typed before the bounds of its
-    /// declarator start).
+    /// The bounds a type site evaluates, in the order they are written:
+    /// those its specifiers' `typeof` inherited, those written from
+    /// `member_start` in the member lists of records its specifiers define,
+    /// and those its declarator wrote from `start` (a type name's specifiers
+    /// are typed before the bounds of its declarator start).
     /// C99: §6.7.5.2p5, p. 117; PDF p. 129; GNU extension: GCC manual,
     /// "Variable Length".
     pub(super) fn site_bounds(
@@ -139,9 +139,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         bound
     }
 
-    /// `bounds` and, after them, the bounds written since `start` in the
-    /// member lists of records: GCC lays such a record out, evaluating its
-    /// members' sizes, where its definition is reached.
+    /// The bounds written since `start` in the member lists of records and,
+    /// after them, `bounds`: GCC lays such a record out, evaluating its
+    /// members' sizes, where its definition is reached, which in a type
+    /// name or declaration is before any declarator's bound, as in
+    /// `sizeof (struct { char a[f ()]; }[g ()])`, which calls `f` first.
     /// GNU extension: GCC manual, "Variable Length".
     pub(super) fn with_member_bounds(&self, bounds: &'tu [usize], start: usize) -> &'tu [usize] {
         let first = self.member_bounds.partition_point(|&bound| bound < start);
@@ -150,11 +152,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             return bounds;
         }
         self.types.tu.alloc_slice_fill_iter(
-            bounds.iter().copied().chain(
-                members
+            members.iter().copied().chain(
+                bounds
                     .iter()
                     .copied()
-                    .filter(|bound| !bounds.contains(bound)),
+                    .filter(|bound| !members.contains(bound)),
             ),
         )
     }
