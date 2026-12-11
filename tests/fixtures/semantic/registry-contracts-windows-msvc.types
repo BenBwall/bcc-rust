@@ -323,7 +323,7 @@ expression 100 type="long (long, long, double)" category=function-designator bin
 expression 101 type=int category=rvalue value=1 ice constant=arithmetic
 expression 102 type=int category=rvalue value=1 ice constant=arithmetic
 expression 103 type=double category=rvalue real=0x1p-1 imag=0x0p+0 constant=arithmetic
-expression 104 type=long category=rvalue value=1 constant=arithmetic
+expression 104 type=long category=rvalue value=1 ice constant=arithmetic
 expression 105 type=void category=rvalue
 expression 106 type="int (int)" category=function-designator binding=__builtin_ffs
 expression 107 type=int category=rvalue value=1 ice constant=arithmetic
