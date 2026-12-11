@@ -2336,6 +2336,63 @@ mod tests {
         }
     }
 
+    /// An alias of an `ifunc`, directly or through another alias, weak or
+    /// not, is another name for the indirect function: GCC and Clang emit
+    /// it as one more `STT_GNU_IFUNC` symbol with the resolver's address,
+    /// so calling it runs what the resolver chose, never the resolver.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn aliases_of_an_ifunc_are_indirect_functions() {
+        let directory = Directory::new();
+        directory.write(
+            "a.c",
+            "static int impl(void) { return 42; }\nstatic int (*r(void))(void) { return impl; \
+             }\nint f(void) __attribute__((ifunc(\"r\")));\nint g(void) \
+             __attribute__((alias(\"f\")));\nint h(void) __attribute__((weak, \
+             alias(\"g\")));\nint main(void) { return f() + g() + h() == 126 ? 0 : 1; }\n",
+        );
+        for mode in ["--gcc-mode", "--clang-mode"] {
+            for backend in [
+                &["-Xbcc", "--backend=llvm"][..],
+                &["-Xbcc", "--backend=native"],
+                &["-Xbcc", "--backend=native", "-Xbcc", "--native-object"],
+            ] {
+                for optimization in ["-O0", "-O2"] {
+                    let args = [backend, &[optimization, "a.c", "-o", "a"]].concat();
+                    let output = directory.bcc(mode, &args);
+                    succeeds(&output);
+                    assert_eq!(stderr(&output), "", "{mode} {backend:?}");
+                    let run = Command::new(directory.path("a")).status().unwrap();
+                    assert_eq!(run.code(), Some(0), "{mode} {backend:?} {optimization}");
+                }
+            }
+            let identity = if mode == "--gcc-mode" {
+                "--compiler-identity=gcc"
+            } else {
+                "--compiler-identity=clang"
+            };
+            let output = directory.bcc("", &[identity, "--interpret", "a.c"]);
+            assert_eq!(output.status.code(), Some(0), "{mode}: {}", stderr(&output));
+            // Each alias is an indirect function on the resolver itself.
+            let listing = stdout(
+                &directory.bcc(mode, &["-Xbcc", "--backend=native", "-S", "a.c", "-o", "-"]),
+            );
+            for line in [
+                "\t.type\tg,@gnu_indirect_function\ng = r\n",
+                "\t.weak\th\n\t.type\th,@gnu_indirect_function\nh = r\n",
+            ] {
+                assert!(listing.contains(line), "{mode}: {line:?} in {listing}");
+            }
+            let ir = stdout(&directory.bcc("", &[identity, "--emit=llvm", "a.c"]));
+            for line in [
+                "@g = ifunc i32 (), ptr @r",
+                "@h = weak ifunc i32 (), ptr @r",
+            ] {
+                assert!(ir.contains(line), "{mode}: {line} in {ir}");
+            }
+        }
+    }
+
     /// `ifunc`: a resolver chooses the definition when the program loads.
     #[cfg(target_os = "linux")]
     #[test]
