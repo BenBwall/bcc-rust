@@ -144,6 +144,17 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         true
     }
 
+    /// Whether the binding `index` is a register variable, which has no
+    /// address: a local one, or a global one under any of its declarations,
+    /// `extern long x;` included.
+    /// GNU extension: GCC manual, "Global Register Variables".
+    pub(in crate::translation_phases::semantic_analysis) fn names_register(
+        &self,
+        index: usize,
+    ) -> bool {
+        self.register_bindings.contains_key(&index) || self.global_register_of(index).is_some()
+    }
+
     /// The register of the global register variable the binding `index`
     /// declares, if it declares one: every linked object of a registered
     /// name is the variable, as for GCC a later `extern long x;` or

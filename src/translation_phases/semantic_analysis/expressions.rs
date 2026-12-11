@@ -123,10 +123,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     {
                         self.record_binding_use(index, name);
                     }
-                    // A global register variable has no address under
-                    // any of its declarations, `extern long x;` included.
-                    info.register = self.register_bindings.contains_key(&index)
-                        || self.global_register_of(index).is_some();
+                    info.register = self.names_register(index);
                     // The loader writes an imported object's address at
                     // run time, so it is not an address constant; an
                     // imported function's import thunk is (Clang).
