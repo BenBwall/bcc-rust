@@ -82,34 +82,80 @@ mod tests {
     }
 
     /// Classifying a decimal signaling NaN leaves libgcc's invalid flag
-    /// clear in compiled code (C23 §F.3 paragraph 6), which reads the
-    /// encoding rather than calling libgcc's comparisons. The interpreter
-    /// has no libgcc flags to read.
+    /// clear (C23 §F.3 paragraph 6): compiled code reads the encoding
+    /// rather than calling libgcc's comparisons, and so does the
+    /// interpreter, which keeps libgcc's flags.
     #[test]
     fn decimal_classifications_raise_no_exception() {
+        program_matches_gcc("decimal_float_flags");
+    }
+
+    /// Arithmetic and conversions in each of libgcc's five decimal rounding
+    /// modes give libgcc's encodings and raise its exception flags, the
+    /// interpreter's copy of its routines included.
+    #[test]
+    fn decimal_rounding_modes_match_gcc() {
+        program_matches_gcc("decimal_float_rounding");
+    }
+
+    /// libgcc's flag and mode functions (`__dfp_clear_except`,
+    /// `__dfp_test_except`, `__dfp_raise_except`, `__dfp_set_round`,
+    /// `__dfp_get_round`) behave as libgcc's in every arm.
+    #[test]
+    fn decimal_exception_flags_match_gcc() {
+        program_matches_gcc("decimal_float_exceptions");
+    }
+
+    /// The interpreter stores a decimal rounding mode libgcc does not
+    /// define, as libgcc does, but refuses by name an operation that would
+    /// round in it, where libgcc reads past its tables; it refuses the
+    /// binary floating environment's functions, and C23's
+    /// `fe_dec_setround`, which glibc lacks, by name too.
+    #[test]
+    fn interpreter_refuses_environments_it_does_not_model() {
         if !linux_x86_64() {
             return;
         }
-        let source = fixture("decimal_float_flags.c");
-        let expected = std::fs::read_to_string(fixture("decimal_float_flags.expected")).unwrap();
-        for flags in [
-            &["-O0"][..],
-            &["-O2"],
-            &["--backend=llvm", "--opt=bcc"],
-            &["--backend=native"],
-            &["--backend=native", "--opt=bcc"],
+        for (body, refusal) in [
+            (
+                "__dfp_set_round(5); if (__dfp_get_round() != 5) return 1;                  volatile _Decimal64 a = 1.DD; a = a / 3.DD;",
+                "a decimal floating operation in a rounding mode libgcc does not define",
+            ),
+            (
+                "__dfp_set_round(-1); volatile _Decimal64 a = 1.DD;                  return a < 2.DD && (int) a == 1 ? 3 : 4;",
+                "",
+            ),
+            (
+                "return fesetround(FE_UPWARD);",
+                "fesetround, of the floating-point environment, which the interpreter does not \
+                 model",
+            ),
+            (
+                "return fetestexcept(FE_INEXACT);",
+                "fetestexcept, of the floating-point environment",
+            ),
+            ("return fe_dec_setround(1);", "fe_dec_setround, of the floating-point environment"),
         ] {
-            let executable = temporary("flags.exe");
-            let built = bcc(&[
-                &[GCC, TARGET, &source, "-o", executable.to_str().unwrap()][..],
-                flags,
-            ]
-            .concat());
-            assert!(built.status.success(), "{flags:?}: {}", text(&built.stderr));
-            let run = run_native(&mut Command::new(&executable)).unwrap();
-            assert_eq!(run.status.code(), Some(0), "{flags:?}");
-            assert_eq!(text(&run.stdout), expected, "{flags:?}");
-            std::fs::remove_file(executable).unwrap();
+            let source = temporary("environment.c");
+            std::fs::write(
+                &source,
+                format!(
+                    "#include <fenv.h>\nextern void __dfp_set_round(int);\n\
+                     extern int __dfp_get_round(void);\nint fe_dec_setround(int);\n\
+                     int main(void) {{ {body} return 0; }}\n"
+                ),
+            )
+            .unwrap();
+            let output = bcc(&[GCC, TARGET, source.to_str().unwrap(), "--interpret"]);
+            std::fs::remove_file(source).unwrap();
+            let stderr = text(&output.stderr);
+            if refusal.is_empty() {
+                // Comparisons and conversions to integers do not round.
+                assert_eq!(output.status.code(), Some(3), "{body}: {stderr}");
+            } else {
+                assert_eq!(output.status.code(), Some(70), "{body}: {stderr}");
+                assert!(stderr.contains(refusal), "{body}: {stderr}");
+            }
         }
     }
 

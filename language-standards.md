@@ -30,8 +30,7 @@ feature matrix, is implemented through the batch pipeline. These limits remain:
   exist only under the GCC identity on the x86-64 Linux targets, as GCC's BID
   types; the Clang identity refuses them as Clang does, and the Windows and
   WebAssembly targets refuse them by name. Decimal debug information and
-  `printf`'s decimal conversions are missing, and the interpreter has no
-  decimal rounding modes or exception flags (see
+  `printf`'s decimal conversions are missing (see
   [Decimal floating types](#decimal-floating-types-2026-12-11)).
 - Integer constants are limited to 64-bit magnitudes, except `wb` and `uwb`
   constants, which reach `BITINT_MAXWIDTH`; larger magnitudes are diagnosed.
@@ -2740,14 +2739,28 @@ passes, `main` at `a4b9758cc` compiled none in any arm; with the decimal
 types (2026-12-11) the LLVM and native arms passed 63 and the
 interpreter's two arms 59, the 17 others calling GCC builtins bcc lacked.
 With the decimal builtins and `__builtin_tgmath` (2026-12-11, later) the
-LLVM and native arms pass all 80 and the interpreter's two arms 75. The
-interpreter fails the two that change libgcc's decimal rounding mode
+LLVM and native arms pass all 80 and the interpreter's two arms 75: the
+interpreter failed the two that change libgcc's decimal rounding mode
 (`__dfp_set_round`, `__dfp_get_round`: `convert-dfp-round.c` and
 `convert-dfp-round-thread.c`) and the three that read its exception flags
 (`__dfp_clear_except`, `__dfp_test_except`: `fe-binop.c`, `fe-convert-1.c`
-and `fe-convert-2.c`): `crate::decimal_float` computes in the default
-rounding mode and keeps no flags, so the host provides neither. The
-compiled arms link libgcc's and pass them.
+and `fe-convert-2.c`). The interpreter's host now keeps libgcc's mode and
+flags (2026-12-11, later; middle-end.md, "Decimal floating types"), and its
+two arms pass 79: `convert-dfp-round-thread.c` creates threads, which the
+interpreter does not run (`pthread_barrier_init` stops it).
+
+A generated probe set (`__dfp_set_round` modes 0 to 4 × arithmetic,
+comparisons, every conversion between the decimal formats, integers and
+the binary formats × 27 boundary operands of each format, pairs of them for
+the binary operations: 60,285 results with their flags) prints the same
+bytes in all six arms as under GCC 13.3. Two GCC behaviours differ from
+bcc's outside the default mode, both conforming without `FENV_ACCESS`
+(which GCC ignores): GCC converts `(_Decimal32)-x` as `-(_Decimal32)x`,
+even at `-O0`, so a directed mode rounds the magnitude the other way, and
+at `-O1` and above it folds a decimal operation whose operands it can
+propagate as constants, rounding to nearest and raising nothing, where
+bcc's arms all call libgcc. Both compilers fold an operation on constants
+(`1.DD / 3.DD`) to nearest.
 
 A matrix of 7,818 decimal expressions (every operator, conversion,
 assignment and builtin, at run time and in static initializers, for each
