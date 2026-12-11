@@ -286,6 +286,32 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     info.constant = ConstantClass::Arithmetic;
                 }
             },
+            // GCC (`fold_builtin_expect`) and Clang's evaluator fold the
+            // call to its first operand converted to `long` when every
+            // operand is constant, so it may initialize a static object, and
+            // it is an integer constant expression where they all are.
+            | CommonBuiltin::Expect(_) => {
+                let operands = args.iter().map(|&argument| self.expression_info(argument));
+                let ice = operands.clone().all(|operand| operand.ice);
+                let constant = operands
+                    .clone()
+                    .all(|operand| operand.constant == ConstantClass::Arithmetic);
+                let value = self.expression_info(args[0]);
+                if constant
+                    && let Some((bits, signed)) = self.integer_type(result)
+                    && let Some(value) = value.integer.or_else(|| {
+                        value.floating().and_then(|floating| {
+                            super::super::emission::floating_integer(
+                                &self.wide, floating, bits, signed,
+                            )
+                        })
+                    })
+                {
+                    info.integer = Some(self.wide.convert(value, bits, signed));
+                    info.ice = ice;
+                    info.constant = ConstantClass::Arithmetic;
+                }
+            },
             | CommonBuiltin::Constant => {
                 info.integer = Some(self.constant_query_integer(args[0]));
                 info.runtime_query = self.constant_query_differs_at_runtime(args[0]);
@@ -494,7 +520,6 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             | CommonBuiltin::Memory(_)
             | CommonBuiltin::AllocaAligned
             | CommonBuiltin::ClearCache
-            | CommonBuiltin::Expect(_)
             | CommonBuiltin::Unpredictable
             | CommonBuiltin::Aligned
             | CommonBuiltin::Prefetch
