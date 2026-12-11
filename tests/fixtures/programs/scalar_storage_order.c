@@ -7,6 +7,7 @@
    GNU extension: GCC manual, "Common Type Attributes" and "Scalar Storage
    Order Pragmas". */
 #include <stdarg.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -200,6 +201,85 @@ static struct Packed static_packed = {1, 0x1abc, 0x12345678, 0x2abcdef1, 0x1234,
                                       0x123456789abcdef1};
 static const struct Inner constant_inner = {0x0a0b0c0d, 0x0e0f};
 
+/* A cast to a union stores its member in the order of the union that holds
+   it, at every depth of nested casts. */
+union BE CastInner {
+  unsigned n;
+};
+union CastOuter {
+  union CastInner i;
+};
+union BE CastReverse {
+  union CastInner i;
+  unsigned m;
+};
+union CastNative {
+  unsigned n;
+};
+union BE CastHolder {
+  union CastNative i;
+};
+static union CastOuter static_cast_outer =
+    (union CastOuter)(union CastInner)0x01020304u;
+static union CastReverse static_cast_reverse =
+    (union CastReverse)(union CastInner)0x01020304u;
+static union CastHolder static_cast_holder =
+    (union CastHolder)(union CastNative)0x01020304u;
+
+struct BE PointerForms {
+  unsigned a[3];
+  unsigned m[2][2];
+  _Complex int z;
+  volatile _Complex float vz;
+};
+
+/* GCC reads and writes an element through a pointer into a reverse array in
+   reverse order where it folds the indirection to the element: the pointer
+   is the array's decay or address moved by integer constants. */
+static void pointer_forms(void) {
+  struct PointerForms f;
+  volatile int one = 1;
+  int i = one;
+  memset(&f, 0, sizeof f);
+  *(f.a + 1) = 0x01020304;
+  *(2 + f.a) = 0x05060708;
+  *f.a = 0x090a0b0c;
+  dump("pointer forms a", f.a, sizeof f.a);
+  printf("pointer forms a read: %x %x %x %x\n", *(f.a + 2 - 1), (f.a + 2)[0],
+         *(*&f.a + 1), (&f.a)[0][2]);
+  **&f.m[1] = 0x11121314;
+  **(&f.m[0] + 1) += 1;
+  *(f.m[0] + 1) = 0x15161718;
+  (*(f.m + i))[0] = 0x191a1b1c;
+  dump("pointer forms m", f.m, sizeof f.m);
+  /* A row reached through the decay of the whole matrix is read in the
+     target's order, after GCC's warning. */
+  printf("pointer forms m read: %x %x %x %x\n", **(f.m + 1), *(*(f.m + 1) + 0),
+         (*(f.m + i))[1], *f.m[1]);
+  struct PointerForms *p = &f;
+  (i ? p->m : p->m)[1][1] = 0x21222324;
+  (one, p->m)[0][1] = 0x25262728;
+  ({ p->m; })[0][0] = 0x292a2b2c;
+  dump("pointer forms selected", f.m, sizeof f.m);
+  /* A pointer object holds no order. */
+  unsigned *q = f.a;
+  q[1] = 0x31323334;
+  dump("pointer forms object", f.a, sizeof f.a);
+  printf("pointer forms object read: %x\n", *q);
+  /* GCC takes the address of a part of a reverse complex scalar, and reads
+     it in the target's order through the pointer. */
+  f.z = 0x01020304 + 0x05060708i;
+  const int *real = &__real__ f.z;
+  printf("pointer forms complex: %x %x\n", *real, __imag__ f.z);
+  f.vz = 1.5f + 2.5fi;
+  __imag__ f.vz += 1.0f;
+  __real__ f.vz = 0.5f;
+  dump("pointer forms volatile", (const char *)&f + offsetof(struct PointerForms, vz),
+       sizeof f.vz);
+  printf("pointer forms volatile read: %g %g\n", (double)__real__ f.vz,
+         (double)__imag__ f.vz);
+}
+
 static int sum(int count, ...) {
   va_list arguments;
   va_start(arguments, count);
@@ -233,6 +313,13 @@ int main(void) {
   dump("static outer", &static_outer, sizeof static_outer);
   dump("static strings", &static_strings, sizeof static_strings);
   dump("static union", &static_union, sizeof static_union);
+  dump("static cast outer", &static_cast_outer, sizeof static_cast_outer);
+  dump("static cast reverse", &static_cast_reverse,
+       sizeof static_cast_reverse);
+  dump("static cast holder", &static_cast_holder, sizeof static_cast_holder);
+  printf("static casts read: %x %x %x\n", static_cast_outer.i.n,
+         static_cast_reverse.i.n, static_cast_holder.i.n);
+  pointer_forms();
   dump("static union float", &static_union_float, sizeof static_union_float);
   dump("static wide", &static_wide, sizeof static_wide);
   dump("static packed", &static_packed, sizeof static_packed);

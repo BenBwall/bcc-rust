@@ -630,6 +630,8 @@ mod tests {
         const INFERRED: &str =
             "error: the type of an array with reverse scalar storage order cannot be inferred";
         const CONSTANT: &str = "error: static-storage initializer requires a constant expression";
+        const FOLD: &str =
+            "error: the scalar storage order of an access through this pointer is not supported";
         let gcc = |source: &str, options: &[&str]| {
             let directory = Directory::new();
             directory.write("sso.c", &format!("{PRELUDE}{source}"));
@@ -674,6 +676,32 @@ mod tests {
                 "void f(void) { static struct BE P { int *p; } p = { &g }; (void)p; }\n",
                 CONSTANT,
             ),
+            // So does a cast to a reverse union, inside other casts too.
+            ("union BE U { int *p; } u = (union U)&g;\n", CONSTANT),
+            (
+                "union BE U { long l; };\nunion N { union U u; } n = (union N)(union U)(long)&g;\n",
+                CONSTANT,
+            ),
+            // `__real__` of a real scalar is the scalar.
+            ("int f(void) { return *&__real__ s.i; }\n", ADDRESS),
+            // GCC reads through a pointer into a reverse array in reverse
+            // order where it folds the access to the element, which these
+            // forms leave to its folder.
+            ("int f(int i) { return *(s.a + i); }\n", FOLD),
+            ("int f(int i) { return (s.a + i)[0]; }\n", FOLD),
+            ("void f(int i) { *(s.m[1] + i) = 1; }\n", FOLD),
+            ("int f(void) { return *(int *)s.a; }\n", FOLD),
+            ("int f(void) { return *(int *)(long)&s.a; }\n", FOLD),
+            ("int f(void) { return (0, s.a)[1]; }\n", FOLD),
+            ("int f(int c) { return *(c ? s.a : s.a + 1); }\n", FOLD),
+            ("int f(void) { return ({ s.a; })[1]; }\n", FOLD),
+            ("int f(void) { return *&*(s.a + 1); }\n", FOLD),
+            ("int f(void) { return **(0, &s.m[1]); }\n", FOLD),
+            // GCC's type of the conditional is the composite of both.
+            (
+                "int f(int (*q)[2], int c) { return (c ? s.m : q)[1][1]; }\n",
+                INFERRED,
+            ),
         ] {
             let output = gcc(source, &[]);
             assert_eq!(output.status.code(), Some(1), "{source}{}", stderr(&output));
@@ -705,6 +733,9 @@ mod tests {
             "struct BE P { int *p; long l; } p = { (int *)0, 5 };\n",
             "void f(void) { struct BE P { int *p; } p = { &g }; (void)p; }\n",
             "union BE U { int a; struct BE { int k; } t; char c[4]; } u;\n",
+            "union BE U { int *p; } u = (union U)(int *)0;\n",
+            // GCC takes the address of a part of a complex scalar.
+            "struct BE Z { _Complex int z; } z;\nconst int *f(void) { return &__real__ z.z; }\n",
             "union U { int a; struct { int k; } t; } u;\n",
             "struct BE O { union { int a; struct { int k; } t; } u; } o;\n",
         ] {
@@ -716,6 +747,28 @@ mod tests {
             ("void *f(void) { return s.a; }\n", &[ARRAY][..]),
             ("int *f(void) { return s.a + 1; }\n", &[ARRAY]),
             ("int f(void) { return *s.a; }\n", &[ARRAY]),
+            (
+                "int f(void) { return *(s.a + 1) + *(1 + s.a) + (s.a + 1)[0]; }\n",
+                &[ARRAY, ARRAY, ARRAY],
+            ),
+            (
+                "int f(void) { return **&s.m[1] + **(&s.m[0] + 1); }\n",
+                &[ARRAY, ARRAY, ARRAY],
+            ),
+            ("int f(int i) { return (*(s.m + i))[1]; }\n", &[ARRAY]),
+            // GCC does not warn of the decay of an array `*` designates.
+            ("int f(void) { return **(s.m + 1); }\n", &[ARRAY]),
+            (
+                "int f(int c) { return (c ? s.m : s.m)[1][1]; }\n",
+                &[ARRAY, ARRAY],
+            ),
+            (
+                "int f(void) { return (0, s.m)[1][1] + ({ s.m; })[1][0]; }\n",
+                &[ARRAY, ARRAY],
+            ),
+            ("int f(void) { int *q = s.a; return *q; }\n", &[ARRAY]),
+            // A byte has no order, through any pointer.
+            ("char f(void) { return *(char *)s.a; }\n", &[ARRAY]),
             ("void *f(void) { return s.m[1]; }\n", &[ARRAY]),
             ("void *f(void) { return (void *)&s.a; }\n", &[ARRAY]),
             ("void *f(void) { return &s.a; }\n", &[ARRAY, CONVERSION]),
