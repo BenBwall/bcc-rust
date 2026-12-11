@@ -581,8 +581,6 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             return;
         }
         let class = value.class();
-        let nan = matches!(class, DecimalClass::Nan { .. });
-        let infinite = class == DecimalClass::Infinite;
         let folded = if operation == FloatOperation::Issignaling {
             i128::from(matches!(
                 class,
@@ -592,7 +590,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 }
             ))
         } else {
-            let class = FloatClass::of(nan, infinite, value.is_zero(), value.is_normal());
+            let class = match class {
+                | DecimalClass::Nan { .. } => FloatClass::Nan,
+                | DecimalClass::Infinite => FloatClass::Infinite,
+                | _ if value.is_zero() => FloatClass::Zero,
+                | _ if value.is_normal() => FloatClass::Normal,
+                | _ => FloatClass::Subnormal,
+            };
             let Some(folded) =
                 self.classification(operation, classes, (value.is_negative(), class))
             else {
@@ -629,11 +633,19 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             | 2 => 16383 - 1022,
             | _ => 1,
         };
-        let infinite = exponent == 0x7FFF && significand == 1 << 63;
-        let nan = exponent == 0x7FFF && !infinite;
-        let zero = significand == 0;
-        let normal = exponent != 0x7FFF && !zero && exponent >= minimum_exponent;
-        let class = FloatClass::of(nan, infinite, zero, normal);
+        let class = if exponent == 0x7FFF {
+            if significand == 1 << 63 {
+                FloatClass::Infinite
+            } else {
+                FloatClass::Nan
+            }
+        } else if significand == 0 {
+            FloatClass::Zero
+        } else if exponent >= minimum_exponent {
+            FloatClass::Normal
+        } else {
+            FloatClass::Subnormal
+        };
         self.classification(operation, classes, (sign, class))
     }
 
@@ -711,34 +723,19 @@ enum FloatClass {
     Zero,
 }
 
-impl FloatClass {
-    const fn of(nan: bool, infinite: bool, zero: bool, normal: bool) -> Self {
-        if nan {
-            Self::Nan
-        } else if infinite {
-            Self::Infinite
-        } else if normal {
-            Self::Normal
-        } else if zero {
-            Self::Zero
-        } else {
-            Self::Subnormal
-        }
-    }
-}
-
 /// The sign and class of a binary128 value from its encoding: a sign bit,
 /// 15 exponent bits and 112 fraction bits.
 /// IEEE 754-2008: §3.4 (binary interchange formats).
 const fn binary128_parts(bits: u128) -> (bool, FloatClass) {
     let exponent = (bits >> 112) & 0x7FFF;
     let fraction = bits & ((1 << 112) - 1);
-    let class = FloatClass::of(
-        exponent == 0x7FFF && fraction != 0,
-        exponent == 0x7FFF && fraction == 0,
-        exponent == 0 && fraction == 0,
-        exponent != 0 && exponent != 0x7FFF,
-    );
+    let class = match (exponent, fraction) {
+        | (0x7FFF, 0) => FloatClass::Infinite,
+        | (0x7FFF, _) => FloatClass::Nan,
+        | (0, 0) => FloatClass::Zero,
+        | (0, _) => FloatClass::Subnormal,
+        | _ => FloatClass::Normal,
+    };
     (bits >> 127 != 0, class)
 }
 

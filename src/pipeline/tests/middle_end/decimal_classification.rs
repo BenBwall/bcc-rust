@@ -95,7 +95,8 @@ fn program(format: DecimalFormat, encodings: &[u128]) -> String {
     let mut table = String::new();
     for &bits in encodings {
         for index in 0..words {
-            _ = write!(table, "{:#x}u,", (bits >> (64 * index)) as u64);
+            let half = u64::try_from(bits >> (64 * index) & u128::from(u64::MAX)).unwrap();
+            _ = write!(table, "{half:#x}u,");
         }
         table.push('\n');
     }
@@ -173,10 +174,10 @@ fn encodings(format: DecimalFormat) -> Vec<u128> {
         (0b11111, 0),
         (0b11111, payload_limit - 1),
         (0b11111, payload_limit),
-        (0b111111, 0),
-        (0b111111, 5),
+        (0b11_1111, 0),
+        (0b11_1111, 5),
     ] {
-        let shift = if pattern > 0b11111 { 7 } else { 6 };
+        let shift = if pattern > 0b1_1111 { 7 } else { 6 };
         let bits = pattern << (width - shift) | payload;
         encodings.extend([bits, bits | sign]);
     }
