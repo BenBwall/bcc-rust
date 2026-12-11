@@ -1,6 +1,6 @@
 //! The decimal routines against libgcc's. Fixed vectors pin constants as
-//! GCC 13 encodes them and a sample of libgcc's results; where a host GCC
-//! with decimal support is installed,
+//! GCC 13 encodes them and a sample of libgcc's results, on every host;
+//! where an x86-64 Linux host has GCC 13 with decimal support,
 //! [`every_routine_matches_libgcc_bit_for_bit`] compiles
 //! `libgcc_harness.c` and compares every directed case and a random sweep.
 
@@ -288,9 +288,9 @@ fn evaluate(op: &str, a: u128, b: u128) -> u128 {
     }
 }
 
-/// Compiles the harness with the host GCC and compares every directed case
-/// and a random sweep with bcc's routines. A host without GCC, or whose
-/// GCC has no decimal support, skips it.
+/// Compiles the harness with the host's GCC 13 ([`libgcc_13`]) and compares
+/// every directed case and a random sweep with bcc's routines. A host
+/// without one, or whose GCC has no decimal support, skips it.
 #[test]
 #[expect(
     clippy::disallowed_types,
@@ -302,8 +302,11 @@ fn every_routine_matches_libgcc_bit_for_bit() {
     let source = directory.join("harness.c");
     std::fs::write(&source, include_str!("libgcc_harness.c")).unwrap();
     let harness = directory.join("harness");
+    let Some(gcc) = libgcc_13() else {
+        return;
+    };
     let compiled = run_native(
-        Command::new("gcc")
+        Command::new(gcc)
             .args(["-O1", "-w", "-o"])
             .arg(&harness)
             .arg(&source),
@@ -332,4 +335,22 @@ fn every_routine_matches_libgcc_bit_for_bit() {
     }
     assert!(cases > 10_000, "{cases} cases");
     assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
+}
+
+/// The GCC whose libgcc bcc's routines copy, where the host has it:
+/// `gcc-13`, or a `gcc` of that release, on x86-64 Linux, the decimal
+/// targets bcc builds for, whose programs link that libgcc. Another
+/// release's libgcc may differ in the cases the routines copy: MinGW-Builds
+/// GCC 15.2's on the Windows runner keeps the payload of a `_Decimal32` NaN
+/// operand that GCC 13's, computing through `_Decimal64`, does not.
+fn libgcc_13() -> Option<&'static str> {
+    if !cfg!(all(target_arch = "x86_64", target_os = "linux")) {
+        return None;
+    }
+    ["gcc-13", "gcc"].into_iter().find(|name| {
+        run_native(Command::new(name).arg("-dumpversion")).is_ok_and(|output| {
+            std::str::from_utf8(&output.stdout)
+                .is_ok_and(|version| version.trim().split('.').next() == Some("13"))
+        })
+    })
 }

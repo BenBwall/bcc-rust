@@ -1,10 +1,10 @@
 //! `_Decimal32`, `_Decimal64` and `_Decimal128` programs on every back end,
 //! under the GCC identity on x86-64 Linux. `decimal_float.c` prints BID
 //! encodings, which must equal `decimal_float.expected`, GCC 13.3's output,
-//! and the host GCC's output where it builds the program. The halves of
-//! `decimal_float_abi.c` built by bcc's back ends and by GCC are linked in
-//! every pairing, so decimal arguments, results, members and variadic
-//! arguments pass as GCC passes them.
+//! and the host GCC's output where it is GCC 13 and builds the program. The
+//! halves of `decimal_float_abi.c` built by bcc's back ends and by GCC are
+//! linked in every pairing, so decimal arguments, results, members and
+//! variadic arguments pass as GCC passes them.
 
 #[cfg(test)]
 #[expect(
@@ -73,7 +73,7 @@ mod tests {
         }
         let source = fixture(&format!("{name}.c"));
         let expected = std::fs::read_to_string(fixture(&format!("{name}.expected"))).unwrap();
-        if host_gcc_compiles(&source, &[]) {
+        if host_gcc_is_13() && host_gcc_compiles(&source, &[]) {
             assert_eq!(reference(&[&source]), expected, "the host GCC");
         }
         for flags in [
@@ -187,6 +187,22 @@ mod tests {
             .to_str()
             .unwrap()
             .to_owned()
+    }
+
+    /// Whether the host `gcc` is GCC 13, whose output the expected files
+    /// hold: another release folds constants and links a libgcc that may
+    /// differ from GCC 13's in the cases bcc copies.
+    fn host_gcc_is_13() -> bool {
+        Command::new("gcc")
+            .arg("-dumpversion")
+            .output()
+            .is_ok_and(|output| {
+                String::from_utf8_lossy(&output.stdout)
+                    .trim()
+                    .split('.')
+                    .next()
+                    == Some("13")
+            })
     }
 
     /// Whether the host GCC builds `source`: GCC has the decimal types on
