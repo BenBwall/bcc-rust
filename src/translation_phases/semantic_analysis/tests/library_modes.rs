@@ -470,6 +470,35 @@ fn absolute_value_builtins_fold_constants() {
     }
 }
 
+/// `__builtin_fabs`, `__builtin_fabsf` and `__builtin_fabsl` of a constant
+/// fold, as in GCC 14 and Clang 23, so the call initializes a static
+/// object, including the binary128 `long double` of WebAssembly; a
+/// non-constant operand still does not.
+#[test]
+fn floating_absolute_value_builtins_fold_constants() {
+    const FOLDS: &str = "static double d = __builtin_fabs(-2.0); static float f = \
+                         __builtin_fabsf(-1.0f); static long double l = __builtin_fabsl(-3.0L); \
+                         static double i = __builtin_fabs(-1); static float n = \
+                         __builtin_fabsf(-__builtin_nanf(\"\")); static double z = \
+                         __builtin_fabs(-0.0) + __builtin_fabsl(-1e300L);";
+    const RUNTIME: &str = "double f(double x) { static double s = __builtin_fabs(x); return s; }";
+    for target in [
+        crate::target::Target::LinuxGnu,
+        crate::target::Target::WindowsMsvc,
+        crate::target::Target::Wasm32Unknown,
+    ] {
+        for compiler in [CompilerIdentity::Gcc, CompilerIdentity::Clang] {
+            let configuration = identity(compiler, CStandard::C17, true).with_target(target);
+            assert_eq!(
+                error_count(FOLDS, configuration),
+                0,
+                "{compiler:?} {target:?}"
+            );
+            assert_ne!(error_count(RUNTIME, configuration), 0);
+        }
+    }
+}
+
 /// Clang gives a `__builtin_` library alias its builtin function type,
 /// which only a call takes ("builtin functions must be directly called");
 /// GCC's alias designates the library function and has its address.

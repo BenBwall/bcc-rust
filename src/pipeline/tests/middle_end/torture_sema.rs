@@ -139,6 +139,9 @@ int main(void) {
         r#"
 static int sign=__builtin_signbit(-0.0);
 static double signed_value=__builtin_copysign(2.0,-0.0);
+static double absolute=__builtin_fabs(-2.5);
+static float absolute_float=__builtin_fabsf(-0.0f);
+static long double absolute_long=__builtin_fabsl(-3.25L);
 int ice[__builtin_signbit(-0.0) && __builtin_isinf(__builtin_inf()) ? 1 : -1];
 static int calls;
 double next(void) { calls++; return -0.0; }
@@ -152,6 +155,7 @@ int main(void) {
  if(!__builtin_isinf(infinity) || !__builtin_isinf(-infinity) || !__builtin_isinff((float)infinity) || !__builtin_isinfl((long double)infinity)) return 3;
  if(__builtin_copysign(1.0,next())!= -1.0 || calls!=1 || !__builtin_signbit(__builtin_copysign(nan,negative))) return 4;
  if(!__builtin_signbitl(__builtin_copysignl(0.0L,l)) || __builtin_copysignf(2.0f,f)!=-2.0f) return 5;
+ if(absolute!=2.5 || absolute_float!=0.0f || __builtin_signbitf(absolute_float) || absolute_long!=3.25L) return 6;
  return 0;
 }
 "#,

@@ -5321,6 +5321,8 @@ Clang 23.1.5:
 | a stream parameter | `void *`: `__builtin_fprintf (0, "x")` needs no header, any object pointer converts | a pointer to the latest `FILE` declared in the translation unit's context (at file scope, in a file-scope prototype or in a member list) when the builtin is first used: a typedef, or a structure, union or enumeration tag, so `struct FILE;` serves; an error before any (`-Wbuiltin-requires-header`) |
 | the address of a `__builtin_` library alias | the library function's | "builtin functions must be directly called", for every alias, and for every builtin the program declares itself (`int __builtin_vprintf (const char *, __builtin_va_list);`); only an unknown `__builtin_` name declares an ordinary function |
 | `__builtin_abs`, `__builtin_labs`, `__builtin_llabs`, `__builtin_imaxabs` of a constant | folded, also in a static initializer and an integer constant expression; the most negative value folds to itself outside one ("overflow in constant expression") | folded (it has no `__builtin_imaxabs`); the most negative value is not |
+| `__builtin_fabs`, `__builtin_fabsf`, `__builtin_fabsl` of a constant | folded, also in a static initializer, with `-fno-builtin` or `-pedantic-errors` (`__builtin_copysign` and its forms fold too) | the same |
+| the ordinary names (`fabs`, `abs`, `copysign`, a `<tgmath.h>` `fabs`) of a constant in a static initializer | folded, with "initializer element is not a constant expression" under `-Wpedantic` (an error with `-pedantic-errors`); "initializer element is not constant" with `-fno-builtin` or `-ffreestanding` | "initializer element is not a compile-time constant" |
 | undeclared `fprintf`, `vfprintf`, `fwrite` | implicit declaration with the builtin's type, except `vfprintf`'s `int ()` as in the next row | with `FILE` declared, "call to undeclared library function"; without, an ordinary `int ()` |
 | undeclared `fputs`, `fputc`, `putc` | implicit declaration `int ()`, which the builtin's type is compatible with: a call passes its promoted arguments, of any number, and GCC warns where they miss the builtin's (`-Wbuiltin-declaration-mismatch`); so too `vprintf`, `vfprintf`, `vsprintf`, `vsnprintf` and the `_unlocked` forms of `puts`, `putchar`, `putc`, `fputc` and `fputs` | an ordinary `int ()` |
 | `imaxabs`, `vsnprintf` (and `snprintf`, `llabs`, the C99 math functions) | builtins from `-std=c99` and in every GNU mode; under `-std=c89` and `-std=iso9899:199409` the program's own names (`DEF_C99_BUILTIN`) | builtins in every mode |
@@ -5331,7 +5333,11 @@ Clang 23.1.5:
 | a retained `static` function of a builtin's library spelling | what the `__builtin_` alias calls: its assembler name is that symbol | the same |
 | `-Wformat` | checks `printf_unlocked` and `fprintf_unlocked` too, where the name is the builtin: a GNU mode and a declaration of the builtin's result and shape | does not know them |
 
-bcc follows each column under that identity. The GCC-only aliases are
+bcc follows each column under that identity, except that it folds none
+of the ordinary names, under GCC's identity too, so a static initializer
+calling one is an error there. `__builtin_fmin` and `__builtin_fmax` are
+not folded either: GCC folds them only for finite operands, Clang for any.
+The GCC-only aliases are
 `Feature::GccOnlyBuiltins`; `builtins::gcc_name` keeps the ordinary names
 from being library functions under the other identities, and
 `builtins::strict_revision` holds the revision from which GCC's strict
