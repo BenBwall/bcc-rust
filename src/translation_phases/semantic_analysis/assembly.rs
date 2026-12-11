@@ -748,8 +748,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             // global register variable's as a local one's. GCC 13.3 also
             // rejects an input tied to an output (`"0" (x)`), which Clang
             // 18 accepts.
-            let gcc = self.context.configuration.compiler_identity().rules()
-                == RuleSet::Gcc;
+            let gcc = self.context.configuration.compiler_identity().rules() == RuleSet::Gcc;
             let placed = match facts.kind {
                 | AsmOperandKind::Register(AsmRegisterClass::General(_)) => true,
                 | AsmOperandKind::Tied(_) => gcc,
