@@ -2620,7 +2620,8 @@ code gives it, and 1 for the wider types. GCC 13.3 fails with an internal
 error ("in build_real, at tree.cc:2390") on `__builtin_isnormal` and
 `__builtin_fpclassify` of a decimal operand everywhere and on
 `__builtin_isinf`, `__builtin_isinf_sign` and `__builtin_isfinite` of one at
-run time; bcc gives their C23 values (§7.12.3, a value is normal from
+run time (GCC PR 43374 and PR 102674; GCC 14 was not available to check
+whether it still does); bcc gives their C23 values (§7.12.3, a value is normal from
 `10^emin`: `1E-95`, `1E-383`, `1E-6143`). GCC calls the library functions
 `finited32` (which libgcc lacks, so such a program does not link) for a
 run-time `__builtin_finited32` and `nand32` for a NaN tag that is not a
