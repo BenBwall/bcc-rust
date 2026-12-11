@@ -102,6 +102,7 @@ mod bool_operation;
 mod comma_initializers;
 mod compiler_parity;
 mod constants;
+mod decimal;
 mod exceptional_constants;
 mod excess;
 mod integer;

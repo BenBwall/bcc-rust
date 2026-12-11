@@ -43,6 +43,7 @@ use crate::{
         DiagnosticGroup,
         RuleSet,
     },
+    decimal_float::DecimalFormat,
     translation_phases::{
         SourceVectors,
         parsing::{
@@ -342,11 +343,25 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 {
                     self.compiler_refusal("GNU decimal type extension not supported", source);
                 }
+                let decimal = match *extended {
+                    | super::ExtendedType::Decimal32 => Some(DecimalFormat::Decimal32),
+                    | super::ExtendedType::Decimal64 => Some(DecimalFormat::Decimal64),
+                    | super::ExtendedType::Decimal128 => Some(DecimalFormat::Decimal128),
+                    | _ => None,
+                };
+                if let Some(format) = decimal {
+                    // C23 §6.2.5p12: the types are optional by target.
+                    let ty = if self.context.configuration.target().decimal_types() {
+                        self.types.intern(TypeKind::Decimal(format))
+                    } else {
+                        self.error(SemanticErrorKind::UnsupportedDecimal, source, None, None);
+                        self.types.unknown()
+                    };
+                    self.values.push(ty);
+                    return;
+                }
                 let reason = match *extended {
                     | super::ExtendedType::BitInt { .. } => Some(UnmodeledType::BitInt),
-                    | super::ExtendedType::Decimal32 => Some(UnmodeledType::Decimal32),
-                    | super::ExtendedType::Decimal64 => Some(UnmodeledType::Decimal64),
-                    | super::ExtendedType::Decimal128 => Some(UnmodeledType::Decimal128),
                     | super::ExtendedType::Inferred | super::ExtendedType::AutoType =>
                         Some(UnmodeledType::Inferred),
                     | _ => None,

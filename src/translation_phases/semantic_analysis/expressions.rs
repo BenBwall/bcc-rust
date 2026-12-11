@@ -70,6 +70,10 @@ use super::{
 };
 use crate::{
     configuration::RuleSet,
+    decimal_float::{
+        Decimal,
+        DecimalFormat,
+    },
     float_parsing::LongDouble,
     half_precision::HalfFormat,
     translation_phases::parsing::{
@@ -295,6 +299,24 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     real: crate::binary128::Binary128::zero(false),
                     imag: value,
                 }));
+                info.constant = ConstantClass::Arithmetic;
+            },
+            // C23 §6.4.4.3p5: a decimal floating constant has the type its
+            // suffix names.
+            | E::Constant(Constant::Float(value)) if let Some(decimal) = value.decimal_value() => {
+                if !self.context.configuration.target().decimal_types() {
+                    self.error(
+                        SemanticErrorKind::UnsupportedDecimal,
+                        e.source_vectors,
+                        None,
+                        None,
+                    );
+                    info.ty = self.types.unknown();
+                    self.retain_expression(info);
+                    return;
+                }
+                info.ty = self.types.intern(TypeKind::Decimal(decimal.format));
+                info.set_decimal(Some(decimal));
                 info.constant = ConstantClass::Arithmetic;
             },
             | E::Constant(Constant::Float(value)) => {
@@ -935,10 +957,11 @@ pub(crate) struct ExpressionInfo<'tu> {
     /// without approximate folding.
     pub(crate) unfolded_binary128: bool,
     /// The folded value of a floating constant: a standard floating value
-    /// in the host carrier, or a binary128 value computed with IEEE
-    /// binary128 arithmetic. A constant has one floating type, so one slot
-    /// holds either and the record keeps its size; read it through
-    /// [`Self::floating`] and [`Self::binary128`].
+    /// in the host carrier, a binary128 value computed with IEEE binary128
+    /// arithmetic, or a decimal value. A constant has one floating type, so
+    /// one slot holds any of them and the record keeps its size; read it
+    /// through [`Self::floating`], [`Self::binary128`] and
+    /// [`Self::decimal`].
     pub(in crate::translation_phases::semantic_analysis) folded: Option<FoldedFloating>,
     pub(crate) integer: Option<Integer>,
     pub(crate) ice: bool,
@@ -963,6 +986,28 @@ impl ExpressionInfo<'_> {
         }
     }
 
+    /// The folded value of a constant of decimal floating type.
+    pub(crate) fn decimal(&self) -> Option<Decimal> {
+        match self.folded {
+            | Some(FoldedFloating::Decimal(bytes, format)) =>
+                Some(Decimal::from_bits(u128::from_le_bytes(bytes), format)),
+            | _ => None,
+        }
+    }
+
+    /// Records a decimal value; `None` clears only such a value.
+    pub(crate) fn set_decimal(&mut self, value: Option<Decimal>) {
+        match value {
+            | Some(value) =>
+                self.folded = Some(FoldedFloating::Decimal(
+                    value.bits.to_le_bytes(),
+                    value.format,
+                )),
+            | None if self.decimal().is_some() => self.folded = None,
+            | None => {},
+        }
+    }
+
     /// Records a standard floating value; `None` clears only such a value.
     pub(crate) fn set_floating(&mut self, value: Option<Floating>) {
         match value {
@@ -982,13 +1027,16 @@ impl ExpressionInfo<'_> {
     }
 }
 
-/// The slot behind [`ExpressionInfo::floating`] and
-/// [`ExpressionInfo::binary128`]. A binary128 value is kept as bytes, so the
-/// slot has byte alignment and the size of the standard value alone.
+/// The slot behind [`ExpressionInfo::floating`],
+/// [`ExpressionInfo::binary128`] and [`ExpressionInfo::decimal`]. A
+/// binary128 or decimal value is kept as bytes, so the slot has byte
+/// alignment and the size of the standard value alone.
 #[derive(Debug, Clone, Copy)]
 pub(in crate::translation_phases::semantic_analysis) enum FoldedFloating {
     Standard(Floating),
     Binary128([u8; 32]),
+    /// A decimal floating value's encoding, little-endian, and its format.
+    Decimal([u8; 16], DecimalFormat),
 }
 
 impl Analyzer<'_, '_, '_> {

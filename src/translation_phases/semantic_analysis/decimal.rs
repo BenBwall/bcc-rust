@@ -1,0 +1,240 @@
+//! Decimal floating types in expressions: their place in the usual
+//! arithmetic conversions, and the folding of their constants.
+//!
+//! A decimal operand converts an integer operand to its type and takes the
+//! wider of two decimal types; a standard floating, complex or vector
+//! operand beside it is a constraint violation. Constants fold with
+//! `crate::decimal_float`, which computes what libgcc's BID routines compute
+//! at run time, so `1.0dd + 2.00dd` is `3.00dd` in a static initializer and
+//! in a function alike. A binary floating constant converts as GCC folds
+//! it, to the cohort member its scientific spelling names
+//! ([`Cohort::Compiler`]), where a run-time conversion takes libgcc's.
+//!
+//! C23: §6.2.5 paragraphs 12-14, p. 40; PDF p. 53; §6.3.1.4-§6.3.1.5,
+//! pp. 47-48; PDF pp. 60-61; §6.3.1.8 paragraph 1, p. 49; PDF p. 62. The
+//! decimal types extend C99 §6.2.5 paragraph 10, p. 34; PDF p. 46.
+
+use std::cmp::Ordering;
+
+use super::{
+    Analyzer,
+    ConstantClass,
+    ExpressionInfo,
+    Integer,
+    TypeId,
+    TypeKind,
+    errors::MixedDecimal,
+};
+use crate::{
+    binary128::Binary128,
+    decimal_float::{
+        BinaryFormat,
+        Cohort,
+        Decimal,
+        DecimalFormat,
+    },
+    float_parsing::LongDouble,
+    target::Scalar,
+    translation_phases::parsing::syntax::BinaryOperator,
+};
+
+impl<'tu> Analyzer<'_, 'tu, '_> {
+    /// The format of a decimal floating type, atomic or not.
+    /// C23: §6.2.5 paragraph 12, p. 40; PDF p. 53.
+    pub(super) fn decimal_format(&self, ty: TypeId) -> Option<DecimalFormat> {
+        match self.types.nodes[self.types.non_atomic(ty).index] {
+            | TypeKind::Decimal(format) => Some(format),
+            | _ => None,
+        }
+    }
+
+    /// The common type of two promoted operands when either is decimal:
+    /// the decimal type of the greater precision, which an integer operand
+    /// converts to. `None` when neither is decimal; `Some(Err(_))` names
+    /// the operand a decimal one may not meet.
+    /// C23: §6.3.1.8 paragraph 1, p. 49; PDF p. 62.
+    pub(super) fn decimal_common(
+        &mut self,
+        left: TypeId,
+        right: TypeId,
+    ) -> Option<Result<TypeId, MixedDecimal>> {
+        let (a, b) = (self.decimal_format(left), self.decimal_format(right));
+        if a.is_none() && b.is_none() {
+            return None;
+        }
+        for (format, ty) in [(a, left), (b, right)] {
+            if format.is_some() {
+                continue;
+            }
+            match self.types.nodes[self.types.non_atomic(ty).index] {
+                | TypeKind::Scalar(scalar) if scalar.complex() =>
+                    return Some(Err(MixedDecimal::Complex)),
+                | TypeKind::Scalar(scalar) if scalar.floating() =>
+                    return Some(Err(MixedDecimal::Floating)),
+                | TypeKind::Vector { .. } => return Some(Err(MixedDecimal::Vector)),
+                | _ => {},
+            }
+        }
+        let format = match (a, b) {
+            | (Some(a), Some(b)) =>
+                if a.precision() >= b.precision() {
+                    a
+                } else {
+                    b
+                },
+            | (Some(format), None) | (None, Some(format)) => format,
+            | (None, None) => return None,
+        };
+        Some(Ok(self.types.intern(TypeKind::Decimal(format))))
+    }
+
+    /// An arithmetic constant converted to the decimal `format`: a decimal
+    /// value of another format rounded once, an integer rounded once, and a
+    /// binary floating value as GCC folds the conversion.
+    /// C23: §6.3.1.4 paragraph 3 and §6.3.1.5, pp. 47-48; PDF pp. 60-61.
+    pub(super) fn decimal_value(
+        &self,
+        info: ExpressionInfo<'tu>,
+        format: DecimalFormat,
+    ) -> Option<Decimal> {
+        if let Some(value) = info.decimal() {
+            return Some(if value.format == format {
+                value
+            } else {
+                value.convert(format)
+            });
+        }
+        if let Some(value) = info.binary128() {
+            return Some(Decimal::from_binary(
+                format,
+                BinaryFormat::Binary128,
+                value.real.to_bits(),
+                Cohort::Compiler,
+            ));
+        }
+        if let Some(value) = info.floating() {
+            return Some(Decimal::from_binary(
+                format,
+                BinaryFormat::X87,
+                value.real.to_x87().to_bits(),
+                Cohort::Compiler,
+            ));
+        }
+        let integer = info.integer.filter(|integer| integer.wide.is_none())?;
+        let negative = integer.signed && integer.value < 0;
+        let magnitude = if negative {
+            integer.value.unsigned_abs()
+        } else {
+            integer.value.cast_unsigned()
+        };
+        Some(Decimal::from_integer(format, negative, magnitude))
+    }
+
+    /// Records `operand`'s arithmetic constant converted to `ty` in `info`
+    /// when either type is decimal: a decimal value for a decimal type, and
+    /// from a decimal value an integer (truncated), a `_Bool` or a binary
+    /// floating value (rounded once). A conversion that does not fold
+    /// leaves `info` no constant: one to an integer type the value does not
+    /// fit, which libgcc answers at run time, and one to a complex or
+    /// 16-bit floating type.
+    /// C23: §6.3.1.2, §6.3.1.4 and §6.3.1.5, pp. 47-48; PDF pp. 60-61.
+    pub(super) fn convert_decimal(
+        &self,
+        operand: ExpressionInfo<'tu>,
+        ty: TypeId,
+        info: &mut ExpressionInfo<'tu>,
+    ) {
+        let ty = self.types.non_atomic(ty);
+        if let Some(format) = self.decimal_format(ty) {
+            info.integer = None;
+            info.set_floating(None);
+            info.set_binary128(None);
+            info.set_decimal(self.decimal_value(operand, format));
+            if info.decimal().is_none() {
+                info.constant = ConstantClass::None;
+                info.ice = false;
+            }
+            return;
+        }
+        let Some(value) = operand.decimal() else {
+            return;
+        };
+        info.set_decimal(None);
+        if matches!(self.types.nodes[ty.index], TypeKind::Scalar(Scalar::Bool)) {
+            info.integer = Some(Integer::int(i128::from(!value.is_zero())).cast(1, false));
+            return;
+        }
+        if let Some((bits, signed)) = self.integer_type(ty) {
+            info.integer = (bits <= 128)
+                .then(|| value.to_integer(signed, bits))
+                .flatten()
+                .map(|value| Integer::int(value.cast_signed()).cast(bits, signed));
+        } else if self.binary128_type(ty) && !self.complex_type(ty) {
+            info.set_binary128(Some(super::constants::Binary128Value::real(
+                Binary128::from_bits(value.to_binary(BinaryFormat::Binary128)),
+            )));
+            return;
+        } else if let TypeKind::Scalar(scalar) = self.types.nodes[ty.index]
+            && !scalar.complex()
+            && scalar.half_format().is_none()
+            && let Some(precision) = self.floating_precision(scalar)
+        {
+            let carrier = match precision {
+                | 1 => LongDouble::from_double(f64::from(f32::from_bits(
+                    value.to_binary(BinaryFormat::Binary32) as u32,
+                ))),
+                | 2 => LongDouble::from_double(f64::from_bits(
+                    value.to_binary(BinaryFormat::Binary64) as u64,
+                )),
+                | _ => LongDouble::from_x87(crate::x87::X87::from_bits(
+                    value.to_binary(BinaryFormat::X87),
+                )),
+            };
+            info.set_floating(Some(super::Floating::real(carrier)));
+            return;
+        }
+        if info.integer.is_none() {
+            info.constant = ConstantClass::None;
+            info.ice = false;
+        }
+    }
+
+    /// `left op right` for two constants of one decimal format.
+    /// C23: §6.5.6 and §6.5.7, pp. 82-84; PDF pp. 95-97.
+    pub(super) fn decimal_binary(
+        op: BinaryOperator,
+        left: Decimal,
+        right: Decimal,
+    ) -> Option<Decimal> {
+        use BinaryOperator as B;
+        Some(match op {
+            | B::Addition => left.add(right),
+            | B::Subtraction => left.sub(right),
+            | B::Multiplication => left.mul(right),
+            | B::Division => left.div(right),
+            | _ => return None,
+        })
+    }
+
+    /// A relational or equality operator on two decimal constants: 0 or 1,
+    /// and 0 for an unordered pair unless the operator is `!=`.
+    /// C23: §6.5.9 and §6.5.10, pp. 85-87; PDF pp. 98-100.
+    pub(super) fn decimal_comparison(
+        op: BinaryOperator,
+        left: Decimal,
+        right: Decimal,
+    ) -> Option<Integer> {
+        use BinaryOperator as B;
+        let order = left.compare(right);
+        let truth = match op {
+            | B::Equal => order == Some(Ordering::Equal),
+            | B::NotEqual => order != Some(Ordering::Equal),
+            | B::LessThan => order == Some(Ordering::Less),
+            | B::LessThanOrEqual => matches!(order, Some(Ordering::Less | Ordering::Equal)),
+            | B::GreaterThan => order == Some(Ordering::Greater),
+            | B::GreaterThanOrEqual => matches!(order, Some(Ordering::Greater | Ordering::Equal)),
+            | _ => return None,
+        };
+        Some(Integer::int(i128::from(truth)))
+    }
+}

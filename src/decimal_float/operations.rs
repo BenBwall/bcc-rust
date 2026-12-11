@@ -1,0 +1,285 @@
+//! Addition, subtraction, multiplication, division and comparison.
+//!
+//! Each operation computes the exact result as an integer coefficient with
+//! the operation's preferred exponent and rounds once ([`Decimal::round`]).
+//! The preferred exponent is the lesser operand exponent for a sum or
+//! difference, the sum of the exponents for a product, and their difference
+//! for a quotient, so `1.0 + 2.00` is `3.00` and `1.0 × 2.00` is `2.000`.
+//!
+//! A NaN operand gives that NaN quieted, the first operand's when both are
+//! NaNs; an invalid operation (`∞ - ∞`, `0 × ∞`, `0 / 0`, `∞ / ∞`) gives the
+//! positive default NaN, as libgcc's BID routines do.
+//!
+//! IEEE 754-2008: §5.4.1 (arithmetic operations), §5.11 (comparisons),
+//! §6.2 (NaN propagation), §6.3 (the sign bit).
+
+use std::cmp::Ordering;
+
+use super::{
+    Class,
+    Decimal,
+    natural::Short,
+};
+
+impl Decimal {
+    pub(crate) fn add(self, other: Self) -> Self {
+        add(self, other)
+    }
+
+    /// `self - other` is `self + (-other)`, a NaN `other` keeping its sign.
+    pub(crate) fn sub(self, other: Self) -> Self {
+        if other.is_nan() {
+            add(self, other)
+        } else {
+            add(self, other.negate())
+        }
+    }
+
+    pub(crate) fn mul(self, other: Self) -> Self {
+        let format = self.format;
+        if let Some(nan) = nan_operand(self, other) {
+            return nan;
+        }
+        let negative = self.is_negative() != other.is_negative();
+        match (self.class(), other.class()) {
+            | (
+                Class::Finite {
+                    coefficient: a,
+                    exponent: p,
+                },
+                Class::Finite {
+                    coefficient: b,
+                    exponent: q,
+                },
+            ) => {
+                let mut product = Short::new(a);
+                product.mul(b);
+                Self::round(
+                    format,
+                    negative,
+                    product,
+                    i64::from(p) + i64::from(q),
+                    false,
+                )
+            },
+            | (Class::Finite { coefficient: 0, .. }, _) | (_, Class::Finite { coefficient: 0, .. }) =>
+                Self::default_nan(format),
+            | _ => Self::infinity(format, negative),
+        }
+    }
+
+    pub(crate) fn div(self, other: Self) -> Self {
+        let format = self.format;
+        if let Some(nan) = nan_operand(self, other) {
+            return nan;
+        }
+        let negative = self.is_negative() != other.is_negative();
+        let (a, p, b, q) = match (self.class(), other.class()) {
+            | (
+                Class::Finite {
+                    coefficient: a,
+                    exponent: p,
+                },
+                Class::Finite {
+                    coefficient: b,
+                    exponent: q,
+                },
+            ) => (a, i64::from(p), b, i64::from(q)),
+            | (Class::Infinite, Class::Infinite) => return Self::default_nan(format),
+            | (Class::Infinite, _) => return Self::infinity(format, negative),
+            | _ => return Self::zero_at(format, negative, i64::from(format.min_exponent())),
+        };
+        if b == 0 {
+            return if a == 0 {
+                Self::default_nan(format)
+            } else {
+                Self::infinity(format, negative)
+            };
+        }
+        if a == 0 {
+            return Self::zero_at(format, negative, p - q);
+        }
+        // Scale the dividend so the quotient has `p + 1` or `p + 2` digits.
+        let scale = format.precision() + 1 + digits(b) - digits(a);
+        let mut quotient = Short::new(a);
+        quotient.mul_pow10(scale);
+        let remainder = quotient.div(&Short::new(b));
+        let mut exponent = p - q - i64::from(scale);
+        let inexact = !remainder.is_zero();
+        // An exact quotient takes the exponent nearest the preferred one.
+        while !inexact && exponent < p - q {
+            let mut shorter = quotient;
+            if shorter.div_small(10) != 0 {
+                break;
+            }
+            quotient = shorter;
+            exponent += 1;
+        }
+        Self::round(format, negative, quotient, exponent, inexact)
+    }
+
+    /// Orders two values; `None` when either is a NaN. Zeros of either sign
+    /// and every exponent are equal, as are the members of a cohort.
+    pub(crate) fn compare(self, other: Self) -> Option<Ordering> {
+        let (a, b) = (self.class(), other.class());
+        if matches!(a, Class::Nan { .. }) || matches!(b, Class::Nan { .. }) {
+            return None;
+        }
+        let sign = |value: Self, class| match class {
+            | Class::Finite { coefficient: 0, .. } => 0,
+            | _ if value.is_negative() => -1,
+            | _ => 1,
+        };
+        let (left, right) = (sign(self, a), sign(other, b));
+        if left != right || left == 0 {
+            return Some(left.cmp(&right));
+        }
+        let magnitude = match (a, b) {
+            | (Class::Infinite, Class::Infinite) => Ordering::Equal,
+            | (Class::Infinite, _) => Ordering::Greater,
+            | (_, Class::Infinite) => Ordering::Less,
+            | (
+                Class::Finite {
+                    coefficient: a,
+                    exponent: p,
+                },
+                Class::Finite {
+                    coefficient: b,
+                    exponent: q,
+                },
+            ) => {
+                // The position of each leading digit decides, then the
+                // digits at a common exponent.
+                let (high, low) = (
+                    i64::from(digits(a)) + i64::from(p),
+                    i64::from(digits(b)) + i64::from(q),
+                );
+                high.cmp(&low).then_with(|| {
+                    if p >= q {
+                        (a * 10u128.pow((p - q) as u32)).cmp(&b)
+                    } else {
+                        a.cmp(&(b * 10u128.pow((q - p) as u32)))
+                    }
+                })
+            },
+            | _ => Ordering::Equal,
+        };
+        Some(if left < 0 {
+            magnitude.reverse()
+        } else {
+            magnitude
+        })
+    }
+
+    /// A zero whose exponent is the one in range nearest `exponent`.
+    fn zero_at(format: super::DecimalFormat, negative: bool, exponent: i64) -> Self {
+        Self::round(format, negative, Short::new(0), exponent, false)
+    }
+}
+
+/// The number of decimal digits of a coefficient; 0 for zero.
+fn digits(coefficient: u128) -> u32 {
+    coefficient.checked_ilog10().map_or(0, |log| log + 1)
+}
+
+/// The result when an operand is a NaN: the first such operand, quieted,
+/// with its sign and its canonical payload.
+pub(super) fn nan_operand(a: Decimal, b: Decimal) -> Option<Decimal> {
+    [a, b].into_iter().find_map(|operand| match operand.class() {
+        | Class::Nan { payload, .. } => Some(Decimal::nan(
+            operand.format,
+            operand.is_negative(),
+            false,
+            payload,
+        )),
+        | _ => None,
+    })
+}
+
+fn add(x: Decimal, y: Decimal) -> Decimal {
+    let format = x.format;
+    if let Some(nan) = nan_operand(x, y) {
+        return nan;
+    }
+    let (mut a, mut p, mut negative, mut b, mut q, mut other_negative) = match (x.class(), y.class())
+    {
+        | (
+            Class::Finite {
+                coefficient: a,
+                exponent: p,
+            },
+            Class::Finite {
+                coefficient: b,
+                exponent: q,
+            },
+        ) => (a, i64::from(p), x.is_negative(), b, i64::from(q), y.is_negative()),
+        | (Class::Infinite, Class::Infinite) if x.is_negative() != y.is_negative() =>
+            return Decimal::default_nan(format),
+        | (Class::Infinite, _) => return Decimal::infinity(format, x.is_negative()),
+        | _ => return Decimal::infinity(format, y.is_negative()),
+    };
+    // `a × 10^p` is the operand with the greater exponent.
+    if p < q {
+        (a, p, negative, b, q, other_negative) = (b, q, other_negative, a, p, negative);
+    }
+    if a == 0 {
+        // The other operand alone, at the lesser exponent; a zero sum is
+        // negative only when both operands are (§6.3).
+        return Decimal::round(
+            format,
+            if b == 0 {
+                negative && other_negative
+            } else {
+                other_negative
+            },
+            Short::new(b),
+            q,
+            false,
+        );
+    }
+    // Bring `a` to the lesser exponent when the sum then has at most
+    // `p + 4` digits. Otherwise give it `p + 3` digits: the other operand
+    // is then below `a`'s hundredth digit past the precision, and what it
+    // loses to the common exponent only breaks a tie.
+    let room = format.precision() + 3 - digits(a);
+    let shift = u32::try_from(p - q).map_or(room, |gap| gap.min(room));
+    let (a, exponent) = (a * 10u128.pow(shift), p - i64::from(shift));
+    let gap = exponent - q;
+    let (b, lost) = if gap == 0 {
+        (b, false)
+    } else if gap > i64::from(format.precision()) {
+        (0, b != 0)
+    } else {
+        let unit = 10u128.pow(gap as u32);
+        (b / unit, b % unit != 0)
+    };
+    if negative == other_negative {
+        return Decimal::round(format, negative, Short::new(a + b), exponent, lost);
+    }
+    // A difference: a lost fraction of `b` borrows one unit and leaves a
+    // positive fraction behind.
+    let (difference, negative) = match a.cmp(&b) {
+        | Ordering::Greater => (a - b - u128::from(lost), negative),
+        | Ordering::Less => (b - a, other_negative),
+        // Equal magnitudes: `lost` is false, since `b` was not shortened
+        // when the operands are this close.
+        | Ordering::Equal => (0, false),
+    };
+    Decimal::round(format, negative, Short::new(difference), exponent, lost)
+}
+
+impl Decimal {
+    /// The result of libgcc's comparison routine `name` (`eq`, `ne`, `lt`,
+    /// `le`, `gt`, `ge` or `unord`), whose callers compare it with zero.
+    pub(crate) fn libgcc_compare(self, name: &str, other: Self) -> i32 {
+        let order = self.compare(other);
+        match name {
+            | "eq" | "ne" => i32::from(order != Some(Ordering::Equal)),
+            | "lt" => -i32::from(order == Some(Ordering::Less)),
+            | "le" => i32::from(!matches!(order, Some(Ordering::Less | Ordering::Equal))),
+            | "gt" => i32::from(order == Some(Ordering::Greater)),
+            | "ge" => -i32::from(!matches!(order, Some(Ordering::Greater | Ordering::Equal))),
+            | _ => i32::from(order.is_none()),
+        }
+    }
+}

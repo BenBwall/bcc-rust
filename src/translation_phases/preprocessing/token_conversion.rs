@@ -52,6 +52,10 @@ use crate::{
         Feature,
         RuleSet,
     },
+    decimal_float::{
+        Decimal,
+        DecimalFormat,
+    },
     float_parsing::{
         FloatRangeError,
         ParseFloatError,
@@ -611,8 +615,14 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
                     TokenType::Float(FloatTokenType::ImaginaryFloat32x(v)),
                 | TokenType::Float(FloatTokenType::Float64x(v)) =>
                     TokenType::Float(FloatTokenType::ImaginaryFloat64x(v)),
-                // GCC's complex `__bf16` has no name, and bcc no such type.
-                | TokenType::Float(FloatTokenType::BFloat16(_)) => {
+                // GCC's complex `__bf16` has no name, and bcc no such type;
+                // GCC has no imaginary decimal constant (`1.0ddi`).
+                | TokenType::Float(
+                    FloatTokenType::BFloat16(_)
+                    | FloatTokenType::Decimal32(_)
+                    | FloatTokenType::Decimal64(_)
+                    | FloatTokenType::Decimal128(_),
+                ) => {
                     if let Some(index) = reported {
                         self.context.withdraw_pending_error(index);
                     }
@@ -1538,6 +1548,19 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
         } else {
             &normalized
         };
+        // Clang has no decimal floating constants, and bcc reads them under
+        // GCC's rules only.
+        if self.context.configuration.accepts(Feature::DecimalTypes)
+            && self.context.configuration.compiler_identity().rules() == RuleSet::Gcc
+            && let Some((format, length)) = decimal_suffix(contents)
+        {
+            return self.parse_decimal(
+                invalid_float_literal_error,
+                token,
+                &contents[..contents.len() - 1 - length],
+                format,
+            );
+        }
         // A target without the type has no suffix for it either: the pinned
         // Clang calls `1.5f16` an invalid suffix on WebAssembly.
         let target = self.context.configuration.target();
@@ -1735,6 +1758,55 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
             | HalfFormat::Binary16 => FloatTokenType::Float16(kind),
             | HalfFormat::BFloat16 => FloatTokenType::BFloat16(kind),
         };
+        Self::build_token(token, TokenType::Float(kind))
+    }
+
+    /// Converts a decimal floating constant, `digits` without its suffix,
+    /// to `format`: its coefficient is the digits as written, rounded to
+    /// nearest even when there are more than the format holds, so `1.50dd`
+    /// keeps its trailing zero. GCC warns of a value that becomes infinite
+    /// or, nonzero, becomes zero, as for a binary constant.
+    /// C23: §6.4.4.3 paragraphs 5-7, pp. 61-62; PDF pp. 74-75; a value the
+    /// type cannot represent violates §6.4.4 paragraph 2, p. 59; PDF p. 72.
+    fn parse_decimal(
+        &mut self,
+        invalid_float_literal_error: PreprocessorErrorType<'tu>,
+        token: PreprocessorToken,
+        digits: &str,
+        format: DecimalFormat,
+    ) -> Token {
+        self.context.report_extension(
+            Feature::DecimalTypes,
+            "decimal floating constant",
+            token.source_vectors,
+        );
+        let Some(parsed) = crate::decimal_float::parse(digits, format) else {
+            self.context.preprocessor_error(PreprocessorError {
+                error_type:     invalid_float_literal_error,
+                source_vectors: token.source_vectors,
+            });
+            return Self::build_token(
+                token,
+                TokenType::Float(FloatTokenType::decimal(Decimal::zero(format, false))),
+            );
+        };
+        let kind = FloatTokenType::decimal(parsed.value);
+        let error = if parsed.value.is_infinite() {
+            Some(FloatRangeError::Overflow)
+        } else if parsed.nonzero && parsed.value.is_zero() {
+            Some(FloatRangeError::Underflow)
+        } else {
+            None
+        };
+        if let Some(error) = error {
+            self.context.preprocessor_error(PreprocessorError {
+                error_type:     PreprocessorErrorType::FloatConstantOutOfRange {
+                    type_name: kind.type_name(),
+                    error,
+                },
+                source_vectors: token.source_vectors,
+            });
+        }
         Self::build_token(token, TokenType::Float(kind))
     }
 
@@ -2113,6 +2185,25 @@ fn interchange_suffix(contents: &str) -> Option<(InterchangeFloat, usize)> {
     })?;
     // The significand must remain: `1.f32` keeps `1.`.
     (spelling.len() > length).then_some((format, length))
+}
+
+/// The decimal floating format a decimal floating constant's suffix names,
+/// and the suffix's length: `df`, `dd` or `dl`, or `DF`, `DD` or `DL`, not
+/// mixed in case, as GCC requires. A hexadecimal constant has none.
+/// `contents` ends with a NUL.
+/// C23: §6.4.4.3 paragraph 1, p. 61; PDF p. 74 (`decimal-floating-suffix`).
+fn decimal_suffix(contents: &str) -> Option<(DecimalFormat, usize)> {
+    let spelling = contents.trim_end_matches('\0');
+    if spelling.starts_with("0x") || spelling.starts_with("0X") {
+        return None;
+    }
+    let format = match spelling.get(spelling.len().checked_sub(2)?..)? {
+        | "df" | "DF" => DecimalFormat::Decimal32,
+        | "dd" | "DD" => DecimalFormat::Decimal64,
+        | "dl" | "DL" => DecimalFormat::Decimal128,
+        | _ => return None,
+    };
+    Some((format, 2))
 }
 
 /// Writes the magnitude of the integer constant `spelling` (a decimal,

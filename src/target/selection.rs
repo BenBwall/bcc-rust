@@ -81,6 +81,15 @@ impl Target {
         !matches!(self, Self::WindowsMsvc)
     }
 
+    /// Whether the target has the decimal floating types. GCC provides
+    /// them on x86-64 Linux in the BID encoding, with libgcc's `__bid_*`
+    /// routines; bcc has not verified GCC's MinGW conventions, and neither
+    /// compiler has the types on WebAssembly.
+    /// C23: §6.2.5 paragraph 12, p. 40; PDF p. 53.
+    pub(crate) const fn decimal_types(self) -> bool {
+        matches!(self, Self::LinuxGnu | Self::LinuxMusl)
+    }
+
     /// Whether source may name `_Float16`. The pinned Clang rejects it on
     /// the WebAssembly targets ("_Float16 is not supported on this
     /// target"), and so does bcc.

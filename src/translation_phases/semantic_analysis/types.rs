@@ -13,6 +13,7 @@ pub(crate) use crate::target::{
     TargetLayout,
 };
 use crate::{
+    decimal_float::DecimalFormat,
     translation_phases::parsing::declaration_syntax::TypeQualifiers,
     util::{
         arena_list::ArenaList,
@@ -576,9 +577,6 @@ pub(crate) enum UnmodeledType {
     /// A `_BitInt(N)` whose width could not be checked, because it reads
     /// an unanalyzed construct; a checked width gives [`TypeKind::BitInt`].
     BitInt,
-    Decimal32,
-    Decimal64,
-    Decimal128,
     Inferred,
     /// GNU: a structure or union with a variably modified member, whose
     /// layout is computed at run time.
@@ -595,9 +593,6 @@ impl UnmodeledType {
     pub(crate) const fn description(self) -> &'static str {
         match self {
             | Self::BitInt => "_BitInt types of an unanalyzed width",
-            | Self::Decimal32 => "_Decimal32 types",
-            | Self::Decimal64 => "_Decimal64 types",
-            | Self::Decimal128 => "_Decimal128 types",
             | Self::Inferred => "inferred declaration types",
             | Self::VariableMembers =>
                 "structures with variably modified members in Microsoft record layout",
@@ -652,6 +647,14 @@ pub(crate) enum TypeKind<'tu> {
         width:  u32,
         signed: bool,
     },
+    /// A decimal floating type: `_Decimal32`, `_Decimal64` or
+    /// `_Decimal128`, in GCC's binary integer decimal encoding. It is a
+    /// real floating type with its own conversions and operations
+    /// (`semantic_analysis/decimal.rs`), so it is not a [`Scalar`], whose
+    /// floating types are binary.
+    /// C23: §6.2.5 paragraphs 12-14, p. 40; PDF p. 53. An extension to C99
+    /// §6.2.5 paragraph 10, p. 34; PDF p. 46.
+    Decimal(DecimalFormat),
     /// GCC Vector Extensions: arithmetic element, lane count and ABI alignment.
     /// GNU extension: GCC manual, "Vector Extensions".
     /// <https://gcc.gnu.org/onlinedocs/gcc/Vector-Extensions.html>
@@ -886,6 +889,17 @@ struct ArrayTail {
     alignment:  u32,
 }
 
+/// A decimal floating type's size and alignment, both its encoding's
+/// width, as GCC lays the types out on x86-64 (4, 8 and 16 bytes).
+/// C23: §6.2.5 paragraph 12, p. 40; PDF p. 53.
+pub(crate) const fn decimal_layout(format: DecimalFormat) -> Layout {
+    let bytes = (format.bits() / 8) as u64;
+    Layout {
+        size:  bytes,
+        align: bytes,
+    }
+}
+
 /// Iteratively strips array derivations and multiplies their extents; the
 /// retained graph and the working interner share this one definition.
 /// C99: §6.5.3.4p2-4, p. 80; PDF p. 92.
@@ -922,6 +936,7 @@ fn layout(
             },
             | TypeKind::Pointer(_) | TypeKind::Nullptr => break target.pointer,
             | TypeKind::BitInt { width, .. } => break bit_int_layout(width),
+            | TypeKind::Decimal(format) => break decimal_layout(format),
             | TypeKind::Tag(id) => break tags[id].layout.get()?,
             | TypeKind::Array(element, ArrayBound::Constant(n)) => {
                 count = count.checked_mul(n)?;

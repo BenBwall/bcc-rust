@@ -400,6 +400,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             .map(|v| !v.is_zero())
             .or_else(|| info.floating().map(Floating::truth))
             .or_else(|| info.binary128().map(Binary128Value::truth))
+            // C23 §6.3.1.2p1: a decimal NaN compares unequal to zero.
+            .or_else(|| info.decimal().map(|value| !value.is_zero()))
     }
 
     /// C99: §6.3.1.5-§6.3.1.8, pp. 44-45; PDF pp. 56-57.
@@ -747,6 +749,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// p. 44; PDF p. 56; §6.3.1.8 paragraph 1, pp. 44-45; PDF pp. 56-57.
     pub(super) fn constrain_constant(&self, info: &mut ExpressionInfo<'tu>) {
         let ty = self.types.non_atomic(info.ty);
+        // Only a decimal type's constant keeps a decimal value.
+        if let TypeKind::Decimal(_) = self.types.nodes[ty.index] {
+            info.integer = None;
+            info.set_floating(None);
+            info.set_binary128(None);
+            return;
+        }
+        info.set_decimal(None);
         let TypeKind::Scalar(scalar) = self.types.nodes[ty.index] else {
             return;
         };

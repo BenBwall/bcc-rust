@@ -909,6 +909,16 @@ pub(crate) enum SemanticErrorKind {
     /// GNU extension: GCC manual, "Floating Types".
     /// <https://gcc.gnu.org/onlinedocs/gcc/Floating-Types.html>
     UnsupportedFloat128,
+    /// The target has no decimal floating types: GCC provides them, in the
+    /// BID encoding, where its `--enable-decimal-float` default applies,
+    /// and bcc on the x86-64 Linux targets.
+    /// C23: §6.2.5 paragraph 12, p. 40; PDF p. 53 (the types are
+    /// conditional: `__STDC_IEC_60559_DFP__`, §6.10.10.4).
+    UnsupportedDecimal,
+    /// A decimal floating operand meets a standard floating, complex or
+    /// vector operand.
+    /// C23: §6.3.1.8 paragraph 1, p. 49; PDF p. 62.
+    MixedDecimalOperands(MixedDecimal),
     /// `_Float128` needs binary128 and `_Float64x` a format wider than
     /// binary64, which the target lacks.
     /// C23: implementation-defined extended types, §H.2.4 paragraph 2,
@@ -1240,6 +1250,7 @@ impl SemanticErrorKind {
             | Self::PragmaPackShow(_)
             | Self::PragmaPackIgnored => "packing directive",
             | Self::UnsupportedFloat128
+            | Self::UnsupportedDecimal
             | Self::UnsupportedInterchangeFloat
             | Self::UnsupportedFloat16
             | Self::UnsupportedBFloat16 => "unsupported floating type",
@@ -1344,6 +1355,7 @@ impl SemanticErrorKind {
             | Self::ReadOnlyLocation => "writes a read-only object",
             | Self::InvalidSubscript => "invalid subscript operands",
             | Self::InvalidArithmeticOperands => "operands are not arithmetic",
+            | Self::MixedDecimalOperands(_) => "decimal operand with another floating domain",
             | Self::InvalidIntegerOperands => "operands are not integers",
             | Self::InvalidLogicalOperands => "operands are not scalar",
             | Self::InvalidComparisonOperands => "operands cannot be compared",
@@ -2030,6 +2042,23 @@ impl SemanticErrorKind {
                 "__float128 is not supported on this target",
                 "GCC Additional Floating Types: __float128 requires target binary128 support; \
                  Clang rejects it on x86_64-pc-windows-msvc",
+            ),
+            | Self::UnsupportedDecimal => (
+                "decimal floating types are not supported on this target",
+                "C23 §6.2.5p12: the decimal floating types are optional; bcc provides them, as \
+                 GCC's BID encoding, on the x86-64 Linux targets",
+            ),
+            | Self::MixedDecimalOperands(other) => (
+                match other {
+                    | MixedDecimal::Floating =>
+                        "cannot mix operands of decimal floating and other floating types",
+                    | MixedDecimal::Complex =>
+                        "cannot mix operands of decimal floating and complex types",
+                    | MixedDecimal::Vector =>
+                        "cannot mix operands of decimal floating and vector types",
+                },
+                "C23 §6.3.1.8p1: if one operand has decimal floating type, the other shall not \
+                 have standard floating, complex, or imaginary type; convert one with a cast",
             ),
             | Self::InvalidVectorAttribute => (
                 "invalid vector attribute",
@@ -4513,4 +4542,15 @@ impl ConstexprFault {
             ),
         }
     }
+}
+
+/// What a decimal floating operand was combined with.
+/// C23: §6.3.1.8 paragraph 1, p. 49; PDF p. 62.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MixedDecimal {
+    /// A standard (binary) floating type.
+    Floating,
+    Complex,
+    /// A GNU vector type, which GCC refuses the same way.
+    Vector,
 }
