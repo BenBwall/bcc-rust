@@ -396,7 +396,9 @@ block. Every other operand keeps the answer it had before queries were
 answered late. That is zero where GCC and Clang may say one: for a function
 inlined with a constant argument, GCC 13.3 and Clang 23 at `-O1` answer one
 for `x ? 3 : 4`, `x && 1`, `100 / x`, `({ x + 1; })`, `__builtin_expect (x,
-1)`, a `const` inline function's call, `*p` and `a[0]`, and Clang also for a
+1)`, a `?:` whose condition is itself a late query
+(`__builtin_constant_p (__builtin_constant_p (x) ? x : x + 1)`, also at
+`-O2`), a `const` inline function's call, `*p` and `a[0]`, and Clang also for a
 `pure` call and `sizeof (int[x])` (GCC: zero); bcc answers zero for each, which is always a valid
 answer. In return `__builtin_constant_p (({ while (*p) {} 1; }))` does not run
 its loop, `__builtin_constant_p (f (123))` leaves no call of `f` to link, and
@@ -1637,7 +1639,10 @@ in the inliner. Closing the `is_constant` queries after the pipeline
 (`constant_query.rs`) takes rounds, since a parameter one answer decides may
 decide the branch below it; each round reads only the instructions, branches
 and joins the round before changed (`constant_query/rounds.rs`), so 2,000
-joins decided in turn close in 0.05 s rather than 6.2 s. What stays above
+joins decided in turn close in 0.05 s rather than 6.2 s, and a join reads only
+its own incoming edges, indexed by target, so an unchanged `switch` into each
+of 3,000 such joins with 60,000 more cases closes in 0.06 s rather than 4 s.
+What stays above
 linear is work the input asks for: `n` `always_inline` functions that each
 call the next are each optimized, or at `-O0` expanded, with the whole chain
 below them inlined, as LLVM does too.

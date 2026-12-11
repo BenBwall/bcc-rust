@@ -213,6 +213,7 @@ pub(super) fn generate_code<'tu>(
         },
         | retention::Output::Interpret => Generated::status(interpret(
             &diagnosed.module,
+            interpreter::MainParameters::Declared(sema.hosted_main_arguments(context)),
             target,
             options.interpret_step_limit,
             options.interpret_allow_fs,
@@ -741,11 +742,13 @@ impl CodeGeneration {
     }
 }
 
-/// Runs `main` and returns its status, after forwarding what the program
-/// wrote to stdout and stderr in the order it wrote them. A trap is reported
-/// like a diagnostic, and refused file access as a note.
+/// Runs `main`, passing it the arguments that `main` says its declaration
+/// takes, and returns its status, after forwarding what the program wrote to
+/// stdout and stderr in the order it wrote them. A trap is reported like a
+/// diagnostic, and refused file access as a note.
 fn interpret(
     module: &Module<'_>,
+    main: interpreter::MainParameters,
     target: Target,
     steps: Option<u64>,
     allow_fs: bool,
@@ -766,7 +769,7 @@ fn interpret(
     if let Some(steps) = steps {
         limits.steps = steps;
     }
-    let result = interpreter::run_main_with_limits(module, &mut host, limits);
+    let result = interpreter::run_main_with_limits(module, &mut host, limits, main);
     let (mut stdout, mut stderr) = (io::stdout().lock(), io::stderr().lock());
     let forwarded = host.emit(|channel, bytes| match channel {
         | interpreter::Channel::Output => stdout.write_all(bytes).and_then(|()| stdout.flush()),

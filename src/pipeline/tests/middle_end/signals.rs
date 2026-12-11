@@ -40,9 +40,14 @@ fn ends_within(
         with_module(&source, target, optimize, profile, |module, target| {
             let arena = Bump::new();
             let mut host = DefaultHost::for_target(&arena, target);
-            let ended = interpreter::run_main_with_limits(module, &mut host, limits)
-                .map(|outcome| outcome.termination)
-                .map_err(|trap: Trap| trap.display_in(module).to_string());
+            let ended = interpreter::run_main_with_limits(
+                module,
+                &mut host,
+                limits,
+                interpreter::MainParameters::Signature,
+            )
+            .map(|outcome| outcome.termination)
+            .map_err(|trap: Trap| trap.display_in(module).to_string());
             (ended, String::from_utf8(host.output().to_vec()).unwrap())
         })
     });

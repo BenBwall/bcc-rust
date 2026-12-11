@@ -77,6 +77,7 @@ pub(crate) use resolved::{
     ArgumentFacts,
     CallFacts,
     Callee,
+    Designation,
     ResolvedFacts,
 };
 pub(crate) use sizes::*;

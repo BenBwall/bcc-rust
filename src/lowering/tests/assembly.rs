@@ -67,6 +67,19 @@ fn memory_operands_pass_addresses_and_clobbers_carry_over() {
     );
 }
 
+/// A memory operand that is the GNU `__real__` part of a real local is
+/// the local itself, which then lives in memory, as in GCC and Clang.
+#[test]
+fn real_part_memory_operands_keep_a_scalar_in_memory() {
+    assert_eq!(
+        lines_with(
+            "double f(void) { double d = 1; __asm__(\"\" : \"+m\"(__real__ d)); return d; }",
+            "asm"
+        ),
+        ["asm \"\" (out \"m\" f64 v3, in \"m\" f64 v3)"]
+    );
+}
+
 /// A whole array is a memory output by its address, and so is an
 /// incomplete one (`extern int a[];`), which GCC and Clang also take.
 #[test]

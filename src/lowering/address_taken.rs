@@ -1,6 +1,7 @@
 //! The pre-pass that finds locals whose address is taken.
 //!
-//! A local whose address escapes through `&` may be read or written through
+//! A local whose address escapes through `&` (of the variable, or of its
+//! GNU `__real__` or `__imag__` part) may be read or written through
 //! a pointer, so it must live in memory rather than in SSA values. Semantic
 //! analysis retained a record for every expression it typed, so one linear
 //! scan over those records finds every `&` operand in the unit without
@@ -18,6 +19,7 @@ use crate::{
         semantic_analysis::{
             AsmOperandKind,
             BindingKind,
+            Designation,
             SemanticTranslationUnit,
         },
     },
@@ -78,9 +80,7 @@ pub(super) fn find<'a>(
                 operand_expression.source_vectors,
             )
         })?;
-        if matches!(operand.leaf.kind, ExpressionType::Identifier(_))
-            && let Some(binding) = operand.binding
-        {
+        if let Some(binding) = designated_object(sema, operand) {
             _ = taken.insert(binding);
         }
     }
@@ -90,8 +90,7 @@ pub(super) fn find<'a>(
         for operand in statement.operands {
             if operand.kind == AsmOperandKind::Memory
                 && let Some(designation) = sema.designation(operand.expression)
-                && matches!(designation.leaf.kind, ExpressionType::Identifier(_))
-                && let Some(binding) = designation.binding
+                && let Some(binding) = designated_object(sema, designation)
             {
                 _ = taken.insert(binding);
             }
@@ -119,6 +118,26 @@ pub(super) fn find<'a>(
         }
     }
     Ok(taken)
+}
+
+/// The variable whose storage `designation` is, or is a part of: through
+/// GNU `__real__` and `__imag__`, which designate a part of a complex
+/// object and, of a real one, the object itself.
+/// GNU extension: GCC manual, "Complex Numbers".
+fn designated_object<'tu>(
+    sema: &SemanticTranslationUnit<'tu>,
+    mut designation: Designation<'tu>,
+) -> Option<usize> {
+    while let ExpressionType::Unary {
+        operator: UnaryOperator::Real | UnaryOperator::Imag,
+        operand_expression,
+    } = designation.leaf.kind
+    {
+        designation = sema.designation(operand_expression)?;
+    }
+    designation
+        .binding
+        .filter(|_| matches!(designation.leaf.kind, ExpressionType::Identifier(_)))
 }
 
 /// The functions whose designator the unit uses other than as the callee of
