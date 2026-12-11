@@ -113,6 +113,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             {
                 operand.evaluation = ArgumentEvaluation::Value;
             }
+            // GCC keeps an inner `__builtin_expect` its value operand is,
+            // without the outer one's expected value.
+            if index > 0
+                && matches!(descriptor.operation, BuiltinOperation::Expect(_))
+                && self.resolved.inner_expectation(info.expression)
+            {
+                operand.evaluation = ArgumentEvaluation::Unevaluated;
+            }
             // An assumption with side effects is never evaluated.
             // MSVC extension: Microsoft Learn, "__assume".
             if descriptor.operation == BuiltinOperation::Assume

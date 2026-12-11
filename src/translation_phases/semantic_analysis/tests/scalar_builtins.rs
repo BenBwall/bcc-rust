@@ -1027,3 +1027,31 @@ int f(int x) {
         }
     }
 }
+
+/// Static initializers GCC and Clang fold that bcc refuses, pinned so that
+/// a change is deliberate (`language-standards.md` lists them): bcc takes
+/// neither `*"a"` nor `x * 0` for a constant.
+#[test]
+fn expect_initializers_bcc_refuses() {
+    use crate::configuration::{
+        CompilerConfiguration,
+        CompilerIdentity,
+    };
+    for source in [
+        "static long n = __builtin_expect(*\"a\", 0);",
+        "long f(int x) { static long y = __builtin_expect(x * 0, 0); return y; }",
+    ] {
+        for identity in [CompilerIdentity::Gcc, CompilerIdentity::Clang] {
+            with_configuration(
+                source,
+                CompilerConfiguration::default()
+                    .with_compiler_identity(identity)
+                    .with_target(crate::target::Target::LinuxGnu),
+                |context, unit| {
+                    assert!(unit.errors > 0, "{identity:?} {source}");
+                    _ = context.take_pending_errors();
+                },
+            );
+        }
+    }
+}

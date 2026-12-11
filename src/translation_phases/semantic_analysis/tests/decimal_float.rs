@@ -360,6 +360,14 @@ _Static_assert(__builtin_fpclassify(0, 1, 4294967298LL, 3, 4, 2.5dd) == 2
                && __builtin_fpclassify(0, 1, 4294967298LL, 3, 4, 2.5) == 2
                && __builtin_fpclassify(0, 1, 2.9, 3, 4, 2.5df) == 2, "int codes");
 static long long folded = __builtin_fpclassify(0, 1, 4294967297LL, 3, 4, 1.0dd);
+_Static_assert(__builtin_fpclassify(0, 1, 2.5df, 3, 4, 1.0) == 2
+               && __builtin_fpclassify(0, 1, -2.5dd, 3, 4, 1.0) == -2
+               && __builtin_fpclassify(0, 1, 1e100, 3, 4, 1.0) == 2147483647
+               && __builtin_fpclassify(0, 1, -__builtin_inf(), 3, 4, 1.0) == -2147483647 - 1
+               && __builtin_fpclassify(0, 1, __builtin_nan(""), 3, 4, 1.0) == 0
+               && __builtin_fpclassify(0, 1, 1e100dd, 3, 4, 1.0) == 2147483647
+               && __builtin_fpclassify(0, 1, 1 ? 2 : (1, 3), 3, 4, 1.0) == 2
+               && __builtin_fpclassify(0, 1, 0 && (1, 3), 3, 4, 1.0) == 0, "GCC's codes");
 "#;
     with_configuration(
         source,
@@ -387,6 +395,42 @@ static long long folded = __builtin_fpclassify(0, 1, 4294967297LL, 3, 4, 1.0dd);
                                 error.kind,
                                 SemanticErrorKind::CompilerRefusal(refusal)
                                     if context.string_cache.at(refusal) == text
+                            )
+                    )
+                });
+                assert!(refused, "{source}: {errors:?}");
+            },
+        );
+    }
+    // GCC folds a class code as it builds it: a comma, a subscript or an
+    // indirection it evaluates is no constant there. bcc folds no address
+    // comparison to an integer, so `&k != 0`, which GCC takes, is refused.
+    for code in [
+        "(1, 2)",
+        "\"ab\"[0]",
+        "*\"ab\"",
+        "(1, 2) + 0",
+        "1 ? (1, 2) : 3",
+        "&k != 0",
+    ] {
+        let source = format!(
+            "int k; int t(double x) {{ return __builtin_fpclassify(0, 1, {code}, 3, 4, x); }}"
+        );
+        with_configuration(
+            &source,
+            gcc(CStandard::C23, ExtensionPolicy::Allow),
+            |context, _| {
+                let errors = context.take_pending_errors();
+                let refused = errors.iter().any(|error| {
+                    matches!(
+                        error,
+                        TranslationError::Semantic(error)
+                            if matches!(
+                                error.kind,
+                                SemanticErrorKind::CompilerRefusal(refusal)
+                                    if context.string_cache.at(refusal)
+                                        == "non-const integer argument 3 in call to function \
+                                            '__builtin_fpclassify'"
                             )
                     )
                 });

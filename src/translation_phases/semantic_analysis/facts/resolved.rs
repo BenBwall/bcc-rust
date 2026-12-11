@@ -144,6 +144,9 @@ pub(in crate::translation_phases::semantic_analysis) struct ResolvedBuilder<'tu,
     /// The `__builtin_expect` calls folded to their value, whose expected
     /// value is never evaluated.
     folded_expectations: ArenaSet<'s, usize>,
+    /// The `__builtin_expect` calls GCC replaces by the inner one their
+    /// value operand is, whose expected value is never evaluated.
+    inner_expectations: ArenaSet<'s, usize>,
     implicit_callees: ArenaSet<'s, usize>,
     #[cfg(test)]
     work: [usize; 2],
@@ -663,6 +666,7 @@ impl<'tu, 's> ResolvedBuilder<'tu, 's> {
             tgmath:                ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             tgmath_functions:      ArenaSet::with_hasher_in(FxBuildHasher, scratch),
             folded_expectations:   ArenaSet::with_hasher_in(FxBuildHasher, scratch),
+            inner_expectations:    ArenaSet::with_hasher_in(FxBuildHasher, scratch),
             implicit_callees:      ArenaSet::with_hasher_in(FxBuildHasher, scratch),
             #[cfg(test)]
             work:                  [0; 2],
@@ -721,13 +725,31 @@ impl<'tu, 's> ResolvedBuilder<'tu, 's> {
         _ = self.folded_expectations.insert(identity(call));
     }
 
-    /// Whether the `__builtin_expect` call `call` folded, so that its
-    /// expected value is never evaluated.
+    /// Whether the `__builtin_expect` call `call` folded, or keeps the inner
+    /// one its value is, so that its expected value is never evaluated.
     pub(in crate::translation_phases::semantic_analysis) fn folded_expectation(
         &self,
         call: &Expression<'tu>,
     ) -> bool {
-        self.folded_expectations.contains(&identity(call))
+        self.folded_expectations.contains(&identity(call)) || self.inner_expectation(call)
+    }
+
+    /// Records that the `__builtin_expect` call `call` is the inner one its
+    /// value operand is, under GCC's rules.
+    pub(in crate::translation_phases::semantic_analysis) fn keep_inner_expectation(
+        &mut self,
+        call: &Expression<'tu>,
+    ) {
+        _ = self.inner_expectations.insert(identity(call));
+    }
+
+    /// Whether the `__builtin_expect` call `call` is the inner one its value
+    /// operand is, so that code evaluates its value operand alone.
+    pub(in crate::translation_phases::semantic_analysis) fn inner_expectation(
+        &self,
+        call: &Expression<'tu>,
+    ) -> bool {
+        self.inner_expectations.contains(&identity(call))
     }
 
     /// Whether `expression` is one of the functions a `__builtin_tgmath`

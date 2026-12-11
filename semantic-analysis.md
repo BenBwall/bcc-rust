@@ -2836,9 +2836,18 @@ builtin as a direct call of it, with its checks and folds), and records the
 selection; `retain_call` then retains the call's facts as a call of that
 function with those arguments (`CallFacts::selected`), so lowering emits an
 ordinary direct or indirect call, or the selected builtin, and never sees
-`__builtin_tgmath`
-([language-standards.md](language-standards.md#decimal-floating-types-2026-12-11)
-has the selection rules).
+`__builtin_tgmath`. A `&` before a builtin among the functions names the
+builtin, and each function is recorded as it is checked, so a builtin
+there gets GCC's error about the function and not also the one for a
+builtin named outside a call. `builtins/common.rs` folds `__builtin_expect`
+from its value operand alone (`constant_tree` decides, per identity,
+whether a constant value is one the claimed compiler folds there, and
+`__builtin_fpclassify`'s class codes use the same rule); a folded call, or
+under GCC's rules one whose value is another `__builtin_expect`, records
+that its expected value is never evaluated, which the operand's retained
+`ArgumentEvaluation::Unevaluated` carries to lowering. The forms where bcc
+evaluates a hint the claimed compiler drops, like the selection rules, are
+in [language-standards.md](language-standards.md#decimal-floating-types-2026-12-11).
 
 `tests/fixtures/semantic/builtin-names.snap` pins every recognized spelling's
 `__has_builtin` answer in four configurations and the binding origin, type and

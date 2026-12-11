@@ -31,6 +31,7 @@ mod decimal_classification;
 mod declaration_initializers;
 mod encoded_strings;
 mod entity_attributes;
+mod expect_differences;
 mod flexible_initializers;
 mod gcc_folded_conditions;
 mod inline_control;

@@ -87,6 +87,13 @@ mod tests {
         matches_the_claimed_compiler("expect_folding.c");
     }
 
+    /// A `__builtin_expect` of another: GCC keeps the inner call and drops
+    /// the outer expected value, Clang evaluates both.
+    #[test]
+    fn nested_expect_matches_the_claimed_compiler() {
+        matches_the_claimed_compiler("expect_nested.c");
+    }
+
     /// GCC's `__builtin_tgmath` selects among functions that round to a
     /// narrower type by format, not rank: `_Float32x` holds a `double`.
     #[test]

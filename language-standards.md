@@ -2642,8 +2642,37 @@ without evaluating the expected value, which need not be constant, so
 subscript is a constant (`__builtin_expect((1, 8), ++n)` evaluates `++n`
 and is no integer constant expression); Clang folds both, and folds a
 `__builtin_constant_p` its evaluator leaves to the optimizer only in a
-constant context. `__builtin_fpclassify`'s class codes are `int`
-arguments, which the GCC identity requires to be constants, as GCC does.
+constant context. An operand a constant condition discards does not count
+(`__builtin_expect(1 ? 8 : (1, 0), ++n)` folds under both). A value that
+is itself a `__builtin_expect` call, through parentheses, integer
+conversions and a comparison with an integer constant, makes GCC keep the
+inner call and drop the outer expected value
+(`__builtin_expect(__builtin_expect(v, ++i), ++o)` evaluates `++i` alone),
+and so does the GCC identity; Clang evaluates both, as does its identity.
+`__builtin_fpclassify`'s class codes are `int` arguments, which the GCC
+identity requires to fold as GCC folds them: a converted floating or
+decimal constant is one (`2.5df` is 2, `1e100` `INT_MAX`, a NaN 0), and an
+evaluated comma, subscript or indirection is not (`(1, 2)`, `"ab"[0]`).
+
+bcc decides whether such a value is a constant by its own
+constant-expression rules, so it evaluates a hint with side effects in a
+few forms the claimed compiler drops, and refuses a few static
+initializers it folds. Evaluating a hint is the conservative side; tests
+pin each case (`pipeline/tests/middle_end/expect_differences.rs`,
+`expect_initializers_bcc_refuses`, `fpclassify_codes_are_constant_ints`):
+- a discarded `?:` arm holding a `__builtin_constant_p` answered late:
+  `__builtin_expect(1 ? 8 : __builtin_constant_p(argc), ++n)` evaluates
+  `++n` under `--opt=bcc`;
+- Clang's outer hint when the inner call's hint holds such a query:
+  `__builtin_expect(__builtin_expect(8, __builtin_constant_p(argc)), ++n)`
+  under the Clang identity;
+- an indirection of a string literal, which both fold:
+  `__builtin_expect(*"a", ++n)` evaluates `++n`, and
+  `static long n = __builtin_expect(*"a", 0);` is refused;
+- a product GCC and Clang annihilate: `static long y =
+  __builtin_expect(x * 0, 0);` is refused;
+- an address comparison: bcc folds no `&k != 0` to an integer, so it is no
+  class code of `__builtin_fpclassify`, which GCC takes.
 A classification of a binary128 constant folds, `isinf` of a negative
 infinity to -1 under the GCC identity and 1 under Clang's.
 

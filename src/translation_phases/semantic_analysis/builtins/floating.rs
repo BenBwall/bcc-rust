@@ -132,14 +132,22 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         for &class in classes {
             _ = self.common_argument(class, int);
         }
-        // GCC requires constant class codes
-        // (`check_builtin_function_arguments`); Clang evaluates them.
-        if self.gcc_identity()
-            && let Some(index) = classes.iter().position(|&class| {
-                !self.types.unanalyzed(self.expression_info(class).ty)
-                    && self.class_code(class).is_none()
-            })
-        {
+        // GCC requires class codes that fold to integer constants as it
+        // builds them (`check_builtin_function_arguments`): a converted
+        // floating or decimal constant is one, a comma, a subscript or an
+        // indirection is not ([`Self::constant_tree`]). Clang evaluates them.
+        let mut refused = None;
+        if self.gcc_identity() {
+            for (index, &class) in classes.iter().enumerate() {
+                if !self.types.unanalyzed(self.expression_info(class).ty)
+                    && (self.class_code(class).is_none() || self.constant_tree(class).is_none())
+                {
+                    refused = Some(index);
+                    break;
+                }
+            }
+        }
+        if let Some(index) = refused {
             let text = crate::diagnostics::format_in!(
                 self.scratch,
                 "non-const integer argument {} in call to function '__builtin_fpclassify'",
@@ -689,25 +697,33 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     }
 
     /// The constant class code `class` of `__builtin_fpclassify` converted
-    /// to the `int` parameter it is passed to, or `None` when it is no
-    /// arithmetic constant: `4294967297LL` is 1, and `2.5` is 2.
+    /// to the `int` parameter it is passed to, as GCC folds the conversion,
+    /// or `None` when it is no arithmetic constant: `4294967297LL` is 1,
+    /// `2.5` and `2.5df` are 2, a value beyond `int`'s range its nearest
+    /// bound, and a NaN 0.
     /// C99: §6.3.1.3 paragraph 3, p. 43; PDF p. 55; §6.3.1.4 paragraph 1,
-    /// p. 43; PDF p. 55.
+    /// p. 43; PDF p. 55. C23: §6.3.1.4 paragraph 2, p. 47; PDF p. 60.
     fn class_code(&self, class: &'tu Expression<'tu>) -> Option<i128> {
+        use crate::translation_phases::preprocessing::FloatTokenType;
         let info = self.expression_info(class);
         if info.constant != ConstantClass::Arithmetic {
             return None;
         }
-        // `int` has 32 bits on every target.
-        let (bits, signed) = (32, true);
-        let value = info
-            .integer
-            .map(|value| self.wide.convert(value, bits, signed))
-            .or_else(|| {
-                info.floating().and_then(|floating| {
-                    super::super::emission::floating_integer(&self.wide, floating, bits, signed)
-                })
-            })?;
+        let int = self.resolved.argument_type(class, info.ty);
+        let (bits, signed) = self.integer_type(int)?;
+        let value = if let Some(value) = info.integer {
+            self.wide.convert(value, bits, signed)
+        } else if let Some(value) = info.decimal() {
+            let (value, _) = value.saturated_integer(signed, bits);
+            Integer::int(value.cast_signed()).cast(bits, signed)
+        } else if let Some(value) = info.binary128() {
+            self.saturated_float_cast(int, FloatTokenType::Float128(value.real), None)?
+                .0
+        } else {
+            let value = self.floating_value(info)?;
+            self.saturated_float_cast(int, FloatTokenType::LongDouble(value.real), None)?
+                .0
+        };
         Some(value.value)
     }
 }

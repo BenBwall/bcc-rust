@@ -544,7 +544,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// ([`Self::unanswered_query`]) only in a constant context: code then
     /// evaluates the call as written, as a query whose constant-context
     /// value differs from its run-time one.
-    /// GNU extension: GCC manual, "Other Builtins", `__builtin_expect`.
+    ///
+    /// A value that is no constant leaves the call one; but GCC keeps an
+    /// inner `__builtin_expect` alone, and its expected value, when the
+    /// value is one ([`Self::inner_expectation`]): in
+    /// `__builtin_expect (__builtin_expect (v, ++i), ++o)` it evaluates
+    /// `++i` and drops `++o`. Clang evaluates both.
+    /// GNU extension: GCC manual, "Other Builtins", `__builtin_expect`;
+    /// GCC's `fold_builtin_expect`.
     /// C99: §6.3.1.4 paragraph 1, p. 43; PDF p. 55 (a floating value's
     /// conversion); §6.6 paragraph 6, p. 95; PDF p. 107. C23: §6.3.1.4
     /// paragraph 2, p. 47; PDF p. 60 (a decimal value's).
@@ -553,10 +560,15 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let Some((bits, signed)) = self.integer_type(info.ty) else {
             return;
         };
+        let gcc = self.context.configuration.compiler_identity().rules()
+            == crate::configuration::RuleSet::Gcc;
         if value.constant != ConstantClass::Arithmetic {
+            if gcc && self.inner_expectation(args[0]) {
+                self.resolved.keep_inner_expectation(info.expression);
+            }
             return;
         }
-        let Some(unanswered) = self.expectation_folds(args[0]) else {
+        let Some(unanswered) = self.constant_tree(args[0]) else {
             return;
         };
         let integer = value.integer.or_else(|| {
@@ -583,24 +595,59 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
     }
 
-    /// Whether the claimed compiler folds `__builtin_expect` of the
-    /// arithmetic constant `value`, and if so whether only in a constant
-    /// context: GCC not when a comma, subscript or indirection is evaluated
-    /// in it, Clang only there when it holds a query its evaluator leaves
-    /// unanswered outside one.
-    fn expectation_folds(&mut self, value: &'tu Expression<'tu>) -> Option<bool> {
+    /// Whether the claimed compiler folds the arithmetic constant `value`
+    /// where it folds a tree it builds (`__builtin_expect`'s value, a class
+    /// code of `__builtin_fpclassify`), and if so whether only in a
+    /// constant context: GCC not when a comma, subscript or indirection is
+    /// evaluated in it, Clang only there when it holds a query its
+    /// evaluator leaves unanswered outside one. An operand that a constant
+    /// condition discards is not evaluated: GCC folds
+    /// `1 ? 2 : (1, 3)` and `0 && (1, 2)`.
+    /// C99: §6.5.13 paragraph 4, §6.5.14 paragraph 4 and §6.5.15
+    /// paragraph 4, pp. 89-90; PDF pp. 101-102.
+    pub(in crate::translation_phases::semantic_analysis) fn constant_tree(
+        &mut self,
+        value: &'tu Expression<'tu>,
+    ) -> Option<bool> {
         let gcc = self.context.configuration.compiler_identity().rules()
             == crate::configuration::RuleSet::Gcc;
         let mut unanswered = false;
         let mut work = ArenaVec::new_in(self.scratch);
         work.push(value);
         while let Some(expression) = work.pop() {
+            let truth = |this: &Self, operand: &'tu Expression<'tu>| {
+                Self::constant_truth(this.expression_info(operand))
+            };
             match expression.kind {
                 // Not evaluated.
                 | ExpressionType::SizeofExpr(_)
                 | ExpressionType::SizeofType(_)
                 | ExpressionType::AlignofExpr(_)
                 | ExpressionType::AlignofType(_) => continue,
+                | ExpressionType::Conditional(conditional)
+                    if let Some(truth) = truth(self, conditional.condition_expression) =>
+                {
+                    work.push(conditional.condition_expression);
+                    work.push(if truth {
+                        conditional.then_expression
+                    } else {
+                        conditional.else_expression
+                    });
+                    continue;
+                },
+                | ExpressionType::Binary {
+                    operator: operator @ (BinaryOperator::LogicalAnd | BinaryOperator::LogicalOr),
+                    left_expression,
+                    right_expression,
+                } => {
+                    work.push(left_expression);
+                    let decided =
+                        truth(self, left_expression) == Some(operator == BinaryOperator::LogicalOr);
+                    if !decided {
+                        work.push(right_expression);
+                    }
+                    continue;
+                },
                 | ExpressionType::Binary {
                     operator: BinaryOperator::Comma | BinaryOperator::Subscript,
                     ..
@@ -624,17 +671,71 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
 
     /// Whether `call` is `__builtin_constant_p`.
     fn constant_query(&self, call: &'tu Expression<'tu>) -> bool {
+        self.common_builtin_of(call)
+            .is_some_and(|operation| operation == CommonBuiltin::Constant)
+    }
+
+    /// The operation of the common builtin `call` calls, if it is a call of
+    /// one.
+    fn common_builtin_of(&self, call: &'tu Expression<'tu>) -> Option<CommonBuiltin> {
         let ExpressionType::Call {
             function_expression,
             ..
         } = call.kind
         else {
-            return false;
+            return None;
         };
         self.expression_info(self.selected_designator(function_expression))
             .binding
             .and_then(|binding| self.bindings[binding].origin.descriptor())
-            .is_some_and(|descriptor| descriptor.operation == CommonBuiltin::Constant)
+            .map(|descriptor| descriptor.operation)
+    }
+
+    /// Whether `value`, the value operand of a `__builtin_expect`, is
+    /// another `__builtin_expect` call (or `_with_probability`), seen as
+    /// GCC sees it: through parentheses and conversions between integer
+    /// types, and through a comparison of it with an integer constant,
+    /// such as the `!= 0` a truth value adds (`fold_builtin_expect`).
+    fn inner_expectation(&self, value: &'tu Expression<'tu>) -> bool {
+        let strip = |mut expression: &'tu Expression<'tu>| {
+            loop {
+                expression = match expression.kind {
+                    | ExpressionType::Parenthesized { expression } => expression,
+                    | ExpressionType::Cast {
+                        operand_expression, ..
+                    } if self
+                        .integer_type(self.expression_info(expression).ty)
+                        .is_some()
+                        && self
+                            .integer_type(self.expression_info(operand_expression).ty)
+                            .is_some() =>
+                        operand_expression,
+                    | _ => return expression,
+                };
+            }
+        };
+        let mut inner = strip(value);
+        if let ExpressionType::Binary {
+            operator:
+                BinaryOperator::Equal
+                | BinaryOperator::NotEqual
+                | BinaryOperator::LessThan
+                | BinaryOperator::GreaterThan
+                | BinaryOperator::LessThanOrEqual
+                | BinaryOperator::GreaterThanOrEqual,
+            left_expression,
+            right_expression,
+        } = inner.kind
+            && let right = self.expression_info(right_expression)
+            && right.ice
+            && right.integer.is_some()
+        {
+            inner = strip(left_expression);
+        }
+        matches!(
+            self.common_builtin_of(inner),
+            Some(CommonBuiltin::Expect(_))
+        )
     }
 
     /// Whether Clang's evaluator leaves `__builtin_constant_p (operand)`
