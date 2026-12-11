@@ -70,7 +70,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     operator: B::Subscript,
                     left_expression,
                     ..
-                } if self.expression_info(e).vector_element => left_expression,
+                } if self.expression_info(e).vector_element() => left_expression,
                 | E::Identifier(_) => {
                     if let Some(binding) = self.expression_info(e).binding {
                         self.note_gcc_addressable_object(binding);
@@ -95,7 +95,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 operator: B::Subscript,
                 left_expression,
                 ..
-            } if info.vector_element => self.note_gcc_addressable(left_expression),
+            } if info.vector_element() => self.note_gcc_addressable(left_expression),
             | E::Identifier(_)
                 if matches!(self.types.nodes[info.ty.index], TypeKind::Atomic(_))
                     && !self.unevaluated_operand() =>

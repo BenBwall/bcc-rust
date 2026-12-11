@@ -292,6 +292,15 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         result.folding = operand.folding;
         if complex || op == UnaryOperator::Real {
             keep_designation(&mut result, &operand);
+            // GCC takes the address of a part of a reverse complex scalar,
+            // which it does not of a reverse scalar named by `__real__`.
+            if operand.reverse_storage.reverse_scalar() {
+                result.reverse_storage = if complex {
+                    super::ReverseStorage::scalar(true)
+                } else {
+                    operand.reverse_storage
+                };
+            }
         }
         if scalar.complex_integer() {
             // A GNU complex integer constant's part is an integer constant,
@@ -429,7 +438,7 @@ fn keep_designation<'tu>(result: &mut ExpressionInfo<'tu>, operand: &ExpressionI
     result.promotion_width = operand.promotion_width;
     result.binding = operand.binding;
     result.static_address = operand.static_address;
-    result.vector_element = operand.vector_element;
+    result.vector_role = operand.vector_role;
 }
 
 /// GNU type compatibility and constant selection keep their own

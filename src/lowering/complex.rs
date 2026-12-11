@@ -177,6 +177,22 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
                 );
                 return Ok(Operand::Place(Place::Memory(address)));
             }
+            // GCC reverses each part of a complex scalar on its own, and
+            // reads both parts of a volatile one to read either.
+            if let Operand::Place(Place::Reversed(base)) = item.operand {
+                if types::is_volatile(item.ty) {
+                    return Ok(Operand::Place(Place::ReversedPart {
+                        whole: base,
+                        imaginary,
+                    }));
+                }
+                let half = types::layout(&self.unit.sema.types, item.ty)
+                    .map_err(|kind| at(kind, source))?
+                    .size
+                    / 2;
+                let address = self.offset_address(base, if imaginary { half } else { 0 });
+                return Ok(Operand::Place(Place::Reversed(address)));
+            }
             return Ok(Operand::Value(
                 self.complex_parts(item, source)?[usize::from(imaginary)],
             ));

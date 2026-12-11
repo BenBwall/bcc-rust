@@ -1105,6 +1105,8 @@ enum LanguageFlag {
     PackAll(bool),
     /// `-mms-bitfields` (true) or `-mno-ms-bitfields`.
     MsBitfields(bool),
+    /// GCC's `-fsso-struct=big-endian` (true), `little-endian` or `native`.
+    StorageOrder(bool),
     /// `-fvisibility=default|hidden|protected|internal`.
     Visibility(crate::configuration::DefaultVisibility),
     /// `-fpermissive` (true) or `-fno-permissive`: GCC's C type-safety
@@ -1351,6 +1353,13 @@ impl LanguageFlag {
                 | _ => None,
             };
         }
+        if let Some(value) = text.strip_prefix("-fsso-struct=") {
+            return match value {
+                | "big-endian" => Some(Self::StorageOrder(true)),
+                | "little-endian" | "native" => Some(Self::StorageOrder(false)),
+                | _ => None,
+            };
+        }
         if let Some(value) = text.strip_prefix("-fpack-struct=") {
             return match value {
                 | "1" | "2" | "4" | "8" | "16" => value.parse().ok().map(Self::PackStruct),
@@ -1542,6 +1551,7 @@ impl LanguageFlag {
                 .with_pack_structures(false)
                 .with_default_pack(0),
             | Self::MsBitfields(enabled) => configuration.with_ms_bitfields(enabled),
+            | Self::StorageOrder(big_endian) => configuration.with_big_endian_records(big_endian),
             | Self::Visibility(visibility) => configuration.with_default_visibility(visibility),
             | Self::Permissive(enabled) => configuration.with_permissive(enabled),
         }

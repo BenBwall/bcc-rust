@@ -753,7 +753,13 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 if let Operand::Value(base) = pointer.operand {
                     self.inherit_member(base, address);
                 }
-                self.push_item(Operand::Place(Place::Memory(address)), info.ty);
+                // GCC: an element of an array in reverse storage order.
+                let place = if info.reverse_storage.reverse_scalar() {
+                    Place::Reversed(address)
+                } else {
+                    Place::Memory(address)
+                };
+                self.push_item(Operand::Place(place), info.ty);
             },
             | E::Binary { operator, .. } => {
                 let right = self.pop_excess();
@@ -808,10 +814,13 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 );
                 self.retain_alignment(address, align);
                 let access_ty = member.access_type;
+                // GCC: a scalar of a record in reverse storage order.
+                let reverse = info.reverse_storage.reverse_scalar();
                 let place = if let Some(width) = field.width {
                     let bits = BitFieldBits {
                         bit_offset: field.bit_offset,
                         width,
+                        reverse,
                     };
                     let mut bit_field = self.bit_field(access_ty, field.offset, bits, source)?;
                     // GNU: after a member of variable size, the unit is only
@@ -826,7 +835,15 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                     }
                     bit_field.volatile_access =
                         self.volatile_access(access_ty, member.tag, field, address, source)?;
+                    if reverse && bit_field.volatile_access.is_some() {
+                        return Err(LoweringError::unsupported(
+                            Construct::ReverseStorageOrder,
+                            source,
+                        ));
+                    }
                     Place::BitField(address, bit_field)
+                } else if reverse {
+                    Place::Reversed(address)
                 } else {
                     Place::Memory(address)
                 };
@@ -890,9 +907,10 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                     // GCC Cast-to-Union: this place is backed by the union
                     // temporary, whose guarantee may be weaker than the
                     // member's. <https://gcc.gnu.org/onlinedocs/gcc/Cast-to-Union.html>
+                    let place = self.union_member_place(info.ty, member, address);
                     _ = self.write(
                         Item {
-                            operand: Operand::Place(Place::Memory(address)),
+                            operand: Operand::Place(place),
                             ty:      member,
                         },
                         item,
@@ -1145,7 +1163,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             types::layout(&self.unit.sema.types, union).map_err(|kind| at(kind, source))?;
         let address = self.fresh_object(layout.size, types::align(layout), source)?;
         let member = Item {
-            operand: Operand::Place(Place::Memory(address)),
+            operand: Operand::Place(self.union_member_place(union, item.ty, address)),
             ty:      item.ty,
         };
         _ = self.write(member, item, source)?;
@@ -2201,7 +2219,13 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         }
         let result = match operator {
             | U::AddressOf => match operand.operand {
-                | Operand::Place(Place::Memory(address)) => Operand::Value(address),
+                // GCC: `&*p`, and a part of a reverse complex scalar, whose
+                // address semantic analysis allows.
+                | Operand::Place(Place::Memory(address) | Place::Reversed(address)) =>
+                    Operand::Value(address),
+                | Operand::Place(Place::ReversedPart { whole, imaginary }) => Operand::Value(
+                    self.reversed_part_address(whole, imaginary, operand.ty, source)?,
+                ),
                 | Operand::Place(Place::Function(func)) =>
                     Operand::Value(self.nested_address(func, source)?),
                 // Semantic analysis rejects the address of a register
@@ -2220,7 +2244,13 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             },
             | U::Indirection => {
                 let address = self.value(operand, source)?;
-                Operand::Place(Place::Memory(address))
+                // GCC folds `*(s.a + 1)` to the element `s.a[1]` of a
+                // reverse array.
+                if info.reverse_storage.reverse_scalar() {
+                    Operand::Place(Place::Reversed(address))
+                } else {
+                    Operand::Place(Place::Memory(address))
+                }
             },
             | U::Plus | U::Extension => operand.operand,
             | U::Minus if matches!(operand.operand, Operand::Complex(_)) => {

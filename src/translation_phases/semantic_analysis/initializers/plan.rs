@@ -183,6 +183,7 @@ impl<'tu, 's> PlanBuilder<'tu, 's> {
         expression: &'tu Expression<'tu>,
         destination: Subobject,
         bit_field: Option<BitRange>,
+        reverse: bool,
         source: SourceVectors,
     ) {
         let value = self.value(expression);
@@ -191,6 +192,7 @@ impl<'tu, 's> PlanBuilder<'tu, 's> {
             value,
             destination,
             bit_field,
+            reverse,
             source,
         });
     }
@@ -390,6 +392,9 @@ pub(super) struct Site<'s> {
     /// The qualifiers of the subobject's containers.
     pub(super) qualifiers:    TypeQualifiers,
     pub(super) bits:          Option<BitRange>,
+    /// The subobject's container stores its scalars in reverse byte order
+    /// ([`Container::reverse`]).
+    pub(super) reverse:       bool,
     /// The unions containing the subobject.
     pub(super) unions:        Option<&'s UnionLink<'s>>,
     /// The element that initializes the subobject.
@@ -424,6 +429,7 @@ impl Site<'_> {
             offset: 0,
             qualifiers: TypeQualifiers::empty(),
             bits: None,
+            reverse: false,
             unions: None,
             source,
             scalar_source: None,
@@ -481,6 +487,11 @@ pub(super) struct Container<'s> {
     /// { .h = 1, .s.a = "abc" };` GCC's `x` is the one byte of `h`.
     /// GNU extension: GCC manual, "Arrays of Length Zero".
     pub(super) empty:      bool,
+    /// GCC's `scalar_storage_order`: the container is a record in reverse
+    /// storage order, or an array member of one however deeply nested in
+    /// arrays, so its scalar subobjects are stored with their bytes
+    /// reversed (`attributes/storage_order.rs`).
+    pub(super) reverse:    bool,
 }
 
 impl<'tu, 's> Analyzer<'_, 'tu, 's> {
@@ -495,7 +506,25 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             cl_target: site.cl_target,
             trailing: site.trailing,
             empty: site.empty,
+            reverse: self.container_reverse(ty, site.reverse),
         }
+    }
+
+    /// Whether a container of type `ty` stores its scalars in reverse byte
+    /// order, in a container that does if `outer`: a record has its own
+    /// order, and an array its container's.
+    fn container_reverse(&self, ty: TypeId, outer: bool) -> bool {
+        match self.types.nodes[self.types.non_atomic(ty).index] {
+            | TypeKind::Tag(id) if self.types.tags[id].kind != TagKind::Enum =>
+                self.types.tags[id].reverse_storage.get(),
+            | _ => outer,
+        }
+    }
+
+    /// Whether an initializer stores the scalar of type `ty` at `site` with
+    /// its bytes reversed.
+    pub(super) fn reverse_store(&self, site: &Site<'s>, ty: TypeId) -> bool {
+        site.reverse && self.reverses_scalar(ty)
     }
 
     /// The plan position of subobject `index` of `container`, whose own type
@@ -519,6 +548,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     .types
                     .layout(child)
                     .is_some_and(|layout| layout.size == 0),
+            reverse:    self.container_reverse(child, at.reverse),
         })
     }
 
@@ -535,6 +565,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             offset: at.offset.checked_add(offset)?,
             qualifiers: at.qualifiers,
             bits,
+            reverse: at.reverse,
             unions: at.unions,
             source,
             scalar_source: None,

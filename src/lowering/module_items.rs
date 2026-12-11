@@ -2054,6 +2054,20 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
                     ty,
                     expression,
                     bit_field,
+                    reverse: true,
+                    ..
+                } => self.static_reversed_scalar(
+                    &mut bytes,
+                    &mut relocations,
+                    (offset, bit_field),
+                    ty,
+                    expression,
+                )?,
+                | Leaf::Scalar {
+                    offset,
+                    ty,
+                    expression,
+                    bit_field,
                     ..
                 } => self.static_scalar(
                     &mut bytes,
@@ -2206,10 +2220,12 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
                     source,
                 ));
             };
-            let member = self
+            let info = self
                 .sema
                 .expression_info(cast)
-                .and_then(|info| info.operation_type)
+                .ok_or_else(|| LoweringError::missing("a union cast has no member", source))?;
+            let member = info
+                .operation_type
                 .ok_or_else(|| LoweringError::missing("a union cast has no member", source))?;
             match self.union_cast(operand_expression) {
                 | Some(inner) => cast = inner,
@@ -2221,6 +2237,20 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
                         || self.whole_compound_literal(operand_expression).is_some()
                     {
                         self.static_copy(bytes, relocations, offset, member, operand_expression)
+                    } else if super::storage_order::reverse_member(
+                        &self.sema.types,
+                        info.ty,
+                        member,
+                    ) {
+                        // The order is that of the union that holds the
+                        // member, the innermost cast's.
+                        self.static_reversed_scalar(
+                            bytes,
+                            relocations,
+                            (offset, None),
+                            member,
+                            operand_expression,
+                        )
                     } else {
                         self.static_scalar(
                             bytes,
@@ -2350,6 +2380,70 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
         let mut value = [0; 16];
         value[..literal_bytes.len()].copy_from_slice(&literal_bytes);
         merge_bit_field(bytes, start, field, i128::from_le_bytes(value)).ok_or_else(unsupported)
+    }
+
+    /// Writes one scalar leaf of a record in GCC's reverse storage order:
+    /// the bytes [`Self::static_scalar`] gives it, last to first, each part
+    /// of a complex scalar on its own. A bit-field's bytes are mirrored
+    /// around the write, which merges the field at the mirrored bit offset
+    /// (`storage_order.rs`). GCC reverses all sixteen bytes of an x87 `long
+    /// double`, and emits no address in reverse order.
+    /// GNU extension: GCC manual, "Common Type Attributes",
+    /// `scalar_storage_order`.
+    /// <https://gcc.gnu.org/onlinedocs/gcc/Common-Type-Attributes.html>
+    fn static_reversed_scalar(
+        &mut self,
+        bytes: &mut [u8],
+        relocations: &mut ArenaVec<'_, Relocation>,
+        (offset, bit_field): (u64, Option<BitFieldBits>),
+        ty: TypeId,
+        expression: &'tu Expression<'tu>,
+    ) -> Result<(), LoweringError> {
+        let source = expression.source_vectors;
+        let unsupported = || LoweringError::unsupported(Construct::ReverseStorageOrder, source);
+        let size = types::layout(&self.sema.types, ty)
+            .map_err(|kind| at(kind, source))?
+            .size;
+        let span = bit_field.map_or(size, |field| {
+            u64::from((field.bit_offset + field.width).div_ceil(8))
+        });
+        let (start, length) = (index(offset, expression)?, index(span, expression)?);
+        let mut storage = [0_u8; 32];
+        let native = storage.get_mut(..length).ok_or_else(unsupported)?;
+        let target = bytes
+            .get_mut(start..start + length)
+            .ok_or_else(unsupported)?;
+        for (to, from) in native.iter_mut().zip(target.iter().rev()) {
+            *to = *from;
+        }
+        let mirrored = bit_field.map(|field| BitFieldBits {
+            bit_offset: u32::try_from(span).unwrap_or(u32::MAX) * 8
+                - field.bit_offset
+                - field.width,
+            width:      field.width,
+            reverse:    false,
+        });
+        let mut addresses = ArenaVec::new_in(self.tables);
+        self.static_scalar(native, &mut addresses, (0, mirrored), ty, expression)?;
+        if !addresses.is_empty() {
+            return Err(unsupported());
+        }
+        discard(relocations, offset, offset + span, self.pointer_bytes());
+        let complex = bit_field.is_none()
+            && matches!(
+                repr(&self.sema.types, ty).map_err(|kind| at(kind, source))?,
+                Repr::Complex { .. }
+            );
+        let part = if complex { length / 2 } else { length };
+        for (to, from) in target
+            .chunks_exact_mut(part.max(1))
+            .zip(native.chunks_exact(part.max(1)))
+        {
+            for (to, from) in to.iter_mut().zip(from.iter().rev()) {
+                *to = *from;
+            }
+        }
+        Ok(())
     }
 
     /// Writes one scalar leaf: an integer or floating constant converted to

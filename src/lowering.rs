@@ -105,6 +105,7 @@ mod runtime_calls;
 mod sanitizer;
 mod saturation;
 mod statements;
+mod storage_order;
 mod target_features;
 mod vectors;
 mod vla;
@@ -554,7 +555,8 @@ impl<'u, 'a, 'tu, 'ir, 's> FunctionLowerer<'u, 'a, 'tu, 'ir, 's> {
                 offset,
                 ty,
                 bit_field,
-            } => self.initialize(object, offset, ty, bit_field),
+                reverse,
+            } => self.initialize(object, offset, ty, bit_field, reverse),
             | Task::InitializeZero {
                 object,
                 offset,

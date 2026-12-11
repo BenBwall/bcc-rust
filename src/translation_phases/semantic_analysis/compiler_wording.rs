@@ -674,7 +674,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             source.category,
             ValueCategory::Lvalue | ValueCategory::ModifiableLvalue
         ) && source.bit_field.is_none()
-            && !source.vector_element
+            && !source.vector_element()
             && let Some(pointee) = self.pointer_target(target)
             && pointee.qualifiers.contains(source.ty.qualifiers)
             && self
