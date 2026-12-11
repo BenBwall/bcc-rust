@@ -133,6 +133,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         // (`convert_for_assignment`); an atomic builtin's operands convert
         // as by a cast (`sync_resolve_params` in GCC's `c-common.cc`).
         let gcc_checked = site != ConversionSite::Other;
+        if gcc_checked {
+            self.storage_order_conversion(target, source, site, gcc_site);
+        }
         if gcc_checked && self.gcc_pointer_rules() {
             let (from, _) = self.value_conversion(source);
             self.gcc_array_qualifier_pedwarn(self.types.non_atomic(target), from, gcc_site);

@@ -663,6 +663,11 @@ ordinary access otherwise, or a refusal of the shapes it cannot match
 (`lowering/bit_fields/volatile_access.rs`). A volatile load's freedom from poison
 makes them sound.
 
+GCC's reverse scalar storage order is lowered too, never an IR concept
+("GCC scalar storage order" below): the IR has one byte order, the target's,
+and a scalar stored the other way is a load or store of an integer of its
+size with a `bswap` beside it.
+
 ### Module
 
 A module holds its functions, its globals, its interned signatures, its
@@ -4706,3 +4711,67 @@ identities (`semantic_analysis/tests/assembly.rs`), the IR and its refusals
 (`ir/tests/intrinsics.rs`), and the allocator's pools, the prologue and the
 allocation checker with all five registers fixed
 (`backend/native/tests/allocation.rs`).
+
+## GCC scalar storage order (2026-12-10)
+
+A record that GCC's `scalar_storage_order` attribute, pragma or
+`-fsso-struct` puts in big-endian order stores its integer, `_Bool`,
+enumeration, floating and complex scalars with their bytes reversed
+(`semantic-analysis.md`, "GCC scalar storage order", says which expressions
+designate such storage; `language-standards.md`, "Scalar storage order", has
+GCC's rules). Lowering makes the reversal explicit at each access
+(`lowering/storage_order.rs`), so no memory fact, optimizer pass or back end
+knows of it:
+
+- **Places.** A member access or subscript whose expression record says
+  `ReverseStorage::Scalar` yields `Place::Reversed(address)` instead of
+  `Place::Memory`, or a `Place::BitField` whose `reverse` is set. A
+  `Place::Reversed` is only ever read or written: semantic analysis refuses
+  `&` of it, so no pointer to reversed storage exists, and a `__real__` or
+  `__imag__` of a reversed complex place is the reversed place of that part.
+- **Reads and writes.** A read is `load` of the integer type of the
+  scalar's size (`i16`, `i32`, `i64`, `i128`), `bswap` (two 64-bit swaps
+  exchanged for `i128`), and `bitcast` to `f16`, `f32`, `f64` or `f128` for
+  a floating scalar; a write is the inverse. A complex scalar reverses each
+  part on its own. The access keeps the place's alignment and `volatile`, so
+  a volatile scalar is still one load or one store. Compound assignment and
+  increment read and write through the same place, so each side swaps once.
+  `_Bool` and `char` are one byte and unchanged. Pointers and vectors are
+  never reversed. The x87 `f80` has no integer of its size; GCC does not
+  implement it and semantic analysis reports the access.
+- **Bit-fields.** GCC numbers a reverse record's bits from the most
+  significant bit of each byte, so a field that the native layout puts
+  `shift` bits into its `span` bytes sits `8 * span - shift - width` bits
+  from the bottom of the big-endian integer those bytes make.
+  `reverse_bit_field` mirrors the shift, and `bit_fields.rs` then runs its
+  ordinary algorithm on the same bytes in mirrored order: the piece at
+  `position` is loaded from `span - position - size` and byte-swapped
+  (`piece_offset`, `load_piece`, `store_piece`). The accesses stay inside
+  the field's own bytes, and a write still loads only the bytes it covers in
+  part, exactly as for a native field.
+- **Whole records.** Copies, argument passing, `va_arg` and returns move
+  bytes and need nothing. A cast to a reverse union and a transparent union
+  argument store the member through `union_member_place`.
+- **Initializers.** `InitOperation::Store::reverse` becomes
+  `Leaf::Scalar::reverse`. An automatic object's leaf stores through
+  `Place::Reversed` or a reverse `BitField`. A static object's leaf
+  (`static_reversed_scalar`) writes the native bytes into a scratch buffer
+  and copies them back last to first, each part of a complex scalar on its
+  own; for a bit-field it first mirrors the bytes already there, merges the
+  field at the mirrored offset, and mirrors them back. An x87 `long double`
+  is reversed over all sixteen bytes there, as GCC emits it. A relocation in
+  a reversed scalar is refused (semantic analysis reports it first). String
+  leaves are stored in the target's order, as GCC stores them.
+
+The optimizer sees ordinary instructions. SROA splits a record with reverse
+members by the integer loads and stores of their bytes; store-to-load
+forwarding forwards the swapped integer, and `bswap (bswap x)` folds; a load
+from a constant global folds from its bytes and the `bswap` of the constant
+folds after it. Each back end already implements `bswap` for
+`__builtin_bswap16/32/64`, so the interpreter, LLVM, the native x86-64
+selector and WebAssembly need no change.
+
+Refused by lowering (`Construct::ReverseStorageOrder`): a `_BitInt` of more
+than 128 bits or a packed bit-field touching seventeen bytes in a reverse
+record, a reverse bit-field under `-fstrict-volatile-bitfields`, and an
+automatic x87 `long double` initializer in a reverse record.

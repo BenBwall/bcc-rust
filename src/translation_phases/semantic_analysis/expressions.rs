@@ -18,6 +18,8 @@
 //! - Pointer constraint classification: `pointers.rs`.
 //! - Retained categories and conversions: `results.rs`.
 //! - Constant addresses and address differences: `address.rs`.
+//! - GCC's reverse scalar storage order of designated objects:
+//!   `storage_order.rs`.
 //!
 //! C99: §6.3, pp. 42-48; PDF pp. 54-60; §6.5, pp. 67-94; PDF pp. 79-106
 //! (translation phase 7, expression typing and conversions).
@@ -34,6 +36,9 @@ mod results;
 // Constant addresses
 mod address;
 
+// GCC scalar storage order
+mod storage_order;
+
 use std::num::NonZeroU8;
 
 pub(crate) use address::AddressBase;
@@ -44,6 +49,7 @@ pub(crate) use results::{
     ConversionKind,
     ValueCategory,
 };
+pub(crate) use storage_order::ReverseStorage;
 
 use super::{
     super::preprocessing::{
@@ -117,10 +123,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     {
                         self.record_binding_use(index, name);
                     }
-                    // A global register variable has no address under
-                    // any of its declarations, `extern long x;` included.
-                    info.register = self.register_bindings.contains_key(&index)
-                        || self.global_register_of(index).is_some();
+                    info.register = self.names_register(index);
                     // The loader writes an imported object's address at
                     // run time, so it is not an address constant; an
                     // imported function's import thunk is (Clang).
@@ -474,7 +477,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     .get(&super::type_name_identity(target_type))
                     .copied()
                     .unwrap_or_else(|| self.types.unknown());
-                info = self.type_cast(e, target, self.expression_info(operand_expression));
+                info = self.cast_with_order(e, target, self.expression_info(operand_expression));
             },
             | E::DirectMember {
                 base_expression,
@@ -555,6 +558,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     let (ty, _) = self.value_conversion(tail);
                     info = Self::expression_result(e, ty);
                     info.unfolded_binary128 = tail.unfolded_binary128;
+                    info.reverse_storage = self.sequence_storage_order(tail);
                     // GCC keeps a bit-field tail's own type: `({ s.u40; }) +
                     // 1`.
                     info.promotion_width = tail.promotion_width.filter(|_| self.gcc_identity());
@@ -588,13 +592,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             left_expression,
             ..
         } = e.kind
-        {
-            info.vector_element = self
+            && self
                 .vector(
                     self.types
                         .non_atomic(self.expression_info(left_expression).ty),
                 )
-                .is_some();
+                .is_some()
+        {
+            info.vector_role = VectorRole::Element;
         }
         self.note_gcc_addressable_operand(e, &info);
         // Size/alignment and generic controlling operands are unevaluated.
@@ -925,11 +930,12 @@ pub(crate) struct ExpressionInfo<'tu> {
     /// retained record's existing padding.
     pub(in crate::translation_phases::semantic_analysis) promotion_width: Option<NonZeroU8>,
     pub(crate) register: bool,
-    /// GNU vector extension: a lane remains assignable but has no address.
-    pub(crate) vector_element: bool,
-    /// A GCC vector comparison's mask, which GCC types as an opaque vector
-    /// that converts to any vector of its size.
-    pub(crate) opaque_vector: bool,
+    /// What the GNU vector extension makes of the expression; one byte for
+    /// two exclusive facts, as a lane is no vector.
+    pub(crate) vector_role: VectorRole,
+    /// GCC's `scalar_storage_order`: the designated object, or what the
+    /// value points to, is stored in the byte order opposite the target's.
+    pub(crate) reverse_storage: ReverseStorage,
     /// Whether designation can form an address constant without reading an
     /// object.
     pub(crate) static_address: bool,
@@ -949,7 +955,28 @@ pub(crate) struct ExpressionInfo<'tu> {
     pub(crate) folding: ConstantFolding,
 }
 
+/// The GNU vector extension's facts about an expression.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum VectorRole {
+    None,
+    /// A lane, which remains assignable but has no address.
+    Element,
+    /// A GCC vector comparison's mask, which GCC types as an opaque vector
+    /// that converts to any vector of its size.
+    OpaqueMask,
+}
+
 impl ExpressionInfo<'_> {
+    /// Whether the expression designates a lane of a GNU vector.
+    pub(crate) fn vector_element(&self) -> bool {
+        self.vector_role == VectorRole::Element
+    }
+
+    /// Whether the expression is a GCC vector comparison's opaque mask.
+    pub(crate) fn opaque_vector(&self) -> bool {
+        self.vector_role == VectorRole::OpaqueMask
+    }
+
     /// The folded value of a constant of standard floating type.
     pub(crate) fn floating(&self) -> Option<Floating> {
         match self.folded {

@@ -934,6 +934,22 @@ impl CompilerConfiguration {
         self.ms_bitfields
     }
 
+    /// GCC's `-fsso-struct=big-endian` (true), or `little-endian` or
+    /// `native` (false): the scalar storage order of the structures and
+    /// unions that name none, by attribute or pragma. Only the GCC identity
+    /// reads it; every bcc target is little-endian.
+    /// GNU extension: GCC manual, "Options Controlling C Dialect".
+    /// <https://gcc.gnu.org/onlinedocs/gcc/C-Dialect-Options.html>
+    pub(crate) const fn with_big_endian_records(mut self, enabled: bool) -> Self {
+        self.big_endian_records = enabled;
+        self
+    }
+
+    /// Whether `-fsso-struct=big-endian` is in effect.
+    pub(crate) const fn big_endian_records(self) -> bool {
+        self.big_endian_records
+    }
+
     /// `-Wfatal-errors` or `-Wno-fatal-errors`.
     pub(crate) const fn with_fatal_errors(mut self, enabled: bool) -> Self {
         self.fatal_errors = enabled;
@@ -1242,6 +1258,7 @@ impl CompilerConfiguration {
             default_pack: 0,
             pack_structures: false,
             ms_bitfields: None,
+            big_endian_records: false,
             default_visibility: super::DefaultVisibility::Default,
             relaxed_floating_point: 0,
             given_floating_point: 0,

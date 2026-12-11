@@ -1634,6 +1634,10 @@ diagnostic_groups! {
     /// GCC's `-Wattributes`: an attribute it ignores, such as a `format`
     /// whose operand names no parameter.
     GccAttributes => Some("attributes"), Warning, false;
+    /// GCC's `-Wscalar-storage-order`: the address of an array in reverse
+    /// storage order, a union member of another order than its union, and
+    /// a pointer conversion between storage orders.
+    ScalarStorageOrder => Some("scalar-storage-order"), Warning, false;
     /// Clang: a construct it accepts and GCC refuses, such as `format` on a
     /// function without `...`.
     GccCompat => Some("gcc-compat"), ClangWarning, false;

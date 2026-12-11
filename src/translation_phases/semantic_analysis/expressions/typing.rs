@@ -97,12 +97,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             self.note_nonnull_change(e);
             // A lane of a vector rvalue, or for Clang of an atomic vector,
             // is a value ("cannot take the address of an rvalue").
-            if operand.vector_element && operand.category == ValueCategory::Rvalue {
+            if operand.vector_element() && operand.category == ValueCategory::Rvalue {
                 return self.invalid_expression(e, SemanticErrorKind::InvalidAddressOperand);
             }
             // GCC lets a vector element's address be taken; Clang does
             // not ("address of vector element requested").
-            if operand.vector_element
+            if operand.vector_element()
                 && self.context.configuration.compiler_identity().rules()
                     != crate::configuration::RuleSet::Gcc
             {
@@ -133,6 +133,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             self.note_gcc_addressable(operand.expression);
             let ty = self.types.intern(TypeKind::Pointer(operand.ty));
             let mut info = Self::expression_result(e, ty);
+            info.reverse_storage = self.address_storage_order(e, operand);
             info.binding = operand
                 .binding
                 .filter(|&binding| self.bindings[binding].kind == BindingKind::Function);
@@ -151,7 +152,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             {
                 // GCC's opaque comparison mask stays opaque.
                 let mut result = Self::expression_result(e, ty);
-                result.opaque_vector = operand.opaque_vector;
+                result.vector_role = operand.vector_role;
                 return result;
             }
             // GCC steps every lane of a vector lvalue; Clang refuses.
@@ -202,6 +203,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 self.object_category(target)
             };
             info.static_address = self.address_value(operand);
+            info.reverse_storage = self.indirection_storage_order(e, operand, target);
             return info;
         }
         if matches!(
@@ -379,7 +381,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// Whether `offset` can move an address constant: an integer constant
     /// expression, or a value that only folding exceptional operands gave.
     /// C99: §6.6 paragraph 7, p. 96; PDF p. 108.
-    fn folded_offset(offset: ExpressionInfo<'tu>) -> bool {
+    pub(super) fn folded_offset(offset: ExpressionInfo<'tu>) -> bool {
         (offset.ice || offset.folding.exceptional()) && offset.integer.is_some()
     }
 
@@ -526,8 +528,15 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let gcc_subscript = op == B::Subscript
             && self.context.configuration.compiler_identity().rules()
                 == crate::configuration::RuleSet::Gcc;
+        // A subscript of a reverse array designates its element in place
+        // (GCC's `-Wscalar-storage-order` is for the other decays).
         let subscripted = |operand: ExpressionInfo<'tu>| ExpressionInfo {
             register: operand.register && !gcc_subscript,
+            reverse_storage: if op == B::Subscript {
+                super::ReverseStorage::NONE
+            } else {
+                operand.reverse_storage
+            },
             ..operand
         };
         let lt = self.converted(subscripted(left));
@@ -536,6 +545,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if op == B::Comma {
             let mut result = Self::expression_result(e, rt);
             result.promotion_width = right.promotion_width;
+            result.reverse_storage = self.sequence_storage_order(right);
             // Extension permitted by C99 §6.6p10 (p. 96; PDF p. 108):
             // fold a comma only when neither operand requires evaluation.
             // It remains ineligible as an integer constant expression.
@@ -588,6 +598,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     self.object_category(target)
                 };
                 let index = Self::subscript_index(pointer, [left, right]);
+                info.reverse_storage = self.subscript_storage_order(e, pointer, index, target);
                 self.char_subscript_warning(e, index);
                 info.static_address = self.address_value(pointer) && Self::folded_offset(index);
                 // Array decay retains the designated register object, which
@@ -624,6 +635,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     if self.integer_type(rt).is_some() {
                         self.report_void_arithmetic(e, target);
                         info.ty = lt;
+                        info.reverse_storage = self.pointer_sum_storage_order(left, right);
                         if self.address_value(left) && Self::folded_offset(right) {
                             if op == B::Addition && Self::pointer_value(left) == Some(0) {
                                 self.error(
@@ -671,6 +683,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                         self.report_void_arithmetic(e, target);
                     }
                     info.ty = rt;
+                    info.reverse_storage = self.pointer_sum_storage_order(right, left);
                     if self.address_value(right) && Self::folded_offset(left) {
                         if Self::pointer_value(right) == Some(0) {
                             self.error(
@@ -1083,6 +1096,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         self.convert(left.expression, ty, ConversionKind::Arithmetic);
         self.convert(right.expression, ty, ConversionKind::Arithmetic);
         let mut info = Self::expression_result(e, ty);
+        info.reverse_storage = self.conditional_storage_order(e, ty, [left, right]);
         if self.arithmetic(ty)
             && condition.constant == ConstantClass::Arithmetic
             && left.constant == ConstantClass::Arithmetic
@@ -1503,6 +1517,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         {
             info.category = self.object_category(field_ty);
         }
+        info.reverse_storage = self.member_storage_order(e, declaring_tag, field_ty);
         info.place_alignment = u8::try_from(alignment.trailing_zeros() + 1)
             .ok()
             .and_then(NonZeroU8::new);
@@ -2053,8 +2068,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             bit_field: None,
             promotion_width: None,
             register: false,
-            vector_element: false,
-            opaque_vector: false,
+            vector_role: super::VectorRole::None,
+            reverse_storage: super::ReverseStorage::NONE,
             static_address: false,
             unfolded_binary128: false,
             folded: None,
@@ -2408,6 +2423,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         // register array named directly, so an array member of a register
         // structure, or a parenthesized name, decays there; GCC rejects
         // those too. The pointer still types what uses it.
+        if matches!(kind, Some(ConversionKind::ArrayDecay)) {
+            self.reverse_array_decay(info);
+        }
         if matches!(kind, Some(ConversionKind::ArrayDecay))
             && info.register
             && (self.context.configuration.compiler_identity().rules()

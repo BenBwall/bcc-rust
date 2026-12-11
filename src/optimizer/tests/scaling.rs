@@ -529,9 +529,12 @@ fn gvn_keeps_no_memory_facts_in_a_function_without_loads() {
     assert_scales(&wide_stores(60_000, false), &[Pass::Gvn], Pass::Gvn, 0);
 }
 
+/// The load makes GVN keep the stores, so this shape measures the cost of
+/// each kept store rather than a growth rate: it is a third the size of the
+/// one above, which a Windows CI runner took 1.1 s for against [`BOUND`].
 #[test]
 fn gvn_indexes_no_bytes_of_stores_before_a_load_asks_about_them() {
-    assert_scales(&wide_stores(60_000, true), &[Pass::Gvn], Pass::Gvn, 0);
+    assert_scales(&wide_stores(20_000, true), &[Pass::Gvn], Pass::Gvn, 0);
 }
 
 /// A query whose answer decides the first of `count` joins, each of which
