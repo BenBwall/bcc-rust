@@ -11,8 +11,8 @@
 //! ([`Cohort::Compiler`]), where a run-time conversion takes libgcc's.
 //!
 //! C23: §6.2.5 paragraphs 13-14, pp. 39-40; PDF pp. 52-53; §6.3.1.4-§6.3.1.5,
-//! pp. 47-48; PDF pp. 60-61; §6.3.1.8 paragraph 1, pp. 48-49; PDF pp. 61-62. The
-//! decimal types extend C99 §6.2.5 paragraph 10, p. 34; PDF p. 46.
+//! pp. 47-48; PDF pp. 60-61; §6.3.1.8 paragraph 1, pp. 48-49; PDF pp. 61-62.
+//! The decimal types extend C99 §6.2.5 paragraph 10, p. 34; PDF p. 46.
 
 use std::cmp::Ordering;
 
@@ -47,6 +47,55 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         self.context.configuration.target().decimal_types()
             && self.context.configuration.compiler_identity().rules()
                 == crate::configuration::RuleSet::Gcc
+    }
+
+    /// Types a decimal floating constant (C23 §6.4.4.3 paragraph 5, p. 61;
+    /// PDF p. 74) with its value; `false`, with an error, where the types do
+    /// not exist.
+    pub(super) fn type_decimal_constant(
+        &mut self,
+        info: &mut ExpressionInfo<'tu>,
+        value: Decimal,
+    ) -> bool {
+        if !self.decimal_types() {
+            self.error(
+                super::SemanticErrorKind::UnsupportedDecimal,
+                info.expression.source_vectors,
+                None,
+                None,
+            );
+            info.ty = self.types.unknown();
+            return false;
+        }
+        info.ty = self.types.intern(TypeKind::Decimal(value.format));
+        info.set_decimal(Some(value));
+        info.constant = ConstantClass::Arithmetic;
+        true
+    }
+
+    /// Folds `left op right` when `operand_type`, the type the operands
+    /// were converted to, is decimal and both are arithmetic constants:
+    /// `info` takes the decimal result, or the comparison's truth.
+    /// C23: §6.5.6-§6.5.10, pp. 84-87; PDF pp. 97-100.
+    pub(super) fn fold_decimal_operation(
+        &self,
+        op: BinaryOperator,
+        [left, right]: [ExpressionInfo<'tu>; 2],
+        operand_type: TypeId,
+        info: &mut ExpressionInfo<'tu>,
+    ) {
+        if let Some(format) = self.decimal_format(operand_type)
+            && left.constant == ConstantClass::Arithmetic
+            && right.constant == ConstantClass::Arithmetic
+            && let Some((left, right)) =
+                decimal_constant(&left, format).zip(decimal_constant(&right, format))
+        {
+            if self.decimal_format(info.ty).is_some() {
+                info.set_decimal(Self::decimal_binary(op, left, right));
+            } else {
+                info.integer = Self::decimal_comparison(op, left, right);
+            }
+        }
     }
 
     /// The format of a decimal floating type, atomic or not.
@@ -98,16 +147,6 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         Some(Ok(self.types.intern(TypeKind::Decimal(format))))
     }
 
-    /// An arithmetic constant converted to the decimal `format`
-    /// ([`decimal_constant`]).
-    pub(super) fn decimal_value(
-        &self,
-        info: ExpressionInfo<'tu>,
-        format: DecimalFormat,
-    ) -> Option<Decimal> {
-        decimal_constant(&info, format)
-    }
-
     /// Records `operand`'s arithmetic constant converted to `ty` in `info`
     /// when either type is decimal: a decimal value for a decimal type, and
     /// from a decimal value an integer (truncated), a `_Bool` or a binary
@@ -116,6 +155,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// conversion to a complex or 16-bit floating type does not fold and
     /// leaves `info` no constant.
     /// C23: §6.3.1.2, §6.3.1.4 and §6.3.1.5, pp. 47-48; PDF pp. 60-61.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "A binary32 or binary64 encoding is the low bits of the conversion's result."
+    )]
     pub(super) fn convert_decimal(
         &self,
         operand: ExpressionInfo<'tu>,
@@ -127,7 +170,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             info.integer = None;
             info.set_floating(None);
             info.set_binary128(None);
-            info.set_decimal(self.decimal_value(operand, format));
+            info.set_decimal(decimal_constant(&operand, format));
             if info.decimal().is_none() {
                 info.constant = ConstantClass::None;
                 info.ice = false;
@@ -183,7 +226,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
 
     /// `left op right` for two constants of one decimal format.
     /// C23: §6.5.6 and §6.5.7, p. 84; PDF p. 97.
-    pub(super) fn decimal_binary(
+    fn decimal_binary(
         op: BinaryOperator,
         left: Decimal,
         right: Decimal,
@@ -201,7 +244,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// A relational or equality operator on two decimal constants: 0 or 1,
     /// and 0 for an unordered pair unless the operator is `!=`.
     /// C23: §6.5.9 and §6.5.10, pp. 86-87; PDF pp. 99-100.
-    pub(super) fn decimal_comparison(
+    fn decimal_comparison(
         op: BinaryOperator,
         left: Decimal,
         right: Decimal,
@@ -226,7 +269,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
 /// binary floating value as GCC folds the conversion. Semantic analysis
 /// folds with it, and static initializers store what it gives.
 /// C23: §6.3.1.4 paragraph 3 and §6.3.1.5, pp. 47-48; PDF pp. 60-61.
-pub(crate) fn decimal_constant(info: &ExpressionInfo<'_>, format: DecimalFormat) -> Option<Decimal> {
+pub(crate) fn decimal_constant(
+    info: &ExpressionInfo<'_>,
+    format: DecimalFormat,
+) -> Option<Decimal> {
     if let Some(value) = info.decimal() {
         return Some(if value.format == format {
             value
@@ -276,4 +322,3 @@ pub(crate) fn decimal_float_bits(value: Decimal, float: crate::ir::Type) -> Opti
     };
     Some(value.to_binary(format))
 }
-

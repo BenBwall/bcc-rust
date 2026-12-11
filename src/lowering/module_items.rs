@@ -2499,15 +2499,13 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
         // value converted to its format, and a decimal constant converts to
         // a binary floating object with one rounding.
         if let Repr::Decimal { .. } = representation {
-            let TypeKind::Decimal(format) =
-                self.sema.types.kind(self.sema.types.non_atomic(ty))
+            let TypeKind::Decimal(format) = self.sema.types.kind(self.sema.types.non_atomic(ty))
             else {
                 return Err(unsupported());
             };
-            let value = crate::translation_phases::semantic_analysis::decimal_constant(
-                &info, format,
-            )
-            .ok_or_else(unsupported)?;
+            let value =
+                crate::translation_phases::semantic_analysis::decimal_constant(info, format)
+                    .ok_or_else(unsupported)?;
             let target = bytes.get_mut(start..start + size).ok_or_else(unsupported)?;
             for (byte, bits) in target.iter_mut().zip(floats::bytes(value.bits, size)) {
                 *byte = bits;
@@ -2520,9 +2518,7 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
             let context = self.context;
             let bits = match (info.floating(), integer) {
                 | _ if let Some(value) = info.decimal() =>
-                    crate::translation_phases::semantic_analysis::decimal_float_bits(
-                        value, float,
-                    ),
+                    crate::translation_phases::semantic_analysis::decimal_float_bits(value, float),
                 | _ if let Some(folded) = info.binary128() =>
                     SemanticTranslationUnit::stored_binary128_bits(context, folded.real, float),
                 | (Some(folded), _) =>

@@ -652,8 +652,8 @@ pub(crate) enum TypeKind<'tu> {
     /// real floating type with its own conversions and operations
     /// (`semantic_analysis/decimal.rs`), so it is not a [`Scalar`], whose
     /// floating types are binary.
-    /// C23: §6.2.5 paragraphs 13-14, pp. 39-40; PDF pp. 52-53. An extension to C99
-    /// §6.2.5 paragraph 10, p. 34; PDF p. 46.
+    /// C23: §6.2.5 paragraphs 13-14, pp. 39-40; PDF pp. 52-53. An extension to
+    /// C99 §6.2.5 paragraph 10, p. 34; PDF p. 46.
     Decimal(DecimalFormat),
     /// GCC Vector Extensions: arithmetic element, lane count and ABI alignment.
     /// GNU extension: GCC manual, "Vector Extensions".

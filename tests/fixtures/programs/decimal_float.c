@@ -16,7 +16,10 @@ volatile _Decimal64 v64; volatile _Decimal32 v32; volatile _Decimal128 v128;
 volatile long vi; volatile unsigned long vu;
 static _Decimal64 b64(uint64_t u){_Decimal64 d;memcpy(&d,&u,8);return d;}
 static _Decimal32 b32(uint32_t u){_Decimal32 d;memcpy(&d,&u,4);return d;}
+struct S { _Decimal32 x; _Decimal128 y[2]; } aggregate = { 2.5df, { 1.0dl, 2.00dl } };
 int main(void){
+  aggregate.y[1] += aggregate.x; p128("member", aggregate.y[1]);
+  { _Decimal64 a[3] = { 1, 2, 3 }, t = 0; for (int i = 0; i < 3; i++) t += a[i]; p64("sum", t); printf("compare %d %d %d\n", t == 6, (int)t, t > 5.99dd); }
   double ds[]={1.0,0.5,0.1,3.0,1e22,1e23,0.25,123456789.0,1e-5,0.75,1e300,5e-324,2.5,1024.0,1.0/3, 9007199254740993.0, 0.0, -0.0, 1e16, 1e17, 123456.5,1e15, 0.001953125};
   for(unsigned i=0;i<sizeof ds/sizeof*ds;i++){vd=ds[i];char b[64];sprintf(b,"d->64 %g",ds[i]);p64(b,(_Decimal64)vd);sprintf(b,"d->32 %g",ds[i]);p32(b,(_Decimal32)vd);sprintf(b,"d->128 %g",ds[i]);p128(b,(_Decimal128)vd);}
   p64("const d->64 1.0",(_Decimal64)1.0);p64("const d->64 0.5",(_Decimal64)0.5);p64("const d->64 0.1",(_Decimal64)0.1);p64("const 1e22",(_Decimal64)1e22);p64("const 1e23",(_Decimal64)1e23);

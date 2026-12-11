@@ -343,7 +343,7 @@ fn scalar<'tu>(
     // C23 §6.3.1.4-§6.3.1.5: a decimal object holds the constant's value
     // converted to its format.
     if let TypeKind::Decimal(format) = kind {
-        let value = super::super::decimal_constant(&info, format)?;
+        let value = super::super::decimal_constant(info, format)?;
         image.bits(start, width, value.bits)?;
         return Some(());
     }

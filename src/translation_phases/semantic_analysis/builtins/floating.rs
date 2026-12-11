@@ -375,8 +375,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if left.constant == ConstantClass::Arithmetic && right.constant == ConstantClass::Arithmetic
         {
             let ordering = if let Some(format) = self.decimal_format(operand) {
-                self.decimal_value(left, format)
-                    .zip(self.decimal_value(right, format))
+                super::super::decimal_constant(&left, format)
+                    .zip(super::super::decimal_constant(&right, format))
                     .map(|(left, right)| left.compare(right))
             } else if self.binary128_type(operand) {
                 self.binary128_value(left)

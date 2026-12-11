@@ -202,7 +202,8 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                     Type::F80,
                 ))
             },
-            | types::Repr::Float { ty } => Operand::Value(self.convert(Opcode::Bitcast, ty, bits)),
+            | types::Repr::Float { ty } | types::Repr::Decimal { ty } =>
+                Operand::Value(self.convert(Opcode::Bitcast, ty, bits)),
             // A narrow bit-precise object's padding bits need not extend
             // its value (`FunctionLowerer::normalize`).
             | representation => {

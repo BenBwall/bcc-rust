@@ -368,7 +368,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 operand
                     .decimal()
                     .filter(|_| matches!(op, U::Minus | U::Plus))
-                    .map(|value| if op == U::Minus { value.negate() } else { value }),
+                    .map(|value| {
+                        if op == U::Minus {
+                            value.negate()
+                        } else {
+                            value
+                        }
+                    }),
             );
         }
         info
@@ -827,21 +833,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     info.unfolded_binary128 = true;
                 }
             }
-            // C23 §6.5.5-§6.5.10: decimal operands fold with libgcc's
-            // operations, in the common decimal type.
-            if let Some(format) = self.decimal_format(operand_type)
-                && left.constant == ConstantClass::Arithmetic
-                && right.constant == ConstantClass::Arithmetic
-                && let Some((left_value, right_value)) = self
-                    .decimal_value(left, format)
-                    .zip(self.decimal_value(right, format))
-            {
-                if self.decimal_format(info.ty).is_some() {
-                    info.set_decimal(Self::decimal_binary(op, left_value, right_value));
-                } else {
-                    info.integer = Self::decimal_comparison(op, left_value, right_value);
-                }
-            }
+            self.fold_decimal_operation(op, [left, right], operand_type, &mut info);
             let floating = left.floating().is_some() || right.floating().is_some();
             // A `_Float16` or `__bf16` operation computes in `float`; Clang
             // compares the rounded values.

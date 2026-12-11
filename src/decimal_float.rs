@@ -25,8 +25,8 @@
 //! - Encoding fields, classes and rounding: `encoding.rs`.
 //! - Exact integers of a fixed capacity: `natural.rs`.
 //! - Arithmetic and comparison: `operations.rs`.
-//! - Conversions to and from integers, the other decimal formats and the
-//!   binary formats: `conversion.rs`.
+//! - Conversions to and from integers, the other decimal formats and the binary
+//!   formats: `conversion.rs`.
 //! - Fixtures pinned from libgcc: `tests.rs`.
 //!
 //! C23: decimal floating types, §6.2.5 paragraphs 13-14; their constants,

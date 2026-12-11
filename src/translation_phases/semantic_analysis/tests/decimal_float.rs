@@ -87,17 +87,38 @@ fn gcc_constraints_on_decimal_operands() {
         found
     };
     for (source, kind) in [
-        ("_Decimal64 d; double x; void f(void) { d + x; }", "MixedDecimalOperands(Floating)"),
-        ("_Decimal64 d; _Complex double z; void f(void) { d * z; }", "MixedDecimalOperands(Complex)"),
-        ("_Decimal32 d; float x; int i; void f(void) { i ? d : x; }", "MixedDecimalOperands(Floating)"),
-        ("_Decimal64 d; double x; void f(void) { d += x; }", "MixedDecimalOperands(Floating)"),
-        ("_Decimal64 d; void f(void) { d % 2; }", "InvalidArithmeticOperands"),
-        ("_Decimal64 d; void f(void) { d << 1; }", "InvalidIntegerOperands"),
+        (
+            "_Decimal64 d; double x; void f(void) { d + x; }",
+            "MixedDecimalOperands(Floating)",
+        ),
+        (
+            "_Decimal64 d; _Complex double z; void f(void) { d * z; }",
+            "MixedDecimalOperands(Complex)",
+        ),
+        (
+            "_Decimal32 d; float x; int i; void f(void) { i ? d : x; }",
+            "MixedDecimalOperands(Floating)",
+        ),
+        (
+            "_Decimal64 d; double x; void f(void) { d += x; }",
+            "MixedDecimalOperands(Floating)",
+        ),
+        (
+            "_Decimal64 d; void f(void) { d % 2; }",
+            "InvalidArithmeticOperands",
+        ),
+        (
+            "_Decimal64 d; void f(void) { d << 1; }",
+            "InvalidIntegerOperands",
+        ),
         ("_Decimal64 d; void f(void) { ~d; }", "InvalidUnaryOperand"),
         ("_Decimal64 d; void f(void) { (void *)d; }", "InvalidCast"),
     ] {
         let found = errors(source);
-        assert!(found.iter().any(|error| error.contains(kind)), "{source}: {found:?}");
+        assert!(
+            found.iter().any(|error| error.contains(kind)),
+            "{source}: {found:?}"
+        );
     }
     for source in [
         "struct S { _Decimal64 x : 3; };",
@@ -119,7 +140,11 @@ fn gcc_constraints_on_decimal_operands() {
 /// before C23.
 #[test]
 fn decimal_constants_and_pedantic_reports() {
-    for source in ["_Decimal64 x = 0x1p3dd;", "_Decimal64 x = 1.0Dd;", "_Decimal64 x = 1.0ddi;"] {
+    for source in [
+        "_Decimal64 x = 0x1p3dd;",
+        "_Decimal64 x = 1.0Dd;",
+        "_Decimal64 x = 1.0ddi;",
+    ] {
         with_configuration(
             source,
             gcc(CStandard::C23, ExtensionPolicy::Allow),
@@ -132,7 +157,12 @@ fn decimal_constants_and_pedantic_reports() {
         |context, _| {
             let found = messages(context);
             assert_eq!(found.len(), 2, "{found:?}");
-            assert!(found.iter().all(|error| error.contains("FloatConstantOutOfRange")), "{found:?}");
+            assert!(
+                found
+                    .iter()
+                    .all(|error| error.contains("FloatConstantOutOfRange")),
+                "{found:?}"
+            );
         },
     );
     with_configuration(
@@ -168,7 +198,10 @@ fn decimal_types_are_refused_where_absent() {
             |context, _| {
                 let found = messages(context);
                 assert_eq!(found.len(), 1, "{target:?}: {found:?}");
-                assert!(found[0].contains("UnsupportedDecimal"), "{target:?}: {found:?}");
+                assert!(
+                    found[0].contains("UnsupportedDecimal"),
+                    "{target:?}: {found:?}"
+                );
             },
         );
     }

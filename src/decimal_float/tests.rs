@@ -30,52 +30,52 @@ const D128: DecimalFormat = DecimalFormat::Decimal128;
 /// precision, a value beyond the greatest finite one as an infinity, and
 /// subnormals and zeros at the least exponent.
 const LITERALS: [(&str, DecimalFormat, u128); 34] = [
-    ("1.0", D64, 0x31a0_0000_0000_000a),
+    ("1.0", D64, 0x31A0_0000_0000_000A),
     ("1.00", D64, 0x3180_0000_0000_0064),
-    ("0.", D64, 0x31c0_0000_0000_0000),
+    ("0.", D64, 0x31C0_0000_0000_0000),
     ("0e300", D64, 0x5740_0000_0000_0000),
     ("0e-500", D64, 0x0000_0000_0000_0000),
-    ("123.456e7", D64, 0x3240_0000_0001_e240),
-    ("1.2345678901234567", D64, 0x2fe4_62d5_3c8a_bac1),
-    ("1.2345678901234565", D64, 0x2fe4_62d5_3c8a_bac0),
-    ("1.2345678901234575", D64, 0x2fe4_62d5_3c8a_bac2),
-    ("9.999999999999999E384", D64, 0x77fb_86f2_6fc0_ffff),
+    ("123.456e7", D64, 0x3240_0000_0001_E240),
+    ("1.2345678901234567", D64, 0x2FE4_62D5_3C8A_BAC1),
+    ("1.2345678901234565", D64, 0x2FE4_62D5_3C8A_BAC0),
+    ("1.2345678901234575", D64, 0x2FE4_62D5_3C8A_BAC2),
+    ("9.999999999999999E384", D64, 0x77FB_86F2_6FC0_FFFF),
     ("9.9999999999999995E384", D64, 0x7800_0000_0000_0000),
     ("1E-398", D64, 0x0000_0000_0000_0001),
     ("0.5E-398", D64, 0x0000_0000_0000_0000),
     ("1.5E-398", D64, 0x0000_0000_0000_0002),
-    ("1E-383", D64, 0x01e0_0000_0000_0001),
-    ("12345678901234567890.", D64, 0x3244_62d5_3c8a_bac1),
+    ("1E-383", D64, 0x01E0_0000_0000_0001),
+    ("12345678901234567890.", D64, 0x3244_62D5_3C8A_BAC1),
     (
         ".000000000000000000000000000000000000000000000001",
         D64,
-        0x2bc0_0000_0000_0001,
+        0x2BC0_0000_0000_0001,
     ),
-    ("1e369", D64, 0x5fe0_0000_0000_0001),
-    ("1e384", D64, 0x5fe3_8d7e_a4c6_8000),
+    ("1e369", D64, 0x5FE0_0000_0000_0001),
+    ("1e384", D64, 0x5FE3_8D7E_A4C6_8000),
     ("100e383", D64, 0x7800_0000_0000_0000),
-    ("1.0", D32, 0x3200_000a),
-    ("9.999999E96", D32, 0x77f8_967f),
+    ("1.0", D32, 0x3200_000A),
+    ("9.999999E96", D32, 0x77F8_967F),
     ("1E-101", D32, 0x0000_0001),
-    ("1.5", D32, 0x3200_000f),
-    ("1234567.5", D32, 0x3292_d688),
-    ("1234568.5", D32, 0x3292_d688),
+    ("1.5", D32, 0x3200_000F),
+    ("1234567.5", D32, 0x3292_D688),
+    ("1234568.5", D32, 0x3292_D688),
     ("0.1", D32, 0x3200_0001),
-    ("7e90", D32, 0x5f80_0007),
-    ("1.0", D128, 0x303e_0000_0000_0000_0000_0000_0000_000a),
-    ("0.1", D128, 0x303e_0000_0000_0000_0000_0000_0000_0001),
+    ("7e90", D32, 0x5F80_0007),
+    ("1.0", D128, 0x303E_0000_0000_0000_0000_0000_0000_000A),
+    ("0.1", D128, 0x303E_0000_0000_0000_0000_0000_0000_0001),
     (
         "1.234567890123456789012345678901234567",
         D128,
-        0x2ffe_3cde_6fff_9732_de82_5cd0_7e96_aff3,
+        0x2FFE_3CDE_6FFF_9732_DE82_5CD0_7E96_AFF3,
     ),
     ("1E-6176", D128, 0x0000_0000_0000_0000_0000_0000_0000_0001),
     (
         "9.999999999999999999999999999999999E6144",
         D128,
-        0x5fff_ed09_bead_87c0_378d_8e63_ffff_ffff,
+        0x5FFF_ED09_BEAD_87C0_378D_8E63_FFFF_FFFF,
     ),
-    ("0.00", D128, 0x303c_0000_0000_0000_0000_0000_0000_0000),
+    ("0.00", D128, 0x303C_0000_0000_0000_0000_0000_0000_0000),
 ];
 
 #[test]
@@ -101,12 +101,21 @@ fn constants_keep_their_digits_as_gcc_encodes_them() {
 #[test]
 fn arithmetic_keeps_libgcc_cohorts_and_specials() {
     let d64 = |bits| Decimal::from_bits(bits, D64);
-    let one_point_zero = d64(0x31a0_0000_0000_000a);
-    let two_point_zero_zero = d64(0x3180_0000_0000_00c8);
-    assert_eq!(one_point_zero.add(two_point_zero_zero).bits, 0x3180_0000_0000_012c);
-    assert_eq!(one_point_zero.mul(two_point_zero_zero).bits, 0x3160_0000_0000_07d0);
+    let one_point_zero = d64(0x31A0_0000_0000_000A);
+    let two_point_zero_zero = d64(0x3180_0000_0000_00C8);
+    assert_eq!(
+        one_point_zero.add(two_point_zero_zero).bits,
+        0x3180_0000_0000_012C
+    );
+    assert_eq!(
+        one_point_zero.mul(two_point_zero_zero).bits,
+        0x3160_0000_0000_07D0
+    );
     // 1.0 - 1.00 is +0E-2; -1.0 + 1.00 too.
-    assert_eq!(one_point_zero.sub(d64(0x3180_0000_0000_0064)).bits, 0x3180_0000_0000_0000);
+    assert_eq!(
+        one_point_zero.sub(d64(0x3180_0000_0000_0064)).bits,
+        0x3180_0000_0000_0000
+    );
     assert_eq!(
         one_point_zero.negate().add(d64(0x3180_0000_0000_0064)).bits,
         0x3180_0000_0000_0000
@@ -116,34 +125,40 @@ fn arithmetic_keeps_libgcc_cohorts_and_specials() {
     assert_eq!(negative_zero.add(negative_zero).bits, negative_zero.bits);
     assert_eq!(zero.add(negative_zero).bits, zero.bits);
     // 1.0 / 3 rounds to 16 digits; 1 / 4 is exact at the preferred exponent.
-    let three = d64(0x31c0_0000_0000_0003);
-    assert_eq!(one_point_zero.div(three).bits, 0x2fcb_d7a6_2540_5555);
+    let three = d64(0x31C0_0000_0000_0003);
+    assert_eq!(one_point_zero.div(three).bits, 0x2FCB_D7A6_2540_5555);
     assert_eq!(
-        d64(0x31c0_0000_0000_0001).div(d64(0x31c0_0000_0000_0004)).bits,
+        d64(0x31C0_0000_0000_0001)
+            .div(d64(0x31C0_0000_0000_0004))
+            .bits,
         0x3180_0000_0000_0019
     );
     // Invalid operations give the positive quiet NaN; a NaN operand keeps its
     // sign and payload, quieted, and `-` does not change a NaN's sign.
     let infinity = Decimal::infinity(D64, false);
-    assert_eq!(infinity.sub(infinity).bits, 0x7c00_0000_0000_0000);
-    assert_eq!(zero.mul(infinity).bits, 0x7c00_0000_0000_0000);
-    assert_eq!(zero.div(zero).bits, 0x7c00_0000_0000_0000);
+    assert_eq!(infinity.sub(infinity).bits, 0x7C00_0000_0000_0000);
+    assert_eq!(zero.mul(infinity).bits, 0x7C00_0000_0000_0000);
+    assert_eq!(zero.div(zero).bits, 0x7C00_0000_0000_0000);
     let signaling = Decimal::nan(D64, true, true, 7);
-    assert_eq!(signaling.add(one_point_zero).bits, 0xfc00_0000_0000_0007);
-    let quiet = d64(0x7c00_0000_0000_007b);
-    assert_eq!(one_point_zero.sub(quiet).bits, 0x7c00_0000_0000_007b);
+    assert_eq!(signaling.add(one_point_zero).bits, 0xFC00_0000_0000_0007);
+    let quiet = d64(0x7C00_0000_0000_007B);
+    assert_eq!(one_point_zero.sub(quiet).bits, 0x7C00_0000_0000_007B);
     // Division by zero is an infinity of the quotient's sign.
-    assert_eq!(three.div(negative_zero).bits, 0xf800_0000_0000_0000);
+    assert_eq!(three.div(negative_zero).bits, 0xF800_0000_0000_0000);
     // The greatest finite value plus one ulp of it overflows.
-    let greatest = d64(0x77fb_86f2_6fc0_ffff);
+    let greatest = d64(0x77FB_86F2_6FC0_FFFF);
     assert!(greatest.add(greatest).is_infinite());
 }
 
 #[test]
 fn comparisons_ignore_cohorts_and_order_nans_out() {
     let d64 = |bits| Decimal::from_bits(bits, D64);
-    let (one_point_zero, one_point_zero_zero) = (d64(0x31a0_0000_0000_000a), d64(0x3180_0000_0000_0064));
-    assert_eq!(one_point_zero.compare(one_point_zero_zero), Some(Ordering::Equal));
+    let (one_point_zero, one_point_zero_zero) =
+        (d64(0x31A0_0000_0000_000A), d64(0x3180_0000_0000_0064));
+    assert_eq!(
+        one_point_zero.compare(one_point_zero_zero),
+        Some(Ordering::Equal)
+    );
     assert_eq!(
         Decimal::zero(D64, true).compare(d64(0x5740_0000_0000_0000)),
         Some(Ordering::Equal)
@@ -152,8 +167,14 @@ fn comparisons_ignore_cohorts_and_order_nans_out() {
     assert_eq!(nan.compare(nan), None);
     assert_eq!(nan.libgcc_compare("ne", nan), 1);
     assert_eq!(nan.libgcc_compare("eq", nan), 1);
-    assert_eq!(one_point_zero.libgcc_compare("lt", d64(0x31c0_0000_0000_0002)), -1);
-    assert_eq!(one_point_zero.libgcc_compare("ge", d64(0x31c0_0000_0000_0002)), -1);
+    assert_eq!(
+        one_point_zero.libgcc_compare("lt", d64(0x31C0_0000_0000_0002)),
+        -1
+    );
+    assert_eq!(
+        one_point_zero.libgcc_compare("ge", d64(0x31C0_0000_0000_0002)),
+        -1
+    );
 }
 
 #[test]
@@ -162,26 +183,37 @@ fn conversions_round_once() {
     let one = u128::from(1.0_f64.to_bits());
     assert_eq!(
         Decimal::from_binary(D64, BinaryFormat::Binary64, one, Cohort::Compiler).bits,
-        0x31a0_0000_0000_000a
+        0x31A0_0000_0000_000A
     );
     assert_eq!(
         Decimal::from_binary(D64, BinaryFormat::Binary64, one, Cohort::Library).bits,
-        0x31c0_0000_0000_0001
+        0x31C0_0000_0000_0001
     );
-    let tenth = Decimal::from_bits(0x31a0_0000_0000_0001, D64);
-    assert_eq!(tenth.to_binary(BinaryFormat::Binary64), u128::from(0.1_f64.to_bits()));
-    assert_eq!(tenth.to_binary(BinaryFormat::Binary32), u128::from(0.1_f32.to_bits()));
-    assert_eq!(Decimal::from_bits(0x31a0_0000_0000_000f, D64).to_integer(true, 32), Some(1));
+    let tenth = Decimal::from_bits(0x31A0_0000_0000_0001, D64);
     assert_eq!(
-        Decimal::from_bits(0xb1a0_0000_0000_000f, D64).to_integer(true, 32),
+        tenth.to_binary(BinaryFormat::Binary64),
+        u128::from(0.1_f64.to_bits())
+    );
+    assert_eq!(
+        tenth.to_binary(BinaryFormat::Binary32),
+        u128::from(0.1_f32.to_bits())
+    );
+    assert_eq!(
+        Decimal::from_bits(0x31A0_0000_0000_000F, D64).to_integer(true, 32),
+        Some(1)
+    );
+    assert_eq!(
+        Decimal::from_bits(0xB1A0_0000_0000_000F, D64).to_integer(true, 32),
         Some(u128::from(u32::MAX))
     );
     assert_eq!(Decimal::default_nan(D64).libgcc_fix(true, 32), 0x8000_0000);
     // A decimal64 value with 16 digits converts to decimal32 with one
     // rounding.
     assert_eq!(
-        Decimal::from_bits(0x2fe4_62d5_3c8a_bac1, D64).convert(D32).bits,
-        0x2f92_d688
+        Decimal::from_bits(0x2FE4_62D5_3C8A_BAC1, D64)
+            .convert(D32)
+            .bits,
+        0x2F92_D688
     );
 }
 
@@ -278,9 +310,8 @@ fn every_routine_matches_libgcc_bit_for_bit() {
         for line in String::from_utf8(output.stdout).unwrap().lines() {
             let mut fields = line.split(' ');
             let op = fields.next().unwrap();
-            let [a, b, expected] = [(); 3].map(|()| {
-                u128::from_str_radix(fields.next().unwrap(), 16).unwrap()
-            });
+            let [a, b, expected] =
+                [(); 3].map(|()| u128::from_str_radix(fields.next().unwrap(), 16).unwrap());
             cases += 1;
             let actual = evaluate(op, a, b);
             if actual != expected && mismatches.len() < 20 {

@@ -32,6 +32,11 @@ pub(super) type Short = Natural<4>;
 /// `(10^34 - 1) × 10^6111` shifted to leave a 116-bit quotient is shorter.
 pub(super) type Long = Natural<608>;
 
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "A limb is the low 64 bits of a 128-bit product, sum or quotient, and a limb \
+              count is at most a few hundred."
+)]
 impl<const N: usize> Natural<N> {
     pub(super) const fn new(value: u128) -> Self {
         let mut limbs = [0; N];
@@ -80,7 +85,7 @@ impl<const N: usize> Natural<N> {
         let whole = ((index / 64) as usize).min(self.len);
         self.limbs[..whole].iter().any(|&limb| limb != 0)
             || (whole < self.len
-                && index % 64 != 0
+                && !index.is_multiple_of(64)
                 && self.limbs[whole] & (u64::MAX >> (64 - index % 64)) != 0)
     }
 
@@ -165,7 +170,12 @@ impl<const N: usize> Natural<N> {
             } else if part == 0 {
                 low
             } else {
-                low >> part | if index + whole + 1 < self.len { high << (64 - part) } else { 0 }
+                low >> part
+                    | if index + whole + 1 < self.len {
+                        high << (64 - part)
+                    } else {
+                        0
+                    }
             };
         }
         self.trim();

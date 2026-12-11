@@ -224,8 +224,6 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                             }
                         },
                         | TypeKind::Nullptr => output.push_str("$$T"),
-                        // No MSVC target has the decimal types.
-                        | TypeKind::Decimal(_) => {},
                         | TypeKind::Pointer(inner) => {
                             output.push(
                                 match (
@@ -343,7 +341,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                                 ));
                             }
                         },
-                        | TypeKind::Unknown | TypeKind::Unmodeled(_) => {},
+                        // No MSVC target has the decimal types.
+                        | TypeKind::Unknown | TypeKind::Unmodeled(_) | TypeKind::Decimal(_) => {},
                     }
                 },
                 | Part::Vendor(ty, inner, name, count, written) => {

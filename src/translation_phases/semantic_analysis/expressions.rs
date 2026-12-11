@@ -303,22 +303,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             },
             // C23 §6.4.4.3p5: a decimal floating constant has the type its
             // suffix names.
-            | E::Constant(Constant::Float(value)) if let Some(decimal) = value.decimal_value() => {
-                if !self.decimal_types() {
-                    self.error(
-                        SemanticErrorKind::UnsupportedDecimal,
-                        e.source_vectors,
-                        None,
-                        None,
-                    );
-                    info.ty = self.types.unknown();
+            | E::Constant(Constant::Float(value)) if let Some(decimal) = value.decimal_value() =>
+                if !self.type_decimal_constant(&mut info, decimal) {
                     self.retain_expression(info);
                     return;
-                }
-                info.ty = self.types.intern(TypeKind::Decimal(decimal.format));
-                info.set_decimal(Some(decimal));
-                info.constant = ConstantClass::Arithmetic;
-            },
+                },
             | E::Constant(Constant::Float(value)) => {
                 info.ty = self.types.scalar(match value {
                     | FloatTokenType::Float(_) => Scalar::Float,

@@ -2601,7 +2601,17 @@ and `*`, which decides which of two NaN operands propagates. libgcc has no
 converting between `__int128` and a decimal type links with neither
 compiler, and the interpreter does not provide them.
 
-DFP_RESULTS
+GCC 15.2's `gcc.dg/dfp` and `c-c++-common/dfp` executable tests (those
+whose `dg-do` is `run`, by default or for an x86-64 Linux or `lp64`
+target), built by the host GCC 13.3 for reference, were run under the GCC
+identity in the six arms of the torture runner on 2026-12-11. Of the 80 GCC builds and passes, `main`
+at `a4b9758cc` compiled none in any arm; with the decimal types the LLVM and
+native arms pass 63 and the interpreter's two arms 59. The 17 others do not
+compile: they call GCC builtins bcc lacks (`__builtin_infd32`,
+`__builtin_nand64`, `__builtin_isnan` and `__builtin_signbit` of a decimal
+operand, `__builtin_tgmath`). The interpreter also fails the four that
+change libgcc's decimal rounding mode (`__dfp_set_round`), which it does
+not provide; the compiled arms link libgcc's and pass them.
 
 ## GNU vectors and x86 SIMD resources (2026-10-09)
 

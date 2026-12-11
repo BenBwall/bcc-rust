@@ -213,8 +213,7 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
         source: SourceVectors,
     ) -> Result<Item, LoweringError> {
         let from = self.repr(item.ty, source)?;
-        let unsupported =
-            || LoweringError::missing("a decimal conversion has no lowering", source);
+        let unsupported = || LoweringError::missing("a decimal conversion has no lowering", source);
         // A complex value converts through its real part, and a decimal
         // value to a complex type gives its real part, the imaginary part
         // zero (C23 §6.3.1.7, p. 48; PDF p. 61).
@@ -283,15 +282,25 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
             },
             // GCC folds a constant's conversion, saturated to the integer's
             // range, where libgcc's routine gives the integer indefinite.
-            | (Repr::Decimal { ty }, Repr::Int { ty: int, signed, width })
-                if let Some(bits) = self.draft.float_constant(value) =>
-            {
+            | (
+                Repr::Decimal { ty },
+                Repr::Int {
+                    ty: int,
+                    signed,
+                    width,
+                },
+            ) if let Some(bits) = self.draft.float_constant(value) => {
                 let (bits, _) = Decimal::from_bits(bits, format_of(ty))
                     .saturated_integer(signed, u32::from(width));
                 let converted = self.iconst(int, bits.cast_signed());
                 self.normalize(converted, target)
             },
-            | (Repr::Decimal { ty }, Repr::Int { ty: int, signed, .. }) => {
+            | (
+                Repr::Decimal { ty },
+                Repr::Int {
+                    ty: int, signed, ..
+                },
+            ) => {
                 let (routine, result) = integer_routine(int, signed);
                 let converted = self.bid_call(
                     TO_INTEGER[routine][index(format_of(ty))],
@@ -315,9 +324,12 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
             },
             // GCC folds an integer constant's conversion exactly, where
             // libgcc's `__bid_floatsisd` mistakes the most negative `int`.
-            | (Repr::Int { ty: int, signed, .. }, Repr::Decimal { ty })
-                if let Some(constant) = self.draft.constant(value) =>
-            {
+            | (
+                Repr::Int {
+                    ty: int, signed, ..
+                },
+                Repr::Decimal { ty },
+            ) if let Some(constant) = self.draft.constant(value) => {
                 let exact = self.cast_constant(constant, int, signed, Type::I128);
                 let (negative, magnitude) = if signed {
                     (exact < 0, exact.unsigned_abs())
@@ -329,7 +341,12 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
                     Decimal::from_integer(format_of(ty), negative, magnitude).bits,
                 )
             },
-            | (Repr::Int { ty: int, signed, .. }, Repr::Decimal { ty }) => {
+            | (
+                Repr::Int {
+                    ty: int, signed, ..
+                },
+                Repr::Decimal { ty },
+            ) => {
                 let (routine, wide) = integer_routine(int, signed);
                 let value = self.extend(value, signed, wide);
                 self.bid_call(
@@ -526,11 +543,23 @@ const TO_INTEGER: [[&str; 3]; 6] = [
 /// From an integer, in the rows of [`TO_INTEGER`].
 const FROM_INTEGER: [[&str; 3]; 6] = [
     ["__bid_floatsisd", "__bid_floatsidd", "__bid_floatsitd"],
-    ["__bid_floatunssisd", "__bid_floatunssidd", "__bid_floatunssitd"],
+    [
+        "__bid_floatunssisd",
+        "__bid_floatunssidd",
+        "__bid_floatunssitd",
+    ],
     ["__bid_floatdisd", "__bid_floatdidd", "__bid_floatditd"],
-    ["__bid_floatunsdisd", "__bid_floatunsdidd", "__bid_floatunsditd"],
+    [
+        "__bid_floatunsdisd",
+        "__bid_floatunsdidd",
+        "__bid_floatunsditd",
+    ],
     ["__bid_floattisd", "__bid_floattidd", "__bid_floattitd"],
-    ["__bid_floatunstisd", "__bid_floatunstidd", "__bid_floatunstitd"],
+    [
+        "__bid_floatunstisd",
+        "__bid_floatunstidd",
+        "__bid_floatunstitd",
+    ],
 ];
 
 /// To a binary format, by decimal format and then `hf`, `sf`, `df`, `xf`,

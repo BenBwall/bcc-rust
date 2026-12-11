@@ -18,15 +18,15 @@ use std::fmt::{
 };
 
 use crate::{
-    decimal_float::{
-        Decimal,
-        DecimalFormat,
-    },
     configuration::{
         CStandard,
         CompilerConfiguration,
         Feature,
         FeatureOrigin,
+    },
+    decimal_float::{
+        Decimal,
+        DecimalFormat,
     },
     diagnostics::quote_spelling,
     float_parsing::LongDouble,
@@ -559,6 +559,10 @@ impl FloatTokenType {
     }
 
     /// A decimal floating constant of `value`'s format.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "A decimal32 or decimal64 encoding is in the low bits."
+    )]
     pub(crate) fn decimal(value: Decimal) -> Self {
         match value.format {
             | DecimalFormat::Decimal32 => Self::Decimal32(value.bits as u32),
@@ -570,7 +574,8 @@ impl FloatTokenType {
     /// The value of a decimal floating constant.
     pub(crate) fn decimal_value(self) -> Option<Decimal> {
         Some(match self {
-            | Self::Decimal32(bits) => Decimal::from_bits(u128::from(bits), DecimalFormat::Decimal32),
+            | Self::Decimal32(bits) =>
+                Decimal::from_bits(u128::from(bits), DecimalFormat::Decimal32),
             | Self::Decimal64(bits) =>
                 Decimal::from_bits(u128::from(bits.get()), DecimalFormat::Decimal64),
             | Self::Decimal128(bits) => Decimal::from_bits(bits.get(), DecimalFormat::Decimal128),

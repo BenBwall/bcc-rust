@@ -51,7 +51,12 @@ mod tests {
             &["--interpret", "--opt=bcc"],
         ] {
             let output = bcc(&[&[GCC, &source][..], flags].concat());
-            assert_eq!(output.status.code(), Some(0), "{flags:?}: {}", text(&output.stderr));
+            assert_eq!(
+                output.status.code(),
+                Some(0),
+                "{flags:?}: {}",
+                text(&output.stderr)
+            );
             assert_eq!(text(&output.stdout), expected, "{flags:?}");
         }
         for flags in [
@@ -61,7 +66,11 @@ mod tests {
             &["--backend=native", "--opt=bcc"],
         ] {
             let executable = temporary("decimal.exe");
-            let built = bcc(&[&[GCC, &source, "-o", executable.to_str().unwrap()][..], flags].concat());
+            let built = bcc(&[
+                &[GCC, &source, "-o", executable.to_str().unwrap()][..],
+                flags,
+            ]
+            .concat());
             assert!(built.status.success(), "{flags:?}: {}", text(&built.stderr));
             let run = run_native(&mut Command::new(&executable)).unwrap();
             assert_eq!(run.status.code(), Some(0), "{flags:?}");
@@ -100,7 +109,11 @@ mod tests {
                 .args([&source, which, "-c", "-o", object.to_str().unwrap()])
                 .output()
                 .unwrap();
-            assert!(built.status.success(), "{compiler:?}: {}", text(&built.stderr));
+            assert!(
+                built.status.success(),
+                "{compiler:?}: {}",
+                text(&built.stderr)
+            );
             object
         };
         for callee in &compilers {

@@ -114,6 +114,11 @@ impl DecimalFormat {
     }
 }
 
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "An exponent field is at most 14 bits, and a rounded exponent is within the \
+              format's range."
+)]
 impl Decimal {
     /// The canonical quiet NaN an invalid operation gives: positive, with a
     /// zero payload.

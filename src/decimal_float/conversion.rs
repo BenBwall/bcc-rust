@@ -64,6 +64,11 @@ enum Binary {
     Nan(u128),
 }
 
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "An exponent field is at most 15 bits, and a shift is below the width of the \
+              exact intermediate."
+)]
 impl BinaryFormat {
     /// The significand's width in bits.
     const fn precision(self) -> u32 {
@@ -131,7 +136,9 @@ impl BinaryFormat {
 
     fn pack(self, negative: bool, biased: u32, field: u128) -> u128 {
         let stored = self.stored_bits();
-        u128::from(negative) << (stored + self.exponent_bits()) | u128::from(biased) << stored | field
+        u128::from(negative) << (stored + self.exponent_bits())
+            | u128::from(biased) << stored
+            | field
     }
 
     fn infinity(self, negative: bool) -> u128 {
@@ -233,7 +240,11 @@ impl Decimal {
             (magnitude == 0 || (signed && magnitude <= limit))
                 .then(|| magnitude.wrapping_neg() & mask)
         } else {
-            let fits = if signed { magnitude < limit } else { magnitude <= limit };
+            let fits = if signed {
+                magnitude < limit
+            } else {
+                magnitude <= limit
+            };
             fits.then_some(magnitude)
         }
     }
@@ -271,12 +282,18 @@ impl Decimal {
     /// `value`: its value rounded once, but for the most negative `int`,
     /// which `__bid_floatsisd` gives as `-NaN` and `__bid_floatsidd` as the
     /// encoding `0xffffffff80000000`, from negating it in `int`.
-    pub(crate) fn libgcc_float(format: DecimalFormat, signed: bool, bits: u32, value: u128) -> Self {
+    pub(crate) fn libgcc_float(
+        format: DecimalFormat,
+        signed: bool,
+        bits: u32,
+        value: u128,
+    ) -> Self {
         let negative = signed && value >> (bits - 1) & 1 == 1;
         if negative && bits == 32 && value == 1 << 31 {
             match format {
-                | DecimalFormat::Decimal32 => return Self::from_bits(0xfc00_0000, format),
-                | DecimalFormat::Decimal64 => return Self::from_bits(0xffff_ffff_8000_0000, format),
+                | DecimalFormat::Decimal32 => return Self::from_bits(0xFC00_0000, format),
+                | DecimalFormat::Decimal64 =>
+                    return Self::from_bits(0xFFFF_FFFF_8000_0000, format),
                 | DecimalFormat::Decimal128 => {},
             }
         }
@@ -309,7 +326,8 @@ impl Decimal {
             // libgcc's decimal64 to decimal32 conversion reads the low 32
             // bits of the canonical payload only (`bid64_to_bid32.c`).
             | Class::Nan { payload, .. }
-                if self.format == DecimalFormat::Decimal64 && format == DecimalFormat::Decimal32 =>
+                if self.format == DecimalFormat::Decimal64
+                    && format == DecimalFormat::Decimal32 =>
                 Self::nan(
                     format,
                     negative,
@@ -344,8 +362,7 @@ impl Decimal {
             } => (significand, exponent),
             | Binary::Infinite => return Self::infinity(format, negative),
             | Binary::Nan(payload) => {
-                let payload =
-                    align_payload(payload, binary.payload_bits(), format.payload_bits());
+                let payload = align_payload(payload, binary.payload_bits(), format.payload_bits());
                 // A payload past the canonical ones reads as zero.
                 let canonical = payload < format.coefficient_limit() / 10;
                 return Self::nan(format, negative, false, if canonical { payload } else { 0 });
@@ -420,6 +437,10 @@ impl Decimal {
     /// The nearest value of a binary format, as its encoding. An infinity
     /// converts to an infinity and a NaN to the format's quiet NaN with the
     /// same sign and the payload's bits ([`align_payload`]).
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "The divisor's width estimate is below 2^16 for every decimal exponent."
+    )]
     pub(crate) fn to_binary(self, binary: BinaryFormat) -> u128 {
         let negative = self.is_negative();
         let (coefficient, exponent) = match self.raw_class() {

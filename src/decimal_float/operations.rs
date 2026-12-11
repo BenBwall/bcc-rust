@@ -24,7 +24,7 @@ use super::{
 
 impl Decimal {
     pub(crate) fn add(self, other: Self) -> Self {
-        self.through_64(other, |a, b| add(a, b))
+        self.through_64(other, add)
     }
 
     /// `self - other` is `self + (-other)`, a NaN `other` keeping its sign.
@@ -85,8 +85,8 @@ impl Decimal {
                     false,
                 )
             },
-            | (Class::Finite { coefficient: 0, .. }, _) | (_, Class::Finite { coefficient: 0, .. }) =>
-                Self::default_nan(format),
+            | (Class::Finite { coefficient: 0, .. }, _)
+            | (_, Class::Finite { coefficient: 0, .. }) => Self::default_nan(format),
             | _ => Self::infinity(format, negative),
         }
     }
@@ -208,39 +208,54 @@ fn digits(coefficient: u128) -> u32 {
 /// The result when an operand is a NaN: the first such operand, quieted,
 /// with its sign and its canonical payload.
 pub(super) fn nan_operand(a: Decimal, b: Decimal) -> Option<Decimal> {
-    [a, b].into_iter().find_map(|operand| match operand.class() {
-        | Class::Nan { payload, .. } => Some(Decimal::nan(
-            operand.format,
-            operand.is_negative(),
-            false,
-            payload,
-        )),
-        | _ => None,
-    })
+    [a, b]
+        .into_iter()
+        .find_map(|operand| match operand.class() {
+            | Class::Nan { payload, .. } => Some(Decimal::nan(
+                operand.format,
+                operand.is_negative(),
+                false,
+                payload,
+            )),
+            | _ => None,
+        })
 }
 
+#[expect(
+    clippy::many_single_char_names,
+    clippy::cast_possible_truncation,
+    reason = "The operands read as the coefficients and exponents of `a × 10^p + b × 10^q`; the \
+              exponent gap is below the precision."
+)]
 fn add(x: Decimal, y: Decimal) -> Decimal {
     let format = x.format;
     if let Some(nan) = nan_operand(x, y) {
         return nan;
     }
-    let (mut a, mut p, mut negative, mut b, mut q, mut other_negative) = match (x.class(), y.class())
-    {
-        | (
-            Class::Finite {
-                coefficient: a,
-                exponent: p,
-            },
-            Class::Finite {
-                coefficient: b,
-                exponent: q,
-            },
-        ) => (a, i64::from(p), x.is_negative(), b, i64::from(q), y.is_negative()),
-        | (Class::Infinite, Class::Infinite) if x.is_negative() != y.is_negative() =>
-            return Decimal::default_nan(format),
-        | (Class::Infinite, _) => return Decimal::infinity(format, x.is_negative()),
-        | _ => return Decimal::infinity(format, y.is_negative()),
-    };
+    let (mut a, mut p, mut negative, mut b, mut q, mut other_negative) =
+        match (x.class(), y.class()) {
+            | (
+                Class::Finite {
+                    coefficient: a,
+                    exponent: p,
+                },
+                Class::Finite {
+                    coefficient: b,
+                    exponent: q,
+                },
+            ) => (
+                a,
+                i64::from(p),
+                x.is_negative(),
+                b,
+                i64::from(q),
+                y.is_negative(),
+            ),
+            | (Class::Infinite, Class::Infinite) if x.is_negative() != y.is_negative() =>
+                return Decimal::default_nan(format),
+            | (Class::Infinite, _) => return Decimal::infinity(format, x.is_negative()),
+            | _ => return Decimal::infinity(format, y.is_negative()),
+        };
     // `a × 10^p` is the operand with the greater exponent.
     if p < q {
         (a, p, negative, b, q, other_negative) = (b, q, other_negative, a, p, negative);

@@ -111,7 +111,10 @@ fn routine(name: &str) -> Option<Routine> {
         ("mul", Arithmetic::Mul),
         ("div", Arithmetic::Div),
     ] {
-        if let Some(mode) = body.strip_prefix(prefix).and_then(|rest| rest.strip_suffix('3')) {
+        if let Some(mode) = body
+            .strip_prefix(prefix)
+            .and_then(|rest| rest.strip_suffix('3'))
+        {
             return Some(Routine::Arithmetic(operation, decimal_mode(mode)?));
         }
     }
@@ -225,6 +228,10 @@ fn decimal(value: RuntimeValue, format: DecimalFormat) -> Option<Decimal> {
 }
 
 /// A decimal result in its carrier type.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "A decimal32 or decimal64 encoding is in the low bits."
+)]
 fn carried(value: Decimal) -> RuntimeValue {
     match value.format {
         | DecimalFormat::Decimal32 => RuntimeValue::F32(f32::from_bits(value.bits as u32)),
@@ -246,6 +253,10 @@ fn binary_bits(value: RuntimeValue) -> Option<(BinaryFormat, u128)> {
 }
 
 /// The value of the binary floating type `ty` with encoding `bits`.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "A narrower format's encoding is in the low bits."
+)]
 fn binary_value(ty: Type, bits: u128) -> RuntimeValue {
     match ty {
         | Type::F16 => RuntimeValue::F16(bits as u16),
@@ -271,8 +282,7 @@ const fn binary_format(ty: Type) -> BinaryFormat {
 pub(super) fn call(call: HostCall<'_>) -> Option<Result<HostReturn, Fault>> {
     let routine = routine(call.name)?;
     let (params, result) = routine.signature();
-    if call.result != Some(result) || call.arg_types != params || call.args.len() != params.len()
-    {
+    if call.result != Some(result) || call.arg_types != params || call.args.len() != params.len() {
         return Some(Err(UbKind::SignatureMismatch.into()));
     }
     if call.args.iter().any(|value| value.is_poison()) {
@@ -281,10 +291,8 @@ pub(super) fn call(call: HostCall<'_>) -> Option<Result<HostReturn, Fault>> {
     let mismatch = || Some(Err(UbKind::SignatureMismatch.into()));
     let value = match routine {
         | Routine::Arithmetic(operation, format) => {
-            let (Some(a), Some(b)) = (
-                decimal(call.args[0], format),
-                decimal(call.args[1], format),
-            ) else {
+            let (Some(a), Some(b)) = (decimal(call.args[0], format), decimal(call.args[1], format))
+            else {
                 return mismatch();
             };
             carried(match operation {
@@ -295,10 +303,8 @@ pub(super) fn call(call: HostCall<'_>) -> Option<Result<HostReturn, Fault>> {
             })
         },
         | Routine::Compare(name, format) => {
-            let (Some(a), Some(b)) = (
-                decimal(call.args[0], format),
-                decimal(call.args[1], format),
-            ) else {
+            let (Some(a), Some(b)) = (decimal(call.args[0], format), decimal(call.args[1], format))
+            else {
                 return mismatch();
             };
             let order = a.libgcc_compare(COMPARISONS[usize::from(name)], b);
@@ -360,7 +366,8 @@ mod tests {
     fn the_host_provides_every_routine_lowering_calls() {
         // libgcc has no `__int128` conversions, so neither does the host.
         for name in crate::lowering::decimal_routines() {
-            let int128 = name.ends_with("ti") || name.starts_with("__bid_floatti")
+            let int128 = name.ends_with("ti")
+                || name.starts_with("__bid_floatti")
                 || name.starts_with("__bid_floatunsti");
             assert_eq!(provides(name), !int128, "{name}");
         }
