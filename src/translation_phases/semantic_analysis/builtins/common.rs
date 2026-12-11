@@ -284,7 +284,6 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     info.constant = ConstantClass::Arithmetic;
                 }
             },
-            | CommonBuiltin::Expect(_) => self.fold_expectation(&mut info, args),
             | CommonBuiltin::Constant => {
                 info.integer = Some(self.constant_query_integer(args[0]));
                 info.runtime_query = self.constant_query_differs_at_runtime(args[0]);
@@ -493,6 +492,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             | CommonBuiltin::Memory(_)
             | CommonBuiltin::AllocaAligned
             | CommonBuiltin::ClearCache
+            | CommonBuiltin::Expect(_)
             | CommonBuiltin::Unpredictable
             | CommonBuiltin::Aligned
             | CommonBuiltin::Prefetch
@@ -515,39 +515,6 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             | CommonBuiltin::Assume => self.check_assumption(args[0]),
         }
         Some(info)
-    }
-
-    /// Folds `__builtin_expect` and `__builtin_expect_with_probability`
-    /// whose value operand is an arithmetic constant to that value
-    /// converted to `long`, as GCC and Clang do: the call is then an integer
-    /// constant expression, in an enumerator, an array bound, a `case`
-    /// label, `_Static_assert` and a static initializer, whatever the
-    /// expected value is (`__builtin_expect (3, g)` with a variable `g`).
-    /// Both then drop the expected value, so code never evaluates its side
-    /// effects (`__builtin_expect (8, f ())` calls nothing), as it does
-    /// for a value that is no constant. The probability is a constant the
-    /// arguments' check requires.
-    /// GNU extension: GCC manual, "Other Builtins", `__builtin_expect`.
-    /// C99: §6.3.1.4 paragraph 1, p. 43; PDF p. 55 (a floating value's
-    /// conversion); §6.6 paragraph 6, p. 95; PDF p. 107.
-    fn fold_expectation(&self, info: &mut ExpressionInfo<'tu>, args: &[&'tu Expression<'tu>]) {
-        let value = self.expression_info(args[0]);
-        let Some((bits, signed)) = self.integer_type(info.ty) else {
-            return;
-        };
-        if value.constant != ConstantClass::Arithmetic {
-            return;
-        }
-        let integer = value.integer.or_else(|| {
-            value.floating().and_then(|floating| {
-                super::super::emission::floating_integer(&self.wide, floating, bits, signed)
-            })
-        });
-        if let Some(integer) = integer {
-            info.integer = Some(integer.cast(bits, signed));
-            info.ice = true;
-            info.constant = ConstantClass::Arithmetic;
-        }
     }
 
     /// Folds a call of `__builtin_abs`, `__builtin_labs`, `__builtin_llabs`

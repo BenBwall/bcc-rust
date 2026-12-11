@@ -245,14 +245,6 @@ mod tests {
         matches_the_claimed_compiler("complex_part_addresses.c");
     }
 
-    /// `__builtin_expect` and `__builtin_expect_with_probability` of a
-    /// constant in static initializers, enumerators, array bounds, `case`
-    /// labels and `_Static_assert`.
-    #[test]
-    fn expect_constants_match_the_claimed_compiler() {
-        matches_the_claimed_compiler("expect_constants.c");
-    }
-
     /// GCC's and Clang's library aliases (`__builtin_strcat`,
     /// `__builtin_mempcpy`, `__builtin_bcopy`, ...), carry, aligned
     /// `alloca`, complex-part and `_Float16`/`__float128` sign builtins,
