@@ -1,0 +1,7 @@
+snan32 fpclassify=0 isnormal=0 isnan=1 isinf=0 isinf_sign=0 isfinite=0 signbit=0 issignaling=1 isnand32=1 isinfd32=0 finited32=0
+nan32 fpclassify=0 isnormal=0 isnan=1 isinf=0 isinf_sign=0 isfinite=0 signbit=1 issignaling=0 isnand32=1 isinfd32=0 finited32=0
+snan64 fpclassify=0 isnormal=0 isnan=1 isinf=0 isinf_sign=0 isfinite=0 signbit=1 issignaling=1 isnand64=1 isinfd64=0 finited64=0
+nan64 fpclassify=0 isnormal=0 isnan=1 isinf=0 isinf_sign=0 isfinite=0 signbit=0 issignaling=0 isnand64=1 isinfd64=0 finited64=0
+snan128 fpclassify=0 isnormal=0 isnan=1 isinf=0 isinf_sign=0 isfinite=0 signbit=0 issignaling=1 isnand128=1 isinfd128=0 finited128=0
+nan128 fpclassify=0 isnormal=0 isnan=1 isinf=0 isinf_sign=0 isfinite=0 signbit=0 issignaling=0 isnand128=1 isinfd128=0 finited128=0
+less=0!

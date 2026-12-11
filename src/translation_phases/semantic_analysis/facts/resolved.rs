@@ -90,6 +90,10 @@ pub(crate) struct CallFacts<'tu> {
     pub(crate) prototype:     bool,
     pub(crate) variadic:      bool,
     pub(crate) arguments:     &'tu [ArgumentFacts],
+    /// The call is GCC's `__builtin_tgmath`, of the function it selected:
+    /// `callee` is that function, and `arguments` are the call's arguments
+    /// after the functions.
+    pub(crate) selected:      bool,
 }
 
 /// An expression ordinal references its retained contextual conversion run.
@@ -131,6 +135,18 @@ pub(in crate::translation_phases::semantic_analysis) struct ResolvedBuilder<'tu,
     decided_conditions: ArenaSet<'tu, usize>,
     tails: ArenaMap<'s, usize, Option<&'tu Expression<'tu>>>,
     conversions: ArenaMap<'s, usize, ConversionSummary>,
+    /// Each `__builtin_tgmath` call's selected function and the number of
+    /// functions, until the call's facts are retained.
+    tgmath: ArenaMap<'s, usize, (&'tu Expression<'tu>, usize)>,
+    /// The functions `__builtin_tgmath` calls choose among, which may name
+    /// builtins that only a call may name.
+    tgmath_functions: ArenaSet<'s, usize>,
+    /// The `__builtin_expect` calls folded to their value, whose expected
+    /// value is never evaluated.
+    folded_expectations: ArenaSet<'s, usize>,
+    /// The `__builtin_expect` calls GCC replaces by the inner one their
+    /// value operand is, whose expected value is never evaluated.
+    inner_expectations: ArenaSet<'s, usize>,
     implicit_callees: ArenaSet<'s, usize>,
     #[cfg(test)]
     work: [usize; 2],
@@ -261,6 +277,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 prototype:     false,
                 variadic:      false,
                 arguments:     &[],
+                selected:      false,
             },
         );
     }
@@ -295,6 +312,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         expression: &'tu Expression<'tu>,
         arguments: &[&'tu Expression<'tu>],
     ) {
+        // `__builtin_tgmath` calls the function it selected with the
+        // arguments past the functions.
+        let tgmath = self.resolved.tgmath.remove(&identity(info.expression));
+        let (expression, arguments) = match tgmath {
+            | Some((function, count)) => (function, &arguments[count..]),
+            | None => (expression, arguments),
+        };
         let mut designation = self.designation(expression);
         let selected = self.function_extensions.call(info.expression);
         if let Some(selected) = selected {
@@ -390,6 +414,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 prototype,
                 variadic,
                 arguments,
+                selected: tgmath.is_some(),
             },
         );
     }
@@ -638,6 +663,10 @@ impl<'tu, 's> ResolvedBuilder<'tu, 's> {
             decided_conditions:    ArenaSet::with_hasher_in(FxBuildHasher, tu),
             tails:                 ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             conversions:           ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            tgmath:                ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            tgmath_functions:      ArenaSet::with_hasher_in(FxBuildHasher, scratch),
+            folded_expectations:   ArenaSet::with_hasher_in(FxBuildHasher, scratch),
+            inner_expectations:    ArenaSet::with_hasher_in(FxBuildHasher, scratch),
             implicit_callees:      ArenaSet::with_hasher_in(FxBuildHasher, scratch),
             #[cfg(test)]
             work:                  [0; 2],
@@ -660,6 +689,76 @@ impl<'tu, 's> ResolvedBuilder<'tu, 's> {
         self.conversions
             .get(&identity(expression))
             .map_or(original, |c| c.ty)
+    }
+
+    /// Records that the `__builtin_tgmath` call `call` selected `function`
+    /// among its first `count` arguments.
+    pub(in crate::translation_phases::semantic_analysis) fn select_tgmath(
+        &mut self,
+        call: &'tu Expression<'tu>,
+        function: &'tu Expression<'tu>,
+        count: usize,
+    ) {
+        _ = self.tgmath.insert(identity(call), (function, count));
+    }
+
+    /// Records `function` as one a `__builtin_tgmath` call chooses among,
+    /// within its parentheses.
+    pub(in crate::translation_phases::semantic_analysis) fn note_tgmath_function(
+        &mut self,
+        mut function: &'tu Expression<'tu>,
+    ) {
+        loop {
+            _ = self.tgmath_functions.insert(identity(function));
+            let ExpressionType::Parenthesized { expression } = function.kind else {
+                return;
+            };
+            function = expression;
+        }
+    }
+
+    /// Records that the `__builtin_expect` call `call` folded.
+    pub(in crate::translation_phases::semantic_analysis) fn fold_expectation(
+        &mut self,
+        call: &Expression<'tu>,
+    ) {
+        _ = self.folded_expectations.insert(identity(call));
+    }
+
+    /// Whether the `__builtin_expect` call `call` folded, or keeps the inner
+    /// one its value is, so that its expected value is never evaluated.
+    pub(in crate::translation_phases::semantic_analysis) fn folded_expectation(
+        &self,
+        call: &Expression<'tu>,
+    ) -> bool {
+        self.folded_expectations.contains(&identity(call)) || self.inner_expectation(call)
+    }
+
+    /// Records that the `__builtin_expect` call `call` is the inner one its
+    /// value operand is, under GCC's rules.
+    pub(in crate::translation_phases::semantic_analysis) fn keep_inner_expectation(
+        &mut self,
+        call: &Expression<'tu>,
+    ) {
+        _ = self.inner_expectations.insert(identity(call));
+    }
+
+    /// Whether the `__builtin_expect` call `call` is the inner one its value
+    /// operand is, so that code evaluates its value operand alone.
+    pub(in crate::translation_phases::semantic_analysis) fn inner_expectation(
+        &self,
+        call: &Expression<'tu>,
+    ) -> bool {
+        self.inner_expectations.contains(&identity(call))
+    }
+
+    /// Whether `expression` is one of the functions a `__builtin_tgmath`
+    /// call chooses among.
+    pub(in crate::translation_phases::semantic_analysis) fn tgmath_function(
+        &self,
+        expression: &Expression<'tu>,
+    ) -> bool {
+        self.tgmath_functions.contains(&identity(expression))
     }
 
     pub(in crate::translation_phases::semantic_analysis) fn conversion(

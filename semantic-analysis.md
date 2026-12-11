@@ -2818,6 +2818,37 @@ statement (`sema-builtin-return-gcc.c`). Clang has none of the three: under its 
 unknown builtins. Lowering and the back ends are in
 [middle-end.md](middle-end.md#gccs-untyped-calls-__builtin_apply-2026-12-10).
 
+Decimal floating types in signatures (2026-12-11): `SignatureType::Decimal(format)`
+projects to the decimal type, so GCC's 24 decimal builtins
+(`src/builtins/decimal.rs`) are ordinary prototyped descriptors: the
+constructors take `BuiltinOperation::FloatConstant(type, SpecialValue)`
+(infinity, quiet or signaling NaN) and the fixed-type classifications
+`BuiltinOperation::Float(operation, Some(type))`, whose operand type is now a
+signature type rather than a binary `Scalar`. A descriptor whose signature
+names a decimal type exists only where the target has the types
+(`BuiltinDescriptor::accepted`, as GCC defines no builtin whose type is
+missing), which keeps `__has_builtin` and implicit declarations in step
+with the types without a per-builtin feature. GCC's `__builtin_tgmath` is a
+type-generic family descriptor (`TypeRule::Tgmath`,
+`SemanticOperation::Tgmath`): `builtins/tgmath.rs` selects the function,
+converts the trailing arguments to its parameters (or types a selected
+builtin as a direct call of it, with its checks and folds), and records the
+selection; `retain_call` then retains the call's facts as a call of that
+function with those arguments (`CallFacts::selected`), so lowering emits an
+ordinary direct or indirect call, or the selected builtin, and never sees
+`__builtin_tgmath`. A `&` before a builtin among the functions names the
+builtin, and each function is recorded as it is checked, so a builtin
+there gets GCC's error about the function and not also the one for a
+builtin named outside a call. `builtins/common.rs` folds `__builtin_expect`
+from its value operand alone (`constant_tree` decides, per identity,
+whether a constant value is one the claimed compiler folds there, and
+`__builtin_fpclassify`'s class codes use the same rule); a folded call, or
+under GCC's rules one whose value is another `__builtin_expect`, records
+that its expected value is never evaluated, which the operand's retained
+`ArgumentEvaluation::Unevaluated` carries to lowering. The forms where bcc
+evaluates a hint the claimed compiler drops, like the selection rules, are
+in [language-standards.md](language-standards.md#decimal-floating-types-2026-12-11).
+
 `tests/fixtures/semantic/builtin-names.snap` pins every recognized spelling's
 `__has_builtin` answer in four configurations and the binding origin, type and
 diagnostics of an undeclared call; the snapshot keeps its own names under test.
@@ -3365,7 +3396,12 @@ decimal type keeps one (`constrain_constant`). Folding (`decimal.rs`):
 - `(int)2.5dd` is an integer constant expression (C23 §6.6 paragraph 8,
   p. 95; PDF p. 108: a floating constant cast to an integer type), and
   static initializers store the folded value converted to the object's
-  type.
+  type;
+- the decimal constructors fold to their special values, and the
+  classifications and `fabs` of a constant fold
+  (`fold_decimal_classification`): normal is finite, nonzero and at least
+  `10^emin`, which for a coefficient of `d` digits and exponent `q` is
+  `d + q > p - 1 - bias` (`Decimal::is_normal`).
 
 ## Folded NaNs (2026-11-20)
 

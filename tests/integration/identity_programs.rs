@@ -79,6 +79,28 @@ mod tests {
         matches_the_claimed_compiler_in("scalar_storage_order.c", "-std=gnu17", true);
     }
 
+    /// `__builtin_expect` of a value each compiler takes for a constant
+    /// folds without evaluating the expected value, in code and in
+    /// constant contexts; GCC evaluates it after a comma or a subscript.
+    #[test]
+    fn expect_folding_matches_the_claimed_compiler() {
+        matches_the_claimed_compiler("expect_folding.c");
+    }
+
+    /// A `__builtin_expect` of another: GCC keeps the inner call and drops
+    /// the outer expected value, Clang evaluates both.
+    #[test]
+    fn nested_expect_matches_the_claimed_compiler() {
+        matches_the_claimed_compiler("expect_nested.c");
+    }
+
+    /// GCC's `__builtin_tgmath` selects among functions that round to a
+    /// narrower type by format, not rank: `_Float32x` holds a `double`.
+    #[test]
+    fn tgmath_narrowing_matches_gcc() {
+        matches_gcc_with("tgmath_narrowing.c", &[]);
+    }
+
     /// GCC's `-fsso-struct` names the order of the records that name none,
     /// and the one `#pragma scalar_storage_order default` returns to.
     #[test]

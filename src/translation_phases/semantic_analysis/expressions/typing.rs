@@ -2009,12 +2009,21 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             // its own mark says whether it is answered late; a late query
             // in its operand is computed only for an outer query that is.
             let query = self.constant_query_call(info.expression);
-            super::super::emission::expression_children(self.scratch, info.expression, |child| {
+            let mut take = |child: &'tu Expression<'tu>| {
                 let child = record(child);
                 info.runtime_query |= child.is_some_and(|child| child.runtime_query);
                 info.late_query |= !query && child.is_some_and(|child| child.late_query);
                 info.assoc_barrier |= child.is_some_and(|child| child.assoc_barrier);
-            });
+            };
+            // A folded `__builtin_expect` never evaluates its expected
+            // value, so only its value operand can be answered late.
+            match info.expression.kind {
+                | ExpressionType::Call { arguments, .. }
+                    if self.resolved.folded_expectation(info.expression) =>
+                    take(arguments.as_slice()[0]),
+                | _ =>
+                    super::super::emission::expression_children(self.scratch, info.expression, take),
+            }
             // A constant condition evaluates only its selected arm (C99
             // §6.5.15p4), as GCC folds `1 ? 2 : __builtin_assoc_barrier (3)`.
             if let ExpressionType::Conditional(conditional) = info.expression.kind

@@ -952,3 +952,106 @@ fn untyped_call_builtins_are_typed_as_gcc_types_them() {
         assert!(errors.is_empty(), "{errors:?}");
     });
 }
+
+/// `__builtin_expect` of a value the claimed compiler takes for a
+/// constant is an integer constant expression in strict modes too, whatever
+/// the expected value. GCC takes no comma or subscript for one; Clang does,
+/// and folds an unanswered `__builtin_constant_p` in a constant context.
+#[test]
+fn expect_of_a_constant_value_is_an_integer_constant_expression() {
+    use crate::configuration::{
+        CStandard,
+        CompilerConfiguration,
+        CompilerIdentity,
+        ExtensionPolicy,
+    };
+    let configuration = |identity, standard| {
+        CompilerConfiguration::new(standard, ExtensionPolicy::Deny)
+            .with_compiler_identity(identity)
+            .with_target(crate::target::Target::LinuxGnu)
+    };
+    let constant = r#"
+extern long hint;
+enum { a = __builtin_expect(2.5, 1) };
+enum { b = __builtin_expect(2, hint) };
+int bound[__builtin_expect(2, hint)];
+_Static_assert(__builtin_expect(2, hint) == 2, "");
+static long c = __builtin_expect(-3.9, hint);
+int f(int x) {
+    switch (x) {
+    case __builtin_expect(2, hint): return 0;
+    default: return 1;
+    }
+}
+"#;
+    for identity in [CompilerIdentity::Gcc, CompilerIdentity::Clang] {
+        with_configuration(
+            constant,
+            configuration(identity, CStandard::C17),
+            |context, unit| {
+                assert_eq!(
+                    unit.errors,
+                    0,
+                    "{identity:?}: {:?}",
+                    context.take_pending_errors()
+                );
+            },
+        );
+    }
+    for (value, gcc_folds, clang_folds) in [
+        ("(1, 3)", false, true),
+        ("\"ab\"[0]", false, true),
+        ("__builtin_constant_p(hint)", true, true),
+        ("sizeof(\"ab\"[0])", true, true),
+    ] {
+        let source = format!(
+            "extern long hint;\nenum {{ A = __builtin_expect({value}, 0) }};\nstatic long s = \
+             __builtin_expect({value}, hint);"
+        );
+        for (identity, folds) in [
+            (CompilerIdentity::Gcc, gcc_folds),
+            (CompilerIdentity::Clang, clang_folds),
+        ] {
+            with_configuration(
+                &source,
+                configuration(identity, CStandard::C89),
+                |context, unit| {
+                    assert_eq!(
+                        unit.errors == 0,
+                        folds,
+                        "{identity:?} {value}: {:?}",
+                        context.take_pending_errors()
+                    );
+                },
+            );
+        }
+    }
+}
+
+/// Static initializers GCC and Clang fold that bcc refuses, pinned so that
+/// a change is deliberate (`language-standards.md` lists them): bcc takes
+/// neither `*"a"` nor `x * 0` for a constant.
+#[test]
+fn expect_initializers_bcc_refuses() {
+    use crate::configuration::{
+        CompilerConfiguration,
+        CompilerIdentity,
+    };
+    for source in [
+        "static long n = __builtin_expect(*\"a\", 0);",
+        "long f(int x) { static long y = __builtin_expect(x * 0, 0); return y; }",
+    ] {
+        for identity in [CompilerIdentity::Gcc, CompilerIdentity::Clang] {
+            with_configuration(
+                source,
+                CompilerConfiguration::default()
+                    .with_compiler_identity(identity)
+                    .with_target(crate::target::Target::LinuxGnu),
+                |context, unit| {
+                    let errors = context.take_pending_errors();
+                    assert!(unit.errors > 0, "{identity:?} {source}: {errors:?}");
+                },
+            );
+        }
+    }
+}

@@ -3,6 +3,7 @@
 
 use crate::{
     configuration::Feature,
+    decimal_float::DecimalFormat,
     target::Scalar,
 };
 
@@ -60,12 +61,15 @@ impl BuiltinDescriptor {
     /// Whether the builtin exists under the configuration: its feature is
     /// accepted, an x86 instruction's target is x86, so that
     /// `__has_builtin` sends a WebAssembly build to its fallback, as Clang's
-    /// does, and TCC has `__builtin_frob_return_addr` not at all.
+    /// does, TCC has `__builtin_frob_return_addr` not at all, and a builtin
+    /// whose signature names a decimal floating type exists only where the
+    /// type does, as GCC defines no builtin whose type the target lacks.
     pub(crate) fn accepted(
         &self,
         configuration: crate::configuration::CompilerConfiguration,
     ) -> bool {
         self.availability.accepted(configuration)
+            && (!self.signature.names_decimal() || configuration.target().decimal_types())
             && !(self.x86_only()
                 && matches!(
                     configuration.target(),
@@ -134,10 +138,23 @@ pub(crate) struct Signature {
     pub(crate) variadic:   bool,
 }
 
+impl Signature {
+    /// Whether the result or a parameter is a decimal floating type.
+    pub(crate) fn names_decimal(&self) -> bool {
+        core::iter::once(&self.result)
+            .chain(self.parameters)
+            .any(|ty| matches!(ty, SignatureType::Decimal(_)))
+    }
+}
+
 /// Target data-model choices remain symbolic until semantic type projection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SignatureType {
     Scalar(Scalar),
+    /// A decimal floating type, which exists only where the target has the
+    /// decimal types ([`BuiltinDescriptor::accepted`]).
+    /// C23: §6.2.5 paragraph 13, p. 39; PDF p. 52.
+    Decimal(DecimalFormat),
     Size,
     /// The target's `intmax_t`.
     /// C99: §7.18.1.5, p. 257; PDF p. 269.
@@ -222,6 +239,9 @@ pub(crate) enum TypeRule {
     /// GCC's `__builtin_clear_padding`: one pointer operand, whose pointee
     /// type selects the bits cleared.
     ClearPadding,
+    /// GCC's `__builtin_tgmath`: pointers to functions, then the arguments
+    /// of a call to the one `<tgmath.h>`'s rules select.
+    Tgmath,
 }
 
 /// Clang's operand-overloaded vector builtins; the operand types select the
@@ -361,7 +381,10 @@ pub(crate) enum BuiltinOperation {
     Bit(BitOperation, Scalar),
     /// A type-generic bit operation at its operand's width.
     GenericBit(GenericBit),
-    Float(FloatOperation, Option<Scalar>),
+    /// A classification or sign operation; a fixed operand type converts
+    /// every operand to it, as `__builtin_isinff` and `__builtin_isnand32`
+    /// do, and without one the operation is type-generic.
+    Float(FloatOperation, Option<SignatureType>),
     Bswap(u32),
     /// GCC and Clang `__builtin_powi`, `__builtin_powif` and
     /// `__builtin_powil`: the base, of this type, raised to the `int`
@@ -373,8 +396,8 @@ pub(crate) enum BuiltinOperation {
     /// Clang rotate builtins reduce the count modulo the unsigned operand
     /// width.
     Rotate(u32, bool),
-    /// GCC infinity (`false`) and quiet NaN (`true`) constructors.
-    FloatConstant(Scalar, bool),
+    /// GCC's infinity and NaN constructors of a real floating type.
+    FloatConstant(SignatureType, SpecialValue),
     Expect(bool),
     /// Clang's `__builtin_unpredictable`: its operand, which says only that
     /// a branch on it is hard to predict. Clang does not fold it in a
@@ -525,6 +548,9 @@ pub(crate) enum SemanticOperation {
     TypesCompatible,
     ChooseExpr,
     Math128,
+    /// A call of the function `__builtin_tgmath` selects, which semantic
+    /// analysis retains as that call's facts.
+    Tgmath,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -547,6 +573,25 @@ pub(crate) enum VaOperation {
     End,
     Copy,
     Arg,
+}
+
+/// The value a [`BuiltinOperation::FloatConstant`] constructor gives.
+/// C99: §7.12 paragraphs 4-5, p. 212; PDF p. 224 (`INFINITY` and `NAN`).
+/// C23: §5.2.5.3.3 paragraph 9, p. 30; PDF p. 43 (signaling NaNs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SpecialValue {
+    Infinity,
+    /// A quiet NaN, whose string argument names its payload.
+    QuietNan,
+    /// A signaling NaN, whose string argument names its payload.
+    SignalingNan,
+}
+
+impl SpecialValue {
+    /// Whether the constructor takes a NaN's tag.
+    pub(crate) const fn nan(self) -> bool {
+        !matches!(self, Self::Infinity)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
