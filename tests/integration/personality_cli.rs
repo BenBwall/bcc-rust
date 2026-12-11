@@ -2396,6 +2396,68 @@ mod tests {
         }
     }
 
+    /// C23's `nullptr_t` in `<stddef.h>` from C23 (and GCC's `-std=c2x`)
+    /// on, and not before. Only Clang's header takes a `__need_nullptr_t`
+    /// request; GCC's gives the whole header and leaves the macro defined.
+    #[test]
+    fn stddef_defines_nullptr_t_from_c23_as_each_compiler_does() {
+        let directory = Directory::new();
+        directory.write(
+            "p.c",
+            "#include <stddef.h>\nnullptr_t p = nullptr;\nint main(void) { return p == \
+             nullptr && sizeof(nullptr_t) == sizeof(void *) ? 0 : 1; }\n",
+        );
+        directory.write("t.c", "#include <stddef.h>\nint nullptr_t;\n");
+        let target = "--target=x86_64-unknown-linux-gnu";
+        for mode in ["--gcc-mode", "--clang-mode"] {
+            for standard in ["-std=c23", "-std=c2x"] {
+                let output = directory.bcc(
+                    mode,
+                    &[target, standard, "-pedantic-errors", "-fsyntax-only", "p.c"],
+                );
+                succeeds(&output);
+                assert_eq!(stderr(&output), "", "{mode} {standard}");
+            }
+            // Before C23 the name is the program's.
+            for standard in ["-std=c17", "-std=gnu11"] {
+                let output = directory.bcc(
+                    mode,
+                    &[target, standard, "-pedantic-errors", "-fsyntax-only", "t.c"],
+                );
+                succeeds(&output);
+                assert_eq!(stderr(&output), "", "{mode} {standard}");
+            }
+        }
+        directory.write(
+            "n.c",
+            "#define __need_nullptr_t\n#include <stddef.h>\n#ifdef offsetof\nfull\n#endif\n#ifdef \
+             __need_nullptr_t\nkept\n#endif\nnullptr_t\n",
+        );
+        for (mode, standard, expected) in [
+            ("--gcc-mode", "-std=c17", &["full", "kept", "nullptr_t"][..]),
+            ("--gcc-mode", "-std=c2x", &["typedef", "full", "kept", "nullptr_t"]),
+            ("--clang-mode", "-std=c17", &["nullptr_t"]),
+            ("--clang-mode", "-std=c2x", &["typedef", "nullptr_t"]),
+        ] {
+            let output = directory.bcc(mode, &[target, standard, "-E", "-P", "n.c"]);
+            succeeds(&output);
+            let text = stdout(&output);
+            let lines: Vec<_> = text
+                .lines()
+                .filter_map(|line| {
+                    if line.contains("typedef") && line.contains("nullptr_t") {
+                        Some("typedef")
+                    } else {
+                        ["full", "kept", "nullptr_t"]
+                            .into_iter()
+                            .find(|word| line == *word)
+                    }
+                })
+                .collect();
+            assert_eq!(lines, expected, "{mode} {standard}: {text}");
+        }
+    }
+
     /// An alias of an `ifunc`, directly or through another alias, weak or
     /// not, is another name for the indirect function: GCC and Clang emit
     /// it as one more `STT_GNU_IFUNC` symbol with the resolver's address,
