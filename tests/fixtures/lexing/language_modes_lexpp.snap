@@ -1,7 +1,7 @@
 === C89 GNU=false
 Error: invalid binary integer constant
 Error: invalid octal integer constant
-Error: invalid integer constant
+Warning: '_BitInt literal suffix' is a C23 extension
 Warning: 'long long integer constant' is a C99 extension
 Warning: 'hexadecimal floating constant' is a C99 extension
 Warning: 'imaginary constant' is a GNU extension
@@ -15,7 +15,7 @@ Warning: '__COUNTER__' is a GNU extension
 <test>:1:14: character constant `'a'` = 97 (int)
 <test>:2:1: integer constant `0b11` = 3 (int)
 <test>:2:6: integer constant `0o7` = 0 (int)
-<test>:2:10: integer constant `8wb` = 8 (int)
+<test>:2:10: integer constant `8wb` = 8 (_BitInt(5))
 <test>:2:14: integer constant `1LL` = 1 (long long)
 <test>:2:18: floating constant `0x1p0` = 1 (double)
 <test>:2:24: integer constant `2j` = 2i (int _Complex)
@@ -31,7 +31,7 @@ Warning: '__COUNTER__' is a GNU extension
 === C89 GNU=true
 Warning: 'binary integer constant' is a C23 extension
 Error: invalid octal integer constant
-Error: invalid integer constant
+Warning: '_BitInt literal suffix' is a C23 extension
 Warning: 'long long integer constant' is a C99 extension
 Warning: 'hexadecimal floating constant' is a C99 extension
 Warning: 'imaginary constant' is a GNU extension
@@ -48,7 +48,7 @@ Warning: '__COUNTER__' is a GNU extension
 <test>:1:14: character constant `'a'` = 97 (int)
 <test>:2:1: integer constant `0b11` = 3 (int)
 <test>:2:6: integer constant `0o7` = 0 (int)
-<test>:2:10: integer constant `8wb` = 8 (int)
+<test>:2:10: integer constant `8wb` = 8 (_BitInt(5))
 <test>:2:14: integer constant `1LL` = 1 (long long)
 <test>:2:18: floating constant `0x1p0` = 1 (double)
 <test>:2:24: integer constant `2j` = 2i (int _Complex)
@@ -59,7 +59,7 @@ Warning: '__COUNTER__' is a GNU extension
 === C95 GNU=false
 Error: invalid binary integer constant
 Error: invalid octal integer constant
-Error: invalid integer constant
+Warning: '_BitInt literal suffix' is a C23 extension
 Warning: 'long long integer constant' is a C99 extension
 Warning: 'hexadecimal floating constant' is a C99 extension
 Warning: 'imaginary constant' is a GNU extension
@@ -73,7 +73,7 @@ Warning: '__COUNTER__' is a GNU extension
 <test>:1:14: character constant `'a'` = 97 (int)
 <test>:2:1: integer constant `0b11` = 3 (int)
 <test>:2:6: integer constant `0o7` = 0 (int)
-<test>:2:10: integer constant `8wb` = 8 (int)
+<test>:2:10: integer constant `8wb` = 8 (_BitInt(5))
 <test>:2:14: integer constant `1LL` = 1 (long long)
 <test>:2:18: floating constant `0x1p0` = 1 (double)
 <test>:2:24: integer constant `2j` = 2i (int _Complex)
@@ -87,7 +87,7 @@ Warning: '__COUNTER__' is a GNU extension
 === C95 GNU=true
 Warning: 'binary integer constant' is a C23 extension
 Error: invalid octal integer constant
-Error: invalid integer constant
+Warning: '_BitInt literal suffix' is a C23 extension
 Warning: 'long long integer constant' is a C99 extension
 Warning: 'hexadecimal floating constant' is a C99 extension
 Warning: 'imaginary constant' is a GNU extension
@@ -102,7 +102,7 @@ Warning: '__COUNTER__' is a GNU extension
 <test>:1:14: character constant `'a'` = 97 (int)
 <test>:2:1: integer constant `0b11` = 3 (int)
 <test>:2:6: integer constant `0o7` = 0 (int)
-<test>:2:10: integer constant `8wb` = 8 (int)
+<test>:2:10: integer constant `8wb` = 8 (_BitInt(5))
 <test>:2:14: integer constant `1LL` = 1 (long long)
 <test>:2:18: floating constant `0x1p0` = 1 (double)
 <test>:2:24: integer constant `2j` = 2i (int _Complex)
@@ -113,7 +113,7 @@ Warning: '__COUNTER__' is a GNU extension
 === C99 GNU=false
 Error: invalid binary integer constant
 Error: invalid octal integer constant
-Error: invalid integer constant
+Warning: '_BitInt literal suffix' is a C23 extension
 Warning: 'imaginary constant' is a GNU extension
 Warning: '$' is a GNU extension
 Warning: '__COUNTER__' is a GNU extension
@@ -125,7 +125,7 @@ Warning: '__COUNTER__' is a GNU extension
 <test>:1:14: character constant `'a'` = 97 (int)
 <test>:2:1: integer constant `0b11` = 3 (int)
 <test>:2:6: integer constant `0o7` = 0 (int)
-<test>:2:10: integer constant `8wb` = 8 (int)
+<test>:2:10: integer constant `8wb` = 8 (_BitInt(5))
 <test>:2:14: integer constant `1LL` = 1 (long long)
 <test>:2:18: floating constant `0x1p0` = 1 (double)
 <test>:2:24: integer constant `2j` = 2i (int _Complex)
@@ -136,7 +136,7 @@ Warning: '__COUNTER__' is a GNU extension
 === C99 GNU=true
 Warning: 'binary integer constant' is a C23 extension
 Error: invalid octal integer constant
-Error: invalid integer constant
+Warning: '_BitInt literal suffix' is a C23 extension
 Warning: 'imaginary constant' is a GNU extension
 Warning: '$' is a GNU extension
 Warning: '__COUNTER__' is a GNU extension
@@ -148,7 +148,7 @@ Warning: '__COUNTER__' is a GNU extension
 <test>:1:14: character constant `'a'` = 97 (int)
 <test>:2:1: integer constant `0b11` = 3 (int)
 <test>:2:6: integer constant `0o7` = 0 (int)
-<test>:2:10: integer constant `8wb` = 8 (int)
+<test>:2:10: integer constant `8wb` = 8 (_BitInt(5))
 <test>:2:14: integer constant `1LL` = 1 (long long)
 <test>:2:18: floating constant `0x1p0` = 1 (double)
 <test>:2:24: integer constant `2j` = 2i (int _Complex)
@@ -159,7 +159,7 @@ Warning: '__COUNTER__' is a GNU extension
 === C11 GNU=false
 Error: invalid binary integer constant
 Error: invalid octal integer constant
-Error: invalid integer constant
+Warning: '_BitInt literal suffix' is a C23 extension
 Warning: 'imaginary constant' is a GNU extension
 Warning: '$' is a GNU extension
 Warning: '__COUNTER__' is a GNU extension
@@ -169,7 +169,7 @@ Warning: '__COUNTER__' is a GNU extension
 <test>:1:14: character constant `'a'` = 97 (int)
 <test>:2:1: integer constant `0b11` = 3 (int)
 <test>:2:6: integer constant `0o7` = 0 (int)
-<test>:2:10: integer constant `8wb` = 8 (int)
+<test>:2:10: integer constant `8wb` = 8 (_BitInt(5))
 <test>:2:14: integer constant `1LL` = 1 (long long)
 <test>:2:18: floating constant `0x1p0` = 1 (double)
 <test>:2:24: integer constant `2j` = 2i (int _Complex)
@@ -180,7 +180,7 @@ Warning: '__COUNTER__' is a GNU extension
 === C11 GNU=true
 Warning: 'binary integer constant' is a C23 extension
 Error: invalid octal integer constant
-Error: invalid integer constant
+Warning: '_BitInt literal suffix' is a C23 extension
 Warning: 'imaginary constant' is a GNU extension
 Warning: '$' is a GNU extension
 Warning: '__COUNTER__' is a GNU extension
@@ -190,7 +190,7 @@ Warning: '__COUNTER__' is a GNU extension
 <test>:1:14: character constant `'a'` = 97 (int)
 <test>:2:1: integer constant `0b11` = 3 (int)
 <test>:2:6: integer constant `0o7` = 0 (int)
-<test>:2:10: integer constant `8wb` = 8 (int)
+<test>:2:10: integer constant `8wb` = 8 (_BitInt(5))
 <test>:2:14: integer constant `1LL` = 1 (long long)
 <test>:2:18: floating constant `0x1p0` = 1 (double)
 <test>:2:24: integer constant `2j` = 2i (int _Complex)
@@ -201,7 +201,7 @@ Warning: '__COUNTER__' is a GNU extension
 === C17 GNU=false
 Error: invalid binary integer constant
 Error: invalid octal integer constant
-Error: invalid integer constant
+Warning: '_BitInt literal suffix' is a C23 extension
 Warning: 'imaginary constant' is a GNU extension
 Warning: '$' is a GNU extension
 Warning: '__COUNTER__' is a GNU extension
@@ -211,7 +211,7 @@ Warning: '__COUNTER__' is a GNU extension
 <test>:1:14: character constant `'a'` = 97 (int)
 <test>:2:1: integer constant `0b11` = 3 (int)
 <test>:2:6: integer constant `0o7` = 0 (int)
-<test>:2:10: integer constant `8wb` = 8 (int)
+<test>:2:10: integer constant `8wb` = 8 (_BitInt(5))
 <test>:2:14: integer constant `1LL` = 1 (long long)
 <test>:2:18: floating constant `0x1p0` = 1 (double)
 <test>:2:24: integer constant `2j` = 2i (int _Complex)
@@ -222,7 +222,7 @@ Warning: '__COUNTER__' is a GNU extension
 === C17 GNU=true
 Warning: 'binary integer constant' is a C23 extension
 Error: invalid octal integer constant
-Error: invalid integer constant
+Warning: '_BitInt literal suffix' is a C23 extension
 Warning: 'imaginary constant' is a GNU extension
 Warning: '$' is a GNU extension
 Warning: '__COUNTER__' is a GNU extension
@@ -232,7 +232,7 @@ Warning: '__COUNTER__' is a GNU extension
 <test>:1:14: character constant `'a'` = 97 (int)
 <test>:2:1: integer constant `0b11` = 3 (int)
 <test>:2:6: integer constant `0o7` = 0 (int)
-<test>:2:10: integer constant `8wb` = 8 (int)
+<test>:2:10: integer constant `8wb` = 8 (_BitInt(5))
 <test>:2:14: integer constant `1LL` = 1 (long long)
 <test>:2:18: floating constant `0x1p0` = 1 (double)
 <test>:2:24: integer constant `2j` = 2i (int _Complex)
