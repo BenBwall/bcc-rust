@@ -591,16 +591,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             left_expression,
             ..
         } = e.kind
-        {
-            if self
+            && self
                 .vector(
                     self.types
                         .non_atomic(self.expression_info(left_expression).ty),
                 )
                 .is_some()
-            {
-                info.vector_role = VectorRole::Element;
-            }
+        {
+            info.vector_role = VectorRole::Element;
         }
         self.note_gcc_addressable_operand(e, &info);
         // Size/alignment and generic controlling operands are unevaluated.
