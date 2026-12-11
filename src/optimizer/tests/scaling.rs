@@ -536,3 +536,57 @@ fn gvn_keeps_no_memory_facts_in_a_function_without_loads() {
 fn gvn_indexes_no_bytes_of_stores_before_a_load_asks_about_them() {
     assert_scales(&wide_stores(20_000, true), &[Pass::Gvn], Pass::Gvn, 0);
 }
+
+/// A query whose answer decides the first of `count` joins, each of which
+/// decides the next: a join's parameter is the answer's constant, its
+/// comparison with that constant is true, and the branch past the call in
+/// its arm passes the parameter on.
+fn joins_decided_in_turn(count: usize) -> String {
+    let mut text =
+        Text::new("function @g(i32) -> i32 external\n\nfunction @f(i32) -> i32 external {\n");
+    text.line(format_args!(
+        "block0(v0: i32):\n    v1 = is_constant v0\n    v2 = zext.i32 v1\n    v3 = iconst.i32 \
+         2\n    v4 = iadd.i32 v2, v3\n    jump block1(v4)"
+    ));
+    text.next = 5;
+    for join in 0..count {
+        let (block, arm, next) = (2 * join + 1, 2 * join + 2, 2 * join + 3);
+        let v = text.values(3);
+        text.line(format_args!(
+            "block{block}(v{v}: i32):\n    v{c} = icmp.i32 eq v{v}, v3\n    brif v{c}, \
+             block{next}(v{v}), block{arm}\nblock{arm}:\n    v{r} = call @g(v{v})\n    jump \
+             block{next}(v{r})",
+            c = v + 1,
+            r = v + 2,
+        ));
+    }
+    let v = text.values(1);
+    text.line(format_args!(
+        "block{}(v{v}: i32):\n    return v{v}\n}}",
+        2 * count + 1
+    ));
+    text.out
+}
+
+/// Closing the queries is not a pass, so the test times it itself. Each
+/// round of the closure decides one more join here; walking the whole
+/// function in each round took 6.2 s for these 2,000 joins.
+#[test]
+fn the_closure_reads_only_what_each_round_changed() {
+    const COUNT: usize = 2000;
+    let arena = Bump::new();
+    let scratch = Bump::new();
+    let mut module = parse(&arena, &joins_decided_in_turn(COUNT));
+    assert_verifies(&module, "the stress function");
+    let start = Instant::now();
+    resolve_constant_queries(&mut module, &scratch);
+    let time = start.elapsed();
+    assert_verifies(&module, "the closed stress function");
+    eprintln!("closing {COUNT} joins took {time:?}");
+    let text = module.to_string();
+    assert!(
+        !text.contains("call @g") && !text.contains("is_constant"),
+        "every join was decided:\n{text}"
+    );
+    assert!(time < BOUND, "closing {COUNT} joins took {time:?}");
+}
