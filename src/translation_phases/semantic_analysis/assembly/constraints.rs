@@ -39,21 +39,6 @@ pub(super) struct Constraint<'c> {
     pub(super) flag:          Option<AsmCondition>,
 }
 
-impl Constraint<'_> {
-    /// Whether this is an empty input alternative, which GCC accepts and
-    /// Clang refuses: it allows no location.
-    pub(super) fn unconstrained(&self) -> bool {
-        self.general == 0
-            && !self.sse
-            && self.other.is_none()
-            && !self.memory
-            && self.immediate.is_none()
-            && self.ranges == 0
-            && self.tied.is_none()
-            && self.flag.is_none()
-    }
-}
-
 /// The output operand an input shares its location with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Tie<'c> {
@@ -70,14 +55,10 @@ pub(super) enum ConstraintFault {
 }
 
 /// Parses `text` as an output (`output`) or input constraint into its
-/// comma-separated alternatives, in `arena`. With `empty_inputs`, as in
-/// GCC, an empty input alternative is one ([`Constraint::unconstrained`]);
-/// Clang refuses one ("invalid input constraint '' in asm"), and both refuse an
-/// empty output.
+/// comma-separated alternatives, in `arena`.
 pub(super) fn parse<'c, 'a>(
     text: &'c str,
     output: bool,
-    empty_inputs: bool,
     arena: &'a Bump,
 ) -> Result<&'a [Constraint<'c>], ConstraintFault> {
     let (role, rest) = if output {
@@ -91,7 +72,7 @@ pub(super) fn parse<'c, 'a>(
     };
     let mut alternatives = ArenaVec::new_in(arena);
     for alternative in rest.split(',') {
-        alternatives.push(parse_alternative(alternative, role, output, empty_inputs)?);
+        alternatives.push(parse_alternative(alternative, role, output)?);
     }
     Ok(alternatives.leak())
 }
@@ -101,7 +82,6 @@ fn parse_alternative(
     text: &str,
     role: AsmRole,
     output: bool,
-    empty_inputs: bool,
 ) -> Result<Constraint<'_>, ConstraintFault> {
     let bytes = text.as_bytes();
     let mut constraint = Constraint {
@@ -162,7 +142,7 @@ fn parse_alternative(
             },
         }
     }
-    if empty && (output || !empty_inputs) {
+    if empty {
         return Err(ConstraintFault::Invalid);
     }
     Ok(constraint)

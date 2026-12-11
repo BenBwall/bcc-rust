@@ -80,34 +80,6 @@ fn real_part_memory_operands_keep_a_scalar_in_memory() {
     );
 }
 
-/// An input with an empty constraint, which GCC takes, is evaluated and
-/// is no operand of the `asm`, so later operands move down by one: GCC
-/// 13.3 calls `g` and prints `%2` as the `x + 10` register.
-#[test]
-fn unconstrained_inputs_are_evaluated_and_dropped() {
-    let configuration = crate::configuration::CompilerConfiguration::default()
-        .with_target(Target::LinuxGnu)
-        .with_compiler_identity(crate::configuration::CompilerIdentity::Gcc);
-    let ir = lower_with(
-        "int g(void); int f(int x) { int out; __asm__(\"movl %2, %0\" : \"=r\"(out) : \"\"(g()), \
-         \"r\"(x + 10)); return out; }",
-        configuration,
-    )
-    .unwrap_or_else(|errors| panic!("{errors:?}"));
-    assert!(ir.contains("call @g()"), "{ir}");
-    let asm: Vec<_> = ir
-        .lines()
-        .filter(|line| line.contains("asm"))
-        .map(str::trim)
-        .collect();
-    assert_eq!(asm.len(), 1, "{ir}");
-    assert!(
-        asm[0].starts_with("asm \"movl $1, $0\" (out \"r\" i32 v")
-            && asm[0].matches("in ").count() == 1,
-        "{ir}"
-    );
-}
-
 /// A whole array is a memory output by its address, and so is an
 /// incomplete one (`extern int a[];`), which GCC and Clang also take.
 #[test]

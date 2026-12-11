@@ -233,23 +233,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             };
             let intel = self.context.configuration.code_options().intel_syntax;
             match template::parse(text, &names, intel, tu) {
-                | Ok(pieces) => {
-                    // GCC prints whatever holds an operand without a
-                    // constraint, or fails ("invalid expression as
-                    // operand"): it has no location to name.
-                    let unplaced = pieces.iter().any(|piece| {
-                        matches!(piece, AsmPiece::Operand { operand, .. }
-                        if operands.get(*operand as usize).is_some_and(|operand| {
-                            operand.kind == AsmOperandKind::Unconstrained
-                        }))
-                    });
-                    if unplaced {
-                        let token = asm.template?;
-                        self.assembly_error(AsmFault::Unconstrained, token.source_vectors, None);
-                        return None;
-                    }
-                    self.size_suffixes(asm, operands, pieces)?
-                },
+                | Ok(pieces) => self.size_suffixes(asm, operands, pieces)?,
                 | Err(fault) => {
                     let token = asm.template?;
                     let fault = match fault {
@@ -380,13 +364,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     ) -> Option<ArenaVec<'s, &'s [Constraint<'tu>]>> {
         let mut parsed = ArenaVec::with_capacity_in(asm.operands.len(), self.scratch);
         let mut valid = true;
-        let empty_inputs = self.context.configuration.compiler_identity().rules() == RuleSet::Gcc;
         for operand in asm.operands {
             let Some(text) = self.assembly_string(operand.constraint) else {
                 valid = false;
                 continue;
             };
-            match constraints::parse(text, operand.output, empty_inputs, self.scratch) {
+            match constraints::parse(text, operand.output, self.scratch) {
                 | Ok(alternatives) => parsed.push(alternatives),
                 | Err(fault) => {
                     let fault = match fault {
@@ -569,8 +552,6 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 }
                 self.output_location(info, constraint)
                     .map_err(at_expression)?
-            } else if constraint.unconstrained() {
-                AsmOperandKind::Unconstrained
             } else if let Some(tie) = constraint.tied {
                 let output = match tie {
                     | Tie::Number(number) => usize::try_from(number).ok().filter(|&n| n < outputs),
@@ -1124,8 +1105,6 @@ pub(crate) enum AsmFault {
     X87Used,
     /// An x87 output shares its register with an input not tied to it.
     X87EarlyClobber,
-    /// The template names an input whose constraint is empty.
-    Unconstrained,
 }
 
 impl AsmFault {
@@ -1158,7 +1137,6 @@ impl AsmFault {
             | Self::X87Outputs | Self::X87Popped | Self::X87Used =>
                 "x87 operands are not the top of the stack",
             | Self::X87EarlyClobber => "output shares an input's x87 register",
-            | Self::Unconstrained => "operand has no location",
         }
     }
 
@@ -1319,11 +1297,6 @@ impl AsmFault {
                 X87Fault::EarlyClobber(0).message(),
                 "GNU x86 Floating-Point asm Operands: an output in the register of an input that \
                  is not tied to it is written '=&t'; an 'f' input then takes another register",
-            ),
-            | Self::Unconstrained => (
-                "asm template names an operand without a constraint",
-                "GNU Constraints for asm Operands: an input with an empty constraint is \
-                 evaluated, but the assembly receives no location for it",
             ),
             | Self::Modifier => (
                 "invalid operand modifier in inline asm string",

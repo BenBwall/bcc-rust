@@ -100,12 +100,9 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
         for operand in facts.operands.iter().rev() {
             let expression = operand.expression;
             match (operand.role, operand.kind) {
-                // The assembly reads and writes a memory operand in place,
-                // and nothing reads an unconstrained one, which is
-                // evaluated for its side effects.
+                // The assembly reads and writes a memory operand in place.
                 | (AsmRole::Output, _)
-                | (AsmRole::Update | AsmRole::Input, AsmOperandKind::Memory)
-                | (AsmRole::Input, AsmOperandKind::Unconstrained) =>
+                | (AsmRole::Update | AsmRole::Input, AsmOperandKind::Memory) =>
                     self.tasks.push(Task::EvaluateRaw(expression)),
                 | (AsmRole::Update, _) => {
                     self.tasks.push(Task::ReadForUpdate(expression));
@@ -201,11 +198,6 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
                     ));
                 }
                 outputs.push((descriptor, value));
-            } else if operand.kind == AsmOperandKind::Unconstrained {
-                // The assembly receives nothing of it, and the template
-                // names it nowhere (`llvm_template` renumbers the rest).
-                _ = next()?;
-                prints.push(None);
             } else {
                 let item = match operand.kind {
                     | AsmOperandKind::Immediate { symbolic: false } => None,
@@ -666,11 +658,6 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
             },
             | AsmOperandKind::Flag(_) =>
                 return Err(LoweringError::missing("a flag operand is an input", source)),
-            | AsmOperandKind::Unconstrained =>
-                return Err(LoweringError::missing(
-                    "an unconstrained asm input has no location",
-                    source,
-                )),
         };
         Ok((descriptor, value, print))
     }
@@ -1033,9 +1020,8 @@ fn clobbers(facts: &AsmFacts<'_>) -> AsmClobbers {
 
 /// The template in LLVM's syntax. GCC numbers operands as the IR orders
 /// them, except that an `asm goto` selector follows the `outputs` written
-/// outputs, so later operands move up by one, and that an input without a
-/// constraint is no IR operand, so later ones move down by one. Goto
-/// labels become local stubs appended after the template.
+/// outputs, so later operands move up by one. Goto labels become local
+/// stubs appended after the template.
 fn llvm_template<'s>(
     facts: &AsmFacts<'_>,
     prints: &[Option<Type>],
@@ -1047,17 +1033,10 @@ fn llvm_template<'s>(
     let mut text = ArenaString::new_in(scratch);
     let operand = |index: u32| {
         let index = index as usize;
-        let dropped = facts
-            .operands
-            .get(..index)
-            .unwrap_or(facts.operands)
-            .iter()
-            .filter(|operand| operand.kind == AsmOperandKind::Unconstrained)
-            .count();
         if selector.is_some() && index >= outputs {
-            index + 1 - dropped
+            index + 1
         } else {
-            index - dropped
+            index
         }
     };
     for piece in facts.template {

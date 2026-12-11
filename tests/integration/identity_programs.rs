@@ -253,15 +253,6 @@ mod tests {
         matches_the_claimed_compiler("expect_constants.c");
     }
 
-    /// GCC's empty input constraints (`__asm__ ("" : : "" (dummy))`, as
-    /// in `gcc.dg/torture/stackalign/builtin-return-1.c`): the operand is
-    /// evaluated, side effects included, and passed nowhere. Clang refuses
-    /// them, so the GCC identity alone.
-    #[test]
-    fn empty_asm_constraints_match_gcc() {
-        matches_gcc_with("empty_asm_constraints.c", &[]);
-    }
-
     /// GCC's and Clang's library aliases (`__builtin_strcat`,
     /// `__builtin_mempcpy`, `__builtin_bcopy`, ...), carry, aligned
     /// `alloca`, complex-part and `_Float16`/`__float128` sign builtins,
