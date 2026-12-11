@@ -32,6 +32,7 @@ use crate::{
         FuncId,
         InstData,
         SigId,
+        SlotScope,
         StackSlot,
         StackSlotData,
         Type,
@@ -76,6 +77,14 @@ pub(super) struct Draft<'s> {
     pub(super) locating: bool,
     /// Where the function keeps its described variables, in draft values.
     pub(super) declared: ArenaVec<'s, DeclaredVariable>,
+    /// The scopes opened so far where the slots' scopes are recorded
+    /// ([`Self::record_scopes`]), the function's own first: for each, one
+    /// past the last scope opened inside it, once it has closed.
+    scope_ends:          ArenaVec<'s, u32>,
+    /// The scope being lowered.
+    scope:               u32,
+    /// The slots that hold variables, each with its variable's scope.
+    scoped_slots:        ArenaVec<'s, (StackSlot, u32)>,
 }
 
 /// A scalar local whose value lives in SSA values rather than memory.
@@ -558,6 +567,56 @@ impl<'s> Draft<'s> {
         slot
     }
 
+    /// Starts recording where each variable's slot is in scope
+    /// ([`SlotScope`]), from the function's own scope.
+    pub(super) fn record_scopes(&mut self) {
+        if self.scope_ends.is_empty() {
+            self.scope_ends.push(u32::MAX);
+        }
+    }
+
+    /// Opens a block's scope inside the current one, which is returned for
+    /// [`Self::close_scope`]; `None` when scopes are not recorded.
+    pub(super) fn open_scope(&mut self) -> Option<u32> {
+        let scope = u32::try_from(self.scope_ends.len()).ok()?;
+        if scope == 0 {
+            return None;
+        }
+        self.scope_ends.push(u32::MAX);
+        Some(core::mem::replace(&mut self.scope, scope))
+    }
+
+    /// Closes the current scope and returns to `parent`.
+    pub(super) fn close_scope(&mut self, parent: u32) {
+        self.scope_ends[self.scope as usize] =
+            u32::try_from(self.scope_ends.len()).unwrap_or(u32::MAX);
+        self.scope = parent;
+    }
+
+    /// Records that `slot` holds a variable of the current scope.
+    pub(super) fn keep_in_scope(&mut self, slot: StackSlot) {
+        if !self.scope_ends.is_empty() {
+            self.scoped_slots.push((slot, self.scope));
+        }
+    }
+
+    /// How many scopes were recorded, and each variable's slot with its
+    /// scope.
+    pub(super) fn slot_scopes(&self) -> (u32, impl Iterator<Item = (StackSlot, SlotScope)> + '_) {
+        let extent = u32::try_from(self.scope_ends.len()).unwrap_or(u32::MAX);
+        let scopes = self.scoped_slots.iter().map(move |&(slot, scope)| {
+            (
+                slot,
+                SlotScope {
+                    depth: 0,
+                    open:  scope,
+                    close: self.scope_ends[scope as usize].min(extent),
+                },
+            )
+        });
+        (extent, scopes)
+    }
+
     fn new_value(&mut self, ty: Type, def: Def) -> Value {
         let value = Value::new(self.values.len());
         self.values.push(DraftValue {
@@ -645,6 +704,9 @@ impl<'s> Draft<'s> {
             location: None,
             locating: false,
             declared: ArenaVec::new_in(scratch),
+            scope_ends: ArenaVec::new_in(scratch),
+            scope: 0,
+            scoped_slots: ArenaVec::new_in(scratch),
         };
         let entry = draft.create_block(params);
         draft.blocks[entry.index()].sealed = true;

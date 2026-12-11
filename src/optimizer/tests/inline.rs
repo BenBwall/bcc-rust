@@ -657,6 +657,47 @@ fn deep_call_graph_uses_an_explicit_stack() {
     assert!(!output.contains("call @"));
 }
 
+/// A block's calls are expanded in one pass over its instructions: `n`
+/// calls cost `n` copies of the callee, not `n` copies of what follows each
+/// call too, which took 11 s and 740 MiB for 16,384 calls where it now
+/// takes a tenth of the time. Four times the calls may take eight times as
+/// long; the square would be sixteen.
+#[test]
+fn expanding_the_calls_of_one_block_is_linear() {
+    let time = |calls: usize| {
+        let mut text =
+            String::from(
+                "function @add(i32, i32) -> i32 internal alwaysinline {\nblock0(v0: i32, v1: \
+                 i32):\n    v2 = iadd.i32 v0, v1\n    return v2\n}\n\nfunction @main(i32, i32) -> \
+                 i32 external {\nblock0(v0: i32, v1: i32):\n",
+            );
+        for call in 0..calls {
+            let last = if call == 0 { 0 } else { call + 1 };
+            writeln!(text, "    v{} = call @add(v{last}, v1)", call + 2).unwrap();
+        }
+        writeln!(text, "    return v{}\n}}", calls + 1).unwrap();
+        let arena = Bump::new();
+        let scratch = Bump::new();
+        let mut module = parse(&arena, &text);
+        let options = OptimizerOptions {
+            verify_each: false,
+            ..only(&[Pass::Inline])
+        };
+        let start = Instant::now();
+        let report = optimize(&mut module, &options, &scratch);
+        let elapsed = start.elapsed();
+        assert_eq!(report.stats(Pass::Inline).changes, calls as u64);
+        assert!(!module.to_string().contains("call @add"));
+        elapsed
+    };
+    let (few, many) = (time(6_000), time(24_000));
+    eprintln!("6,000 calls: {few:?}; 24,000 calls: {many:?}");
+    assert!(
+        many < 8 * few + std::time::Duration::from_millis(250),
+        "24,000 calls took {many:?} and 6,000 took {few:?}"
+    );
+}
+
 /// GCC never copies a function that reads its own incoming registers
 /// (`apply_args`), makes an untyped call (`apply`) or returns through
 /// `apply_return` into another, and nor does the inliner; their direct

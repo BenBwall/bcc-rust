@@ -129,9 +129,10 @@ source of truth for the convention stays in `src/abi`.
 
 One difference is deliberate: the LLVM back end receives the private copies
 of inline-only definitions (`inline_copy_of`) and lets LLVM's always-inliner
-choose between each copy and its external definition, while the native back
-end receives a module in which the middle end has already made those choices
-(`optimizer/always_inline.rs`, #109). Every call that remains names the
+choose between each copy and its external definition, and expand the
+internal `always_inline` functions, while the native back end receives a
+module in which the middle end has already made those choices and
+expansions (`optimizer/always_inline.rs`, #109). Every call that remains names the
 external function, so a recursive `__forceinline` function calls the external
 definition, as LLVM and Clang do at O0. See `middle-end.md`, "Inputs".
 
@@ -764,7 +765,12 @@ aligned, except within the prolog"). Every call is made at that alignment.
   a slot whose address escapes keeps its own offset for the whole function,
   which covers the block its object lives in (C99 §6.2.4p5). A function
   that calls one that returns twice shares neither kind: a value live across
-  `setjmp` may be dead on the path to the `longjmp` that resumes it. In
+  `setjmp` may be dead on the path to the `longjmp` that resumes it. Where
+  the locals live in memory for a debugger (`--stack-locals`, which does not
+  depend on `-g`), two variables' slots are shared only if their scopes are
+  disjoint too (`ir::SlotScope`), as GCC shares those of sibling blocks at
+  `-O0`: each variable's entry places it in its slot wherever it is in
+  scope. In
   CPython 3.12's `_PyEval_EvalFrameDefault`, one function with a case per
   opcode, sharing takes the frame from 5448 bytes to 344 (LLVM's: 328).
 - **System V red zone.** A leaf function may use the 128 bytes below `%rsp`
@@ -1144,10 +1150,22 @@ and each run of one scope's code begin and end. After the globals it writes
 the entries (`DW_TAG_compile_unit`, the types, globals, subprograms, lexical
 blocks bounded by their runs, and variables) as data directives in
 `.debug_info` and `.debug_abbrev`, with `.debug_rnglists` for a block of
-several runs. The frame base is `DW_OP_call_frame_cfa`, which the `.cfi_*`
+several runs. A run's scope is a scope instance: the scope of its location
+and the call that location was inlined for, so the runs also bound each copy
+of an inlined call, which is a `DW_TAG_inlined_subroutine` under the scope of
+its call with the copy's variables and blocks inside it, and names the
+abstract instance of its function (`DW_AT_inline`, DWARF 5 §3.3.8). Each run
+adds its range to its instance and the instances around it, so describing a
+function costs its runs times their nesting, however many calls were
+expanded into it. The frame base is `DW_OP_call_frame_cfa`, which the `.cfi_*`
 directives already define however `%rsp` moves, and a variable in a stack
 slot is at `DW_OP_fbreg`, its slot's offset from that address, which holds for
-the whole function. A variable kept in registers has no location (the
+the whole function (`Frame::slot_from_cfa`: a frame whose stack moves
+addresses the slot from `%rbp`, which a linked frame sets 16 bytes below
+that address). Where the locals live in memory for a debugger
+(`--stack-locals`), a slot is shared only by variables never in scope
+together, so that offset is the variable's alone wherever a debugger shows
+it. A variable kept in registers has no location (the
 allocator's per-range locations are not followed), so at `-O1` and above most
 read as optimized out. The direct encoder turns `.file` and `.loc` into
 `.debug_line` and `.debug_line_str` as MC does (`object/line_table.rs`), byte

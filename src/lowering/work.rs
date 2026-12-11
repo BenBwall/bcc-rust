@@ -61,6 +61,9 @@ pub(super) enum Task<'tu> {
 
     /// Leave a block's debug scope for the one around it.
     RestoreDebugScope(crate::ir::DebugScope),
+    /// Close a block's scope for the variables' slots and return to this
+    /// one around it.
+    CloseSlotScope(u32),
     /// Enter `block`: it is sealed if all its predecessors are known.
     Enter {
         block: Block,

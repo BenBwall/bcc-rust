@@ -24,6 +24,7 @@ use crate::{
         Module,
         Opcode,
         StackSlot,
+        Type,
         Value,
         VariablePlace,
     },
@@ -51,16 +52,18 @@ pub(super) fn run(
     let mut size = original_size;
     let mut sites = ArenaVec::new_in(draft.scratch);
     for block in draft.alive_blocks() {
-        for &inst in &draft.block(block).insts {
+        for (position, &inst) in draft.block(block).insts.iter().enumerate() {
             if !draft.is_removed(inst)
                 && let InstData::Call { func, .. } = *draft.inst(inst)
             {
-                sites.push((inst, func));
+                sites.push((block, position, inst, func));
             }
         }
     }
-    let mut changed = false;
-    for (call, func) in sites {
+    // The choices read only the sizes, so they are all made before the
+    // first expansion, which lets each block be split in one pass.
+    let mut chosen = ArenaVec::new_in(draft.scratch);
+    for (block, position, call, func) in sites {
         if graph.recursive[func.index()] || graph.unsafe_frame[func.index()] {
             continue;
         }
@@ -113,25 +116,20 @@ pub(super) fn run(
         {
             continue;
         }
-        let location = draft.alive_blocks().find_map(|block| {
-            draft
-                .block(block)
-                .insts
-                .iter()
-                .position(|&inst| inst == call)
-                .map(|position| (block, position))
-        });
-        let Some((block, position)) = location else {
-            continue;
-        };
         if !report.allow() {
             break;
         }
-        _ = expand(draft, body, block, position, call);
+        chosen.push(Site {
+            block,
+            position,
+            call,
+            body,
+            own_stack: false,
+        });
         size = grown;
-        changed = true;
     }
-    changed
+    expand_sites(draft, &chosen);
+    !chosen.is_empty()
 }
 
 // Small leaves are always worthwhile within the caller budget. Larger
@@ -157,134 +155,240 @@ fn live_size(draft: &Draft<'_, '_>) -> usize {
         .sum()
 }
 
-/// Splits the call's block, reserves all copied definitions before remapping
-/// operands (layout need not be dominance order), and joins every return.
-/// Returns the block that continues after the call.
-pub(super) fn expand(
-    draft: &mut Draft<'_, '_>,
-    body: &Body<'_>,
-    block: Block,
-    position: usize,
-    call: Inst,
-) -> Block {
-    let scratch = draft.scratch;
-    let call_location = draft.location(call);
-    let InstData::Call { args, .. } = *draft.inst(call) else {
-        unreachable!()
-    };
-    let arguments = scratch.alloc_slice_fill_iter(
-        draft
-            .call_operands(call, args)
-            .iter()
-            .map(|&arg| draft.resolve(arg)),
-    );
-    let continuation = draft.add_block();
-    if let Some(result) = draft.inst_result(call) {
-        let param = draft.add_block_param(continuation, draft.value_type(result));
-        draft.replace(result, param);
-    }
-    let mut suffix = ArenaVec::new_in(scratch);
-    suffix.extend_from_slice(&draft.block(block).insts[position + 1..]);
-    draft.block_mut(continuation).insts = suffix;
-    draft.block_mut(continuation).term =
-        std::mem::replace(&mut draft.block_mut(block).term, Term::Unreachable);
-    draft.block_mut(continuation).term_location = draft.block(block).term_location;
-    draft.block_mut(block).insts.truncate(position);
-    draft.remove_inst(call);
+/// A call to expand: `call` is instruction `position` of `block`, counted
+/// before any expansion, and `body` is its callee's.
+pub(super) struct Site<'b> {
+    pub(super) block:     Block,
+    pub(super) position:  usize,
+    pub(super) call:      Inst,
+    pub(super) body:      &'b Body<'b>,
+    /// Whether the copy releases the stack it allocates where the call
+    /// would have returned: a stack save before it and a restore after.
+    pub(super) own_stack: bool,
+}
 
-    let mut slots = ArenaVec::new_in(scratch);
-    for (_, data) in body.stack_slots() {
-        slots.push(draft.add_stack_slot(data));
-    }
-    let mut blocks = ArenaVec::new_in(scratch);
-    for _ in body.blocks() {
-        blocks.push(draft.add_block());
-    }
-    let mut values = ArenaVec::new_in(scratch);
-    values.resize(body.value_count(), None);
-    let entry = body.entry_block().expect("verified callee has an entry");
-    for (&param, &arg) in body.block_params(entry).iter().zip(arguments.iter()) {
-        values[param.index()] = Some(arg);
-    }
-    let mut instructions = ArenaVec::new_in(scratch);
-    instructions.resize(body.inst_count(), None);
-    for old_block in body.blocks() {
-        let new_block = blocks[old_block.index()];
-        if old_block != entry {
-            for &param in body.block_params(old_block) {
-                values[param.index()] =
-                    Some(draft.add_block_param(new_block, body.value_type(param)));
+/// Expands `sites`, which hold each block's calls together and in program
+/// order. A block with several is split in one pass over its instructions
+/// ([`Splitting`]), so the cost is linear in the block and the copies.
+pub(super) fn expand_sites(draft: &mut Draft<'_, '_>, sites: &[Site<'_>]) {
+    let mut open: Option<(Block, Splitting<'_>)> = None;
+    for site in sites {
+        if open.as_ref().is_none_or(|&(block, _)| block != site.block) {
+            if let Some((_, splitting)) = open.take() {
+                splitting.finish(draft);
             }
+            open = Some((site.block, Splitting::begin(draft, site.block)));
         }
-        for &old in body.block_insts(old_block) {
-            if body.inst(old).is_terminator() {
-                continue;
-            }
-            let result_type = body.inst_result(old).map(|value| body.value_type(value));
-            let index = draft.block(new_block).insts.len();
-            let result = draft.add_inst(new_block, index, *body.inst(old), result_type);
-            let new_inst = draft.block(new_block).insts[index];
-            let location = draft.inlined_location(body.inst_location(old), call_location);
-            draft.set_location(new_inst, location);
-            instructions[old.index()] = Some(new_inst);
-            if let Some(value) = body.inst_result(old) {
-                values[value.index()] = result;
-            }
+        if let Some((_, splitting)) = &mut open {
+            splitting.expand(draft, site);
         }
     }
-    for declared in body.declared_variables() {
-        let place = match declared.place {
-            | VariablePlace::Slot(slot) => Some(VariablePlace::Slot(slots[slot.index()])),
-            | VariablePlace::Address(value) => values[value.index()].map(VariablePlace::Address),
+    if let Some((_, splitting)) = open {
+        splitting.finish(draft);
+    }
+}
+
+/// A block being split at its calls, first to last. Its instructions are
+/// taken out once; each expansion gives the block that ends at the call the
+/// instructions since the call before, and the rest wait here for the next
+/// call or [`Self::finish`], so none is copied more than once. Copying the
+/// whole remainder into each continuation made a block of `n` calls cost
+/// `n` squared in time and scratch memory.
+struct Splitting<'s> {
+    /// The block that takes the instructions up to the next call: the
+    /// original block, then the continuation of the last expansion.
+    current: Block,
+    /// The original block's instructions.
+    insts:   ArenaVec<'s, Inst>,
+    /// How many of them have been placed or expanded.
+    placed:  usize,
+}
+
+impl<'s> Splitting<'s> {
+    fn begin(draft: &mut Draft<'_, 's>, block: Block) -> Self {
+        let scratch = draft.scratch;
+        let insts = std::mem::replace(&mut draft.block_mut(block).insts, ArenaVec::new_in(scratch));
+        Self {
+            current: block,
+            insts,
+            placed: 0,
+        }
+    }
+
+    /// Gives the last continuation the instructions after the last call.
+    fn finish(self, draft: &mut Draft<'_, 's>) {
+        draft
+            .block_mut(self.current)
+            .insts
+            .extend_from_slice(&self.insts[self.placed..]);
+    }
+
+    /// Ends the current block at the site's call, reserves all copied
+    /// definitions before remapping operands (layout need not be dominance
+    /// order), and joins every return in a continuation, which takes the
+    /// block's terminator and becomes the current block.
+    fn expand(&mut self, draft: &mut Draft<'_, 's>, site: &Site<'_>) {
+        let scratch = draft.scratch;
+        let (block, body, call) = (self.current, site.body, site.call);
+        draft
+            .block_mut(block)
+            .insts
+            .extend_from_slice(&self.insts[self.placed..site.position]);
+        self.placed = site.position + 1;
+        let call_location = draft.location(call);
+        let InstData::Call { args, .. } = *draft.inst(call) else {
+            unreachable!()
         };
-        if let Some(place) = place
-            && let Some(location) = draft.inlined_location(Some(declared.location), call_location)
-        {
-            draft.add_variable(DeclaredVariable {
-                variable: declared.variable,
-                place,
-                location,
-            });
+        let arguments = scratch.alloc_slice_fill_iter(
+            draft
+                .call_operands(call, args)
+                .iter()
+                .map(|&arg| draft.resolve(arg)),
+        );
+        // The callee's dynamic allocations are released where the call
+        // would have returned, so a call in a loop does not grow the stack
+        // (LLVM's `InlineFunction` inserts `stacksave`/`stackrestore`).
+        // C99: §6.2.4p6, p. 32; PDF p. 44.
+        let save = site.own_stack.then(|| {
+            let position = draft.block(block).insts.len();
+            let save = draft.add_inst(
+                block,
+                position,
+                InstData::Nullary {
+                    opcode: Opcode::StackSave,
+                    ty:     Type::Ptr,
+                },
+                Some(Type::Ptr),
+            );
+            let inst = draft.block(block).insts[position];
+            draft.set_location(inst, call_location);
+            save.expect("a stack save has a result")
+        });
+        let continuation = draft.add_block();
+        if let Some(result) = draft.inst_result(call) {
+            let param = draft.add_block_param(continuation, draft.value_type(result));
+            draft.replace(result, param);
         }
-    }
-    let map = |value: Value| values[value.index()].expect("every callee definition was reserved");
-    for old_block in body.blocks() {
-        for &old in body.block_insts(old_block) {
-            if let Some(new_inst) = instructions[old.index()] {
-                let data = remap_inst(*body.inst(old), &map, &slots);
-                draft.replace_inst(new_inst, data);
-                if let Some(id) = body.call_diagnostic(old) {
-                    draft.set_call_diagnostic(new_inst, id);
+        draft.block_mut(continuation).term =
+            std::mem::replace(&mut draft.block_mut(block).term, Term::Unreachable);
+        draft.block_mut(continuation).term_location = draft.block(block).term_location;
+        draft.remove_inst(call);
+        if let Some(save) = save {
+            // Before the code that follows the call, at its location.
+            let location = self
+                .insts
+                .get(self.placed)
+                .map_or(draft.block(continuation).term_location, |&next| {
+                    draft.location(next)
+                });
+            _ = draft.add_inst(
+                continuation,
+                0,
+                InstData::Unary {
+                    opcode: Opcode::StackRestore,
+                    ty:     Type::Ptr,
+                    arg:    save,
+                },
+                None,
+            );
+            let inst = draft.block(continuation).insts[0];
+            draft.set_location(inst, location);
+        }
+        self.current = continuation;
+
+        let slots = draft.add_inlined_slots(body);
+        let mut blocks = ArenaVec::new_in(scratch);
+        for _ in body.blocks() {
+            blocks.push(draft.add_block());
+        }
+        let mut values = ArenaVec::new_in(scratch);
+        values.resize(body.value_count(), None);
+        let entry = body.entry_block().expect("verified callee has an entry");
+        for (&param, &arg) in body.block_params(entry).iter().zip(arguments.iter()) {
+            values[param.index()] = Some(arg);
+        }
+        let mut instructions = ArenaVec::new_in(scratch);
+        instructions.resize(body.inst_count(), None);
+        for old_block in body.blocks() {
+            let new_block = blocks[old_block.index()];
+            if old_block != entry {
+                for &param in body.block_params(old_block) {
+                    values[param.index()] =
+                        Some(draft.add_block_param(new_block, body.value_type(param)));
                 }
-                if let Some(bits) = body.const_bits(body.inst(old)) {
-                    draft.set_const_bits(new_inst, bits);
+            }
+            for &old in body.block_insts(old_block) {
+                if body.inst(old).is_terminator() {
+                    continue;
                 }
-                if let InstData::Atomic { args, .. }
-                | InstData::Call { args, .. }
-                | InstData::CallIndirect { args, .. }
-                | InstData::InlineAsm { args, .. }
-                | InstData::Intrinsic { args, .. } = data
-                {
-                    let mapped = scratch
-                        .alloc_slice_fill_iter(body.value_list(args).iter().map(|&v| map(v)));
-                    draft.set_call_args(new_inst, mapped);
+                let result_type = body.inst_result(old).map(|value| body.value_type(value));
+                let index = draft.block(new_block).insts.len();
+                let result = draft.add_inst(new_block, index, *body.inst(old), result_type);
+                let new_inst = draft.block(new_block).insts[index];
+                let location = draft.inlined_location(body.inst_location(old), call_location);
+                draft.set_location(new_inst, location);
+                instructions[old.index()] = Some(new_inst);
+                if let Some(value) = body.inst_result(old) {
+                    values[value.index()] = result;
                 }
             }
         }
-        let old_term = body
-            .terminator(old_block)
-            .expect("verified callee has terminators");
-        draft.block_mut(blocks[old_block.index()]).term =
-            remap_term(body, old_term, &blocks, &map, continuation, scratch);
-        draft.block_mut(blocks[old_block.index()]).term_location =
-            draft.inlined_location(body.inst_location(old_term), call_location);
+        for declared in body.declared_variables() {
+            let place = match declared.place {
+                | VariablePlace::Slot(slot) => Some(VariablePlace::Slot(slots[slot.index()])),
+                | VariablePlace::Address(value) =>
+                    values[value.index()].map(VariablePlace::Address),
+            };
+            if let Some(place) = place
+                && let Some(location) =
+                    draft.inlined_location(Some(declared.location), call_location)
+            {
+                draft.add_variable(DeclaredVariable {
+                    variable: declared.variable,
+                    place,
+                    location,
+                });
+            }
+        }
+        let map =
+            |value: Value| values[value.index()].expect("every callee definition was reserved");
+        for old_block in body.blocks() {
+            for &old in body.block_insts(old_block) {
+                if let Some(new_inst) = instructions[old.index()] {
+                    let data = remap_inst(*body.inst(old), &map, &slots);
+                    draft.replace_inst(new_inst, data);
+                    if let Some(id) = body.call_diagnostic(old) {
+                        draft.set_call_diagnostic(new_inst, id);
+                    }
+                    if let Some(bits) = body.const_bits(body.inst(old)) {
+                        draft.set_const_bits(new_inst, bits);
+                    }
+                    if let InstData::Atomic { args, .. }
+                    | InstData::Call { args, .. }
+                    | InstData::CallIndirect { args, .. }
+                    | InstData::InlineAsm { args, .. }
+                    | InstData::Intrinsic { args, .. } = data
+                    {
+                        let mapped = scratch
+                            .alloc_slice_fill_iter(body.value_list(args).iter().map(|&v| map(v)));
+                        draft.set_call_args(new_inst, mapped);
+                    }
+                }
+            }
+            let old_term = body
+                .terminator(old_block)
+                .expect("verified callee has terminators");
+            draft.block_mut(blocks[old_block.index()]).term =
+                remap_term(body, old_term, &blocks, &map, continuation, scratch);
+            draft.block_mut(blocks[old_block.index()]).term_location =
+                draft.inlined_location(body.inst_location(old_term), call_location);
+        }
+        draft.block_mut(block).term = Term::Jump(Edge {
+            target: blocks[entry.index()],
+            args:   ArenaVec::new_in(scratch),
+        });
+        draft.block_mut(block).term_location = call_location;
     }
-    draft.block_mut(block).term = Term::Jump(Edge {
-        target: blocks[entry.index()],
-        args:   ArenaVec::new_in(scratch),
-    });
-    draft.block_mut(block).term_location = call_location;
-    continuation
 }
 
 fn remap_inst(mut data: InstData, map: &impl Fn(Value) -> Value, slots: &[StackSlot]) -> InstData {

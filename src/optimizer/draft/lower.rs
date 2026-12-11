@@ -20,6 +20,7 @@ use crate::{
         InstData,
         Module,
         Opcode,
+        SlotScope,
         StackSlot,
         Type,
         Value,
@@ -57,11 +58,18 @@ impl<'s> Draft<'_, 's> {
         for index in 0..self.stack_slot_count() {
             let slot = StackSlot::new(index);
             let data = self.stack_slot(slot);
-            numbering.slots.push(
-                (!self.is_stack_slot_removed(slot))
-                    .then(|| builder.create_stack_slot(data.size, data.align)),
-            );
+            numbering
+                .slots
+                .push((!self.is_stack_slot_removed(slot)).then(|| {
+                    let new = builder.create_stack_slot(data.size, data.align);
+                    let scope = self.slot_scope(slot);
+                    if scope != SlotScope::TEMPORARY {
+                        builder.set_slot_scope(new, scope);
+                    }
+                    new
+                }));
         }
+        builder.set_scope_extent(self.scope_extent());
         numbering.blocks.resize(self.blocks.len(), None);
         numbering.values.resize(self.value_count(), None);
         for block in self.alive_blocks() {
