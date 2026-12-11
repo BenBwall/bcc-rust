@@ -100,9 +100,12 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
         for operand in facts.operands.iter().rev() {
             let expression = operand.expression;
             match (operand.role, operand.kind) {
-                // The assembly reads and writes a memory operand in place.
+                // The assembly reads and writes a memory operand in place,
+                // and nothing reads an unconstrained one, which is
+                // evaluated for its side effects.
                 | (AsmRole::Output, _)
-                | (AsmRole::Update | AsmRole::Input, AsmOperandKind::Memory) =>
+                | (AsmRole::Update | AsmRole::Input, AsmOperandKind::Memory)
+                | (AsmRole::Input, AsmOperandKind::Unconstrained) =>
                     self.tasks.push(Task::EvaluateRaw(expression)),
                 | (AsmRole::Update, _) => {
                     self.tasks.push(Task::ReadForUpdate(expression));
@@ -111,9 +114,6 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
                 // The retained constant is the value; an integer constant
                 // expression has no side effects to evaluate (§6.6p3).
                 | (AsmRole::Input, AsmOperandKind::Immediate { symbolic: false }) => {},
-                // Evaluated for its side effects; nothing reads it.
-                | (AsmRole::Input, AsmOperandKind::Unconstrained) =>
-                    self.tasks.push(Task::EvaluateRaw(expression)),
                 | (AsmRole::Input, _) => self.tasks.push(Task::Evaluate(expression)),
             }
         }

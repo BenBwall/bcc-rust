@@ -569,7 +569,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 }
                 self.output_location(info, constraint)
                     .map_err(at_expression)?
-            } else if constraint.unconstrained {
+            } else if constraint.unconstrained() {
                 AsmOperandKind::Unconstrained
             } else if let Some(tie) = constraint.tied {
                 let output = match tie {

@@ -37,9 +37,21 @@ pub(super) struct Constraint<'c> {
     pub(super) ranges:        u16,
     pub(super) tied:          Option<Tie<'c>>,
     pub(super) flag:          Option<AsmCondition>,
-    /// An empty input alternative, which GCC accepts and Clang refuses:
-    /// the operand allows no location.
-    pub(super) unconstrained: bool,
+}
+
+impl Constraint<'_> {
+    /// Whether this is an empty input alternative, which GCC accepts and
+    /// Clang refuses: it allows no location.
+    pub(super) fn unconstrained(&self) -> bool {
+        self.general == 0
+            && !self.sse
+            && self.other.is_none()
+            && !self.memory
+            && self.immediate.is_none()
+            && self.ranges == 0
+            && self.tied.is_none()
+            && self.flag.is_none()
+    }
 }
 
 /// The output operand an input shares its location with.
@@ -59,8 +71,8 @@ pub(super) enum ConstraintFault {
 
 /// Parses `text` as an output (`output`) or input constraint into its
 /// comma-separated alternatives, in `arena`. With `empty_inputs`, as in
-/// GCC, an empty input alternative is [`Constraint::unconstrained`]; Clang
-/// refuses one ("invalid input constraint '' in asm"), and both refuse an
+/// GCC, an empty input alternative is one ([`Constraint::unconstrained`]);
+/// Clang refuses one ("invalid input constraint '' in asm"), and both refuse an
 /// empty output.
 pub(super) fn parse<'c, 'a>(
     text: &'c str,
@@ -150,11 +162,8 @@ fn parse_alternative(
             },
         }
     }
-    if empty {
-        if output || !empty_inputs {
-            return Err(ConstraintFault::Invalid);
-        }
-        constraint.unconstrained = true;
+    if empty && (output || !empty_inputs) {
+        return Err(ConstraintFault::Invalid);
     }
     Ok(constraint)
 }
