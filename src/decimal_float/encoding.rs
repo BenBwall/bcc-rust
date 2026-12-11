@@ -20,6 +20,7 @@ use super::{
         Discarded,
         Environment,
         Flags,
+        Rounding,
     },
     natural::Natural,
 };
@@ -337,7 +338,7 @@ impl Decimal {
                     digits - precision,
                     inexact,
                     negative,
-                    environment,
+                    environment.rounding,
                 ));
         let drop = if coefficient.is_zero() {
             0
@@ -416,7 +417,7 @@ impl Decimal {
         drop: i64,
         inexact: bool,
         negative: bool,
-        environment: &Environment,
+        rounding: Rounding,
     ) -> bool {
         let rest = coefficient.div_pow10((drop - 1) as u32) || inexact;
         let digit = coefficient.div_small(10);
@@ -424,7 +425,7 @@ impl Decimal {
         let mut nines = coefficient;
         nines.add_small(1);
         nines.digits() > kept
-            && environment.rounding.increments(
+            && rounding.increments(
                 negative,
                 Discarded::from_digit(digit, rest),
                 coefficient.is_odd(),
