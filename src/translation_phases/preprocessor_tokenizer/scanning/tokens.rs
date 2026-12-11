@@ -416,8 +416,10 @@ impl Lexer<'_, '_, '_, '_> {
 /// Clang only where the number looks like a hexadecimal constant (`0x` and
 /// no `_`). The letter must be one the grammar's `pp-number e sign` rule
 /// reads: not the `nondigit` of a C23 digit separator's `' nondigit`, so
-/// `0x0'e-0xe` is `0x0'e`, `-`, `0xe`, as GCC and Clang lex it, and not a
-/// digit of a universal character name.
+/// `0x0'e-0xe` is `0x0'e`, `-`, `0xe`, as GCC and Clang lex it. Under
+/// Clang's rules it is not the last digit of a universal character name
+/// either, as Clang lexes `1\u00cE+1` as `1\u00cE`, `+`, `1`; GCC looks at
+/// the spelling's last byte, so it is one pp-number there.
 /// C99: §6.4.8p1, p. 65; PDF p. 77; C23: §6.4.8p1, p. 70; PDF p. 83; C90
 /// §6.1.8 has only `e+`, `e-`, `E+` and `E-`.
 pub(crate) fn sign_continues(configuration: &CompilerConfiguration, number: &[u8]) -> bool {
@@ -431,7 +433,8 @@ pub(crate) fn sign_continues(configuration: &CompilerConfiguration, number: &[u8
                 .iter()
                 .all(u8::is_ascii_hexdigit)
     };
-    if *before == b'\'' || universal(6, b'u') || universal(10, b'U') {
+    let clang = configuration.compiler_identity().rules() == RuleSet::Clang;
+    if *before == b'\'' || (clang && (universal(6, b'u') || universal(10, b'U'))) {
         return false;
     }
     match last {

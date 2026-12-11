@@ -949,7 +949,7 @@ fn digit_separators_follow_the_pp_number_grammar() {
 /// `0x0'e ## -` is no preprocessing token, as GCC and Clang diagnose,
 /// where `0xe ## -` and `1'2e ## +` are; and strict C90 under GCC's rules
 /// takes no sign after `p`, as it lexes none. A universal character name
-/// that ends in `E` is no exponent either.
+/// that ends in `E` is an exponent under GCC's rules alone.
 #[test]
 fn pasting_a_sign_onto_a_number_follows_the_scanner() {
     let invalid = |errors: &[String]| {
@@ -980,8 +980,30 @@ fn pasting_a_sign_onto_a_number_follows_the_scanner() {
     assert_eq!(invalid(&errors), 1, "{errors:?}");
     let (_, errors) = observe(source, gcc(true));
     assert_eq!(invalid(&errors), 0, "{errors:?}");
-    let (tokens, _) = observe("1\\u00cE+1 after\n", mode(CStandard::C23));
-    assert_eq!(texts(&tokens), "1\\u00cE + 1 after");
+    // A universal character name that ends in `E`: GCC reads the
+    // spelling's last byte, Clang the character, in the scanner and in `##`
+    // alike, in every revision with such names in pp-numbers.
+    for standard in [
+        CStandard::C99,
+        CStandard::C11,
+        CStandard::C17,
+        CStandard::C23,
+    ] {
+        for (identity, lexed, pastes) in [
+            (CompilerIdentity::Gcc, "1\\u00cE+1 after", 0),
+            (CompilerIdentity::Clang, "1\\u00cE + 1 after", 1),
+        ] {
+            let config = mode(standard).with_compiler_identity(identity);
+            let (tokens, _) = observe("1\\u00cE+1 after\n", config);
+            assert_eq!(texts(&tokens), lexed, "{standard:?} {identity:?}");
+            let (_, errors) = observe("#define CAT(a, b) a##b\nCAT(1\\u00cE, +)\n", config);
+            assert_eq!(
+                invalid(&errors),
+                pastes,
+                "{standard:?} {identity:?}: {errors:?}"
+            );
+        }
+    }
 }
 
 /// Before C23, GNU modes accept `typeof` as GCC's own keyword, so its
