@@ -44,6 +44,13 @@ impl Analyzer<'_, '_, '_> {
             // name builtins.
             if self.resolved.tgmath_function(info.expression) {
                 permit(info.expression);
+                if let ExpressionType::Unary {
+                    operator: UnaryOperator::AddressOf,
+                    operand_expression,
+                } = info.expression.kind
+                {
+                    permit(operand_expression);
+                }
             }
             match info.expression.kind {
                 | ExpressionType::Call {

@@ -44,6 +44,8 @@ static long truncated = __builtin_expect(2.5df, 1);
 #define ISNAN(x) __builtin_tgmath(__builtin_isnand32, __builtin_isnand64, __builtin_isnand128, x)
 static _Decimal64 tgabs = FABS(-2.5dd);
 static int tgnan = ISNAN(__builtin_nand128(""));
+/* GCC takes a builtin's address there for the builtin. */
+static _Decimal32 tgaddr = __builtin_tgmath(&__builtin_fabsd32, (&__builtin_fabsd64), -0.5df);
 
 /* Classifications folded in static initializers. */
 #define FOLDED(T, s, x)                                                     \
@@ -133,6 +135,7 @@ int main(void) {
   P("truncated", truncated);
   P("tgabs", tgabs);
   P("tgnan", tgnan);
+  P("tgaddr", tgaddr);
   P("infd64()", __builtin_infd64());
   P("nand128()", __builtin_nand128(""));
   for (unsigned i = 0; i < sizeof folded32 / sizeof folded32[0]; i++)
@@ -166,5 +169,7 @@ int main(void) {
   P("tgabs64", FABS(-b));
   P("tgnan128", ISNAN(n));
   P("tgnan32", ISNAN(m));
+  P("tgaddr32", __builtin_tgmath(&__builtin_fabsd32, (&__builtin_fabsd64), m));
+  P("tgaddr64", __builtin_tgmath(&__builtin_fabsd32, (&__builtin_fabsd64), b));
   return 0;
 }

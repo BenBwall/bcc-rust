@@ -698,13 +698,18 @@ impl<'tu, 's> ResolvedBuilder<'tu, 's> {
         _ = self.tgmath.insert(identity(call), (function, count));
     }
 
-    /// Records the functions a `__builtin_tgmath` call chooses among.
-    pub(in crate::translation_phases::semantic_analysis) fn note_tgmath_functions(
+    /// Records `function` as one a `__builtin_tgmath` call chooses among,
+    /// within its parentheses.
+    pub(in crate::translation_phases::semantic_analysis) fn note_tgmath_function(
         &mut self,
-        functions: &[&'tu Expression<'tu>],
+        mut function: &'tu Expression<'tu>,
     ) {
-        for &function in functions {
+        loop {
             _ = self.tgmath_functions.insert(identity(function));
+            let ExpressionType::Parenthesized { expression } = function.kind else {
+                return;
+            };
+            function = expression;
         }
     }
 

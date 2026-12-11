@@ -284,6 +284,10 @@ static _Decimal64 magnitude = __builtin_tgmath(__builtin_fabsd32, __builtin_fabs
 _Decimal64 m(_Decimal64 x) {
     return __builtin_tgmath(__builtin_fabsd32, __builtin_fabsd64, __builtin_fabsd128, x);
 }
+_Decimal32 a(_Decimal32 x) {
+    return __builtin_tgmath(&__builtin_fabsd32, (&__builtin_fabsd64), x);
+}
+static _Decimal32 address = __builtin_tgmath(&__builtin_fabsd32, __builtin_fabsd64, -1.5df);
 "#;
     with_configuration(
         source,
@@ -411,5 +415,34 @@ static long truncated = __builtin_expect(2.5dd, 1);
         source,
         gcc(CStandard::C23, ExtensionPolicy::Allow),
         |context, _| assert_eq!(context.pending_error_count(), 0, "{:?}", messages(context)),
+    );
+}
+
+/// An invalid function of `__builtin_tgmath` gets GCC's error alone, not
+/// also the one for a builtin named outside a call.
+#[test]
+fn tgmath_reports_one_error_for_an_invalid_builtin() {
+    let source =
+        "float t(float x) { return __builtin_tgmath(__builtin_fabsf, __builtin_constant_p, x); }";
+    with_configuration(
+        source,
+        gcc(CStandard::C23, ExtensionPolicy::Allow),
+        |context, _| {
+            let errors = context.take_pending_errors();
+            assert_eq!(errors.len(), 1, "{errors:?}");
+            assert!(
+                matches!(
+                    &errors[0],
+                    TranslationError::Semantic(error)
+                        if matches!(
+                            error.kind,
+                            SemanticErrorKind::CompilerRefusal(refusal)
+                                if context.string_cache.at(refusal)
+                                    == "argument 2 of '__builtin_tgmath' is unprototyped"
+                        )
+                ),
+                "{errors:?}"
+            );
+        },
     );
 }

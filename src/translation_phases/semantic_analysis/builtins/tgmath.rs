@@ -33,7 +33,11 @@
 use crate::{
     decimal_float::DecimalFormat,
     translation_phases::{
-        parsing::syntax::Expression,
+        parsing::syntax::{
+            Expression,
+            ExpressionType,
+            UnaryOperator,
+        },
         semantic_analysis::{
             Analyzer,
             ExpressionInfo,
@@ -102,8 +106,6 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         let Some((count, functions)) = self.tgmath_functions(expression, args) else {
             return unknown;
         };
-        // A builtin may be named here, as in a call.
-        self.resolved.note_tgmath_functions(&args[..count]);
         let arguments = &args[count..];
         let Some((generic, kinds)) = self.tgmath_types(expression, args, functions) else {
             return unknown;
@@ -119,15 +121,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         else {
             return unknown;
         };
-        let function = args[selected];
+        let function = self.builtin_named(args[selected]).unwrap_or(args[selected]);
         self.resolved.select_tgmath(expression, function, count);
         // A builtin types, checks and folds its operands as when called.
         let designator = self.selected_designator(function);
-        if self
-            .expression_info(designator)
-            .binding
-            .is_some_and(|binding| self.bindings[binding].origin.is_intrinsic())
-        {
+        if self.builtin_named(function).is_some() {
             let list = ArenaList::copy_from_slice(self.types.tu, arguments);
             if let Some(info) = self.common_builtin_call(expression, function, list) {
                 return info;
@@ -299,6 +297,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             if parameters.is_some_and(|parameters| args.len() - index <= parameters) {
                 break;
             }
+            // A builtin may be named here, as in a call; GCC's error about
+            // the function is the only one.
+            self.resolved.note_tgmath_function(argument);
             let ty = self.converted(self.expression_info(argument));
             let function = match self.types.nodes[self.types.non_atomic(ty).index] {
                 | TypeKind::Pointer(target) => Some(target),
@@ -526,6 +527,29 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             );
         }
         found
+    }
+
+    /// The builtin's designator `function` names, within parentheses and
+    /// an `&`, as GCC takes `&__builtin_fabsd32` for the builtin.
+    fn builtin_named(&self, mut function: &'tu Expression<'tu>) -> Option<&'tu Expression<'tu>> {
+        let mut address = false;
+        loop {
+            function = match function.kind {
+                | ExpressionType::Parenthesized { expression } => expression,
+                | ExpressionType::Unary {
+                    operator: UnaryOperator::AddressOf,
+                    operand_expression,
+                } if !address => {
+                    address = true;
+                    operand_expression
+                },
+                | _ => break,
+            };
+        }
+        self.expression_info(self.selected_designator(function))
+            .binding
+            .is_some_and(|binding| self.bindings[binding].origin.is_intrinsic())
+            .then_some(function)
     }
 
     /// The floating type `ty` is, if it is one `__builtin_tgmath` takes.
