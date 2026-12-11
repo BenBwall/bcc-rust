@@ -10,7 +10,8 @@
 //! headers' x86 calls, and `x86_gcc_immediates.rs` from GCC's checks of
 //! their immediates; `vector.rs` and `type_generic.rs` hold the vector and
 //! type-generic families, whose calls their own semantic handlers type, and
-//! `bits.rs` the type-generic bit operations.
+//! `bits.rs` the type-generic bit operations, and `decimal.rs` GCC's
+//! decimal floating constructors and classifications.
 //! `contract.rs` defines closed rules, operations and effects. Semantic
 //! handlers check these contracts and retain instances; lowering owns
 //! executable implementations. `external.rs` is the external-symbol contract:
@@ -32,6 +33,7 @@ mod atomic;
 mod bits;
 mod checked;
 mod clang_purity;
+mod decimal;
 mod external;
 mod index;
 mod library;

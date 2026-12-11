@@ -575,7 +575,7 @@ pub(super) const BUILTINS: &[BuiltinDescriptor] = &[
     descriptor(
         Id::Copysign,
         "__builtin_copysign",
-        B::Float(FloatOperation::Copysign, Some(S::Double)),
+        B::Float(FloatOperation::Copysign, Some(T::Scalar(S::Double))),
         Signature {
             result:     T::Scalar(S::Double),
             parameters: &[T::Scalar(S::Double), T::Scalar(S::Double)],
@@ -591,7 +591,7 @@ pub(super) const BUILTINS: &[BuiltinDescriptor] = &[
     descriptor(
         Id::Copysignf,
         "__builtin_copysignf",
-        B::Float(FloatOperation::Copysign, Some(S::Float)),
+        B::Float(FloatOperation::Copysign, Some(T::Scalar(S::Float))),
         Signature {
             result:     T::Scalar(S::Float),
             parameters: &[T::Scalar(S::Float), T::Scalar(S::Float)],
@@ -655,7 +655,7 @@ pub(super) const BUILTINS: &[BuiltinDescriptor] = &[
     descriptor(
         Id::Copysignl,
         "__builtin_copysignl",
-        B::Float(FloatOperation::Copysign, Some(S::LongDouble)),
+        B::Float(FloatOperation::Copysign, Some(T::Scalar(S::LongDouble))),
         Signature {
             result:     T::Scalar(S::LongDouble),
             parameters: &[T::Scalar(S::LongDouble), T::Scalar(S::LongDouble)],
@@ -923,7 +923,7 @@ pub(super) const BUILTINS: &[BuiltinDescriptor] = &[
     descriptor(
         Id::Isinff,
         "__builtin_isinff",
-        B::Float(FloatOperation::Isinf, Some(S::Float)),
+        B::Float(FloatOperation::Isinf, Some(T::Scalar(S::Float))),
         Signature {
             result:     T::Scalar(S::Int),
             parameters: &[T::Scalar(S::Float)],
@@ -936,7 +936,7 @@ pub(super) const BUILTINS: &[BuiltinDescriptor] = &[
     descriptor(
         Id::Isinfl,
         "__builtin_isinfl",
-        B::Float(FloatOperation::Isinf, Some(S::LongDouble)),
+        B::Float(FloatOperation::Isinf, Some(T::Scalar(S::LongDouble))),
         Signature {
             result:     T::Scalar(S::Int),
             parameters: &[T::Scalar(S::LongDouble)],
@@ -1392,7 +1392,7 @@ pub(super) const BUILTINS: &[BuiltinDescriptor] = &[
     descriptor(
         Id::Signbitf,
         "__builtin_signbitf",
-        B::Float(FloatOperation::Signbit, Some(S::Float)),
+        B::Float(FloatOperation::Signbit, Some(T::Scalar(S::Float))),
         Signature {
             result:     T::Scalar(S::Int),
             parameters: &[T::Scalar(S::Float)],
@@ -1405,7 +1405,7 @@ pub(super) const BUILTINS: &[BuiltinDescriptor] = &[
     descriptor(
         Id::Signbitl,
         "__builtin_signbitl",
-        B::Float(FloatOperation::Signbit, Some(S::LongDouble)),
+        B::Float(FloatOperation::Signbit, Some(T::Scalar(S::LongDouble))),
         Signature {
             result:     T::Scalar(S::Int),
             parameters: &[T::Scalar(S::LongDouble)],
@@ -2113,7 +2113,7 @@ pub(super) const BUILTINS: &[BuiltinDescriptor] = &[
     descriptor(
         Id::Isnanf,
         "__builtin_isnanf",
-        B::Float(FloatOperation::Isnan, Some(S::Float)),
+        B::Float(FloatOperation::Isnan, Some(T::Scalar(S::Float))),
         Signature {
             result:     T::Scalar(S::Int),
             parameters: &[T::Scalar(S::Float)],
@@ -2126,7 +2126,7 @@ pub(super) const BUILTINS: &[BuiltinDescriptor] = &[
     descriptor(
         Id::Isnanl,
         "__builtin_isnanl",
-        B::Float(FloatOperation::Isnan, Some(S::LongDouble)),
+        B::Float(FloatOperation::Isnan, Some(T::Scalar(S::LongDouble))),
         Signature {
             result:     T::Scalar(S::Int),
             parameters: &[T::Scalar(S::LongDouble)],
@@ -2394,7 +2394,7 @@ pub(super) const BUILTINS: &[BuiltinDescriptor] = &[
     descriptor(
         Id::Finite,
         "__builtin_finite",
-        B::Float(FloatOperation::Isfinite, Some(S::Double)),
+        B::Float(FloatOperation::Isfinite, Some(T::Scalar(S::Double))),
         Signature {
             result:     T::Scalar(S::Int),
             parameters: &[T::Scalar(S::Double)],
@@ -2409,7 +2409,7 @@ pub(super) const BUILTINS: &[BuiltinDescriptor] = &[
     descriptor(
         Id::Finitef,
         "__builtin_finitef",
-        B::Float(FloatOperation::Isfinite, Some(S::Float)),
+        B::Float(FloatOperation::Isfinite, Some(T::Scalar(S::Float))),
         Signature {
             result:     T::Scalar(S::Int),
             parameters: &[T::Scalar(S::Float)],
@@ -2424,7 +2424,7 @@ pub(super) const BUILTINS: &[BuiltinDescriptor] = &[
     descriptor(
         Id::Finitel,
         "__builtin_finitel",
-        B::Float(FloatOperation::Isfinite, Some(S::LongDouble)),
+        B::Float(FloatOperation::Isfinite, Some(T::Scalar(S::LongDouble))),
         Signature {
             result:     T::Scalar(S::Int),
             parameters: &[T::Scalar(S::LongDouble)],
@@ -2464,7 +2464,7 @@ const fn float_descriptor(
     let mut descriptor = descriptor(
         id,
         spelling,
-        B::Float(operation, Some(scalar)),
+        B::Float(operation, Some(T::Scalar(scalar))),
         signature,
         rules,
         arguments,

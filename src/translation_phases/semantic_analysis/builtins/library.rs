@@ -197,6 +197,7 @@ impl Analyzer<'_, '_, '_> {
                     == crate::configuration::CompilerIdentity::Gcc =>
                 "void *",
             | T::File => "FILE *",
+            | T::Decimal(format) => format.name(),
             | T::Vector(..)
             | T::VectorPointer(..)
             | T::VaListPointer

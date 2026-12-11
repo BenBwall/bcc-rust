@@ -199,6 +199,39 @@ impl Decimal {
         }
     }
 
+    /// The value with its sign bit clear, a NaN's included, as GCC's
+    /// `__builtin_fabsd64` clears it.
+    /// IEEE 754-2008: §5.5.1 (`abs`).
+    pub(crate) const fn abs(self) -> Self {
+        Self {
+            bits:   self.bits & !self.format.sign_bit(),
+            format: self.format,
+        }
+    }
+
+    /// Whether the value is normal: finite and nonzero, with a magnitude of
+    /// at least `10^emin`, the format's least normal value (`DEC32_MIN` is
+    /// `1E-95`). A coefficient of `d` digits with exponent `q` is
+    /// `10^(d - 1 + q)` or more, so it is normal when `d + q > emin`, where
+    /// `emin = p - 1 - bias`.
+    /// C23: §5.2.5.3.4 paragraph 5, p. 31; PDF p. 44.
+    #[expect(
+        clippy::cast_possible_wrap,
+        reason = "A coefficient has at most 34 digits and a precision 34."
+    )]
+    pub(crate) fn is_normal(self) -> bool {
+        match self.class() {
+            | Class::Finite {
+                coefficient,
+                exponent,
+            } if coefficient != 0 => {
+                let digits = coefficient.ilog10() as i32 + 1;
+                digits + exponent > self.format.precision() as i32 - 1 - self.format.bias()
+            },
+            | _ => false,
+        }
+    }
+
     /// Reads the encoding's fields; the sign is [`Self::is_negative`]. A
     /// non-canonical coefficient or payload reads as zero.
     pub(crate) const fn class(self) -> Class {

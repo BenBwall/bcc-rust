@@ -19,6 +19,7 @@ use super::{
     NamingPolicy,
     Signature,
     SignatureType as T,
+    SpecialValue,
     SyntaxForm,
     TypeRule,
 };
@@ -861,7 +862,14 @@ const fn constant_descriptor(
 ) -> BuiltinDescriptor {
     BuiltinDescriptor {
         library,
-        operation: B::FloatConstant(scalar, nan),
+        operation: B::FloatConstant(
+            T::Scalar(scalar),
+            if nan {
+                SpecialValue::QuietNan
+            } else {
+                SpecialValue::Infinity
+            },
+        ),
         designator: if nan {
             DesignatorPolicy::AddressableAlias
         } else {

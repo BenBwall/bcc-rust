@@ -243,7 +243,7 @@
 #endif
 /* The decimal floating characteristics, as GCC's <float.h> gives them
    where the types exist (C23 5.2.5.3.4; TS 18661-2). DEC_INFINITY, DEC_NAN
-   and DECN_SNAN need GCC's decimal constant builtins, which bcc lacks. */
+   and DECN_SNAN are GCC's decimal constant builtins, in C23 alone. */
 #ifdef __DEC32_MANT_DIG__
 #if defined(__STDC_WANT_DEC_FP__) || defined(__STDC_WANT_IEC_60559_DFP_EXT__) \
     || (defined(__STDC_VERSION__) && __STDC_VERSION__ > 201710L)
@@ -302,6 +302,18 @@
 #define DEC32_TRUE_MIN __DEC32_SUBNORMAL_MIN__
 #define DEC64_TRUE_MIN __DEC64_SUBNORMAL_MIN__
 #define DEC128_TRUE_MIN __DEC128_SUBNORMAL_MIN__
+#endif
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ > 201710L
+#undef DEC_INFINITY
+#define DEC_INFINITY (__builtin_infd32())
+#undef DEC_NAN
+#define DEC_NAN (__builtin_nand32(""))
+#undef DEC32_SNAN
+#define DEC32_SNAN (__builtin_nansd32(""))
+#undef DEC64_SNAN
+#define DEC64_SNAN (__builtin_nansd64(""))
+#undef DEC128_SNAN
+#define DEC128_SNAN (__builtin_nansd128(""))
 #endif
 #endif
 #endif

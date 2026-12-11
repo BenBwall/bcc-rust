@@ -57,6 +57,16 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
                 self.floating_compare(compare, value, other, source)?,
             ));
         }
+        if let Some(format) = self.decimal(operand) {
+            return Ok(Operand::Value(self.decimal_floating_builtin(
+                operation,
+                &items[..operation.operand_index()],
+                value,
+                operand,
+                format,
+                source,
+            )?));
+        }
         let result = if let Some(mask) = operation.fixed_fpclass() {
             self.isfpclass(value, operand, mask, source)?
         } else if operation == FloatOperation::Issignaling {
@@ -583,7 +593,7 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
     /// F80 occupies ten value bytes in a sixteen-byte slot; the sign lives
     /// in byte nine, never in ABI padding. The other real formats likewise
     /// store the sign in their highest value byte on the supported targets.
-    fn floating_sign_byte(
+    pub(super) fn floating_sign_byte(
         &mut self,
         value: Value,
         operand: TypeId,

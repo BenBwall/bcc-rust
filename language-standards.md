@@ -29,10 +29,9 @@ feature matrix, is implemented through the batch pipeline. These limits remain:
 - The decimal floating types `_Decimal32`, `_Decimal64` and `_Decimal128`
   exist only under the GCC identity on the x86-64 Linux targets, as GCC's BID
   types; the Clang identity refuses them as Clang does, and the Windows and
-  WebAssembly targets refuse them by name. GCC's `__builtin_infd32`,
-  `__builtin_nand64` and their kin, `DEC_INFINITY`, `DEC_NAN` and the
-  `DECN_SNAN` macros, decimal debug information and `printf`'s decimal
-  conversions are missing (see
+  WebAssembly targets refuse them by name. Decimal debug information and
+  `printf`'s decimal conversions are missing, and the interpreter has no
+  decimal rounding modes or exception flags (see
   [Decimal floating types](#decimal-floating-types-2026-12-11)).
 - Integer constants are limited to 64-bit magnitudes, except `wb` and `uwb`
   constants, which reach `BITINT_MAXWIDTH`; larger magnitudes are diagnosed.
@@ -2336,7 +2335,8 @@ modifiers or `ext_vector_type`. They no longer list unrelated possible causes.
 
 The reachable old-GCC glibc
 `tgmath.h` path uses these primitives, not `__builtin_tgmath`; the pinned
-Clang rejects that builtin. The embedded LLVM 23.1.1 resource `tgmath.h`
+Clang rejects that builtin, which bcc provides under the GCC identity
+(see [Decimal floating types](#decimal-floating-types-2026-12-11)). The embedded LLVM 23.1.1 resource `tgmath.h`
 uses arithmetic promotion overloads, real/complex selection and an unavailable
 variadic fallback. It is checked against pinned Clang in C17, GNU17 and C23
 on all four targets. Its binary128 calls retain Clang's ambiguous-overload
@@ -2607,9 +2607,105 @@ infinity and a nonzero one that rounds to zero warns, as GCC warns
 `__DECIMAL_BID_FORMAT__` are predefined for the GCC identity on those
 targets, and `<float.h>` gives `DEC32_MANT_DIG` through `DEC128_MIN`,
 `DEC_EVAL_METHOD`, the `*_SUBNORMAL_MIN` and `*_TRUE_MIN` macros under the
-same conditions as GCC's header. `DEC_INFINITY`, `DEC_NAN` and the
-`DECN_SNAN` macros are missing, since bcc has none of GCC's decimal
-constant builtins (`__builtin_infd32`, `__builtin_nand64`, ...).
+same conditions as GCC's header, and in C23 `DEC_INFINITY`, `DEC_NAN` and
+`DEC32_SNAN`, `DEC64_SNAN`, `DEC128_SNAN`, spelled as GCC's header spells
+them with the builtins below.
+
+Builtins. GCC 14's 24 decimal builtins exist where the types do
+(`src/builtins/decimal.rs`; `__has_builtin` answers 1 for them only under
+the GCC identity on those targets): `__builtin_infd32`, `__builtin_nand32`
+and `__builtin_nansd32` (and the `d64` and `d128` forms), which fold to the
+positive infinity and the quiet and signaling NaNs with a zero payload, as
+GCC 13 encodes a decimal NaN whatever its tag; `__builtin_fabsd32`, which
+clears the sign bit and keeps the cohort member (`fabsd32(-2.50df)` is
+`250E-2`); and the classifications of one fixed type, `__builtin_isnand32`,
+`__builtin_isinfd32`, `__builtin_finited32` and `__builtin_signbitd32`. The
+type-generic `__builtin_isnan`, `__builtin_isinf`, `__builtin_isinf_sign`,
+`__builtin_isfinite`, `__builtin_isnormal`, `__builtin_signbit`,
+`__builtin_fpclassify` and `__builtin_issignaling` take a decimal operand
+(GCC 14 has no `__builtin_iszero` or `__builtin_issubnormal`; Clang's
+`__builtin_isfpclass` takes no decimal operand under any identity, since
+Clang has no decimal type), and the comparison builtins `__builtin_isless`
+and its kin already did. Constant operands fold, so every one may
+initialize a static object; `__builtin_isinf` of a negative infinity folds
+to -1, as GCC folds it (for a binary operand too, under the GCC identity),
+and is 1 at run time, as libgcc's `isinfd32` gives it. A run-time
+`signbit` of a `_Decimal32` is the sign bit in place (`INT_MIN`), as GCC's
+code gives it, and 1 for the wider types. GCC 13.3 fails with an internal
+error ("in build_real, at tree.cc:2390") on `__builtin_isnormal` and
+`__builtin_fpclassify` of a decimal operand everywhere and on
+`__builtin_isinf`, `__builtin_isinf_sign` and `__builtin_isfinite` of one at
+run time (GCC PR 43374 and PR 102674; GCC 14 was not available to check
+whether it still does); bcc gives their C23 values (§7.12.3, a value is normal from
+`10^emin`: `1E-95`, `1E-383`, `1E-6143`). GCC calls the library functions
+`finited32` (which libgcc lacks, so such a program does not link) for a
+run-time `__builtin_finited32` and `nand32` for a NaN tag that is not a
+string literal; bcc computes the first in place and refuses the second
+("not yet supported by lowering"). bcc folds `__builtin_signbitd32` of a
+constant, which GCC 13 does not fold in a static initializer. The ordinary
+names GCC also gives `isinfd32`, `isnand32`, `finited32`, `signbitd32` and
+`nand32` in its GNU modes are not builtins in bcc: they stay the program's
+own. `__builtin_expect` of a value the claimed compiler takes for a
+constant folds to that value converted to `long`, as GCC and Clang fold it,
+without evaluating the expected value, which need not be constant, so
+`static long x = __builtin_expect(2.5df, 1);` is 2 and
+`enum { b = __builtin_expect(2, hint) };` compiles under
+`-pedantic-errors`. GCC folds as it builds the call, before a comma or a
+subscript is a constant (`__builtin_expect((1, 8), ++n)` evaluates `++n`
+and is no integer constant expression); Clang folds both, and folds a
+`__builtin_constant_p` its evaluator leaves to the optimizer only in a
+constant context. An operand a constant condition discards does not count
+(`__builtin_expect(1 ? 8 : (1, 0), ++n)` folds under both). A value that
+is itself a `__builtin_expect` call, through parentheses, integer
+conversions and a comparison with an integer constant, makes GCC keep the
+inner call and drop the outer expected value
+(`__builtin_expect(__builtin_expect(v, ++i), ++o)` evaluates `++i` alone),
+and so does the GCC identity; Clang evaluates both, as does its identity.
+`__builtin_fpclassify`'s class codes are `int` arguments, which the GCC
+identity requires to fold as GCC folds them: a converted floating or
+decimal constant is one (`2.5df` is 2, `1e100` `INT_MAX`, a NaN 0), and an
+evaluated comma, subscript or indirection is not (`(1, 2)`, `"ab"[0]`).
+
+bcc decides whether such a value is a constant by its own
+constant-expression rules, so it evaluates a hint with side effects in a
+few forms the claimed compiler drops, and refuses a few static
+initializers it folds. Evaluating a hint is the conservative side; tests
+pin each case (`pipeline/tests/middle_end/expect_differences.rs`,
+`expect_initializers_bcc_refuses`, `fpclassify_codes_are_constant_ints`):
+- a discarded `?:` arm holding a `__builtin_constant_p` answered late:
+  `__builtin_expect(1 ? 8 : __builtin_constant_p(argc), ++n)` evaluates
+  `++n` under `--opt=bcc`;
+- Clang's outer hint when the inner call's hint holds such a query:
+  `__builtin_expect(__builtin_expect(8, __builtin_constant_p(argc)), ++n)`
+  under the Clang identity;
+- an indirection of a string literal, which both fold:
+  `__builtin_expect(*"a", ++n)` evaluates `++n`, and
+  `static long n = __builtin_expect(*"a", 0);` is refused;
+- a product GCC and Clang annihilate: `static long y =
+  __builtin_expect(x * 0, 0);` is refused;
+- an address comparison: bcc folds no `&k != 0` to an integer, so it is no
+  class code of `__builtin_fpclassify`, which GCC takes.
+A classification of a binary128 constant folds, `isinf` of a negative
+infinity to -1 under the GCC identity and 1 under Clang's.
+
+GCC's `__builtin_tgmath (functions..., arguments...)` (GNU extension; GCC
+manual, "Other Builtins") calls the function `<tgmath.h>`'s rules select
+for the arguments, decimal functions among them, under the GCC identity
+(`semantic_analysis/builtins/tgmath.rs`): an integer argument stands for
+`_Float32x` beside a `_FloatNx` argument, else for `_Decimal64` among
+decimal functions or arguments, else for `double` (so `__builtin_tgmath
+(..., f32x, 1)` calls the `_Float32x` function, where C23 §7.27 paragraph 7
+would choose `double`); and when no function has the selected type and the
+functions share one real floating result type (a TS 18661 function that
+rounds to a narrower type), the call is to the first function whose type's
+format has at least the range and precision of the selected type's, as GCC
+compares the formats, not the ranks: a `double` argument calls a
+`_Float32x` function listed before a `long double` one. A builtin among the
+functions may be named there and is called as a direct call of it, so it
+folds and lowers as one. GCC's errors keep their words. GCC 15.2's `builtin-tgmath-1.c`,
+`-2.c`, `-3.c` and `builtin-tgmath-dfp.c` run in every arm, and every
+`dg-error` line of `builtin-tgmath-err-1.c`, `-err-2.c` and
+`builtin-tgmath-dfp-err.c` gets the expected error.
 
 Folding and code. Semantic analysis folds decimal constants (arithmetic,
 comparisons, conversions, static initializers) with `crate::decimal_float`,
@@ -2651,14 +2747,28 @@ between two neighbours (60 digits), takes the upper neighbour in bcc, as
 GCC 15.2's `gcc.dg/dfp` and `c-c++-common/dfp` executable tests (those
 whose `dg-do` is `run`, by default or for an x86-64 Linux or `lp64`
 target), built by the host GCC 13.3 for reference, were run under the GCC
-identity in the six arms of the torture runner on 2026-12-11. Of the 80 GCC builds and passes, `main`
-at `a4b9758cc` compiled none in any arm; with the decimal types the LLVM and
-native arms pass 63 and the interpreter's two arms 59. The 17 others do not
-compile: they call GCC builtins bcc lacks (`__builtin_infd32`,
-`__builtin_nand64`, `__builtin_isnan` and `__builtin_signbit` of a decimal
-operand, `__builtin_tgmath`). The interpreter also fails the four that
-change libgcc's decimal rounding mode (`__dfp_set_round`), which it does
-not provide; the compiled arms link libgcc's and pass them.
+identity in the six arms of the torture runner. Of the 80 GCC builds and
+passes, `main` at `a4b9758cc` compiled none in any arm; with the decimal
+types (2026-12-11) the LLVM and native arms passed 63 and the
+interpreter's two arms 59, the 17 others calling GCC builtins bcc lacked.
+With the decimal builtins and `__builtin_tgmath` (2026-12-11, later) the
+LLVM and native arms pass all 80 and the interpreter's two arms 75. The
+interpreter fails the two that change libgcc's decimal rounding mode
+(`__dfp_set_round`, `__dfp_get_round`: `convert-dfp-round.c` and
+`convert-dfp-round-thread.c`) and the three that read its exception flags
+(`__dfp_clear_except`, `__dfp_test_except`: `fe-binop.c`, `fe-convert-1.c`
+and `fe-convert-2.c`): `crate::decimal_float` computes in the default
+rounding mode and keeps no flags, so the host provides neither. The
+compiled arms link libgcc's and pass them.
+
+A matrix of 7,818 decimal expressions (every operator, conversion,
+assignment and builtin, at run time and in static initializers, for each
+decimal type against every arithmetic type) compiled by both compilers
+found 42 that GCC 13.3 accepts and bcc refused, all of them builtin calls,
+before the builtins; now none, and the 5,134 both build print the same
+bytes in all six arms. bcc accepts 15 GCC 13.3 fails on with an internal
+error (`isinf`, `isinf_sign`, `isfinite` and `fpclassify` of a decimal
+value at run time, and `fpclassify` of a decimal constant).
 
 ## GNU vectors and x86 SIMD resources (2026-10-09)
 

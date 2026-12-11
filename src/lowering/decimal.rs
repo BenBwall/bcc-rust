@@ -191,6 +191,16 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         self.fconst(carrier(format), Decimal::zero(format, false).bits)
     }
 
+    /// The positive infinity of `format`, `__builtin_infd32 ()` and its kin.
+    pub(super) fn decimal_infinity(&mut self, format: DecimalFormat) -> Value {
+        self.decimal_value(Decimal::infinity(format, false))
+    }
+
+    /// The constant `value` in its format's carrier.
+    pub(super) fn decimal_value(&mut self, value: Decimal) -> Value {
+        self.fconst(carrier(value.format), value.bits)
+    }
+
     /// `value` plus or minus one, for `++` and `--`.
     /// C23: §6.5.3.5 and §6.5.4.1, pp. 78 and 81; PDF pp. 91 and 94.
     pub(super) fn decimal_step(

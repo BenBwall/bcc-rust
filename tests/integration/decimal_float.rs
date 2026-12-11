@@ -32,6 +32,8 @@ mod tests {
     use crate::native::run_native;
 
     const GCC: &str = "--compiler-identity=gcc";
+    /// The target that has the decimal types, whatever the host's default.
+    const TARGET: &str = "--target=x86_64-unknown-linux-gnu";
 
     /// Conversions, folded constants, arithmetic and special values give
     /// GCC's encodings, interpreted before and after optimization and built
@@ -64,6 +66,53 @@ mod tests {
         program_matches_gcc("decimal_float_casts");
     }
 
+    /// GCC's decimal builtins (constructors, `fabs`, classification) and
+    /// `__builtin_tgmath` with decimal arguments, folded and at run time.
+    #[test]
+    fn decimal_builtins_match_gcc() {
+        program_matches_gcc("decimal_float_builtins");
+    }
+
+    /// The classifications GCC 13 fails on with an internal error take
+    /// their C23 values, folded and at run time; the host GCC does not
+    /// compile the program, so only the expected output is checked.
+    #[test]
+    fn decimal_classifications_gcc_fails_on() {
+        program_matches_gcc("decimal_float_classify");
+    }
+
+    /// Classifying a decimal signaling NaN leaves libgcc's invalid flag
+    /// clear in compiled code (C23 §F.3 paragraph 6), which reads the
+    /// encoding rather than calling libgcc's comparisons. The interpreter
+    /// has no libgcc flags to read.
+    #[test]
+    fn decimal_classifications_raise_no_exception() {
+        if !linux_x86_64() {
+            return;
+        }
+        let source = fixture("decimal_float_flags.c");
+        let expected = std::fs::read_to_string(fixture("decimal_float_flags.expected")).unwrap();
+        for flags in [
+            &["-O0"][..],
+            &["-O2"],
+            &["--backend=llvm", "--opt=bcc"],
+            &["--backend=native"],
+            &["--backend=native", "--opt=bcc"],
+        ] {
+            let executable = temporary("flags.exe");
+            let built = bcc(&[
+                &[GCC, TARGET, &source, "-o", executable.to_str().unwrap()][..],
+                flags,
+            ]
+            .concat());
+            assert!(built.status.success(), "{flags:?}: {}", text(&built.stderr));
+            let run = run_native(&mut Command::new(&executable)).unwrap();
+            assert_eq!(run.status.code(), Some(0), "{flags:?}");
+            assert_eq!(text(&run.stdout), expected, "{flags:?}");
+            std::fs::remove_file(executable).unwrap();
+        }
+    }
+
     /// The program `name.c` prints `name.expected`, GCC 13.3's output, in
     /// every arm: the interpreter, LLVM and the native back end, each with
     /// and without bcc's optimizer.
@@ -80,7 +129,7 @@ mod tests {
             &["--interpret", "--opt=none"][..],
             &["--interpret", "--opt=bcc"],
         ] {
-            let output = bcc(&[&[GCC, &source][..], flags].concat());
+            let output = bcc(&[&[GCC, TARGET, &source][..], flags].concat());
             assert_eq!(
                 output.status.code(),
                 Some(0),
@@ -98,7 +147,7 @@ mod tests {
         ] {
             let executable = temporary("decimal.exe");
             let built = bcc(&[
-                &[GCC, &source, "-o", executable.to_str().unwrap()][..],
+                &[GCC, TARGET, &source, "-o", executable.to_str().unwrap()][..],
                 flags,
             ]
             .concat());
