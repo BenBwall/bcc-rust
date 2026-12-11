@@ -432,6 +432,8 @@ mod tests {
     fn scalar_storage_order_follows_gcc_under_its_identity() {
         const BIG: &str = "__attribute__((scalar_storage_order(\"big-endian\")))";
         const LITTLE: &str = "__attribute__((scalar_storage_order(\"little-endian\")))";
+        // `&` of a scalar is an error only in a record of the reverse order.
+        const ADDRESS: &str = "int *f(void) { return &s.x; }\n";
         let gcc = |source: &str| {
             let directory = Directory::new();
             directory.write("sso.c", source);
@@ -458,8 +460,6 @@ mod tests {
             // A typedef that names the record's own order changes nothing.
             format!("struct S {{ int x; }} {BIG};\ntypedef struct S T {BIG};\n"),
         ];
-        // `&` of a scalar is an error only in a record of the reverse order.
-        const ADDRESS: &str = "int *f(void) { return &s.x; }\n";
         for source in &big {
             let output = gcc(source);
             succeeds(&output);
