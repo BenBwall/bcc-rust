@@ -358,14 +358,7 @@ impl Lexer<'_, '_, '_, '_> {
                 | Some(b'\'')
                     if self.context.configuration.accepts(Feature::DigitSeparators)
                         && let Some(after) = self.number_separator_end(end) =>
-                {
-                    end = after;
-                    if matches!(self.peek(end), Some(b'+' | b'-'))
-                        && self.sign_continues(start, end)
-                    {
-                        end += 1;
-                    }
-                },
+                    end = after,
                 | Some(b'$')
                     if self
                         .context
@@ -410,8 +403,10 @@ impl Lexer<'_, '_, '_, '_> {
     /// pp-number only as `' digit` or `' nondigit`, and a `nondigit` is
     /// ASCII, so a universal character name, another character, or `$` after
     /// the `'` ends the pp-number before it. Conversion then requires digits
-    /// of the radix. After `' nondigit`, the grammar's `e sign` rule still
-    /// applies, so `0x1'e+1` is one pp-number, as GCC lexes it.
+    /// of the radix. The `e sign` and `p sign` rules extend a pp-number by
+    /// both characters, and `0x0'` is no pp-number, so the `e` of `' e` takes
+    /// no sign: `0x0'e-0xe` is `0x0'e`, `-`, `0xe`, as GCC and Clang lex it,
+    /// where `0xe-0xe`, without the separator, is one pp-number.
     fn number_separator_end(&mut self, apostrophe: usize) -> Option<usize> {
         let index = apostrophe + 1;
         let byte = self.peek(index)?;

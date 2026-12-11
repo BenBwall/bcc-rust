@@ -909,9 +909,12 @@ fn dollar_in_an_angle_header_name_is_not_an_identifier_extension() {
 
 /// C23 §6.4.8p1: a digit separator continues a pp-number only before a
 /// digit or a `nondigit`, which is ASCII. Before a universal character name,
-/// another character, or `$`, the `'` starts a character constant. After
-/// `' nondigit`, `e sign` still continues the pp-number, so `0x1'e+1` is one
-/// (invalid) pp-number, as in GCC.
+/// another character, or `$`, the `'` starts a character constant. The
+/// `e sign` and `p sign` rules extend a pp-number, and the text before
+/// `' nondigit` is none, so an `e` or `p` right after a separator takes no
+/// sign: `0x0'e-0xe` is `0x0'e`, `-`, `0xe`, as GCC and Clang lex it (GCC's
+/// `gcc.dg/c23-digit-separators-1.c`). Without the separator, or after a
+/// digit, the sign continues the pp-number.
 #[test]
 fn digit_separators_follow_the_pp_number_grammar() {
     for (source, expected) in [
@@ -919,13 +922,24 @@ fn digit_separators_follow_the_pp_number_grammar() {
         ("1'\\u00e9' after", "1 '\\u00e9' after"),
         ("1'$' after", "1 '$' after"),
         ("1'2 after", "1'2 after"),
+        ("0x0'e-0xe after", "0x0'e - 0xe after"),
+        ("0x1'p-2 after", "0x1'p - 2 after"),
+        ("0x1'P+2 after", "0x1'P + 2 after"),
+        ("1'E-1 after", "1'E - 1 after"),
+        ("1'_e+1 after", "1'_e+1 after"),
+        ("1'ee+1 after", "1'ee+1 after"),
+        ("1'2e+1 after", "1'2e+1 after"),
+        ("0x1'2p-1 after", "0x1'2p-1 after"),
+        ("0xe-0xe after", "0xe-0xe after"),
     ] {
         let (tokens, _) = observe(&format!("{source}\n"), mode(CStandard::C23));
         assert_eq!(texts(&tokens), expected, "{source}");
     }
-    let (tokens, errors) = observe("0x1'e+1 after\n", mode(CStandard::C23));
-    assert_eq!(errors.len(), 1, "{errors:?}");
-    assert!(spellings(&tokens).contains("0x1'e+1"), "{tokens:?}");
+    let (_, errors) = observe(
+        "_Static_assert(0x0'e-0xe == 0, \"\");\n",
+        mode(CStandard::C23),
+    );
+    assert!(errors.is_empty(), "{errors:?}");
 }
 
 /// Before C23, GNU modes accept `typeof` as GCC's own keyword, so its

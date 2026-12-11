@@ -1504,7 +1504,10 @@ prefixes from C11, and under the GCC identity from gnu99 too, as GCC does
 (where it also defines `__STDC_UTF_16__` and `__STDC_UTF_32__`), and `u8`
 character prefixes from C23. Earlier modes keep the identifier followed by a
 literal. C23 digit separators are part of pp-numbers
-and must lie between digits of the constant's radix. C23 binary constants,
+and must lie between digits of the constant's radix. As C23 §6.4.8's grammar
+reads, an `e`, `E`, `p` or `P` right after a separator takes no sign, so
+`0x0'e-0xe` is `0x0'e`, `-`, `0xe`, as GCC and Clang lex it, while `0xe-0xe`
+and `1'2e+1` are one pp-number each. C23 binary constants,
 `wb`/`uwb` suffixes and C2y `0o`/`0O` octal prefixes convert to typed values.
 Suffix recognition follows the mode gates for pasted tokens too. GNU binary
 constants before C23 report the C23 origin. GNU imaginary `i`/`j` suffixes keep
