@@ -280,16 +280,17 @@ const fn integer_type(bits: u32) -> Type {
 
 impl Routine {
     /// Whether the routine may round, and so reads the rounding mode:
-    /// comparisons, conversions to an integer, which truncate, and
-    /// conversions to a wider decimal format do not.
+    /// comparisons, conversions to an integer, which truncate, conversions
+    /// to a wider decimal format, and conversions from an integer whose
+    /// every value the format holds (`__bid64_from_int32`,
+    /// `__bid128_from_int64` and their kin take no mode) do not.
     const fn rounds(self) -> bool {
         match self {
             | Self::Compare(..) | Self::ToInteger { .. } => false,
             | Self::Decimal(from, to) => from.precision() > to.precision(),
-            | Self::Arithmetic(..)
-            | Self::FromInteger { .. }
-            | Self::ToBinary(..)
-            | Self::FromBinary(..) => true,
+            // An `int` has at most 10 digits and a `long` 20.
+            | Self::FromInteger { format, bits, .. } => format.precision() < bits / 32 * 10,
+            | Self::Arithmetic(..) | Self::ToBinary(..) | Self::FromBinary(..) => true,
         }
     }
 
@@ -562,6 +563,34 @@ mod tests {
         assert_eq!(third(&mut state), Ok(0x2FCB_D7A6_2540_5556));
         state.mode = 1;
         assert_eq!(third(&mut state), Ok(0x2FCB_D7A6_2540_5555));
+    }
+
+    /// libgcc's integer conversions that take no mode run in any mode:
+    /// `int` to decimal64 and decimal128 and `long` to decimal128; those
+    /// that round do not.
+    #[test]
+    fn an_undefined_mode_lets_exact_conversions_run() {
+        let mut state = State {
+            mode:  -1,
+            flags: Flags::empty(),
+        };
+        for (name, from, to) in [
+            ("__bid_floatsidd", Type::I32, Type::F64),
+            ("__bid_floatunssitd", Type::I32, Type::F128),
+            ("__bid_floatditd", Type::I64, Type::F128),
+            ("__bid_floatsisd", Type::I32, Type::F32),
+            ("__bid_floatdidd", Type::I64, Type::F64),
+        ] {
+            let result = run(
+                &mut state,
+                name,
+                &[RuntimeValue::int(from, 42)],
+                &[from],
+                Some(to),
+            );
+            let exact = to != Type::F32 && !(from == Type::I64 && to == Type::F64);
+            assert_eq!(result.is_ok(), exact, "{name}: {result:?}");
+        }
     }
 
     /// A routine that rounds is refused in a mode libgcc does not define;
