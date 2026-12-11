@@ -601,6 +601,9 @@ fn map_operands(
             align,
             args: [map(a)?, map(b)?, map(c)?],
         },
+        | InstData::Apply { args: [a, b, c] } => InstData::Apply {
+            args: [map(a)?, map(b)?, map(c)?],
+        },
         | other => other,
     })
 }

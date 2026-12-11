@@ -245,6 +245,9 @@ impl<'ir> Module<'ir> {
             if function.returns_twice {
                 f.write_str(" returns_twice")?;
             }
+            if function.unprototyped {
+                f.write_str(" unprototyped")?;
+            }
             if let Some(keyword) = function.inlining.keyword() {
                 write!(f, " {keyword}")?;
             }
@@ -367,6 +370,9 @@ impl<'ir> Module<'ir> {
                 | InstData::Select {
                     args: [cond, a, b], ..
                 } => write!(f, " {cond}, {a}, {b}"),
+                | InstData::Apply {
+                    args: [callee, block, size],
+                } => write!(f, " {callee}, {block}, {size}"),
                 | InstData::Const { opcode, ty, .. } | InstData::WideConst { opcode, ty, .. } => {
                     let bits = body.const_bits(data).unwrap_or(0);
                     if opcode == super::Opcode::Fconst {

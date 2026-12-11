@@ -159,6 +159,14 @@ pub(crate) enum SignatureType {
     /// GNU extension: GCC manual, "Nonlocal Gotos";
     /// <https://gcc.gnu.org/onlinedocs/gcc/Nonlocal-Gotos.html>.
     JumpBuffer,
+    /// `void (*) ()`: the function `__builtin_apply` calls, a pointer to a
+    /// function of unspecified parameters returning `void`, as GCC 14's
+    /// `builtin-types.def` types it (`BT_PTR_FN_VOID_VAR`). A pointer to
+    /// any function whose parameters undergo no default promotion is
+    /// compatible with it. GNU extension: GCC manual, "Constructing Calls";
+    /// <https://gcc.gnu.org/onlinedocs/gcc/Constructing-Calls.html>.
+    /// C99: §6.7.5.3 paragraph 15, p. 120; PDF p. 132.
+    UntypedFunction,
     /// `FILE *`, naming the program's own `<stdio.h>` typedef.
     /// C99: §7.19.1p2, p. 262; PDF p. 274.
     File,
@@ -466,6 +474,20 @@ pub(crate) enum BuiltinOperation {
     /// the buffer, whose second argument is the constant 1. Does not
     /// return. GNU extension: GCC manual, "Nonlocal Gotos".
     Longjmp,
+    /// GNU `__builtin_apply_args`: the address of a block holding the
+    /// registers and the stack-argument pointer the current function was
+    /// entered with. GNU extension: GCC manual, "Constructing Calls".
+    /// <https://gcc.gnu.org/onlinedocs/gcc/Constructing-Calls.html>
+    ApplyArgs,
+    /// GNU `__builtin_apply`: calls a function with the arguments such a
+    /// block describes and a number of stack-argument bytes, and gives the
+    /// address of a block holding every register a result may come back
+    /// in. GNU extension: GCC manual, "Constructing Calls".
+    Apply,
+    /// GNU `__builtin_return`: returns from the current function with the
+    /// result registers such a block holds. Does not return to its caller.
+    /// GNU extension: GCC manual, "Constructing Calls".
+    ApplyReturn,
     /// GNU `__builtin_clear_padding`: zeroes the bits of the pointed-to object
     /// that hold no part of its value, and leaves the others alone. GNU
     /// extension: GCC manual, "Other Builtins".

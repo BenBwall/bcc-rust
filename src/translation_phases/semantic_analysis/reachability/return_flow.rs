@@ -131,11 +131,14 @@ impl Analyzer<'_, '_, '_> {
         flow: &Flow<'_>,
     ) {
         if noreturn {
-            let site = if end_reached {
+            // `pass_warn_function_return` names the first block before the
+            // exit whose last statement has a location, which a call of
+            // `__builtin_return` has and the merged `return` often lacks.
+            let site = flow.exits.live_apply.or(if end_reached {
                 Some(end)
             } else {
                 flow.exits.live_return
-            };
+            });
             if let Some(site) = site {
                 self.late_return_flow_warning(
                     G::GccNoreturn,

@@ -2831,6 +2831,17 @@ to the `int` 1, as GCC and Clang do (a value the conversion changes gets
 `-Wconstant-conversion`, which bcc reports only there so far); they run on every back end with LLVM's buffer layout (see
 [middle-end.md](middle-end.md#gccs-builtin-setjmp-and-longjmp-2026-10-27)).
 
+GCC's `__builtin_apply_args ()`, `__builtin_apply (void (*) (), void *,
+size_t)` and `__builtin_return (void *)`
+([Constructing Calls](https://gcc.gnu.org/onlinedocs/gcc/Constructing-Calls.html))
+forward a function's arguments to another function and return what it
+returns, without either type. They are GCC's alone: the GCC identity has
+them on the Linux targets, with GCC's x86-64 block layout, in the
+interpreter and through the LLVM and native back ends; the Windows and
+WebAssembly targets refuse them by name, and Clang's identities report
+the names as unknown builtins, as Clang does (see
+[middle-end.md](middle-end.md#gccs-untyped-calls-__builtin_apply-2026-12-10)).
+
 GCC's `__builtin_clear_padding (T *)`
 ([Other Builtins](https://gcc.gnu.org/onlinedocs/gcc/Other-Builtins.html))
 zeroes the bits of an object that hold no part of its value, on every back end,
@@ -4279,7 +4290,7 @@ contract for, which semantic analysis binds as an opaque intrinsic of
 unknown result. About 35 are the `<math.h>` comparison builtins and
 `__builtin_roundeven`, which #190 registered since. The rest, by file: GCC's library aliases
 (8), `_FloatN` math aliases folded in static initializers (6, below),
-`__builtin_apply` and its siblings (5), `__auto_type` (3),
+`__builtin_apply` and its siblings (5, implemented since, below), `__auto_type` (3),
 `__builtin_bswap128` (3), the `q` and `f16` constructors (2),
 `__builtin_conjf` (2), `__builtin_assoc_barrier` (2), and one each for
 `__builtin_addc`, `__builtin_alloca_with_align`, `__builtin___clear_cache`,
@@ -4340,8 +4351,7 @@ structures; and under the GCC identity `__builtin_creal`, `cimag` and `conj`
 of a constant fold, as GCC folds them and Clang does not.
 
 Still refused, now by name ("not yet supported by lowering:
-`__builtin_apply_args`"): `__builtin_apply`, `__builtin_apply_args`,
-`__builtin_return`, `__builtin_call_with_static_chain`,
+`__builtin_stack_save`"): `__builtin_call_with_static_chain`,
 `__builtin_speculation_safe_value` and `__builtin_stack_{save,restore}`,
 also as an operand of an operator (`__builtin_stack_save () != 0`);
 any other unregistered `__builtin_` name is "a builtin this compiler does

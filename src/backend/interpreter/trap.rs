@@ -283,6 +283,14 @@ pub(crate) enum Unsupported {
     /// chain: the interpreter's frames link no machine frames. GNU
     /// extension: GCC manual, "Return Address".
     FrameChain,
+    /// `apply` of a function the program does not define, or of a nested
+    /// function or one taking a vector in a YMM register, whose arguments
+    /// GCC's block does not hold. GNU extension: GCC manual, "Constructing
+    /// Calls".
+    ApplyCallee,
+    /// `apply_args`, `apply` or `apply_return` outside a post-ABI module
+    /// for System V x86-64, whose registers the blocks hold.
+    ApplyConvention,
     /// A named target instruction whose result the processor chooses, such
     /// as the approximate reciprocal `vrcpps`.
     Intrinsic(crate::ir::Intrinsic),
@@ -310,6 +318,12 @@ impl fmt::Display for Unsupported {
             | Self::FrameChain =>
                 "a frame or return address of an outer frame (__builtin_frame_address or \
                  __builtin_return_address above level 0); compile it with -o instead",
+            | Self::ApplyCallee =>
+                "__builtin_apply of a function the program does not define, a nested function or \
+                 one taking a 256-bit vector in a register; compile it with -o instead",
+            | Self::ApplyConvention =>
+                "__builtin_apply_args, __builtin_apply and __builtin_return outside the System V \
+                 x86-64 calling convention",
             | Self::Intrinsic(intrinsic) =>
                 return write!(
                     f,

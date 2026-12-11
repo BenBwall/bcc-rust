@@ -201,6 +201,7 @@ impl Analyzer<'_, '_, '_> {
             | T::VectorPointer(..)
             | T::VaListPointer
             | T::JumpBuffer
+            | T::UntypedFunction
             | T::Opaque => unreachable!("ordinary library prototypes use C library types"),
         }
     }

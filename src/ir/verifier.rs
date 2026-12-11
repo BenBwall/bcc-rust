@@ -856,7 +856,8 @@ impl Verifier<'_, '_, '_, '_> {
                 | Opcode::VaStart
                 | Opcode::VaEnd
                 | Opcode::StackRestore
-                | Opcode::SjljLongjmp => checker.operand(0, arg, Type::Ptr),
+                | Opcode::SjljLongjmp
+                | Opcode::ApplyReturn => checker.operand(0, arg, Type::Ptr),
                 | Opcode::SjljSetjmp => {
                     checker.require(ty == Type::I32, ty);
                     checker.operand(0, arg, Type::Ptr);
@@ -887,6 +888,8 @@ impl Verifier<'_, '_, '_, '_> {
                 checker.operands(&args, &[ty, ty]);
             },
             | InstData::Select { ty, args } => checker.operands(&args, &[Type::I1, ty, ty]),
+            | InstData::Apply { args } =>
+                checker.operands(&args, &[Type::Ptr, Type::Ptr, Type::I64]),
             | InstData::Const { ty, .. } | InstData::WideConst { ty, .. } => {
                 checker.require(
                     match opcode {
@@ -914,7 +917,10 @@ impl Verifier<'_, '_, '_, '_> {
                     || (opcode == Opcode::ReadTimestamp && ty == Type::I64)
                     || (matches!(
                         opcode,
-                        Opcode::StackSave | Opcode::FrameAddress | Opcode::ReturnAddress
+                        Opcode::StackSave
+                            | Opcode::FrameAddress
+                            | Opcode::ReturnAddress
+                            | Opcode::ApplyArgs
                     ) && ty == Type::Ptr)
                     || opcode == Opcode::Poison
                     || (opcode == Opcode::Null && ty == Type::Ptr),
