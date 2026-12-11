@@ -142,6 +142,28 @@ mod tests {
         );
     }
 
+    /// Pins a known difference: a record defined in an operand bcc omits
+    /// (a constant `&&` or `||` operand, an unselected
+    /// `__builtin_choose_expr` arm) is not laid out, where GCC 13 lays it
+    /// out before the statement; each of these shapes once crashed
+    /// lowering. A constant `?:`'s arms, `_Generic` and
+    /// `__builtin_constant_p` operands are laid out as in GCC
+    /// (`variable_record_omitted_operands.c`; `middle-end.md`).
+    #[test]
+    fn records_in_omitted_operands_are_not_laid_out() {
+        run_everywhere(
+            "variable_record_omitted_operands.c",
+            concat!(
+                "and 0 0\nor 0 1\ndecided and 0 0\nnested sizeof 0 0\nalignof 0 0\n",
+                "typeof 0 0\ncast 0 0\ncompound literal 0 0\nprototype 0 0\n",
+                "statement expression 0 0\nvariable size 0 0\nchoose 0 0\n",
+                "choose selected 1 8\ndeclaration 0 0\nconditional else 1 0\n",
+                "conditional then 1 0\nconditional omitted 1 1\n",
+                "conditional nested sizeof 1 0\ngeneric 1 0\nconstant_p 1 1\nif 0 0 0\n",
+            ),
+        );
+    }
+
     /// Pins a known difference: the dimensions of one declarator are
     /// evaluated outermost first, where GCC evaluates the innermost first
     /// (`variable_record_dimensions.c`; `language-standards.md`).

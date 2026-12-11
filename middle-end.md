@@ -3851,11 +3851,17 @@ char a[f ()]; })`, the arm a `?:` does not take (constant or not) and each
 pass through `for (...) r = i && sizeof (...)` call `f` in GCC only, and
 `(g (), sizeof (struct { char a[f ()]; }))` calls `f` before `g` in GCC and
 after it in bcc; a dimension outside the member list (`[h ()]` in
-`sizeof (struct {...}[h ()])`) stays where it is in both. Matching GCC
-means taking the member bounds out of every evaluated `sizeof` and `typeof`
-of variable size and laying them out before the statement, including in
-the operands semantic analysis elides (a constant `&&`'s or `?:`'s), whose
-references it drops.
+`sizeof (struct {...}[h ()])`) stays where it is in both. Nor is a record
+laid out before the statement when it is defined in an operand that code
+generation omits, whose expressions are never lowered: a constant `&&`'s or
+`||`'s other operand, an arm `__builtin_choose_expr` does not select, a
+statement that is never reached. So `0 && sizeof (struct { char a[f ()]; }
+*)` does not call `f`, where GCC does (except in `if (0)` and after
+`return`); the arms of a constant `?:`, an unselected `_Generic`
+association and a `__builtin_constant_p` operand are laid out, as in GCC
+(`variable_record_omitted_operands.c`). Matching GCC means taking the
+member bounds out of every evaluated `sizeof` and `typeof` of variable size
+and laying them out before the statement, omitted operands included.
 
 Lowering follows the formulas: an automatic object of such a type is a
 dynamic allocation released like a VLA's, a member's address adds its

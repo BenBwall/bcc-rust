@@ -338,8 +338,14 @@ impl Analyzer<'_, '_, '_> {
     }
 
     /// The operand at `syntax` is not evaluated: the member bounds of the
-    /// records defined in it wait for the statement around it.
+    /// records defined in it wait for the statement around it. Inside an
+    /// operand that code generation omits (`0 && ...`, an arm
+    /// `__builtin_choose_expr` does not select), whose expressions are not
+    /// lowered, they are left unevaluated, where GCC still runs them.
     pub(super) fn unevaluated_layouts(&mut self, syntax: usize) {
+        if self.functions.elided {
+            return;
+        }
         let Some(&start) = self.layouts.starts.get(&syntax) else {
             return;
         };
@@ -356,6 +362,10 @@ impl Analyzer<'_, '_, '_> {
     /// on entry, nothing else evaluates them. A prototype's own bounds stay
     /// unevaluated, as in GCC.
     pub(super) fn parameter_layouts(&mut self, member_start: usize, bound_start: usize) {
+        // As in an omitted operand's `sizeof` ([`Self::unevaluated_layouts`]).
+        if self.functions.elided {
+            return;
+        }
         let first = self
             .member_bounds
             .partition_point(|&bound| bound < member_start);
