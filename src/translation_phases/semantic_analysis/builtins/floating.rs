@@ -358,11 +358,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if self.types.unanalyzed(lt) || self.types.unanalyzed(rt) {
             return Self::expression_result(expression, self.types.unknown());
         }
+        // GCC compares decimal operands too (C23 §7.12.17, pp. 279-282;
+        // PDF pp. 292-295).
         let floating = |this: &Self, ty: TypeId| {
             matches!(
                 this.types.nodes[this.types.non_atomic(ty).index],
                 TypeKind::Scalar(s) if s.floating() && !s.complex()
-            )
+            ) || this.decimal_format(ty).is_some()
         };
         if !(self.real(lt) && self.real(rt)) || !(floating(self, lt) || floating(self, rt)) {
             return self.invalid_expression(expression, SemanticErrorKind::InvalidArgumentType);
@@ -372,7 +374,15 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         result.operation_type = Some(operand);
         if left.constant == ConstantClass::Arithmetic && right.constant == ConstantClass::Arithmetic
         {
-            let ordering = if self.binary128_type(operand) {
+            let ordering = if let Some(format) = self.decimal_format(operand) {
+                super::super::decimal_constant(&left, format, &self.types.nodes)
+                    .zip(super::super::decimal_constant(
+                        &right,
+                        format,
+                        &self.types.nodes,
+                    ))
+                    .map(|(left, right)| left.compare(right))
+            } else if self.binary128_type(operand) {
                 self.binary128_value(left)
                     .zip(self.binary128_value(right))
                     .map(|(left, right)| left.real.compare(right.real))

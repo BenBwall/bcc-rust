@@ -442,6 +442,7 @@ impl<'tu> SemanticTranslationUnit<'tu> {
                                 ty = element;
                             },
                             | TypeKind::Nullptr => break "nullptr_t",
+                            | TypeKind::Decimal(format) => break format.name(),
                             | TypeKind::BitInt { width, signed } =>
                                 break crate::diagnostics::format_in!(
                                     arena,

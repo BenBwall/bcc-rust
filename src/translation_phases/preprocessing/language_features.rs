@@ -1083,6 +1083,7 @@ pub(super) fn with_identity_macros<'a>(
         }
         if identity == CompilerIdentity::Gcc {
             configuration.target().write_half_float_macros(&mut out);
+            configuration.target().write_decimal_float_macros(&mut out);
         }
     }
     write_bcc_macros(&mut out);

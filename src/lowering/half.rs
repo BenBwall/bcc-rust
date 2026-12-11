@@ -326,6 +326,16 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 let value = self.quieted_excess(value);
                 Operand::Value(self.float_from(value, Repr::Float { ty: Type::F32 }, ty, source)?)
             },
+            // GCC converts the excess to a decimal type from its `float`
+            // value, unrounded: `__bid_extendsfdd`.
+            | Repr::Decimal { .. } => {
+                let excess = Item {
+                    operand: Operand::Value(self.quieted_excess(value)),
+                    ty:      item.ty,
+                };
+                let float = Repr::Float { ty: Type::F32 };
+                return self.convert_decimal_from(excess, float, to, target, source);
+            },
             // To `_Complex _Float16` the excess stays one, in `f32` parts, and
             // keeps a signaling NaN: no format changes.
             | Repr::Complex { .. } if self.complex_half(to) => {

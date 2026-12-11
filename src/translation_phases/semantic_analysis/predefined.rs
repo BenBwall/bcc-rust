@@ -418,6 +418,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                                 );
                             },
                             | TypeKind::Nullptr => break (Base::Text("nullptr_t"), ty.qualifiers),
+                            | TypeKind::Decimal(format) =>
+                                break (Base::Text(format.name()), ty.qualifiers),
                             | TypeKind::BitInt { width, signed } =>
                                 break (
                                     Base::Text(format_in!(

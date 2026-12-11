@@ -24,6 +24,10 @@ use crate::{
         Feature,
         FeatureOrigin,
     },
+    decimal_float::{
+        Decimal,
+        DecimalFormat,
+    },
     diagnostics::quote_spelling,
     float_parsing::LongDouble,
     translation_phases::{
@@ -358,6 +362,13 @@ pub(crate) enum FloatTokenType {
     ImaginaryFloat64(Packed<f64>),
     ImaginaryFloat32x(Packed<f64>),
     ImaginaryFloat64x(LongDouble),
+    /// `df`, `dd` and `dl` constants (or `DF`, `DD`, `DL`): the BID
+    /// encodings of `_Decimal32`, `_Decimal64` and `_Decimal128` values,
+    /// whose coefficient is the digits as written when the type holds them.
+    /// C23: §6.4.4.3 paragraphs 5-7, pp. 61-62; PDF pp. 74-75.
+    Decimal32(u32),
+    Decimal64(Packed<u64>),
+    Decimal128(Packed<u128>),
 }
 
 /// A `_Float16` or `__bf16` constant: its 16-bit encoding, and its value
@@ -541,7 +552,35 @@ impl FloatTokenType {
             | Self::ImaginaryFloat64(_) => "_Float64 _Complex",
             | Self::ImaginaryFloat32x(_) => "_Float32x _Complex",
             | Self::ImaginaryFloat64x(_) => "_Float64x _Complex",
+            | Self::Decimal32(_) => "_Decimal32",
+            | Self::Decimal64(_) => "_Decimal64",
+            | Self::Decimal128(_) => "_Decimal128",
         }
+    }
+
+    /// A decimal floating constant of `value`'s format.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "A decimal32 or decimal64 encoding is in the low bits."
+    )]
+    pub(crate) fn decimal(value: Decimal) -> Self {
+        match value.format {
+            | DecimalFormat::Decimal32 => Self::Decimal32(value.bits as u32),
+            | DecimalFormat::Decimal64 => Self::Decimal64(Packed::new(value.bits as u64)),
+            | DecimalFormat::Decimal128 => Self::Decimal128(Packed::new(value.bits)),
+        }
+    }
+
+    /// The value of a decimal floating constant.
+    pub(crate) fn decimal_value(self) -> Option<Decimal> {
+        Some(match self {
+            | Self::Decimal32(bits) =>
+                Decimal::from_bits(u128::from(bits), DecimalFormat::Decimal32),
+            | Self::Decimal64(bits) =>
+                Decimal::from_bits(u128::from(bits.get()), DecimalFormat::Decimal64),
+            | Self::Decimal128(bits) => Decimal::from_bits(bits.get(), DecimalFormat::Decimal128),
+            | _ => return None,
+        })
     }
 }
 
@@ -1367,6 +1406,11 @@ impl Display for FloatTokenType {
                 "{}",
                 crate::half_precision::HalfFormat::BFloat16.widen(v.bits)
             ),
+            | Self::Decimal32(_) | Self::Decimal64(_) | Self::Decimal128(_) =>
+                match self.decimal_value() {
+                    | Some(value) => write!(f, "{value}"),
+                    | None => Ok(()),
+                },
         }
     }
 }

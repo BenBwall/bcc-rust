@@ -341,7 +341,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                                 ));
                             }
                         },
-                        | TypeKind::Unknown | TypeKind::Unmodeled(_) => {},
+                        // No MSVC target has the decimal types.
+                        | TypeKind::Unknown | TypeKind::Unmodeled(_) | TypeKind::Decimal(_) => {},
                     }
                 },
                 | Part::Vendor(ty, inner, name, count, written) => {

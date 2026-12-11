@@ -29,6 +29,7 @@ mod scanf;
 mod bits;
 mod checked;
 mod complex;
+mod decimal;
 mod errno;
 mod library;
 mod locale;
@@ -291,6 +292,7 @@ impl Host for DefaultHost<'_> {
             || complex::provides(name)
             || complex::basic_provides(name)
             || powi::provides(name)
+            || decimal::provides(name)
             || checked::provides(name)
             || library::signature(name).is_some()
     }
@@ -469,6 +471,9 @@ impl DefaultHost<'_> {
             return Ok(returned);
         }
         if let Some(result) = powi::call(call) {
+            return result;
+        }
+        if let Some(result) = decimal::call(call) {
             return result;
         }
         if let Some(result) = math::call(

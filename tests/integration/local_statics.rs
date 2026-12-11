@@ -482,11 +482,12 @@ mod tests {
         );
         assert!(!used_helper.status.success());
         let used = bcc(
-            "int main(void){static _Decimal32 q __attribute__((used));return 0;}",
+            "int main(void){static __attribute__((ext_vector_type(4))) int q \
+             __attribute__((used));return 0;}",
             &["--emit=llvm"],
         );
         assert!(!used.status.success());
-        assert!(text(&used.stderr).contains("_Decimal32 types"));
+        assert!(text(&used.stderr).contains("ext_vector_type types"));
     }
 
     #[test]
