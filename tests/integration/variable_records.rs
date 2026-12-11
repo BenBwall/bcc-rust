@@ -142,6 +142,14 @@ mod tests {
         );
     }
 
+    /// Pins a known difference: the dimensions of one declarator are
+    /// evaluated outermost first, where GCC evaluates the innermost first
+    /// (`variable_record_dimensions.c`; `language-standards.md`).
+    #[test]
+    fn declarator_dimensions_are_evaluated_outermost_first() {
+        run_everywhere("variable_record_dimensions.c", "123\n123\n");
+    }
+
     /// A record in a prototype's parameter whose bound reads one of that
     /// prototype's parameters would be laid out where the parameter has no
     /// value (GCC reads an indeterminate one), so bcc refuses it by name.

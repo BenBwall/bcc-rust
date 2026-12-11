@@ -1511,7 +1511,11 @@ and must lie between digits of the constant's radix. As C23 §6.4.8's grammar
 reads, an `e`, `E`, `p` or `P` right after a separator takes no sign, so
 `0x0'e-0xe` is `0x0'e`, `-`, `0xe`, as GCC and Clang lex it, while `0xe-0xe`
 and `1'2e+1` are one pp-number each. `##` takes a sign onto a number by the
-same rule, so `0x0'e ## -` is an invalid paste, as GCC and Clang report it. C23 binary constants,
+same rule, so `0x0'e ## -` is an invalid paste, as GCC and Clang report it.
+A universal character name whose spelling ends in `E`, `e` or `P` continues a
+pp-number with a sign under GCC's rules, which read the spelling's last byte
+(`1\u00cE+1` is one pp-number and `1\u00cE ## +` a valid paste), and not
+under Clang's, which read the character. C23 binary constants,
 `wb`/`uwb` suffixes and C2y `0o`/`0O` octal prefixes convert to typed values.
 Before C23, `wb` and `uwb` are a reported C23 extension, as `_BitInt` is: under
 Clang's rules a warning by default (`'_BitInt' suffix for literals is a C23
@@ -3003,8 +3007,9 @@ its token reducer. C11 §6.7.5p4,p6 combines multiple `_Alignas` requests before
 checking natural alignment, including runtime-sized arrays and VLA typedefs.
 In a declaration that declares no object (`_Alignas (0) struct s;`), the
 operand is checked as each compiler checks it (an incomplete structure, union
-or enumeration is an error for both; GCC also rejects an expression that is no
-valid alignment, which Clang does not read), and then, where the declaration
+or enumeration is an error for both; GCC also rejects an array of unknown size,
+`_Alignas (int[]) struct t;`, and an expression that is no valid alignment,
+which Clang does not read), and then, where the declaration
 declares a tag, the specifier is ignored with a warning: GCC's `useless
 '_Alignas' in empty declaration`, in no group, and Clang's `'_Alignas'
 attribute ignored [-Wignored-attributes]`.
@@ -3142,7 +3147,7 @@ Implemented meanings, with Clang's applicability diagnostics:
 | Calling conventions | `cdecl`, `regparm`: the x86-64 C convention. `stdcall`, `fastcall`, `thiscall`: accepted on Windows, warning elsewhere; `pascal`: warning everywhere (as Clang). `ms_abi` on Windows and `sysv_abi` on Linux are the default; the opposite one, `vectorcall` (and the `__vectorcall` keyword), `regcall`, `preserve_*`, `swift*`, `intel_ocl_bicc`, `no_callee_saved_registers` and the other non-x86 conventions are refused |
 | Implemented (x86 code features) | `target("...")` on functions: features (`avx2`, `no-avx`, ...), `arch=` and `tune=`, below |
 | Machine entries (Linux targets; refused by lowering on the others) | `interrupt` (handlers, below), `no_caller_saved_registers`, and under GCC's identity `naked` |
-| Implemented (GNU indirect functions, glibc targets) | `ifunc("resolver")` on a function declaration: the LLVM back end emits an LLVM `ifunc`; the native back end writes the symbol as its resolver with the type `@gnu_indirect_function` (`STT_GNU_IFUNC`) in the listing and the direct ELF encoder, keeps every reference to it a relocation against that symbol and reaches it through the GOT and PLT in `-fpic`/`-fPIC` code, for executables and shared libraries; the interpreter runs each resolver once before the constructors and binds the function to its result as GNU ld links an executable: a pointer to the function in initialized data takes the chosen function's address, while code that takes its address gets one of the function's own, and a null result traps only when the function is called. An alias of an indirect function, directly or through other aliases, weak or not, is another indirect function on the same resolver, as GCC and Clang emit it. The native back end refuses it by name on COFF and the WebAssembly back end on wasm, where the attribute is unknown anyway |
+| Implemented (GNU indirect functions, glibc targets) | `ifunc("resolver")` on a function declaration: the LLVM back end emits an LLVM `ifunc`; the native back end writes the symbol as its resolver with the type `@gnu_indirect_function` (`STT_GNU_IFUNC`) in the listing and the direct ELF encoder, keeps every reference to it a relocation against that symbol and reaches it through the GOT and PLT in `-fpic`/`-fPIC` code, for executables and shared libraries; the interpreter runs each resolver once before the constructors and binds the function to its result as GNU ld links an executable: a pointer to the function in initialized data takes the chosen function's address, while code that takes its address gets one of the function's own, and a null result traps only when the function is called. An alias of an indirect function, directly or through other aliases, weak or not, is another indirect function on the same resolver, as GCC and Clang emit it. An `ifunc` whose resolver is itself an indirect function is an error under Clang's identity (`ifunc must point to a defined function`); under GCC's that function is the resolver, so its type must return a pointer. Known differences: the interpreter runs a resolver once per indirect function, where an executable GNU ld links runs it once per data relocation too (`int (*p)(void) = f, (*q)(void) = f;` calls it three times there); and an alias `g` of an indirect function `f` is a symbol of its own, so `f == g` is 0 in the interpreter and native code, as with Clang, where GCC (and bcc's LLVM arm) give 1. The native back end refuses it by name on COFF and the WebAssembly back end on wasm, where the attribute is unknown anyway |
 | Refused by lowering (dropping would change behavior) | `weakref`, `naked` under Clang's identity, `cpu_dispatch`, `cpu_specific`, `target_version`, `address_space`, Swift ABI parameter attributes, `internal_linkage` |
 | Dropped with a warning | `common` (bcc emits ordinary definitions), `target("default")` (the multiversioning default), `target_clones` (the default version runs), `weak_import` (still weak where the dead-code model folds), `copy` |
 | Supported | `dllimport` and `dllexport`: Clang's diagnostics, `__imp_name` references, export directives, and inline-body retention with COMDAT linkage |

@@ -2536,8 +2536,42 @@ mod tests {
              f(void) __attribute__((ifunc(\"r\")));\nint (*volatile p)(void) = f;\nint main(void) \
              { printf(\"%d\\n\", p == 0); }\n",
         );
+        // Known differences (`language-standards.md`): the interpreter
+        // runs a resolver once per indirect function, where an executable
+        // GNU ld links runs it once per data relocation as well (GCC prints
+        // `3 2`); and an alias of an indirect function is a symbol of its
+        // own, so `f == g` is 0 here, as with Clang, where GCC gives 1.
+        directory.write(
+            "r.c",
+            "int printf(const char *, ...);\nstatic int count;\nstatic int one(void) { return 1; \
+             }\nstatic int two(void) { return 2; }\ntypedef int (*F)(void);\nstatic F \
+             resolver(void) { return ++count == 1 ? one : two; }\nint f(void) \
+             __attribute__((ifunc(\"resolver\")));\nF volatile p = f, q = f;\nint main(void) { \
+             printf(\"%d %d\\n\", p() + q(), count); }\n",
+        );
+        directory.write(
+            "e.c",
+            "static int impl(void) { return 7; }\nstatic int (*resolve(void))(void) { return \
+             impl; }\nint f(void) __attribute__((ifunc(\"resolve\")));\nint g(void) \
+             __attribute__((alias(\"f\")));\nint main(void) { return f == g; }\n",
+        );
         for identity in ["--compiler-identity=gcc", "--compiler-identity=clang"] {
-            for (source, expected) in [("a.c", "42 1 0\n"), ("n.c", "1\n")] {
+            let output = directory.bcc(
+                "",
+                &[
+                    "--target=x86_64-unknown-linux-gnu",
+                    identity,
+                    "--interpret",
+                    "e.c",
+                ],
+            );
+            assert_eq!(
+                output.status.code(),
+                Some(0),
+                "{identity}: {}",
+                stderr(&output)
+            );
+            for (source, expected) in [("a.c", "42 1 0\n"), ("n.c", "1\n"), ("r.c", "2 1\n")] {
                 let output = directory.bcc(
                     "",
                     &[
