@@ -2207,10 +2207,12 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
                     source,
                 ));
             };
-            let member = self
+            let info = self
                 .sema
                 .expression_info(cast)
-                .and_then(|info| info.operation_type)
+                .ok_or_else(|| LoweringError::missing("a union cast has no member", source))?;
+            let member = info
+                .operation_type
                 .ok_or_else(|| LoweringError::missing("a union cast has no member", source))?;
             match self.union_cast(operand_expression) {
                 | Some(inner) => cast = inner,
@@ -2222,7 +2224,13 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
                         || self.whole_compound_literal(operand_expression).is_some()
                     {
                         self.static_copy(bytes, relocations, offset, member, operand_expression)
-                    } else if super::storage_order::reverse_member(&self.sema.types, ty, member) {
+                    } else if super::storage_order::reverse_member(
+                        &self.sema.types,
+                        info.ty,
+                        member,
+                    ) {
+                        // The order is that of the union that holds the
+                        // member, the innermost cast's.
                         self.static_reversed_scalar(
                             bytes,
                             relocations,
