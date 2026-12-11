@@ -634,9 +634,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     if self.integer_type(rt).is_some() {
                         self.report_void_arithmetic(e, target);
                         info.ty = lt;
-                        if self.reverse_array_pointer(left) {
-                            info.reverse_storage = super::ReverseStorage::ArrayPointer;
-                        }
+                        info.reverse_storage = self.pointer_sum_storage_order(left);
                         if self.address_value(left) && Self::folded_offset(right) {
                             if op == B::Addition && Self::pointer_value(left) == Some(0) {
                                 self.error(
@@ -684,9 +682,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                         self.report_void_arithmetic(e, target);
                     }
                     info.ty = rt;
-                    if self.reverse_array_pointer(right) {
-                        info.reverse_storage = super::ReverseStorage::ArrayPointer;
-                    }
+                    info.reverse_storage = self.pointer_sum_storage_order(right);
                     if self.address_value(right) && Self::folded_offset(left) {
                         if Self::pointer_value(right) == Some(0) {
                             self.error(

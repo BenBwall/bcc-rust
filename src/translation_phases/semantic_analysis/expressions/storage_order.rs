@@ -141,6 +141,16 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
     }
 
+    /// The order of a pointer plus or minus an integer: it still points
+    /// into a reverse array when `pointer` did.
+    pub(super) fn pointer_sum_storage_order(&self, pointer: ExpressionInfo<'tu>) -> ReverseStorage {
+        if self.reverse_array_pointer(pointer) {
+            ReverseStorage::ArrayPointer
+        } else {
+            ReverseStorage::None
+        }
+    }
+
     /// GCC's check of `&operand`: an error for a reverse scalar, a warning
     /// for a reverse array, whose address still points to one.
     pub(super) fn address_storage_order(
@@ -296,7 +306,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// The order of lvalue `e` for a scalar of type `ty` in reverse storage,
     /// with GCC's refusal of an atomic scalar (its access takes the
     /// scalar's address) and of the x87 extended format ("reverse storage
-    /// order for XFmode" is unimplemented in GCC).
+    /// order for `XFmode`" is unimplemented in GCC).
     fn reverse_scalar(&mut self, e: &'tu Expression<'tu>, ty: TypeId) -> ReverseStorage {
         if !self.reverses_scalar(ty) {
             return ReverseStorage::None;

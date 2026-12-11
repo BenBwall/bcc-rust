@@ -998,7 +998,7 @@ pub(crate) enum SemanticErrorKind {
     /// refuses because the access takes the scalar's address.
     ReverseStorageAtomic,
     /// An access to an x87 extended scalar in reverse storage order, which
-    /// GCC does not implement ("reverse storage order for XFmode").
+    /// GCC does not implement ("reverse storage order for `XFmode`").
     ReverseStorageExtended,
     /// `__typeof__` or `__auto_type` of an expression whose GCC type is an
     /// array in reverse storage order or a pointer to one; a bcc type does
