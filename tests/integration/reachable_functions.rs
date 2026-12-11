@@ -180,7 +180,8 @@ mod tests {
 
     #[test]
     fn unreachable_unsupported_definitions_are_not_lowered() {
-        let source = "typedef int V __attribute__((ext_vector_type(4))); static V v(V x) { return x; }
+        let source = "typedef int V __attribute__((ext_vector_type(4))); static V v(V x) { return \
+                      x; }
 static int dead(void) { __asm__(\"\" :: \"y\"(1)); return 0; }
 static int (*unused)(void) = dead;
 int main(void) { return 0; }";

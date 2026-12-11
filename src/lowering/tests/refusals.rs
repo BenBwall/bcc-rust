@@ -77,7 +77,10 @@ fn unmodeled_extension_types_are_refused_as_unsupported() {
     let message = refusal(
         "typedef int Ext __attribute__((ext_vector_type(4)));\nint f(void) { Ext d; return 0; }",
     );
-    assert_eq!(message, "not yet supported by lowering: ext_vector_type types");
+    assert_eq!(
+        message,
+        "not yet supported by lowering: ext_vector_type types"
+    );
 }
 
 #[test]
