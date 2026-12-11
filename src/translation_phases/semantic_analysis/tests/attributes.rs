@@ -1126,3 +1126,86 @@ _Static_assert(__alignof__(x29) == 4 && __alignof__(y29) == 4, "objects");
         },
     );
 }
+
+/// C11 §6.7.5p2,p6: an alignment specifier in a declaration of only a tag
+/// aligns no object. GCC and Clang warn that it is ignored, zero or not,
+/// and GCC still rejects an operand that is no alignment, which Clang does
+/// not look at; a typedef, a function or a `register` object still rejects
+/// one, zero included.
+#[test]
+fn alignment_specifiers_on_tag_declarations_are_ignored_with_a_warning() {
+    use crate::{
+        configuration::{
+            CStandard,
+            CompilerIdentity,
+            ExtensionPolicy,
+        },
+        translation_phases::{
+            ErrorSeverity,
+            GetSeverity,
+        },
+    };
+    let count = |errors: &[TranslationError<'_>], kind: SemanticErrorKind| {
+        errors
+            .iter()
+            .filter(
+                |error| matches!(error, TranslationError::Semantic(error) if error.kind == kind),
+            )
+            .count()
+    };
+    for identity in [CompilerIdentity::Gcc, CompilerIdentity::Clang] {
+        let configuration = CompilerConfiguration::new(CStandard::C11, ExtensionPolicy::Allow)
+            .with_compiler_identity(identity);
+        with_configuration(
+            "_Alignas(0) struct s;\n_Alignas(8) union u { int a; };\n_Alignas(int) enum e { E \
+             };\n_Alignas(0) int;\n_Alignas(0) int x;\nint following;\n",
+            configuration,
+            |context, sema| {
+                let errors = context.take_pending_errors();
+                assert_eq!(
+                    count(&errors, SemanticErrorKind::UselessAlignment),
+                    3,
+                    "{identity:?}: {errors:?}"
+                );
+                assert_eq!(
+                    count(&errors, SemanticErrorKind::InvalidStandardAlignment),
+                    0,
+                    "{identity:?}: {errors:?}"
+                );
+                assert!(
+                    errors
+                        .iter()
+                        .all(|error| error.severity() != ErrorSeverity::Error)
+                );
+                assert!(
+                    sema.bindings.iter().any(|binding| {
+                        context.string_cache.at(binding.name.name) == "following"
+                    })
+                );
+            },
+        );
+        with_configuration(
+            "_Alignas(3) struct s;\n_Alignas(0) typedef int T;\nvoid f(void) { register \
+             _Alignas(0) int r; }\n",
+            configuration,
+            |context, _| {
+                let errors = context.take_pending_errors();
+                let invalid = if identity == CompilerIdentity::Gcc {
+                    3
+                } else {
+                    2
+                };
+                assert_eq!(
+                    count(&errors, SemanticErrorKind::InvalidStandardAlignment),
+                    invalid,
+                    "{identity:?}: {errors:?}"
+                );
+                assert_eq!(
+                    count(&errors, SemanticErrorKind::UselessAlignment),
+                    1,
+                    "{identity:?}: {errors:?}"
+                );
+            },
+        );
+    }
+}

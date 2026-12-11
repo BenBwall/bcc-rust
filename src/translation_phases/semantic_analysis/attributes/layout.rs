@@ -22,11 +22,18 @@ use super::super::{
 };
 use crate::{
     configuration::{
+        CStandard,
         CompilerIdentity,
         DiagnosticGroup,
         RuleSet,
     },
-    translation_phases::SourceVectors,
+    translation_phases::{
+        SourceVectors,
+        parsing::declaration_syntax::{
+            DeclarationSpecifiers,
+            TypeSpecifiers,
+        },
+    },
 };
 
 /// The largest alignment, in bytes, that GCC and Clang honour on every
@@ -675,6 +682,66 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             ty
         } else {
             ty.with_alignment(ty.alignment.max(requested))
+        }
+    }
+
+    /// An alignment specifier in a declaration that declares no object,
+    /// only a tag (`alignas (0) struct s;`): it aligns nothing, so GCC and
+    /// Clang warn that it is ignored, GCC once for the declaration and Clang
+    /// for each specifier. GCC still rejects an operand that is no valid
+    /// alignment, which Clang does not look at. In a declaration that
+    /// declares neither, which both report as such, neither mentions it.
+    /// C11: §6.7.5 paragraphs 2 and 6, p. 127; PDF p. 145; §6.7p2, p. 108;
+    /// PDF p. 126.
+    pub(in crate::translation_phases::semantic_analysis) fn useless_standard_alignment(
+        &mut self,
+        spec: DeclarationSpecifiers<'tu>,
+    ) {
+        if !matches!(
+            spec.type_specifiers,
+            TypeSpecifiers::StructOrUnion(_) | TypeSpecifiers::Enum(_)
+        ) {
+            return;
+        }
+        let gcc = self.gcc_identity();
+        let mut chain = spec.extensions;
+        let mut warned = false;
+        while let Some(item) = chain {
+            chain = item.next;
+            let SpecifierExtensionKind::Alignment(operand) = item.kind else {
+                continue;
+            };
+            if gcc
+                && let super::super::SyntaxOperand::Expression(expression) = operand
+                && self
+                    .alignment_value(expression)
+                    .is_some_and(|value| value != 0 && !value.is_power_of_two())
+            {
+                self.error(
+                    SemanticErrorKind::InvalidStandardAlignment,
+                    item.source_vectors,
+                    None,
+                    None,
+                );
+            }
+            if gcc && warned {
+                continue;
+            }
+            warned = true;
+            // The keyword as Clang names it: C23's `alignas`, else
+            // `_Alignas`, which `<stdalign.h>`'s `alignas` expands to.
+            let c23 = self.context.configuration.standard() >= CStandard::C23;
+            let spelling = match self.context.source_spelling(item.source_vectors) {
+                | Some(text) if c23 && text.starts_with("alignas") => "alignas",
+                | _ => "_Alignas",
+            };
+            let name = self.context.string_cache.intern(spelling);
+            self.error(
+                SemanticErrorKind::UselessAlignment,
+                item.source_vectors,
+                Some(name),
+                None,
+            );
         }
     }
 

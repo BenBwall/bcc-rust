@@ -497,13 +497,13 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 } else {
                     _ = self.declaration_sites.remove(&std::ptr::from_ref(d).addr());
                 }
-                if d.init_declarators.is_empty()
-                    || matches!(
-                        d.declaration_specifiers.storage_class,
-                        Some(StorageClass::Typedef | StorageClass::Register)
-                    )
-                {
+                if matches!(
+                    d.declaration_specifiers.storage_class,
+                    Some(StorageClass::Typedef | StorageClass::Register)
+                ) {
                     self.reject_standard_alignment(d.declaration_specifiers.extensions);
+                } else if d.init_declarators.is_empty() {
+                    self.useless_standard_alignment(d.declaration_specifiers);
                 }
                 if d.init_declarators.is_empty() {
                     self.misplaced_transparent_union(d.declaration_specifiers);

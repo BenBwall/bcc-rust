@@ -1050,6 +1050,10 @@ pub(crate) enum SemanticErrorKind {
     /// GNU extension: GCC manual, "Common Type Attributes".
     /// <https://gcc.gnu.org/onlinedocs/gcc/Common-Type-Attributes.html>
     IgnoredTransparentUnion,
+    /// An alignment specifier in a declaration that declares only a tag,
+    /// which aligns nothing; the name is its keyword as Clang spells it.
+    /// C11: §6.7.5 paragraph 2, p. 127; PDF p. 145.
+    UselessAlignment,
     /// `transparent_union` written on a declaration of something other than
     /// a union type: an object, function, parameter, member, structure or
     /// non-union typedef, which Clang ignores with a warning.
@@ -1254,6 +1258,7 @@ impl SemanticErrorKind {
             | Self::UnknownAttribute => Some(DiagnosticGroup::UnknownAttributes),
             | Self::ExcessiveRegsave(_) => Some(DiagnosticGroup::ExcessiveRegsave),
             | Self::IgnoredAttribute
+            | Self::UselessAlignment
             | Self::AttributeAfterDefinition
             | Self::UnsupportedDeclspec
             | Self::DllImportOnInline
@@ -1324,6 +1329,7 @@ impl SemanticErrorKind {
             | Self::StorageOrderConversion => "the pointed-to storage orders differ",
             | Self::InvalidModeAttribute => "invalid scalar machine mode",
             | Self::IgnoredTransparentUnion => "this union cannot be made transparent",
+            | Self::UselessAlignment => "this declaration declares no object to align",
             | Self::TransparentUnionNotUnion => "not a union type",
             | Self::TransparentUnionNotDefinition => "not a union definition",
             | Self::TransparentUnionPlacement(_) => "applies to no type here",
@@ -2210,6 +2216,11 @@ impl SemanticErrorKind {
             | Self::InvalidModeAttribute => (
                 "invalid mode attribute",
                 "GCC mode requires an eligible scalar type and a supported scalar machine mode",
+            ),
+            | Self::UselessAlignment => (
+                "alignment specifier ignored",
+                "C11 §6.7.5p2: an alignment specifier aligns the objects a declaration declares; \
+                 a declaration of only a structure, union or enumeration tag declares none",
             ),
             | Self::IgnoredTransparentUnion => (
                 "transparent_union attribute ignored",
@@ -3569,6 +3580,16 @@ impl SemanticError {
                 | SemanticErrorKind::OverflowBuiltinResult
                 | SemanticErrorKind::AtomicGenericOperand,
             ) if self.name.is_some() => return Some((arena.alloc_str(name), None)),
+            // GCC names the keyword `_Alignas` however it was spelled, and
+            // no option controls the warning; Clang names the keyword as
+            // written.
+            | (F::Gcc, SemanticErrorKind::UselessAlignment) =>
+                return Some(("useless '_Alignas' in empty declaration", None)),
+            | (F::Clang, SemanticErrorKind::UselessAlignment) =>
+                return Some((
+                    format_in!(arena, "'{name}' attribute ignored"),
+                    Some("ignored-attributes"),
+                )),
             // GCC words an attribute it drops by its name, under its one
             // `-Wattributes`.
             | (F::Gcc, SemanticErrorKind::IgnoredAttribute) =>
@@ -4412,6 +4433,7 @@ impl GetSeverity for SemanticError {
                 | SemanticErrorKind::SectionMismatch
                 | SemanticErrorKind::InvalidVisibility
                 | SemanticErrorKind::IgnoredTransparentUnion
+                | SemanticErrorKind::UselessAlignment
                 | SemanticErrorKind::TransparentUnionNotUnion
                 | SemanticErrorKind::TransparentUnionNotDefinition
                 | SemanticErrorKind::TransparentUnionPlacement(_)
