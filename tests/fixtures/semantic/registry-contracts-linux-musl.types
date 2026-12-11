@@ -317,13 +317,13 @@ expression 94 type=void category=rvalue
 expression 95 type="long (long, long)" category=function-designator binding=__builtin_expect
 expression 96 type=int category=rvalue value=1 ice constant=arithmetic
 expression 97 type=int category=rvalue value=1 ice constant=arithmetic
-expression 98 type=long category=rvalue
+expression 98 type=long category=rvalue value=1 ice constant=arithmetic
 expression 99 type=void category=rvalue
 expression 100 type="long (long, long, double)" category=function-designator binding=__builtin_expect_with_probability
 expression 101 type=int category=rvalue value=1 ice constant=arithmetic
 expression 102 type=int category=rvalue value=1 ice constant=arithmetic
 expression 103 type=double category=rvalue real=0x1p-1 imag=0x0p+0 constant=arithmetic
-expression 104 type=long category=rvalue
+expression 104 type=long category=rvalue value=1 ice constant=arithmetic
 expression 105 type=void category=rvalue
 expression 106 type="int (int)" category=function-designator binding=__builtin_ffs
 expression 107 type=int category=rvalue value=1 ice constant=arithmetic
