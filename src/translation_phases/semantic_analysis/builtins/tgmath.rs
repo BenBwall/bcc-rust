@@ -182,10 +182,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
         let mut known = ArenaVec::with_capacity_in(count, self.scratch);
         for ty in generic {
-            let Some(ty) = ty else {
-                return None;
-            };
-            known.push(ty);
+            known.push(ty?);
         }
         let generic = known;
         for function in 1..count {

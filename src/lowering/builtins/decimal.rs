@@ -145,26 +145,24 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
                 self.plain(Opcode::And, normal, not_tiny)
             },
             | FloatOperation::Fpclassify => {
-                let [
+                let &[
                     nan_class,
                     infinite_class,
                     normal_class,
                     subnormal_class,
                     zero_class,
-                ] = match classes {
-                    | &[a, b, c, d, e] => [
-                        self.value(a, source)?,
-                        self.value(b, source)?,
-                        self.value(c, source)?,
-                        self.value(d, source)?,
-                        self.value(e, source)?,
-                    ],
-                    | _ =>
-                        return Err(LoweringError::missing(
-                            "fpclassify has no class arguments",
-                            source,
-                        )),
+                ] = classes
+                else {
+                    return Err(LoweringError::missing(
+                        "fpclassify has no class arguments",
+                        source,
+                    ));
                 };
+                let nan_class = self.value(nan_class, source)?;
+                let infinite_class = self.value(infinite_class, source)?;
+                let normal_class = self.value(normal_class, source)?;
+                let subnormal_class = self.value(subnormal_class, source)?;
+                let zero_class = self.value(zero_class, source)?;
                 let (nonzero, tiny) = self.decimal_magnitude(value, address, format, source)?;
                 let finite_class = self.choose(tiny, subnormal_class, normal_class);
                 let finite_class = self.choose(nonzero, finite_class, zero_class);

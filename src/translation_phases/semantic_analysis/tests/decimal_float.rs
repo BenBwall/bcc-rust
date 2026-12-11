@@ -310,22 +310,19 @@ double r(void) { return __builtin_tgmath(f, d, l, 2); }
             source,
             gcc(CStandard::C23, ExtensionPolicy::Allow),
             |context, _| {
-                let found: Vec<_> = context
-                    .take_pending_errors()
-                    .iter()
-                    .filter_map(|error| match error {
-                        | TranslationError::Semantic(error) => match error.kind {
-                            | SemanticErrorKind::CompilerRefusal(refusal) =>
-                                Some(context.string_cache.at(refusal).to_owned()),
-                            | _ => None,
-                        },
-                        | _ => None,
-                    })
-                    .collect();
-                assert!(
-                    found.iter().any(|error| error == text),
-                    "{source}: {found:?}"
-                );
+                let errors = context.take_pending_errors();
+                let refused = errors.iter().any(|error| {
+                    matches!(
+                        error,
+                        TranslationError::Semantic(error)
+                            if matches!(
+                                error.kind,
+                                SemanticErrorKind::CompilerRefusal(refusal)
+                                    if context.string_cache.at(refusal) == text
+                            )
+                    )
+                });
+                assert!(refused, "{source}: {errors:?}");
             },
         );
     }
