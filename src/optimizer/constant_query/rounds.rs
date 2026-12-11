@@ -11,8 +11,8 @@
 //! a value it queues those places alone: an instruction or a branch for
 //! this round's walk or the next, the block an edge argument goes to for
 //! the parameters. A chain of `n` joins, each decided by the answer the
-//! round before decided, took `n` walks of the whole function: 3.4 s for
-//! 1,000 in an unoptimized build.
+//! round before decided, took `n` walks of the whole function: 6.2 s for
+//! 2,000 in an unoptimized build.
 //!
 //! The changes are the same as the whole walks made, in the same order:
 //!

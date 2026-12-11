@@ -400,7 +400,7 @@ fn joins_decided_in_turn(count: usize) -> String {
 
 /// Closing the queries is not a pass, so the test times it itself. Each
 /// round of the closure decides one more join here; walking the whole
-/// function in each round took 18 s for these 2,000 joins.
+/// function in each round took 6.2 s for these 2,000 joins.
 #[test]
 fn the_closure_reads_only_what_each_round_changed() {
     const COUNT: usize = 2000;
