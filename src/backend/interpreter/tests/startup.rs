@@ -174,8 +174,8 @@ fn weak_definitions_run_their_own_body_in_a_single_module() {
 
 /// A GNU indirect function's resolver runs once, before the constructors,
 /// and every call of the function, direct or through its address, runs
-/// the function the resolver returned; a resolver that returns no function
-/// traps before the program starts.
+/// the function the resolver returned; a call of one whose resolver chose
+/// none traps.
 #[test]
 fn indirect_functions_run_what_their_resolver_chose_once() {
     let mut text = String::from(PUTCHAR);
@@ -204,4 +204,66 @@ fn indirect_functions_run_what_their_resolver_chose_once() {
         ),
         "{result:?}"
     );
+}
+
+/// An indirect function binds as GNU ld links one into an executable: a
+/// weak one is defined by its resolver, a pointer to it in initialized data
+/// holds its choice's address (an `IRELATIVE` relocation, `+ 0` here),
+/// while its address in code is one of its own that still calls the
+/// choice. A resolver may choose a null pointer, which only a call traps on.
+#[test]
+fn indirect_functions_bind_their_data_references() {
+    let text = "global @p external size 8, align 8 = bytes \"0000000000000000\" relocs [0: \
+                @magic]\nfunction @impl() -> i32 internal {\nblock0:\n    v0 = iconst.i32 20\n    \
+                return v0\n}\nfunction @resolve() -> ptr internal {\nblock0:\n    v0 = func_addr \
+                @impl\n    return v0\n}\nfunction @magic() -> i32 weak ifunc @resolve\nfunction \
+                @main() -> i32 external {\nblock0:\n    v0 = global_addr @p\n    v1 = load.ptr \
+                v0, align 8\n    v2 = func_addr @impl\n    v3 = icmp.ptr eq v1, v2\n    v4 = \
+                func_addr @magic\n    v5 = icmp.ptr eq v4, v2\n    v6 = call_indirect v1() : () \
+                -> i32\n    v7 = call_indirect v4() : () -> i32\n    v8 = iadd.i32 v6, v7\n    v9 \
+                = zext.i32 v3\n    v10 = iconst.i32 100\n    v11 = imul.i32 v9, v10\n    v12 = \
+                iadd.i32 v8, v11\n    v13 = zext.i32 v5\n    v14 = iconst.i32 1000\n    v15 = \
+                imul.i32 v13, v14\n    v16 = iadd.i32 v12, v15\n    return v16\n}\n";
+    // 20 + 20 through both addresses, 100 for `p == impl`, no 1000.
+    let (result, _) = run_program(text);
+    assert_eq!(
+        result,
+        Ok(Termination::Returned(Some(RuntimeValue::Int(140))))
+    );
+    let null = text.replace(
+        "v0 = func_addr @impl\n    return v0",
+        "v0 = null\n    return v0",
+    );
+    let compare = null.replace(
+        "v6 = call_indirect v1() : () -> i32\n    v7 = call_indirect v4() : () -> i32",
+        "v6 = iconst.i32 0\n    v7 = iconst.i32 0",
+    );
+    let compare = compare.replace("v2 = func_addr @impl", "v2 = null");
+    // `p` is null; the function's own address is not.
+    let (result, _) = run_program(&compare);
+    assert_eq!(
+        result,
+        Ok(Termination::Returned(Some(RuntimeValue::Int(100))))
+    );
+    for call in [
+        "v6 = call_indirect v1() : () -> i32",
+        "v7 = call_indirect v4() : () -> i32",
+    ] {
+        let only = compare.replace(
+            if call.starts_with("v6") {
+                "v6 = iconst.i32 0"
+            } else {
+                "v7 = iconst.i32 0"
+            },
+            call,
+        );
+        let (result, _) = run_program(&only);
+        assert!(
+            matches!(
+                result,
+                Err(Trap::UndefinedBehavior(UbKind::CallThroughNonFunction, _))
+            ),
+            "{call}: {result:?}"
+        );
+    }
 }

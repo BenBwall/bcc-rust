@@ -2393,6 +2393,49 @@ mod tests {
         }
     }
 
+    /// The interpreter binds an `ifunc` as the dynamic linker binds one in
+    /// an executable GNU ld links, a weak one too: a pointer to it in
+    /// initialized data holds its choice's address, while code that takes
+    /// its address gets one of its own; a resolver may choose none. Clang
+    /// prints `42 1 0` and `1`, as GCC does (which refuses a weak `ifunc`).
+    #[test]
+    fn interpreted_ifuncs_bind_as_gnu_ld_links_them() {
+        let directory = Directory::new();
+        directory.write(
+            "a.c",
+            "int printf(const char *, ...);\nstatic int impl(void) { return 42; }\nstatic int \
+             (*r(void))(void) { return impl; }\nint f(void) __attribute__((ifunc(\"r\")));\nint \
+             w(void) __attribute__((weak, ifunc(\"r\")));\nint (*p)(void) = f;\nint (*q)(void) = \
+             w;\nint main(void) { printf(\"%d %d %d\\n\", q(), p == impl, (int (*)(void))f == \
+             impl); }\n",
+        );
+        directory.write(
+            "n.c",
+            "int printf(const char *, ...);\nstatic int (*r(void))(void) { return 0; }\nint \
+             f(void) __attribute__((ifunc(\"r\")));\nint (*volatile p)(void) = f;\nint main(void) \
+             { printf(\"%d\\n\", p == 0); }\n",
+        );
+        for identity in ["--compiler-identity=gcc", "--compiler-identity=clang"] {
+            for (source, expected) in [("a.c", "42 1 0\n"), ("n.c", "1\n")] {
+                let output = directory.bcc(
+                    "",
+                    &[
+                        "--target=x86_64-unknown-linux-gnu",
+                        identity,
+                        "--interpret",
+                        source,
+                    ],
+                );
+                assert_eq!(
+                    (output.status.code(), stdout(&output).as_str()),
+                    (Some(0), expected),
+                    "{identity} {source}: {}",
+                    stderr(&output)
+                );
+            }
+        }
+    }
+
     /// `ifunc`: a resolver chooses the definition when the program loads.
     #[cfg(target_os = "linux")]
     #[test]

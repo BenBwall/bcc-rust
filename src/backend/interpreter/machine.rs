@@ -18,6 +18,7 @@ use super::{
         Limits,
         Termination,
     },
+    startup::IndirectRelocation,
     trap::{
         EntryError,
         Fault,
@@ -263,7 +264,10 @@ impl<'m, 'ir> Machine<'m, 'ir, '_> {
             return Err(UbKind::SignatureMismatch.into());
         }
         let func = target;
-        if self.functions[func.index()].provenance.is_none() {
+        // An indirect function whose resolver chose nothing, or has not run.
+        if self.functions[func.index()].provenance.is_none()
+            || self.module.function(func).attributes.ifunc.is_some()
+        {
             return Err(UbKind::CallThroughNonFunction.into());
         }
         let callee = self.module.function(func);
@@ -816,8 +820,10 @@ impl<'m, 'ir, 'a> Machine<'m, 'ir, 'a> {
         let mut memory = Memory::new(arena, limits.max_object_size);
         let mut functions = ArenaVec::new_in(arena);
         for (func, function) in module.functions() {
+            // A weak indirect function is defined by its resolver.
             let unresolved = function.linkage == Linkage::Weak
                 && function.body.is_none()
+                && function.attributes.ifunc.is_none()
                 && !host.provides(function.name);
             let pointer = if function.attributes.alias.is_some() || unresolved {
                 Pointer::NULL
@@ -946,6 +952,7 @@ impl<'m, 'ir, 'a> Machine<'m, 'ir, 'a> {
         for (id, _) in module.globals() {
             globals[id.index()] = globals[module.global_definition(id).index()];
         }
+        let mut ifunc_relocs = ArenaVec::new_in(arena);
         for ((_, global), &pointer) in module.globals().zip(&globals) {
             if global.init.is_none() {
                 continue;
@@ -957,7 +964,18 @@ impl<'m, 'ir, 'a> Machine<'m, 'ir, 'a> {
             memory.initialize(pointer, bytes);
             for relocation in relocations {
                 let target: Pointer = match relocation.target {
-                    | RelocationTarget::Symbol(Symbol::Function(func)) => functions[func.index()],
+                    | RelocationTarget::Symbol(Symbol::Function(func)) => {
+                        let definition = module.function_definition(func);
+                        if module.function(definition).attributes.ifunc.is_some() {
+                            ifunc_relocs.push(IndirectRelocation {
+                                func:   definition,
+                                object: pointer,
+                                offset: relocation.offset,
+                                addend: relocation.addend,
+                            });
+                        }
+                        functions[func.index()]
+                    },
                     | RelocationTarget::Symbol(Symbol::Global(global)) => globals[global.index()],
                     | RelocationTarget::Label { func, label } => {
                         let base = labels[func.index()].expect("a labeled function");
@@ -1012,6 +1030,7 @@ impl<'m, 'ir, 'a> Machine<'m, 'ir, 'a> {
                 indirect.resize(functions.len(), None);
                 indirect
             },
+            ifunc_relocs,
             functions,
             call_sites,
             labels,

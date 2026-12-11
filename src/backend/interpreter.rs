@@ -311,8 +311,13 @@ struct Machine<'m, 'ir, 'a> {
     /// The address of each function, by `FuncId`.
     functions:      ArenaVec<'a, Pointer>,
     /// The function each GNU indirect function's resolver chose, by
-    /// `FuncId`, once it has run (`startup.rs`); `None` for the others.
+    /// `FuncId`, once it has run (`startup.rs`); `None` for the others,
+    /// and for one whose resolver chose a null pointer.
     indirect:       ArenaVec<'a, Option<FuncId>>,
+    /// The initializer pointers to GNU indirect functions, which binding
+    /// each function rewrites to the address of the one its resolver
+    /// chose (`startup.rs`).
+    ifunc_relocs:   ArenaVec<'a, startup::IndirectRelocation>,
     /// The number of instructions in the functions before each function,
     /// by `FuncId` index, which numbers every call site of the module (see
     /// `Machine::return_address`). It saturates.

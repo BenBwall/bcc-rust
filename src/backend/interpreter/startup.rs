@@ -22,6 +22,10 @@ use super::{
     Trap,
     UbKind,
     machine::HostCaller,
+    value::{
+        Pointer,
+        RuntimeValue,
+    },
 };
 use crate::{
     ir::{
@@ -88,7 +92,13 @@ impl Machine<'_, '_, '_> {
     /// order, and binds the function to the one it returns, as the dynamic
     /// linker applies `R_X86_64_IRELATIVE` relocations before any
     /// constructor runs. Returns the outcome if a resolver ended the
-    /// program. A resolver's result that is no function traps.
+    /// program. As GNU ld links an executable, a pointer to the function in
+    /// initialized data becomes its choice's address (an `IRELATIVE`
+    /// relocation), while code that takes its address keeps one of its own
+    /// (the canonical PLT entry), which calls the choice: GCC and Clang
+    /// programs see `p == impl` but `f != impl` after `p = f`. A resolver
+    /// may return a null pointer, which a call to the function then traps
+    /// on; any other result that is no function traps here.
     /// GNU extension: GCC manual, "Common Function Attributes", ifunc.
     pub(super) fn resolve_indirect_functions(
         &mut self,
@@ -115,11 +125,28 @@ impl Machine<'_, '_, '_> {
                     .map(|body| body.block_insts(Block::new(0))[0])
                     .ok_or(Trap::BadEntry(EntryError::NotDefined))?,
             };
-            let chosen = result
-                .ok_or(Fault::Ub(UbKind::CallThroughNonFunction))
-                .and_then(|pointer| self.memory.function_at(pointer))
-                .map_err(|fault| self.trap(fault, location))?;
-            self.indirect[func.index()] = Some(self.definition(chosen));
+            let address = match result {
+                | Some(RuntimeValue::Ptr(Pointer::NULL)) => Pointer::NULL,
+                | result => {
+                    let chosen = result
+                        .ok_or(Fault::Ub(UbKind::CallThroughNonFunction))
+                        .and_then(|pointer| self.memory.function_at(pointer))
+                        .map_err(|fault| self.trap(fault, location))?;
+                    let chosen = self.definition(chosen);
+                    self.indirect[func.index()] = Some(chosen);
+                    self.functions[chosen.index()]
+                },
+            };
+            for relocation in &self.ifunc_relocs {
+                if relocation.func == func {
+                    let value = Pointer {
+                        address:    address.address.wrapping_add_signed(relocation.addend),
+                        provenance: address.provenance,
+                    };
+                    self.memory
+                        .relocate(relocation.object, relocation.offset, value);
+                }
+            }
         }
         Ok(None)
     }
@@ -131,4 +158,14 @@ impl Machine<'_, '_, '_> {
         let name = module.function(module.function_definition(func)).name;
         self.enter(name, &[], HostCaller::Constructors)
     }
+}
+
+/// A pointer to a GNU indirect function in a global's initializer: `addend`
+/// bytes past `func`, at `offset` in `object`.
+#[derive(Clone, Copy)]
+pub(super) struct IndirectRelocation {
+    pub(super) func:   FuncId,
+    pub(super) object: Pointer,
+    pub(super) offset: u64,
+    pub(super) addend: i64,
 }
