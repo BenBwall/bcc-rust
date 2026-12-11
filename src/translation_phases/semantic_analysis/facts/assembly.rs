@@ -123,6 +123,11 @@ pub(crate) enum AsmOperandKind {
     /// An `int` output that is 1 when the x86 condition holds after the
     /// assembly, else 0 (`=@ccCOND`).
     Flag(AsmCondition),
+    /// An input whose constraint (alternative) is empty, which GCC accepts:
+    /// the operand is evaluated, and the assembly receives nothing of it.
+    /// GNU extension: GCC, as `gcc.dg/torture/stackalign/builtin-return-1.c`
+    /// writes `__asm__ ("" : : "" (dummy))`.
+    Unconstrained,
 }
 
 /// An x86-64 register class an operand may use.

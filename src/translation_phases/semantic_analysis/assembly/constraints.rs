@@ -37,6 +37,9 @@ pub(super) struct Constraint<'c> {
     pub(super) ranges:        u16,
     pub(super) tied:          Option<Tie<'c>>,
     pub(super) flag:          Option<AsmCondition>,
+    /// An empty input alternative, which GCC accepts and Clang refuses:
+    /// the operand allows no location.
+    pub(super) unconstrained: bool,
 }
 
 /// The output operand an input shares its location with.
@@ -55,10 +58,14 @@ pub(super) enum ConstraintFault {
 }
 
 /// Parses `text` as an output (`output`) or input constraint into its
-/// comma-separated alternatives, in `arena`.
+/// comma-separated alternatives, in `arena`. With `empty_inputs`, as in
+/// GCC, an empty input alternative is [`Constraint::unconstrained`]; Clang
+/// refuses one ("invalid input constraint '' in asm"), and both refuse an
+/// empty output.
 pub(super) fn parse<'c, 'a>(
     text: &'c str,
     output: bool,
+    empty_inputs: bool,
     arena: &'a Bump,
 ) -> Result<&'a [Constraint<'c>], ConstraintFault> {
     let (role, rest) = if output {
@@ -72,7 +79,7 @@ pub(super) fn parse<'c, 'a>(
     };
     let mut alternatives = ArenaVec::new_in(arena);
     for alternative in rest.split(',') {
-        alternatives.push(parse_alternative(alternative, role, output)?);
+        alternatives.push(parse_alternative(alternative, role, output, empty_inputs)?);
     }
     Ok(alternatives.leak())
 }
@@ -82,6 +89,7 @@ fn parse_alternative(
     text: &str,
     role: AsmRole,
     output: bool,
+    empty_inputs: bool,
 ) -> Result<Constraint<'_>, ConstraintFault> {
     let bytes = text.as_bytes();
     let mut constraint = Constraint {
@@ -143,7 +151,10 @@ fn parse_alternative(
         }
     }
     if empty {
-        return Err(ConstraintFault::Invalid);
+        if output || !empty_inputs {
+            return Err(ConstraintFault::Invalid);
+        }
+        constraint.unconstrained = true;
     }
     Ok(constraint)
 }
