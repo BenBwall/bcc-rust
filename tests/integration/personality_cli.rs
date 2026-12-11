@@ -4915,6 +4915,59 @@ mod tests {
         assert!(!text.contains("--compiler-identity"), "{text}");
     }
 
+    /// At `-O0` the locals live in memory, and the native back end, as GCC
+    /// 13 does, gives the arrays of sibling blocks one slot, since they are
+    /// never in scope together. A function with an `int a[64]` in each of
+    /// 64 blocks then has a frame of a few hundred bytes and recurses 600
+    /// deep in an 8 MiB stack; with a slot for each array its frame was
+    /// 16,408 bytes and the stack ran out. `-g` changes neither.
+    /// C99: §6.2.1 paragraph 4, pp. 29-30; PDF pp. 41-42.
+    #[test]
+    fn sibling_block_arrays_share_a_slot_at_o0() {
+        use std::fmt::Write as _;
+        if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            return;
+        }
+        let directory = Directory::new();
+        let mut source = String::from(
+            "static volatile int sink;\nint f(int depth)\n{\n  if (depth == 0) return 0;\n",
+        );
+        for block in 0..64 {
+            writeln!(
+                source,
+                "  {{ int a{block}[64]; a{block}[depth & 63] = depth; sink += a{block}[depth & \
+                 63]; }}"
+            )
+            .unwrap();
+        }
+        source
+            .push_str("  return f(depth - 1) + 1;\n}\nint main(void) { return f(600) != 600; }\n");
+        directory.write("deep.c", &source);
+        for debug in [&[][..], &["-g"]] {
+            let mut args = vec!["-O0", "-Xbcc", "--backend=native"];
+            args.extend(debug);
+            let mut listing = args.clone();
+            listing.extend(["-S", "deep.c", "-o", "deep.s"]);
+            succeeds(&directory.bcc("--gcc-mode", &listing));
+            let text = std::fs::read_to_string(directory.path("deep.s")).unwrap();
+            let frame: u32 = text
+                .lines()
+                .skip_while(|line| *line != "f:")
+                .find_map(|line| line.strip_prefix("\tsubq\t$")?.strip_suffix(", %rsp"))
+                .and_then(|bytes| bytes.parse().ok())
+                .unwrap_or_else(|| panic!("{debug:?}: f allocates its frame\n{text}"));
+            assert!(frame <= 512, "{debug:?}: a frame of {frame} bytes");
+            args.extend(["deep.c", "-o", "deep"]);
+            succeeds(&directory.bcc("--gcc-mode", &args));
+            let run = Command::new("sh")
+                .args(["-c", "ulimit -S -s 8192 && exec \"$0\""])
+                .arg(directory.path("deep"))
+                .output()
+                .unwrap();
+            assert_eq!(run.status.code(), Some(0), "{debug:?}: {run:?}");
+        }
+    }
+
     /// GCC keeps every local current across a `__builtin_setjmp`'s second
     /// return, which `__builtin_longjmp` resumes: a local stored after the
     /// first return holds its new value there (gcc.dg/setjmp-3.c and
