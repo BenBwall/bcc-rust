@@ -66,8 +66,8 @@ enum Binary {
 
 #[expect(
     clippy::cast_possible_truncation,
-    reason = "An exponent field is at most 15 bits, and a shift is below the width of the \
-              exact intermediate."
+    reason = "An exponent field is at most 15 bits, and a shift is below the width of the exact \
+              intermediate."
 )]
 impl BinaryFormat {
     /// The significand's width in bits.

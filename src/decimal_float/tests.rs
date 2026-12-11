@@ -218,6 +218,10 @@ fn conversions_round_once() {
 }
 
 /// What bcc's routines give for one line of the harness's output.
+#[expect(
+    clippy::many_single_char_names,
+    reason = "The operands read as the harness's `a` and `b` and the format `f`."
+)]
 fn evaluate(op: &str, a: u128, b: u128) -> u128 {
     let format = |name: &str| -> (DecimalFormat, usize) {
         if name.ends_with("128") {
@@ -288,6 +292,11 @@ fn evaluate(op: &str, a: u128, b: u128) -> u128 {
 /// and a random sweep with bcc's routines. A host without GCC, or whose
 /// GCC has no decimal support, skips it.
 #[test]
+#[expect(
+    clippy::disallowed_types,
+    clippy::disallowed_macros,
+    reason = "The test reads a child process's output and collects mismatches for its report."
+)]
 fn every_routine_matches_libgcc_bit_for_bit() {
     let directory = TempDir::new("decimal-libgcc");
     let source = directory.join("harness.c");

@@ -220,11 +220,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
 
     /// `left op right` for two constants of one decimal format.
     /// C23: §6.5.6 and §6.5.7, p. 84; PDF p. 97.
-    fn decimal_binary(
-        op: BinaryOperator,
-        left: Decimal,
-        right: Decimal,
-    ) -> Option<Decimal> {
+    fn decimal_binary(op: BinaryOperator, left: Decimal, right: Decimal) -> Option<Decimal> {
         use BinaryOperator as B;
         Some(match op {
             | B::Addition => left.add(right),
@@ -238,11 +234,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// A relational or equality operator on two decimal constants: 0 or 1,
     /// and 0 for an unordered pair unless the operator is `!=`.
     /// C23: §6.5.9 and §6.5.10, pp. 86-87; PDF pp. 99-100.
-    fn decimal_comparison(
-        op: BinaryOperator,
-        left: Decimal,
-        right: Decimal,
-    ) -> Option<Integer> {
+    fn decimal_comparison(op: BinaryOperator, left: Decimal, right: Decimal) -> Option<Integer> {
         use BinaryOperator as B;
         let order = left.compare(right);
         let truth = match op {

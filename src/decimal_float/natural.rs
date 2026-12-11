@@ -34,8 +34,8 @@ pub(super) type Long = Natural<608>;
 
 #[expect(
     clippy::cast_possible_truncation,
-    reason = "A limb is the low 64 bits of a 128-bit product, sum or quotient, and a limb \
-              count is at most a few hundred."
+    reason = "A limb is the low 64 bits of a 128-bit product, sum or quotient, and a limb count \
+              is at most a few hundred."
 )]
 impl<const N: usize> Natural<N> {
     pub(super) const fn new(value: u128) -> Self {
