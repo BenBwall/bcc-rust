@@ -86,12 +86,14 @@ fn binary_mode(mode: &str) -> Option<Type> {
     })
 }
 
-/// libgcc's mode name of an integer: its width.
+/// libgcc's mode name of an integer: its width. libgcc has no `ti`
+/// routines (`__bid_fixddti`, `__bid_floattidd`), which GCC's code for
+/// `__int128` calls, so such a program links with neither GCC nor bcc and
+/// the host does not provide them.
 fn integer_mode(mode: &str) -> Option<u32> {
     Some(match mode {
         | "si" => 32,
         | "di" => 64,
-        | "ti" => 128,
         | _ => return None,
     })
 }
@@ -360,7 +362,8 @@ mod tests {
     #[test]
     fn the_host_provides_every_routine_lowering_calls() {
         for name in crate::lowering::decimal_routines() {
-            assert!(provides(name), "{name}");
+            assert_eq!(provides(name), !name.ends_with("ti") && !name.contains("tisd")
+                && !name.contains("tidd") && !name.contains("titd"), "{name}");
         }
         assert!(!provides("__bid_addxd3"));
         assert!(!provides("__bid_extendsdsd2"));

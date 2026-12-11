@@ -1,0 +1,302 @@
+//! The decimal routines against libgcc's. Fixed vectors pin constants as
+//! GCC 13 encodes them and a sample of libgcc's results; where a host GCC
+//! with decimal support is installed,
+//! [`every_routine_matches_libgcc_bit_for_bit`] compiles
+//! `libgcc_harness.c` and compares every directed case and a random sweep.
+
+use std::{
+    cmp::Ordering,
+    process::Command,
+};
+
+use super::{
+    BinaryFormat,
+    Cohort,
+    Decimal,
+    DecimalFormat,
+    parse,
+};
+use crate::test_support::{
+    TempDir,
+    native::run_native,
+};
+
+const D32: DecimalFormat = DecimalFormat::Decimal32;
+const D64: DecimalFormat = DecimalFormat::Decimal64;
+const D128: DecimalFormat = DecimalFormat::Decimal128;
+
+/// Constants and the encodings GCC 13 gives them on x86-64: the coefficient
+/// as written (`1.0` and `1.00` differ), rounding to nearest even past the
+/// precision, a value beyond the greatest finite one as an infinity, and
+/// subnormals and zeros at the least exponent.
+const LITERALS: [(&str, DecimalFormat, u128); 34] = [
+    ("1.0", D64, 0x31a0_0000_0000_000a),
+    ("1.00", D64, 0x3180_0000_0000_0064),
+    ("0.", D64, 0x31c0_0000_0000_0000),
+    ("0e300", D64, 0x5740_0000_0000_0000),
+    ("0e-500", D64, 0x0000_0000_0000_0000),
+    ("123.456e7", D64, 0x3240_0000_0001_e240),
+    ("1.2345678901234567", D64, 0x2fe4_62d5_3c8a_bac1),
+    ("1.2345678901234565", D64, 0x2fe4_62d5_3c8a_bac0),
+    ("1.2345678901234575", D64, 0x2fe4_62d5_3c8a_bac2),
+    ("9.999999999999999E384", D64, 0x77fb_86f2_6fc0_ffff),
+    ("9.9999999999999995E384", D64, 0x7800_0000_0000_0000),
+    ("1E-398", D64, 0x0000_0000_0000_0001),
+    ("0.5E-398", D64, 0x0000_0000_0000_0000),
+    ("1.5E-398", D64, 0x0000_0000_0000_0002),
+    ("1E-383", D64, 0x01e0_0000_0000_0001),
+    ("12345678901234567890.", D64, 0x3244_62d5_3c8a_bac1),
+    (
+        ".000000000000000000000000000000000000000000000001",
+        D64,
+        0x2bc0_0000_0000_0001,
+    ),
+    ("1e369", D64, 0x5fe0_0000_0000_0001),
+    ("1e384", D64, 0x5fe3_8d7e_a4c6_8000),
+    ("100e383", D64, 0x7800_0000_0000_0000),
+    ("1.0", D32, 0x3200_000a),
+    ("9.999999E96", D32, 0x77f8_967f),
+    ("1E-101", D32, 0x0000_0001),
+    ("1.5", D32, 0x3200_000f),
+    ("1234567.5", D32, 0x3292_d688),
+    ("1234568.5", D32, 0x3292_d688),
+    ("0.1", D32, 0x3200_0001),
+    ("7e90", D32, 0x5f80_0007),
+    ("1.0", D128, 0x303e_0000_0000_0000_0000_0000_0000_000a),
+    ("0.1", D128, 0x303e_0000_0000_0000_0000_0000_0000_0001),
+    (
+        "1.234567890123456789012345678901234567",
+        D128,
+        0x2ffe_3cde_6fff_9732_de82_5cd0_7e96_aff3,
+    ),
+    ("1E-6176", D128, 0x0000_0000_0000_0000_0000_0000_0000_0001),
+    (
+        "9.999999999999999999999999999999999E6144",
+        D128,
+        0x5fff_ed09_bead_87c0_378d_8e63_ffff_ffff,
+    ),
+    ("0.00", D128, 0x303c_0000_0000_0000_0000_0000_0000_0000),
+];
+
+#[test]
+fn constants_keep_their_digits_as_gcc_encodes_them() {
+    for (text, format, bits) in LITERALS {
+        let parsed = parse(text, format).unwrap_or_else(|| panic!("{text}"));
+        assert_eq!(parsed.value.bits, bits, "{text} as {format:?}");
+    }
+    for text in ["", ".", "1e", "1e+", "1.2.3", "0x1p3", "1f"] {
+        assert!(parse(text, D64).is_none(), "{text}");
+    }
+    // A nonzero spelling that rounds to zero has underflowed.
+    let tiny = parse("0.5E-398", D64).unwrap();
+    assert!(tiny.nonzero && tiny.value.is_zero());
+}
+
+/// A sample of libgcc's results from the directed run
+/// (`libgcc_harness directed`, GCC 13.3): operands and `__bid_add`,
+/// `__bid_sub`, `__bid_mul` and `__bid_div` of each format. They cover the
+/// preferred exponent of an exact result (`1.0 + 2.00`, `1.0 * 2.00`), a
+/// zero sum's sign, ties to even, overflow to infinity, subnormal results,
+/// NaN propagation with its payload and an invalid operation's NaN.
+#[test]
+fn arithmetic_keeps_libgcc_cohorts_and_specials() {
+    let d64 = |bits| Decimal::from_bits(bits, D64);
+    let one_point_zero = d64(0x31a0_0000_0000_000a);
+    let two_point_zero_zero = d64(0x3180_0000_0000_00c8);
+    assert_eq!(one_point_zero.add(two_point_zero_zero).bits, 0x3180_0000_0000_012c);
+    assert_eq!(one_point_zero.mul(two_point_zero_zero).bits, 0x3160_0000_0000_07d0);
+    // 1.0 - 1.00 is +0E-2; -1.0 + 1.00 too.
+    assert_eq!(one_point_zero.sub(d64(0x3180_0000_0000_0064)).bits, 0x3180_0000_0000_0000);
+    assert_eq!(
+        one_point_zero.negate().add(d64(0x3180_0000_0000_0064)).bits,
+        0x3180_0000_0000_0000
+    );
+    // -0 + -0 is -0; 0 + -0 is +0.
+    let (zero, negative_zero) = (Decimal::zero(D64, false), Decimal::zero(D64, true));
+    assert_eq!(negative_zero.add(negative_zero).bits, negative_zero.bits);
+    assert_eq!(zero.add(negative_zero).bits, zero.bits);
+    // 1.0 / 3 rounds to 16 digits; 1 / 4 is exact at the preferred exponent.
+    let three = d64(0x31c0_0000_0000_0003);
+    assert_eq!(one_point_zero.div(three).bits, 0x2fcb_d7a6_2540_5555);
+    assert_eq!(
+        d64(0x31c0_0000_0000_0001).div(d64(0x31c0_0000_0000_0004)).bits,
+        0x3180_0000_0000_0019
+    );
+    // Invalid operations give the positive quiet NaN; a NaN operand keeps its
+    // sign and payload, quieted, and `-` does not change a NaN's sign.
+    let infinity = Decimal::infinity(D64, false);
+    assert_eq!(infinity.sub(infinity).bits, 0x7c00_0000_0000_0000);
+    assert_eq!(zero.mul(infinity).bits, 0x7c00_0000_0000_0000);
+    assert_eq!(zero.div(zero).bits, 0x7c00_0000_0000_0000);
+    let signaling = Decimal::nan(D64, true, true, 7);
+    assert_eq!(signaling.add(one_point_zero).bits, 0xfc00_0000_0000_0007);
+    let quiet = d64(0x7c00_0000_0000_007b);
+    assert_eq!(one_point_zero.sub(quiet).bits, 0x7c00_0000_0000_007b);
+    // Division by zero is an infinity of the quotient's sign.
+    assert_eq!(three.div(negative_zero).bits, 0xf800_0000_0000_0000);
+    // The greatest finite value plus one ulp of it overflows.
+    let greatest = d64(0x77fb_86f2_6fc0_ffff);
+    assert!(greatest.add(greatest).is_infinite());
+}
+
+#[test]
+fn comparisons_ignore_cohorts_and_order_nans_out() {
+    let d64 = |bits| Decimal::from_bits(bits, D64);
+    let (one_point_zero, one_point_zero_zero) = (d64(0x31a0_0000_0000_000a), d64(0x3180_0000_0000_0064));
+    assert_eq!(one_point_zero.compare(one_point_zero_zero), Some(Ordering::Equal));
+    assert_eq!(
+        Decimal::zero(D64, true).compare(d64(0x5740_0000_0000_0000)),
+        Some(Ordering::Equal)
+    );
+    let nan = Decimal::default_nan(D64);
+    assert_eq!(nan.compare(nan), None);
+    assert_eq!(nan.libgcc_compare("ne", nan), 1);
+    assert_eq!(nan.libgcc_compare("eq", nan), 1);
+    assert_eq!(one_point_zero.libgcc_compare("lt", d64(0x31c0_0000_0000_0002)), -1);
+    assert_eq!(one_point_zero.libgcc_compare("ge", d64(0x31c0_0000_0000_0002)), -1);
+}
+
+#[test]
+fn conversions_round_once() {
+    // GCC folds `(_Decimal64)1.0` to 10E-1 and libgcc gives 1E0.
+    let one = u128::from(1.0_f64.to_bits());
+    assert_eq!(
+        Decimal::from_binary(D64, BinaryFormat::Binary64, one, Cohort::Compiler).bits,
+        0x31a0_0000_0000_000a
+    );
+    assert_eq!(
+        Decimal::from_binary(D64, BinaryFormat::Binary64, one, Cohort::Library).bits,
+        0x31c0_0000_0000_0001
+    );
+    let tenth = Decimal::from_bits(0x31a0_0000_0000_0001, D64);
+    assert_eq!(tenth.to_binary(BinaryFormat::Binary64), u128::from(0.1_f64.to_bits()));
+    assert_eq!(tenth.to_binary(BinaryFormat::Binary32), u128::from(0.1_f32.to_bits()));
+    assert_eq!(Decimal::from_bits(0x31a0_0000_0000_000f, D64).to_integer(true, 32), Some(1));
+    assert_eq!(
+        Decimal::from_bits(0xb1a0_0000_0000_000f, D64).to_integer(true, 32),
+        Some(u128::from(u32::MAX))
+    );
+    assert_eq!(Decimal::default_nan(D64).libgcc_fix(true, 32), 0x8000_0000);
+    // A decimal64 value with 16 digits converts to decimal32 with one
+    // rounding.
+    assert_eq!(
+        Decimal::from_bits(0x2fe4_62d5_3c8a_bac1, D64).convert(D32).bits,
+        0x2f92_d688
+    );
+}
+
+/// What bcc's routines give for one line of the harness's output.
+fn evaluate(op: &str, a: u128, b: u128) -> u128 {
+    let format = |name: &str| -> (DecimalFormat, usize) {
+        if name.ends_with("128") {
+            (D128, 3)
+        } else if name.ends_with("64") {
+            (D64, 2)
+        } else {
+            (D32, 2)
+        }
+    };
+    let binary = |name: &str| match name {
+        | "b16" => BinaryFormat::Binary16,
+        | "b32" => BinaryFormat::Binary32,
+        | "b64" => BinaryFormat::Binary64,
+        | "x87" => BinaryFormat::X87,
+        | _ => BinaryFormat::Binary128,
+    };
+    if let Some(rest) = op.strip_prefix("conv") {
+        let (from, to) = rest.split_once("to").unwrap();
+        return Decimal::from_bits(a, format(from).0)
+            .convert(format(to).0)
+            .bits;
+    }
+    let (f, width) = format(op);
+    let name = &op[..op.len() - width];
+    if let Some(source) = name.strip_prefix("from") {
+        return Decimal::from_binary(f, binary(source), a, Cohort::Library).bits;
+    }
+    if let Some(target) = name.strip_prefix("to") {
+        return Decimal::from_bits(a, f).to_binary(binary(target));
+    }
+    let (x, y) = (Decimal::from_bits(a, f), Decimal::from_bits(b, f));
+    let integer = |signed: bool, value: u128, bits: u32| {
+        let negative = signed && value >> (bits - 1) & 1 == 1;
+        let magnitude = if negative {
+            value.wrapping_neg() & (u128::MAX >> (128 - bits))
+        } else {
+            value
+        };
+        Decimal::from_integer(f, negative, magnitude).bits
+    };
+    match name {
+        | "add" => x.add(y).bits,
+        | "sub" => x.sub(y).bits,
+        | "mul" => x.mul(y).bits,
+        | "div" => x.div(y).bits,
+        | "cmp" => {
+            let order = x.compare(y);
+            let (eq, lt, gt) = (
+                order == Some(Ordering::Equal),
+                order == Some(Ordering::Less),
+                order == Some(Ordering::Greater),
+            );
+            [eq, !eq, lt, lt || eq, gt, gt || eq, order.is_none()]
+                .into_iter()
+                .enumerate()
+                .map(|(bit, set)| u128::from(set) << bit)
+                .sum()
+        },
+        | "eq" | "ne" | "lt" | "le" | "gt" | "ge" | "unord" =>
+            u128::from(x.libgcc_compare(name, y).cast_unsigned()),
+        | "fixsi" => x.libgcc_fix(true, 32),
+        | "fixunssi" => x.libgcc_fix(false, 32),
+        | "fixdi" => x.libgcc_fix(true, 64),
+        | "fixunsdi" => x.libgcc_fix(false, 64),
+        | "floatsi" => integer(true, a, 32),
+        | "floatunssi" => integer(false, a, 32),
+        | "floatdi" => integer(true, a, 64),
+        | "floatunsdi" => integer(false, a, 64),
+        | _ => panic!("unknown case {op}"),
+    }
+}
+
+/// Compiles the harness with the host GCC and compares every directed case
+/// and a random sweep with bcc's routines. A host without GCC, or whose
+/// GCC has no decimal support, skips it.
+#[test]
+fn every_routine_matches_libgcc_bit_for_bit() {
+    let directory = TempDir::new("decimal-libgcc");
+    let source = directory.join("harness.c");
+    std::fs::write(&source, include_str!("libgcc_harness.c")).unwrap();
+    let harness = directory.join("harness");
+    let compiled = run_native(
+        Command::new("gcc")
+            .args(["-O1", "-w", "-o"])
+            .arg(&harness)
+            .arg(&source),
+    );
+    if !compiled.is_ok_and(|output| output.status.success()) {
+        return;
+    }
+    let mut cases = 0_usize;
+    let mut mismatches = Vec::new();
+    for arguments in [&["directed"][..], &["400", "11"]] {
+        let output = run_native(Command::new(&harness).args(arguments)).unwrap();
+        assert!(output.status.success());
+        for line in String::from_utf8(output.stdout).unwrap().lines() {
+            let mut fields = line.split(' ');
+            let op = fields.next().unwrap();
+            let [a, b, expected] = [(); 3].map(|()| {
+                u128::from_str_radix(fields.next().unwrap(), 16).unwrap()
+            });
+            cases += 1;
+            let actual = evaluate(op, a, b);
+            if actual != expected && mismatches.len() < 20 {
+                mismatches.push(format!(
+                    "{op} {a:#x} {b:#x}: libgcc {expected:#x}, bcc {actual:#x}"
+                ));
+            }
+        }
+    }
+    assert!(cases > 10_000, "{cases} cases");
+    assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
+}
