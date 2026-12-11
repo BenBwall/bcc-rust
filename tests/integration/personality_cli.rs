@@ -2404,8 +2404,8 @@ mod tests {
         let directory = Directory::new();
         directory.write(
             "p.c",
-            "#include <stddef.h>\nnullptr_t p = nullptr;\nint main(void) { return p == \
-             nullptr && sizeof(nullptr_t) == sizeof(void *) ? 0 : 1; }\n",
+            "#include <stddef.h>\nnullptr_t p = nullptr;\nint main(void) { return p == nullptr && \
+             sizeof(nullptr_t) == sizeof(void *) ? 0 : 1; }\n",
         );
         directory.write("t.c", "#include <stddef.h>\nint nullptr_t;\n");
         let target = "--target=x86_64-unknown-linux-gnu";
@@ -2435,7 +2435,11 @@ mod tests {
         );
         for (mode, standard, expected) in [
             ("--gcc-mode", "-std=c17", &["full", "kept", "nullptr_t"][..]),
-            ("--gcc-mode", "-std=c2x", &["typedef", "full", "kept", "nullptr_t"]),
+            (
+                "--gcc-mode",
+                "-std=c2x",
+                &["typedef", "full", "kept", "nullptr_t"],
+            ),
             ("--clang-mode", "-std=c17", &["nullptr_t"]),
             ("--clang-mode", "-std=c2x", &["typedef", "nullptr_t"]),
         ] {
