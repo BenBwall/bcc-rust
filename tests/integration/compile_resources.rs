@@ -67,12 +67,13 @@ mod tests {
     /// Compiles `source` with `args` and `-c`, failing if the compiler
     /// exceeds `budget` or does not succeed.
     fn compile_within(source: &str, args: &[&str], budget: Budget) {
-        run_within(source, args, true, budget);
+        _ = run_within(source, args, true, budget);
     }
 
     /// Runs the compiler on `source` with `args`, and with `-c` if
-    /// `compile`, failing if it exceeds `budget` or does not succeed.
-    fn run_within(source: &str, args: &[&str], compile: bool, budget: Budget) {
+    /// `compile`, failing if it exceeds `budget` or does not succeed; the
+    /// time it took.
+    fn run_within(source: &str, args: &[&str], compile: bool, budget: Budget) -> Duration {
         let scratch = Scratch::new();
         let input = scratch.0.join("input.c");
         fs::write(&input, source).unwrap();
@@ -99,7 +100,7 @@ mod tests {
         let pid = libc::pid_t::try_from(child.id()).unwrap();
         let limit = budget.megabytes << 20;
         let start = Instant::now();
-        let (status, peak) = loop {
+        let (status, peak, elapsed) = loop {
             let mut status = 0;
             // SAFETY: `rusage` is plain old data that wait4 fills in.
             let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
@@ -110,7 +111,11 @@ mod tests {
             assert!(reaped >= 0, "wait4: {}", std::io::Error::last_os_error());
             if reaped == pid {
                 // Linux reports `ru_maxrss` in KiB.
-                break (status, u64::try_from(usage.ru_maxrss).unwrap() << 10);
+                break (
+                    status,
+                    u64::try_from(usage.ru_maxrss).unwrap() << 10,
+                    start.elapsed(),
+                );
             }
             let resident = resident_bytes(pid);
             let elapsed = start.elapsed();
@@ -139,6 +144,7 @@ mod tests {
             "{args:?}: peak {} MiB exceeds {budget:?}",
             peak >> 20
         );
+        elapsed
     }
 
     /// The child's current resident set, or 0 once it has exited.
@@ -248,32 +254,55 @@ mod tests {
     }
 
     /// Each function with a `switch` was looked up among all the earlier
-    /// ones, whether or not the fallthrough warning was on: 7 s for 30,000
-    /// functions with the default options. The time budget is the check: the
-    /// front end holds about 17 KB per function whether or not it has a
-    /// `switch`, 1.7 GB in all, as on `main`. The lookup is semantic
-    /// analysis's, so no code is generated: CI's runner took more than the
-    /// budget to generate the code of 100,000 functions.
+    /// ones, whether or not the fallthrough warning was on. The lookup is
+    /// semantic analysis's, so no code is generated: CI's runner took more
+    /// than a minute to generate the code of 100,000 functions.
+    ///
+    /// A time budget alone does not tell that lookup from a loaded machine:
+    /// in a debug build on a 4-CPU machine, 100,000 functions took 11 s to
+    /// 19 s with each identity, and 64 s to 68 s with the quadratic lookup,
+    /// so a budget the linear version kept clear of under load let the
+    /// quadratic one pass too. So the check is relative: 50,000 functions
+    /// with a `switch` against as many with an `if`, back to back, which a
+    /// loaded machine slows alike. With the lookup that took 0.7 to 1.2
+    /// times as long (once 1.4), and with the quadratic lookup 3.4 to 5
+    /// times (30 s against 7 s), at load averages of 2 to 4; the bound is
+    /// twice, in either of two tries. The budget only stops a run that never
+    /// ends: each took 3.5 s to 11 s.
     #[test]
     fn functions_with_a_switch_stay_linear() {
-        let count = 100_000;
-        let mut source = String::new();
+        let count = 50_000;
+        let mut switches = String::new();
+        let mut conditions = String::new();
         for index in 0..count {
             writeln!(
-                source,
+                switches,
                 "void f{index}(int n) {{ switch (n) {{ case 0: break; }} }}"
             )
             .unwrap();
+            writeln!(conditions, "void f{index}(int n) {{ if (n) {{ n = 0; }} }}").unwrap();
         }
+        let budget = Budget {
+            megabytes: 1500,
+            seconds:   60,
+        };
         for identity in ["--compiler-identity=gcc", "--compiler-identity=clang"] {
-            run_within(
-                &source,
-                &[identity, "-fsyntax-only"],
-                false,
-                Budget {
-                    megabytes: 2500,
-                    seconds:   60,
-                },
+            let args = [identity, "-fsyntax-only"];
+            // A second measurement before failing, so that one burst of
+            // load on the machine is not taken for the lookup.
+            let mut times = Vec::new();
+            for _ in 0..2 {
+                let reference = run_within(&conditions, &args, false, budget);
+                let measured = run_within(&switches, &args, false, budget);
+                if measured < reference * 2 {
+                    break;
+                }
+                times.push((measured, reference));
+            }
+            assert!(
+                times.len() < 2,
+                "{identity}: {count} functions with a switch against as many with an if took \
+                 {times:?}"
             );
         }
     }
@@ -378,7 +407,7 @@ mod tests {
                 block.repeat(depth),
                 "}".repeat(depth)
             );
-            run_within(
+            _ = run_within(
                 &source,
                 &[
                     "--compiler-identity=gcc",
@@ -421,7 +450,7 @@ void f(int x, unsigned v)                  {{
 }}
 "
             );
-            run_within(
+            _ = run_within(
                 &source,
                 &["--compiler-identity=gcc", "-Wextra", "--semantic-types"],
                 false,
@@ -450,7 +479,7 @@ void f(int x, unsigned v)                  {{
         }
         source.push_str(") break;\n case 1: ;\n }\n}\n");
         for warning in ["-Wall", "-Wextra"] {
-            run_within(
+            _ = run_within(
                 &source,
                 &["--compiler-identity=gcc", warning, "--semantic-types"],
                 false,
