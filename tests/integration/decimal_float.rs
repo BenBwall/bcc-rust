@@ -1,0 +1,203 @@
+//! `_Decimal32`, `_Decimal64` and `_Decimal128` programs on every back end,
+//! under the GCC identity on x86-64 Linux. `decimal_float.c` prints BID
+//! encodings, which must equal `decimal_float.expected`, GCC 13.3's output,
+//! and the host GCC's output where it builds the program. The halves of
+//! `decimal_float_abi.c` built by bcc's back ends and by GCC are linked in
+//! every pairing, so decimal arguments, results, members and variadic
+//! arguments pass as GCC passes them.
+
+#[cfg(test)]
+#[expect(
+    clippy::disallowed_types,
+    clippy::disallowed_methods,
+    clippy::disallowed_macros,
+    reason = "Tests own process output and temporary files."
+)]
+mod tests {
+    use std::{
+        path::{
+            Path,
+            PathBuf,
+        },
+        process::{
+            Command,
+            Output,
+        },
+        sync::atomic::{
+            AtomicU32,
+            Ordering,
+        },
+    };
+
+    use crate::native::run_native;
+
+    const GCC: &str = "--compiler-identity=gcc";
+
+    /// Conversions, folded constants, arithmetic and special values give
+    /// GCC's encodings, interpreted before and after optimization and built
+    /// through LLVM and the native back end.
+    #[test]
+    fn decimal_programs_match_gcc() {
+        if !linux_x86_64() {
+            return;
+        }
+        let source = fixture("decimal_float.c");
+        let expected = std::fs::read_to_string(fixture("decimal_float.expected")).unwrap();
+        if host_gcc_compiles(&source, &[]) {
+            assert_eq!(reference(&[&source]), expected, "the host GCC");
+        }
+        for flags in [
+            &["--interpret", "--opt=none"][..],
+            &["--interpret", "--opt=bcc"],
+        ] {
+            let output = bcc(&[&[GCC, &source][..], flags].concat());
+            assert_eq!(output.status.code(), Some(0), "{flags:?}: {}", text(&output.stderr));
+            assert_eq!(text(&output.stdout), expected, "{flags:?}");
+        }
+        for flags in [
+            &["-O0"][..],
+            &["-O2"],
+            &["--backend=native"],
+            &["--backend=native", "--opt=bcc"],
+        ] {
+            let executable = temporary("decimal.exe");
+            let built = bcc(&[&[GCC, &source, "-o", executable.to_str().unwrap()][..], flags].concat());
+            assert!(built.status.success(), "{flags:?}: {}", text(&built.stderr));
+            let run = run_native(&mut Command::new(&executable)).unwrap();
+            assert_eq!(run.status.code(), Some(0), "{flags:?}");
+            assert_eq!(text(&run.stdout), expected, "{flags:?}");
+            std::fs::remove_file(executable).unwrap();
+        }
+    }
+
+    /// Scalars in vector registers and on the stack, structures in SSE
+    /// registers and in memory, and variadic arguments pass between halves
+    /// built by bcc's LLVM and native back ends and by GCC in both
+    /// directions.
+    #[test]
+    fn decimal_arguments_link_with_gcc() {
+        if !linux_x86_64() {
+            return;
+        }
+        let source = fixture("decimal_float_abi.c");
+        let expected = std::fs::read_to_string(fixture("decimal_float_abi.expected")).unwrap();
+        let gcc = host_gcc_compiles(&source, &[]);
+        if gcc {
+            assert_eq!(reference(&[&source]), expected, "the host GCC");
+        }
+        let bcc_binary = env!("CARGO_BIN_EXE_bcc-rust");
+        let llvm = [bcc_binary, GCC, "--backend=llvm"];
+        let native = [bcc_binary, GCC, "--backend=native"];
+        let optimized = [bcc_binary, GCC, "--backend=native", "--opt=bcc"];
+        let mut compilers: Vec<&[&str]> = vec![&llvm, &native, &optimized];
+        if gcc {
+            compilers.push(&["gcc", "-O1"]);
+        }
+        let half = |compiler: &[&str], which: &str| {
+            let object = temporary(&format!("{which}.o"));
+            let built = Command::new(compiler[0])
+                .args(&compiler[1..])
+                .args([&source, which, "-c", "-o", object.to_str().unwrap()])
+                .output()
+                .unwrap();
+            assert!(built.status.success(), "{compiler:?}: {}", text(&built.stderr));
+            object
+        };
+        for callee in &compilers {
+            let definitions = half(callee, "-DCALLEE_ONLY");
+            for caller in &compilers {
+                let checks = half(caller, "-DCALLER_ONLY");
+                let executable = temporary("abi.exe");
+                // The decimal routines are libgcc's.
+                let linked = bcc(&[
+                    GCC,
+                    definitions.to_str().unwrap(),
+                    checks.to_str().unwrap(),
+                    "-o",
+                    executable.to_str().unwrap(),
+                ]);
+                assert!(linked.status.success(), "{}", text(&linked.stderr));
+                let run = run_native(&mut Command::new(&executable)).unwrap();
+                assert_eq!(text(&run.stdout), expected, "{callee:?} {caller:?}");
+                std::fs::remove_file(executable).unwrap();
+                std::fs::remove_file(checks).unwrap();
+            }
+            std::fs::remove_file(definitions).unwrap();
+        }
+        let output = bcc(&[GCC, "--interpret", &source]);
+        assert_eq!(text(&output.stdout), expected, "interpreted");
+    }
+
+    fn linux_x86_64() -> bool {
+        cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        ))
+    }
+
+    fn fixture(name: &str) -> String {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/programs")
+            .join(name)
+            .to_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    /// Whether the host GCC builds `source`: GCC has the decimal types on
+    /// x86-64 Linux when it was configured with them, as distributions do.
+    fn host_gcc_compiles(source: &str, defines: &[&str]) -> bool {
+        let object = temporary("probe.o");
+        let built = Command::new("gcc")
+            .args(defines)
+            .args([source, "-c", "-o", object.to_str().unwrap()])
+            .output()
+            .is_ok_and(|output| output.status.success());
+        if object.exists() {
+            std::fs::remove_file(object).unwrap();
+        }
+        built
+    }
+
+    /// The output of `source` built by the host GCC.
+    fn reference(source: &[&str]) -> String {
+        let executable = temporary("reference.exe");
+        let built = Command::new("gcc")
+            .args(source)
+            .args(["-std=gnu17", "-O0", "-w", "-o"])
+            .arg(&executable)
+            .output()
+            .unwrap();
+        assert!(built.status.success(), "gcc: {}", text(&built.stderr));
+        let run = run_native(&mut Command::new(&executable)).unwrap();
+        assert_eq!(run.status.code(), Some(0), "gcc");
+        std::fs::remove_file(executable).unwrap();
+        text(&run.stdout)
+    }
+
+    fn bcc(args: &[&str]) -> Output {
+        run_native(
+            Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
+                .args(args)
+                .env("NO_COLOR", "1")
+                .env_remove("CLICOLOR_FORCE"),
+        )
+        .unwrap()
+    }
+
+    /// Output bytes as text, with Windows line ends made plain.
+    fn text(bytes: &[u8]) -> String {
+        String::from_utf8_lossy(bytes).replace("\r\n", "\n")
+    }
+
+    /// A fresh path in the system temporary directory.
+    fn temporary(name: &str) -> PathBuf {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        std::env::temp_dir().join(format!(
+            "bcc-decimal-{}-{}-{name}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ))
+    }
+}
