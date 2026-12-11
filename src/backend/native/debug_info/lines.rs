@@ -12,7 +12,6 @@ use crate::{
     ir::{
         DebugFile,
         DebugInfo,
-        DebugScope,
         Entity,
         SourceLocation,
     },
@@ -206,15 +205,6 @@ impl<'d> Lines<'d> {
         }
         Ok(())
     }
-}
-
-/// The scope a location's code runs in within its function: its own, or for
-/// an inlined copy, the scope of the outermost call it was copied for.
-pub(super) fn outer_scope(debug: &DebugInfo<'_>, mut location: SourceLocation) -> DebugScope {
-    while let Some(outer) = location.inlined_at.and_then(|at| debug.location_data(at)) {
-        location = outer;
-    }
-    location.scope
 }
 
 /// A string as an assembler operand: in quotes, with each quote, backslash

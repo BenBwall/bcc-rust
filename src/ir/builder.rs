@@ -24,6 +24,7 @@ use super::{
     function::{
         BlockData,
         Body,
+        SlotScope,
         StackSlotData,
         ValueData,
         ValueDef,
@@ -105,6 +106,21 @@ impl FunctionBuilder<'_, '_> {
     /// Records where the function keeps a described variable.
     pub(crate) fn declare_variable(&mut self, variable: DeclaredVariable) {
         self.body.variables.push(variable);
+    }
+
+    /// Records where the object in `slot` is in scope; the slots before it
+    /// that have no record are temporaries.
+    pub(crate) fn set_slot_scope(&mut self, slot: StackSlot, scope: SlotScope) {
+        let scopes = &mut self.body.slot_scopes;
+        if scopes.len() <= slot.index() {
+            scopes.resize(slot.index() + 1, SlotScope::TEMPORARY);
+        }
+        scopes[slot.index()] = scope;
+    }
+
+    /// Records how many scopes the slots' scopes number.
+    pub(crate) const fn set_scope_extent(&mut self, extent: u32) {
+        self.body.scope_extent = extent;
     }
 
     /// Retains a frontend diagnostic ID while this call survives optimization.

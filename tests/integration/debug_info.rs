@@ -320,6 +320,119 @@ static int helper(int x)
         assert!(info.contains("DW_TAG_inlined_subroutine"), "{info}");
     }
 
+    /// Two `always_inline` functions, one calling the other, and their
+    /// callers.
+    const INLINED: &str = "\
+static inline __attribute__((always_inline)) int scale(int value, int factor)
+{
+  int product = value * factor;
+  return product;
+}
+static inline __attribute__((always_inline)) int twice(int n)
+{
+  int doubled = scale(n, 2);
+  return doubled;
+}
+int main(int argc, char **argv)
+{
+  int local = argc + 4;
+  int result = twice(local);
+  result += scale(result, 3);
+  return result == 40 && argv ? 0 : 1;
+}
+";
+
+    /// The first address of each `DW_TAG_inlined_subroutine` that
+    /// `llvm-dwarfdump --debug-info` printed: its `DW_AT_low_pc`, or the
+    /// start of the first of its `DW_AT_ranges`.
+    fn inlined_addresses(info: &str) -> Vec<String> {
+        let mut found = Vec::new();
+        let mut lines = info.lines();
+        while let Some(line) = lines.next() {
+            if !line.contains("DW_TAG_inlined_subroutine") {
+                continue;
+            }
+            while let Some(attribute) = lines.next() {
+                let range = if attribute.contains("DW_AT_low_pc") {
+                    attribute
+                } else if attribute.contains("DW_AT_ranges") {
+                    lines.next().unwrap_or_default()
+                } else if attribute.trim().is_empty() {
+                    break;
+                } else {
+                    continue;
+                };
+                let digits = range.split("0x").nth(1).unwrap_or_default();
+                let end = digits
+                    .find(|digit: char| !digit.is_ascii_hexdigit())
+                    .unwrap_or(digits.len());
+                found.push(format!("0x{}", &digits[..end]));
+                break;
+            }
+        }
+        found
+    }
+
+    /// An `always_inline` call is expanded at `-O0` by every back end, as
+    /// GCC expands it, and each describes the copy: `llvm-symbolizer
+    /// --inlines` walks from the inlined function through the calls it was
+    /// copied for, with their lines, to `main`, the same from LLVM's output
+    /// and the native back end's.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_always_inline_call_has_its_frames_at_o0() {
+        let directory = Directory::new();
+        std::fs::write(directory.path("inlined.c"), INLINED).unwrap();
+        for back_end in BACK_ENDS {
+            let args = with(
+                back_end,
+                &["--gcc-mode", "-g", "-O0", "inlined.c", "-o", "inlined"],
+            );
+            drop(directory.built(&args));
+            assert!(
+                Command::new(directory.path("inlined"))
+                    .status()
+                    .unwrap()
+                    .success(),
+                "{back_end:?}: the program checks its own value"
+            );
+            let Some(info) = directory.tool("llvm-dwarfdump", &["--debug-info"], "inlined") else {
+                return;
+            };
+            let mut stacks = Vec::new();
+            for address in inlined_addresses(&info) {
+                let Some(frames) = directory.tool(
+                    "llvm-symbolizer",
+                    &["--inlines", "--basenames", &address, "-e"],
+                    "inlined",
+                ) else {
+                    return;
+                };
+                // Each frame is its function, then `file:line:column`; the
+                // innermost one's line is wherever its first instruction is.
+                let lines: Vec<&str> = frames.lines().filter(|line| !line.is_empty()).collect();
+                let stack: Vec<String> = lines
+                    .chunks(2)
+                    .enumerate()
+                    .map(|(depth, frame)| {
+                        let line = frame.get(1).and_then(|place| place.split(':').nth(1));
+                        match line {
+                            | Some(line) if depth > 0 => format!("{}:{line}", frame[0]),
+                            | _ => frame[0].to_owned(),
+                        }
+                    })
+                    .collect();
+                stacks.push(stack.join(" < "));
+            }
+            for expected in ["scale < twice:8 < main:14", "scale < main:15"] {
+                assert!(
+                    stacks.iter().any(|stack| stack == expected),
+                    "{back_end:?} {expected}: {stacks:?}\n{info}"
+                );
+            }
+        }
+    }
+
     /// `-g` must not change code generation at any level, in any back end.
     #[test]
     fn the_machine_code_is_the_same_with_and_without_g() {

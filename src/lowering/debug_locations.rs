@@ -41,6 +41,7 @@ use crate::{
         FuncId,
         GlobalId,
         GlobalVariable,
+        InstData,
         LexicalBlock,
         Scope,
         SourceLocation,
@@ -271,8 +272,17 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
     /// whose declarations share the function's scope with its parameters
     /// (C99 §6.2.1p4, pp. 29-30; PDF pp. 41-42). A task restores the scope
     /// around it once the tasks pushed after this have run.
+    ///
+    /// The block's scope for the variables' slots opens here too, with or
+    /// without debug information: `-g` changes no code.
     pub(super) fn enter_debug_block(&mut self, statement: &Statement<'_>) {
-        if !self.unit.debug_variables || std::ptr::eq(statement, self.record.syntax.body) {
+        if std::ptr::eq(statement, self.record.syntax.body) {
+            return;
+        }
+        if let Some(parent) = self.draft.open_scope() {
+            self.tasks.push(Task::CloseSlotScope(parent));
+        }
+        if !self.unit.debug_variables {
             return;
         }
         let Some(parent) = self.debug_scope else {
@@ -309,7 +319,19 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
     /// in SSA values has no one place, so it is described without one, and a
     /// debugger reports it as optimized out.
     /// C99: §6.2.4 paragraph 4, p. 32; PDF p. 44.
+    ///
+    /// Its slot is recorded as a variable's, in scope in the current block.
     pub(super) fn describe_local(&mut self, binding: usize, local: Local) {
+        match local {
+            | Local::Slot(slot) => self.draft.keep_in_scope(slot),
+            // A parameter's home made at entry, where the draft is short.
+            | Local::Address(home)
+                if self.unit.sema.bindings[binding].kind == BindingKind::Parameter =>
+                if let Some(InstData::StackAddr { slot }) = self.draft.defining_inst(home) {
+                    self.draft.keep_in_scope(slot);
+                },
+            | Local::Address(_) | Local::Variable(_) | Local::StackPointer => {},
+        }
         if !self.unit.debug_variables {
             return;
         }

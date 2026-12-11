@@ -1116,7 +1116,10 @@ impl<'u, 'a, 'tu, 'ir, 's> FunctionLowerer<'u, 'a, 'tu, 'ir, 's> {
             ));
         };
         let signature = unit.module.function_signature(func);
-        let draft = Draft::new(scratch, signature.params);
+        let mut draft = Draft::new(scratch, signature.params);
+        if unit.stack_locals {
+            draft.record_scopes();
+        }
         let copy_is_none = copy.is_none();
         // A structure or union result comes first, before the C parameters,
         // as does GNU's result of variable size, which has no ABI layout.

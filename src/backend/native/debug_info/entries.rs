@@ -30,6 +30,7 @@ pub(super) mod tag {
     pub(crate) const TYPEDEF: u16 = 0x16;
     pub(crate) const UNION_TYPE: u16 = 0x17;
     pub(crate) const UNSPECIFIED_PARAMETERS: u16 = 0x18;
+    pub(crate) const INLINED_SUBROUTINE: u16 = 0x1D;
     pub(crate) const SUBRANGE_TYPE: u16 = 0x21;
     pub(crate) const BASE_TYPE: u16 = 0x24;
     pub(crate) const CONST_TYPE: u16 = 0x26;
@@ -54,8 +55,10 @@ pub(super) mod at {
     pub(crate) const LANGUAGE: u16 = 0x13;
     pub(crate) const COMP_DIR: u16 = 0x1B;
     pub(crate) const CONST_VALUE: u16 = 0x1C;
+    pub(crate) const INLINE: u16 = 0x20;
     pub(crate) const PRODUCER: u16 = 0x25;
     pub(crate) const PROTOTYPED: u16 = 0x27;
+    pub(crate) const ABSTRACT_ORIGIN: u16 = 0x31;
     pub(crate) const COUNT: u16 = 0x37;
     pub(crate) const DATA_MEMBER_LOCATION: u16 = 0x38;
     pub(crate) const DECL_FILE: u16 = 0x3A;
@@ -66,6 +69,9 @@ pub(super) mod at {
     pub(crate) const FRAME_BASE: u16 = 0x40;
     pub(crate) const TYPE: u16 = 0x49;
     pub(crate) const RANGES: u16 = 0x55;
+    pub(crate) const CALL_COLUMN: u16 = 0x57;
+    pub(crate) const CALL_FILE: u16 = 0x58;
+    pub(crate) const CALL_LINE: u16 = 0x59;
     pub(crate) const DATA_BIT_OFFSET: u16 = 0x6B;
     pub(crate) const LINKAGE_NAME: u16 = 0x6E;
     pub(crate) const GNU_VECTOR: u16 = 0x2107;

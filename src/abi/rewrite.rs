@@ -50,6 +50,7 @@ use crate::{
         Module,
         Opcode,
         SigId,
+        SlotScope,
         StackSlotData,
         Type,
         Value,
@@ -163,8 +164,13 @@ impl<'a> Rewriter<'a, '_, '_, '_> {
             _ = self.builder.reserve_value();
         }
         for &data in slots {
-            _ = self.builder.create_stack_slot(data.size, data.align);
+            let slot = self.builder.create_stack_slot(data.size, data.align);
+            let scope = old.slot_scope(slot);
+            if scope != SlotScope::TEMPORARY {
+                self.builder.set_slot_scope(slot, scope);
+            }
         }
+        self.builder.set_scope_extent(old.scope_extent());
         // Values and slots keep their numbers, so what a variable's place
         // names stays right.
         for &declared in old.declared_variables() {

@@ -24,6 +24,17 @@
 //! member. A slot aligned above 16 bytes keeps its own offset, since its
 //! address is computed at run time.
 //!
+//! Where the locals live in memory for a debugger (`--stack-locals`), debug
+//! information places a variable in its slot wherever it is in scope, so a
+//! debugger stopped after the variable's last use would read the slot's next
+//! tenant as its value. Lowering then records each variable's scope
+//! ([`SlotScope`]), and two slots share only if their scopes allow it as
+//! well ([`SlotScope::may_share`]): variables of sibling blocks do, as in
+//! GCC at `-O0`, which keeps a function that declares an array in each of
+//! many blocks to the frame of one; variables of nested blocks or of one
+//! block do not, and a temporary shares only with temporaries. The record
+//! follows the option and not `-g`, which changes no code.
+//!
 //! A function that calls one that returns twice (`setjmp`) shares nothing: a
 //! slot read after the second return may be dead on the path to the
 //! `longjmp`, which the graph does not show.
@@ -38,6 +49,7 @@ use crate::{
         InstData,
         Module,
         Opcode,
+        SlotScope,
         StackSlot,
         Type,
         Value,
@@ -99,25 +111,60 @@ pub(crate) fn share_stack_slots<'a>(
         let slot = accesses.locals[local];
         (core::cmp::Reverse(slot_size(body, slot)), slot)
     });
-    let mut groups: ArenaVec<'_, (u32, ArenaVec<'_, Range>)> = ArenaVec::new_in(arena);
+    let recorded = body.scope_extent() != 0;
+    let mut groups: ArenaVec<'_, Group<'_>> = ArenaVec::new_in(arena);
     for local in order {
         let slot = accesses.locals[local];
         let ranges = lives.ranges(local);
-        let group = groups
-            .iter()
-            .take(TRIES)
-            .position(|(_, members)| !intersect(members, ranges));
-        if let Some(group) = group {
-            let (home, members) = &mut groups[group];
-            homes[slot as usize] = *home;
-            *members = union(members, ranges, arena);
+        let scope = if recorded {
+            body.slot_scope(StackSlot::new(slot as usize))
         } else {
-            let mut members = ArenaVec::with_capacity_in(ranges.len(), arena);
-            members.extend_from_slice(ranges);
-            groups.push((slot, members));
+            SlotScope::TEMPORARY
+        };
+        let visible = [(scope.open, scope.close)];
+        let visible = if scope.open < scope.close {
+            &visible[..]
+        } else {
+            &[]
+        };
+        let group = groups.iter().take(TRIES).position(|group| {
+            group.depth == scope.depth
+                && !intersect(&group.lives, ranges)
+                && !intersect(&group.scopes, visible)
+        });
+        if let Some(group) = group {
+            let group = &mut groups[group];
+            homes[slot as usize] = group.home;
+            group.lives = union(&group.lives, ranges, arena);
+            group.scopes = union(&group.scopes, visible, arena);
+        } else {
+            let mut lives = ArenaVec::with_capacity_in(ranges.len(), arena);
+            lives.extend_from_slice(ranges);
+            let mut scopes = ArenaVec::with_capacity_in(visible.len(), arena);
+            scopes.extend_from_slice(visible);
+            groups.push(Group {
+                home: slot,
+                depth: scope.depth,
+                lives,
+                scopes,
+            });
         }
     }
     homes
+}
+
+/// The slots that share one offset.
+struct Group<'a> {
+    /// The slot whose offset the others take.
+    home:   u32,
+    /// The members' [`SlotScope::depth`], which is the same for all.
+    depth:  u32,
+    /// The union of the members' lifetimes.
+    lives:  ArenaVec<'a, Range>,
+    /// The union of the scopes the members are in scope in, which no two
+    /// share: a slot joins only if [`SlotScope::may_share`] holds with
+    /// every member.
+    scopes: ArenaVec<'a, Range>,
 }
 
 /// Whether `body` calls a function that may return twice.

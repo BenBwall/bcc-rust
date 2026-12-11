@@ -882,7 +882,10 @@ order, with a copy in its external function's place, and inline viability
 rechecked as each expansion can make a body call itself) and points every
 call that still names a copy at the external function, so every back end
 reaches the same definition: a recursive `__forceinline` function calls the
-external definition at O0 on all of them (#109). The interpreter links
+external definition at O0 on all of them (#109). The walk expands every
+internal `always_inline` function as well, ordinary or nested, as LLVM's
+always-inliner and GCC do at -O0, so the frame and return addresses such a
+body takes are its caller's on every back end. The interpreter links
 nothing else, so such a call stops it with an undefined-function trap, as
 the program alone fails to link with Clang; it stops plain inline-only
 calls the same way. A plain inline-only body (without inline assembly,
@@ -927,16 +930,41 @@ liveness walk runs at every optimization level, so dead code GCC keeps at
 -O0 (and then fails to link or diagnoses) is dropped. Functions carry
 their inline control in IR (`noinline` for GNU `noinline`/`noipa`,
 `alwaysinline`), which the inliner and the LLVM back end honor. Plain GNU89 `inline` and `static inline` bodies are lowered normally.
-The interpreter and LLVM therefore share the same decision. One -O0 difference
-between the back ends remains: LLVM's always-inliner expands an internal
-`always_inline` function, ordinary or nested, at every level, as GCC does,
-while without `--opt=bcc` the native back end and the interpreter keep its
-calls (the walk in `optimizer/always_inline.rs` runs only in a module with an
-`always_inline` inline copy or weak definition), so a body that takes its
-frame or return address sees its own frame there and its caller's with LLVM
-and GCC. Running the walk for every such function would cost native `-O0 -g`
-output the inlined frame's variables, and copy a block tail per call in code
-that calls many intrinsics. Internal functions
+The interpreter and LLVM therefore share the same decision, at -O0 too: the
+walk in `optimizer/always_inline.rs` runs in every module with an
+`always_inline` body, for the native back end, the interpreter and
+WebAssembly, so `__builtin_frame_address(0)` and
+`__builtin_return_address(0)` in such a body give its caller's, as with LLVM
+and GCC (before 2026-12-10 it ran only in a module with an `always_inline`
+inline copy or weak definition, and those back ends kept an internal
+function's calls). An internal `always_inline` function that nothing names
+once its calls are expanded (no call, address, initializer, alias,
+constructor or `used`) then loses its body, at -O0 and after `--opt=bcc`,
+as GCC and LLVM's always-inliner emit no code for it; before that the native
+back end assembled the label of an assembly statement in such a function
+twice, in the copy and in the kept body, and the assembler refused the unit.
+Two copies in one unit still define the label twice, as with GCC. What still
+differs from GCC 13.3 at -O0:
+
+- GCC keeps an inlined `alloca` until the caller returns, so a call in a
+  loop grows the stack (100,000 calls allocating 4 KiB each overflow it);
+  the walk brackets the copy with a stack save and restore, as LLVM's
+  inliner does, so the storage goes where the call would have returned.
+  A variable-length array is released at the end of its block by all three.
+- The functions GCC refuses to inline (see
+  [nested functions](#gnu-nested-functions-2026-10-30)) keep their calls.
+
+The walk reads each function once, expanding a block's calls together
+whatever bodies they name and then reading only the copied blocks for the
+calls they brought (which calls are expanded does not depend on the order: a
+body has had the steps before its own, so a copy brings no call that an
+earlier step should have expanded). Finding each body's calls by reading the
+caller again made one function calling 16,000 different one-line bodies take
+25 s where keeping the calls took 5 s; it takes 4 s (debug builds).
+The walk costs time in proportion to the code it copies: a function of 4,096
+`_mm_add_epi32` calls compiles in 2.6 s natively at -O0 where keeping the
+calls took 1.7 s, and 16,384 calls in 6.1 s against 4.6 s (debug builds).
+Internal functions
 and objects are planned in `lowering/module_items/reachability.rs`: external
 definitions seed an explicit worklist over retained semantic entity references,
 as do constructors, destructors, aliases and their targets, and `used`
@@ -1378,7 +1406,9 @@ by the textual parser from the external-symbol catalog), their direct wrappers
 and bodies taking their addresses are refused too. A call through a function
 pointer carries no returns-twice mark, as in Clang.
 
-Call expansion splits the caller at the call, maps entry parameters directly to
+Call expansion splits the caller at the call (a block with several calls in
+one pass over its instructions, each instruction placed once, so a block of
+4,096 calls is not copied 4,096 times), maps entry parameters directly to
 arguments, copies every other parameter, instruction, constant and stack slot,
 and redirects each return to a continuation parameter (no parameter for void).
 Address-taken slots remain independent per call site. Global and function symbols,
@@ -2268,7 +2298,10 @@ itself. Windows inliner measurements and validation are recorded in
   (`registers(...)`); revisit if the native back end wants the registers as
   values.
 - Whether contiguous per-block instruction storage stays cheap once inlining and
-  LICM move code; measure before switching to linked lists.
+  LICM move code; measure before switching to linked lists. Inlining no
+  longer argues for them: it splits a block at all its calls in one pass
+  (`inline::Splitting`), and 16,384 calls in one block expand in 1.5 s where
+  copying the rest of the block for each call took 11 s (2026-12-10).
 - The `returns_twice` rule for the in-house optimizer is tested from C99 §7.13
   (`optimizer::tests::inline`, `tests/fixtures/programs/setjmp.c`); it relies
   on every call being a memory barrier in `optimizer/memory.rs` and on
@@ -3561,9 +3594,10 @@ function as they bind any other: lowering copies them to its IR function,
 whose calls bcc's inliner then keeps or expands, and LLVM's always-inliner
 expands at every level, as GCC does with the calls it can inline (before
 2026-12-07 they were dropped, and `--opt=bcc` expanded a `noinline` nested
-function into its caller). At -O0 the native back end and the interpreter
-keep an `always_inline` nested function's calls, as they keep an ordinary
-internal one's (see [Inputs](#inputs)). One difference predates them: an
+function into its caller). At -O0 the native back end, the interpreter and
+WebAssembly expand an `always_inline` nested function's calls too, as they
+expand an ordinary internal one's (see [Inputs](#inputs)). One difference
+remains: an
 `always_inline` function that cannot be expanded, because it calls itself,
 starts a variadic argument list or jumps to a label of its definer, keeps
 its calls in bcc, as in LLVM, while GCC 13.3 refuses the program even at
@@ -3902,7 +3936,18 @@ code, so moving the locals only under `-g` is no answer. The hidden option
 optimizer runs (`CodeGeneration::stack_locals_apply`), and running under the GCC,
 Clang, `cl` or TCC personality implies it, so their `-O0` code has the same shape
 as those compilers', a little slower than before, and `-O1` and above are
-unchanged. A
+unchanged. Lowering then records the scope of each variable's stack slot
+(`ir::SlotScope`, a side table of the body that inlining and the ABI rewrite
+keep), and the native back end shares a slot between two variables only if
+their scopes are disjoint, as those of sibling blocks are and as GCC does at
+`-O0`: a variable's entry places it in its slot wherever it is in scope, so
+two variables of one scope at one offset showed the later one's value for
+both. Variables of nested blocks keep a slot each, as do a variable of an
+inlined copy and one of the function around it (the block that holds the
+call is not recorded), and a temporary shares only with temporaries. Without
+the option slots are shared by use alone, and a variable kept in memory there
+(an array, a structure) can read as its slot's next tenant after its last
+use. A
 register variable (`register int r asm("r12")`) stays out of memory. bcc's own
 command line does not set it, so its goldens and `--emit=ir` keep their SSA form,
 and there a local without its address taken is described without a place.
@@ -3953,7 +3998,8 @@ info":
   (`DebugInfo::inlined`). The module's tables are out of reach while passes
   borrow the module, so `inline.rs` hands out provisional ids that
   `Draft::lower` turns into interned ones. An inlined frame comes out as
-  `DW_TAG_inlined_subroutine`, which `addr2line -i` walks.
+  `DW_TAG_inlined_subroutine`, which `addr2line -i` walks, from the LLVM
+  back end and the native one alike.
 - ABI lowering copies each instruction's location to what it expands to.
 
 **LLVM.** `DebugEmitter` builds the unit (`DW_AT_producer` is `bcc-rust` and its
@@ -3991,6 +4037,20 @@ the prologue is empty, and `prologue_end` and `is_stmt` where LLVM puts them; a
 compile unit, a subprogram per described function with `DW_OP_call_frame_cfa`
 as its frame base, lexical blocks bounded by the runs of their code, the types,
 the globals at `DW_OP_addr`, and the variables in stack slots at `DW_OP_fbreg`.
+A call expanded into its caller, by the -O0 walk for `always_inline` or by
+bcc's inliner, is a `DW_TAG_inlined_subroutine` in the scope of the call, with
+`DW_AT_call_file`, `DW_AT_call_line` and `DW_AT_call_column`, the ranges of the
+code copied for it, and the copy's own parameters, locals, blocks and inlined
+calls; it names the function's abstract instance (`DW_AT_inline`), which the
+function's own code names too if the listing has it, as LLVM writes them.
+The abstract instance has the symbol's name where an assembler label gives
+another, and the static locals, a block's in a `DW_TAG_lexical_block` that
+each block with code names by `DW_AT_abstract_origin`, in a copy and in the
+function's own code, which is how a debugger finds them from either.
+`llvm-symbolizer --inlines` reports the same frames and call lines from both
+back ends, and at -O0 each copy's variables are at their slots (before
+2026-12-10 an inlined copy's rows had the callee's lines but no frame and no
+variables, with `--opt=bcc` as well).
 Since it describes variables, `--stack-locals` and the personalities keep the
 `-O0` locals in memory with it too. The direct object's `.debug_line` matches
 what the bundled clang assembles from the same listing byte for byte. Its line
@@ -3998,8 +4058,12 @@ tables agree with the LLVM back end's on the probes compared, except that a
 `do` or `while` whose branch falls through has no instruction and so no row,
 as with GCC. What it does not write, compared with the LLVM back end:
 
-- No `DW_TAG_inlined_subroutine`: an inlined copy's rows have the callee's
-  lines, and its frame is not shown.
+- Two calls of one function expanded at one line and column (a macro's
+  expansion reports its outermost invocation) share a location, so they are
+  one `DW_TAG_inlined_subroutine` with both ranges, where LLVM keeps two.
+- An unreferenced internal function that bcc's inliner expanded everywhere
+  still has its code and a subprogram, where LLVM deletes it, unless it is
+  `always_inline`.
 - A variable in a register, or one in a slot aligned beyond 16 bytes, has no
   location, so at `-O1` and above most locals are optimized out, where LLVM's
   passes follow some of them.

@@ -515,6 +515,10 @@ impl<'u, 'a, 'tu, 'ir, 's> FunctionLowerer<'u, 'a, 'tu, 'ir, 's> {
                 self.debug_scope = Some(scope);
                 Ok(())
             },
+            | Task::CloseSlotScope(parent) => {
+                self.draft.close_scope(parent);
+                Ok(())
+            },
             | Task::Enter { block, seal } => {
                 if seal {
                     self.draft.seal(block);
