@@ -206,3 +206,127 @@ fn decimal_types_are_refused_where_absent() {
         );
     }
 }
+
+/// GCC's decimal builtins exist where the types do: under the GCC identity
+/// on x86-64 Linux, not on Windows and not under Clang's. Their constants
+/// fold, so that they initialize static objects, and so do the
+/// classifications of a constant, `__builtin_isinf` of a negative infinity
+/// to -1 as GCC folds it; `__builtin_isnormal` and `__builtin_fpclassify`,
+/// on which GCC 13 fails, fold to their C23 meaning. `<float.h>` spells
+/// C23's decimal special values with them.
+#[test]
+fn decimal_builtins_fold_where_the_types_exist() {
+    let source = r#"
+#include <float.h>
+_Static_assert(__has_builtin(__builtin_infd32) && __has_builtin(__builtin_nansd128)
+               && __has_builtin(__builtin_isnand64) && __has_builtin(__builtin_tgmath), "exist");
+_Static_assert(__builtin_isinf(__builtin_infd64()) == 1, "isinf");
+_Static_assert(__builtin_isinf(-__builtin_infd64()) == -1, "GCC's isinf fold");
+_Static_assert(__builtin_isinf_sign(-__builtin_infd128()) == -1, "isinf_sign");
+_Static_assert(__builtin_isnan(__builtin_nand32("")) && __builtin_isnan(DEC_NAN), "isnan");
+_Static_assert(__builtin_issignaling(__builtin_nansd64("")) && __builtin_issignaling(DEC128_SNAN)
+               && !__builtin_issignaling(__builtin_nand64("1")), "issignaling");
+_Static_assert(__builtin_isnormal(1E-95df) && !__builtin_isnormal(9E-96df)
+               && !__builtin_isnormal(0.0dd) && __builtin_isnormal(1E-383dd), "isnormal");
+_Static_assert(__builtin_fpclassify(0, 1, 2, 3, 4, 1E-96df) == 3
+               && __builtin_fpclassify(0, 1, 2, 3, 4, -0.0dl) == 4
+               && __builtin_fpclassify(0, 1, 2, 3, 4, DEC_INFINITY) == 1
+               && __builtin_fpclassify(0, 1, 2, 3, 4, 2.5dd) == 2, "fpclassify");
+_Static_assert(__builtin_signbit(-0.0df) && __builtin_signbitd64(-1.0dd)
+               && !__builtin_isnand32(1) && __builtin_finited128(1.0dl)
+               && !__builtin_isinfd32(1.0df) && !__builtin_isfinite(DEC_INFINITY), "fixed");
+_Static_assert(__builtin_constant_p(__builtin_infd32()), "constant");
+static _Decimal32 infinity = DEC_INFINITY;
+static _Decimal64 nan = DEC64_SNAN;
+static _Decimal128 magnitude = __builtin_fabsd128(-1.5dl);
+static long expected = __builtin_expect(2.5df != 0, 1);
+"#;
+    with_configuration(
+        source,
+        gcc(CStandard::C23, ExtensionPolicy::Allow),
+        |context, _| assert_eq!(context.pending_error_count(), 0, "{:?}", messages(context)),
+    );
+    let absent = "#if __has_builtin(__builtin_infd32) || \
+                  __has_builtin(__builtin_fabsd128)\n#error present\n#endif";
+    for configuration in [
+        gcc(CStandard::C23, ExtensionPolicy::Allow).with_target(Target::WindowsGnu),
+        CompilerConfiguration::new(CStandard::C23, ExtensionPolicy::Allow)
+            .with_compiler_identity(CompilerIdentity::Clang)
+            .with_target(Target::LinuxGnu),
+    ] {
+        with_configuration(absent, configuration, |context, _| {
+            assert_eq!(context.pending_error_count(), 0, "{:?}", messages(context));
+        });
+    }
+}
+
+/// `__builtin_tgmath` calls the function of the type `<tgmath.h>`'s rules
+/// select, decimal ones among them, and refuses what GCC refuses in its
+/// words.
+#[test]
+fn tgmath_selects_a_function() {
+    let source = r#"
+float f(float); double d(double); long double l(long double);
+_Decimal32 d32(_Decimal32); _Decimal64 d64(_Decimal64); _Decimal128 d128(_Decimal128);
+_Complex double cd(_Complex double);
+#define T(x) _Generic((x), float: 1, double: 2, long double: 3, _Decimal32: 4, \
+                      _Decimal64: 5, _Decimal128: 6, _Complex double: 7, default: 0)
+#define G(x) __builtin_tgmath(f, d, l, cd, d32, d64, d128, x)
+_Static_assert(T(G(1.0f)) == 1 && T(G(1)) == 2 && T(G(1.0L)) == 3 && T(G(1.0df)) == 4
+               && T(G(1.0dd)) == 5 && T(G(1.0dl)) == 6 && T(G(1.0i)) == 7, "selection");
+_Decimal32 n64(_Decimal64); _Decimal32 n128(_Decimal128);
+_Static_assert(T(__builtin_tgmath(n64, n128, 1.0df)) == 4, "narrowing");
+double r(void) { return __builtin_tgmath(f, d, l, 2); }
+"#;
+    with_configuration(
+        source,
+        gcc(CStandard::C23, ExtensionPolicy::Allow),
+        |context, _| assert_eq!(context.pending_error_count(), 0, "{:?}", messages(context)),
+    );
+    for (source, text) in [
+        (
+            "double d(double); void t(void) { __builtin_tgmath(d, 1.0); }",
+            "too few arguments to '__builtin_tgmath'",
+        ),
+        (
+            "double d(double); long double l(); void t(void) { __builtin_tgmath(d, l, 1.0); }",
+            "argument 2 of '__builtin_tgmath' is unprototyped",
+        ),
+        (
+            "double d(double); void t(void) { __builtin_tgmath(d, d, 1.0); }",
+            "function arguments of '__builtin_tgmath' all have the same type",
+        ),
+        (
+            "float f(float); double d(double); void t(void) { __builtin_tgmath(f, d, 1.0df); }",
+            "decimal floating-point argument 1 to binary-only type-generic function",
+        ),
+        (
+            "float f(float); double d(double); void t(long double x) { __builtin_tgmath(f, d, x); \
+             }",
+            "no matching function for type-generic call",
+        ),
+    ] {
+        with_configuration(
+            source,
+            gcc(CStandard::C23, ExtensionPolicy::Allow),
+            |context, _| {
+                let found: Vec<_> = context
+                    .take_pending_errors()
+                    .iter()
+                    .filter_map(|error| match error {
+                        | TranslationError::Semantic(error) => match error.kind {
+                            | SemanticErrorKind::CompilerRefusal(refusal) =>
+                                Some(context.string_cache.at(refusal).to_owned()),
+                            | _ => None,
+                        },
+                        | _ => None,
+                    })
+                    .collect();
+                assert!(
+                    found.iter().any(|error| error == text),
+                    "{source}: {found:?}"
+                );
+            },
+        );
+    }
+}

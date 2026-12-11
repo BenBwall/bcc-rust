@@ -32,6 +32,8 @@ mod tests {
     use crate::native::run_native;
 
     const GCC: &str = "--compiler-identity=gcc";
+    /// The target that has the decimal types, whatever the host's default.
+    const TARGET: &str = "--target=x86_64-unknown-linux-gnu";
 
     /// Conversions, folded constants, arithmetic and special values give
     /// GCC's encodings, interpreted before and after optimization and built
@@ -64,6 +66,21 @@ mod tests {
         program_matches_gcc("decimal_float_casts");
     }
 
+    /// GCC's decimal builtins (constructors, `fabs`, classification) and
+    /// `__builtin_tgmath` with decimal arguments, folded and at run time.
+    #[test]
+    fn decimal_builtins_match_gcc() {
+        program_matches_gcc("decimal_float_builtins");
+    }
+
+    /// The classifications GCC 13 fails on with an internal error take
+    /// their C23 values, folded and at run time; the host GCC does not
+    /// compile the program, so only the expected output is checked.
+    #[test]
+    fn decimal_classifications_gcc_fails_on() {
+        program_matches_gcc("decimal_float_classify");
+    }
+
     /// The program `name.c` prints `name.expected`, GCC 13.3's output, in
     /// every arm: the interpreter, LLVM and the native back end, each with
     /// and without bcc's optimizer.
@@ -80,7 +97,7 @@ mod tests {
             &["--interpret", "--opt=none"][..],
             &["--interpret", "--opt=bcc"],
         ] {
-            let output = bcc(&[&[GCC, &source][..], flags].concat());
+            let output = bcc(&[&[GCC, TARGET, &source][..], flags].concat());
             assert_eq!(
                 output.status.code(),
                 Some(0),
@@ -98,7 +115,7 @@ mod tests {
         ] {
             let executable = temporary("decimal.exe");
             let built = bcc(&[
-                &[GCC, &source, "-o", executable.to_str().unwrap()][..],
+                &[GCC, TARGET, &source, "-o", executable.to_str().unwrap()][..],
                 flags,
             ]
             .concat());
