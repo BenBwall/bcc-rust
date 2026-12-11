@@ -50,13 +50,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     }
 
     /// Types a decimal floating constant (C23 §6.4.4.3 paragraph 5, p. 61;
-    /// PDF p. 74) with its value; `false`, with an error, where the types do
-    /// not exist.
-    pub(super) fn type_decimal_constant(
-        &mut self,
-        info: &mut ExpressionInfo<'tu>,
-        value: Decimal,
-    ) -> bool {
+    /// PDF p. 74) with its value, or reports that the types do not exist.
+    pub(super) fn type_decimal_constant(&mut self, info: &mut ExpressionInfo<'tu>, value: Decimal) {
         if !self.decimal_types() {
             self.error(
                 super::SemanticErrorKind::UnsupportedDecimal,
@@ -65,12 +60,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 None,
             );
             info.ty = self.types.unknown();
-            return false;
+            return;
         }
         info.ty = self.types.intern(TypeKind::Decimal(value.format));
         info.set_decimal(Some(value));
         info.constant = ConstantClass::Arithmetic;
-        true
     }
 
     /// Folds `left op right` when `operand_type`, the type the operands

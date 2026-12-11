@@ -27,7 +27,13 @@
 //! - Arithmetic and comparison: `operations.rs`.
 //! - Conversions to and from integers, the other decimal formats and the binary
 //!   formats: `conversion.rs`.
-//! - Fixtures pinned from libgcc: `tests.rs`.
+//! - Fixtures pinned from libgcc, and the comparison with the host's libgcc
+//!   through `libgcc_harness.c`: `tests.rs`.
+//!
+//! Where libgcc departs from IEEE 754 or leaves a choice open, these
+//! routines follow libgcc: `_Decimal32` arithmetic is computed in
+//! `_Decimal64`, NaN payloads move between formats by their bits, and the
+//! `libgcc_*` methods give what its comparison and integer routines return.
 //!
 //! C23: decimal floating types, §6.2.5 paragraphs 13-14; their constants,
 //! §6.4.4.3; their characteristics, §5.2.5.3.4; conversions, §6.3.1.4,

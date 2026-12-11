@@ -309,6 +309,10 @@ impl Decimal {
     /// when that format holds it, else rounded. A NaN keeps its sign and
     /// the leading digits of its payload and is quieted.
     /// C23: §6.3.1.5 paragraphs 1-2, p. 48; PDF p. 61.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "libgcc keeps only the low 32 bits of a decimal64 payload for decimal32."
+    )]
     pub(crate) fn convert(self, format: DecimalFormat) -> Self {
         let negative = self.is_negative();
         match self.class() {
