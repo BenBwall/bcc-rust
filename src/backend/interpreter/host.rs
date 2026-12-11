@@ -273,6 +273,8 @@ pub(crate) struct DefaultHost<'a> {
     ctype:           [Option<Pointer>; 3],
     /// Where `strtok` continues.
     strtok:          RuntimeValue,
+    /// libgcc's decimal rounding mode and exception flags.
+    decimal:         decimal::State,
     scratch:         ArenaVec<'a, u8>,
     text:            ArenaVec<'a, u8>,
     /// Digit space for floating conversions.
@@ -444,6 +446,11 @@ impl DefaultHost<'_> {
         call: HostCall<'_>,
         memory: &mut Memory<'_>,
     ) -> Result<HostReturn, Fault> {
+        if let Some(index) = (0..).zip(FLOATING_ENVIRONMENT).find_map(|(index, name)| {
+            (name == call.name).then_some(index)
+        }) {
+            return Err(Fault::Unsupported(Unsupported::FloatingEnvironment(index)));
+        }
         if crate::builtins::external_signature(call.name).is_some()
             || HOST_FUNCTIONS.contains(&call.name)
             || checked::provides(call.name)
@@ -473,7 +480,7 @@ impl DefaultHost<'_> {
         if let Some(result) = powi::call(call) {
             return result;
         }
-        if let Some(result) = decimal::call(call) {
+        if let Some(result) = decimal::call(call, &mut self.decimal) {
             return result;
         }
         if let Some(result) = math::call(
@@ -781,6 +788,37 @@ const HOST_FUNCTIONS: [&str; 26] = [
     "putchar", "puts", "printf", "sprintf", "snprintf", "malloc", "calloc", "free", "memcpy",
     "memmove", "memcmp", "strcmp", "strncmp", "strcpy", "strncpy", "memchr", "strchr", "strrchr",
     "memset", "strlen", "abs", "fabs", "floor", "isprint", "exit", "abort",
+];
+
+/// The floating-point environment's functions, which the host refuses by
+/// name: binary arithmetic, conversions and the math functions compute in
+/// the default environment (round to nearest, flags not kept), so a mode
+/// set or a flag tested would be silently wrong. C99 §7.6's functions,
+/// glibc's extensions, and C23's decimal `fe_dec_getround` and
+/// `fe_dec_setround`, which glibc lacks (libgcc's `__dfp_*` functions are
+/// the decimal environment, `decimal.rs`).
+/// C99: §7.6.2-§7.6.4, pp. 188-193; PDF pp. 200-205. C23: §7.6.7.
+pub(super) const FLOATING_ENVIRONMENT: [&str; 20] = [
+    "feclearexcept",
+    "fegetexceptflag",
+    "feraiseexcept",
+    "fesetexceptflag",
+    "fetestexcept",
+    "fegetround",
+    "fesetround",
+    "fegetenv",
+    "feholdexcept",
+    "fesetenv",
+    "feupdateenv",
+    "feenableexcept",
+    "fedisableexcept",
+    "fegetexcept",
+    "fesetexcept",
+    "fetestexceptflag",
+    "fegetmode",
+    "fesetmode",
+    "fe_dec_getround",
+    "fe_dec_setround",
 ];
 
 /// Rejects incompatible calls before a library function performs any effects.
@@ -1126,6 +1164,7 @@ impl<'a> DefaultHost<'a> {
             format_error:    false,
             ctype:           [None; 3],
             strtok:          RuntimeValue::NULL,
+            decimal:         decimal::State::default(),
             scratch:         ArenaVec::new_in(arena),
             text:            ArenaVec::new_in(arena),
             floating:        floating::Scratch {

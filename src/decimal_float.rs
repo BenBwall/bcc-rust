@@ -11,17 +11,22 @@
 //!
 //! Every operation takes its operands apart ([`Class`]), computes the exact
 //! result as an integer coefficient with the operation's preferred exponent
-//! and rounds once, to nearest with ties to even ([`Decimal::round`]). For
+//! and rounds once, by default to nearest with ties to even
+//! ([`Decimal::round`]). For
 //! `1.0 / 3`, division scales the dividend to `10 × 10^17`, the quotient
 //! `333333333333333333` has 18 digits and a remainder, and rounding keeps
 //! 16: `3333333333333333 × 10^-16`. Semantic analysis folds constants with
 //! these operations, and the interpreter runs libgcc's routines through
-//! them, so both agree with programs that call libgcc.
+//! them, so both agree with programs that call libgcc. Each operation also
+//! has an `_in` form that rounds in an [`Environment`]'s direction and
+//! raises its exception flags there, as libgcc's routines do under
+//! `__dfp_set_round` (`environment.rs`).
 //!
 //! Read [`DecimalFormat`] and [`Decimal`], then [`Class`] and
 //! [`Decimal::round`] in `encoding.rs`.
 //!
 //! Files by role:
+//! - Rounding directions and exception flags: `environment.rs`.
 //! - Encoding fields, classes and rounding: `encoding.rs`.
 //! - Exact integers of a fixed capacity: `natural.rs`.
 //! - Arithmetic and comparison: `operations.rs`.
@@ -45,6 +50,7 @@ mod natural;
 
 // Encoding and operations
 mod encoding;
+mod environment;
 mod operations;
 
 // Conversion between formats
@@ -58,6 +64,11 @@ pub(crate) use conversion::{
     Cohort,
 };
 pub(crate) use encoding::Class;
+pub(crate) use environment::{
+    Environment,
+    Flags,
+    Rounding,
+};
 use natural::Short;
 
 /// A decimal floating format.
@@ -142,6 +153,7 @@ pub(crate) fn parse(text: &str, format: DecimalFormat) -> Option<Parsed> {
             Short::new(coefficient),
             scale.saturating_add(power),
             inexact,
+            &mut Environment::default(),
         ),
         nonzero: coefficient != 0,
     })

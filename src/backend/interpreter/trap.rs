@@ -294,6 +294,15 @@ pub(crate) enum Unsupported {
     /// A named target instruction whose result the processor chooses, such
     /// as the approximate reciprocal `vrcpps`.
     Intrinsic(crate::ir::Intrinsic),
+    /// A decimal routine that rounds, while libgcc's decimal rounding mode
+    /// is a number `__dfp_set_round` stored that names no mode: libgcc's
+    /// routine would read past its rounding tables.
+    DecimalRounding,
+    /// A function of the floating-point environment (`<fenv.h>`), by its
+    /// index in the host's list, which the interpreter does not model for
+    /// binary types.
+    /// C99: §7.6, p. 186; PDF p. 198.
+    FloatingEnvironment(u8),
 }
 
 impl fmt::Display for Unsupported {
@@ -329,6 +338,19 @@ impl fmt::Display for Unsupported {
                     f,
                     "the instruction {intrinsic}, whose result each processor approximates its \
                      own way; compile it with -o instead"
+                ),
+            | Self::DecimalRounding =>
+                "a decimal floating operation in a rounding mode libgcc does not define \
+                 (__dfp_set_round takes 0 to 4)",
+            | Self::FloatingEnvironment(index) =>
+                return write!(
+                    f,
+                    "{}, of the floating-point environment, which the interpreter does not \
+                     model; compile it with -o instead",
+                    super::host::FLOATING_ENVIRONMENT
+                        .get(usize::from(*index))
+                        .copied()
+                        .unwrap_or("a function")
                 ),
         })
     }

@@ -1,9 +1,12 @@
 // Emits libgcc's results for decimal operands, one case per line:
-//   <op> <hex operand a> <hex operand b or 0> <hex result>
-// `harness N [SEED]` draws N random operands per operation; `harness
-// directed` runs every pair of a fixed list of edge values. The tests of
-// src/decimal_float compile it with the host GCC and compare bcc's
-// software routines with libgcc's bit for bit.
+//   <op> <hex operand a> <hex operand b or 0> <hex result> <hex flags>
+// `harness N SEED [MODE]` draws N random operands per operation; `harness
+// directed [MODE]` runs every pair of a fixed list of edge values. MODE is
+// libgcc's decimal rounding mode (`__dfp_set_round`), 0 by default; the
+// flags are the exception flags the case raised (`__dfp_test_except`, in
+// `<fenv.h>`'s x86 bits). The tests of src/decimal_float compile it with
+// the host GCC and compare bcc's software routines with libgcc's bit for
+// bit.
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
@@ -49,7 +52,9 @@ static u128 gen(int f,int near){
   if(e<0)e=0; if(e>EMAX[f])e=EMAX[f];
   return enc(f,below(2),c,e);}
 static int biased(int f,u128 v){int w=W[f],t=w-1-EB[f];if(((v>>(w-3))&3)==3)return (v>>(t-2))&((1<<EB[f])-1);return (v>>t)&((1<<EB[f])-1);}
-static void out(const char*op,u128 a,u128 b,u128 r){printf("%s %016lx%016lx %016lx%016lx %016lx%016lx\n",op,(uint64_t)(a>>64),(uint64_t)a,(uint64_t)(b>>64),(uint64_t)b,(uint64_t)(r>>64),(uint64_t)r);}
+void __dfp_set_round(int);int __dfp_test_except(int);void __dfp_clear_except(void);
+// Each case's flags are those raised since the previous case's line.
+static void out(const char*op,u128 a,u128 b,u128 r){printf("%s %016lx%016lx %016lx%016lx %016lx%016lx %x\n",op,(uint64_t)(a>>64),(uint64_t)a,(uint64_t)(b>>64),(uint64_t)b,(uint64_t)(r>>64),(uint64_t)r,__dfp_test_except(0x3d));__dfp_clear_except();}
 #define LOAD(T,v,x) T v; {u128 t_=(x); memcpy(&v,&t_,sizeof v);}
 #define BITS(v) ({u128 t_=0; memcpy(&t_,&v,sizeof v); t_;})
 static u128 pair_b(int f,u128 a){
@@ -125,8 +130,8 @@ static void directed(void){
   DIRECTED_TOBIN(2,_Decimal128,"128",__float128,"b128") DIRECTED_TOBIN(0,_Decimal32,"32",_Float16,"b16")
 }
 int main(int argc,char**argv){
-  if(argc>1&&!strcmp(argv[1],"directed")){directed();return 0;}
-  long n=argc>1?atol(argv[1]):1000; if(argc>2){s[0]^=strtoull(argv[2],0,0);}
+  if(argc>1&&!strcmp(argv[1],"directed")){if(argc>2)__dfp_set_round(atoi(argv[2]));directed();return 0;}
+  long n=argc>1?atol(argv[1]):1000; if(argc>2){s[0]^=strtoull(argv[2],0,0);} if(argc>3)__dfp_set_round(atoi(argv[3]));
   ARITH(0,_Decimal32,"32",sd) ARITH(1,_Decimal64,"64",dd) ARITH(2,_Decimal128,"128",td)
   RAWCMP(0,_Decimal32,"32",sd) RAWCMP(1,_Decimal64,"64",dd) RAWCMP(2,_Decimal128,"128",td)
   CONVD(0,_Decimal32,"32",1,_Decimal64,"to64") CONVD(0,_Decimal32,"32",2,_Decimal128,"to128")

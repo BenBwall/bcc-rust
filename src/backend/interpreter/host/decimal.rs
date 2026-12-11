@@ -2,8 +2,21 @@
 //! lowering calls for every operation on `_Decimal32`, `_Decimal64` and
 //! `_Decimal128` (`lowering/decimal.rs`). They compute with
 //! [`crate::decimal_float`], bit for bit as libgcc's BID routines do on
-//! x86-64 in the default rounding mode, so a program interpreted gives what
-//! the same program linked with libgcc gives.
+//! x86-64, so a program interpreted gives what the same program linked with
+//! libgcc gives.
+//!
+//! libgcc keeps a decimal rounding mode and exception flags for its
+//! routines (`bid_decimal_globals.c`), which a program reaches through
+//! `__dfp_set_round`, `__dfp_get_round`, `__dfp_clear_except`,
+//! `__dfp_test_except` and `__dfp_raise_except`, as GCC's own tests do
+//! (`gcc.dg/dfp/dfp-round.h`, `dfp-except.h`). The host keeps them in
+//! [`State`]: each routine rounds in the mode and raises its flags there,
+//! as libgcc's do. A mode libgcc does not define is stored, as libgcc
+//! stores it, but a routine that would round in it is refused, since
+//! libgcc's would read past its rounding tables. C23's `fe_dec_setround`
+//! and `fe_dec_getround` are not libgcc's and glibc has none, so a program
+//! calling them links with neither compiler; the host refuses them by name
+//! with the rest of `<fenv.h>`.
 //!
 //! A decimal value arrives in the binary floating type of its width, whose
 //! bits are its encoding: `f32`, `f64` or `f128`. A comparison routine gives
@@ -19,15 +32,99 @@ use super::{
     RuntimeValue,
     Type,
     UbKind,
+    Unsupported,
 };
 use crate::{
     decimal_float::{
         BinaryFormat,
         Decimal,
         DecimalFormat,
+        Environment,
+        Flags,
+        Rounding,
     },
     x87::X87,
 };
+
+/// libgcc's decimal environment as the program left it: the mode
+/// `__dfp_set_round` last stored, which may be one libgcc does not define,
+/// and the flags raised since they were last cleared. The program starts
+/// rounding to nearest with no flags raised.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub(super) struct State {
+    mode:  i32,
+    flags: Flags,
+}
+
+/// libgcc's functions that read and write [`State`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Access {
+    SetRound,
+    GetRound,
+    ClearExcept,
+    TestExcept,
+    RaiseExcept,
+}
+
+fn access(name: &str) -> Option<Access> {
+    Some(match name {
+        | "__dfp_set_round" => Access::SetRound,
+        | "__dfp_get_round" => Access::GetRound,
+        | "__dfp_clear_except" => Access::ClearExcept,
+        | "__dfp_test_except" => Access::TestExcept,
+        | "__dfp_raise_except" => Access::RaiseExcept,
+        | _ => return None,
+    })
+}
+
+/// Runs one of [`Access`]'s functions. libgcc defines them as
+/// `void __dfp_set_round (int)`, `int __dfp_get_round (void)`,
+/// `void __dfp_clear_except (void)`, `int __dfp_test_except (int)` and
+/// `void __dfp_raise_except (int)`; `__dfp_clear_except` clears every flag
+/// and also accepts the `int` mask GCC's tests pass it, which libgcc
+/// ignores. The masks are `<fenv.h>`'s `FE_*` bits, which on x86-64 are
+/// libgcc's own.
+fn access_call(access: Access, call: HostCall<'_>, state: &mut State) -> Result<HostReturn, Fault> {
+    let (params, result): (&[Type], _) = match access {
+        | Access::SetRound | Access::RaiseExcept => (&[Type::I32], None),
+        | Access::GetRound => (&[], Some(Type::I32)),
+        | Access::ClearExcept if call.arg_types.is_empty() => (&[], None),
+        | Access::ClearExcept => (&[Type::I32], None),
+        | Access::TestExcept => (&[Type::I32], Some(Type::I32)),
+    };
+    if call.result != result || call.arg_types != params || call.args.len() != params.len() {
+        return Err(UbKind::SignatureMismatch.into());
+    }
+    if call.args.iter().any(|value| value.is_poison()) {
+        return Err(UbKind::PoisonInHostCall.into());
+    }
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "An `int` argument is the low 32 bits."
+    )]
+    let argument = call
+        .args
+        .first()
+        .and_then(|value| value.as_int())
+        .map_or(0, |value| value as u32);
+    let int = |value: u32| Some(RuntimeValue::int(Type::I32, u128::from(value)));
+    Ok(HostReturn::Value(match access {
+        | Access::SetRound => {
+            state.mode = argument.cast_signed();
+            None
+        },
+        | Access::GetRound => int(state.mode.cast_unsigned()),
+        | Access::ClearExcept => {
+            state.flags = Flags::empty();
+            None
+        },
+        | Access::TestExcept => int(state.flags.intersection(Flags::from_bits(argument)).bits()),
+        | Access::RaiseExcept => {
+            state.flags = state.flags | Flags::from_bits(argument);
+            None
+        },
+    }))
+}
 
 /// What one routine computes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -162,7 +259,7 @@ fn routine(name: &str) -> Option<Routine> {
 }
 
 pub(super) fn provides(name: &str) -> bool {
-    routine(name).is_some()
+    routine(name).is_some() || access(name).is_some()
 }
 
 /// The IR type that carries a value of `format`.
@@ -183,6 +280,20 @@ const fn integer_type(bits: u32) -> Type {
 }
 
 impl Routine {
+    /// Whether the routine may round, and so reads the rounding mode:
+    /// comparisons, conversions to an integer, which truncate, and
+    /// conversions to a wider decimal format do not.
+    const fn rounds(self) -> bool {
+        match self {
+            | Self::Compare(..) | Self::ToInteger { .. } => false,
+            | Self::Decimal(from, to) => from.precision() > to.precision(),
+            | Self::Arithmetic(..)
+            | Self::FromInteger { .. }
+            | Self::ToBinary(..)
+            | Self::FromBinary(..) => true,
+        }
+    }
+
     /// The routine's parameter types and result type.
     fn signature(self) -> (&'static [Type], Type) {
         const fn pair(ty: Type) -> &'static [Type] {
@@ -277,9 +388,12 @@ const fn binary_format(ty: Type) -> BinaryFormat {
     }
 }
 
-/// Runs the routine `call` names, or `None` for another name. A call whose
-/// types are not the routine's is undefined.
-pub(super) fn call(call: HostCall<'_>) -> Option<Result<HostReturn, Fault>> {
+/// Runs the routine `call` names in the environment `state`, or `None` for
+/// another name. A call whose types are not the routine's is undefined.
+pub(super) fn call(call: HostCall<'_>, state: &mut State) -> Option<Result<HostReturn, Fault>> {
+    if let Some(access) = access(call.name) {
+        return Some(access_call(access, call, state));
+    }
     let routine = routine(call.name)?;
     let (params, result) = routine.signature();
     if call.result != Some(result) || call.arg_types != params || call.args.len() != params.len() {
@@ -288,78 +402,251 @@ pub(super) fn call(call: HostCall<'_>) -> Option<Result<HostReturn, Fault>> {
     if call.args.iter().any(|value| value.is_poison()) {
         return Some(Err(UbKind::PoisonInHostCall.into()));
     }
-    let mismatch = || Some(Err(UbKind::SignatureMismatch.into()));
-    let value = match routine {
+    let rounding = match Rounding::from_libgcc(state.mode) {
+        | Some(rounding) => rounding,
+        | None if routine.rounds() =>
+            return Some(Err(Fault::Unsupported(Unsupported::DecimalRounding))),
+        // A routine that does not round does not read the mode.
+        | None => Rounding::default(),
+    };
+    let mut environment = Environment {
+        rounding,
+        flags: state.flags,
+    };
+    let value = evaluate(routine, call.args, &mut environment);
+    state.flags = environment.flags;
+    Some(match value {
+        | Some(value) => Ok(HostReturn::Value(Some(value))),
+        | None => Err(UbKind::SignatureMismatch.into()),
+    })
+}
+
+/// What `routine` gives for `args` in `environment`; `None` when an
+/// argument is not of the routine's type.
+fn evaluate(
+    routine: Routine,
+    args: &[RuntimeValue],
+    environment: &mut Environment,
+) -> Option<RuntimeValue> {
+    Some(match routine {
         | Routine::Arithmetic(operation, format) => {
-            let (Some(a), Some(b)) = (decimal(call.args[0], format), decimal(call.args[1], format))
-            else {
-                return mismatch();
-            };
+            let (a, b) = (decimal(args[0], format)?, decimal(args[1], format)?);
             carried(match operation {
-                | Arithmetic::Add => a.add(b),
-                | Arithmetic::Sub => a.sub(b),
-                | Arithmetic::Mul => a.mul(b),
-                | Arithmetic::Div => a.div(b),
+                | Arithmetic::Add => a.add_in(b, environment),
+                | Arithmetic::Sub => a.sub_in(b, environment),
+                | Arithmetic::Mul => a.mul_in(b, environment),
+                | Arithmetic::Div => a.div_in(b, environment),
             })
         },
         | Routine::Compare(name, format) => {
-            let (Some(a), Some(b)) = (decimal(call.args[0], format), decimal(call.args[1], format))
-            else {
-                return mismatch();
-            };
-            let order = a.libgcc_compare(COMPARISONS[usize::from(name)], b);
+            let (a, b) = (decimal(args[0], format)?, decimal(args[1], format)?);
+            let order = a.libgcc_compare_in(COMPARISONS[usize::from(name)], b, environment);
             RuntimeValue::int(Type::I64, i128::from(order).cast_unsigned())
         },
-        | Routine::Decimal(from, to) => {
-            let Some(value) = decimal(call.args[0], from) else {
-                return mismatch();
-            };
-            carried(value.convert(to))
-        },
+        | Routine::Decimal(from, to) => carried(decimal(args[0], from)?.convert_in(to, environment)),
         | Routine::ToInteger {
             format,
             signed,
             bits,
-        } => {
-            let Some(value) = decimal(call.args[0], format) else {
-                return mismatch();
-            };
-            RuntimeValue::int(integer_type(bits), value.libgcc_fix(signed, bits))
-        },
+        } => RuntimeValue::int(
+            integer_type(bits),
+            decimal(args[0], format)?.libgcc_fix_in(signed, bits, environment),
+        ),
         | Routine::FromInteger {
             format,
             signed,
             bits,
-        } => {
-            let Some(value) = call.args[0].as_int() else {
-                return mismatch();
-            };
-            carried(Decimal::libgcc_float(format, signed, bits, value))
-        },
-        | Routine::ToBinary(format, binary) => {
-            let Some(value) = decimal(call.args[0], format) else {
-                return mismatch();
-            };
-            binary_value(binary, value.to_binary(binary_format(binary)))
-        },
+        } => carried(Decimal::libgcc_float_in(
+            format,
+            signed,
+            bits,
+            args[0].as_int()?,
+            environment,
+        )),
+        | Routine::ToBinary(format, binary) => binary_value(
+            binary,
+            decimal(args[0], format)?.libgcc_to_binary_in(binary_format(binary), environment),
+        ),
         | Routine::FromBinary(_, format) => {
-            let Some((binary, bits)) = binary_bits(call.args[0]) else {
-                return mismatch();
-            };
-            carried(Decimal::from_binary(
+            let (binary, bits) = binary_bits(args[0])?;
+            carried(Decimal::libgcc_from_binary_in(
                 format,
                 binary,
                 bits,
-                crate::decimal_float::Cohort::Library,
+                environment,
             ))
         },
-    };
-    Some(Ok(HostReturn::Value(Some(value))))
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backend::interpreter::host::HostVaList;
+
+    /// Runs `name` on `args` (of types `types`) in `state`.
+    fn run(
+        state: &mut State,
+        name: &str,
+        args: &[RuntimeValue],
+        types: &[Type],
+        result: Option<Type>,
+    ) -> Result<HostReturn, Fault> {
+        call(
+            HostCall {
+                name,
+                args,
+                arg_types: types,
+                result,
+                va_list: HostVaList::None,
+            },
+            state,
+        )
+        .expect("a decimal routine")
+    }
+
+    fn int(value: i32) -> RuntimeValue {
+        RuntimeValue::int(Type::I32, u128::from(value.cast_unsigned()))
+    }
+
+    fn returned_int(result: Result<HostReturn, Fault>) -> i32 {
+        match result {
+            | Ok(HostReturn::Value(Some(value))) =>
+                u32::try_from(value.as_int().unwrap() & 0xFFFF_FFFF)
+                    .unwrap()
+                    .cast_signed(),
+            | other => panic!("{other:?}"),
+        }
+    }
+
+    const ONE: u64 = 0x31C0_0000_0000_0001;
+    const THREE: u64 = 0x31C0_0000_0000_0003;
+
+    /// `1 / 3` of `_Decimal64` in `state`, as its encoding.
+    fn third(state: &mut State) -> Result<u64, Fault> {
+        let operand = |bits| RuntimeValue::F64(f64::from_bits(bits));
+        match run(
+            state,
+            "__bid_divdd3",
+            &[operand(ONE), operand(THREE)],
+            &[Type::F64, Type::F64],
+            Some(Type::F64),
+        )? {
+            | HostReturn::Value(Some(RuntimeValue::F64(value))) => Ok(value.to_bits()),
+            | other => panic!("{other:?}"),
+        }
+    }
+
+    /// `__dfp_set_round` stores any `int` and `__dfp_get_round` reads it
+    /// back; the routines round in the mode stored.
+    #[test]
+    fn the_rounding_mode_is_libgccs() {
+        let mut state = State::default();
+        let get = |state: &mut State| returned_int(run(state, "__dfp_get_round", &[], &[], Some(Type::I32)));
+        assert_eq!(get(&mut state), 0);
+        assert_eq!(third(&mut state), Ok(0x2FCB_D7A6_2540_5555));
+        for mode in [-7, 2, 5, 4] {
+            let set = run(&mut state, "__dfp_set_round", &[int(mode)], &[Type::I32], None);
+            assert_eq!(set, Ok(HostReturn::Value(None)));
+            assert_eq!(get(&mut state), mode);
+        }
+        state.mode = 2;
+        assert_eq!(third(&mut state), Ok(0x2FCB_D7A6_2540_5556));
+        state.mode = 1;
+        assert_eq!(third(&mut state), Ok(0x2FCB_D7A6_2540_5555));
+    }
+
+    /// A routine that rounds is refused in a mode libgcc does not define;
+    /// a comparison, which does not, still runs.
+    #[test]
+    fn an_undefined_mode_refuses_routines_that_round() {
+        let mut state = State {
+            mode:  5,
+            flags: Flags::empty(),
+        };
+        assert_eq!(
+            third(&mut state),
+            Err(Fault::Unsupported(Unsupported::DecimalRounding))
+        );
+        let operand = |bits| RuntimeValue::F64(f64::from_bits(bits));
+        let less = run(
+            &mut state,
+            "__bid_ltdd2",
+            &[operand(ONE), operand(THREE)],
+            &[Type::F64, Type::F64],
+            Some(Type::I64),
+        );
+        assert_eq!(
+            less,
+            Ok(HostReturn::Value(Some(RuntimeValue::int(
+                Type::I64,
+                u128::MAX >> 64
+            ))))
+        );
+    }
+
+    /// The routines raise flags, which accumulate until
+    /// `__dfp_clear_except` clears all of them, with or without the mask
+    /// GCC's tests pass; `__dfp_test_except` reads the masked ones and
+    /// `__dfp_raise_except` raises `<fenv.h>`'s bits.
+    #[test]
+    fn the_exception_flags_are_libgccs() {
+        let mut state = State::default();
+        let test = |state: &mut State, mask: i32| {
+            returned_int(run(
+                state,
+                "__dfp_test_except",
+                &[int(mask)],
+                &[Type::I32],
+                Some(Type::I32),
+            ))
+        };
+        _ = third(&mut state);
+        assert_eq!(test(&mut state, 0x3D), 0x20);
+        assert_eq!(test(&mut state, 0x01), 0);
+        let raised = run(
+            &mut state,
+            "__dfp_raise_except",
+            &[int(0x7FFF_FFC9)],
+            &[Type::I32],
+            None,
+        );
+        assert_eq!(raised, Ok(HostReturn::Value(None)));
+        assert_eq!(test(&mut state, -1), 0x29);
+        let cleared = run(&mut state, "__dfp_clear_except", &[int(0x20)], &[Type::I32], None);
+        assert_eq!(cleared, Ok(HostReturn::Value(None)));
+        assert_eq!(test(&mut state, -1), 0);
+        _ = third(&mut state);
+        let cleared = run(&mut state, "__dfp_clear_except", &[], &[], None);
+        assert_eq!(cleared, Ok(HostReturn::Value(None)));
+        assert_eq!(test(&mut state, -1), 0);
+    }
+
+    /// A call through a declaration of other types is undefined.
+    #[test]
+    fn the_environment_functions_check_their_types() {
+        let mut state = State::default();
+        for (name, types, result) in [
+            ("__dfp_set_round", &[][..], None),
+            ("__dfp_get_round", &[Type::I32][..], Some(Type::I32)),
+            ("__dfp_test_except", &[Type::I32][..], None),
+            ("__dfp_raise_except", &[Type::I64][..], None),
+            ("__dfp_clear_except", &[Type::I32, Type::I32][..], None),
+        ] {
+            let args = [int(0), int(0)];
+            let result = run(&mut state, name, &args[..types.len()], types, result);
+            assert_eq!(result, Err(UbKind::SignatureMismatch.into()), "{name}");
+        }
+        let poison = run(
+            &mut state,
+            "__dfp_set_round",
+            &[RuntimeValue::Poison],
+            &[Type::I32],
+            None,
+        );
+        assert_eq!(poison, Err(UbKind::PoisonInHostCall.into()));
+        assert_eq!(state, State::default());
+    }
 
     /// Every routine lowering calls is one the host runs.
     #[test]
@@ -375,5 +662,15 @@ mod tests {
         }
         assert!(!provides("__bid_addxd3"));
         assert!(!provides("__bid_extendsdsd2"));
+        for name in [
+            "__dfp_set_round",
+            "__dfp_get_round",
+            "__dfp_clear_except",
+            "__dfp_test_except",
+            "__dfp_raise_except",
+        ] {
+            assert!(provides(name), "{name}");
+        }
+        assert!(!provides("fe_dec_setround"));
     }
 }

@@ -8,10 +8,15 @@
 //!
 //! A NaN operand gives that NaN quieted, the first operand's when both are
 //! NaNs; an invalid operation (`∞ - ∞`, `0 × ∞`, `0 / 0`, `∞ / ∞`) gives the
-//! positive default NaN, as libgcc's BID routines do.
+//! positive default NaN, as libgcc's BID routines do. Each `_in` form
+//! rounds in its [`Environment`]'s direction and raises the flags there:
+//! invalid for a signaling NaN operand or an invalid operation, division
+//! by zero for a finite nonzero dividend over zero, and what rounding
+//! raises.
 //!
 //! IEEE 754-2008: §5.4.1 (arithmetic operations), §5.11 (comparisons),
-//! §6.2 (NaN propagation), §6.3 (the sign bit).
+//! §6.2 (NaN propagation), §6.3 (the sign bit), §7.2-§7.3 (invalid
+//! operation, division by zero).
 
 use std::cmp::Ordering;
 
@@ -19,48 +24,79 @@ use super::{
     Class,
     Decimal,
     DecimalFormat,
+    Environment,
+    Flags,
+    Rounding,
     natural::Short,
 };
 
+/// One of the four arithmetic operations, in an environment.
+type Operation = fn(Decimal, Decimal, &mut Environment) -> Decimal;
+
 impl Decimal {
     pub(crate) fn add(self, other: Self) -> Self {
-        self.through_64(other, add)
+        self.add_in(other, &mut Environment::default())
     }
 
-    /// `self - other` is `self + (-other)`, a NaN `other` keeping its sign.
     pub(crate) fn sub(self, other: Self) -> Self {
-        self.through_64(other, |a, b| {
-            if b.is_nan() {
-                add(a, b)
-            } else {
-                add(a, b.negate())
-            }
-        })
+        self.sub_in(other, &mut Environment::default())
     }
 
     pub(crate) fn mul(self, other: Self) -> Self {
-        self.through_64(other, Self::mul_exact)
+        self.mul_in(other, &mut Environment::default())
     }
 
     pub(crate) fn div(self, other: Self) -> Self {
-        self.through_64(other, Self::div_exact)
+        self.div_in(other, &mut Environment::default())
+    }
+
+    pub(crate) fn add_in(self, other: Self, environment: &mut Environment) -> Self {
+        self.through_64(other, add, environment)
+    }
+
+    /// `self - other` is `self + (-other)`, a NaN `other` keeping its sign.
+    pub(crate) fn sub_in(self, other: Self, environment: &mut Environment) -> Self {
+        self.through_64(
+            other,
+            |a, b, environment| {
+                if b.is_nan() {
+                    add(a, b, environment)
+                } else {
+                    add(a, b.negate(), environment)
+                }
+            },
+            environment,
+        )
+    }
+
+    pub(crate) fn mul_in(self, other: Self, environment: &mut Environment) -> Self {
+        self.through_64(other, Self::mul_exact, environment)
+    }
+
+    pub(crate) fn div_in(self, other: Self, environment: &mut Environment) -> Self {
+        self.through_64(other, Self::div_exact, environment)
     }
 
     /// `operation` of two values, computed for decimal32 as libgcc computes
     /// it: in decimal64, whose result then converts back (`_addsub_sd.c`
     /// and its kin), so a decimal32 result is rounded twice and a NaN's
-    /// payload takes [`Decimal::convert`]'s path back.
-    fn through_64(self, other: Self, operation: impl Fn(Self, Self) -> Self) -> Self {
+    /// payload takes [`Decimal::convert`]'s path back. Each step raises
+    /// its own flags.
+    fn through_64(self, other: Self, operation: Operation, environment: &mut Environment) -> Self {
         if self.format != DecimalFormat::Decimal32 {
-            return operation(self, other);
+            return operation(self, other, environment);
         }
         let wide = DecimalFormat::Decimal64;
-        operation(self.convert(wide), other.convert(wide)).convert(DecimalFormat::Decimal32)
+        let (a, b) = (
+            self.convert_in(wide, environment),
+            other.convert_in(wide, environment),
+        );
+        operation(a, b, environment).convert_in(DecimalFormat::Decimal32, environment)
     }
 
-    fn mul_exact(self, other: Self) -> Self {
+    fn mul_exact(self, other: Self, environment: &mut Environment) -> Self {
         let format = self.format;
-        if let Some(nan) = nan_operand(self, other) {
+        if let Some(nan) = nan_operand(self, other, environment) {
             return nan;
         }
         let negative = self.is_negative() != other.is_negative();
@@ -83,17 +119,18 @@ impl Decimal {
                     product,
                     i64::from(p) + i64::from(q),
                     false,
+                    environment,
                 )
             },
             | (Class::Finite { coefficient: 0, .. }, _)
-            | (_, Class::Finite { coefficient: 0, .. }) => Self::default_nan(format),
+            | (_, Class::Finite { coefficient: 0, .. }) => Self::invalid(format, environment),
             | _ => Self::infinity(format, negative),
         }
     }
 
-    fn div_exact(self, other: Self) -> Self {
+    fn div_exact(self, other: Self, environment: &mut Environment) -> Self {
         let format = self.format;
-        if let Some(nan) = nan_operand(self, other) {
+        if let Some(nan) = nan_operand(self, other, environment) {
             return nan;
         }
         let negative = self.is_negative() != other.is_negative();
@@ -108,19 +145,26 @@ impl Decimal {
                     exponent: q,
                 },
             ) => (a, i64::from(p), b, i64::from(q)),
-            | (Class::Infinite, Class::Infinite) => return Self::default_nan(format),
+            | (Class::Infinite, Class::Infinite) => return Self::invalid(format, environment),
             | (Class::Infinite, _) => return Self::infinity(format, negative),
-            | _ => return Self::zero_at(format, negative, i64::from(format.min_exponent())),
+            | _ =>
+                return Self::zero_at(
+                    format,
+                    negative,
+                    i64::from(format.min_exponent()),
+                    environment,
+                ),
         };
         if b == 0 {
             return if a == 0 {
-                Self::default_nan(format)
+                Self::invalid(format, environment)
             } else {
+                environment.raise(Flags::DIVIDE_BY_ZERO);
                 Self::infinity(format, negative)
             };
         }
         if a == 0 {
-            return Self::zero_at(format, negative, p - q);
+            return Self::zero_at(format, negative, p - q, environment);
         }
         // Scale the dividend so the quotient has `p + 1` or `p + 2` digits.
         let scale = format.precision() + 1 + digits(b) - digits(a);
@@ -138,7 +182,7 @@ impl Decimal {
             quotient = shorter;
             exponent += 1;
         }
-        Self::round(format, negative, quotient, exponent, inexact)
+        Self::round(format, negative, quotient, exponent, inexact, environment)
     }
 
     /// Orders two values; `None` when either is a NaN. Zeros of either sign
@@ -195,8 +239,31 @@ impl Decimal {
     }
 
     /// A zero whose exponent is the one in range nearest `exponent`.
-    fn zero_at(format: DecimalFormat, negative: bool, exponent: i64) -> Self {
-        Self::round(format, negative, Short::new(0), exponent, false)
+    fn zero_at(
+        format: DecimalFormat,
+        negative: bool,
+        exponent: i64,
+        environment: &mut Environment,
+    ) -> Self {
+        Self::round(format, negative, Short::new(0), exponent, false, environment)
+    }
+
+    /// The default NaN of an invalid operation, which raises the invalid
+    /// flag.
+    pub(super) fn invalid(format: DecimalFormat, environment: &mut Environment) -> Self {
+        environment.raise(Flags::INVALID);
+        Self::default_nan(format)
+    }
+
+    /// Whether the value is a signaling NaN.
+    pub(crate) fn is_signaling(self) -> bool {
+        matches!(
+            self.raw_class(),
+            Class::Nan {
+                signaling: true,
+                ..
+            }
+        )
     }
 }
 
@@ -206,8 +273,12 @@ fn digits(coefficient: u128) -> u32 {
 }
 
 /// The result when an operand is a NaN: the first such operand, quieted,
-/// with its sign and its canonical payload.
-pub(super) fn nan_operand(a: Decimal, b: Decimal) -> Option<Decimal> {
+/// with its sign and its canonical payload. A signaling one raises the
+/// invalid flag.
+pub(super) fn nan_operand(a: Decimal, b: Decimal, environment: &mut Environment) -> Option<Decimal> {
+    if a.is_signaling() || b.is_signaling() {
+        environment.raise(Flags::INVALID);
+    }
     [a, b]
         .into_iter()
         .find_map(|operand| match operand.class() {
@@ -227,11 +298,14 @@ pub(super) fn nan_operand(a: Decimal, b: Decimal) -> Option<Decimal> {
     reason = "The operands read as the coefficients and exponents of `a × 10^p + b × 10^q`; the \
               exponent gap is below the precision."
 )]
-fn add(x: Decimal, y: Decimal) -> Decimal {
+fn add(x: Decimal, y: Decimal, environment: &mut Environment) -> Decimal {
     let format = x.format;
-    if let Some(nan) = nan_operand(x, y) {
+    if let Some(nan) = nan_operand(x, y, environment) {
         return nan;
     }
+    // An exact zero sum of operands of opposite signs is negative only when
+    // rounding downward (§6.3).
+    let cancelled = environment.rounding == Rounding::Downward;
     let (mut a, mut p, mut negative, mut b, mut q, mut other_negative) =
         match (x.class(), y.class()) {
             | (
@@ -252,7 +326,7 @@ fn add(x: Decimal, y: Decimal) -> Decimal {
                 y.is_negative(),
             ),
             | (Class::Infinite, Class::Infinite) if x.is_negative() != y.is_negative() =>
-                return Decimal::default_nan(format),
+                return Decimal::invalid(format, environment),
             | (Class::Infinite, _) => return Decimal::infinity(format, x.is_negative()),
             | _ => return Decimal::infinity(format, y.is_negative()),
         };
@@ -262,17 +336,22 @@ fn add(x: Decimal, y: Decimal) -> Decimal {
     }
     if a == 0 {
         // The other operand alone, at the lesser exponent; a zero sum is
-        // negative only when both operands are (§6.3).
+        // negative when both operands are, or under `cancelled` (§6.3).
         return Decimal::round(
             format,
             if b == 0 {
-                negative && other_negative
+                if negative == other_negative {
+                    negative
+                } else {
+                    cancelled
+                }
             } else {
                 other_negative
             },
             Short::new(b),
             q,
             false,
+            environment,
         );
     }
     // Bring `a` to the lesser exponent when the sum then has at most
@@ -292,7 +371,14 @@ fn add(x: Decimal, y: Decimal) -> Decimal {
         (b / unit, b % unit != 0)
     };
     if negative == other_negative {
-        return Decimal::round(format, negative, Short::new(a + b), exponent, lost);
+        return Decimal::round(
+            format,
+            negative,
+            Short::new(a + b),
+            exponent,
+            lost,
+            environment,
+        );
     }
     // A difference: a lost fraction of `b` borrows one unit and leaves a
     // positive fraction behind.
@@ -301,9 +387,16 @@ fn add(x: Decimal, y: Decimal) -> Decimal {
         | Ordering::Less => (b - a, other_negative),
         // Equal magnitudes: `lost` is false, since `b` was not shortened
         // when the operands are this close.
-        | Ordering::Equal => (0, false),
+        | Ordering::Equal => (0, cancelled),
     };
-    Decimal::round(format, negative, Short::new(difference), exponent, lost)
+    Decimal::round(
+        format,
+        negative,
+        Short::new(difference),
+        exponent,
+        lost,
+        environment,
+    )
 }
 
 impl Decimal {
@@ -313,6 +406,22 @@ impl Decimal {
     /// `le` -1 or 1, `gt` 1 or 0, `ge` 1 or -1, and `unord` 1 for a NaN
     /// operand (`dfp-bit.c`).
     pub(crate) fn libgcc_compare(self, name: &str, other: Self) -> i32 {
+        self.libgcc_compare_in(name, other, &mut Environment::default())
+    }
+
+    /// [`Self::libgcc_compare`], raising the invalid flag for a signaling
+    /// NaN operand: libgcc's comparison routines all call the quiet
+    /// predicates (`__bid64_quiet_less` and its kin), so a quiet NaN raises
+    /// nothing, even for `<`.
+    pub(crate) fn libgcc_compare_in(
+        self,
+        name: &str,
+        other: Self,
+        environment: &mut Environment,
+    ) -> i32 {
+        if self.is_signaling() || other.is_signaling() {
+            environment.raise(Flags::INVALID);
+        }
         let order = self.compare(other);
         let less_or_equal = matches!(order, Some(Ordering::Less | Ordering::Equal));
         let greater_or_equal = matches!(order, Some(Ordering::Greater | Ordering::Equal));

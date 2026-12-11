@@ -14,6 +14,9 @@ use super::{
     Cohort,
     Decimal,
     DecimalFormat,
+    Environment,
+    Flags,
+    Rounding,
     parse,
 };
 use crate::test_support::{
@@ -217,12 +220,19 @@ fn conversions_round_once() {
     );
 }
 
-/// What bcc's routines give for one line of the harness's output.
+/// What bcc's routines give for one line of the harness's output, and the
+/// flags they raise, in `rounding`.
+fn evaluate(op: &str, a: u128, b: u128, rounding: Rounding) -> (u128, Flags) {
+    let mut environment = Environment::new(rounding);
+    let result = evaluate_in(op, a, b, &mut environment);
+    (result, environment.flags)
+}
+
 #[expect(
     clippy::many_single_char_names,
     reason = "The operands read as the harness's `a` and `b` and the format `f`."
 )]
-fn evaluate(op: &str, a: u128, b: u128) -> u128 {
+fn evaluate_in(op: &str, a: u128, b: u128, environment: &mut Environment) -> u128 {
     let format = |name: &str| -> (DecimalFormat, usize) {
         if name.ends_with("128") {
             (D128, 3)
@@ -242,26 +252,36 @@ fn evaluate(op: &str, a: u128, b: u128) -> u128 {
     if let Some(rest) = op.strip_prefix("conv") {
         let (from, to) = rest.split_once("to").unwrap();
         return Decimal::from_bits(a, format(from).0)
-            .convert(format(to).0)
+            .convert_in(format(to).0, environment)
             .bits;
     }
     let (f, width) = format(op);
     let name = &op[..op.len() - width];
     if let Some(source) = name.strip_prefix("from") {
-        return Decimal::from_binary(f, binary(source), a, Cohort::Library).bits;
+        return Decimal::libgcc_from_binary_in(f, binary(source), a, environment).bits;
     }
     if let Some(target) = name.strip_prefix("to") {
-        return Decimal::from_bits(a, f).to_binary(binary(target));
+        return Decimal::from_bits(a, f).libgcc_to_binary_in(binary(target), environment);
     }
     let (x, y) = (Decimal::from_bits(a, f), Decimal::from_bits(b, f));
-    let integer =
-        |signed: bool, value: u128, bits: u32| Decimal::libgcc_float(f, signed, bits, value).bits;
+    let mut integer = |signed: bool, value: u128, bits: u32| {
+        Decimal::libgcc_float_in(f, signed, bits, value, environment).bits
+    };
     match name {
-        | "add" => x.add(y).bits,
-        | "sub" => x.sub(y).bits,
-        | "mul" => x.mul(y).bits,
-        | "div" => x.div(y).bits,
+        | "floatsi" => return integer(true, a, 32),
+        | "floatunssi" => return integer(false, a, 32),
+        | "floatdi" => return integer(true, a, 64),
+        | "floatunsdi" => return integer(false, a, 64),
+        | _ => {},
+    }
+    match name {
+        | "add" => x.add_in(y, environment).bits,
+        | "sub" => x.sub_in(y, environment).bits,
+        | "mul" => x.mul_in(y, environment).bits,
+        | "div" => x.div_in(y, environment).bits,
         | "cmp" => {
+            // The seven comparisons, which raise what `eq` raises.
+            _ = x.libgcc_compare_in("eq", y, environment);
             let order = x.compare(y);
             let (eq, lt, gt) = (
                 order == Some(Ordering::Equal),
@@ -275,21 +295,18 @@ fn evaluate(op: &str, a: u128, b: u128) -> u128 {
                 .sum()
         },
         | "eq" | "ne" | "lt" | "le" | "gt" | "ge" | "unord" =>
-            u128::from(x.libgcc_compare(name, y).cast_unsigned()),
-        | "fixsi" => x.libgcc_fix(true, 32),
-        | "fixunssi" => x.libgcc_fix(false, 32),
-        | "fixdi" => x.libgcc_fix(true, 64),
-        | "fixunsdi" => x.libgcc_fix(false, 64),
-        | "floatsi" => integer(true, a, 32),
-        | "floatunssi" => integer(false, a, 32),
-        | "floatdi" => integer(true, a, 64),
-        | "floatunsdi" => integer(false, a, 64),
+            u128::from(x.libgcc_compare_in(name, y, environment).cast_unsigned()),
+        | "fixsi" => x.libgcc_fix_in(true, 32, environment),
+        | "fixunssi" => x.libgcc_fix_in(false, 32, environment),
+        | "fixdi" => x.libgcc_fix_in(true, 64, environment),
+        | "fixunsdi" => x.libgcc_fix_in(false, 64, environment),
         | _ => panic!("unknown case {op}"),
     }
 }
 
 /// Compiles the harness with the host's GCC 13 ([`libgcc_13`]) and compares
-/// every directed case and a random sweep with bcc's routines. A host
+/// every directed case and a random sweep with bcc's routines, results and
+/// exception flags, in each of libgcc's five rounding modes. A host
 /// without one, or whose GCC has no decimal support, skips it.
 #[test]
 #[expect(
@@ -315,26 +332,55 @@ fn every_routine_matches_libgcc_bit_for_bit() {
         return;
     }
     let mut cases = 0_usize;
-    let mut mismatches = Vec::new();
-    for arguments in [&["directed"][..], &["400", "11"]] {
-        let output = run_native(Command::new(&harness).args(arguments)).unwrap();
-        assert!(output.status.success());
-        for line in String::from_utf8(output.stdout).unwrap().lines() {
-            let mut fields = line.split(' ');
-            let op = fields.next().unwrap();
-            let [a, b, expected] =
-                [(); 3].map(|()| u128::from_str_radix(fields.next().unwrap(), 16).unwrap());
-            cases += 1;
-            let actual = evaluate(op, a, b);
-            if actual != expected && mismatches.len() < 20 {
-                mismatches.push(format!(
-                    "{op} {a:#x} {b:#x}: libgcc {expected:#x}, bcc {actual:#x}"
-                ));
+    let mut mismatches = std::collections::BTreeMap::new();
+    for mode in 0..5 {
+        let rounding = Rounding::from_libgcc(mode).unwrap();
+        let mode = mode.to_string();
+        for arguments in [&["directed", &mode][..], &["400", "11", &mode]] {
+            let output = run_native(Command::new(&harness).args(arguments)).unwrap();
+            assert!(output.status.success());
+            for line in String::from_utf8(output.stdout).unwrap().lines() {
+                let mut fields = line.split(' ');
+                let op = fields.next().unwrap();
+                let [a, b, expected, flags] =
+                    [(); 4].map(|()| u128::from_str_radix(fields.next().unwrap(), 16).unwrap());
+                let expected = (expected, Flags::from_bits(flags as u32));
+                cases += 1;
+                let actual = evaluate(op, a, b, rounding);
+                if actual != expected {
+                    // One example of each kind of mismatch, with a count.
+                    let kind = (
+                        mode.clone(),
+                        op.to_owned(),
+                        actual.0 == expected.0,
+                        expected.1.bits() ^ actual.1.bits(),
+                    );
+                    mismatches
+                        .entry(kind)
+                        .or_insert_with(|| {
+                            (
+                                0,
+                                format!(
+                                    "mode {mode} {op} {a:#x} {b:#x}: libgcc {:#x} {:#x}, bcc {:#x} \
+                                     {:#x}",
+                                    expected.0,
+                                    expected.1.bits(),
+                                    actual.0,
+                                    actual.1.bits()
+                                ),
+                            )
+                        })
+                        .0 += 1;
+                }
             }
         }
     }
-    assert!(cases > 10_000, "{cases} cases");
-    assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
+    assert!(cases > 50_000, "{cases} cases");
+    let report: Vec<String> = mismatches
+        .values()
+        .map(|(count, example)| format!("{count} like {example}"))
+        .collect();
+    assert!(report.is_empty(), "{}", report.join("\n"));
 }
 
 /// The GCC whose libgcc bcc's routines copy, where the host has it:
