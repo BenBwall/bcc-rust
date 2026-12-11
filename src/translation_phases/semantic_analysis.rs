@@ -157,6 +157,7 @@ pub(crate) use expressions::{
     ExpressionInfo,
     ReverseStorage,
     ValueCategory,
+    VectorRole,
 };
 pub(crate) use facts::*;
 pub(crate) use integer::Integer;

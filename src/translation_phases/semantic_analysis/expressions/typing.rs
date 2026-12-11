@@ -97,12 +97,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             self.note_nonnull_change(e);
             // A lane of a vector rvalue, or for Clang of an atomic vector,
             // is a value ("cannot take the address of an rvalue").
-            if operand.vector_element && operand.category == ValueCategory::Rvalue {
+            if operand.vector_element() && operand.category == ValueCategory::Rvalue {
                 return self.invalid_expression(e, SemanticErrorKind::InvalidAddressOperand);
             }
             // GCC lets a vector element's address be taken; Clang does
             // not ("address of vector element requested").
-            if operand.vector_element
+            if operand.vector_element()
                 && self.context.configuration.compiler_identity().rules()
                     != crate::configuration::RuleSet::Gcc
             {
@@ -152,7 +152,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             {
                 // GCC's opaque comparison mask stays opaque.
                 let mut result = Self::expression_result(e, ty);
-                result.opaque_vector = operand.opaque_vector;
+                result.vector_role = operand.vector_role;
                 return result;
             }
             // GCC steps every lane of a vector lvalue; Clang refuses.
@@ -2066,8 +2066,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             bit_field: None,
             promotion_width: None,
             register: false,
-            vector_element: false,
-            opaque_vector: false,
+            vector_role: super::VectorRole::None,
             reverse_storage: super::ReverseStorage::None,
             static_address: false,
             unfolded_binary128: false,

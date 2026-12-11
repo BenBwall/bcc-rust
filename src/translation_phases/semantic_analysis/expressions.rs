@@ -592,12 +592,15 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             ..
         } = e.kind
         {
-            info.vector_element = self
+            if self
                 .vector(
                     self.types
                         .non_atomic(self.expression_info(left_expression).ty),
                 )
-                .is_some();
+                .is_some()
+            {
+                info.vector_role = VectorRole::Element;
+            }
         }
         self.note_gcc_addressable_operand(e, &info);
         // Size/alignment and generic controlling operands are unevaluated.
@@ -928,11 +931,9 @@ pub(crate) struct ExpressionInfo<'tu> {
     /// retained record's existing padding.
     pub(in crate::translation_phases::semantic_analysis) promotion_width: Option<NonZeroU8>,
     pub(crate) register: bool,
-    /// GNU vector extension: a lane remains assignable but has no address.
-    pub(crate) vector_element: bool,
-    /// A GCC vector comparison's mask, which GCC types as an opaque vector
-    /// that converts to any vector of its size.
-    pub(crate) opaque_vector: bool,
+    /// What the GNU vector extension makes of the expression; one byte for
+    /// two exclusive facts, as a lane is no vector.
+    pub(crate) vector_role: VectorRole,
     /// GCC's `scalar_storage_order`: the designated object, or what the
     /// value points to, is stored in the byte order opposite the target's.
     pub(crate) reverse_storage: ReverseStorage,
@@ -955,7 +956,28 @@ pub(crate) struct ExpressionInfo<'tu> {
     pub(crate) folding: ConstantFolding,
 }
 
+/// The GNU vector extension's facts about an expression.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum VectorRole {
+    None,
+    /// A lane, which remains assignable but has no address.
+    Element,
+    /// A GCC vector comparison's mask, which GCC types as an opaque vector
+    /// that converts to any vector of its size.
+    OpaqueMask,
+}
+
 impl ExpressionInfo<'_> {
+    /// Whether the expression designates a lane of a GNU vector.
+    pub(crate) fn vector_element(&self) -> bool {
+        self.vector_role == VectorRole::Element
+    }
+
+    /// Whether the expression is a GCC vector comparison's opaque mask.
+    pub(crate) fn opaque_vector(&self) -> bool {
+        self.vector_role == VectorRole::OpaqueMask
+    }
+
     /// The folded value of a constant of standard floating type.
     pub(crate) fn floating(&self) -> Option<Floating> {
         match self.folded {

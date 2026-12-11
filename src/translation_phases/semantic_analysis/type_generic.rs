@@ -298,7 +298,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             // GNU component designations preserve C99 §6.6p9 address
             // eligibility.
             result.static_address = operand.static_address;
-            result.vector_element = operand.vector_element;
+            result.vector_role = operand.vector_role;
         }
         if scalar.complex_integer() {
             // A GNU complex integer constant's part is an integer constant,
