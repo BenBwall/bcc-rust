@@ -912,12 +912,12 @@ pub(crate) enum SemanticErrorKind {
     /// The target has no decimal floating types: GCC provides them, in the
     /// BID encoding, where its `--enable-decimal-float` default applies,
     /// and bcc on the x86-64 Linux targets.
-    /// C23: §6.2.5 paragraph 12, p. 40; PDF p. 53 (the types are
+    /// C23: §6.2.5 paragraph 13, p. 39; PDF p. 52 (the types are
     /// conditional: `__STDC_IEC_60559_DFP__`, §6.10.10.4).
     UnsupportedDecimal,
     /// A decimal floating operand meets a standard floating, complex or
     /// vector operand.
-    /// C23: §6.3.1.8 paragraph 1, p. 49; PDF p. 62.
+    /// C23: §6.3.1.8 paragraph 1, pp. 48-49; PDF pp. 61-62.
     MixedDecimalOperands(MixedDecimal),
     /// `_Float128` needs binary128 and `_Float64x` a format wider than
     /// binary64, which the target lacks.
@@ -4545,7 +4545,7 @@ impl ConstexprFault {
 }
 
 /// What a decimal floating operand was combined with.
-/// C23: §6.3.1.8 paragraph 1, p. 49; PDF p. 62.
+/// C23: §6.3.1.8 paragraph 1, pp. 48-49; PDF pp. 61-62.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MixedDecimal {
     /// A standard (binary) floating type.

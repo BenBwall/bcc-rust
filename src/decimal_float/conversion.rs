@@ -199,7 +199,7 @@ impl BinaryFormat {
 
 impl Decimal {
     /// An integer's value, rounded when it has more than `p` digits.
-    /// C23: §6.3.1.4 paragraph 3.
+    /// C23: §6.3.1.4 paragraph 3, p. 47; PDF p. 60.
     pub(crate) fn from_integer(format: DecimalFormat, negative: bool, magnitude: u128) -> Self {
         Self::round(format, negative, Short::new(magnitude), 0, false)
     }
@@ -207,7 +207,7 @@ impl Decimal {
     /// The value truncated toward zero as an integer of `bits` bits, in
     /// two's complement; `None` when it is a NaN, an infinity, or out of
     /// the type's range after truncation.
-    /// C23: §6.3.1.4 paragraph 2.
+    /// C23: §6.3.1.4 paragraph 2, p. 47; PDF p. 60.
     pub(crate) fn to_integer(self, signed: bool, bits: u32) -> Option<u128> {
         let Class::Finite {
             coefficient,
@@ -271,7 +271,7 @@ impl Decimal {
     /// The value in another decimal format: exactly, with its exponent,
     /// when that format holds it, else rounded. A NaN keeps its sign and
     /// the leading digits of its payload and is quieted.
-    /// C23: §6.3.1.5.
+    /// C23: §6.3.1.5 paragraphs 1-2, p. 48; PDF p. 61.
     pub(crate) fn convert(self, format: DecimalFormat) -> Self {
         let negative = self.is_negative();
         match self.class() {
@@ -287,14 +287,14 @@ impl Decimal {
             ),
             | Class::Infinite => Self::infinity(format, negative),
             // libgcc's decimal64 to decimal32 conversion reads the low 32
-            // bits of the payload field only (`bid64_to_bid32.c`).
-            | Class::Nan { .. }
+            // bits of the canonical payload only (`bid64_to_bid32.c`).
+            | Class::Nan { payload, .. }
                 if self.format == DecimalFormat::Decimal64 && format == DecimalFormat::Decimal32 =>
                 Self::nan(
                     format,
                     negative,
                     false,
-                    u128::from(self.bits as u32) / 10u128.pow(9),
+                    u128::from(payload as u32) / 10u128.pow(9),
                 ),
             | Class::Nan { payload, .. } => {
                 let (from, to) = (self.format.precision(), format.precision());
@@ -323,13 +323,13 @@ impl Decimal {
                 exponent,
             } => (significand, exponent),
             | Binary::Infinite => return Self::infinity(format, negative),
-            | Binary::Nan(payload) =>
-                return Self::nan(
-                    format,
-                    negative,
-                    false,
-                    align_payload(payload, binary.payload_bits(), format.payload_bits()),
-                ),
+            | Binary::Nan(payload) => {
+                let payload =
+                    align_payload(payload, binary.payload_bits(), format.payload_bits());
+                // A payload past the canonical ones reads as zero.
+                let canonical = payload < format.coefficient_limit() / 10;
+                return Self::nan(format, negative, false, if canonical { payload } else { 0 });
+            },
         };
         if significand == 0 {
             return Self::finite(
@@ -408,14 +408,11 @@ impl Decimal {
                 exponent,
             } => (coefficient, exponent),
             | Class::Infinite => return binary.infinity(negative),
-            | Class::Nan { .. } => {
-                let width = self.format.payload_bits();
-                let payload = self.bits & ((1 << width) - 1);
+            | Class::Nan { payload, .. } =>
                 return binary.quiet_nan(
                     negative,
-                    align_payload(payload, width, binary.payload_bits()),
-                );
-            },
+                    align_payload(payload, self.format.payload_bits(), binary.payload_bits()),
+                ),
         };
         let mut magnitude = Long::new(coefficient);
         if exponent >= 0 {
@@ -441,7 +438,7 @@ impl Decimal {
 /// A NaN's payload moved between formats as libgcc's conversions move it:
 /// the field of `from` bits aligned to the top of the field of `to` bits,
 /// its low bits dropped or zeros appended. A decimal payload converts by
-/// its bits, not its value, and need not be canonical.
+/// its bits, not its value; a non-canonical one is zero.
 fn align_payload(payload: u128, from: u32, to: u32) -> u128 {
     if to >= from {
         payload << (to - from)

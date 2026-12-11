@@ -69,7 +69,7 @@ pub(super) enum Repr {
     /// as `float`, `double` and `__float128` are classed (§3.2.3: SSE, and
     /// SSE with SSEUP for `_Decimal128`), so the carrier types cross calls
     /// as GCC passes the decimal types.
-    /// C23: §6.2.5 paragraph 12, p. 40; PDF p. 53.
+    /// C23: §6.2.5 paragraph 13, p. 39; PDF p. 52.
     Decimal {
         ty: Type,
     },

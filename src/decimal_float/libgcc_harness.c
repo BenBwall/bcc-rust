@@ -57,8 +57,14 @@ static u128 pair_b(int f,u128 a){
   if(k<1) return a^((u128)below(2)<<(W[f]-1));
   if(k<6) return gen(f,biased(f,a));
   return gen(f,-1);}
-#define ARITH(F,T,sfx) for(long i=0;i<n;i++){u128 a=gen(F,-1),b=pair_b(F,a);LOAD(T,x,a)LOAD(T,y,b) volatile T r; \
-  r=x+y;out("add" sfx,a,b,BITS(r));r=x-y;out("sub" sfx,a,b,BITS(r));r=x*y;out("mul" sfx,a,b,BITS(r));r=x/y;out("div" sfx,a,b,BITS(r)); \
+_Decimal32 __bid_addsd3(_Decimal32,_Decimal32),__bid_subsd3(_Decimal32,_Decimal32),__bid_mulsd3(_Decimal32,_Decimal32),__bid_divsd3(_Decimal32,_Decimal32);
+_Decimal64 __bid_adddd3(_Decimal64,_Decimal64),__bid_subdd3(_Decimal64,_Decimal64),__bid_muldd3(_Decimal64,_Decimal64),__bid_divdd3(_Decimal64,_Decimal64);
+_Decimal128 __bid_addtd3(_Decimal128,_Decimal128),__bid_subtd3(_Decimal128,_Decimal128),__bid_multd3(_Decimal128,_Decimal128),__bid_divtd3(_Decimal128,_Decimal128);
+// Arithmetic calls libgcc's routines by name: GCC may commute the operands
+// of `x + y` and `x * y`, which decides which NaN operand propagates.
+#define ARITH_CALLS(sfx,m,x,y,a,b) {volatile __typeof__(x) r; r=__bid_add##m##3(x,y);out("add" sfx,a,b,BITS(r));r=__bid_sub##m##3(x,y);out("sub" sfx,a,b,BITS(r)); \
+  r=__bid_mul##m##3(x,y);out("mul" sfx,a,b,BITS(r));r=__bid_div##m##3(x,y);out("div" sfx,a,b,BITS(r));}
+#define ARITH(F,T,sfx,m) for(long i=0;i<n;i++){u128 a=gen(F,-1),b=pair_b(F,a);LOAD(T,x,a)LOAD(T,y,b) ARITH_CALLS(sfx,m,x,y,a,b) \
   out("cmp" sfx,a,b,(u128)((x==y)|(x!=y)<<1|(x<y)<<2|(x<=y)<<3|(x>y)<<4|(x>=y)<<5|__builtin_isunordered(x,y)<<6));}
 int __bid_eqdd2(_Decimal64,_Decimal64),__bid_nedd2(_Decimal64,_Decimal64),__bid_ltdd2(_Decimal64,_Decimal64),__bid_ledd2(_Decimal64,_Decimal64),__bid_gtdd2(_Decimal64,_Decimal64),__bid_gedd2(_Decimal64,_Decimal64),__bid_unorddd2(_Decimal64,_Decimal64);
 int __bid_eqsd2(_Decimal32,_Decimal32),__bid_nesd2(_Decimal32,_Decimal32),__bid_ltsd2(_Decimal32,_Decimal32),__bid_lesd2(_Decimal32,_Decimal32),__bid_gtsd2(_Decimal32,_Decimal32),__bid_gesd2(_Decimal32,_Decimal32),__bid_unordsd2(_Decimal32,_Decimal32);
@@ -102,8 +108,7 @@ static int edges(int f,u128*v){
   v[n++]=(u128)0x1f<<(w-6)|123;v[n++]=(u128)0x3f<<(w-6)|45;v[n++]=(u128)0x1f<<(w-6)|(u128)1<<(w-7)|7;
   v[n++]=((u128)3<<(w-3))|((u128)b<<(w-1-EB[f]-2))|(((u128)1<<(w-1-EB[f]-2))-1); // non-canonical
   return n;}
-#define DIRECTED(F,T,sfx) {u128 v[32];int n=edges(F,v);for(int i=0;i<n;i++)for(int j=0;j<n;j++){LOAD(T,x,v[i])LOAD(T,y,v[j]) volatile T r; \
-  r=x+y;out("add" sfx,v[i],v[j],BITS(r));r=x-y;out("sub" sfx,v[i],v[j],BITS(r));r=x*y;out("mul" sfx,v[i],v[j],BITS(r));r=x/y;out("div" sfx,v[i],v[j],BITS(r)); \
+#define DIRECTED(F,T,sfx,m) {u128 v[32];int n=edges(F,v);for(int i=0;i<n;i++)for(int j=0;j<n;j++){LOAD(T,x,v[i])LOAD(T,y,v[j]) ARITH_CALLS(sfx,m,x,y,v[i],v[j]) \
   out("cmp" sfx,v[i],v[j],(u128)((x==y)|(x!=y)<<1|(x<y)<<2|(x<=y)<<3|(x>y)<<4|(x>=y)<<5|__builtin_isunordered(x,y)<<6));}}
 #define DIRECTED_CONV(F,T,sfx,U,sfx2) {u128 v[32];int n=edges(F,v);for(int i=0;i<n;i++){LOAD(T,x,v[i]) volatile U r=(U)x;out("conv" sfx sfx2,v[i],0,BITS(r));}}
 #define DIRECTED_TOBIN(F,T,sfx,BT,bs) {u128 v[32];int n=edges(F,v);for(int i=0;i<n;i++){LOAD(T,x,v[i]) volatile BT r=(BT)x;u128 rb=0;memcpy(&rb,(void*)&r,sizeof(BT)==16&&__builtin_types_compatible_p(BT,long double)?10:sizeof(BT));out("to" bs sfx,v[i],0,rb);}}
@@ -111,7 +116,7 @@ static int edges(int f,u128*v){
   {volatile int r=(int)x;out("fixsi" sfx,v[i],0,(u128)(uint32_t)r);}{volatile unsigned r=(unsigned)x;out("fixunssi" sfx,v[i],0,(u128)r);} \
   {volatile long r=(long)x;out("fixdi" sfx,v[i],0,(u128)(uint64_t)r);}{volatile unsigned long r=(unsigned long)x;out("fixunsdi" sfx,v[i],0,(u128)r);}}}
 static void directed(void){
-  DIRECTED(0,_Decimal32,"32") DIRECTED(1,_Decimal64,"64") DIRECTED(2,_Decimal128,"128")
+  DIRECTED(0,_Decimal32,"32",sd) DIRECTED(1,_Decimal64,"64",dd) DIRECTED(2,_Decimal128,"128",td)
   DIRECTED_CONV(0,_Decimal32,"32",_Decimal64,"to64") DIRECTED_CONV(0,_Decimal32,"32",_Decimal128,"to128")
   DIRECTED_CONV(1,_Decimal64,"64",_Decimal32,"to32") DIRECTED_CONV(1,_Decimal64,"64",_Decimal128,"to128")
   DIRECTED_CONV(2,_Decimal128,"128",_Decimal32,"to32") DIRECTED_CONV(2,_Decimal128,"128",_Decimal64,"to64")
@@ -122,7 +127,7 @@ static void directed(void){
 int main(int argc,char**argv){
   if(argc>1&&!strcmp(argv[1],"directed")){directed();return 0;}
   long n=argc>1?atol(argv[1]):1000; if(argc>2){s[0]^=strtoull(argv[2],0,0);}
-  ARITH(0,_Decimal32,"32") ARITH(1,_Decimal64,"64") ARITH(2,_Decimal128,"128")
+  ARITH(0,_Decimal32,"32",sd) ARITH(1,_Decimal64,"64",dd) ARITH(2,_Decimal128,"128",td)
   RAWCMP(0,_Decimal32,"32",sd) RAWCMP(1,_Decimal64,"64",dd) RAWCMP(2,_Decimal128,"128",td)
   CONVD(0,_Decimal32,"32",1,_Decimal64,"to64") CONVD(0,_Decimal32,"32",2,_Decimal128,"to128")
   CONVD(1,_Decimal64,"64",0,_Decimal32,"to32") CONVD(1,_Decimal64,"64",2,_Decimal128,"to128")

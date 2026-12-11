@@ -45,7 +45,7 @@ impl DecimalFormat {
     }
 
     /// The precision `p` in decimal digits.
-    /// C23: §5.2.5.3.4 paragraph 12 (`DECN_MANT_DIG`).
+    /// C23: §5.2.5.3.4 paragraph 4, p. 31; PDF p. 44.
     pub(crate) const fn precision(self) -> u32 {
         match self {
             | Self::Decimal32 => 7,

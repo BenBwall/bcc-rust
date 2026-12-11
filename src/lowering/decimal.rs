@@ -13,7 +13,7 @@
 //! `a < b` it calls `__bid_ltdd2(a, b)` and tests the `long` result below
 //! zero; `-a` flips the sign bit (`fneg`), as GCC does.
 //!
-//! C23: §6.2.5 paragraphs 12-14, p. 40; PDF p. 53; §6.3.1.4-§6.3.1.5,
+//! C23: §6.2.5 paragraphs 13-14, pp. 39-40; PDF pp. 52-53; §6.3.1.4-§6.3.1.5,
 //! pp. 47-48; PDF pp. 60-61; §6.3.1.8, p. 49; PDF p. 62.
 
 use super::{
@@ -58,7 +58,7 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
 
     /// `left op right` for two values of the decimal type `ty`: libgcc's
     /// `__bid_{add,sub,mul,div}{sd,dd,td}3`.
-    /// C23: §6.5.5 and §6.5.6, pp. 82-84; PDF pp. 95-97.
+    /// C23: §6.5.6 and §6.5.7, p. 84; PDF p. 97.
     pub(super) fn decimal_binary(
         &mut self,
         operator: BinaryOperator,
@@ -99,7 +99,7 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
     /// routine, whose `long` result the condition tests against zero as
     /// GCC's code does (`__bid_ltdd2` is negative when `a < b`). A NaN
     /// makes every comparison false but `!=`.
-    /// C23: §6.5.9 and §6.5.10, pp. 85-87; PDF pp. 98-100.
+    /// C23: §6.5.9 and §6.5.10, pp. 86-87; PDF pp. 99-100.
     pub(super) fn decimal_compare(
         &mut self,
         cc: IntCC,
@@ -141,7 +141,7 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
     }
 
     /// `value` plus or minus one, for `++` and `--`.
-    /// C23: §6.5.2.4 and §6.5.3.1, pp. 75 and 78; PDF pp. 88 and 91.
+    /// C23: §6.5.3.5 and §6.5.4.1, pp. 78 and 81; PDF pp. 91 and 94.
     pub(super) fn decimal_step(
         &mut self,
         value: Value,
@@ -231,6 +231,22 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
                     &[value],
                     source,
                 )?
+            },
+            // GCC folds an integer constant's conversion exactly, where
+            // libgcc's `__bid_floatsisd` mistakes the most negative `int`.
+            | (Repr::Int { ty: int, signed, .. }, Repr::Decimal { ty })
+                if let Some(constant) = self.draft.constant(value) =>
+            {
+                let exact = self.cast_constant(constant, int, signed, Type::I128);
+                let (negative, magnitude) = if signed {
+                    (exact < 0, exact.unsigned_abs())
+                } else {
+                    (false, exact.cast_unsigned())
+                };
+                self.fconst(
+                    ty,
+                    Decimal::from_integer(format_of(ty), negative, magnitude).bits,
+                )
             },
             | (Repr::Int { ty: int, signed, .. }, Repr::Decimal { ty }) => {
                 let (routine, wide) = integer_routine(int, signed);

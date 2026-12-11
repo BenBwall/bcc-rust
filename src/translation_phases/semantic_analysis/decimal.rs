@@ -10,8 +10,8 @@
 //! it, to the cohort member its scientific spelling names
 //! ([`Cohort::Compiler`]), where a run-time conversion takes libgcc's.
 //!
-//! C23: §6.2.5 paragraphs 12-14, p. 40; PDF p. 53; §6.3.1.4-§6.3.1.5,
-//! pp. 47-48; PDF pp. 60-61; §6.3.1.8 paragraph 1, p. 49; PDF p. 62. The
+//! C23: §6.2.5 paragraphs 13-14, pp. 39-40; PDF pp. 52-53; §6.3.1.4-§6.3.1.5,
+//! pp. 47-48; PDF pp. 60-61; §6.3.1.8 paragraph 1, pp. 48-49; PDF pp. 61-62. The
 //! decimal types extend C99 §6.2.5 paragraph 10, p. 34; PDF p. 46.
 
 use std::cmp::Ordering;
@@ -40,7 +40,7 @@ use crate::{
 
 impl<'tu> Analyzer<'_, 'tu, '_> {
     /// The format of a decimal floating type, atomic or not.
-    /// C23: §6.2.5 paragraph 12, p. 40; PDF p. 53.
+    /// C23: §6.2.5 paragraph 13, p. 39; PDF p. 52.
     pub(super) fn decimal_format(&self, ty: TypeId) -> Option<DecimalFormat> {
         match self.types.nodes[self.types.non_atomic(ty).index] {
             | TypeKind::Decimal(format) => Some(format),
@@ -52,7 +52,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// the decimal type of the greater precision, which an integer operand
     /// converts to. `None` when neither is decimal; `Some(Err(_))` names
     /// the operand a decimal one may not meet.
-    /// C23: §6.3.1.8 paragraph 1, p. 49; PDF p. 62.
+    /// C23: §6.3.1.8 paragraph 1, pp. 48-49; PDF pp. 61-62.
     pub(super) fn decimal_common(
         &mut self,
         left: TypeId,
@@ -168,7 +168,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     }
 
     /// `left op right` for two constants of one decimal format.
-    /// C23: §6.5.6 and §6.5.7, pp. 82-84; PDF pp. 95-97.
+    /// C23: §6.5.6 and §6.5.7, p. 84; PDF p. 97.
     pub(super) fn decimal_binary(
         op: BinaryOperator,
         left: Decimal,
@@ -186,7 +186,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
 
     /// A relational or equality operator on two decimal constants: 0 or 1,
     /// and 0 for an unordered pair unless the operator is `!=`.
-    /// C23: §6.5.9 and §6.5.10, pp. 85-87; PDF pp. 98-100.
+    /// C23: §6.5.9 and §6.5.10, pp. 86-87; PDF pp. 99-100.
     pub(super) fn decimal_comparison(
         op: BinaryOperator,
         left: Decimal,

@@ -29,7 +29,7 @@
 //!   binary formats: `conversion.rs`.
 //! - Fixtures pinned from libgcc: `tests.rs`.
 //!
-//! C23: decimal floating types, §6.2.5 paragraphs 12-14; their constants,
+//! C23: decimal floating types, §6.2.5 paragraphs 13-14; their constants,
 //! §6.4.4.3; their characteristics, §5.2.5.3.4; conversions, §6.3.1.4,
 //! §6.3.1.5 and §6.3.1.8. They extend C99 §6.2.5 paragraph 10, p. 34;
 //! PDF p. 46. IEEE 754-2008: §3.5 (decimal interchange formats).
@@ -55,7 +55,7 @@ pub(crate) use encoding::Class;
 use natural::Short;
 
 /// A decimal floating format.
-/// C23: §6.2.5 paragraph 12.
+/// C23: §6.2.5 paragraph 13, p. 39; PDF p. 52.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(crate) enum DecimalFormat {
     /// `_Decimal32`: 7 digits, exponents -101 to 90 of an integer
@@ -100,7 +100,7 @@ pub(crate) struct Parsed {
 /// even when there are more than the format holds. `None` when the text is
 /// not such a constant (a hexadecimal one has no decimal suffix).
 ///
-/// C23: §6.4.4.3 paragraphs 1 and 5-7.
+/// C23: §6.4.4.3 paragraphs 1 and 5-7, pp. 60-62; PDF pp. 73-75.
 pub(crate) fn parse(text: &str, format: DecimalFormat) -> Option<Parsed> {
     let (digits, power) = match text.find(['e', 'E']) {
         | Some(index) => (&text[..index], exponent(&text[index + 1..])?),

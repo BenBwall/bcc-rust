@@ -9,7 +9,7 @@
 //! bits are its encoding: `f32`, `f64` or `f128`. A comparison routine gives
 //! a `long` the caller tests against zero (`__bid_ltdd2` is negative when
 //! the first operand is less), as libgcc's `CMPtype` is on x86-64.
-//! C23: §6.2.5 paragraph 12, p. 40; PDF p. 53. libgcc: `config/libbid`,
+//! C23: §6.2.5 paragraph 13, p. 39; PDF p. 52. libgcc: `config/libbid`,
 //! `dfp-bit.h`.
 
 use super::{
@@ -34,8 +34,9 @@ use crate::{
 enum Routine {
     /// `add`, `sub`, `mul` or `div` of two values of the format.
     Arithmetic(Arithmetic, DecimalFormat),
-    /// `eq`, `ne`, `lt`, `le`, `gt`, `ge` or `unord`.
-    Compare(&'static str, DecimalFormat),
+    /// `eq`, `ne`, `lt`, `le`, `gt`, `ge` or `unord`, by its index in
+    /// [`COMPARISONS`].
+    Compare(u8, DecimalFormat),
     /// From the first decimal format to the second.
     Decimal(DecimalFormat, DecimalFormat),
     /// To an integer of `bits` bits.
@@ -63,6 +64,9 @@ enum Arithmetic {
     Mul,
     Div,
 }
+
+/// The comparison routines' names, `unord` before the two-letter ones.
+const COMPARISONS: [&str; 7] = ["unord", "eq", "ne", "lt", "le", "gt", "ge"];
 
 /// libgcc's mode name of a decimal format.
 fn decimal_mode(mode: &str) -> Option<DecimalFormat> {
@@ -111,12 +115,12 @@ fn routine(name: &str) -> Option<Routine> {
             return Some(Routine::Arithmetic(operation, decimal_mode(mode)?));
         }
     }
-    for comparison in ["unord", "eq", "ne", "lt", "le", "gt", "ge"] {
+    for (index, comparison) in (0..).zip(COMPARISONS) {
         if let Some(mode) = body
             .strip_prefix(comparison)
             .and_then(|rest| rest.strip_suffix('2'))
         {
-            return Some(Routine::Compare(comparison, decimal_mode(mode)?));
+            return Some(Routine::Compare(index, decimal_mode(mode)?));
         }
     }
     if let Some(rest) = body
@@ -297,7 +301,7 @@ pub(super) fn call(call: HostCall<'_>) -> Option<Result<HostReturn, Fault>> {
             ) else {
                 return mismatch();
             };
-            let order = a.libgcc_compare(name, b);
+            let order = a.libgcc_compare(COMPARISONS[usize::from(name)], b);
             RuntimeValue::int(Type::I64, i128::from(order).cast_unsigned())
         },
         | Routine::Decimal(from, to) => {
@@ -354,9 +358,11 @@ mod tests {
     /// Every routine lowering calls is one the host runs.
     #[test]
     fn the_host_provides_every_routine_lowering_calls() {
+        // libgcc has no `__int128` conversions, so neither does the host.
         for name in crate::lowering::decimal_routines() {
-            assert_eq!(provides(name), !name.ends_with("ti") && !name.contains("tisd")
-                && !name.contains("tidd") && !name.contains("titd"), "{name}");
+            let int128 = name.ends_with("ti") || name.starts_with("__bid_floatti")
+                || name.starts_with("__bid_floatunsti");
+            assert_eq!(provides(name), !int128, "{name}");
         }
         assert!(!provides("__bid_addxd3"));
         assert!(!provides("__bid_extendsdsd2"));

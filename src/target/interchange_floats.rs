@@ -46,7 +46,7 @@ impl Target {
     /// `__DEC_EVAL_METHOD__` 2, though bcc, as GCC, evaluates each
     /// operation in its own format. GCC defines no
     /// `__STDC_IEC_60559_DFP__`, and neither does bcc.
-    /// C23: §5.2.5.3.4 paragraphs 2-4, pp. 32-34; PDF pp. 45-47.
+    /// C23: §5.2.5.3.4 paragraphs 2-4, pp. 30-31; PDF pp. 43-44.
     pub(crate) fn write_decimal_float_macros(self, out: &mut impl Write) {
         if self.decimal_types() {
             _ = out.write_str(DECIMAL);

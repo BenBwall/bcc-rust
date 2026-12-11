@@ -652,7 +652,7 @@ pub(crate) enum TypeKind<'tu> {
     /// real floating type with its own conversions and operations
     /// (`semantic_analysis/decimal.rs`), so it is not a [`Scalar`], whose
     /// floating types are binary.
-    /// C23: §6.2.5 paragraphs 12-14, p. 40; PDF p. 53. An extension to C99
+    /// C23: §6.2.5 paragraphs 13-14, pp. 39-40; PDF pp. 52-53. An extension to C99
     /// §6.2.5 paragraph 10, p. 34; PDF p. 46.
     Decimal(DecimalFormat),
     /// GCC Vector Extensions: arithmetic element, lane count and ABI alignment.
@@ -891,7 +891,7 @@ struct ArrayTail {
 
 /// A decimal floating type's size and alignment, both its encoding's
 /// width, as GCC lays the types out on x86-64 (4, 8 and 16 bytes).
-/// C23: §6.2.5 paragraph 12, p. 40; PDF p. 53.
+/// C23: §6.2.5 paragraph 13, p. 39; PDF p. 52.
 pub(crate) const fn decimal_layout(format: DecimalFormat) -> Layout {
     let bytes = (format.bits() / 8) as u64;
     Layout {

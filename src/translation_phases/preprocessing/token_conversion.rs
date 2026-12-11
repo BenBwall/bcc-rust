@@ -1764,7 +1764,7 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
     /// keeps its trailing zero. GCC warns of a value that becomes infinite
     /// or, nonzero, becomes zero, as for a binary constant.
     /// C23: §6.4.4.3 paragraphs 5-7, pp. 61-62; PDF pp. 74-75; a value the
-    /// type cannot represent violates §6.4.4 paragraph 2, p. 59; PDF p. 72.
+    /// type cannot represent violates C99 §6.4.4 paragraph 2, p. 54; PDF p. 66.
     fn parse_decimal(
         &mut self,
         invalid_float_literal_error: PreprocessorErrorType<'tu>,
@@ -2188,7 +2188,7 @@ fn interchange_suffix(contents: &str) -> Option<(InterchangeFloat, usize)> {
 /// and the suffix's length: `df`, `dd` or `dl`, or `DF`, `DD` or `DL`, not
 /// mixed in case, as GCC requires. A hexadecimal constant has none.
 /// `contents` ends with a NUL.
-/// C23: §6.4.4.3 paragraph 1, p. 61; PDF p. 74 (`decimal-floating-suffix`).
+/// C23: §6.4.4.3 paragraphs 1-2, pp. 60-61; PDF pp. 73-74.
 fn decimal_suffix(contents: &str) -> Option<(DecimalFormat, usize)> {
     let spelling = contents.trim_end_matches('\0');
     if spelling.starts_with("0x") || spelling.starts_with("0X") {

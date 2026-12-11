@@ -85,7 +85,7 @@ impl Target {
     /// them on x86-64 Linux in the BID encoding, with libgcc's `__bid_*`
     /// routines; bcc has not verified GCC's MinGW conventions, and neither
     /// compiler has the types on WebAssembly.
-    /// C23: §6.2.5 paragraph 12, p. 40; PDF p. 53.
+    /// C23: §6.2.5 paragraph 13, p. 39; PDF p. 52.
     pub(crate) const fn decimal_types(self) -> bool {
         matches!(self, Self::LinuxGnu | Self::LinuxMusl)
     }
