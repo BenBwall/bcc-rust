@@ -1048,8 +1048,8 @@ fn expect_initializers_bcc_refuses() {
                     .with_compiler_identity(identity)
                     .with_target(crate::target::Target::LinuxGnu),
                 |context, unit| {
-                    assert!(unit.errors > 0, "{identity:?} {source}");
-                    _ = context.take_pending_errors();
+                    let errors = context.take_pending_errors();
+                    assert!(unit.errors > 0, "{identity:?} {source}: {errors:?}");
                 },
             );
         }
