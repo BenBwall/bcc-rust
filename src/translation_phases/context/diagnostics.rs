@@ -273,7 +273,7 @@ impl<'tu> Context<'tu> {
                 })
                 .count();
         self.error_tally.set(ErrorTally {
-            edits:   self.queue_edits,
+            edits: self.queue_edits,
             counted: self.pending_errors.len(),
             errors,
         });
