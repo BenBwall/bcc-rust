@@ -590,3 +590,69 @@ fn the_closure_reads_only_what_each_round_changed() {
     );
     assert!(time < BOUND, "closing {COUNT} joins took {time:?}");
 }
+
+/// [`joins_decided_in_turn`] with a `switch` that also jumps to each join
+/// directly, passing the value the query decides, and has `others` more
+/// cases that go to a block of their own: each round decides one more
+/// join, whose candidates read the `switch`'s edge into it. Reading every
+/// edge of the unchanged `switch` in each round took 2.5 s for 8,000 joins
+/// from C in an unoptimized build.
+fn switch_into_joins_decided_in_turn(count: usize, others: usize) -> String {
+    let mut text =
+        Text::new("function @g(i32) -> i32 external\n\nfunction @f(i32, i32) -> i32 external {\n");
+    let end = 2 * count + 2;
+    let mut cases = String::new();
+    for join in 0..count {
+        let separator = if join == 0 { "" } else { ", " };
+        write!(cases, "{separator}{join}: block{}(v5)", 2 * join + 2).unwrap();
+    }
+    for other in count..count + others {
+        write!(cases, ", {other}: block{}", end + 1).unwrap();
+    }
+    text.line(format_args!(
+        "block0(v0: i32, v1: i32):\n    v2 = is_constant v0\n    v3 = zext.i32 v2\n    v4 = \
+         iconst.i32 2\n    v5 = iadd.i32 v3, v4\n    switch v1, block1, [{cases}]\nblock1:\n    \
+         jump block2(v5)"
+    ));
+    text.next = 6;
+    for join in 0..count {
+        let (block, arm, next) = (2 * join + 2, 2 * join + 3, 2 * join + 4);
+        let v = text.values(3);
+        text.line(format_args!(
+            "block{block}(v{v}: i32):\n    v{c} = icmp.i32 eq v{v}, v4\n    brif v{c}, \
+             block{next}(v{v}), block{arm}\nblock{arm}:\n    v{r} = call @g(v{v})\n    jump \
+             block{next}(v{r})",
+            c = v + 1,
+            r = v + 2,
+        ));
+    }
+    let v = text.values(1);
+    text.line(format_args!(
+        "block{end}(v{v}: i32):\n    return v{v}\nblock{}:\n    return v1\n}}",
+        end + 1
+    ));
+    text.out
+}
+
+/// The closure reads the edges into each join it looks at, not every edge
+/// of the blocks they come from.
+#[test]
+fn the_closure_reads_only_the_edges_into_each_candidate() {
+    const COUNT: usize = 3000;
+    const OTHERS: usize = 60_000;
+    let arena = Bump::new();
+    let scratch = Bump::new();
+    let mut module = parse(&arena, &switch_into_joins_decided_in_turn(COUNT, OTHERS));
+    assert_verifies(&module, "the stress function");
+    let start = Instant::now();
+    resolve_constant_queries(&mut module, &scratch);
+    let time = start.elapsed();
+    assert_verifies(&module, "the closed stress function");
+    eprintln!("closing {COUNT} joins behind a switch of {OTHERS} more cases took {time:?}");
+    let text = module.to_string();
+    assert!(
+        !text.contains("call @g") && !text.contains("is_constant"),
+        "every join was decided:\n{text}"
+    );
+    assert!(time < BOUND, "closing {COUNT} joins took {time:?}");
+}

@@ -1637,7 +1637,10 @@ in the inliner. Closing the `is_constant` queries after the pipeline
 (`constant_query.rs`) takes rounds, since a parameter one answer decides may
 decide the branch below it; each round reads only the instructions, branches
 and joins the round before changed (`constant_query/rounds.rs`), so 2,000
-joins decided in turn close in 0.05 s rather than 6.2 s. What stays above
+joins decided in turn close in 0.05 s rather than 6.2 s, and a join reads only
+its own incoming edges, indexed by target, so an unchanged `switch` into each
+of 3,000 such joins with 60,000 more cases closes in 0.06 s rather than 4 s.
+What stays above
 linear is work the input asks for: `n` `always_inline` functions that each
 call the next are each optimized, or at `-O0` expanded, with the whole chain
 below them inlined, as LLVM does too.
