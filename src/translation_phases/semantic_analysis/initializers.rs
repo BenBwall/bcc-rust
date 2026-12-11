@@ -954,8 +954,25 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             self.check_static_compound_literal(operand, inner, false);
         } else {
             let info = self.expression_info(operand);
+            let errors = self.semantic_errors;
             if !self.named_constant_initializer(member, info, operand) {
                 self.check_static_value(member, info, operand, None);
+            }
+            // As in braces, an address constant cannot initialize a scalar
+            // of a union in reverse storage order, a pointer included.
+            let union = self.expression_info(cast).ty;
+            if self.semantic_errors == errors
+                && self.reverse_record(self.types.non_atomic(union))
+                && !self.aggregate(member)
+                && info.constant == ConstantClass::Address
+                && info.integer.is_none()
+            {
+                self.error(
+                    SemanticErrorKind::NonConstantInitializer,
+                    e.source_vectors,
+                    None,
+                    None,
+                );
             }
         }
     }
