@@ -59,6 +59,40 @@ static volatile _Decimal128 values128[] = VALUES128;
     printf("\n");                                                           \
   }
 
+/* Encodings read field by field: the coefficient after the exponent, or
+   after `11` and the exponent below an implied `100`; one of 10^p or more
+   is non-canonical and reads as zero (IEEE 754-2008 §3.5.2). */
+#define SMALL(t, e, c) ((e) << (t) | (c))
+#define LARGE(w, t, e, low) ((T)3 << ((w) - 3) | (e) << ((t) - 2) | (low))
+#define T unsigned long long
+static const T raw32[] = {
+    SMALL(23, 6ull, 1),          SMALL(23, 5ull, 9),
+    SMALL(23, 5ull, 10),         SMALL(23, 0ull, 1000000),
+    SMALL(23, 0ull, 999999),     LARGE(32, 23, 0ull, 0x1FFFFF),
+    LARGE(32, 23, 0ull, 0x189680), LARGE(32, 23, 0ull, 0x18967F),
+    SMALL(23, 191ull, 0),        SMALL(23, 191ull, 0x7FFFFF) | 1ull << 31};
+static const T raw64[] = {
+    LARGE(64, 53, 0ull, 9999999999999999ull - (1ull << 53)),
+    LARGE(64, 53, 0ull, 10000000000000000ull - (1ull << 53)),
+    SMALL(53, 14ull, 9), SMALL(53, 15ull, 1), SMALL(53, 0ull, 1000000000000000ull),
+    SMALL(53, 0ull, 999999999999999ull)};
+#undef T
+#define T unsigned __int128
+#define E34 ((T)10000000000000000ull * 10000000000000000ull * 100)
+static const T raw128[] = {
+    SMALL(113, (T)0, E34), SMALL(113, (T)0, E34 - 1), LARGE(128, 113, (T)0, 1),
+    SMALL(113, (T)32, 9),  SMALL(113, (T)33, 1),      SMALL(113, (T)33, E34 - 1)};
+#undef T
+
+#define RAW(T, U, raw)                                                      \
+  for (unsigned i = 0; i < sizeof raw / sizeof raw[0]; i++) {               \
+    union { U bits; T value; } u = {raw[i]};                                \
+    volatile T x = u.value;                                                 \
+    printf(#raw "[%u]: %d %d\n", i,                                         \
+           __builtin_fpclassify(10, 11, 12, 13, 14, x), __builtin_isnormal(x)); \
+  }
+
+
 int main(void) {
   PRINT(_Decimal32, d32, folded32, values32)
   PRINT(_Decimal64, d64, folded64, values64)
@@ -67,5 +101,8 @@ int main(void) {
   volatile _Decimal64 nan = -__builtin_nand64("");
   printf("%d %d\n", __builtin_fpclassify(1, 2, 3, 4, 5, nan),
          __builtin_fpclassify(1, 2, 3, 4, 5, __builtin_infd64()));
+  RAW(_Decimal32, unsigned, raw32)
+  RAW(_Decimal64, unsigned long long, raw64)
+  RAW(_Decimal128, unsigned __int128, raw128)
   return 0;
 }

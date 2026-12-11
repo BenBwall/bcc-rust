@@ -81,6 +81,38 @@ mod tests {
         program_matches_gcc("decimal_float_classify");
     }
 
+    /// Classifying a decimal signaling NaN leaves libgcc's invalid flag
+    /// clear in compiled code (C23 §F.3 paragraph 6), which reads the
+    /// encoding rather than calling libgcc's comparisons. The interpreter
+    /// has no libgcc flags to read.
+    #[test]
+    fn decimal_classifications_raise_no_exception() {
+        if !linux_x86_64() {
+            return;
+        }
+        let source = fixture("decimal_float_flags.c");
+        let expected = std::fs::read_to_string(fixture("decimal_float_flags.expected")).unwrap();
+        for flags in [
+            &["-O0"][..],
+            &["-O2"],
+            &["--backend=llvm", "--opt=bcc"],
+            &["--backend=native"],
+            &["--backend=native", "--opt=bcc"],
+        ] {
+            let executable = temporary("flags.exe");
+            let built = bcc(&[
+                &[GCC, TARGET, &source, "-o", executable.to_str().unwrap()][..],
+                flags,
+            ]
+            .concat());
+            assert!(built.status.success(), "{flags:?}: {}", text(&built.stderr));
+            let run = run_native(&mut Command::new(&executable)).unwrap();
+            assert_eq!(run.status.code(), Some(0), "{flags:?}");
+            assert_eq!(text(&run.stdout), expected, "{flags:?}");
+            std::fs::remove_file(executable).unwrap();
+        }
+    }
+
     /// The program `name.c` prints `name.expected`, GCC 13.3's output, in
     /// every arm: the interpreter, LLVM and the native back end, each with
     /// and without bcc's optimizer.

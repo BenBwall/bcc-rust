@@ -5,8 +5,10 @@
 //! signaling bit so and calls libgcc for the rest (`__bid_unordsd2` for
 //! `isnan`, the `isinfd32` routine); the bit tests give the same answers
 //! without a call. Whether a finite value is zero or below the least normal
-//! value takes libgcc's comparisons, as GCC's own expansion of
-//! `__builtin_isnormal` would (it fails with an internal error in GCC 13).
+//! value is read from its coefficient and exponent fields too, where
+//! libgcc's comparisons would raise the invalid exception for a signaling
+//! NaN, which a classification must not raise (C23 §F.3 paragraph 6,
+//! p. 515; PDF p. 528).
 //!
 //! C23: §7.12.3, pp. 238-241; PDF pp. 251-254; §7.12.7.3, p. 255;
 //! PDF p. 268 (`fabsd32`); §5.2.5.3.4 paragraph 5, p. 31; PDF p. 44
@@ -18,14 +20,8 @@ use super::{
     LoweringError,
 };
 use crate::{
-    builtins::{
-        FloatCompare,
-        FloatOperation,
-    },
-    decimal_float::{
-        Decimal,
-        DecimalFormat,
-    },
+    builtins::FloatOperation,
+    decimal_float::DecimalFormat,
     ir::{
         Align,
         InstData,
@@ -139,7 +135,7 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
                 return Ok(self.choose(infinite, signed, zero));
             },
             | FloatOperation::Isnormal => {
-                let (nonzero, tiny) = self.decimal_magnitude(value, address, format, source)?;
+                let (nonzero, tiny) = self.decimal_magnitude(address, format);
                 let normal = self.plain(Opcode::And, finite, nonzero);
                 let not_tiny = self.plain(Opcode::Xor, tiny, true_value);
                 self.plain(Opcode::And, normal, not_tiny)
@@ -163,7 +159,7 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
                 let normal_class = self.value(normal_class, source)?;
                 let subnormal_class = self.value(subnormal_class, source)?;
                 let zero_class = self.value(zero_class, source)?;
-                let (nonzero, tiny) = self.decimal_magnitude(value, address, format, source)?;
+                let (nonzero, tiny) = self.decimal_magnitude(address, format);
                 let finite_class = self.choose(tiny, subnormal_class, normal_class);
                 let finite_class = self.choose(nonzero, finite_class, zero_class);
                 let special_class = self.choose(nan, nan_class, infinite_class);
@@ -184,44 +180,25 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
         Ok(self.extend(truth, false, Type::I32))
     }
 
-    /// Whether the decimal `value`, stored at `address`, is nonzero, and
-    /// whether its magnitude is below `format`'s least normal value
-    /// (`DEC32_MIN`, `1E-95`): libgcc's `__bid_nesd2` against zero and
-    /// `__bid_ltsd2` of the magnitude, which are true and false for a NaN.
-    fn decimal_magnitude(
-        &mut self,
-        value: Value,
-        address: Value,
-        format: DecimalFormat,
-        source: SourceVectors,
-    ) -> Result<(Value, Value), LoweringError> {
-        let nonzero = self.decimal_truth(value, format, source)?;
-        let ty = self.draft.value_type(value);
-        // The sign bit is the top bit of the value's last byte.
-        let sign_byte = self.offset_address(address, u64::from(ty.bits() / 8 - 1));
-        let byte = self.inst(
-            InstData::Load {
-                ty:    Type::I8,
-                flags: InstFlags::default(),
-                align: Align::BYTE,
-                tag:   None,
-                addr:  sign_byte,
-            },
-            Type::I8,
-        );
-        let magnitude_mask = self.iconst(Type::I8, 0x7F);
-        let magnitude_byte = self.plain(Opcode::And, byte, magnitude_mask);
-        _ = self.draft.push(
-            self.memory_op(InstData::Store {
-                ty:    Type::I8,
-                flags: InstFlags::default(),
-                align: Align::BYTE,
-                tag:   None,
-                args:  [magnitude_byte, sign_byte],
-            }),
-            None,
-        );
-        let magnitude = self.inst(
+    /// Whether the finite decimal value stored at `address` is nonzero,
+    /// and whether its magnitude is below `format`'s least normal value
+    /// (`DEC32_MIN`, `1E-95`), read from its fields with integer operations
+    /// as libgcc's comparisons read them, without their exceptions. Below
+    /// the two bits after the sign, `11` among finite values, the biased
+    /// exponent `E` and the coefficient `c` follow; after `11`, `E` and the
+    /// coefficient's low bits below an implied `100`. A coefficient of
+    /// `10^p` or more is non-canonical and reads as zero. `c × 10^(E -
+    /// bias)` is below `10^emin`, where `emin = p - 1 - bias`, when `c <
+    /// 10^(p - 1 - E)`. An infinity's or NaN's answers are not read.
+    /// IEEE 754-2008: §3.5.2 (BID); C23: §5.2.5.3.4 paragraph 5, p. 31;
+    /// PDF p. 44.
+    fn decimal_magnitude(&mut self, address: Value, format: DecimalFormat) -> (Value, Value) {
+        let (ty, exponent_bits) = match format {
+            | DecimalFormat::Decimal32 => (Type::I32, 8),
+            | DecimalFormat::Decimal64 => (Type::I64, 10),
+            | DecimalFormat::Decimal128 => (Type::I128, 14),
+        };
+        let bits = self.inst(
             InstData::Load {
                 ty,
                 flags: InstFlags::default(),
@@ -231,28 +208,40 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
             },
             ty,
         );
-        let least_normal = self.decimal_value(least_normal(format));
-        let tiny = self.decimal_builtin_compare(
-            FloatCompare::Less,
-            [magnitude, least_normal],
-            format,
-            source,
-        )?;
-        Ok((nonzero, tiny))
+        let width = ty.bits();
+        let coefficient_bits = width - 1 - exponent_bits;
+        let field = |this: &mut Self, shift: u32, field_bits: u32| {
+            let shift = this.iconst(ty, i128::from(shift));
+            let shifted = this.plain(Opcode::Lshr, bits, shift);
+            let mask = this.iconst(ty, (1_i128 << field_bits) - 1);
+            this.plain(Opcode::And, shifted, mask)
+        };
+        let top = field(self, width - 3, 2);
+        let both = self.iconst(ty, 0b11);
+        let large = self.icmp(IntCC::Eq, top, both);
+        let small_exponent = field(self, coefficient_bits, exponent_bits);
+        let small_coefficient = field(self, 0, coefficient_bits);
+        let large_exponent = field(self, coefficient_bits - 2, exponent_bits);
+        let low = field(self, 0, coefficient_bits - 2);
+        let implied = self.iconst(ty, 1_i128 << coefficient_bits);
+        let large_coefficient = self.plain(Opcode::Or, low, implied);
+        let exponent = self.choose(large, large_exponent, small_exponent);
+        let coefficient = self.choose(large, large_coefficient, small_coefficient);
+        let precision = format.precision();
+        let zero = self.iconst(ty, 0);
+        let greatest = self.iconst(ty, 10_i128.pow(precision) - 1);
+        let some = self.icmp(IntCC::Ne, coefficient, zero);
+        let canonical = self.icmp(IntCC::Ule, coefficient, greatest);
+        let nonzero = self.plain(Opcode::And, some, canonical);
+        // `10^(p - 1 - E)` for each exponent below `p - 1`, else 0.
+        let mut bound = zero;
+        for biased in 0..precision - 1 {
+            let at = self.iconst(ty, i128::from(biased));
+            let here = self.icmp(IntCC::Eq, exponent, at);
+            let power = self.iconst(ty, 10_i128.pow(precision - 1 - biased));
+            bound = self.choose(here, power, bound);
+        }
+        let tiny = self.icmp(IntCC::Ult, coefficient, bound);
+        (nonzero, tiny)
     }
-}
-
-/// `1E-95`, `1E-383` or `1E-6143`: `10^emin`, the least normal value.
-/// C23: §5.2.5.3.4 paragraph 5, p. 31; PDF p. 44.
-#[expect(
-    clippy::cast_possible_wrap,
-    reason = "A decimal precision is at most 34."
-)]
-const fn least_normal(format: DecimalFormat) -> Decimal {
-    Decimal::finite(
-        format,
-        false,
-        1,
-        format.precision() as i32 - 1 - format.bias(),
-    )
 }

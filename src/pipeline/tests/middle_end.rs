@@ -27,6 +27,7 @@ mod clear_padding;
 mod compound_assignments;
 mod computed_goto;
 mod debug_info;
+mod decimal_classification;
 mod declaration_initializers;
 mod encoded_strings;
 mod entity_attributes;
