@@ -373,7 +373,8 @@ fn combine_adds_many_constants_without_moving_the_entry_block() {
 /// comparison with that constant is true, and the branch past the call in
 /// its arm passes the parameter on.
 fn joins_decided_in_turn(count: usize) -> String {
-    let mut text = Text::new("function @g(i32) -> i32 external\n\nfunction @f(i32) -> i32 external {\n");
+    let mut text =
+        Text::new("function @g(i32) -> i32 external\n\nfunction @f(i32) -> i32 external {\n");
     text.line(format_args!(
         "block0(v0: i32):\n    v1 = is_constant v0\n    v2 = zext.i32 v1\n    v3 = iconst.i32 \
          2\n    v4 = iadd.i32 v2, v3\n    jump block1(v4)"

@@ -133,7 +133,13 @@ fn resolve_function(module: &mut Module<'_>, func: FuncId, scratch: &Bump) {
     let mut decided = ArenaVec::new_in(scratch);
     // What the folded and removed code used, which may now be unused.
     let mut released = ArenaVec::new_in(scratch);
-    rounds::run(&mut draft, signature, &edges_before, &mut decided, &mut released);
+    rounds::run(
+        &mut draft,
+        signature,
+        &edges_before,
+        &mut decided,
+        &mut released,
+    );
     answer_unreachable_queries(&mut draft, &mut released);
     let removed = cut_off(&draft, &before);
     release_removed(&draft, &removed, &mut released);

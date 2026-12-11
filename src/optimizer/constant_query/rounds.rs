@@ -16,18 +16,18 @@
 //!
 //! The changes are the same as the whole walks made, in the same order:
 //!
-//! - The walk takes the queued places in the reverse post-order of the
-//!   function as the rounds found it. What a place reads was defined in a
-//!   block that dominates its own, or before it in its block, and a value an
-//!   instruction folds to is an operand of it, so a place is taken after
-//!   everything that can change what it reads, in that order as in the
-//!   reverse post-order of any later round. An answer queues only places that
-//!   come later, which this walk takes.
-//! - The parameters are decided from what every candidate block receives
-//!   before the first is decided, and in the order of the blocks, as one look
-//!   at every block did. A candidate is a block that lost an edge or receives
-//!   a value an answer changed this round; any other block receives what it
-//!   did when it was last looked at.
+//! - The walk takes the queued places in the reverse post-order of the function
+//!   as the rounds found it. What a place reads was defined in a block that
+//!   dominates its own, or before it in its block, and a value an instruction
+//!   folds to is an operand of it, so a place is taken after everything that
+//!   can change what it reads, in that order as in the reverse post-order of
+//!   any later round. An answer queues only places that come later, which this
+//!   walk takes.
+//! - The parameters are decided from what every candidate block receives before
+//!   the first is decided, and in the order of the blocks, as one look at every
+//!   block did. A candidate is a block that lost an edge or receives a value an
+//!   answer changed this round; any other block receives what it did when it
+//!   was last looked at.
 //! - The blocks reachable after a round's branches folded are those with an
 //!   edge from a reachable block that comes before them in the reverse
 //!   post-order: in a function whose every retreating edge is a back edge, a
@@ -105,8 +105,12 @@ enum Use {
     Argument(Block),
 }
 
-/// The end of a list, and the place of a block outside the reverse
-/// post-order.
+/// A place in the walk: a block's number in the reverse post-order, and an
+/// instruction's among those of the block that may fold, or [`NONE`] for
+/// the block's branch.
+type Key = (u32, u32);
+
+/// The end of a list, and the branch's ordinal in a [`Key`].
 const NONE: u32 = u32::MAX;
 
 /// The state the rounds share.
@@ -119,7 +123,7 @@ struct Rounds<'s> {
     starts:      ArenaVec<'s, u32>,
     /// Each such instruction's place in the walk ([`Self::key`]), by
     /// instruction.
-    keys:        ArenaVec<'s, u64>,
+    keys:        ArenaVec<'s, Option<Key>>,
     /// The uses of each value, as lists threaded through `uses`: a value's
     /// first and last entry, by value, and each entry's next.
     uses:        ArenaVec<'s, (Use, u32)>,
@@ -127,7 +131,7 @@ struct Rounds<'s> {
     last:        ArenaVec<'s, u32>,
     /// The places queued for the walk, a binary min-heap of keys, with
     /// whether each instruction and each block's branch is in it.
-    heap:        ArenaVec<'s, u64>,
+    heap:        ArenaVec<'s, Key>,
     queued:      ArenaVec<'s, bool>,
     branching:   ArenaVec<'s, bool>,
     /// The blocks reachable, as of the end of the last round's walk.
@@ -166,7 +170,7 @@ impl<'s> Rounds<'s> {
         let mut rounds = Self {
             insts: ArenaVec::new_in(scratch),
             starts: filled(scratch, blocks + 1, 0),
-            keys: filled(scratch, draft.inst_count(), u64::MAX),
+            keys: filled(scratch, draft.inst_count(), None),
             uses: ArenaVec::new_in(scratch),
             first: filled(scratch, draft.value_count(), NONE),
             last: filled(scratch, draft.value_count(), NONE),
@@ -199,7 +203,7 @@ impl<'s> Rounds<'s> {
                     continue;
                 }
                 let ordinal = len_u32(rounds.insts.len()) - rounds.starts[index];
-                rounds.keys[inst.index()] = rounds.key(block, ordinal);
+                rounds.keys[inst.index()] = Some(rounds.key(block, ordinal));
                 rounds.insts.push(inst);
                 draft.for_each_operand(inst, |value| rounds.add_use(value, Use::Inst(inst)));
             }
@@ -248,9 +252,8 @@ impl<'s> Rounds<'s> {
         released: &mut ArenaVec<'s, Value>,
     ) -> bool {
         let mut changed = false;
-        while let Some(key) = self.pop() {
-            let block = self.tree.reverse_post_order()[(key >> 32) as usize];
-            let ordinal = key as u32;
+        while let Some((place, ordinal)) = self.pop() {
+            let block = self.tree.reverse_post_order()[place as usize];
             let inst = (ordinal != NONE)
                 .then(|| self.insts[(self.starts[block.index()] + ordinal) as usize]);
             match inst {
@@ -452,10 +455,8 @@ impl<'s> Rounds<'s> {
             self.answered[index] = false;
             self.edges_now[index] = 0;
             for &param in &draft.block(block).params {
-                let received = std::mem::replace(
-                    &mut self.received[param.index()],
-                    Received::Nothing,
-                );
+                let received =
+                    std::mem::replace(&mut self.received[param.index()], Received::Nothing);
                 if let Received::One(constant) = received
                     && qualifies
                     && !is_decided(decided, param)
@@ -557,8 +558,9 @@ impl<'s> Rounds<'s> {
     }
 
     fn queue_inst(&mut self, inst: Inst) {
-        let key = self.keys.get(inst.index()).copied().unwrap_or(u64::MAX);
-        if key != u64::MAX && !self.queued[inst.index()] {
+        if let Some(Some(key)) = self.keys.get(inst.index()).copied()
+            && !self.queued[inst.index()]
+        {
             self.queued[inst.index()] = true;
             self.push(key);
         }
@@ -571,10 +573,9 @@ impl<'s> Rounds<'s> {
         }
     }
 
-    /// A place in the walk: the block's in the reverse post-order, then the
-    /// instruction's among the block's that may fold, the branch last.
-    fn key(&self, block: Block, ordinal: u32) -> u64 {
-        u64::from(self.place(block)) << 32 | u64::from(ordinal)
+    /// The place in the walk of `block`'s instruction `ordinal`.
+    fn key(&self, block: Block, ordinal: u32) -> Key {
+        (self.place(block), ordinal)
     }
 
     /// The block's number in the reverse post-order the rounds began with.
@@ -582,7 +583,7 @@ impl<'s> Rounds<'s> {
         self.tree.reverse_post_order_number(block)
     }
 
-    fn push(&mut self, key: u64) {
+    fn push(&mut self, key: Key) {
         self.heap.push(key);
         let mut child = self.heap.len() - 1;
         while child > 0 {
@@ -595,11 +596,11 @@ impl<'s> Rounds<'s> {
         }
     }
 
-    fn pop(&mut self) -> Option<u64> {
+    fn pop(&mut self) -> Option<Key> {
         let top = *self.heap.first()?;
-        let last = self.heap.pop().expect("the heap has a top");
+        let tail = self.heap.pop().expect("the heap has a top");
         if let Some(root) = self.heap.first_mut() {
-            *root = last;
+            *root = tail;
             let mut parent = 0;
             loop {
                 let mut least = parent;
