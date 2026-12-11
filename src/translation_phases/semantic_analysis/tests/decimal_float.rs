@@ -289,8 +289,9 @@ double r(void) { return __builtin_tgmath(f, d, l, 2); }
             "too few arguments to '__builtin_tgmath'",
         ),
         (
-            "double d(double); long double l(); void t(void) { __builtin_tgmath(d, l, 1.0); }",
-            "argument 2 of '__builtin_tgmath' is unprototyped",
+            "double d(double); long double l(long double, ...); void t(void) { \
+             __builtin_tgmath(d, l, 1.0); }",
+            "argument 2 of '__builtin_tgmath' has variable arguments",
         ),
         (
             "double d(double); void t(void) { __builtin_tgmath(d, d, 1.0); }",
