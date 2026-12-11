@@ -123,6 +123,8 @@ mod target;
 #[cfg(feature = "explorer")]
 mod binary128;
 #[cfg(feature = "explorer")]
+mod decimal_float;
+#[cfg(feature = "explorer")]
 pub(crate) mod diagnostics;
 #[cfg(feature = "explorer")]
 pub(crate) mod float_parsing;

@@ -8,6 +8,7 @@ use super::{
 };
 use crate::{
     configuration::RuleSet,
+    decimal_float::DecimalFormat,
     ir::{
         AggregateFlags,
         AggregateLayout,
@@ -61,6 +62,17 @@ pub(super) enum Repr {
     Float {
         ty: Type,
     },
+    /// A decimal floating type, held as the binary floating IR type of its
+    /// width (`f32`, `f64` or `f128`) whose bits are its BID encoding: no
+    /// IR floating operation applies to it; libgcc's `__bid_*` routines
+    /// compute with it (`decimal.rs`). The x86-64 psABI classes the types
+    /// as `float`, `double` and `__float128` are classed (§3.2.3: SSE, and
+    /// SSE with SSEUP for `_Decimal128`), so the carrier types cross calls
+    /// as GCC passes the decimal types.
+    /// C23: §6.2.5 paragraph 13, p. 39; PDF p. 52.
+    Decimal {
+        ty: Type,
+    },
     /// A C scalar held as two real SSA components.
     /// C99: §6.2.5p13, p. 34; PDF p. 46.
     Complex {
@@ -96,6 +108,9 @@ pub(super) fn repr(types: &Types<'_>, mut ty: TypeId) -> Result<Repr, LoweringEr
         | TypeKind::Scalar(scalar) => scalar_repr(types, scalar),
         | TypeKind::Pointer(_) | TypeKind::Nullptr => Ok(Repr::Pointer),
         | TypeKind::BitInt { width, signed } => Ok(bit_int_repr(width, signed)),
+        | TypeKind::Decimal(format) => Ok(Repr::Decimal {
+            ty: decimal_carrier(format),
+        }),
         | TypeKind::Array(element, _) =>
             if types.unanalyzed(element) {
                 Err(super::LoweringError::unanalyzed_kind(types, ty))
@@ -189,6 +204,15 @@ pub(super) fn scalar_repr(types: &Types<'_>, scalar: Scalar) -> Result<Repr, Low
     }
 }
 
+/// The IR type that carries a decimal floating value's encoding.
+pub(super) const fn decimal_carrier(format: DecimalFormat) -> Type {
+    match format {
+        | DecimalFormat::Decimal32 => Type::F32,
+        | DecimalFormat::Decimal64 => Type::F64,
+        | DecimalFormat::Decimal128 => Type::F128,
+    }
+}
+
 /// A bit-precise type of up to 128 bits is held in the IR integer type of
 /// its storage, the type its layout gives
 /// ([`crate::target::Layout`] of `bit_int_layout`); a wider one is not yet
@@ -221,7 +245,7 @@ impl Repr {
     /// The IR type of a value of this representation, if it has values.
     pub(super) const fn value_type(self) -> Option<Type> {
         match self {
-            | Self::Int { ty, .. } | Self::Float { ty } => Some(ty),
+            | Self::Int { ty, .. } | Self::Float { ty } | Self::Decimal { ty } => Some(ty),
             | Self::Bool => Some(Type::I8),
             | Self::Pointer => Some(Type::Ptr),
             | Self::Void | Self::Aggregate | Self::Complex { .. } | Self::Function => None,
@@ -237,6 +261,7 @@ impl Repr {
             Self::Int { .. }
                 | Self::Bool
                 | Self::Float { .. }
+                | Self::Decimal { .. }
                 | Self::Complex { .. }
                 | Self::Pointer
         )
@@ -460,6 +485,8 @@ fn flattened_layout<'s>(
                 | TypeKind::Unmodeled(reason) =>
                     return Err(LoweringErrorKind::UnmodeledType(reason)),
                 | TypeKind::Scalar(scalar) => scalar_leaves(types, scalar, offset, &mut scalars)?,
+                | TypeKind::Decimal(format) =>
+                    push_scalar(&mut scalars, offset, decimal_carrier(format))?,
                 // A bit-precise integer of more than 64 bits is an array of
                 // 64-bit limbs to the calling conventions (x86-64 psABI
                 // §3.2.3).

@@ -340,6 +340,13 @@ fn scalar<'tu>(
                 TypeKind::Pointer(_) | TypeKind::Array(..)
             )
     });
+    // C23 §6.3.1.4-§6.3.1.5: a decimal object holds the constant's value
+    // converted to its format.
+    if let TypeKind::Decimal(format) = kind {
+        let value = super::super::decimal_constant(info, format, sema.types.nodes)?;
+        image.bits(start, width, value.bits)?;
+        return Some(());
+    }
     if let Some(s) = scalar {
         // GNU complex integer constants hold exact integer parts in the
         // floating carrier. GNU extension: GCC manual, "Complex Numbers".
@@ -368,6 +375,8 @@ fn scalar<'tu>(
                     i128::from(!value.real.is_zero() || !value.imag.is_zero())
                 } else if let Some(value) = info.binary128() {
                     i128::from(!value.real.is_zero() || !value.imag.is_zero())
+                } else if let Some(value) = info.decimal() {
+                    i128::from(!value.is_zero())
                 } else if address {
                     1
                 } else {
@@ -381,6 +390,9 @@ fn scalar<'tu>(
             } else if let Some(value) = info.binary128() {
                 let (width, signed) = sema.types.target.integer(s)?;
                 bits::binary128_to_integer(value.real, width, signed)?.cast_signed()
+            } else if let Some(value) = info.decimal() {
+                let (width, signed) = sema.types.target.integer(s)?;
+                value.saturated_integer(signed, width).0.cast_signed()
             } else if address || info.constant == ConstantClass::LabelDifference {
                 return fixup(image, start, width);
             } else {
@@ -406,7 +418,9 @@ fn scalar<'tu>(
             | Scalar::ComplexFloat128 => (Type::F128, true),
             | _ => return None,
         };
-        let real = if let Some(value) = info.binary128() {
+        let real = if let Some(value) = info.decimal() {
+            super::super::decimal_float_bits(value, float)?
+        } else if let Some(value) = info.binary128() {
             bits::binary128_bits(value.real, float)?
         } else if let Some(value) = info.floating() {
             bits::constant_bits(&value.real, float)?

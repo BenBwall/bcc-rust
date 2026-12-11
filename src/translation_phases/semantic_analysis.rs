@@ -102,6 +102,7 @@ mod bool_operation;
 mod comma_initializers;
 mod compiler_parity;
 mod constants;
+mod decimal;
 mod exceptional_constants;
 mod excess;
 mod integer;
@@ -133,6 +134,10 @@ use std::cell::Cell;
 pub(crate) use attributes::clang_attribute_version;
 use collection::Collection;
 pub(crate) use constants::Floating;
+pub(crate) use decimal::{
+    decimal_constant,
+    decimal_float_bits,
+};
 use declarations::compatible_enum_type;
 pub(crate) use errors::{
     ClErrorCode,

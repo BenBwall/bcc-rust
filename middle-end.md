@@ -4780,3 +4780,50 @@ Refused by lowering (`Construct::ReverseStorageOrder`): a `_BitInt` of more
 than 128 bits or a packed bit-field touching seventeen bytes in a reverse
 record, a reverse bit-field under `-fstrict-volatile-bitfields`, and an
 automatic x87 `long double` initializer in a reverse record.
+
+## Decimal floating types (2026-12-11)
+
+A `_Decimal32`, `_Decimal64` or `_Decimal128` value is its BID encoding
+carried in the binary floating IR type of its width, `f32`, `f64` or `f128`
+(`Repr::Decimal` in `lowering/types.rs`). No floating instruction applies
+to it except `fneg`, which is the sign flip GCC emits for `-x`; everything
+else calls libgcc's routines (`lowering/decimal.rs`), as GCC's code does:
+
+| Operation | Routine (`_Decimal64`; `sd` and `td` for the others) |
+| --- | --- |
+| `+ - * /` | `__bid_adddd3`, `__bid_subdd3`, `__bid_muldd3`, `__bid_divdd3` |
+| `== != < <= > >=` | `__bid_eqdd2` ... `__bid_gedd2`, a `long` tested against 0 |
+| truth value, `!`, `(_Bool)` | `__bid_nedd2(x, 0)` |
+| between decimal formats | `__bid_extendsddd2`, `__bid_truncddsd2`, ... |
+| to `int`, `unsigned`, `long`, `unsigned long` | `__bid_fixddsi`, `__bid_fixunsddsi`, `__bid_fixdddi`, `__bid_fixunsdddi` |
+| from them | `__bid_floatsidd`, `__bid_floatunssidd`, `__bid_floatdidd`, `__bid_floatunsdidd` |
+| to and from `_Float16`, `float`, `double`, `long double`, `__float128` | `__bid_truncddhf` ... `__bid_extendddtf`, `__bid_extendhfdd` ... `__bid_trunctfdd` |
+
+A narrower integer converts through `int`, as GCC's code does, and
+`__int128` through the `ti` routines GCC names, which libgcc does not
+define. Constant operands fold: an integer constant converts exactly (where
+libgcc's `__bid_floatsidd` mistakes `INT_MIN`), and a binary floating
+constant converts to GCC's folded cohort member. The interpreter's host
+runs every routine through `crate::decimal_float` (`host/decimal.rs`).
+
+Every truth test of a decimal value (`!`, conditions, `?:`, `&&`, `||`,
+`_Bool`) goes through `FunctionLowerer::truth`, which calls `__bid_ne*2`
+against 0E0. A `_Float16` excess converts to a decimal type from its
+`float` value, as GCC converts it, and a GNU complex integer through its
+real part. A cast between a binary and a decimal floating type whose value
+converts on is dropped where GCC's folder drops it
+(`note_dropped_casts`; language-standards.md, "Decimal floating types").
+Because a carrier is an ordinary binary floating IR type, a path that forgot
+to ask `FunctionLowerer::decimal` would build a binary floating instruction
+that verifies and computes the wrong value; debug builds record every
+decimal operand's value (`decimal_carriers`) and `fcmp`, `fadd` through
+`frem`, `fpext`, `fptrunc`, `fptosi` and `fptoui` panic on one.
+
+The carrier types make the calling convention GCC's without ABI changes:
+the x86-64 psABI classes `_Decimal32` and `_Decimal64` SSE and `_Decimal128`
+SSE then SSEUP, as it classes `float`, `double` and `__float128` (§3.2.3),
+in registers, records, results and `va_arg`, so ABI lowering classifies the
+carriers and every back end passes them as GCC does. An ABI test links
+gcc-compiled and bcc-compiled halves of a program that pass decimal values,
+records holding them (in SSE registers, mixed with `float`, and in memory)
+and variadic decimal arguments both ways, on the LLVM and native back ends.

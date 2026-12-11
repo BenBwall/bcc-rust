@@ -74,8 +74,13 @@ fn unsupported_constructs_name_themselves() {
 /// naming why, rather than as a type that "was not analyzed".
 #[test]
 fn unmodeled_extension_types_are_refused_as_unsupported() {
-    let message = refusal("int f(void) { _Decimal32 d; return 0; }");
-    assert_eq!(message, "not yet supported by lowering: _Decimal32 types");
+    let message = refusal(
+        "typedef int Ext __attribute__((ext_vector_type(4)));\nint f(void) { Ext d; return 0; }",
+    );
+    assert_eq!(
+        message,
+        "not yet supported by lowering: ext_vector_type types"
+    );
 }
 
 #[test]
@@ -128,9 +133,6 @@ fn errors_point_at_their_syntax_and_render() {
 #[test]
 fn unsupported_type_diagnostics_retain_the_actual_construct() {
     for (source, construct) in [
-        ("_Decimal32 value;", "_Decimal32 types"),
-        ("_Decimal64 value;", "_Decimal64 types"),
-        ("_Decimal128 value;", "_Decimal128 types"),
         (
             "typedef int Ext __attribute__((ext_vector_type(4))); Ext value;",
             "ext_vector_type types",
@@ -163,8 +165,11 @@ fn unsupported_type_diagnostics_retain_the_actual_construct() {
     }
     // These supported constructs were listed in the old generic refusal note.
     // They must still compile beside an unrelated unsupported type.
-    let message = refusal("_Thread_local int tls; __typeof__(int) ordinary; _Decimal32 value;");
-    assert!(message.ends_with("_Decimal32 types"), "{message}");
+    let message = refusal(
+        "_Thread_local int tls; __typeof__(int) ordinary; __attribute__((ext_vector_type(4))) int \
+         value;",
+    );
+    assert!(message.ends_with("ext_vector_type types"), "{message}");
 }
 
 /// GCC lays out a record with a variably modified member at run time, and

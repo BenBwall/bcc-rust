@@ -87,6 +87,9 @@ mod builtin_effects;
 mod builtins;
 mod cleanup;
 mod complex;
+mod decimal;
+#[cfg(test)]
+pub(crate) use decimal::routines as decimal_routines;
 mod elementwise;
 mod expressions;
 mod general_regs;
@@ -178,6 +181,7 @@ use crate::{
     },
     util::bump::{
         ArenaMap,
+        ArenaSet,
         ArenaVec,
         Bump,
     },
@@ -699,6 +703,16 @@ struct FunctionLowerer<'u, 'a, 'tu, 'ir, 's> {
     tasks:               ArenaVec<'s, Task<'tu>>,
     operands:            ArenaVec<'s, Item>,
     complex_values:      ArenaVec<'s, [crate::ir::Value; 2]>,
+    /// In debug builds, the values of decimal operands pushed so far,
+    /// whose carriers no binary floating instruction may read
+    /// (`decimal.rs`).
+    decimal_carriers:    ArenaSet<'s, crate::ir::Value>,
+    /// The casts, by address, whose conversion GCC's folder drops between
+    /// a binary and a decimal floating type (`decimal.rs`).
+    dropped_casts:       ArenaSet<'s, usize>,
+    /// The operands of those casts, by address, which semantic analysis
+    /// records the casts' conversions on, with each cast's type.
+    dropped_conversions: ArenaMap<'s, usize, TypeId>,
     /// The `f32` values GCC carries for a plain half converted to the
     /// other half type, which a cast leaves unrounded (`half.rs`).
     widened:             ArenaVec<'s, crate::ir::Value>,

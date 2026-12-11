@@ -363,6 +363,22 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             }));
             self.mark_unfolded_binary128(&mut info);
         }
+        if self.decimal_format(ty).is_some() {
+            // Minus flips the sign bit, of a NaN too, as GCC's `-` does in
+            // registers (IEEE 754-2008 §5.5.1).
+            info.set_decimal(
+                operand
+                    .decimal()
+                    .filter(|_| matches!(op, U::Minus | U::Plus))
+                    .map(|value| {
+                        if op == U::Minus {
+                            value.negate()
+                        } else {
+                            value
+                        }
+                    }),
+            );
+        }
         info
     }
 
@@ -830,6 +846,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     info.unfolded_binary128 = true;
                 }
             }
+            self.fold_decimal_operation(op, [left, right], operand_type, &mut info);
             let floating = left.floating().is_some() || right.floating().is_some();
             // A `_Float16` or `__bf16` operation computes in `float`; Clang
             // compares the rounded values.
@@ -1143,6 +1160,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             }
             if self.arithmetic(ty) {
                 self.convert_binary128(selected, ty, &mut info);
+            }
+            if condition.constant == ConstantClass::Arithmetic
+                && selected.constant == ConstantClass::Arithmetic
+                && (selected.decimal().is_some() || self.decimal_format(ty).is_some())
+            {
+                self.convert_decimal(selected, ty, &mut info);
             }
         }
         info
@@ -1778,6 +1801,22 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         while let ExpressionType::Parenthesized { expression } = immediate.kind {
             immediate = expression;
         }
+        // A decimal value, or a constant converted to a decimal type, folds
+        // with libgcc's conversions. C23 §6.6p8: a decimal floating
+        // constant is a floating constant, which an integer constant
+        // expression may cast to an integer type.
+        if operand.decimal().is_some()
+            || (self.decimal_format(target).is_some()
+                && operand.constant == ConstantClass::Arithmetic)
+        {
+            info.constant = ConstantClass::Arithmetic;
+            self.convert_decimal(operand, target, info);
+            info.ice = info.integer.is_some()
+                && info.folding != ConstantFolding::Overflow
+                && (operand.ice
+                    || matches!(immediate.kind, ExpressionType::Constant(Constant::Float(_))));
+            return;
+        }
         // A floating value out of the integer's range folds to the value GCC
         // and Clang store for it, which is no integer constant expression.
         let mut overflow = false;
@@ -2193,11 +2232,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         self.types.complete_object(ty)
     }
 
-    /// Classifies integer and floating types as arithmetic types.
-    /// C99: §6.2.5 paragraph 18, p. 35; PDF p. 47.
+    /// Classifies integer and floating types as arithmetic types; the
+    /// decimal floating types are real floating types.
+    /// C99: §6.2.5 paragraph 18, p. 35; PDF p. 47. C23: §6.2.5 paragraph
+    /// 14, p. 40; PDF p. 53.
     pub(in crate::translation_phases::semantic_analysis) fn arithmetic(&self, ty: TypeId) -> bool {
         let ty = self.types.non_atomic(ty);
         self.integer_type(ty).is_some()
+            || matches!(self.types.nodes[ty.index], TypeKind::Decimal(_))
             || matches!(self.types.nodes[ty.index], TypeKind::Scalar(s) if s != Scalar::Void)
     }
 
@@ -2209,6 +2251,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 self.types.nodes[ty.index],
                 TypeKind::Scalar(s) if s.floating() && !s.complex()
             )
+            || self.decimal_format(ty).is_some()
     }
 
     /// Classifies arithmetic and pointer types as scalar types.
@@ -2647,6 +2690,25 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     ) -> TypeId {
         let lt = self.promote(left, lt);
         let rt = self.promote(right, rt);
+        // C23 §6.3.1.8p1: a decimal operand takes the wider decimal type,
+        // to which an integer operand converts.
+        match self.decimal_common(lt, rt) {
+            | Some(Ok(ty)) => {
+                self.convert(left.expression, ty, ConversionKind::Arithmetic);
+                self.convert(right.expression, ty, ConversionKind::Arithmetic);
+                return ty;
+            },
+            | Some(Err(other)) => {
+                self.error(
+                    SemanticErrorKind::MixedDecimalOperands(other),
+                    left.expression.source_vectors,
+                    None,
+                    None,
+                );
+                return self.types.unknown();
+            },
+            | None => {},
+        }
         // A bit-precise type takes part as an integer type, which `int`
         // stands for in choosing a floating type.
         let bit_int = |ty: TypeId| matches!(self.types.nodes[ty.index], TypeKind::BitInt { .. });

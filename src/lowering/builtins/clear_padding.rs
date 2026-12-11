@@ -332,7 +332,7 @@ impl<'s> Mask<'_, '_, 's> {
                 },
                 | _ => self.value(out, size)?,
             },
-            | TypeKind::Pointer(_) => self.value(out, size)?,
+            | TypeKind::Pointer(_) | TypeKind::Decimal(_) => self.value(out, size)?,
             | TypeKind::Nullptr =>
                 if self.gcc {
                     self.padding(out, size)?;

@@ -2550,6 +2550,20 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
                 floats::to_integer(value, 128, true).map(|bits| bits & component.mask())
             };
             let [real, imag] = match (info.floating(), integer) {
+                // A decimal value truncates, saturated as GCC folds it
+                // (C23 §6.3.1.4 paragraph 1, p. 47; PDF p. 60).
+                | _ if let Some(value) = info.decimal() => {
+                    let TypeKind::Scalar(scalar) =
+                        self.sema.types.kind(self.sema.types.non_atomic(ty))
+                    else {
+                        return Err(unsupported());
+                    };
+                    let part = types::scalar_repr(&self.sema.types, scalar.real_type())
+                        .map_err(|_| unsupported())?;
+                    let (width, signed) = integer_destination(part);
+                    let bits = value.saturated_integer(signed, width).0;
+                    [Some(bits & component.mask()), Some(0)]
+                },
                 | (Some(value), _) => [integer_part(&value.real), integer_part(&value.imag)],
                 | (None, Some(value)) => [Some(value.value.cast_unsigned()), Some(0)],
                 | (None, None) => [None, None],
@@ -2579,6 +2593,12 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
                 SemanticTranslationUnit::stored_binary128_bits(self.context, part, component)
             };
             let real = match (info.floating(), integer) {
+                // A decimal value converts to the real part with one
+                // rounding (C23 §6.3.1.7, p. 48; PDF p. 61).
+                | _ if let Some(value) = info.decimal() =>
+                    crate::translation_phases::semantic_analysis::decimal_float_bits(
+                        value, component,
+                    ),
                 | _ if let Some(value) = info.binary128() => binary128(value.real),
                 | (Some(value), _) => stored(value.real),
                 | (_, Some(value)) => self.sema.integer_float_bits(value, component),
@@ -2602,11 +2622,33 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
             }
             return Ok(());
         }
+        // C23 §6.3.1.4-§6.3.1.5: a decimal object holds the constant's
+        // value converted to its format, and a decimal constant converts to
+        // a binary floating object with one rounding.
+        if let Repr::Decimal { .. } = representation {
+            let TypeKind::Decimal(format) = self.sema.types.kind(self.sema.types.non_atomic(ty))
+            else {
+                return Err(unsupported());
+            };
+            let value = crate::translation_phases::semantic_analysis::decimal_constant(
+                info,
+                format,
+                self.sema.types.nodes,
+            )
+            .ok_or_else(unsupported)?;
+            let target = bytes.get_mut(start..start + size).ok_or_else(unsupported)?;
+            for (byte, bits) in target.iter_mut().zip(floats::bytes(value.bits, size)) {
+                *byte = bits;
+            }
+            return Ok(());
+        }
         if let Repr::Float { ty: float } = representation {
             // A value of another format converts as by assignment
             // (§6.7.8p11), which quiets a signaling NaN.
             let context = self.context;
             let bits = match (info.floating(), integer) {
+                | _ if let Some(value) = info.decimal() =>
+                    crate::translation_phases::semantic_analysis::decimal_float_bits(value, float),
                 | _ if let Some(folded) = info.binary128() =>
                     SemanticTranslationUnit::stored_binary128_bits(context, folded.real, float),
                 | (Some(folded), _) =>
@@ -2630,6 +2672,16 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
             } else {
                 value.value
             })
+        } else if let Some(folded) = info.decimal()
+            && matches!(representation, Repr::Int { .. } | Repr::Bool)
+        {
+            if representation == Repr::Bool {
+                Some(i128::from(!folded.is_zero()))
+            } else {
+                // GCC saturates a value out of the integer's range.
+                let (width, signed) = integer_destination(representation);
+                Some(folded.saturated_integer(signed, width).0.cast_signed())
+            }
         } else if let Some(folded) = info.binary128()
             && matches!(representation, Repr::Int { .. } | Repr::Bool)
         {
