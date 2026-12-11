@@ -248,17 +248,31 @@ int main(void) {
             ("int argc", "argc + 6"),
             ("int argc, char **argv", "argc + !argv[1] + !*argv[0] + 4"),
             ("int argc, char *argv[]", "argc + !argv[1] + 5"),
-            ("const int argc, const char **const argv", "argc + !argv[1] + 5"),
+            (
+                "const int argc, const char **const argv",
+                "argc + !argv[1] + 5",
+            ),
             ("int argc, char *const *argv", "argc + !argv[1] + 5"),
-            ("int argc, char **argv, char **envp", "argc + !argv[1] + !envp[0] + 4"),
-            ("int argc, char **argv, const char *const envp[]", "argc + !envp[0] + 5"),
+            (
+                "int argc, char **argv, char **envp",
+                "argc + !argv[1] + !envp[0] + 4",
+            ),
+            (
+                "int argc, char **argv, const char *const envp[]",
+                "argc + !envp[0] + 5",
+            ),
         ] {
             let source = format!("int main({parameters}) {{ return {status}; }}\n");
             let result = bcc(&source, &["--compiler-identity=gcc", "--interpret"]);
-            assert_eq!(result.status.code(), Some(7), "{source}{}", text(&result.stderr));
+            assert_eq!(
+                result.status.code(),
+                Some(7),
+                "{source}{}",
+                text(&result.stderr)
+            );
         }
-        let old_style = "int main(argc, argv) int argc; char **argv; { return argc + !argv[1] + \
-                         5; }\n";
+        let old_style =
+            "int main(argc, argv) int argc; char **argv; { return argc + !argv[1] + 5; }\n";
         let result = bcc(old_style, &["--interpret"]);
         assert_eq!(result.status.code(), Some(7), "{}", text(&result.stderr));
         for parameters in [

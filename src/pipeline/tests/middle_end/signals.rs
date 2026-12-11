@@ -46,8 +46,8 @@ fn ends_within(
                 limits,
                 interpreter::MainParameters::Signature,
             )
-                .map(|outcome| outcome.termination)
-                .map_err(|trap: Trap| trap.display_in(module).to_string());
+            .map(|outcome| outcome.termination)
+            .map_err(|trap: Trap| trap.display_in(module).to_string());
             (ended, String::from_utf8(host.output().to_vec()).unwrap())
         })
     });

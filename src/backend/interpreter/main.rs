@@ -47,8 +47,7 @@ impl Machine<'_, '_, '_> {
         let count = match declared {
             | MainParameters::Signature if params.is_empty() => 0,
             | MainParameters::Signature if params == [Type::I32, Type::Ptr] => 2,
-            | MainParameters::Declared(Some(count)) if count == params.len() && count <= 3 =>
-                count,
+            | MainParameters::Declared(Some(count)) if count == params.len() && count <= 3 => count,
             | MainParameters::Signature | MainParameters::Declared(_) =>
                 return Err(Trap::BadEntry(EntryError::Arguments)),
         };

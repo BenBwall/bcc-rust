@@ -201,11 +201,14 @@ impl SemanticTranslationUnit<'_> {
                 if matches!(node(pointer), TypeKind::Pointer(target)
                     if node(target) == TypeKind::Scalar(Scalar::Char)))
         };
-        let fits = parameters.iter().enumerate().all(|(position, &parameter)| match position {
-            | 0 => node(parameter) == TypeKind::Scalar(Scalar::Int),
-            | 1 | 2 => argument_array(parameter),
-            | _ => false,
-        });
+        let fits = parameters
+            .iter()
+            .enumerate()
+            .all(|(position, &parameter)| match position {
+                | 0 => node(parameter) == TypeKind::Scalar(Scalar::Int),
+                | 1 | 2 => argument_array(parameter),
+                | _ => false,
+            });
         fits.then_some(parameters.len())
     }
 }
