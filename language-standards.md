@@ -1196,7 +1196,10 @@ goto labels; file assembly and declarator assembly labels have explicit AST
 variants. Semantic analysis checks statement-level assembly (constraints,
 operand lvalues and constants, clobbers, template references and goto
 labels) and retains it for lowering; see
-[middle-end.md](middle-end.md#gnu-inline-assembly-2026-10-26). A declarator
+[middle-end.md](middle-end.md#gnu-inline-assembly-2026-10-26). A known
+difference: GCC accepts an empty input constraint (`"" (x)`), and GCC and
+Clang an empty alternative in one (`",r"`, `"=r,"`); bcc refuses both under
+either identity. A declarator
 assembly label on a `register` automatic object makes a GNU local register
 variable under both identities, as in GCC and Clang: an ordinary object that a
 general-register `asm` operand places in the named register. The same label on
