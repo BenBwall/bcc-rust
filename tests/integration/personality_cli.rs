@@ -4000,11 +4000,19 @@ mod tests {
         let directory = Directory::new();
         for (source, standards, gcc, clang) in table.iter().copied() {
             directory.write("c.c", &format!("{source}\n"));
+            // bcc has the decimal types only on the Linux targets, and
+            // refuses them on the host's own target elsewhere; GCC has them
+            // on MinGW too, where bcc has not verified its conventions.
+            let target: &[&str] = if source.contains("_Decimal") {
+                &["--target=x86_64-unknown-linux-gnu"]
+            } else {
+                &[]
+            };
             for standard in standards {
                 let option = format!("-std={standard}");
                 for (mode, expected) in [("--gcc-mode", gcc), ("--clang-mode", clang)] {
-                    let output =
-                        directory.bcc(mode, &[&option, "-pedantic", "-fsyntax-only", "c.c"]);
+                    let flags = [option.as_str(), "-pedantic", "-fsyntax-only", "c.c"];
+                    let output = directory.bcc(mode, &[target, &flags].concat());
                     let text = stderr(&output);
                     let answer = if !output.status.success() {
                         Refuses
