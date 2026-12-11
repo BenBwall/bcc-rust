@@ -280,6 +280,12 @@ pub(crate) struct Context<'tu> {
     suppressed_errors: usize,
     /// Error-severity diagnostics already taken from `pending_errors`.
     drained_errors: usize,
+    /// Counts each change to a queued diagnostic that can change
+    /// [`Self::error_count`]: one leaving the queue or being suppressed.
+    queue_edits: u64,
+    /// How far [`Self::error_count`] has counted the pending errors, valid
+    /// while `queue_edits` has not moved since.
+    error_tally: std::cell::Cell<diagnostics::ErrorTally>,
     /// How many leading pending errors no longer refer to the preprocessor
     /// arena, so compaction relocates each error's provenance only once.
     relocated_errors: usize,

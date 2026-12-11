@@ -307,6 +307,45 @@ mod tests {
         }
     }
 
+    /// Under Clang's rules semantic analysis asks after each function
+    /// whether the unit has an error, which counted every diagnostic queued
+    /// so far, warnings included, so a unit of warned-about functions cost
+    /// the product of the two: with one `-Wempty-body` warning in each of
+    /// 25,000 functions, 58 s, against 4.5 s now, and 225 s against 9.4 s
+    /// for 50,000. As for the switch lookup, the check is relative: 20,000
+    /// such functions with their warnings against the same with `-w`, back
+    /// to back. In a debug build that took 17 times as long with the
+    /// quadratic count (28 s against 1.6 s) and 1.4 times as long now (2.4 s
+    /// against 1.8 s), the warnings taking their printing; the bound is six
+    /// times, in either of two tries.
+    #[test]
+    fn many_warnings_stay_linear() {
+        let count = 20_000;
+        let mut source = String::new();
+        for index in 0..count {
+            writeln!(source, "void f{index}(int n) {{ switch (n); }}").unwrap();
+        }
+        let budget = Budget {
+            megabytes: 1000,
+            seconds:   60,
+        };
+        let warned = ["--compiler-identity=clang", "-fsyntax-only"];
+        let quiet = ["--compiler-identity=clang", "-fsyntax-only", "-w"];
+        let mut times = Vec::new();
+        for _ in 0..2 {
+            let reference = run_within(&source, &quiet, false, budget);
+            let measured = run_within(&source, &warned, false, budget);
+            if measured < reference * 6 {
+                break;
+            }
+            times.push((measured, reference));
+        }
+        assert!(
+            times.len() < 2,
+            "{count} functions with a warning each against the same with -w took {times:?}"
+        );
+    }
+
     /// Each comment GCC takes for a `fallthrough` statement looked for the
     /// next token from where it is, so a run of them cost the square of
     /// its length: 2 s for 40,000 lines of `/* FALLTHRU */`.

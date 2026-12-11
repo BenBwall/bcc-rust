@@ -637,6 +637,14 @@ impl<'a, T> ArenaQueue<'a, T> {
         self.iter_mut_from(0)
     }
 
+    /// The items after the first `skip`, without walking those.
+    pub(crate) fn iter_from(&self, skip: usize) -> impl DoubleEndedIterator<Item = &T> {
+        let start = self.read + skip.min(self.len());
+        self.data[start..]
+            .iter()
+            .map(|item| item.as_ref().expect("unread queue item"))
+    }
+
     /// Starts at an unread suffix without walking already-processed entries.
     pub(crate) fn iter_mut_from(&mut self, skip: usize) -> impl DoubleEndedIterator<Item = &mut T> {
         let start = self.read + skip.min(self.len());
