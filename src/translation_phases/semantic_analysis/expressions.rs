@@ -399,12 +399,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 if self.unused.values && operator == BinaryOperator::Comma {
                     self.check_comma_left(left_expression, e);
                 }
-                info = self.type_binary(
-                    e,
-                    operator,
-                    self.expression_info(left_expression),
-                    self.expression_info(right_expression),
-                );
+                let left = self.expression_info(left_expression);
+                let right = self.expression_info(right_expression);
+                // GNU: bcc refuses some operators of a hardbool operand.
+                info = match self.hardbool_operation(e, operator, left, right) {
+                    | Some(refused) => refused,
+                    | None => self.type_binary(e, operator, left, right),
+                };
                 self.check_operator_warnings(e, operator, left_expression, right_expression);
             },
             | E::Conditional(c) | E::OmittedConditional(c) => {

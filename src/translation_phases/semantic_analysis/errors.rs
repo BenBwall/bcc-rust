@@ -989,6 +989,10 @@ pub(crate) enum SemanticErrorKind {
     /// Vectors".
     /// <https://clang.llvm.org/docs/LanguageExtensions.html#vectors-and-extended-vectors>
     InvalidVectorAttribute,
+    /// [`Self::InvalidVectorAttribute`] for an element type GCC's vectors
+    /// do not take, which GCC words apart ("invalid vector type for
+    /// attribute `vector_size`").
+    InvalidVectorElement,
     InvalidAlignmentAttribute,
     InvalidStandardAlignment,
     /// An alignment request above the 2^28 bytes GCC accepts, under GCC's
@@ -1112,6 +1116,11 @@ pub(crate) enum SemanticErrorKind {
     /// C23 `constexpr` object and compound literal constraints.
     /// C23 (N3220): §6.7.2 paragraphs 2-6, p. 99; PDF p. 112.
     InvalidConstexpr(ConstexprFault),
+    /// GCC's `hardbool` attribute misapplied, or an operation on a value
+    /// of a hardbool type that bcc refuses. GNU extension: GCC manual,
+    /// "Common Type Attributes", `hardbool`.
+    /// <https://gcc.gnu.org/onlinedocs/gcc/Common-Type-Attributes.html>
+    Hardbool(HardboolFault),
     /// The rules of x86 `interrupt` and `no_caller_saved_registers`, in each
     /// compiler's words.
     /// GNU extension: GCC manual, "x86 Function Attributes".
@@ -1322,7 +1331,8 @@ impl SemanticErrorKind {
             | Self::UnsupportedBFloat16 => "unsupported floating type",
             | Self::ComplexBFloat16 | Self::ComplexFp16 => "invalid complex type",
             | Self::Fp16Parameter | Self::Fp16Return => "storage-only floating type",
-            | Self::InvalidVectorAttribute => "invalid vector size or element type",
+            | Self::InvalidVectorAttribute | Self::InvalidVectorElement =>
+                "invalid vector size or element type",
             | Self::InvalidAlignmentAttribute => "alignment must be a power-of-two constant",
             | Self::InvalidStandardAlignment => "invalid alignment specifier",
             | Self::ExcessiveAlignment => "requested alignment exceeds maximum 268435456",
@@ -1353,6 +1363,7 @@ impl SemanticErrorKind {
             | Self::InvalidAsm(fault) => fault.label(),
             | Self::InvalidInference(fault) => fault.label(),
             | Self::InvalidConstexpr(fault) => fault.label(),
+            | Self::Hardbool(fault) => fault.label(),
             | Self::InvalidMachineEntry(fault) => fault.label(),
             | Self::ExcessiveRegsave(_) => "saves every register the callee may change",
             | Self::CallAttribute | Self::CallAttributeWarning => "function attribute diagnostic",
@@ -1539,6 +1550,8 @@ impl SemanticErrorKind {
             | Self::ClReturnFlow { .. } => "control reaches the end of the function",
             | Self::ValueWarning(crate::configuration::DiagnosticGroup::Assume) =>
                 "this operand is never evaluated",
+            | Self::ValueWarning(crate::configuration::DiagnosticGroup::GccAttributes) =>
+                "this pattern changes in the conversion",
             | Self::ValueWarning(_) => "this value is not what it seems",
             | Self::Uninitialized(_) => "this may read an indeterminate value",
             | Self::TypeLimits(_) => "the types decide this comparison",
@@ -2151,7 +2164,7 @@ impl SemanticErrorKind {
                 "C23 §6.3.1.8p1: if one operand has decimal floating type, the other shall not \
                  have standard floating, complex, or imaginary type; convert one with a cast",
             ),
-            | Self::InvalidVectorAttribute => (
+            | Self::InvalidVectorAttribute | Self::InvalidVectorElement => (
                 "invalid vector attribute",
                 "GCC Vector Extensions: vector_size requires an integer or real floating element \
                  and a positive multiple of its size",
@@ -2286,6 +2299,7 @@ impl SemanticErrorKind {
             | Self::InvalidAsm(fault) => fault.explanation(),
             | Self::InvalidInference(fault) => fault.explanation(),
             | Self::InvalidConstexpr(fault) => fault.explanation(),
+            | Self::Hardbool(fault) => fault.explanation(),
             | Self::InvalidMachineEntry(fault) => fault.explanation(),
             | Self::ExcessiveRegsave(true) => (
                 "interrupt service routine should only call a function with attribute \
@@ -2425,6 +2439,11 @@ impl SemanticErrorKind {
                 "MSVC extension: Microsoft Learn, \"__assume\", and Clang's \
                  `__builtin_assume`: an assumption is never evaluated, so one with side \
                  effects promises nothing",
+            ),
+            | Self::ValueWarning(crate::configuration::DiagnosticGroup::GccAttributes) => (
+                "`hardbool` pattern changed by conversion",
+                "GCC hardbool: each pattern is converted to the type that holds it, the \
+                 attribute's integer type or a narrower bit-field's",
             ),
             | Self::ValueWarning(_) => (
                 "constant changed by conversion",
@@ -3609,6 +3628,23 @@ impl SemanticError {
             // written.
             | (F::Gcc, SemanticErrorKind::UselessGccAlignment) =>
                 return Some(("useless '_Alignas' in empty declaration", None)),
+            | (F::Gcc, SemanticErrorKind::InvalidVectorElement) =>
+                return Some(("invalid vector type for attribute 'vector_size'", None)),
+            // GCC's `hardbool` diagnostics are in its words already; GCC
+            // quotes with apostrophes where bcc's own format uses backticks.
+            | (F::Gcc, SemanticErrorKind::Hardbool(_)) => {
+                let text = if self.name.is_some() {
+                    name
+                } else {
+                    self.kind.explanation().0
+                };
+                let mut quoted =
+                    crate::util::bump::ArenaString::with_capacity_in(text.len(), arena);
+                for character in text.chars() {
+                    quoted.push(if character == '`' { '\'' } else { character });
+                }
+                return Some((quoted.into_str(), None));
+            },
             | (F::Clang, SemanticErrorKind::UselessAlignment) =>
                 return Some((
                     format_in!(arena, "'{name}' attribute ignored"),
@@ -4105,6 +4141,7 @@ impl ToDiagnostic for SemanticError {
                 | SemanticErrorKind::FallthroughPlacement
                 | SemanticErrorKind::TargetAttribute(_)
                 | SemanticErrorKind::InvalidTargetAttribute
+                | SemanticErrorKind::Hardbool(HardboolFault::Values | HardboolFault::Incompatible)
         ) {
             self.name.map_or(message, |name| {
                 arena.alloc_str(context.string_cache.at(name))
@@ -4607,6 +4644,126 @@ impl MachineEntryFault {
                 "sorry, unimplemented: SSE instructions aren't allowed in a function with the \
                  'no_caller_saved_registers' attribute",
                 ENTRY,
+            ),
+        }
+    }
+}
+
+/// What is wrong with a GCC `hardbool` attribute, or with an operation on
+/// a value of a hardbool type (`attributes/hardbool.rs`).
+/// GNU extension: GCC manual, "Common Type Attributes", `hardbool`.
+/// <https://gcc.gnu.org/onlinedocs/gcc/Common-Type-Attributes.html>
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HardboolFault {
+    /// The attribute on a type other than a plain integer type.
+    Type,
+    /// Two patterns that are one in the type; the diagnostic's name holds
+    /// GCC's message, which names the type.
+    Values,
+    /// More than two arguments.
+    ArgumentCount,
+    /// An argument that is not an integer constant expression, on which
+    /// GCC 14 crashes.
+    Argument,
+    /// A pattern given in another type that names a type of its own with
+    /// which no conversion from the hardbool type is checked: a pointer or
+    /// an aggregate assigned, initialized, passed or returned. The name
+    /// holds GCC's message.
+    Incompatible,
+    /// An array subscript of a hardbool type, which GCC 14 takes as the
+    /// stored pattern, unchecked, rather than the boolean value.
+    Subscript,
+    /// A hardbool parameter of an old-style function definition: a caller
+    /// passes the argument promoted to `int`, whose bits GCC 14 reads as
+    /// the parameter's pattern without converting it.
+    OldStyleParameter,
+    /// `__typeof__` of a hardbool bit-field, which GCC refuses for every
+    /// bit-field ("'typeof' applied to a bit-field").
+    TypeofBitField,
+    /// An atomic builtin (`__atomic_*`, `__sync_*`, `__c11_atomic_*`, and so
+    /// the `<stdatomic.h>` macros) on a hardbool object: GCC 14 works on the
+    /// pattern there, and its results skip the check and the conversion
+    /// to `_Bool` that a read makes.
+    Atomic,
+    /// `++`, `--` or a compound assignment of a hardbool object, which
+    /// GCC 14 computes on the stored pattern rather than on the boolean
+    /// value: `++` adds the true pattern to the stored one, and `|=`
+    /// stores whether the stored pattern or-ed with the operand is
+    /// nonzero, so the result is often no pattern of the type at all.
+    Update,
+}
+
+impl HardboolFault {
+    /// The short label of the diagnostic.
+    pub(super) const fn label(self) -> &'static str {
+        match self {
+            | Self::Type => "not an integer type",
+            | Self::Values => "the same pattern for `false` and `true`",
+            | Self::ArgumentCount => "at most two arguments",
+            | Self::Argument => "not an integer constant expression",
+            | Self::Incompatible => "incompatible type",
+            | Self::Update => "update of a hardbool object",
+            | Self::Subscript => "hardbool subscript",
+            | Self::Atomic => "atomic builtin on a hardbool object",
+            | Self::TypeofBitField => "a bit-field",
+            | Self::OldStyleParameter => "hardbool parameter of an old-style definition",
+        }
+    }
+
+    /// The message and note of the diagnostic.
+    pub(super) const fn explanation(self) -> (&'static str, &'static str) {
+        const NOTE: &str = "GCC hardbool takes an integer type and at most two integer constant \
+                            expressions, the patterns that stand for `false` and `true`";
+        match self {
+            | Self::Type => (
+                "`hardbool` attribute only supported on integral types",
+                NOTE,
+            ),
+            | Self::Values => (
+                "`hardbool` attribute requires different values for `false` and `true`",
+                NOTE,
+            ),
+            | Self::ArgumentCount => (
+                "wrong number of arguments specified for `hardbool` attribute",
+                NOTE,
+            ),
+            | Self::Argument => (
+                "`hardbool` attribute argument is not an integer constant",
+                "GCC hardbool takes integer constant expressions as the patterns that stand for \
+                 `false` and `true`; GCC 14 fails on any other argument",
+            ),
+            | Self::Incompatible => (
+                "incompatible types in conversion to a hardbool type",
+                "GCC hardbool: a value converts to a hardbool type as to `_Bool`, except that a \
+                 pointer or an aggregate converts only by a cast",
+            ),
+            | Self::TypeofBitField => (
+                "`typeof` applied to a bit-field",
+                "GCC gives a bit-field a type of its own width, which no declaration can name",
+            ),
+            | Self::Atomic => (
+                "an atomic builtin on a hardbool object is not supported",
+                "GCC hardbool: GCC 14's atomic builtins and <stdatomic.h> macros work on the \
+                 stored pattern, and their results skip the check and conversion a read makes; \
+                 read and assign the `_Atomic` object itself instead",
+            ),
+            | Self::Subscript => (
+                "an array subscript of a hardbool type is not supported",
+                "GCC hardbool: GCC 14 indexes with the stored pattern, unchecked, rather than the \
+                 boolean value; convert the subscript, as in `a[(int)b]`",
+            ),
+            | Self::OldStyleParameter => (
+                "a hardbool parameter of an old-style function definition is not supported",
+                "GCC hardbool: a caller passes the argument promoted to `int`, whose bits GCC 14 \
+                 reads as the parameter's pattern without converting it; declare the function \
+                 with a prototype",
+            ),
+            | Self::Update => (
+                "increment, decrement and compound assignment of a hardbool object are not \
+                 supported",
+                "GCC hardbool: GCC 14 computes these on the stored pattern rather than on the \
+                 boolean value, which often stores no pattern of the type; assign the boolean \
+                 result instead, as in `b = b || c`",
             ),
         }
     }

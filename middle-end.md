@@ -668,7 +668,9 @@ makes them sound.
 GCC's reverse scalar storage order is lowered too, never an IR concept
 ("GCC scalar storage order" below): the IR has one byte order, the target's,
 and a scalar stored the other way is a load or store of an integer of its
-size with a `bswap` beside it.
+size with a `bswap` beside it. So is GCC's `hardbool` ("GCC hardbool types"
+below): its value is an integer pattern, and checks and selects beside its
+loads and stores convert it.
 
 ### Module
 
@@ -4940,3 +4942,30 @@ carriers and every back end passes them as GCC does. An ABI test links
 gcc-compiled and bcc-compiled halves of a program that pass decimal values,
 records holding them (in SSE registers, mixed with `float`, and in memory)
 and variadic decimal arguments both ways, on the LLVM and native back ends.
+
+## GCC hardbool types (2026-12-12)
+
+A value of a GCC `hardbool` type (`semantic-analysis.md`, "GCC hardbool
+types") is lowered as the integer pattern of its compatible integer type
+(`Repr::Int`), which is what its object stores (`lowering/hardbool.rs`):
+
+- **Reads.** Semantic analysis converts every hardbool operand's value to
+  `_Bool`, and every reader that reads a place itself (GNU `?:`, a C2y
+  selection header object, a variable length array's bound, a member of a
+  structure value) goes through `hardbool_truth` too. The conversion compares the pattern with the type's true and
+  false patterns (`icmp eq`), traps when neither matches (`trap_if`: a
+  branch to a block of its own that holds `trap` and ends `unreachable`),
+  and yields the comparison with the true pattern as a truth. A bit-field
+  read compares with the patterns cut to the field's width and extended as
+  the read extends it. The load itself carries no range assumption, so no
+  pass deduces a value before the check.
+- **Writes.** A conversion to a hardbool type takes its operand's truth and
+  selects the true or false pattern (`select`, or a constant for a constant
+  truth); a bit-field store keeps the low bits as for any integer. A folded
+  constant of a hardbool type is its truth, which lowering, static
+  initializers and `initializers/bss.rs` turn into the pattern.
+- **Optimizer.** The check is ordinary IR: `trap` has an effect no pass
+  removes, and the compare-and-branch folds only when the pattern is known,
+  as after a store of a selected pattern. `--emit=ir --opt=bcc` keeps the
+  trap of a function that reads a hardbool object through a pointer
+  (`tests/integration/hardbool.rs`).

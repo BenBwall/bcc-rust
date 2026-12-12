@@ -551,6 +551,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     TypeKind::Tag(id)
                         if gcc && self.types.tags[id].kind == super::TagKind::Enum
                             && self.types.tags[id].complete.get()
+                            // GCC's `hardbool` type is no vector element.
+                            && self.types.tags[id].hardbool.get().is_none()
                 ) || matches!(
                     self.types.nodes[ty.index],
                     TypeKind::Scalar(
@@ -588,12 +590,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     })
                 })
             {
-                self.error(
-                    SemanticErrorKind::InvalidVectorAttribute,
-                    a.source_vectors,
-                    None,
-                    None,
-                );
+                let kind = if valid_element || !gcc {
+                    SemanticErrorKind::InvalidVectorAttribute
+                } else {
+                    SemanticErrorKind::InvalidVectorElement
+                };
+                self.error(kind, a.source_vectors, None, None);
                 return self.types.unknown();
             }
             if let (Some(size), Some(layout)) = (size, layout) {

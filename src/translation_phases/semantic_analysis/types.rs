@@ -698,6 +698,13 @@ impl<'tu, 's> TypeInterner<'tu, 's> {
         qualifiers
     }
 
+    /// The representations of `ty` if it is a GCC `hardbool` type, atomic
+    /// or not.
+    /// GNU extension: GCC manual, "Common Type Attributes", `hardbool`.
+    pub(crate) fn hardbool(&self, ty: TypeId) -> Option<Hardbool> {
+        hardbool_of(&self.nodes, &self.tags, ty)
+    }
+
     /// Removes atomicity as required by lvalue value conversion.
     /// C11: §6.3.2.1 paragraph 2, p. 54; PDF p. 72.
     pub(crate) fn non_atomic(&self, ty: TypeId) -> TypeId {
@@ -1020,6 +1027,12 @@ pub(crate) struct Tag<'tu> {
     /// GNU extension: GCC manual, "Common Type Attributes".
     /// <https://gcc.gnu.org/onlinedocs/gcc/Common-Type-Attributes.html>
     pub(crate) reverse_storage:      Cell<bool>,
+    /// GCC's `hardbool`: this enumeration is a boolean type whose `false`
+    /// and `true` are stored as these patterns of its compatible integer
+    /// type (`attributes/hardbool.rs`). Set when the type is made.
+    /// GNU extension: GCC manual, "Common Type Attributes".
+    /// <https://gcc.gnu.org/onlinedocs/gcc/Common-Type-Attributes.html>
+    pub(crate) hardbool:             Cell<Option<&'tu Hardbool>>,
     /// Pragma maximum member alignment retained by sema; 0 selects default.
     /// C99: §6.10.6p1, p. 159; PDF p. 171; GCC/MSVC extension.
     pub(crate) max_member_alignment: Cell<u32>,
@@ -1033,6 +1046,65 @@ pub(crate) struct Tag<'tu> {
     /// semantic analysis does not otherwise model; two fixed enumerations
     /// of one tag compare by it.
     pub(crate) underlying:           Cell<Option<TypeId>>,
+}
+
+/// The representations of GCC's `hardbool` type: the two patterns of the
+/// type's compatible integer type that stand for `false` and `true`, each
+/// extended from that type's width by its signedness. Any other pattern is
+/// no value of the type: reading it traps, as GCC's `__builtin_trap` does.
+/// A bit-field holds the patterns cut to its width ([`Self::in_width`]).
+/// GNU extension: GCC manual, "Common Type Attributes", `hardbool`.
+/// <https://gcc.gnu.org/onlinedocs/gcc/Common-Type-Attributes.html>
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Hardbool {
+    pub(crate) false_value: i128,
+    pub(crate) true_value:  i128,
+}
+
+impl Hardbool {
+    /// The patterns a bit-field of `width` bits holds, each extended from
+    /// that width by `signed`, as reading the bit-field extends it; GCC
+    /// gives the bit-field a hardbool type of its own of that precision.
+    pub(crate) const fn in_width(self, width: u32, signed: bool) -> Self {
+        Self {
+            false_value: extend(self.false_value, width, signed),
+            true_value:  extend(self.true_value, width, signed),
+        }
+    }
+
+    /// The pattern standing for `truth`.
+    pub(crate) const fn pattern(self, truth: bool) -> i128 {
+        if truth {
+            self.true_value
+        } else {
+            self.false_value
+        }
+    }
+}
+
+/// `value` cut to its low `width` bits and extended again by `signed`.
+pub(crate) const fn extend(value: i128, width: u32, signed: bool) -> i128 {
+    if width >= 128 {
+        return value;
+    }
+    let shift = 128 - width;
+    if signed {
+        (value << shift) >> shift
+    } else {
+        ((value.cast_unsigned() << shift) >> shift).cast_signed()
+    }
+}
+
+/// The hardbool representation of `ty`, through atomicity.
+fn hardbool_of(nodes: &[TypeKind<'_>], tags: &[&Tag<'_>], ty: TypeId) -> Option<Hardbool> {
+    let ty = match nodes[ty.index] {
+        | TypeKind::Atomic(value) => value,
+        | _ => ty,
+    };
+    match nodes[ty.index] {
+        | TypeKind::Tag(id) => tags[id].hardbool.get().copied(),
+        | _ => None,
+    }
 }
 
 /// GNU extension: the layout of a structure or union with a member of
@@ -1522,6 +1594,13 @@ impl<'tu> Types<'tu> {
             | TypeKind::Tag(id) => Some(self.tags[id]),
             | _ => None,
         }
+    }
+
+    /// The representations of `ty` if it is a GCC `hardbool` type, atomic
+    /// or not.
+    /// GNU extension: GCC manual, "Common Type Attributes", `hardbool`.
+    pub(crate) fn hardbool(&self, ty: TypeId) -> Option<Hardbool> {
+        hardbool_of(self.nodes, self.tags, ty)
     }
 
     /// Removes atomicity, keeping the qualifiers of `ty`, as lvalue

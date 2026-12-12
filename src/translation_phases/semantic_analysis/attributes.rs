@@ -30,6 +30,7 @@
 //! - `layout.rs` retains packing, alignment and scalar machine modes;
 //! - `storage_order.rs` applies GCC's `scalar_storage_order` under its
 //!   identity;
+//! - `hardbool.rs` makes GCC's `hardbool` types under its identity;
 //! - `transparent.rs` makes qualifying unions transparent.
 //! - `mangling.rs` gives overloads their stable semantic Itanium identities;
 //! - `abi_names.rs` assigns emitted names at first reachable use;
@@ -52,6 +53,7 @@ mod entities;
 mod formats;
 mod function_target;
 mod functions;
+mod hardbool;
 mod jumps;
 mod layout;
 mod machine_entry;
@@ -129,6 +131,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 // Clang's catalog lacks (`storage_order.rs`).
                 if self.is_storage_order(specifier.syntax, attribute) {
                     self.check_storage_order(attribute);
+                    continue;
+                }
+                // GCC's identity knows `hardbool` too, which type
+                // construction applies and checks (`hardbool.rs`).
+                if self.is_hardbool(specifier.syntax, attribute) {
                     continue;
                 }
                 let spelling = match attribute.namespace {

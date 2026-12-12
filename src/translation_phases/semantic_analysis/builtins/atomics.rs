@@ -145,6 +145,23 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             );
             return Self::expression_result(e, self.types.unknown());
         };
+        // GNU: bcc refuses an atomic builtin on a hardbool object, which
+        // GCC 14 operates on as its pattern, inconsistently with its reads.
+        if self.types.hardbool(object).is_some()
+            || args.iter().skip(1).any(|&argument| {
+                let ty = self.expression_info(argument).ty;
+                self.pointer_target(ty)
+                    .is_some_and(|target| self.types.hardbool(target).is_some())
+            })
+        {
+            self.error(
+                SemanticErrorKind::Hardbool(super::super::errors::HardboolFault::Atomic),
+                args[0].source_vectors,
+                None,
+                None,
+            );
+            return Self::expression_result(e, self.types.unknown());
+        }
         let atomic = matches!(self.types.nodes[object.index], TypeKind::Atomic(_));
         let value = self.types.non_atomic(object).unqualified();
         let integer = self.integer_type(value).is_some();

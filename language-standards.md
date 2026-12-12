@@ -3303,6 +3303,7 @@ Implemented meanings, with Clang's applicability diagnostics:
 | Supported | `dllimport` and `dllexport`: Clang's diagnostics, `__imp_name` references, export directives, and inline-body retention with COMDAT linkage |
 | Accepted, nothing to honor | hints, diagnostics and optimization promises: `access`, `alloc_align`, `alloc_size`, `artificial`, `assume`, `assume_aligned`, `cold`, `const`, `counted_by`, `deprecated`, `designated_init`, `fallthrough`, `flag_enum`, `flatten`, `format`, `format_arg`, `hot`, `leaf`, `malloc`, `maybe_unused`, `may_alias` (no type-based alias analysis), `musttail`, `no_*` instrumentation and sanitizer controls (`no_sanitize` and its spellings keep a function out of the sanitizers bcc has), `noclone`, `nocommon`, `nonstring`, `noreturn` (its only effect is on which code counts as emitted; see `semantic-analysis.md`), `nothrow`, `optimize`, `pure`, `retain`, `returns_nonnull` (which `-fsanitize=returns-nonnull-attribute` checks), `sentinel`, `simd`, `tls_model`, `unused`, `warn_unused_result`, the thread-safety capability attributes, and the C23 standard attributes; see the catalog for the full list |
 | GCC identity only | `scalar_storage_order` on a structure or union definition, with `#pragma scalar_storage_order` and `-fsso-struct`: implemented ("Scalar storage order" below); a typedef that changes a record's order is refused; ignored with a warning elsewhere; unknown under the other identities |
+| GCC identity only | `hardbool`, `hardbool (false)`, `hardbool (false, true)` on an integer type: implemented as GCC 14 has it ("GCC hardbool types" below); `++`, `--`, compound assignment, subscripts and atomic builtins of such an object, and such a parameter of an old-style definition, are refused; unknown under the other identities |
 | Unknown (warning, as in bundled Clang) | every other name, including GCC-only `noinit`, `symver` and `persistent`, MSVC `restrict`, `uuid`, `allocate` and `align` through MinGW's `__declspec` macro, a name in the other vendor scope, and target-specific names on other targets |
 
 An x86 `interrupt` function is a handler the processor enters: its first
@@ -3617,6 +3618,119 @@ Where bcc differs from GCC:
 - A `_BitInt` of more than 128 bits, a bit-field under
   `-fstrict-volatile-bitfields`, and a packed bit-field that touches
   seventeen bytes are refused by lowering in a reverse record.
+
+### GCC hardbool types (2026-12-12)
+
+GCC 14's `hardbool` type attribute (GCC manual, "Common Type Attributes") is
+implemented under the GCC identity, in every language mode; the other
+identities keep the unknown-attribute warning, as Clang has no such
+attribute. The rules below were verified against GCC 14.2's `cc1`, by running
+the programs it compiles (assembled and linked by the host GCC) at `-O0` and
+`-O2` and by reading its assembly; `tests/fixtures/programs/hardbool.c`
+holds most of them.
+
+- **The type.** On an integer type (`char`, the signed and unsigned
+  standard types and `__int128`, qualified or `_Atomic`), through a typedef
+  or directly, the attribute makes a distinct type of that size, alignment
+  and signedness, compatible with the integer type but not with another
+  hardbool type, whose `false` and `true` are stored as the given patterns:
+  by default `0`, and the bitwise negation of the false pattern in the
+  integer type. Wherever a declaration writes it (among the specifiers,
+  after the declarator, on a member or a parameter, or in a type name), it
+  applies to the type the declaration declares, so on a pointer, array or
+  function declarator it is an error. `_Bool`, an enumeration, a hardbool
+  type, `_BitInt`, floating, complex and record types are errors too ("only
+  supported on integral types"), as are more than two arguments and two
+  patterns that are one in the integer type; on a structure, union or
+  enumeration specifier (before the tag or after the body) too. An argument
+  is any integer constant expression, of any width, `_BitInt` included; its
+  low bits give the pattern. Converted to a signed type, it warns
+  (`-Wattributes`, "overflows in conversion ... changes value") when the
+  pattern converted back to the argument's type differs from it, printed in
+  hexadecimal beyond 64 bits as GCC prints it; to an unsigned type it wraps
+  silently. A hardbool type is no GNU vector element.
+- **Values.** Every use of a hardbool operand's value, wherever C reads a
+  value (an operator's operand, the first operand of GNU `?:`, read once, an
+  initializer, an argument, a returned value, a condition, a `switch`, a
+  variable length array's bound, a member of a structure value, a discarded
+  expression, a call's result),
+  compares the stored pattern with the two and traps on any other, as GCC's
+  `__builtin_trap` does; otherwise the value is a `_Bool`. So `+b` and
+  `b + 0` are `int`, `(c, b)` and `__auto_type x = b` are `_Bool`, `c ? b :
+  b` is `int`, `switch (b)` warns as for a `_Bool` condition, and a variadic
+  argument passes `int` 0 or 1. `sizeof`, `__typeof__`, `_Generic` and
+  `__builtin_classify_type` (GCC's enumeration class, 1) see the hardbool
+  type itself, unevaluated. An `asm` input takes the value; a `+` operand
+  takes the stored pattern unchecked, and an output stores raw.
+- **Conversions to it.** An arithmetic value converts to a hardbool type as
+  to `_Bool`, and its truth selects the pattern: by assignment,
+  initialization, argument passing, return and cast. A pointer converts only
+  by a cast; as by assignment it is an error ("incompatible types when
+  assigning to type ... from type ..."), as an aggregate is.
+- **Constants.** A cast to a hardbool type folds to its truth, which an
+  integer constant expression may use (`(hb)5 == 1`); a static object
+  initialized with a constant holds the pattern for its truth. An object
+  with static storage duration that is not explicitly initialized, and an
+  element or member an initializer list leaves out, is zero-filled: zero is
+  then a valid value only when it is the false or true pattern. (The GCC
+  manual says the implied zero converts to the false pattern; GCC 14.2 does
+  not do that, and bcc follows GCC 14.2.)
+- **Bit-fields.** A bit-field of a hardbool type holds both patterns cut to
+  its width and extended by the type's signedness. A written pattern that
+  this changes warns for a signed type, and two patterns that become one
+  are an error ("requires different values for `false` and `true` for type
+  `enum <anonymous>`"), a zero-width field of an unsigned type included. A
+  bit-field narrower than its type, and an assignment to one, have a type of
+  that width, which only `default` selects in `_Generic` (GCC does this for
+  every narrow bit-field, so bcc does under its identity); `__typeof__` of
+  a hardbool bit-field is GCC's error "'typeof' applied to a bit-field".
+- **Objects.** Copying a structure or union, `memcpy` and access through a
+  union member of another type move patterns without a check; reading the
+  hardbool member afterwards checks it. `volatile` and `_Atomic` objects are
+  read once and checked, and written with the pattern.
+
+Where bcc differs from GCC 14.2:
+
+- GCC 14 computes `++`, `--` and compound assignment of a hardbool object on
+  the stored pattern rather than on the boolean value (`++b` adds the true
+  pattern to the stored one, `b |= x` stores whether the stored pattern or-ed
+  with `x` is nonzero), which often stores no pattern of the type. bcc
+  refuses all three with an error.
+- GCC 14 indexes an array with a hardbool subscript's stored pattern,
+  unchecked (`a[b]` reads `a[0xa5]` for a true `b` of `hardbool (0x5a)`),
+  where pointer arithmetic (`a + b`) converts the value; bcc refuses such a
+  subscript. GCC 14 reads the `int` an old-style definition's hardbool
+  parameter receives as its pattern, so `f(1)` traps unless 1 is the true
+  pattern; bcc refuses such a parameter.
+- GCC 14's atomic builtins (`__atomic_*`, `__atomic_*_n`, `__sync_*`) and
+  its `<stdatomic.h>` macros work on a hardbool object's stored pattern:
+  `atomic_store(&b, 1)` stores the byte 1, `atomic_load` returns the raw
+  pattern, `__atomic_exchange_n` returns the raw old byte's truth, and an
+  invalid pattern loads without a trap. bcc's `<stdatomic.h>` is Clang's,
+  on `__c11_atomic_*`, so it refuses every atomic builtin on a hardbool
+  object; reading and assigning an `_Atomic` hardbool object works as in
+  GCC.
+- GCC 14 errs on a zero-width field of a signed hardbool type only after a
+  zero-width field of an unsigned one in the same unit; bcc never does for
+  a signed type.
+- `__builtin_constant_p` of a hardbool bit-field whose pattern bcc's
+  optimizer knows (stored through a union just before) is 1 under
+  `--opt=bcc` and `-O2`; GCC 14 answers 0, as the check is not folded
+  before its query. `__builtin_classify_type` of a plain `_Bool` stays
+  Clang's 4 under every identity (GCC 14 gives 1).
+- `__typeof__` of any other bit-field is accepted, as before, where GCC
+  and Clang reject it.
+- GCC 14 crashes on an argument that is not an integer constant expression
+  (a variable, a floating constant, a string); bcc reports "`hardbool`
+  attribute argument is not an integer constant", for a null pointer
+  constant too, which GCC takes as 0.
+- `__has_attribute(hardbool)` is 0, as bcc answers every identity's
+  attribute queries from Clang's table (`scalar_storage_order` too); GCC
+  14 gives 1.
+- GCC reports the bit-field diagnostics at the record's closing brace; bcc
+  at the member's declarator. GCC's words for a conversion of a pointer or
+  aggregate name the hardbool type through its typedef with an `aka`, which
+  GCC 14's printer garbles; bcc names it `enum <anonymous>`.
 
 ## GNU labels as values (2026-10-14)
 

@@ -612,10 +612,11 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
 
     /// GCC aligned (Microsoft's `__declspec(align(N))` too), and the
     /// constructor/destructor priority, have a C integer constant expression
-    /// operand. Keep unknown vendor-prefixed attributes opaque, even if
-    /// their name is `aligned`. Records the operand's name index when the
-    /// operand at the current `(` is parsed as an expression.
-    /// C99: §6.6p6, p. 95; PDF p. 107 (GNU attribute extension).
+    /// operand; GCC's `hardbool`, under its identity, has a list of them. Keep
+    /// unknown vendor-prefixed attributes opaque, even if their name is
+    /// `aligned`. Records the operand's name index when the operand at the
+    /// current `(` is parsed as an expression. C99: §6.6p6, p. 95; PDF p. 107
+    /// (GNU attribute extension).
     fn attribute_argument_starts(&mut self, state: &mut AttributeState<'tu, 'p>) -> bool {
         let name_is = |parser: &Self, token: &Token, names: &[&str]| {
             let name = parser
@@ -669,6 +670,9 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
                     "enable_if",
                 ],
             ) || (name_is(self, name, &["align"]) && state.syntax == AttributeSyntax::Msvc)
+                || (name_is(self, name, &["hardbool"])
+                    && state.syntax != AttributeSyntax::Msvc
+                    && self.context.configuration.hardbool())
         }) && self.cursor.following().is_some_and(|token| {
             !matches!(
                 token.kind,
@@ -697,6 +701,7 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
                 .at(token.contents)
                 .trim_matches('_');
             matches!(name, "nonnull" | "diagnose_if" | "enable_if")
+                || (name == "hardbool" && self.context.configuration.hardbool())
         });
         if list
             && self.cursor.current().is_some_and(|token| {

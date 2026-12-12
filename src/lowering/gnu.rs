@@ -44,6 +44,15 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         // arithmetic conversions belong to the saved true result afterward.
         for conversion in self.conversions(c.condition_expression) {
             match (conversion.kind, item.operand) {
+                // GNU: a hardbool operand is checked once, as any read of it.
+                | (ConversionKind::Lvalue, Operand::Place(place))
+                    if self.hardbool(item.ty).is_some()
+                        && self.hardbool(conversion.ty).is_none() =>
+                    item = self.read_hardbool(place, item.ty, conversion.ty, source)?,
+                | (ConversionKind::Arithmetic, Operand::Value(_))
+                    if self.hardbool(item.ty).is_some()
+                        && self.hardbool(conversion.ty).is_none() =>
+                    item = self.convert_from_hardbool(item, None, conversion.ty, source)?,
                 | (ConversionKind::Lvalue, Operand::Place(place)) =>
                     item = self.read(place, item.ty, conversion.ty, source)?,
                 | (

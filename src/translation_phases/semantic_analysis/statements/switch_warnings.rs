@@ -14,6 +14,7 @@ use super::{
         Analyzer,
         SemanticErrorKind,
         types::{
+            Scalar,
             TagKind,
             TypeId,
             TypeKind,
@@ -78,6 +79,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             .types
             .non_atomic(self.expression_info(condition).ty)
             .unqualified();
+        // GNU: a hardbool condition's value is a `_Bool` (`hardbool.rs`).
+        let ty = if self.types.hardbool(ty).is_some() {
+            self.types.scalar(Scalar::Bool)
+        } else {
+            ty
+        };
         let Some((bits, signed)) = self
             .integer_type(switch.ty)
             .filter(|&(bits, _)| bits <= 128)
@@ -100,6 +107,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         .and_then(|value| value.cast(bits, signed).to_i128());
         let enumeration = if gcc {
             self.gcc_enumeration(condition)
+                .filter(|&tag| self.types.tags[tag].hardbool.get().is_none())
         } else {
             self.enumeration_of(ty)
         };
