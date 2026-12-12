@@ -2591,18 +2591,16 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if matches!(self.types.nodes[ty.index], TypeKind::BitInt { .. }) {
             return ty.unqualified();
         }
-        // An enumeration promotes as its compatible type does, which has
-        // the rank of int or more unless it is packed or a C23 fixed
-        // underlying type, and to int as a narrow bit-field (§6.3.1.1p1-2;
-        // C23 §6.7.3.3p16).
+        // An enumeration promotes as its compatible type does, a bit-field
+        // as one of that type and width does (§6.3.1.1p1-2; C23
+        // §6.7.3.3p16): to int when narrow or of a type below int (packed,
+        // or a C23 fixed underlying type), and under GCC's identity to a
+        // type of its own width when wider than int.
         if let TypeKind::Tag(id) = self.types.nodes[ty.index]
             && self.types.tags[id].kind == TagKind::Enum
         {
-            if promotion_width.is_some_and(|width| width.get() < 32) {
-                return self.types.scalar(Scalar::Int);
-            }
             let compatible = self.types.scalar(self.types.tags[id].compatible.get());
-            return self.promote_width(None, compatible);
+            return self.promote_width(promotion_width, compatible);
         }
         // GCC gives a bit-field wider than int but narrower than its declared
         // type a type of its own width, which converts as `_BitInt(N)` does:

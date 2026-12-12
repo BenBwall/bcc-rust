@@ -113,14 +113,24 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         self.note_tag_attributes(tag, s.attributes, define);
         let ty = self.types.intern(TypeKind::Tag(tag));
         self.values.push(ty);
-        if define {
-            let attributes = self.layout_attribute_chain(s.attributes);
+        let fixed_type = fixed || previously_fixed;
+        let attributes = (define || (fixed_type && previous.kind == TagKind::Enum))
+            .then(|| self.layout_attribute_chain(s.attributes));
+        if define && let Some(attributes) = attributes {
             // GCC ignores `packed` on an enumeration whose type is fixed.
             self.types.tags[tag]
                 .packed
-                .set(attributes.packed && !fixed && !previously_fixed);
-            self.types.tags[tag].alignment.set(attributes.alignment);
+                .set(attributes.packed && !fixed_type);
+            if !fixed_type {
+                self.types.tags[tag].alignment.set(attributes.alignment);
+            }
             self.enum_storage_order(s.attributes);
+        }
+        if fixed_type
+            && previous.kind == TagKind::Enum
+            && let Some(attributes) = attributes
+        {
+            self.fixed_enum_alignment(tag, attributes.alignment);
         }
         self.inapplicable_transparent_union(TagKind::Enum, s.attributes);
         if define && let Some(list) = s.enumeration_list {
@@ -141,6 +151,28 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             self.work
                 .push(Work::EnumUnderlying(tag, apply, name.source_vectors));
             self.work.push(Work::TypeName(name, false));
+        }
+    }
+
+    /// GCC ignores `aligned` on an enumeration with a fixed underlying type,
+    /// wherever it is written; Clang raises the enumeration's alignment by
+    /// it from any declaration, the opaque `enum E : T;` included, for the
+    /// rest of the unit.
+    /// GNU extension: GCC manual, "Common Type Attributes", `aligned`.
+    fn fixed_enum_alignment(&mut self, tag: usize, requested: u32) {
+        if self.context.configuration.compiler_identity().rules() != RuleSet::Clang {
+            return;
+        }
+        let entry = self.types.tags[tag];
+        if requested <= entry.alignment.get() {
+            return;
+        }
+        entry.alignment.set(requested);
+        if let Some(layout) = entry.layout.get() {
+            entry.layout.set(Some(Layout {
+                align: layout.align.max(u64::from(requested)),
+                ..layout
+            }));
         }
     }
 
@@ -281,8 +313,16 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 super::exceptional_constants::ConstantSite::Enumerator(item.name.name),
             );
         } else if self.fixed_scalar(tag).is_some() {
-            // The next value of a fixed enumeration is checked against its
-            // underlying type, so it is computed without wrapping.
+            // The previous value has the underlying type, whose maximum
+            // `increment` refuses to pass; `enumerator_done` reports it.
+            self.integers.push(
+                previous
+                    .and_then(Integer::increment)
+                    .or_else(|| (index == 0).then_some(Integer::int(0))),
+            );
+        } else {
+            // The next value is computed exactly; `unfixed_enumerator`
+            // refuses one past what a 64-bit type holds.
             self.integers.push(
                 previous
                     .and_then(Integer::to_i128)
@@ -293,12 +333,6 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         signed: true,
                         wide: None,
                     })
-                    .or_else(|| (index == 0).then_some(Integer::int(0))),
-            );
-        } else {
-            self.integers.push(
-                previous
-                    .and_then(|value| Integer { bits: 64, ..value }.increment())
                     .or_else(|| (index == 0).then_some(Integer::int(0))),
             );
         }
@@ -353,7 +387,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         let item = list.as_slice()[index];
         let (ty, retained, next) = match self.fixed_scalar(tag) {
             | Some(scalar) => {
-                let retained = self.fixed_enumerator(tag, item, scalar, value);
+                let retained =
+                    self.fixed_enumerator(item, scalar, value, index != 0 && !invalid_implicit);
                 (self.types.intern(TypeKind::Tag(tag)), retained, retained)
             },
             | None => self.unfixed_enumerator(tag, item, value, errors_before, invalid_implicit),
@@ -367,8 +402,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 value,
             });
         }
-        let (binding, ty) = if let Some(first) = self.redeclared_enumerator(tag, item, retained) {
-            (None, first)
+        let binding = if let Some(index) = self.redeclared_enumerator(tag, item, retained) {
+            self.hold_redeclared(tag, index, ty);
+            None
         } else {
             let before = self.bindings.len();
             self.bind(
@@ -382,11 +418,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             let unused = self.attribute_chain_exempts(item.attributes);
             self.note_enumerator(tag, item.name, retained, unused);
             // Only a binding this enumerator made is retyped at completion.
-            let binding = self
-                .lookup(super::scopes::Namespace::Ordinary, item.name.name)
+            self.lookup(super::scopes::Namespace::Ordinary, item.name.name)
                 .map(|entry| entry.binding)
-                .filter(|&binding| binding >= before);
-            (binding, ty)
+                .filter(|&binding| binding >= before)
         };
         let scratch = self.scratch;
         self.enum_members
@@ -394,7 +428,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             .or_insert_with(|| ArenaVec::new_in(scratch))
             .push(OpenEnumerator {
                 name: item.name.name,
-                value: retained.and_then(Integer::to_i128),
+                value: retained.map(enumerator_key),
                 binding,
                 ty,
             });
@@ -410,32 +444,31 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// 122-124.
     fn fixed_enumerator(
         &mut self,
-        tag: usize,
         item: Enumerator<'tu>,
         scalar: Scalar,
         value: Option<Integer>,
+        follows_value: bool,
     ) -> Option<Integer> {
         let (bits, signed) = self.types.target.integer(scalar)?;
-        let value = value?;
-        // Values are retained as `i128`: an unsigned 128-bit value past it
-        // is refused as bcc's other enumerations refuse it.
-        let Some(number) = value.to_i128() else {
-            self.error(
-                SemanticErrorKind::EnumeratorRange,
-                item.source_vectors,
-                Some(item.name.name),
-                None,
-            );
-            self.types.tags[tag].tainted.set(true);
+        let Some(value) = value else {
+            // An implicit value after the underlying type's maximum.
+            if item.expression.is_none() && follows_value {
+                self.error(
+                    SemanticErrorKind::EnumeratorUnderlyingRange { implicit: true },
+                    item.source_vectors,
+                    Some(item.name.name),
+                    None,
+                );
+            }
             return None;
         };
         let clang = self.context.configuration.compiler_identity().rules() == RuleSet::Clang;
-        let (minimum, maximum) = match scalar {
-            | Scalar::Bool => (if clang { -1 } else { 0 }, 1),
-            | _ if signed || !clang => integer_range(bits, signed),
-            | _ => (integer_range(bits, true).0, integer_range(bits, false).1),
+        let (bits, signed) = if scalar == Scalar::Bool {
+            (1, false)
+        } else {
+            (bits, signed)
         };
-        if !(minimum..=maximum).contains(&number) {
+        if !fits_underlying(value, bits, signed, clang) {
             self.error(
                 SemanticErrorKind::EnumeratorUnderlyingRange {
                     implicit: item.expression.is_none(),
@@ -446,7 +479,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             );
         }
         Some(if scalar == Scalar::Bool {
-            Integer::boolean(number != 0)
+            Integer::boolean(!value.is_zero())
         } else {
             value.cast(bits, signed)
         })
@@ -583,9 +616,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
 
     /// The type of the enumerator `item`, of the value `value` that `int`
     /// does not hold, while its enumeration is open: its expression's
-    /// integer type, or for an implicit value the previous enumerator's
-    /// type, else the next wider standard type of that signedness that
-    /// holds it.
+    /// integer type, a bit-precise one included, or for an implicit value
+    /// the previous enumerator's type, else the next wider standard type of
+    /// that signedness that holds it. Whatever the type, it holds the
+    /// value, which is never truncated: values outside `long long` and
+    /// `unsigned long long` are refused before this.
     /// C23 (N3220): §6.7.3.3 paragraph 12, pp. 110-111; PDF pp. 123-124.
     fn wide_enumerator_type(
         &mut self,
@@ -594,11 +629,32 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         value: Integer,
     ) -> TypeId {
         let number = value.to_i128().unwrap_or(0);
+        let holds_bits = |bits: u32, signed: bool| {
+            let (minimum, maximum) = integer_range(bits.min(128), signed);
+            (minimum..=maximum).contains(&number)
+        };
         let holds = |types: &super::types::TypeInterner<'tu, 's>, scalar: Scalar| {
-            types.target.integer(scalar).is_some_and(|(bits, signed)| {
-                let (minimum, maximum) = integer_range(bits, signed);
-                (minimum..=maximum).contains(&number)
-            })
+            types
+                .target
+                .integer(scalar)
+                .is_some_and(|(bits, signed)| holds_bits(bits, signed))
+        };
+        let smallest = |types: &mut super::types::TypeInterner<'tu, 's>, signed: bool| {
+            let candidates: &[Scalar] = if signed || number < 0 {
+                &[Scalar::Long, Scalar::LongLong, Scalar::Int128]
+            } else {
+                &[
+                    Scalar::UnsignedInt,
+                    Scalar::UnsignedLong,
+                    Scalar::UnsignedLongLong,
+                ]
+            };
+            let scalar = candidates
+                .iter()
+                .copied()
+                .find(|&candidate| holds(types, candidate))
+                .unwrap_or(Scalar::LongLong);
+            types.scalar(scalar)
         };
         let written = match item.expression {
             | Some(expression) => Some(self.expression_info(expression.expression()).ty),
@@ -608,52 +664,40 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 .and_then(|members| members.last())
                 .map(|member| member.ty),
         };
-        let fallback = self.types.scalar(match (value.bits, value.signed) {
-            | (64, true) => self.types.target.intmax_t,
-            | (64, false) => self.types.target.uintmax_t,
-            | _ => Scalar::UnsignedInt,
-        });
         let Some(written) = written.map(TypeId::unqualified) else {
-            return fallback;
+            return smallest(&mut self.types, value.signed);
         };
-        let scalar = match self.types.nodes[written.index] {
-            | TypeKind::Scalar(scalar) if scalar.integer() && scalar != Scalar::Bool => scalar,
-            | TypeKind::Tag(id) if self.types.tags[id].kind == TagKind::Enum =>
-                self.types.tags[id].compatible.get(),
-            | _ => return fallback,
+        let (bits, signed) = match self.types.nodes[written.index] {
+            | TypeKind::Scalar(scalar) if scalar.integer() && scalar != Scalar::Bool =>
+                self.types.target.integer(scalar).unwrap_or((32, true)),
+            | TypeKind::BitInt { width, signed } => (width, signed),
+            | TypeKind::Tag(id)
+                if self.types.tags[id].kind == TagKind::Enum
+                    && self.types.hardbool(written).is_none() =>
+                self.types
+                    .target
+                    .integer(self.types.tags[id].compatible.get())
+                    .unwrap_or((32, true)),
+            | _ => return smallest(&mut self.types, value.signed),
         };
-        if holds(&self.types, scalar) {
+        if holds_bits(bits, signed) {
             return written;
         }
-        let signed = self
-            .types
-            .target
-            .integer(scalar)
-            .is_some_and(|(_, signed)| signed);
-        let wider: &[Scalar] = if signed {
-            &[Scalar::Long, Scalar::LongLong]
-        } else {
-            &[Scalar::UnsignedLong, Scalar::UnsignedLongLong]
-        };
-        wider
-            .iter()
-            .copied()
-            .find(|&candidate| holds(&self.types, candidate))
-            .map_or(fallback, |candidate| self.types.scalar(candidate))
+        smallest(&mut self.types, signed)
     }
 
-    /// The type of the enumeration constant `item` declares again, in a C23
-    /// definition of `tag` again in its scope, when the first definition
-    /// declared it with the same value; it keeps its type and is not
-    /// redefined (§6.7.3.3p12 and p14). Under Clang's rules one with another
-    /// value is also left to the definition's comparison, which Clang
-    /// reports once; GCC also reports the enumerator, by its declaration.
+    /// The binding of the enumeration constant `item` declares again, in a
+    /// C23 definition of `tag` again in its scope, when the first
+    /// definition declared it with the same value; it is not redefined
+    /// (§6.7.3.3p14). Under Clang's rules one with another value is also
+    /// left to the definition's comparison, which Clang reports once; GCC
+    /// also reports the enumerator, by its declaration.
     fn redeclared_enumerator(
         &mut self,
         tag: usize,
         item: Enumerator<'tu>,
         value: Option<Integer>,
-    ) -> Option<TypeId> {
+    ) -> Option<usize> {
         let &(first, ..) = self.tag_redefinitions.get(&tag)?;
         let entry = self
             .lookup(super::scopes::Namespace::Ordinary, item.name.name)
@@ -664,9 +708,41 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         {
             return None;
         }
-        let same = binding.value.and_then(Integer::to_i128) == value.and_then(Integer::to_i128);
+        let same = binding.value.map(enumerator_key) == value.map(enumerator_key);
         (same || self.context.configuration.compiler_identity().rules() == RuleSet::Clang)
-            .then_some(binding.ty)
+            .then_some(entry.binding)
+    }
+
+    /// While the list of `tag`, a definition again, is open, the constant
+    /// `binding` it declared again has `ty`, the type the list gives it, as
+    /// in the first definition before that one ended (GCC 14); the first
+    /// definition's type comes back when the list ends. Clang finds both
+    /// declarations, so a reference to it there is ambiguous
+    /// ([`Self::ambiguous_enumerator`]).
+    /// C23 (N3220): §6.7.3.3 paragraphs 12 and 14, pp. 110-111; PDF pp.
+    /// 123-124.
+    fn hold_redeclared(&mut self, tag: usize, binding: usize, ty: TypeId) {
+        let original = self.bindings[binding].ty;
+        _ = self.redeclared_enumerators.insert(binding, (tag, original));
+        if self.context.configuration.compiler_identity().rules() != RuleSet::Clang {
+            self.bindings[binding].ty = ty;
+        }
+    }
+
+    /// Under Clang's rules, reports a reference to the enumeration constant
+    /// `binding` inside the list of a definition again that declares it
+    /// again, which Clang finds ambiguous.
+    pub(super) fn ambiguous_enumerator(&mut self, binding: usize, source: SourceVectors) {
+        if self.redeclared_enumerators.contains_key(&binding)
+            && self.context.configuration.compiler_identity().rules() == RuleSet::Clang
+        {
+            self.error(
+                SemanticErrorKind::AmbiguousEnumerator,
+                source,
+                Some(self.bindings[binding].name.name),
+                None,
+            );
+        }
     }
 
     /// Ends the definition of `tag`: retains its members, gives one without
@@ -701,6 +777,16 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             if wide && self.types.target.fixed_enum_type.is_none() {
                 self.give_enumerators_their_type(id, tag, members.as_deref().unwrap_or(&[]));
             }
+        }
+        let mut held = ArenaVec::new_in(self.scratch);
+        for (&binding, &(tag, original)) in &self.redeclared_enumerators {
+            if tag == id {
+                held.push((binding, original));
+            }
+        }
+        for &(binding, original) in &held {
+            _ = self.redeclared_enumerators.remove(&binding);
+            self.bindings[binding].ty = original;
         }
         if let Some((first, source, earlier)) = self.tag_redefinitions.remove(&id) {
             if self.types.same_definition(first, id) {
@@ -766,6 +852,37 @@ fn integer_range(bits: u32, signed: bool) -> (i128, i128) {
         | (_, true) => (-(1_i128 << (bits - 1)), (1_i128 << (bits - 1)) - 1),
         | (_, false) => (0, (1_i128 << bits) - 1),
     }
+}
+
+/// Whether `value` is representable in an integer type of `bits` bits, at
+/// most 128, and `signed`: GCC's rule; under Clang's (`clang`), a negative
+/// value also fits an unsigned type when its significant bits do, as
+/// Clang's `isRepresentableIntegerValue` takes it.
+/// C23 (N3220): §6.7.3.3 paragraph 3, p. 109; PDF p. 122.
+fn fits_underlying(value: Integer, bits: u32, signed: bool, clang: bool) -> bool {
+    // A value of more than 128 bits that `i128` does not hold fits nothing.
+    if value.wide.is_some() {
+        return false;
+    }
+    let negative = value.value < 0 && (value.signed || value.bits > 128);
+    if negative {
+        (signed || clang) && (bits >= 128 || value.value >= -(1_i128 << (bits - 1)))
+    } else {
+        // `value` is the raw pattern of an unsigned value.
+        let raw = value.value as u128;
+        let maximum = match (signed, bits) {
+            | (true, _) => (1_u128 << (bits - 1)) - 1,
+            | (false, 128..) => u128::MAX,
+            | (false, _) => (1_u128 << bits) - 1,
+        };
+        raw <= maximum
+    }
+}
+
+/// The key two enumerators of compatible types compare their values by:
+/// the value, or the raw pattern of an unsigned 128-bit one past `i128`.
+fn enumerator_key(value: Integer) -> i128 {
+    value.to_i128().unwrap_or(value.value)
 }
 
 /// An enumerator of an enumeration whose list is open, as declared.

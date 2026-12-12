@@ -518,125 +518,167 @@ mod tests {
         let both = "enumeration declared both with and without a fixed underlying type";
         // Each case: source, standard, GCC's outcome, Clang's (`None` when
         // accepted, else a fragment of the error).
-        let cases: &[(&str, &str, Option<&str>, Option<&str>)] = &[
-            (
-                "enum E : unsigned char { A = 256 };",
-                "c23",
-                Some(range),
-                Some(range),
-            ),
-            (
-                "enum E : unsigned char { A = 255, B };",
-                "c23",
-                Some("overflow in enumeration values"),
-                Some("overflow in enumeration values"),
-            ),
-            ("enum E : unsigned { A = -1 };", "c23", Some(range), None),
-            (
-                "enum E : _BitInt(8) { A };",
-                "c23",
-                Some(invalid),
-                Some(invalid),
-            ),
-            ("enum E : float { A };", "c23", Some(invalid), Some(invalid)),
-            (
-                "enum F { X }; enum E : enum F;",
-                "c23",
-                Some(invalid),
-                Some(invalid),
-            ),
-            ("enum E : _Atomic int { A };", "c23", None, Some(invalid)),
-            (
-                "enum E : int; enum E : long;",
-                "c23",
-                Some("incompatible underlying type"),
-                Some("incompatible underlying type"),
-            ),
-            ("enum E : int; enum E { A };", "c23", Some(both), Some(both)),
-            ("enum E { A }; enum E : int;", "c23", Some(both), Some(both)),
-            ("enum E : int x;", "c23", Some(here), Some(here)),
-            ("enum : long;", "c23", Some(here), Some(here)),
-            ("extern enum E : int;", "c23", Some(here), None),
-            (
-                "enum B : bool { F, T }; struct S { enum B b : 2; };",
-                "c23",
-                Some("bit-field width"),
-                Some("bit-field width"),
-            ),
-            ("enum E : int { A }; enum E : int { A };", "c23", None, None),
-            (
-                "enum E : int { A }; enum E : int { A };",
-                "c17",
-                Some("tag is already defined"),
-                Some("tag is already defined"),
-            ),
-            (
-                "enum E : int { A }; enum E : int { A = 1 };",
-                "c23",
-                Some("tag is already defined"),
-                Some("tag is already defined"),
-            ),
-            (
-                "enum E : const short; enum E : short { A = sizeof (enum E) };\n_Static_assert (A \
-                 == 2 && sizeof (enum E) == 2, \"\");",
-                "c17",
-                None,
-                None,
-            ),
-            (
-                "enum E : typeof ((enum E : long { X = sizeof (enum E) })0, 0L);\n_Static_assert \
-                 (X == 8, \"\");",
-                "c23",
-                None,
-                None,
-            ),
-            (
-                "enum B : bool { F, T }; int x;\n_Static_assert ((enum B) 5 == 1, \
-                 \"\");\n_Static_assert (_Generic (+T, int: 1, default: 0), \"\");",
-                "c23",
-                None,
-                None,
-            ),
-            (
-                "enum s1 : int { X };\nvoid f (void) { enum s1 : char; _Static_assert (sizeof \
-                 (enum s1) == 1, \"\"); }",
-                "c23",
-                None,
-                None,
-            ),
-            // A tag of another kind keeps its type.
-            (
-                "struct S { int x; }; enum S : int y;",
-                "c23",
-                Some("different kind"),
-                Some("different kind"),
-            ),
-            // 128-bit underlying and expression types, within what bcc's
-            // values hold; an unsigned value past them is refused by name.
-            (
-                "enum E : __int128 { A = -1, B = ((__int128) 1 << 100) };\nenum F : unsigned \
-                 __int128 { C = (unsigned __int128) 1 << 100 };\nenum G { D = (__int128) \
-                 0x100000000 };",
-                "gnu23",
-                None,
-                None,
-            ),
-            (
-                "enum E : unsigned __int128 { A = ~(unsigned __int128) 0 };",
-                "gnu23",
-                Some("no common supported integer type"),
-                Some("no common supported integer type"),
-            ),
-            // An enumerator that clashes with an object leaves the object's
-            // type alone when its enumeration takes the enumerators.
-            (
-                "int A;\nenum W { A = 0x100000000 };\n_Static_assert (_Generic (&A, int *: 1, \
-                 default: 0), \"\");",
-                "c23",
-                Some("declared more than once"),
-                Some("declared more than once"),
-            ),
-        ];
+        let cases: &[(&str, &str, Option<&str>, Option<&str>)] =
+            &[
+                (
+                    "enum E : unsigned char { A = 256 };",
+                    "c23",
+                    Some(range),
+                    Some(range),
+                ),
+                (
+                    "enum E : unsigned char { A = 255, B };",
+                    "c23",
+                    Some("overflow in enumeration values"),
+                    Some("overflow in enumeration values"),
+                ),
+                ("enum E : unsigned { A = -1 };", "c23", Some(range), None),
+                (
+                    "enum E : _BitInt(8) { A };",
+                    "c23",
+                    Some(invalid),
+                    Some(invalid),
+                ),
+                ("enum E : float { A };", "c23", Some(invalid), Some(invalid)),
+                (
+                    "enum F { X }; enum E : enum F;",
+                    "c23",
+                    Some(invalid),
+                    Some(invalid),
+                ),
+                ("enum E : _Atomic int { A };", "c23", None, Some(invalid)),
+                (
+                    "enum E : int; enum E : long;",
+                    "c23",
+                    Some("incompatible underlying type"),
+                    Some("incompatible underlying type"),
+                ),
+                ("enum E : int; enum E { A };", "c23", Some(both), Some(both)),
+                ("enum E { A }; enum E : int;", "c23", Some(both), Some(both)),
+                ("enum E : int x;", "c23", Some(here), Some(here)),
+                ("enum : long;", "c23", Some(here), Some(here)),
+                ("extern enum E : int;", "c23", Some(here), None),
+                (
+                    "enum B : bool { F, T }; struct S { enum B b : 2; };",
+                    "c23",
+                    Some("bit-field width"),
+                    Some("bit-field width"),
+                ),
+                ("enum E : int { A }; enum E : int { A };", "c23", None, None),
+                (
+                    "enum E : int { A }; enum E : int { A };",
+                    "c17",
+                    Some("tag is already defined"),
+                    Some("tag is already defined"),
+                ),
+                (
+                    "enum E : int { A }; enum E : int { A = 1 };",
+                    "c23",
+                    Some("tag is already defined"),
+                    Some("tag is already defined"),
+                ),
+                (
+                    "enum E : const short; enum E : short { A = sizeof (enum E) \
+                     };\n_Static_assert (A == 2 && sizeof (enum E) == 2, \"\");",
+                    "c17",
+                    None,
+                    None,
+                ),
+                (
+                    "enum E : typeof ((enum E : long { X = sizeof (enum E) })0, \
+                     0L);\n_Static_assert (X == 8, \"\");",
+                    "c23",
+                    None,
+                    None,
+                ),
+                (
+                    "enum B : bool { F, T }; int x;\n_Static_assert ((enum B) 5 == 1, \
+                     \"\");\n_Static_assert (_Generic (+T, int: 1, default: 0), \"\");",
+                    "c23",
+                    None,
+                    None,
+                ),
+                (
+                    "enum s1 : int { X };\nvoid f (void) { enum s1 : char; _Static_assert (sizeof \
+                     (enum s1) == 1, \"\"); }",
+                    "c23",
+                    None,
+                    None,
+                ),
+                // A tag of another kind keeps its type.
+                (
+                    "struct S { int x; }; enum S : int y;",
+                    "c23",
+                    Some("different kind"),
+                    Some("different kind"),
+                ),
+                // 128-bit underlying and expression types over their whole
+                // range; an implicit value past the maximum overflows.
+                (
+                    "enum E : __int128 { A = -1, B = ((__int128) 1 << 100) };\nenum F : unsigned \
+                     __int128 { C = (unsigned __int128) 1 << 100 };\nenum G { D = (__int128) \
+                     0x100000000 };",
+                    "gnu23",
+                    None,
+                    None,
+                ),
+                (
+                    "enum E : unsigned __int128 { A = ~(unsigned __int128) 0 };",
+                    "gnu23",
+                    None,
+                    None,
+                ),
+                (
+                    "enum E : unsigned __int128 { A = ~(unsigned __int128) 0, B };",
+                    "gnu23",
+                    Some("overflow in enumeration values"),
+                    Some("overflow in enumeration values"),
+                ),
+                // A definition again references the constants it declares again
+                // as the first definition typed them (GCC); Clang finds both.
+                (
+                    "enum E { A, B = A + 1 };\nenum E { A, B = A + 1 };",
+                    "c23",
+                    None,
+                    Some("reference to an enumeration constant is ambiguous"),
+                ),
+                (
+                    "enum E { A = 0x80000000, B = sizeof (A), C = -0x80000001L };\nenum E { A = \
+                     0x80000000, B = sizeof (A), C = -0x80000001L };\n_Static_assert (B == 4, \
+                     \"\");",
+                    "c23",
+                    None,
+                    Some("reference to an enumeration constant is ambiguous"),
+                ),
+                // An opaque fixed enumeration beside a defined one of its tag:
+                // incompatible to GCC, compatible to Clang.
+                (
+                    "enum E : int;\nvoid f (void) {\n  enum E *outer = 0;\n  { enum E : int { A \
+                     };\n    _Static_assert (!_Generic (outer, enum E *: 1, default: 0), \"\"); \
+                     }\n}",
+                    "c23",
+                    None,
+                    Some("static assertion failed"),
+                ),
+                // GCC ignores `aligned` on a fixed enumeration; Clang keeps it
+                // from the opaque declaration on.
+                (
+                    "enum __attribute__((aligned(8))) E : int;\nenum E : int { A \
+                     };\n_Static_assert (_Alignof (enum E) == 8, \"\");",
+                    "gnu23",
+                    Some("static assertion failed"),
+                    None,
+                ),
+                // An enumerator that clashes with an object leaves the object's
+                // type alone when its enumeration takes the enumerators.
+                (
+                    "int A;\nenum W { A = 0x100000000 };\n_Static_assert (_Generic (&A, int *: 1, \
+                     default: 0), \"\");",
+                    "c23",
+                    Some("declared more than once"),
+                    Some("declared more than once"),
+                ),
+            ];
         for &(source, standard, gcc, clang) in cases {
             for (identity, expected) in [("gcc", gcc), ("clang", clang)] {
                 let output = bcc(&[
@@ -671,6 +713,26 @@ mod tests {
             text(&pedantic.stderr).contains("is a C23 extension"),
             "{}",
             text(&pedantic.stderr)
+        );
+    }
+
+    /// Enumerator values and types the review of #505 found wrong, each
+    /// printed on every back end as GCC 14 prints it: a bit-precise
+    /// initializer's value and in-list type, an implicit value past `long
+    /// long`, fixed `unsigned __int128` values at and past 2^127 (an
+    /// internal error and a refusal before), a 33-bit bit-field of a fixed
+    /// enumeration promoting as an integer one, a wide enumeration defined
+    /// again, two opaque `enum E : int;` being compatible, GCC ignoring
+    /// `aligned` on a fixed enumeration, and two records with a member of
+    /// variable size whose bit-field alignment requests differ being
+    /// incompatible.
+    #[test]
+    fn c23_enumerator_values_keep_their_range() {
+        run_everywhere(
+            "gcc_dg_c23_enum_values.c",
+            &["-std=gnu23"],
+            "4294967296 1 9223372036854775808 8\n8000000000000000 8000000000000000\n8589934590 \
+             8589934590\n4 1 4 1\n",
         );
     }
 

@@ -2457,6 +2457,9 @@ struct Analyzer<'a, 'tu, 's> {
     tag_redefinitions:        ArenaMap<'s, usize, (usize, SourceVectors, SourceVectors)>,
     /// Least and greatest enumerator values of an open enumeration.
     enum_ranges:              ArenaMap<'s, usize, (i128, i128)>,
+    /// Enumeration constants a definition again declares again, while its
+    /// list is open, with that definition's tag and their own type.
+    redeclared_enumerators:   ArenaMap<'s, usize, (usize, TypeId)>,
     /// Enumerations whose fixed underlying type is being analyzed.
     pending_underlying:       ArenaMap<'s, usize, ()>,
     /// The enumerators of an open enumeration, in declaration order.

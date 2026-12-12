@@ -202,8 +202,13 @@ impl<'tu, 's> TypeInterner<'tu, 's> {
                 // `aligned` changes nothing.
                 && m.placed_alignment == n.placed_alignment
                 // A record with a member of variable size (GNU) places its
-                // members from run-time bases; their types decide.
-                && (!constant || (m.offset == n.offset && m.bit_offset == n.bit_offset))
+                // members from run-time bases, so it has no offsets to
+                // compare: every input its placement reads must match.
+                && (if constant {
+                    m.offset == n.offset && m.bit_offset == n.bit_offset
+                } else {
+                    Self::placement_inputs(a, m) == Self::placement_inputs(b, n)
+                })
                 && !self.flexible_against_fixed(m.ty, n.ty)
                 && match (self.nodes[m.ty.index], self.nodes[n.ty.index]) {
                     // C23 §6.2.7p1 compares an anonymous member's untagged
@@ -245,12 +250,16 @@ impl<'tu, 's> TypeInterner<'tu, 's> {
     }
 
     /// Whether the distinct enumerations `a` and `b` correspond: both
-    /// defined with the same tag, with the same compatible integer type,
+    /// declared with the same tag, with the same compatible integer type,
     /// both with compatible fixed underlying types (`Same`: the same) or
     /// both without, and the same members with the same values, in any
-    /// order. GCC 14 also takes an enumeration without a fixed underlying
-    /// type for compatible with a fixed one of its compatible type, against
-    /// §6.2.7p1. `Some(false)`: the composite is `a`.
+    /// order. An enumeration with a fixed underlying type that is declared
+    /// but not defined (`enum E : int;`) has no members to compare: two such
+    /// correspond, as GCC 14 and Clang 23 take them; one beside a defined
+    /// one corresponds under Clang's rules and not under GCC's. GCC 14 also
+    /// takes an enumeration without a fixed underlying type for compatible
+    /// with a fixed one of its compatible type, against §6.2.7p1.
+    /// `Some(false)`: the composite is `a`.
     /// C23 (N3220): §6.2.7 paragraph 1, pp. 43-44; PDF pp. 56-57; §6.7.3.4
     /// paragraph 1, p. 114; PDF p. 127.
     fn corresponding_enumerations(
@@ -259,17 +268,22 @@ impl<'tu, 's> TypeInterner<'tu, 's> {
         b: &Tag<'tu>,
         mode: Correspondence,
     ) -> Option<bool> {
-        let (Some(left), Some(right)) = (a.enumerators.get(), b.enumerators.get()) else {
-            return None;
-        };
         if a.name.is_none()
             || a.name != b.name
             || a.tainted.get()
             || b.tainted.get()
             || a.compatible.get() != b.compatible.get()
-            || left.len() != right.len()
-            || !left.iter().all(|member| right.contains(member))
         {
+            return None;
+        }
+        let both_fixed = a.underlying.get().is_some() && b.underlying.get().is_some();
+        let members = match (a.enumerators.get(), b.enumerators.get()) {
+            | (Some(left), Some(right)) =>
+                left.len() == right.len() && left.iter().all(|member| right.contains(member)),
+            | (None, None) => both_fixed,
+            | _ => both_fixed && !self.gcc_tag_rules,
+        };
+        if !members {
             return None;
         }
         match (a.underlying.get(), b.underlying.get()) {
@@ -279,6 +293,30 @@ impl<'tu, 's> TypeInterner<'tu, 's> {
             | (Some(p), Some(q)) => self.composite(p, q).map(|_| false),
             | _ => None,
         }
+    }
+
+    /// What places `member` of the record `tag` besides its type, width and
+    /// placed alignment when the record has no constant layout (GNU). An
+    /// ordinary member is placed at its placed alignment, which its type's
+    /// and its own alignment, packing and `#pragma pack` decide. A
+    /// bit-field also reads its packing, which lets it straddle a unit, its
+    /// own alignment request as `#pragma pack` caps it, which rounds its
+    /// start up beyond its placed alignment, and its type's alignment from
+    /// a typedef (`place_variable_member` in `declarations.rs`).
+    /// GNU extension: GCC manual, "Variable Length"; GCC's `stor-layout.cc`.
+    fn placement_inputs(tag: &Tag<'_>, member: &Member) -> Option<(bool, u32, u32)> {
+        _ = member.width?;
+        let pack = tag.max_member_alignment.get();
+        let requested = if pack == 0 {
+            member.explicit_alignment
+        } else {
+            member.explicit_alignment.min(pack)
+        };
+        Some((
+            member.packed || tag.packed.get(),
+            requested,
+            member.ty.alignment,
+        ))
     }
 
     /// Whether the records `a` and `b` are represented alike: the same size

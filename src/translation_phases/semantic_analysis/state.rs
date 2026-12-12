@@ -166,6 +166,7 @@ impl<'c, 'tu, 's> Analyzer<'c, 'tu, 's> {
             enum_ranges: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             enum_members: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             pending_underlying: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            redeclared_enumerators: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             inferences: ArenaVec::new_in(scratch),
             inferred_leaves: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             constexpr_objects: ArenaMap::with_hasher_in(FxBuildHasher, scratch),

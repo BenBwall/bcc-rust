@@ -837,6 +837,11 @@ pub(crate) enum SemanticErrorKind {
     EnumeratorUnderlyingRange {
         implicit: bool,
     },
+    /// Clang: a reference, inside the list of an enumeration defined again,
+    /// to an enumeration constant that list declares again finds both
+    /// declarations.
+    /// C23 (N3220): §6.7.3.3 paragraph 14, p. 111; PDF p. 124.
+    AmbiguousEnumerator,
     /// C99: §6.7.2.1p2, p. 101; PDF p. 113.
     InvalidMember,
     /// C99: §6.7p3; 6.2.3p1, p. 97; 31; PDF p. 109; 43.
@@ -1536,6 +1541,7 @@ impl SemanticErrorKind {
             | Self::ConstantOverflow => "overflow or invalid operation",
             | Self::EnumeratorRange => "no supported enum type holds this value with the others",
             | Self::InvalidEnumUnderlyingType => "not a valid underlying type",
+            | Self::AmbiguousEnumerator => "declared by both definitions",
             | Self::EnumUnderlyingMismatch => "another underlying type",
             | Self::EnumFixedMismatch => "fixed underlying type given or omitted here",
             | Self::MisplacedEnumUnderlyingType => "underlying type not allowed here",
@@ -3187,6 +3193,11 @@ impl SemanticErrorKind {
                 "constant expression overflows or has an invalid operation",
                 "C99 §6.6p4: a constant expression is representable in its type; §6.5p5 forbids \
                  exceptional evaluation",
+            ),
+            | Self::AmbiguousEnumerator => (
+                "reference to an enumeration constant is ambiguous",
+                "C23 §6.7.3.3p14: the definition again declares the constant again; Clang finds \
+                 both declarations while its list is open",
             ),
             | Self::InvalidEnumUnderlyingType => (
                 "invalid enumeration underlying type",
