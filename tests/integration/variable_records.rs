@@ -142,26 +142,98 @@ mod tests {
         );
     }
 
-    /// Pins a known difference: a record defined in an operand bcc omits
-    /// (a constant `&&` or `||` operand, an unselected
-    /// `__builtin_choose_expr` arm) is not laid out, where GCC 13 lays it
-    /// out before the statement; each of these shapes once crashed
-    /// lowering. A constant `?:`'s arms, `_Generic` and
-    /// `__builtin_constant_p` operands are laid out as in GCC
-    /// (`variable_record_omitted_operands.c`; `middle-end.md`).
+    /// A record defined in an operand code generation omits (a constant
+    /// `&&` or `||` operand, an unselected `__builtin_choose_expr` arm, a
+    /// constant `?:`'s other arm) is laid out before the statement, as GCC
+    /// 13 lays it out; each of these shapes once crashed lowering
+    /// (`variable_record_omitted_operands.c`).
     #[test]
-    fn records_in_omitted_operands_are_not_laid_out() {
+    fn records_in_omitted_operands_are_laid_out_as_gcc_lays_them_out() {
         run_everywhere(
             "variable_record_omitted_operands.c",
             concat!(
-                "and 0 0\nor 0 1\ndecided and 0 0\nnested sizeof 0 0\nalignof 0 0\n",
-                "typeof 0 0\ncast 0 0\ncompound literal 0 0\nprototype 0 0\n",
-                "statement expression 0 0\nvariable size 0 0\nchoose 0 0\n",
-                "choose selected 1 8\ndeclaration 0 0\nconditional else 1 0\n",
+                "and 1 0\nor 1 1\ndecided and 1 0\nnested sizeof 1 0\nalignof 1 0\n",
+                "typeof 1 0\ncast 1 0\ncompound literal 1 0\nprototype 1 0\n",
+                "statement expression 0 0\nvariable size 1 0\nchoose 1 0\n",
+                "choose selected 1 8\ndeclaration 1 0\nconditional else 1 0\n",
                 "conditional then 1 0\nconditional omitted 1 1\n",
                 "conditional nested sizeof 1 0\ngeneric 1 0\nconstant_p 1 1\nif 0 0 0\n",
             ),
         );
+    }
+
+    /// A tag a skipped operand defines has its size afterwards, through a
+    /// typedef, pointer arithmetic, an object and a nested block;
+    /// `offsetof`'s record is laid out once before its statement wherever
+    /// the call is; and a record in a statement expression inside `sizeof`
+    /// is not, as GCC 13 does (`variable_record_late_layouts.c`). Each use
+    /// of a later size once stopped with an internal error.
+    #[test]
+    fn records_are_laid_out_for_later_uses_and_offsetof() {
+        run_everywhere(
+            "variable_record_late_layouts.c",
+            concat!(
+                "tag 1 3\ntypedef 0 3\npointer 0 6\nobject 0 16\nblock 0 3\nor 2 3\n",
+                "choose 3 3\noffsetof 1 3\noffsetof order 19 3\noffsetof first 1 1\n",
+                "offsetof nested 12 1\noffsetof in sizeof 1 8\noffsetof in array 1 3\n",
+                "offsetof skipped 1 0\noffsetof tag 4 3\n",
+                "statement expression in sizeof 0 8\nstatement expression 1 8\ngoto 0 0\n",
+            ),
+        );
+    }
+
+    /// What bcc cannot lay out where GCC would is refused by name, never
+    /// an internal error: a record whose size is read where nothing laid it
+    /// out (GCC reads an indeterminate size), and a record no evaluation
+    /// reaches whose bound runs a statement expression.
+    #[test]
+    fn records_bcc_cannot_lay_out_are_refused_by_name() {
+        for (name, source, refusal) in
+            [
+                (
+                    "dead.c",
+                    "static int m(void) { return 3; }\nint main(void) {\n    goto a;\n    return \
+                     0;\n    (void)(0 && sizeof(struct S { char a[m()]; } *));\na:\n    return \
+                     (int)sizeof(struct S);\n}\n",
+                    "a variable size read where no evaluation of its bounds reaches",
+                ),
+                (
+                    "statement.c",
+                    "static int m(void) { return 3; }\nint main(void) {\n    (void)sizeof(struct \
+                     S { char a[({ int k = m(); k; })]; } *);\n    return (int)sizeof(struct \
+                     S);\n}\n",
+                    "whose size runs a statement expression",
+                ),
+                (
+                    "omitted.c",
+                    "static int m(void) { return 3; }\nint main(void) {\n    (void)(0 && \
+                     sizeof(struct S { char a[({ int k = m(); k; })]; } *));\n    return 0;\n}\n",
+                    "whose size runs a statement expression",
+                ),
+            ]
+        {
+            let input = temporary(name);
+            std::fs::write(&input, source).unwrap();
+            for mode in [&["--interpret"][..], &["--emit=ir"]] {
+                let output = bcc(&[
+                    &[
+                        GCC,
+                        "--target=x86_64-unknown-linux-gnu",
+                        input.to_str().unwrap(),
+                    ][..],
+                    mode,
+                ]
+                .concat());
+                let stderr = text(&output.stderr);
+                assert!(!output.status.success(), "{name} {mode:?}: {stderr}");
+                assert!(stderr.contains(refusal), "{name} {mode:?}: {stderr}");
+                assert!(
+                    !stderr.contains("internal error"),
+                    "{name} {mode:?}: {stderr}"
+                );
+            }
+            std::fs::remove_file(input).unwrap();
+        }
     }
 
     /// Pins a known difference: the dimensions of one declarator are

@@ -93,6 +93,10 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 super::Construct::PrototypeRecordLayout,
                 at,
             )),
+            | Some(RecordLayouts::StatementExpression(at)) => Err(LoweringError::unsupported(
+                super::Construct::LaidOutStatementExpression,
+                at,
+            )),
         }
     }
 
@@ -300,8 +304,8 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 // GNU: a nested function reads a bound its definer saved.
                 | None if self.chain_in.is_some() => self.captured_bound(id.0, source)?,
                 | None =>
-                    return Err(LoweringError::missing(
-                        "VLA bound was not evaluated",
+                    return Err(LoweringError::unsupported(
+                        super::Construct::UnevaluatedVariableSize,
                         source,
                     )),
             },

@@ -201,8 +201,21 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// enclosing declaration or definition would evaluate: the site that
     /// wrote them evaluates them itself ([`Self::with_member_bounds`]).
     /// GNU extension: GCC manual, "Variable Length".
+    ///
+    /// In an operand code generation omits, that site never runs, so the
+    /// records wait for the statement around it instead, which GCC lays
+    /// out all the same: a cast, a compound literal or a `sizeof` of
+    /// variable size in `0 && ...` ([`Self::unevaluated_layouts`]).
     pub(super) fn claim_member_bounds(&mut self, start: usize) {
         let first = self.member_bounds.partition_point(|&bound| bound < start);
+        if self.functions.elided {
+            for index in first..self.member_bounds.len() {
+                let bound = self.member_bounds[index];
+                if self.layouts.members.remove(&bound).is_some() {
+                    self.layouts.pending.push(bound);
+                }
+            }
+        }
         self.member_bounds.truncate(first);
     }
 
@@ -338,19 +351,21 @@ impl Analyzer<'_, '_, '_> {
     }
 
     /// The operand at `syntax` is not evaluated: the member bounds of the
-    /// records defined in it wait for the statement around it. Inside an
-    /// operand that code generation omits (`0 && ...`, an arm
-    /// `__builtin_choose_expr` does not select), whose expressions are not
-    /// lowered, they are left unevaluated, where GCC still runs them.
+    /// records defined in it wait for the statement around it, also inside
+    /// an operand code generation omits (`0 && ...`, an arm
+    /// `__builtin_choose_expr` does not select), as GCC lays them out
+    /// ([`Self::end_layout_target`] lowers them there).
+    ///
+    /// A bound is queued once, for the innermost such operand: a record in
+    /// a statement expression inside `sizeof` waits for that statement,
+    /// which never runs, not for the one around the `sizeof`, as GCC adds
+    /// the layout to the innermost statement list.
     pub(super) fn unevaluated_layouts(&mut self, syntax: usize) {
-        if self.functions.elided {
-            return;
-        }
         let Some(&start) = self.layouts.starts.get(&syntax) else {
             return;
         };
         for index in start..self.types.runtime_bounds.len() {
-            if self.layouts.members.contains_key(&index) {
+            if self.layouts.members.remove(&index).is_some() {
                 self.layouts.pending.push(index);
             }
         }
@@ -362,10 +377,6 @@ impl Analyzer<'_, '_, '_> {
     /// on entry, nothing else evaluates them. A prototype's own bounds stay
     /// unevaluated, as in GCC.
     pub(super) fn parameter_layouts(&mut self, member_start: usize, bound_start: usize) {
-        // As in an omitted operand's `sizeof` ([`Self::unevaluated_layouts`]).
-        if self.functions.elided {
-            return;
-        }
         let first = self
             .member_bounds
             .partition_point(|&bound| bound < member_start);
@@ -421,6 +432,21 @@ impl Analyzer<'_, '_, '_> {
             work.push(self.types.runtime_bounds[bound]);
         }
         while let Some(expression) = work.pop() {
+            // A bound typed in an operand code generation omits runs here.
+            if let Some(&index) = self
+                .expression_indices
+                .get(&std::ptr::from_ref(expression).addr())
+            {
+                self.expressions[index].elided = false;
+            }
+            // Its statements belong to the operand that holds them.
+            if matches!(expression.kind, ExpressionType::StatementExpression(_)) {
+                _ = self.layouts.hoisted.insert(
+                    syntax,
+                    RecordLayouts::StatementExpression(expression.source_vectors),
+                );
+                return;
+            }
             if let Some(binding) = self.expression_info(expression).binding {
                 if binding >= bindings && self.bindings[binding].kind == BindingKind::Parameter {
                     _ = self

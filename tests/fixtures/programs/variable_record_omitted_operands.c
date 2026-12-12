@@ -1,14 +1,13 @@
 /* GNU records with members of variable size defined in operands that code
-   generation omits. A record no evaluation reaches is laid out before the
-   statement around it (`variable_record_layouts.c`), but not inside an
-   operand bcc omits: a constant `&&` or `||` operand, an arm
-   `__builtin_choose_expr` does not select, a statement that is never
-   reached. There its bounds stay unevaluated (log 0), where GCC 13 still
-   lays the record out (log 1) except in `if (0)` and after `return`; the
-   arms of a constant `?:`, an unselected `_Generic` association and a
-   `__builtin_constant_p` operand are laid out as GCC lays them out. Each
-   shape once crashed lowering, which evaluated a bound in an omitted
-   operand. */
+   generation omits: a constant `&&` or `||` operand, an arm
+   `__builtin_choose_expr` does not select, a constant `?:`'s other arm, an
+   unselected `_Generic` association, a `__builtin_constant_p` operand. GCC
+   13 lays each record out before the statement around it, also a cast's,
+   a compound literal's and a `sizeof` of variable size there, which never
+   run, and so does bcc; a statement expression's own statements and code
+   that is never reached (`if (0)`, after `return`) lay nothing out. Each
+   shape once crashed lowering, which evaluated a bound typed in an omitted
+   operand. GCC 13 prints what the test expects. */
 #include <stdio.h>
 static int log;
 static int m(int n) {
@@ -23,33 +22,33 @@ static void show(const char *what, unsigned long value) {
 int main(void) {
   unsigned long r;
   r = 0 && sizeof(struct { char a[m(1)]; } *);
-  show("and", r); /* GCC: and 1 0 */
+  show("and", r);
   r = 1 || sizeof(struct { char a[m(1)]; } *);
-  show("or", r); /* GCC: or 1 1 */
+  show("or", r);
   r = g() && 0 && sizeof(struct { char a[m(1)]; } *);
-  show("decided and", r); /* GCC: decided and 1 0 */
+  show("decided and", r);
   r = 0 && sizeof(sizeof(struct { char a[m(1)]; } *));
-  show("nested sizeof", r); /* GCC: nested sizeof 1 0 */
+  show("nested sizeof", r);
   r = 0 && _Alignof(struct { char a[m(1)]; } *);
-  show("alignof", r); /* GCC: alignof 1 0 */
+  show("alignof", r);
   r = 0 && sizeof(typeof(struct { char a[m(1)]; } *));
-  show("typeof", r); /* GCC: typeof 1 0 */
+  show("typeof", r);
   r = 0 && (unsigned long)(struct { char a[m(1)]; } *)0;
-  show("cast", r); /* GCC: cast 1 0 */
+  show("cast", r);
   r = 0 && (struct { char a[m(1)]; } *){0};
-  show("compound literal", r); /* GCC: compound literal 1 0 */
+  show("compound literal", r);
   r = 0 && sizeof(void (*)(struct { char a[m(1)]; } *));
-  show("prototype", r); /* GCC: prototype 1 0 */
+  show("prototype", r);
   r = 0 && ({ unsigned long q = sizeof(struct { char a[m(1)]; } *); q; });
   show("statement expression", r);
   r = 0 && sizeof(struct { char a[m(1)]; });
-  show("variable size", r); /* GCC: variable size 1 0 */
+  show("variable size", r);
   r = __builtin_choose_expr(1, 0, sizeof(struct { char a[m(1)]; } *));
-  show("choose", r); /* GCC: choose 1 0 */
+  show("choose", r);
   r = __builtin_choose_expr(0, 0, sizeof(struct { char a[m(1)]; } *));
   show("choose selected", r);
   unsigned long q = 0 && sizeof(struct { char a[m(1)]; } *);
-  show("declaration", q); /* GCC: declaration 1 0 */
+  show("declaration", q);
   r = 1 ? 0 : sizeof(struct { char a[m(1)]; } *);
   show("conditional else", r);
   r = 0 ? sizeof(struct { char a[m(1)]; } *) : 0;

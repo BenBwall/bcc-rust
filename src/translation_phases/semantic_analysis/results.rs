@@ -158,12 +158,15 @@ pub(crate) struct BoundSiteFacts<'tu> {
 /// operand no evaluation reaches (a constant `sizeof`, `_Alignof`, a `typeof`
 /// that is not variably modified, a prototype's parameter), which GCC lays
 /// out there all the same. `Refused` names a bound that reads a prototype's
-/// parameter, which has no value there.
+/// parameter, which has no value there, and `StatementExpression` a bound
+/// that runs a statement expression, whose statements lowering cannot run
+/// apart from the operand they are written in.
 /// GNU extension: GCC manual, "Variable Length".
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum RecordLayouts<'tu> {
     Evaluate(&'tu [usize]),
     Refused(crate::translation_phases::SourceVectors),
+    StatementExpression(crate::translation_phases::SourceVectors),
 }
 
 /// The flexible array member a static object's initializer leaves with

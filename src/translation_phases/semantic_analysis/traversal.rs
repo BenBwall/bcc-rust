@@ -61,7 +61,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if matches!(
             e.kind,
             E::SizeofExpr(_) | E::SizeofType(_) | E::AlignofExpr(_) | E::AlignofType(_)
-        ) {
+        ) || super::builtins::offsetof_call(e)
+        {
             self.note_operand_start(std::ptr::from_ref(e).addr());
         }
         if matches!(e.kind, E::AlignofExpr(_) | E::AlignofType(_)) {

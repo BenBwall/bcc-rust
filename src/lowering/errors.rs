@@ -151,6 +151,15 @@ pub(crate) enum Construct {
     /// parameters: GCC lays it out where the prototype is, reading a
     /// parameter that has no value there.
     PrototypeRecordLayout,
+    /// A size read where nothing evaluated its bounds: a GNU record with a
+    /// member of variable size used after the code that lays it out, such
+    /// as a tagged record defined in `if (0)` or after a `return` that a
+    /// label then reaches. GCC reads an indeterminate size there.
+    UnevaluatedVariableSize,
+    /// A GNU record with a member of variable size laid out before the
+    /// statement around it, as GCC lays out a record no evaluation reaches,
+    /// whose bound runs a statement expression.
+    LaidOutStatementExpression,
     /// A vector of 32 bytes or more by value in a function other objects can
     /// reach, where an option or attribute bcc ignores changes its convention.
     ForeignVectorAbi,
@@ -302,6 +311,12 @@ impl Construct {
             | Self::PrototypeRecordLayout =>
                 "a structure or union with a member of variable size in a prototype's parameter \
                  whose size reads a parameter of that prototype",
+            | Self::LaidOutStatementExpression =>
+                "a structure or union with a member of variable size, defined where no evaluation \
+                 reaches it, whose size runs a statement expression",
+            | Self::UnevaluatedVariableSize =>
+                "a variable size read where no evaluation of its bounds reaches, as of a structure \
+                 or union with a member of variable size laid out only in code that never runs",
             | Self::ForeignVectorAbi =>
                 "passing a vector of 32 bytes or more by value to or from another object when a \
                  target attribute, or a -march= or -m option that bcc ignores, changes how it \

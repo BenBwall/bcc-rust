@@ -3834,34 +3834,45 @@ record's layout where that type has variable size (`struct { typeof
 (char[f ()]) a; }`), as GCC has it; `typeof (char (*)[f ()])` there is not.
 Where no evaluation reaches the record's definition, in the operand of a
 constant `sizeof`, of `_Alignof`, of a `typeof` that is not variably modified,
-or in a prototype's parameter, GCC still lays it out, as a statement before
-the statement or declaration it is written in (`finish_struct` adds a
-`DECL_EXPR`), and so does bcc (`RecordLayouts`): `sizeof (struct { char
-a[f ()]; } *)` calls `f`, and `void g (struct { char a[f ()]; } (*)[h ()]);`
-calls `f` but not `h`. A bound there that reads one of the prototype's own
-parameters has no value, so that is refused by name. Known differences: the
-bounds of one declarator's dimensions are evaluated outermost first, where
-GCC evaluates the innermost first (`sizeof (struct { char a[f (1)]; }[f (2)]
-[f (3)])` calls 1, 2, 3 in bcc and 1, 3, 2 in GCC; C leaves the order
-unspecified); and a record defined in an expression that is evaluated
-(here, a `sizeof` of variable size) is laid out where that evaluation
-happens, where GCC 13 lays every record an expression defines out once
-before the statement, at `-O0` and `-O2` alike. So `0 && sizeof (struct {
-char a[f ()]; })`, the arm a `?:` does not take (constant or not) and each
-pass through `for (...) r = i && sizeof (...)` call `f` in GCC only, and
+in `offsetof`'s type name, or in a prototype's parameter, GCC still lays it
+out, as a statement before the statement or declaration it is written in
+(`finish_struct` adds a `DECL_EXPR`), and so does bcc (`RecordLayouts`):
+`sizeof (struct { char a[f ()]; } *)` calls `f`, `(g (), offsetof (struct {
+char a[f ()]; char b; }, b))` calls `f` before `g`, and `void g (struct {
+char a[f ()]; } (*)[h ()]);` calls `f` but not `h`. The same holds in an
+operand code generation omits, a constant `&&`'s or `||`'s other operand,
+either arm of a constant `?:`, an arm `__builtin_choose_expr` does not
+select or an unselected `_Generic` association, where even a cast's, a
+compound literal's or a variably modified `sizeof`'s record is laid out
+before the statement, since that evaluation never runs
+(`variable_record_omitted_operands.c`); a tag such an operand defines has
+its size for the rest of its scope (`variable_record_late_layouts.c`). A
+record is laid out once, for the innermost statement around it: one in a
+statement expression inside `sizeof` waits for that statement, which never
+runs, as in GCC. Code that is never reached (`if (0)`, after `return`) lays
+nothing out, as in GCC. bcc refuses by name what it cannot lay out there: a
+bound that reads one of the prototype's own parameters, which has no value;
+a bound that runs a statement expression; and a size read where nothing laid
+the record out, as after a label that follows a `return` (GCC reads an
+indeterminate size). Known differences: the bounds of one declarator's
+dimensions are evaluated outermost first, where GCC evaluates the innermost
+first (`sizeof (struct { char a[f (1)]; }[f (2)][f (3)])` calls 1, 2, 3 in
+bcc and 1, 3, 2 in GCC; C leaves the order unspecified), and the moved
+layouts run in the order their bounds are written, where GCC lays out a
+nested record before the one around it (`offsetof (struct { char a[f (1)];
+struct { char y[f (2)]; } s; }, s.y)` calls 1, 2 in bcc and 2, 1 in GCC);
+`_Static_assert` and `__builtin_types_compatible_p` lay out no record their
+operands define, where GCC does; and a record defined in an expression that
+is evaluated (here, a `sizeof` of variable size) is laid out where that
+evaluation happens, where GCC 13 lays every record an expression defines out
+once before the statement, at `-O0` and `-O2` alike. So the arm a `?:` with
+a condition that is not constant does not take and each pass through `for
+(...) r = i && sizeof (struct { char a[f ()]; })` call `f` in GCC only, and
 `(g (), sizeof (struct { char a[f ()]; }))` calls `f` before `g` in GCC and
-after it in bcc; a dimension outside the member list (`[h ()]` in
-`sizeof (struct {...}[h ()])`) stays where it is in both. Nor is a record
-laid out before the statement when it is defined in an operand that code
-generation omits, whose expressions are never lowered: a constant `&&`'s or
-`||`'s other operand, an arm `__builtin_choose_expr` does not select, a
-statement that is never reached. So `0 && sizeof (struct { char a[f ()]; }
-*)` does not call `f`, where GCC does (except in `if (0)` and after
-`return`); the arms of a constant `?:`, an unselected `_Generic`
-association and a `__builtin_constant_p` operand are laid out, as in GCC
-(`variable_record_omitted_operands.c`). Matching GCC means taking the
-member bounds out of every evaluated `sizeof` and `typeof` of variable size
-and laying them out before the statement, omitted operands included.
+after it in bcc; a dimension outside the member list (`[h ()]` in `sizeof
+(struct {...}[h ()])`) stays where it is in both. Matching GCC means taking
+the member bounds out of every evaluated `sizeof` and `typeof` of variable
+size and laying them out before the statement.
 
 Lowering follows the formulas: an automatic object of such a type is a
 dynamic allocation released like a VLA's, a member's address adds its
