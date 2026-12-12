@@ -265,6 +265,11 @@ The same branch answers `__has_attribute`, `__has_c_attribute` and
 `__has_cpp_attribute` as GCC 14.2 does under the GCC identity, for the
 attributes bcc implements; no `gcc.dg` run test depends on it.
 
+After the review round (`693ccda44`: zero signs, subnormals and argument
+conversions in the math folding, GCC's attribute answers limited to what
+bcc implements, `-Wc23-c2y-compat`), the run passes 1,934 and 1,936 again,
+with no test changed.
+
 What the round leaves: GCC folds an inexact math call too (MPFR's correctly
 rounded value, as `__builtin_exp (1.0)`); bcc refuses such a static
 initializer by name. GCC 15's named-loop tests were checked against their
