@@ -232,11 +232,15 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                                 }
                                 switch.labels.push(statement);
                             },
-                        | StatementType::Seh(_)
-                        | StatementType::SehLeave
-                        | StatementType::NamedBreak(_)
-                        | StatementType::NamedContinue(_) =>
+                        | StatementType::Seh(_) | StatementType::SehLeave =>
                             if let Some(switch) = switches.last_mut() {
+                                switch.supported = false;
+                            },
+                        // A named jump may leave any switch around it,
+                        // which Clang's folding does not follow: none is
+                        // folded.
+                        | StatementType::NamedBreak(_) | StatementType::NamedContinue(_) =>
+                            for switch in &mut switches {
                                 switch.supported = false;
                             },
                         | _ => {},
@@ -255,7 +259,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         | StatementType::Case(..)
                         | StatementType::Default(_)
                         | StatementType::CaseRange(_) => holds.case = true,
-                        | StatementType::Break => holds.escaping_break = true,
+                        // Clang's `containsBreak` takes a named `break`
+                        // for a `break`.
+                        | StatementType::Break | StatementType::NamedBreak(_) =>
+                            holds.escaping_break = true,
                         | _ => {},
                     }
                     match statement.kind {

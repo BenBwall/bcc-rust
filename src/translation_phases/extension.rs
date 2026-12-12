@@ -503,7 +503,15 @@ impl<'tu> Context<'tu> {
                 spelling,
                 origin,
                 severity,
-                group: reach.group,
+                // `pedwarn_c23` names `-Wpedantic` unless the command line
+                // named `-Wc23-c2y-compat`.
+                group: if reach.group == ExtensionGroup::C23C2yCompat
+                    && !self.gcc_option_on_by_name(reach)
+                {
+                    ExtensionGroup::Pedantic
+                } else {
+                    reach.group
+                },
                 feature: reach.feature,
                 gcc_promotion,
                 source_vectors,
@@ -786,6 +794,16 @@ impl<'tu> ExtensionDiagnostic<'tu> {
 impl Display for ExtensionDiagnostic<'_> {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         match self.origin {
+            // GCC 15's words for a named jump
+            // (`c_parser_statement_after_labels`).
+            | FeatureOrigin::Standard(_)
+                if self.feature == Some(Feature::NamedLoops)
+                    && matches!(self.spelling, "break" | "continue") =>
+                write!(
+                    f,
+                    "ISO C does not support '{}' statement with an identifier operand before C2Y",
+                    self.spelling
+                ),
             | FeatureOrigin::Standard(standard) =>
                 write!(f, "'{}' is a {} extension", self.spelling, standard.name()),
             | FeatureOrigin::Removed { since, removed } => write!(

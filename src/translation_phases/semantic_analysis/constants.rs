@@ -357,7 +357,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// of its result's type, or `double` to an MSVC `long double`, keeps a
     /// signaling NaN, as Clang's evaluator and GCC's folding keep it.
     /// C99: §6.3.1.5 paragraph 1, p. 44; PDF p. 56.
-    fn carrier_format(&self, ty: TypeId) -> Option<crate::ir::Type> {
+    pub(in crate::translation_phases::semantic_analysis) fn carrier_format(
+        &self,
+        ty: TypeId,
+    ) -> Option<crate::ir::Type> {
         carrier_format(
             &self.types.nodes[self.types.non_atomic(ty).index],
             &self.types.target,

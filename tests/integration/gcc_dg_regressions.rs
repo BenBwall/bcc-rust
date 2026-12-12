@@ -218,6 +218,331 @@ mod tests {
         assert_eq!(ir.matches("stack_restore").count(), 1, "{ir}");
     }
 
+    /// C2y named `break` and `continue` (N3355) jump out of or continue the
+    /// loop or switch their label names, through several labels, `case`
+    /// labels and attributes under GCC's rules, and release each variable
+    /// length array they leave: the program overflows an 8 MiB stack
+    /// otherwise.
+    #[test]
+    fn named_loops_jump_to_the_statement_their_label_names() {
+        run_everywhere(
+            "gcc_dg_named_loops.c",
+            &["-std=c2y", "-Wall", "-Wextra"],
+            "10 310 310 1340 1320 1340 \n344 3 16384\n",
+        );
+        run_on_wasm32(
+            "gcc_dg_named_loops.c",
+            &["-std=c2y"],
+            "10 310 310 1340 1320 1340 \n344 3 16384\n",
+        );
+    }
+
+    /// A name that names no enclosing statement is an error in the words
+    /// of GCC 15 or Clang 23, with GCC's suggestion and note; Clang takes
+    /// only the label right before the statement, and refuses the syntax
+    /// before C2y, where GCC's rules take it as an extension.
+    #[test]
+    fn named_loop_constraints_follow_each_compiler() {
+        let source = concat!(
+            "void f (int x) {\n",
+            " label1:\n",
+            "  for (int i = 0; i < 4; ++i)\n",
+            "    break label2;\n",
+            " sw:\n",
+            "  switch (x) { case 0: for (;;) continue sw; }\n",
+            " head:\n",
+            "  for (int j = ({ if (x) break head; 0; }); j < 2; ++j) ;\n",
+            " a: b:\n",
+            "  for (;;) break a;\n",
+            "}\n",
+        );
+        let gcc = bcc(&[
+            "--compiler-identity=gcc",
+            "--diagnostic-format=gcc",
+            "-std=c2y",
+            "-fsyntax-only",
+            "--input",
+            source,
+        ]);
+        let stderr = text(&gcc.stderr);
+        for expected in [
+            "4:11: error: 'break' statement operand 'label2' does not refer to a named loop or \
+             'switch'; did you mean 'label1'?",
+            "6:42: error: 'continue' statement operand 'sw' refers to a named 'switch'",
+            "5:2: note: 'switch' name defined here",
+            "8:32: error: 'break' statement operand 'head' refers to a loop outside of its body",
+            "7:2: note: loop name defined here",
+        ] {
+            assert!(stderr.contains(expected), "{expected}\n{stderr}");
+        }
+        assert_eq!(stderr.matches("error:").count(), 3, "{stderr}");
+        let clang = bcc(&[
+            "--compiler-identity=clang",
+            "--diagnostic-format=clang",
+            "-std=c2y",
+            "-fsyntax-only",
+            "--input",
+            source,
+        ]);
+        let stderr = text(&clang.stderr);
+        for expected in [
+            "4:11: error: 'break' label does not name an enclosing loop or 'switch'",
+            "6:42: error: label of 'continue' refers to a switch statement",
+            "8:32: error: 'break' label does not name an enclosing loop or 'switch'",
+            "10:18: error: 'break' label does not name an enclosing loop or 'switch'",
+        ] {
+            assert!(stderr.contains(expected), "{expected}\n{stderr}");
+        }
+        assert_eq!(stderr.matches("error:").count(), 4, "{stderr}");
+        let named = "void f (void) { l: for (;;) break l; }";
+        for (identity, standard, errors) in [
+            ("gcc", "-std=gnu99", 0),
+            ("gcc", "-std=c17", 0),
+            ("clang", "-std=gnu17", 1),
+            ("clang", "-std=gnu2y", 0),
+        ] {
+            let output = bcc(&[
+                &format!("--compiler-identity={identity}"),
+                standard,
+                "-fsyntax-only",
+                "--input",
+                named,
+            ]);
+            let stderr = text(&output.stderr);
+            assert_eq!(
+                stderr.matches("error:").count(),
+                errors,
+                "{identity} {standard}: {stderr}"
+            );
+            assert_eq!(output.status.success(), errors == 0, "{stderr}");
+        }
+    }
+
+    /// GCC files a named jump under GCC 15's `-Wc23-c2y-compat`, in its own
+    /// words: a warning in C2y only when the option is given, a pedantic
+    /// diagnostic before C2y, and nothing once `-Wno-c23-c2y-compat` turns
+    /// it off, even under `-pedantic-errors`.
+    #[test]
+    fn named_jumps_follow_gcc_c23_c2y_compat() {
+        let source = "void f (void) { outer: while (1) { continue outer; } }";
+        let words =
+            "ISO C does not support 'continue' statement with an identifier operand before C2Y";
+        let compat = format!("warning: {words} [-Wc23-c2y-compat]");
+        // Unless the option is named, GCC names `-Wpedantic`.
+        let pedantic = format!("error: {words} [-Wpedantic]");
+        for (options, expected, success) in [
+            (&["-std=c2y"][..], None, true),
+            (&["-std=c2y", "-Wc23-c2y-compat"][..], Some(&compat), true),
+            (
+                &["-std=c23", "-pedantic-errors"][..],
+                Some(&pedantic),
+                false,
+            ),
+            (
+                &["-std=c23", "-pedantic-errors", "-Wno-c23-c2y-compat"][..],
+                None,
+                true,
+            ),
+            (&["-std=gnu99"][..], None, true),
+        ] {
+            let output = bcc(&[
+                &[
+                    "--compiler-identity=gcc",
+                    "--diagnostic-format=gcc",
+                    "-fsyntax-only",
+                ][..],
+                options,
+                &["--input", source],
+            ]
+            .concat());
+            let stderr = text(&output.stderr);
+            assert_eq!(output.status.success(), success, "{options:?}: {stderr}");
+            match expected {
+                | Some(expected) => assert!(stderr.contains(expected), "{options:?}: {stderr}"),
+                | None => assert!(
+                    !stderr.contains("identifier operand"),
+                    "{options:?}: {stderr}"
+                ),
+            }
+            assert!(
+                !stderr.contains("unknown warning option"),
+                "{options:?}: {stderr}"
+            );
+        }
+    }
+
+    /// Under GCC's identity an attribute GCC spells `gnu::` as well takes
+    /// its GNU spelling's meaning: `[[gnu::unavailable]]` makes each use an
+    /// error, as `__attribute__((unavailable))` does, and
+    /// `__has_c_attribute` answers for what bcc implements.
+    #[test]
+    fn gcc_scoped_attributes_share_their_gnu_meaning() {
+        let source = concat!(
+            "#if __has_c_attribute (gnu::unavailable) && !__has_attribute (retain)\n",
+            "[[gnu::unavailable (\"blocked\")]]\n",
+            "#endif\n",
+            "void f (void);\n",
+            "void g (void) { f (); }\n",
+        );
+        let output = bcc(&[
+            "--compiler-identity=gcc",
+            "-std=c23",
+            "-fsyntax-only",
+            "--input",
+            source,
+        ]);
+        let stderr = text(&output.stderr);
+        assert!(!output.status.success(), "{stderr}");
+        assert!(stderr.contains("blocked"), "{stderr}");
+        assert!(!stderr.contains("ignored"), "{stderr}");
+    }
+
+    /// GCC's `-Wreturn-type` and `-Wimplicit-fallthrough` follow a named
+    /// jump to the statement it names; Clang 23's control-flow graph takes
+    /// it for a plain jump of the innermost loop, so under Clang's rules
+    /// the end of `r1` is not reached.
+    #[test]
+    fn named_jumps_in_flow_warnings_follow_each_compiler() {
+        let source = concat!(
+            "int r1 (void) { a: for (;;) { for (;;) break a; } }\n",
+            "int r2 (void) { a: for (;;) { for (;;) continue a; } }\n",
+            "void g (int);\n",
+            "void f (int x) { switch (x) { case 0: a: for (int i = 0; i < 3; i++) if (i) break a; \
+             case 1: g (1); } }\n",
+        );
+        for (identity, expected) in [
+            (
+                "gcc",
+                &[
+                    "1:51: warning: control reaches end of non-void function",
+                    "4:42: warning: this statement may fall through",
+                ][..],
+            ),
+            (
+                "clang",
+                &["4:86: warning: unannotated fall-through between switch labels"][..],
+            ),
+        ] {
+            let output = bcc(&[
+                &format!("--compiler-identity={identity}"),
+                &format!("--diagnostic-format={identity}"),
+                "-std=c2y",
+                "-Wall",
+                "-Wextra",
+                "-Wimplicit-fallthrough",
+                "--emit=ir",
+                "--input",
+                source,
+            ]);
+            let stderr = text(&output.stderr);
+            assert!(output.status.success(), "{identity}: {stderr}");
+            for warning in expected {
+                assert!(stderr.contains(warning), "{identity}: {warning}\n{stderr}");
+            }
+            assert_eq!(
+                stderr.matches("warning:").count(),
+                expected.len(),
+                "{identity}: {stderr}"
+            );
+        }
+    }
+
+    /// GCC folds a math builtin of constant arguments in a static
+    /// initializer; bcc folds those whose result is exact, for the
+    /// standard and the `_FloatN` and `_FloatNx` types, with GCC 14.2's
+    /// values, and the `_FloatN` builtins that do not fold call their
+    /// library functions (`cbrtf32`) or are sign operations.
+    #[test]
+    fn exact_math_builtins_fold_in_static_initializers() {
+        run_everywhere(
+            "gcc_dg_floatn_math_folding.c",
+            &[],
+            concat!(
+                "-0x1p-1 0x1.ap+3 -0x1.8p+0 -0x1p+0 0x0.0000000000001p-1022 -0x1.0c8p+10 ",
+                "-0x1.8p+1 -0x1.bp+4 -0x0p+0 \n-2 0 0.125 1 1 1 13244\n0 1 0 1 1 8\n3 2 -3 11\n",
+            ),
+        );
+    }
+
+    /// A math builtin whose result is inexact stays a call, which a static
+    /// initializer refuses by name, rather than risk a value GCC's MPFR
+    /// folding would round differently; so do `rint` and the functions GCC
+    /// 14 does not fold, and every math call under Clang's rules, where
+    /// Clang refuses them and has no `_FloatN` math builtins.
+    #[test]
+    fn inexact_math_builtins_stay_calls() {
+        for (identity, source, folds) in [
+            ("gcc", "static double d = __builtin_cbrt (27.0);", true),
+            ("gcc", "static double d = __builtin_cbrt (2.0);", false),
+            ("gcc", "static double d = __builtin_exp (1.0);", false),
+            ("gcc", "static double d = __builtin_rint (2.0);", false),
+            ("gcc", "static double d = __builtin_lgamma (1.0);", false),
+            (
+                "gcc",
+                "static double d = __builtin_ldexp (1.5, -1074);",
+                false,
+            ),
+            // GCC bounds the exponent, also for zero; an argument converts
+            // to `int` first, and one out of its range is not folded.
+            (
+                "gcc",
+                "static double d = __builtin_ldexp (0.0, 4090);",
+                false,
+            ),
+            (
+                "gcc",
+                "static double d = __builtin_ldexp (0.0, 4089);",
+                true,
+            ),
+            (
+                "gcc",
+                "static float f = __builtin_ldexpf (1.0f, -3.7);",
+                true,
+            ),
+            (
+                "gcc",
+                "static float f = __builtin_ldexpf (1.0f, 1e30);",
+                false,
+            ),
+            (
+                "gcc",
+                "static float f = __builtin_ldexpf (1.0f, __builtin_nan (\"\"));",
+                false,
+            ),
+            (
+                "gcc",
+                "static _Float32 f = __builtin_hypotf32 (3, 4);",
+                true,
+            ),
+            (
+                "gcc",
+                "static _Float32 f = __builtin_hypotf32 (1, 1);",
+                false,
+            ),
+            ("clang", "static double d = __builtin_cbrt (27.0);", false),
+            ("clang", "static double d = __builtin_fabs (-1.0);", true),
+        ] {
+            let output = bcc(&[
+                &format!("--compiler-identity={identity}"),
+                "--emit=ir",
+                "--input",
+                source,
+            ]);
+            let stderr = text(&output.stderr);
+            assert_eq!(
+                output.status.success(),
+                folds,
+                "{identity}: {source}\n{stderr}"
+            );
+            if !folds {
+                assert!(
+                    stderr.contains("static-storage initializer requires a constant expression"),
+                    "{identity}: {source}\n{stderr}"
+                );
+            }
+        }
+    }
+
     /// C23 tag compatibility: a structure or union defined again in its
     /// scope with the same members is that type, one in an inner scope with
     /// corresponding members is compatible, and their composite takes a
@@ -993,6 +1318,55 @@ mod tests {
                 );
                 std::fs::remove_file(executable).unwrap();
             }
+        }
+    }
+
+    /// [`run_everywhere`] for the `wasm32-wasip1` target, under `node`,
+    /// without and with bcc's optimizer; skipped without `node`.
+    fn run_on_wasm32(fixture: &str, options: &[&str], expected: &str) {
+        if !Command::new("node")
+            .arg("--version")
+            .output()
+            .is_ok_and(|output| output.status.success())
+        {
+            eprintln!("skipping wasm32: node is not on the path");
+            return;
+        }
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let source = root.join("tests/fixtures/programs").join(fixture);
+        for optimizer in ["--opt=none", "--opt=bcc"] {
+            let module = temporary("program.wasm");
+            let built = bcc(&[
+                &[
+                    "--compiler-identity=gcc",
+                    "--target=wasm32-wasip1",
+                    optimizer,
+                    source.to_str().unwrap(),
+                    "-o",
+                    module.to_str().unwrap(),
+                ][..],
+                options,
+            ]
+            .concat());
+            assert!(
+                built.status.success(),
+                "wasm32 {optimizer}: {}",
+                text(&built.stderr)
+            );
+            let run = run_native(
+                Command::new("node")
+                    .arg("--no-warnings")
+                    .arg(root.join("scripts/wasm/run.mjs"))
+                    .arg(&module),
+            )
+            .unwrap();
+            assert_eq!(
+                (run.status.code(), text(&run.stdout).as_str()),
+                (Some(0), expected),
+                "wasm32 {optimizer}: {}",
+                text(&run.stderr)
+            );
+            std::fs::remove_file(module).unwrap();
         }
     }
 

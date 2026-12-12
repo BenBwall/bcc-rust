@@ -414,7 +414,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         // Clang follows empty blocks from the label's, past the end of the
         // `switch` body too.
         let to_break = match first_executed(child, rest) {
-            | Some(kind) => matches!(kind, S::Break),
+            | Some(kind) => matches!(kind, S::Break | S::NamedBreak(_)),
             | None => match *before {
                 | Before::Items { outer, .. } =>
                     clang_after(outer, scan.switch_exits.last().copied().flatten()),
@@ -1414,7 +1414,7 @@ fn clang_after(before: &Before<'_, '_>, at_end: Option<bool>) -> Option<bool> {
                 outer,
             } => {
                 if let Some(kind) = first_executed_in(&items[index + 1..]) {
-                    return Some(matches!(kind, S::Break));
+                    return Some(matches!(kind, S::Break | S::NamedBreak(_)));
                 }
                 before = outer;
             },

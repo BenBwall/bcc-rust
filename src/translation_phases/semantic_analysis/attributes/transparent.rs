@@ -129,7 +129,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     a.syntax,
                     attribute.namespace,
                     attribute.name,
-                    self.context.configuration.target(),
+                    self.context.configuration,
                 ) == Some(catalog::Rule::TransparentUnion)
             })
             .map(|attribute| attribute.source)

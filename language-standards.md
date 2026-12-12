@@ -868,7 +868,7 @@ mode gate and policy diagnostics (`Imaginary` reports an unsupported type); a
 | WideEnumerators | - | - | - | - | - | Y | Y | extension | semantic analysis (C23 enumerator types in every revision) |
 | Countof | - | - | - | - | - | - | Y | extension | parser |
 | IfSwitchDeclarations | - | - | - | - | - | - | Y | extension | parser |
-| NamedLoops | - | - | - | - | - | - | Y | extension | parser |
+| NamedLoops | - | - | - | - | - | - | Y | extension under GCC's rules; refused before C2y under Clang's | parser, sema, lowering |
 | GenericTypeOperand | - | - | - | - | - | - | Y | extension | parser |
 | CaseRanges | - | - | - | - | - | - | Y | GNU earlier | parser |
 | GnuAttribute | - | - | - | - | - | - | - | extension (GNU native) | parser; sema attribute pass; packed/aligned/scalar mode, transparent_union, cleanup, constructor/destructor, alias, weak, section, used, visibility lowering; vector_size sema |
@@ -1120,7 +1120,7 @@ functions.
 | C99 | Full C99 grammar; implicit int is retained under `-Wimplicit-int` ([C type-safety permerrors](#c-type-safety-permerrors-2026-11-02)) | Type/name/control-flow constraints listed in the C99 checklist |
 | C11/C17 | `_Alignas` expression/type operands, `_Alignof` types (expression operands as a GNU extension), `_Atomic` type/qualifier, `_Generic` associations, `_Noreturn`, `_Static_assert`, `_Thread_local`, anonymous untagged aggregates; `_Alignas` in a plain type name is a constraint error | Alignment validity, storage-class combinations and aggregate layout; atomic eligibility and generic selection are analyzed |
 | C23 | All `[[...]]` attribute positions with standard/vendor names and balanced arguments; `bool`/`true`/`false`, `nullptr`, `constexpr`, `typeof`/`typeof_unqual`, message-optional `static_assert`, `alignas`/`alignof`/`thread_local` aliases; labels before declarations and at block end; `{}`; `_BitInt` with signedness; fixed enum underlying specifier-qualifier lists; `auto` type inference, alone or beside another storage class except `typedef`; unnamed definition parameters; ellipsis-only prototypes; empty parameter lists as prototypes; rejected identifier-list declarators; decimal type keywords; compound-literal storage classes | Attribute applicability/meaning, width values and decimal literal support; fixed enumerations are analyzed (see "C23 enumerations"); inferred types and compound-literal storage are analyzed (see "Type inference" and "Compound-literal storage classes") |
-| C2y subset | `_Countof` unary expression or parenthesized type; type-controlling `_Generic`; `if`/`switch` declaration headers with an optional following expression; case ranges; `break`/`continue` label | Array/type/count evaluation, selection conversion, range overlap, and named control-target resolution |
+| C2y subset | `_Countof` unary expression or parenthesized type; type-controlling `_Generic`; `if`/`switch` declaration headers with an optional following expression; case ranges; `break`/`continue` label | Array/type/count evaluation, selection conversion, range overlap, and named control-target resolution (all analyzed) |
 
 The keyword classifier reports reserved keywords, so parser consumers do not
 duplicate keyword-origin diagnostics. Unambiguous grammar-only features report
@@ -1148,8 +1148,46 @@ The C2y octal prefixes and delimited escapes are lexical; see
 `if` and `switch` declaration headers compile on every back end: the
 declaration runs first, and a header without an expression tests its single
 object's value (an array's address), promoted for `switch`; an object whose
-value cannot be the condition is the ordinary condition error. Named `break`
-and `continue` are still refused by lowering.
+value cannot be the condition is the ordinary condition error.
+
+Named `break` and `continue` (N3355) compile on every back end. Semantic
+analysis resolves the name to the enclosing iteration or `switch` statement a
+label names and records an ordinary `break` or `continue` jump to it, so the
+jump releases each variable length array it leaves, a C2y header's included.
+The rules follow each compiler:
+
+- Under GCC's rules (GCC 15's tests `c2y-named-loops-*` and
+  `gnu*-named-loops-*`) every label in a chain names the statement, `case` and
+  `default` labels and attributes included (`l: case 0: m: for`); before C2y
+  the syntax is an extension in every dialect. A name in a loop's
+  clauses or condition, or in a `switch` condition, is GCC's "refers to a loop
+  outside of its body" with its "loop name defined here" note; in a do-while
+  condition, after the body, the name is out of force. `continue` naming a
+  `switch` is an error with GCC's note, and a name that names nothing gets
+  GCC's suggestion of the closest name in force (`best_match`). A nested
+  function sees only its own names, and a jump that fails does not count as a
+  use for `-Wunused-label`.
+- GCC files the diagnostic under GCC 15's `-Wc23-c2y-compat`
+  (`pedwarn_c23`), in its words: "ISO C does not support 'break' statement
+  with an identifier operand before C2Y". In C2y it warns only when that
+  option is given; before C2y it is a pedantic diagnostic named
+  `-Wpedantic`, which `-Wno-c23-c2y-compat` turns off even under
+  `-pedantic-errors`. bcc has none of GCC's other `-Wcxx-cyy-compat`
+  groups, and files no other C2y syntax under this one, so the option warns
+  that it is only partly implemented.
+- Under Clang's rules (Clang 23) only the label right before the statement,
+  attributes aside, names it; the syntax before C2y is the error "named
+  'break' is only supported in C2y" in every dialect (Clang ignores
+  `-fnamed-loops`), and the messages are Clang's. Clang marks the label used
+  even when the jump fails.
+- GCC's `-Wimplicit-fallthrough` and its `-Wreturn-type` follow the jump to the
+  named statement. Clang 23's control-flow graph takes a named jump for a plain
+  one of the innermost loop or `switch` (`CFGBuilder::VisitBreakStmt` reads no
+  label) though its code generation jumps to the named statement, so under
+  Clang's rules `-Wreturn-type`, `-Wimplicit-fallthrough` and the
+  uninitialized-variable warnings read it as Clang's graph does.
+- Clang's emission model folds no constant `switch` around a named jump.
+- OpenMP's rules for named loops are not modelled.
 
 ## GNU syntax
 
@@ -1670,6 +1708,46 @@ attribute catalog exactly as bundled Clang does for the selected target
 (`external_source_symbol` is 20230206), including attributes that bcc
 refuses or only accepts, and 0 for other names and vendors; see
 [the attribute status](#gnu-entity-attributes-and-attribute-status-2026-10-14).
+
+Under the GCC identity the queries answer as GCC 14.2 does
+(`catalog/gcc.rs`, read from GCC 14.2's `cc1` for x86-64 Linux, plus the
+Windows names the GCC manual lists), but only for attributes bcc implements
+or has nothing to honor: `__has_attribute(hardbool)` and
+`(scalar_storage_order)` are 1, a standard attribute answers 202311 in
+`__has_attribute` too, `__has_attribute(gnu::name)` takes GCC's scoped
+names, `__has_c_attribute(unsequenced)` and `(reproducible)` are 0 (GCC 14
+lacks them), and Clang-only names such as `overloadable` are 0. GCC also
+defines `__has_cpp_attribute` in C, with `__has_attribute`'s answers, which
+only the GCC identity does. A program must not be told an attribute exists
+when bcc refuses, drops or ignores it, so these names GCC 14.2 knows answer
+0: `callee_pop_aggregate_return`, `copy`, `expected_throw`, `fd_arg`,
+`fd_arg_read`, `fd_arg_write`, `fentry_section`, `ms_abi` (outside Windows;
+`sysv_abi` on Windows), `no_callee_saved_registers`,
+`nodirect_extern_access`, `noinit`, `objc_nullability`, `persistent`,
+`signed_bool_precision`, `sseregparm`, `strub`, `symver`, `tainted_args`,
+`target_clones`, `target_version`, the seven `transaction_*` attributes,
+`vector_mask`, `volatile`, and `ifunc` on musl, which bcc refuses or does not
+know; and these, which bcc accepts without GCC's effect: `retain` (no
+`SHF_GNU_RETAIN` section), `simd`, `patchable_function_entry`,
+`zero_call_used_regs`, `function_return`, `indirect_branch`,
+`indirect_return`, `cf_check`, `nocf_check`, `stack_protect`,
+`force_align_arg_pointer`, `ms_hook_prologue`, `fentry_name`,
+`alloc_size`, `strict_flex_array`, `no_address_safety_analysis`, Windows
+`shared`, the Objective-C `NSObject` and `objc_root_class`, and the
+diagnostic attributes whose warnings bcc does not give (`access`,
+`designated_init`, `nonstring`, `null_terminated_string_arg`, `sentinel`,
+`warn_if_not_aligned`, `warn_unused_result`). The standard `deprecated`
+and `nodiscard` keep GCC's 202311 although bcc gives no warning for them,
+since C23 makes those diagnostics recommended practice.
+`tests/fixtures/semantic/gcc-attribute-status.snap` is the generated table
+of every name GCC answers nonzero for, with bcc's answer and what bcc does
+with it (its rule, or the reason it has no effect bcc must honor, from
+`catalog/gcc.rs`); the unit tests in that file pin the answers in every
+spelling. Under the GCC identity a `gnu::` spelling GCC has takes the GNU
+spelling's meaning, so `[[gnu::unavailable("x")]]` makes each use an error
+as `__attribute__((unavailable("x")))` does (Clang has no `gnu::` spelling
+of it, and before this neither did bcc). bcc still answers `__has_c_attribute`
+only in a conditional expression, where GCC also answers in text.
 `__has_builtin` returns 1 for `__builtin_va_arg`, x86 `__rdtsc` (and
 Microsoft's `__debugbreak` and `__assume` with Microsoft extensions, and
 Clang's `__builtin_assume` and `__builtin_unpredictable` under the Clang
@@ -3196,7 +3274,7 @@ availability queries remain zero. Unknown names warn as Clang's `-Wunknown-attri
 `clang::` is unknown, as in Clang. GCC attributes Clang lacks that bcc
 accepts (`noipa`, `access`, `optimize` and others in the table) keep their
 GNU and `gnu::` spellings, while `__has_attribute` answers Clang's 0 for
-them. Under the GCC identity only, GCC's `scalar_storage_order` (GNU and
+them under the Clang identities and GCC's answer under the GCC identity. Under the GCC identity only, GCC's `scalar_storage_order` (GNU and
 `gnu::` spellings) follows GCC: a missing or invalid argument is GCC's error;
 on a structure or union definition the last one names the byte order of the
 record's scalars, `"little-endian"` being the native order of every bcc
@@ -3734,9 +3812,6 @@ Where bcc differs from GCC 14.2:
   (a variable, a floating constant, a string); bcc reports "`hardbool`
   attribute argument is not an integer constant", for a null pointer
   constant too, which GCC takes as 0.
-- `__has_attribute(hardbool)` is 0, as bcc answers every identity's
-  attribute queries from Clang's table (`scalar_storage_order` too); GCC
-  14 gives 1.
 - GCC reports the bit-field diagnostics at the record's closing brace; bcc
   at the member's declarator. GCC's words for a conversion of a pointer or
   aggregate name the hardbool type through its typedef with an `aka`, which
@@ -5471,6 +5546,66 @@ GCC's and Clang's other words for a constant of more than four characters; GCC's
 constant bcc has no type for; Clang's `-Wunused-value` on a comma, which #284
 adds; and its `-Wdeprecated-non-prototype`.
 
+## Math builtins in constant expressions (2026-12-12)
+
+GCC folds a math builtin whose arguments are constants when every argument
+is finite and the correctly rounded result (MPFR's) is finite, so
+`static double d = __builtin_cbrt (27.0);` compiles; GCC 15's
+`torture/float{16,32,64,128,32x,64x}-builtin` tests initialize statics
+that way. Clang 23 folds none of them ("initializer element is not a
+compile-time constant"), and bcc's Clang identity keeps refusing them.
+
+Under the GCC identity bcc folds the `__builtin_` spellings
+(`builtins/math_folding.rs`) only where the mathematical result is exact
+and representable in the result's format, so that the value is GCC's in
+every rounding mode: `f(±0) = ±0` for `asin`, `asinh`, `atan`, `atanh`,
+`sin`, `sinh`, `tan`, `tanh`, `erf`, `expm1` and `log1p`; `f(±0) = 1` for
+`cos`, `cosh`, `exp`, `exp2` and `erfc`; `f(1) = +0` for `acos`, `acosh`
+and `log`; `exp2` of an integer, `log2` of a power of two, `log10` of a
+power of ten; `cbrt` and `sqrt` of an exact cube or square; `logb`,
+`ilogb`; `tgamma` of a positive integer whose factorial fits; `trunc`,
+`floor`, `ceil`, `round`, `roundeven`, `lround`, `llround`; `atan2(±0, x)`
+for `x > 0` or `+0`; `fdim`, `fma` and `pow` with an integer power from 2
+to 128 when the result is exact; `pow(1, y)`, `pow(x, ±0)`, `pow(x, 1)`
+and `pow(±0, y > 0)`; `fmax` and `fmin` but for two zeros of opposite
+signs; `fmod` and `remainder` (always exact); `hypot` with a zero operand
+or a sum of squares that is an exact square; `nextafter(x, x)`; `ldexp`,
+`scalbn` and `scalbln` whose result needs no rounding and whose exponent
+lies within twice the format's exponent range (GCC's own rules, which
+leave `ldexp (0.0, 4090)` a call). A sum of two zeros is -0 only when both
+are (IEEE 754 §6.3), so `fma (0, 1, -0)` is +0. Exact subnormal results
+fold in every format, the x87 ones without their integer bit. Each
+argument converts to its parameter type first: `ldexp (1.0f, 3.7)` takes
+3, and a floating argument outside the parameter's range, or a NaN, leaves
+the call unfolded, as GCC does (with its `-Woverflow` warning). A sweep of
+15,944 initializers over every format, every sign of zero and of finite,
+infinite and NaN operands (`fma` with all 729 operand triples per format)
+found bcc folding 8,499, each byte for byte GCC 14.2's, and none GCC
+refuses; GCC folds 1,795 more, all inexact results, `nextafter` of
+distinct operands, and `fmin`/`fmax` of zeros of opposite signs, which
+bcc leaves to the library. Every other call stays a call, and a static initializer
+refuses it by name: an inexact result (`__builtin_exp (1.0)`,
+`__builtin_cbrt (2.0)`) that GCC folds is not reproduced, to avoid a value
+one unit in the last place from MPFR's. GCC 14 itself folds no `rint`,
+`nearbyint`, `lrint`, `llrint` or `lgamma` (which sets `signgam`), nor the
+pointer-taking `frexp`, `modf` and `remquo`, and neither does bcc.
+`-fno-builtin` and `-ffreestanding` keep the `__builtin_` forms; the
+ordinary names stay calls as described in the stream output section below.
+
+The `_FloatN` and `_FloatNx` math builtins GCC 14 declares (60 functions
+for each of `f16`, `f32`, `f64`, `f128`, `f32x` and `f64x`, read from GCC
+14.2's `__has_builtin`) are registered under the GCC identity
+(`builtins/interchange.rs`). A call that does not fold calls the library
+function of the builtin's name (`acoshf32`), as GCC does: glibc defines
+them, and the interpreter computes glibc's `f32`, `f64`, `f32x` and `f64x`
+aliases as the `float`, `double` and `long double` functions, and the
+exact binary128 ones (`sqrtf128`, `fmodf128`, `ldexpf128`, ... in
+`host/quad.rs`) in binary128; any other `f128` function, such as
+`cbrtf128`, stops it with "unsupported by the interpreter: an f80 or f128
+library function", as `cbrtl` does where `long double` is binary128. No C library
+defines the `_Float16` functions, which GCC calls too. `fabs` and
+`copysign` of every such format are sign operations.
+
 ## Stream output builtins (2026-12-07)
 
 GCC 15's torture suite calls library builtins bcc had no descriptor for,
@@ -5499,9 +5634,10 @@ Clang 23.1.5:
 
 bcc follows each column under that identity, except that it folds none
 of the ordinary names, under GCC's identity too, so a static initializer
-calling one is an error there. `__builtin_fmin` and `__builtin_fmax` are
-not folded either: GCC folds them only for finite operands, Clang for any.
-The GCC-only aliases are
+calling one is an error there. Under the Clang identity `__builtin_fmin`
+and `__builtin_fmax` are not folded: Clang folds them for any operands,
+GCC only for finite ones, which the GCC identity now folds (next
+paragraph). The GCC-only aliases are
 `Feature::GccOnlyBuiltins`; `builtins::gcc_name` keeps the ordinary names
 from being library functions under the other identities, and
 `builtins::strict_revision` holds the revision from which GCC's strict

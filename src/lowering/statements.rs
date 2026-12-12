@@ -472,7 +472,8 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             // around it, which unwinds to that frame.
             | S::Goto(_) if let Some(label) = self.nonlocal_label(statement) =>
                 self.nonlocal_goto(label, source)?,
-            | S::Break | S::Continue | S::Goto(_) => {
+            // A C2y named jump is resolved to its statement like any other.
+            | S::Break | S::Continue | S::NamedBreak(_) | S::NamedContinue(_) | S::Goto(_) => {
                 let target = self.cleanup_jump(statement)?;
                 let block = match target {
                     | ControlTarget::Label(label) => self.label_block(label),
@@ -607,8 +608,6 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 self.tasks.push(Task::IndirectJump(statement));
                 self.tasks.push(Task::Evaluate(expression(slot, source)?));
             },
-            | S::NamedBreak(_) | S::NamedContinue(_) =>
-                return Err(LoweringError::unsupported(Construct::NamedJump, source)),
         }
         Ok(())
     }
