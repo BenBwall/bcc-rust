@@ -270,7 +270,8 @@ fn c2y_syntax_retains_selection_declarations_ranges_and_named_jumps() {
                 "type-controlling _Generic",
                 "selection declaration",
                 "case range",
-                "named loop control",
+                // GCC's words, under `-Wc23-c2y-compat`.
+                "'break' statement with an identifier operand before C2Y",
             ] {
                 assert!(
                     extensions(p).iter().any(|x| x.contains(feature)),

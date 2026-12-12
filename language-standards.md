@@ -1151,7 +1151,7 @@ The rules follow each compiler:
 - Under GCC's rules (GCC 15's tests `c2y-named-loops-*` and
   `gnu*-named-loops-*`) every label in a chain names the statement, `case` and
   `default` labels and attributes included (`l: case 0: m: for`); before C2y
-  the syntax is a `-Wpedantic` extension, in every dialect. A name in a loop's
+  the syntax is an extension in every dialect. A name in a loop's
   clauses or condition, or in a `switch` condition, is GCC's "refers to a loop
   outside of its body" with its "loop name defined here" note; in a do-while
   condition, after the body, the name is out of force. `continue` naming a
@@ -1159,6 +1159,14 @@ The rules follow each compiler:
   GCC's suggestion of the closest name in force (`best_match`). A nested
   function sees only its own names, and a jump that fails does not count as a
   use for `-Wunused-label`.
+- GCC files the diagnostic under GCC 15's `-Wc23-c2y-compat`
+  (`pedwarn_c23`), in its words: "ISO C does not support 'break' statement
+  with an identifier operand before C2Y". In C2y it warns only when that
+  option is given; before C2y it is a pedantic diagnostic named
+  `-Wpedantic`, which `-Wno-c23-c2y-compat` turns off even under
+  `-pedantic-errors`. bcc has none of GCC's other `-Wcxx-cyy-compat`
+  groups, and files no other C2y syntax under this one, so the option warns
+  that it is only partly implemented.
 - Under Clang's rules (Clang 23) only the label right before the statement,
   attributes aside, names it; the syntax before C2y is the error "named
   'break' is only supported in C2y" in every dialect (Clang ignores
@@ -1703,15 +1711,34 @@ names, `__has_c_attribute(unsequenced)` and `(reproducible)` are 0 (GCC 14
 lacks them), and Clang-only names such as `overloadable` are 0. GCC also
 defines `__has_cpp_attribute` in C, with `__has_attribute`'s answers, which
 only the GCC identity does. A program must not be told an attribute exists
-when bcc refuses or drops it, so these names GCC 14.2 knows answer 0:
-`callee_pop_aggregate_return`, `copy`, `expected_throw`, `fd_arg`,
+when bcc refuses, drops or ignores it, so these names GCC 14.2 knows answer
+0: `callee_pop_aggregate_return`, `copy`, `expected_throw`, `fd_arg`,
 `fd_arg_read`, `fd_arg_write`, `fentry_section`, `ms_abi` (outside Windows;
 `sysv_abi` on Windows), `no_callee_saved_registers`,
 `nodirect_extern_access`, `noinit`, `objc_nullability`, `persistent`,
 `signed_bool_precision`, `sseregparm`, `strub`, `symver`, `tainted_args`,
 `target_clones`, `target_version`, the seven `transaction_*` attributes,
-`vector_mask`, `volatile`, Windows `shared`, and `ifunc` on musl; the unit
-test in `catalog/gcc.rs` pins the list. bcc still answers `__has_c_attribute`
+`vector_mask`, `volatile`, and `ifunc` on musl, which bcc refuses or does not
+know; and these, which bcc accepts without GCC's effect: `retain` (no
+`SHF_GNU_RETAIN` section), `simd`, `patchable_function_entry`,
+`zero_call_used_regs`, `function_return`, `indirect_branch`,
+`indirect_return`, `cf_check`, `nocf_check`, `stack_protect`,
+`force_align_arg_pointer`, `ms_hook_prologue`, `fentry_name`,
+`alloc_size`, `strict_flex_array`, `no_address_safety_analysis`, Windows
+`shared`, the Objective-C `NSObject` and `objc_root_class`, and the
+diagnostic attributes whose warnings bcc does not give (`access`,
+`designated_init`, `nonstring`, `null_terminated_string_arg`, `sentinel`,
+`warn_if_not_aligned`, `warn_unused_result`). The standard `deprecated`
+and `nodiscard` keep GCC's 202311 although bcc gives no warning for them,
+since C23 makes those diagnostics recommended practice.
+`tests/fixtures/semantic/gcc-attribute-status.snap` is the generated table
+of every name GCC answers nonzero for, with bcc's answer and what bcc does
+with it (its rule, or the reason it has no effect bcc must honor, from
+`catalog/gcc.rs`); the unit tests in that file pin the answers in every
+spelling. Under the GCC identity a `gnu::` spelling GCC has takes the GNU
+spelling's meaning, so `[[gnu::unavailable("x")]]` makes each use an error
+as `__attribute__((unavailable("x")))` does (Clang has no `gnu::` spelling
+of it, and before this neither did bcc). bcc still answers `__has_c_attribute`
 only in a conditional expression, where GCC also answers in text.
 `__has_builtin` returns 1 for `__builtin_va_arg`, x86 `__rdtsc` (and
 Microsoft's `__debugbreak` and `__assume` with Microsoft extensions, and
@@ -5562,10 +5589,11 @@ for each of `f16`, `f32`, `f64`, `f128`, `f32x` and `f64x`, read from GCC
 (`builtins/interchange.rs`). A call that does not fold calls the library
 function of the builtin's name (`acoshf32`), as GCC does: glibc defines
 them, and the interpreter computes glibc's `f32`, `f64`, `f32x` and `f64x`
-aliases as the `float`, `double` and `long double` functions; it has no
-binary128 math library, so a `f128` function stops it with "unsupported by
-the interpreter: an f80 or f128 library function", as `cbrtl` does where
-`long double` is binary128. No C library
+aliases as the `float`, `double` and `long double` functions, and the
+exact binary128 ones (`sqrtf128`, `fmodf128`, `ldexpf128`, ... in
+`host/quad.rs`) in binary128; any other `f128` function, such as
+`cbrtf128`, stops it with "unsupported by the interpreter: an f80 or f128
+library function", as `cbrtl` does where `long double` is binary128. No C library
 defines the `_Float16` functions, which GCC calls too. `fabs` and
 `copysign` of every such format are sign operations.
 

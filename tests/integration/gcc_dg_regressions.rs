@@ -318,6 +318,85 @@ mod tests {
         }
     }
 
+    /// GCC files a named jump under GCC 15's `-Wc23-c2y-compat`, in its own
+    /// words: a warning in C2y only when the option is given, a pedantic
+    /// diagnostic before C2y, and nothing once `-Wno-c23-c2y-compat` turns
+    /// it off, even under `-pedantic-errors`.
+    #[test]
+    fn named_jumps_follow_gcc_c23_c2y_compat() {
+        let source = "void f (void) { outer: while (1) { continue outer; } }";
+        let words =
+            "ISO C does not support 'continue' statement with an identifier operand before C2Y";
+        let compat = format!("warning: {words} [-Wc23-c2y-compat]");
+        // Unless the option is named, GCC names `-Wpedantic`.
+        let pedantic = format!("error: {words} [-Wpedantic]");
+        for (options, expected, success) in [
+            (&["-std=c2y"][..], None, true),
+            (&["-std=c2y", "-Wc23-c2y-compat"][..], Some(&compat), true),
+            (
+                &["-std=c23", "-pedantic-errors"][..],
+                Some(&pedantic),
+                false,
+            ),
+            (
+                &["-std=c23", "-pedantic-errors", "-Wno-c23-c2y-compat"][..],
+                None,
+                true,
+            ),
+            (&["-std=gnu99"][..], None, true),
+        ] {
+            let output = bcc(&[
+                &[
+                    "--compiler-identity=gcc",
+                    "--diagnostic-format=gcc",
+                    "-fsyntax-only",
+                ][..],
+                options,
+                &["--input", source],
+            ]
+            .concat());
+            let stderr = text(&output.stderr);
+            assert_eq!(output.status.success(), success, "{options:?}: {stderr}");
+            match expected {
+                | Some(expected) => assert!(stderr.contains(expected), "{options:?}: {stderr}"),
+                | None => assert!(
+                    !stderr.contains("identifier operand"),
+                    "{options:?}: {stderr}"
+                ),
+            }
+            assert!(
+                !stderr.contains("unknown warning option"),
+                "{options:?}: {stderr}"
+            );
+        }
+    }
+
+    /// Under GCC's identity an attribute GCC spells `gnu::` as well takes
+    /// its GNU spelling's meaning: `[[gnu::unavailable]]` makes each use an
+    /// error, as `__attribute__((unavailable))` does, and
+    /// `__has_c_attribute` answers for what bcc implements.
+    #[test]
+    fn gcc_scoped_attributes_share_their_gnu_meaning() {
+        let source = concat!(
+            "#if __has_c_attribute (gnu::unavailable) && !__has_attribute (retain)\n",
+            "[[gnu::unavailable (\"blocked\")]]\n",
+            "#endif\n",
+            "void f (void);\n",
+            "void g (void) { f (); }\n",
+        );
+        let output = bcc(&[
+            "--compiler-identity=gcc",
+            "-std=c23",
+            "-fsyntax-only",
+            "--input",
+            source,
+        ]);
+        let stderr = text(&output.stderr);
+        assert!(!output.status.success(), "{stderr}");
+        assert!(stderr.contains("blocked"), "{stderr}");
+        assert!(!stderr.contains("ignored"), "{stderr}");
+    }
+
     /// GCC's `-Wreturn-type` and `-Wimplicit-fallthrough` follow a named
     /// jump to the statement it names; Clang 23's control-flow graph takes
     /// it for a plain jump of the innermost loop, so under Clang's rules

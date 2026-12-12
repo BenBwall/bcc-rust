@@ -423,10 +423,13 @@ impl<'tu> Parser<'_, 'tu, '_> {
             && matches!(token.kind, TokenType::Identifier)
             && is_operator(self.cursor.following(), OperatorTokenType::Semicolon)
         {
-            if self.context.configuration.compiler_identity().rules()
-                == crate::configuration::RuleSet::Gcc
-                || self.context.configuration.is_native(Feature::NamedLoops)
-            {
+            let gcc = self.context.configuration.compiler_identity().rules()
+                == crate::configuration::RuleSet::Gcc;
+            if gcc {
+                // GCC files it under `-Wc23-c2y-compat`, in its own words.
+                let keyword = if is_break { "break" } else { "continue" };
+                self.extension(Feature::NamedLoops, keyword, token);
+            } else if self.context.configuration.is_native(Feature::NamedLoops) {
                 self.extension(Feature::NamedLoops, "named loop control", token);
             }
             self.own_statement_token(s);

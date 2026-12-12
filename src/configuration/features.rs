@@ -266,7 +266,8 @@ impl Feature {
             | Self::VaOpt
             | Self::HexFloats
             | Self::WarningDirective
-            | Self::OmittedVariadicArguments => Some(super::GccFiling::Unclassified),
+            | Self::OmittedVariadicArguments
+            | Self::NamedLoops => Some(super::GccFiling::Unclassified),
             | _ => None,
         }
     }
@@ -281,6 +282,7 @@ impl Feature {
             | Self::MixedDeclarations => Some(super::ExtensionGroup::DeclarationAfterStatement),
             | Self::VariadicMacros | Self::NamedVariadicMacros =>
                 Some(super::ExtensionGroup::VariadicMacros),
+            | Self::NamedLoops => Some(super::ExtensionGroup::C23C2yCompat),
             | _ => None,
         }
     }
