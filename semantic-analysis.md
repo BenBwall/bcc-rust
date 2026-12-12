@@ -3807,9 +3807,18 @@ qualifiers and a typedef's alignment carry over to the new type.
 - **Refusals.** `++`, `--` and compound assignment of a hardbool object are
   `HardboolFault::Update`, an error: GCC 14 computes them on the pattern. So
   are an array subscript of a hardbool type (`Subscript`), which GCC 14 takes
-  as the unchecked pattern, and a hardbool parameter of an old-style
+  as the unchecked pattern, a hardbool parameter of an old-style
   definition (`OldStyleParameter`), whose promoted `int` argument GCC 14
-  reads as the pattern.
+  reads as the pattern, and an atomic builtin on a hardbool object
+  (`Atomic`, in `builtins/atomics.rs`), whose results GCC 14 takes from the
+  pattern inconsistently. `__typeof__` of a hardbool bit-field is GCC's
+  error (`TypeofBitField`).
+- **Elsewhere.** `hardbool_tag` reports the attribute on a structure, union
+  or enumeration specifier. `_Generic` gives a bit-field narrower than its
+  type, and an assignment to one, a type of its own under the GCC identity
+  (`generic.rs`). `__builtin_classify_type` classes a hardbool operand by
+  its enumeration type. An `asm` `+` operand of a hardbool type is read raw
+  (`assembly.rs`). The arguments keep their exact `Integer`, of any width.
 - **Bit-fields.** Record completion checks each bit-field of a hardbool type
   (`hardbool_bit_field`): the patterns cut to its width must differ, and a
   written pattern that a signed field changes warns. The member keeps the

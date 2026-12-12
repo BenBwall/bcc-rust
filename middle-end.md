@@ -4950,7 +4950,9 @@ types") is lowered as the integer pattern of its compatible integer type
 (`Repr::Int`), which is what its object stores (`lowering/hardbool.rs`):
 
 - **Reads.** Semantic analysis converts every hardbool operand's value to
-  `_Bool`. The conversion compares the pattern with the type's true and
+  `_Bool`, and every reader that reads a place itself (GNU `?:`, a C2y
+  selection header object, a variable length array's bound, a member of a
+  structure value) goes through `hardbool_truth` too. The conversion compares the pattern with the type's true and
   false patterns (`icmp eq`), traps when neither matches (`trap_if`: a
   branch to a block of its own that holds `trap` and ends `unreachable`),
   and yields the comparison with the true pattern as a truth. A bit-field
