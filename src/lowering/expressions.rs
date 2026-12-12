@@ -168,8 +168,11 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 repr(&self.unit.sema.types, info.ty)
         {
             let ty = representation.value_type().expect("integers have values");
+            // A folded hardbool value is its truth; the pattern stands for it.
             let value = if representation == Repr::Bool {
                 i128::from(!value.is_zero())
+            } else if let Some(patterns) = self.hardbool(info.ty) {
+                patterns.pattern(!value.is_zero())
             } else {
                 value.value
             };
@@ -1067,6 +1070,19 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                         if !self.discarded(expression) {
                             self.check_read(expression, place, item.ty, update);
                         }
+                        // GNU: a hardbool object's pattern is checked as it
+                        // is read, against those of a bit-field's width.
+                        if self.hardbool(item.ty).is_some()
+                            && self.hardbool(conversion.ty).is_none()
+                        {
+                            let types = &self.unit.sema.types;
+                            let pattern = types.non_atomic(item.ty).unqualified();
+                            let raw = self.read(place, item.ty, pattern, source)?;
+                            let read =
+                                self.from_hardbool(raw, Some(place), conversion.ty, source)?;
+                            item = read;
+                            continue;
+                        }
                         let read = self.read(place, item.ty, conversion.ty, source)?;
                         if !update
                             && let Place::Memory(_) = place
@@ -1192,6 +1208,21 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         source: SourceVectors,
     ) -> Result<Item, LoweringError> {
         let target = self.repr(to, source)?;
+        // GNU: a hardbool value converts through its truth (`hardbool.rs`).
+        let hardbool_from = self.hardbool(item.ty).is_some();
+        if hardbool_from
+            && self.unit.sema.types.non_atomic(item.ty).index
+                == self.unit.sema.types.non_atomic(to).index
+            && matches!(item.operand, Operand::Value(_))
+        {
+            return Ok(Item { ty: to, ..item });
+        }
+        if hardbool_from && !matches!(item.operand, Operand::Truth(_)) {
+            return self.from_hardbool(item, None, to, source);
+        }
+        if self.hardbool(to).is_some() {
+            return self.to_hardbool(item, to, source);
+        }
         if let Some(widened) = self.widen_plain(item, to) {
             return Ok(widened);
         }
@@ -1479,6 +1510,15 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             && let Operand::Value(value) = item.operand
         {
             return self.decimal_truth(value, format, source);
+        }
+        // GNU: a hardbool value is true when it is the true pattern; its
+        // check happened where it was read (`hardbool.rs`).
+        if let Some(patterns) = self.hardbool(item.ty)
+            && let Operand::Value(value) = item.operand
+        {
+            let ty = self.draft.value_type(value);
+            let true_value = self.iconst(ty, patterns.true_value);
+            return Ok(self.icmp(IntCC::Eq, value, true_value));
         }
         let value = match item.operand {
             | Operand::Truth(truth) => return Ok(truth),

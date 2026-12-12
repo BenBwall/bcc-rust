@@ -96,6 +96,7 @@ mod general_regs;
 mod global_registers;
 mod gnu;
 mod half;
+mod hardbool;
 mod initializers;
 mod nested;
 mod places;

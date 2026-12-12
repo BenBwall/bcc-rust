@@ -437,7 +437,15 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                     .field_constant(value, result, field.width, signed)
                     .unwrap_or(value);
                 let volatile = types::is_volatile(ty);
-                Operand::Value(self.store_bit_field(address, field, volatile, value, result))
+                let stored = self.store_bit_field(address, field, volatile, value, result);
+                // GNU: the full pattern a hardbool bit-field is given stands
+                // for the same truth as the cut one it holds, and is the
+                // pattern a later conversion of the value compares with.
+                Operand::Value(if self.hardbool(ty).is_some() {
+                    value
+                } else {
+                    stored
+                })
             },
             | (Place::Memory(address), _) => {
                 let value = self.value(value, source)?;
@@ -818,7 +826,7 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
     /// Traps when `condition` holds, in a block of its own for each check:
     /// one block that every check of a long function branches to would
     /// make the dominator tree of the back ends quadratic to compute.
-    fn trap_if(&mut self, condition: Value) {
+    pub(super) fn trap_if(&mut self, condition: Value) {
         if self.draft.constant(condition) == Some(0) {
             return;
         }

@@ -675,6 +675,13 @@ pub(super) fn zero_leaf<'tu>(sema: &SemanticTranslationUnit<'tu>, leaf: Leaf<'tu
                 return false;
             };
             let integer_zero = info.ice && info.integer.is_some_and(Integer::is_zero);
+            // GNU: a hardbool leaf stores the pattern for the truth.
+            if let Some(patterns) = sema.types.hardbool(ty) {
+                return info.ice
+                    && info
+                        .integer
+                        .is_some_and(|value| patterns.pattern(!value.is_zero()) == 0);
+            }
             match repr(&sema.types, ty) {
                 | Ok(Repr::Int { .. } | Repr::Bool | Repr::Pointer) => integer_zero,
                 | Ok(Repr::Float { .. } | Repr::Complex { .. }) =>
