@@ -38,6 +38,8 @@ and none of GCC's default flags, target selectors, effective targets,
 | #499's last run (`1a96741d8`) | 1,883 | 1,885 | 1,883 |
 | `main` at `7a817b6e7` (baseline) | 1,887 | 1,889 | 1,887 |
 | this branch (`e095d9774`) | 1,912 | 1,914 | 1,912 |
+| `main` at `f59ff57ac` (after #502) | 1,912 | 1,914 | 1,912 |
+| `agent/small-fixes-4` (`7ae1ab22d`) | 1,914 | 1,916 | 1,914 |
 
 Between #499 and `main`, four tests began passing in both arms:
 `builtin-tgmath-1`, `-2`, `-3` and `torture/builtin-issignaling-2` (#497).
@@ -82,7 +84,7 @@ outside the corpus came up while testing a fix and is fixed (see below).
 | 4 | C23's empty initializer `{}` for a scalar, refused by lowering (`c23-empty-init-1`, `torture/dfp-default-init-1`, `-2`, `-3`) | **Fixed** |
 | 3 | `typeof ((_Atomic int) x)` and a call of a function returning `_Atomic int` kept `_Atomic`, and a sole `typeof` parameter naming `void` was reported as unnamed (`c11-typeof-2`, `gnu11-typeof-3`, `c23-typeof-1`) | **Fixed** |
 | 2 | C2y named `break` and `continue`, refused by lowering; semantic analysis resolves no target for them either (`c2y-named-loops-4`, `gnu99-named-loops-4`; a GCC 15 feature) | Left: needs label-to-loop resolution and control facts through every flow analysis |
-| 2 | Fixed-underlying enumeration types are unmodeled (`c23-tag-alias-3`; `c23-enum-6`, which also redeclares a tag as `enum s1 : char;` in an inner scope) | Left: a new type model |
+| 2 | Fixed-underlying enumeration types are unmodeled (`c23-tag-alias-3`; `c23-enum-6`, which also redeclares a tag as `enum s1 : char;` in an inner scope) | **Fixed** (`agent/small-fixes-4`) |
 | 1 | `__builtin_prefetch` with a constant read/write or locality argument out of range: GCC warns and uses zero (`builtin-prefetch-1`) | **Fixed** |
 | 1 | `<float.h>` had no `FLT16_SNAN` (`torture/float16-nan-floath`) | **Fixed** |
 | 9 | One test each, each a new feature: C2y `++` on a complex operand (`c2y-complex-1`), C2y's `1ill` suffix (`c2y-imaginary-constants-11`), a designator into a flexible array member (`pr56078`), aliases of assembler labels (`alias-7`), an `__int128` operand for the `x` constraint (`pr87054`), the `__BC__` complex `__bf16` mode (`torture/bfloat16-complex`), `__builtin_call_with_static_chain` (`cwsc1`), an SSE builtin lowering lacks (`torture/pr50444`), GCC 15's `__builtin_counted_by_ref` (`builtin-counted-by-ref-1`) | Left |
@@ -205,3 +207,32 @@ variables for clippy.
 
 The runs, the scripts named above and the reference results are in
 `build/scratch.dg2`.
+
+## Follow-up: C23 enumerations and tag representation (`agent/small-fixes-4`)
+
+Run with the same runner and options (`build/scratch.sf4/run-dg.sh`, copied
+from `scratch.dg2` with the paths changed). `main` at `f59ff57ac` reproduces
+1,912 passing in both arms; the branch at `7ae1ab22d` passes 1,914 in both.
+The two changes are fail → pass in both arms and no test passes in fewer arms:
+
+| Test | `main` (A0/B0) |
+| --- | --- |
+| `c23-enum-6` | front-end error |
+| `c23-tag-alias-3` | lowering refusal |
+
+The branch models enumerations with a fixed underlying type and retains each
+tag's enumerators, so same-tag enumerations compare by their members in two
+scopes and a repeated definition in one scope is the same type (see
+`language-standards.md`, "C23 enumerations"). It also fixes three findings of
+the last review of #502: a redundant `packed`, `aligned` or `_Alignas`, or a
+`#pragma pack` that moves nothing, no longer makes twins incompatible, since
+compatibility compares each member's placed alignment as GCC compares
+`DECL_ALIGN`; and fixed enumerations with other enumerator values or names are
+no longer compatible. Diagnostics of the 2,117 sources compiled with
+`-std=c17 -fsyntax-only` under both identities differ from `main` only for
+`c23-enum-6`, where the underlying type is an extension. GCC 15's compile-only
+enumeration tests (`c23-enum-*`, `c23-tag-enum-*`, `c11-enum-*`,
+`gnu23-enum-1`) report the same error lines as their `dg-error`s, except
+`c11-enum-3` and `-6` (bcc has no `-Wno-c11-c23-compat`), `c23-enum-4`
+(enumerations wider than 64 bits, refused as before) and one `_Thread_local`
+line of `c23-enum-7`.
