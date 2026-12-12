@@ -42,6 +42,15 @@ and none of GCC's default flags, target selectors, effective targets,
 | `agent/small-fixes-4` (`7ae1ab22d`) | 1,914 | 1,916 | 1,914 |
 | `main` at `8518664fb` (after #504, `hardbool`) | 1,924 | 1,926 | 1,924 |
 | `agent/small-fixes-4` (`2c7e6c317`, merged with it) | 1,926 | 1,928 | 1,926 |
+| `main` at `ff00af16c` (after #505; the same code as `2c7e6c317`, run again) | 1,929 | 1,930 | 1,928 |
+| `agent/signaling-compares` (`2a8a8f252`) | 1,943 | 1,944 | 1,942 |
+
+`agent/signaling-compares` makes the relational operators signaling
+comparisons under the GCC identity (`middle-end.md`, "Signaling floating
+comparisons"): 14 tests pass in both arms that failed in both, and none
+regresses. They are the 11 of the `FE_INVALID` row below and
+`torture/builtin-iseqsig-1`, `-2` and `-3`, whose `iseqsig` now raises
+"invalid" for a NaN.
 
 Between #499 and `main`, four tests began passing in both arms:
 `builtin-tgmath-1`, `-2`, `-3` and `torture/builtin-issignaling-2` (#497).
@@ -99,7 +108,7 @@ outside the corpus came up while testing a fix and is fixed (see below).
 | 24 | Multi-file tests (`dg-additional-sources`) |
 | 20 | A GCC optimization or fold the test asserts: `link_error` calls GCC removes, folds GCC makes at every level (`torture/pr27302`, `torture/builtin-math-7`), an inlined `__builtin_constant_p` (`va-arg-pack-len-1`), undefined behaviour (`fwrapv-2`, `signbit-6`), an undefined `extern` `-O2` removes (`loop-2`) |
 | 12 | `_Float128x`, which x86-64 does not have (GCC skips these by effective target) |
-| 11 | `FE_INVALID` from an ordered compare with a NaN without `FENV_ACCESS` (`torture/inf-compare-*`, `pr52451`, `pr91323`, `pr93133`); `clang -O0` fails them too |
+| 11 | `FE_INVALID` from an ordered compare with a NaN without `FENV_ACCESS` (`torture/inf-compare-*`, `pr52451`, `pr91323`, `pr93133`); `clang -O0` fails them too. **Fixed** (`agent/signaling-compares`) under the GCC identity, as GCC compiles them; the Clang identity still fails them, as Clang does |
 | 10 | GCC's GIMPLE front end |
 | 45 | Options bcc does not implement: `-fexceptions` with `unwind.h` (7), `-fsplit-stack` (7), `-foptimize-sibling-calls` (7), `-fsignaling-nans` (5), `-mgeneral-regs-only` (5), `-fstack-protector` (3), `-frounding-math` (3), and one each of `-funsigned-bitfields`, `-mms-bitfields`, `-fprofile-arcs`, `-fshort-wchar`, `-fno-signed-zeros`, `-Ofast`, `--specs`, `-fexec-charset` |
 | 8 | What the runner does not apply: an option under a target selector or GCC's default flags (`atomic-store-6`, `strlenopt-64`, `pragma-align`), `${srcdir}` (`pr33919`), an `ilp32` effective target (`attr-ms_struct-1`, `-2`), `dg-shouldfail` (`pr82274-1`, `field-merge-6`: the program fails as the test expects, with bcc as with GCC) |
