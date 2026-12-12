@@ -199,6 +199,37 @@ mod tests {
         assert_eq!(lines("-std=c17"), ["2", "4", "7", "9", "9", "12"]);
     }
 
+    /// GCC warns of a constant `__builtin_prefetch` read/write or locality
+    /// argument out of range and uses zero; Clang's rules refuse it.
+    #[test]
+    fn gcc_prefetch_arguments_out_of_range_are_warnings() {
+        run_everywhere("gcc_dg_prefetch_arguments.c", &[], "5\n");
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/programs/gcc_dg_prefetch_arguments.c");
+        let source = source.to_str().unwrap();
+        let gcc = text(&bcc(&["--compiler-identity=gcc", "--emit=ir", source]).stderr);
+        assert_eq!(
+            gcc.matches("warning: invalid second argument to '__builtin_prefetch'; using zero")
+                .count(),
+            2,
+            "{gcc}"
+        );
+        assert_eq!(
+            gcc.matches("warning: invalid third argument to '__builtin_prefetch'; using zero")
+                .count(),
+            1,
+            "{gcc}"
+        );
+        let clang = bcc(&["--compiler-identity=clang", "--emit=ir", source]);
+        assert!(!clang.status.success());
+        assert_eq!(
+            text(&clang.stderr).matches("error:").count(),
+            3,
+            "{}",
+            text(&clang.stderr)
+        );
+    }
+
     /// Runs the program `fixture` with `options` under the GCC identity on
     /// every back end, expecting exit status 0 and `expected` on stdout.
     fn run_everywhere(fixture: &str, options: &[&str], expected: &str) {

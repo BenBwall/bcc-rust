@@ -1102,6 +1102,33 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                         )
                     }),
         };
+        // GCC warns of a constant read/write or locality argument out of
+        // range and prefetches with zero; Clang refuses it.
+        // GNU extension: GCC manual, "Other Builtins".
+        if !valid
+            && let Some(position) = match rule.diagnostic {
+                | crate::builtins::ConstraintDiagnostic::PrefetchReadWrite => Some("second"),
+                | crate::builtins::ConstraintDiagnostic::PrefetchLocality => Some("third"),
+                | _ => None,
+            }
+            && info.ice
+            && info.integer.is_some()
+            && self.context.configuration.compiler_identity().rules()
+                == crate::configuration::RuleSet::Gcc
+        {
+            let text = crate::diagnostics::format_in!(
+                self.scratch,
+                "invalid {position} argument to '__builtin_prefetch'; using zero"
+            );
+            let text = self.context.string_cache.intern(&text);
+            self.error(
+                SemanticErrorKind::CompilerWarning(text),
+                argument.source_vectors,
+                None,
+                None,
+            );
+            return;
+        }
         if !valid {
             self.error(
                 super::registry::diagnostic(rule.diagnostic),

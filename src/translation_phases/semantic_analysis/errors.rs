@@ -588,6 +588,9 @@ pub(crate) enum SemanticErrorKind {
     /// What only the compiler a personality stands in for refuses, in its
     /// words.
     CompilerRefusal(StringCacheId),
+    /// What GCC warns of, unconditionally, where bcc otherwise refuses,
+    /// in its words: an invalid constant argument that it replaces.
+    CompilerWarning(StringCacheId),
     /// GCC's `-pedantic` report of a folded value where a constant
     /// expression is required, in its words.
     PedanticConstant(StringCacheId),
@@ -1420,6 +1423,7 @@ impl SemanticErrorKind {
             | Self::ExceptionalConstant(..) => "this operation has no defined value",
             | Self::PedanticConstant(_) => "folded, but not a constant expression",
             | Self::CompilerRefusal(_) => "the selected compiler refuses this",
+            | Self::CompilerWarning(_) => "this value is replaced",
             | Self::ExcessString => "characters past the array's end are dropped",
             | Self::InvalidBuiltinAlignment => "expected a constant power-of-two alignment",
             | Self::InvalidPrefetchReadWrite => "expected an integer constant of 0 or 1",
@@ -1937,6 +1941,10 @@ impl SemanticErrorKind {
             | Self::CompilerRefusal(_) => (
                 "the selected compiler refuses this",
                 "C99 §4p6: an implementation may accept extensions; this compiler does not",
+            ),
+            | Self::CompilerWarning(_) => (
+                "an invalid argument is replaced",
+                "GNU extension: GCC replaces this constant argument and warns",
             ),
             | Self::PedanticConstant(_) => (
                 "a value folded where a constant expression is required",
@@ -4063,6 +4071,7 @@ impl ToDiagnostic for SemanticError {
             format_in!(arena, "{} [{option}]", context.string_cache.at(text))
         } else if let SemanticErrorKind::ConstantConversion(text)
         | SemanticErrorKind::CompilerRefusal(text)
+        | SemanticErrorKind::CompilerWarning(text)
         | SemanticErrorKind::ExceptionalConstant(_, text)
         | SemanticErrorKind::FloatOverflow(text)
         | SemanticErrorKind::LiteralConversion(text) = self.kind
@@ -4457,6 +4466,7 @@ impl GetSeverity for SemanticError {
                 | SemanticErrorKind::InitializerOverride
                 | SemanticErrorKind::PartialInitializerOverride
                 | SemanticErrorKind::ConstantConversion(_)
+                | SemanticErrorKind::CompilerWarning(_)
                 | SemanticErrorKind::FloatOverflow(_)
                 | SemanticErrorKind::ExceptionalConstant(..)
                 | SemanticErrorKind::PedanticOverflow
