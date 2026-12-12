@@ -376,6 +376,36 @@ mod tests {
         }
     }
 
+    /// A conditional of a pointer to a variable length array and one to an
+    /// array of unknown size has the variable length array's composite (C99
+    /// §6.2.7p3) in every revision and identity, as GCC 14 and Clang 23
+    /// give it; bcc took the unknown size before.
+    #[test]
+    fn a_variable_length_array_composite_keeps_its_length() {
+        for standard in ["-std=c99", "-std=c11", "-std=c17"] {
+            run_everywhere("gcc_dg_vla_composite.c", &[standard], "12 6\n");
+        }
+        if !cfg!(all(target_arch = "x86_64", target_os = "linux")) {
+            return;
+        }
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/programs/gcc_dg_vla_composite.c");
+        for standard in ["-std=c99", "-std=c11", "-std=c17"] {
+            let output = bcc(&[
+                "--compiler-identity=clang",
+                standard,
+                "--interpret",
+                source.to_str().unwrap(),
+            ]);
+            assert_eq!(
+                text(&output.stdout),
+                "12 6\n",
+                "{standard}: {}",
+                text(&output.stderr)
+            );
+        }
+    }
+
     /// Comparing two records compares each pair of tags once: 200 records
     /// in a cycle, each with three pointers to the next, compare as fast as
     /// one chain, where repeating shared pairs took time exponential in the
