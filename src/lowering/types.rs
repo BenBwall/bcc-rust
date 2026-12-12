@@ -389,6 +389,11 @@ pub(super) fn aggregate_layout<'s>(
     rules: RuleSet,
     scratch: &'s Bump,
 ) -> Result<AggregateLayout<'s>, LoweringErrorKind> {
+    if matches!(types.kind(ty), TypeKind::Atomic(_)) {
+        return Err(LoweringErrorKind::Unsupported(
+            Construct::AtomicAggregateValue,
+        ));
+    }
     let whole = types.aggregate_value_layout(ty).ok_or_else(|| {
         if variable_size(types, ty) {
             LoweringErrorKind::Unsupported(Construct::VariableSizeRecord)

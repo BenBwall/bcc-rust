@@ -434,6 +434,11 @@ impl<'s> Draft<'s> {
         var
     }
 
+    /// The value type `var` was declared with.
+    pub(super) fn var_type(&self, var: Var) -> Type {
+        self.variables[var.0 as usize]
+    }
+
     pub(super) fn value_type(&self, value: Value) -> Type {
         self.values[value.index()].ty
     }

@@ -76,6 +76,51 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             .value(info.expression)
             .or(info.binding)
             .ok_or_else(|| LoweringError::missing("an identifier has no binding", source))?;
+        Ok(Item {
+            operand: Operand::Place(self.binding_place(binding, source)?),
+            ty:      info.ty,
+        })
+    }
+
+    /// Pushes the value of the object `binding`, which a C2y selection
+    /// header declares without an expression, converted to `to` if given:
+    /// an array's address, else the object read as lvalue conversion reads
+    /// it.
+    /// C2y (N3356): the selection-statement header.
+    /// C99: §6.3.2.1 paragraphs 2-3, p. 46; PDF p. 58.
+    pub(super) fn declared_value(
+        &mut self,
+        binding: usize,
+        to: Option<TypeId>,
+        source: SourceVectors,
+    ) -> Result<(), LoweringError> {
+        let types = &self.unit.sema.types;
+        let ty = self.unit.sema.bindings[binding].ty;
+        let value_ty = types.non_atomic(ty).unqualified();
+        let place = self.binding_place(binding, source)?;
+        let item = match (types.kind(ty), place) {
+            | (TypeKind::Array(..), Place::Memory(address)) => Item {
+                operand: Operand::Value(address),
+                ty,
+            },
+            | (TypeKind::Array(..), _) =>
+                return Err(LoweringError::missing("an array has no address", source)),
+            | _ => self.read(place, ty, value_ty, source)?,
+        };
+        let item = match to {
+            | Some(to) => self.convert_value(item, to, source)?,
+            | None => item,
+        };
+        self.operands.push(item);
+        Ok(())
+    }
+
+    /// The place of the object or function `binding`.
+    fn binding_place(
+        &mut self,
+        binding: usize,
+        source: SourceVectors,
+    ) -> Result<Place, LoweringError> {
         let data = self.unit.sema.bindings[binding];
         let place = match data.kind {
             | BindingKind::Function => Place::Function(
@@ -108,10 +153,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             | BindingKind::Enumerator | BindingKind::Typedef =>
                 return Err(LoweringError::missing("an identifier has no value", source)),
         };
-        Ok(Item {
-            operand: Operand::Place(place),
-            ty:      info.ty,
-        })
+        Ok(place)
     }
 
     /// Whether this function's locals live in memory because GCC keeps

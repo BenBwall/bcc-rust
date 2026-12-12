@@ -159,6 +159,9 @@
 #define FLT16_MIN __FLT16_MIN__
 #define FLT16_DECIMAL_DIG __FLT16_DECIMAL_DIG__
 #define FLT16_TRUE_MIN __FLT16_DENORM_MIN__
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ > 201710L
+#define FLT16_SNAN (__builtin_nansf16(""))
+#endif
 #endif
 #ifdef __FLT32_MANT_DIG__
 #define FLT32_MANT_DIG __FLT32_MANT_DIG__

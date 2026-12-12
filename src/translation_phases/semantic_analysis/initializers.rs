@@ -366,7 +366,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                                 )
                             } else {
                                 if list.elements.as_slice().is_empty() {
-                                    plan.empty_scalar(destination, init.source_vectors);
+                                    self.empty_atomic_initializer(target, init.source_vectors);
+                                    plan.empty_scalar(
+                                        destination,
+                                        site.bits.is_some(),
+                                        init.source_vectors,
+                                    );
                                 }
                                 (
                                     PlanBuilder::NO_SCOPE,
@@ -2613,6 +2618,27 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     Some(self.wide.convert(value, bits, signed))
                 };
         }
+    }
+
+    /// Clang refuses an empty initializer for an object of atomic type,
+    /// scalar or not ("illegal initializer type"); GCC zero-initializes it.
+    /// C23 (N3220): §6.7.11 paragraph 11, p. 159; PDF p. 172.
+    fn empty_atomic_initializer(&mut self, target: TypeId, source: SourceVectors) {
+        if !matches!(self.types.nodes[target.index], TypeKind::Atomic(_))
+            || self.context.configuration.compiler_identity().rules()
+                != crate::configuration::RuleSet::Clang
+        {
+            return;
+        }
+        let spelling = self.type_spelling(target.unqualified(), false);
+        let text = match spelling {
+            | Some(spelling) => crate::diagnostics::format_in!(
+                self.scratch,
+                "illegal initializer type '{spelling}'"
+            ),
+            | None => crate::diagnostics::format_in!(self.scratch, "illegal initializer type"),
+        };
+        self.compiler_refusal(text, source);
     }
 
     pub(in crate::translation_phases::semantic_analysis) fn aggregate(&self, ty: TypeId) -> bool {

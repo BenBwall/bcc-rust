@@ -433,6 +433,13 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             | Work::DiscardType => {
                 _ = self.values.pop();
             },
+            | Work::EnumUnderlying(tag) => {
+                if let Some(ty) = self.values.pop()
+                    && self.types.tags[tag].underlying.get().is_none()
+                {
+                    self.types.tags[tag].underlying.set(Some(ty.unqualified()));
+                }
+            },
             | Work::BitIntWidth(width, signed, source, errors_before) =>
                 self.bit_int_width(width, signed, source, errors_before),
             | Work::UnknownType(reason) => {
@@ -2263,6 +2270,9 @@ enum Work<'tu, 's> {
     RuntimeBound(bool),
     OldSignature(&'tu FunctionDefinition<'tu>),
     DiscardType,
+    /// Retains the type on top of the stack as the fixed underlying type
+    /// of the enumeration tag.
+    EnumUnderlying(usize),
     VectorAttributes(Option<&'tu SpecifierExtension<'tu>>, vectors::AttributeSite),
     VectorAttributesDone(Option<&'tu SpecifierExtension<'tu>>, vectors::AttributeSite),
     VectorDeclaratorAttributes(ArenaList<'tu, DirectDeclarator<'tu>>),
@@ -2599,6 +2609,10 @@ struct Analyzer<'a, 'tu, 's> {
     attributes:               attributes::AttributeState<'tu, 's>,
     /// Tags whose member or enumerator list is open.
     defining:                 ArenaMap<'s, usize, ()>,
+    /// C23: a structure or union defined again in its tag's scope, with the
+    /// tag it redefines and where each was written, checked for matching
+    /// content when the new definition completes (N3220 §6.7.3.4p1).
+    tag_redefinitions:        ArenaMap<'s, usize, (usize, SourceVectors, SourceVectors)>,
     /// Least and greatest enumerator values of an open enumeration.
     enum_ranges:              ArenaMap<'s, usize, (i128, i128)>,
     /// Inferred declarations whose initializers are being analyzed,

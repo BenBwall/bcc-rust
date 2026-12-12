@@ -146,6 +146,10 @@ pub(crate) enum Construct {
     /// that lowering does not implement. GNU extension: GCC manual,
     /// "Variable Length".
     VariableSizeRecord,
+    /// A structure or union of atomic type passed or returned by value,
+    /// whose calling convention (an atomic type may be larger than its
+    /// non-atomic one, C11 §6.2.5p27) lowering does not model.
+    AtomicAggregateValue,
     /// A GNU record with a member of variable size that no evaluation
     /// reaches, which GCC lays out before its statement where bcc cannot
     /// lay it out when and as often as GCC does.
@@ -303,6 +307,8 @@ impl Construct {
             | Self::VariableLengthArray => "variable length arrays",
             | Self::VariableSizeRecord =>
                 "this use of a structure or union with a member of variable size",
+            | Self::AtomicAggregateValue =>
+                "passing or returning an atomic structure or union by value",
             | Self::RecordLayout(reason) => {
                 use crate::translation_phases::semantic_analysis::LayoutRefusal as R;
                 match reason {

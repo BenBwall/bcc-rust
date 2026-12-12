@@ -163,9 +163,12 @@ pub(crate) enum InitOperation<'tu> {
         length: u32,
     },
     /// An empty brace pair initializes the scalar `destination`: a C23
-    /// empty initializer, which C99 §6.7.8p1 does not allow.
+    /// empty initializer, which C99 §6.7.8p1 does not allow. `bit_field`
+    /// says the scalar is a bit-field, of which `destination` is the
+    /// storage unit.
     EmptyScalar {
         destination: Subobject,
+        bit_field:   bool,
         source:      SourceVectors,
     },
     /// An element initializes inside `destination`, whose layout the plan

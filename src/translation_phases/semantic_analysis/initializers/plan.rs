@@ -242,10 +242,16 @@ impl<'tu, 's> PlanBuilder<'tu, 's> {
         }
     }
 
-    pub(super) fn empty_scalar(&mut self, destination: Subobject, source: SourceVectors) {
+    pub(super) fn empty_scalar(
+        &mut self,
+        destination: Subobject,
+        bit_field: bool,
+        source: SourceVectors,
+    ) {
         let destination = self.at(destination);
         _ = self.push(InitOperation::EmptyScalar {
             destination,
+            bit_field,
             source,
         });
     }

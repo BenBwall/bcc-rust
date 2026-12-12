@@ -325,7 +325,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     self.types.tags[tag]
                         .unmodeled
                         .set(Some(UnmodeledType::FixedEnum));
-                    self.syntax_operand(super::SyntaxOperand::Type(name));
+                    self.work.push(Work::EnumUnderlying(tag));
+                    self.work.push(Work::TypeName(name, false));
                 }
             },
             | S::Extended(extended) => {
@@ -2235,6 +2236,45 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             let ty = self.types.intern(TypeKind::Tag(id));
             self.make_transparent_union(ty, source);
         }
+        // A C23 redefinition is compared once laid out.
+        if let Some((previous, source, earlier)) = self.tag_redefinitions.remove(&id) {
+            if self.types.same_definition(previous, id) {
+                // The specifier that defined it again names the first type,
+                // so its declarators declare that type.
+                let (again, first) = (
+                    self.types.intern(TypeKind::Tag(id)),
+                    self.types.intern(TypeKind::Tag(previous)),
+                );
+                if let Some(value) = self
+                    .values
+                    .iter_mut()
+                    .rev()
+                    .find(|value| value.index == again.index)
+                {
+                    value.index = first.index;
+                }
+            } else {
+                // A member whose own definition was refused has said so.
+                let refused = |mut ty: TypeId| loop {
+                    match self.types.nodes[ty.index] {
+                        | TypeKind::Pointer(next)
+                        | TypeKind::Array(next, _)
+                        | TypeKind::Atomic(next) => ty = next,
+                        | TypeKind::Tag(inner) => break self.types.tags[inner].tainted.get(),
+                        | _ => break false,
+                    }
+                };
+                if !tag.members.get().iter().any(|member| refused(member.ty)) {
+                    self.error(
+                        SemanticErrorKind::TagRedefinition,
+                        source,
+                        tag.name,
+                        Some(earlier),
+                    );
+                }
+                tag.tainted.set(true);
+            }
+        }
     }
 
     /// Places `member` of the record `tag` at a run-time offset, GCC's
@@ -2768,6 +2808,25 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             }
             // A nested list redefines a tag whose own list is still open: its
             // type is incomplete until the closing brace (§6.7.2.3p1 and p4).
+            // C23: a structure or union may be defined again in its scope
+            // with the same content, checked once the new definition is
+            // complete; the tag keeps naming the first.
+            if body
+                && tag.complete.get()
+                && kind != TagKind::Enum
+                && self.types.tag_compatibility
+                && let Some(name) = name
+                && !self
+                    .defining
+                    .keys()
+                    .any(|&open| self.types.tags[open].name == Some(name.name))
+            {
+                let index = self.new_tag(kind, Some(name));
+                _ = self
+                    .tag_redefinitions
+                    .insert(index, (entry.binding, source, entry.name.source_vectors));
+                return (index, true);
+            }
             if body && (tag.complete.get() || self.defining.contains_key(&entry.binding)) {
                 self.error(
                     SemanticErrorKind::TagRedefinition,
@@ -2831,6 +2890,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             max_member_alignment: Cell::new(0),
             alignment: Cell::new(0),
             required_alignment: Cell::new(0),
+            underlying: Cell::new(None),
         });
         self.types.tags.push(tag);
         index
