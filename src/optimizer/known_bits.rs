@@ -205,12 +205,9 @@ fn only_edge<'d, 's>(
 }
 
 #[derive(Clone, Copy)]
-#[cfg_attr(
-    target_pointer_width = "64",
-    expect(
-        variant_size_differences,
-        reason = "Leave saves four scope marks on the explicit stack."
-    )
+#[expect(
+    variant_size_differences,
+    reason = "Leave saves four scope marks on the explicit stack."
 )]
 enum Visit {
     Enter {
