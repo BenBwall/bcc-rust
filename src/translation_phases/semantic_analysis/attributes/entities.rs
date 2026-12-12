@@ -1433,17 +1433,25 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// Semantic overload identities are deliberately not linker spellings.
     /// Resolves each `weakref`, whose target need not exist: a declaration of
     /// it in this unit makes the uses ordinary ones. A bare `weakref` takes the
-    /// `alias` beside it. Clang requires that `alias`, and without one GCC is
-    /// left with a declaration.
+    /// `alias` beside it, and under GCC's rules also one on a redeclaration
+    /// (`static f __attribute__ ((weakref)); extern f __attribute__ ((alias
+    /// ("g")));`, as GCC's `attr-weakref-1` declares), whose target therefore
+    /// need not be defined either. Clang requires that `alias` on the same
+    /// declaration, and without one GCC is left with a declaration.
     fn finish_weakrefs(&mut self, symbols: &mut SymbolFacts<'tu>) {
         let tu = self.types.tu;
         for index in 0..self.attributes.bare_weakrefs.len() {
             let (binding, source) = self.attributes.bare_weakrefs[index];
-            let alias = self
-                .attributes
-                .aliases
-                .iter()
-                .position(|request| request.binding == binding);
+            let entity = self.entity_of(binding);
+            let gcc = self.gcc_identity();
+            let mut alias = None;
+            for position in 0..self.attributes.aliases.len() {
+                let declared = self.attributes.aliases[position].binding;
+                if declared == binding || gcc && self.entity_of(declared) == entity {
+                    alias = Some(position);
+                    break;
+                }
+            }
             match alias {
                 | Some(alias) => {
                     let request = self.attributes.aliases.remove(alias);

@@ -1278,6 +1278,28 @@ mod tests {
         assert!(output.status.success(), "{}", text(&output.stderr));
     }
 
+    /// A bare `weakref` completed by an `alias` on a redeclaration
+    /// (`attr-weakref-1`) refers to its target weakly, so the target need
+    /// not be defined: GCC accepts it, with the alias before or after.
+    /// Clang requires the `alias` on the `weakref`'s own declaration, and so
+    /// do bcc's Clang rules.
+    #[test]
+    fn a_weakref_takes_the_alias_of_a_redeclaration() {
+        run_everywhere("gcc_dg_weakref_alias.c", &[], "1 1 7 1\n");
+        let source = "typedef int ftype (void);\nextern ftype absent;\nstatic ftype W \
+                      __attribute__ ((weakref));\nextern ftype W __attribute__ ((alias \
+                      (\"absent\")));\nftype *p (void) { return &W; }\n";
+        let gcc = bcc(&["--compiler-identity=gcc", "--emit=ir", "--input", source]);
+        assert!(gcc.status.success(), "{}", text(&gcc.stderr));
+        let clang = bcc(&["--compiler-identity=clang", "--emit=ir", "--input", source]);
+        let stderr = text(&clang.stderr);
+        assert!(!clang.status.success(), "{stderr}");
+        assert!(
+            stderr.contains("weakref declaration must also have an alias attribute: `W`"),
+            "{stderr}"
+        );
+    }
+
     /// Nothing lies beyond an infinity (`ieee/fp-cmp-7`): `x > +Inf` is
     /// false for every `x`, so under `-fno-trapping-math` bcc's optimizer
     /// removes the call it guards, as GCC does. With traps kept, the GCC
