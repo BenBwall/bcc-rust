@@ -37,9 +37,11 @@ use super::{
         Analyzer,
         Declarator,
         DeclaredAlignment,
+        Integer,
         SemanticErrorKind,
         SpecifierExtension,
         SpecifierExtensionKind,
+        WideStore,
         compiler_wording::ConversionSite,
         errors::HardboolFault,
         expressions::ExpressionInfo,
@@ -139,6 +141,30 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
     }
 
+    /// GCC's error for a `hardbool` attribute on a structure, union or
+    /// enumeration specifier, before its tag or after its body, which names
+    /// no integer type; reported at the tag, else at the specifier.
+    pub(in crate::translation_phases::semantic_analysis) fn hardbool_tag(
+        &mut self,
+        attributes: Option<&'tu SpecifierExtension<'tu>>,
+        site: SourceVectors,
+    ) {
+        if !self.context.configuration.hardbool() {
+            return;
+        }
+        let mut chain = attributes;
+        while let Some(item) = chain {
+            if let SpecifierExtensionKind::Attributes(specifier) = item.kind {
+                for attribute in self.written_attributes(specifier) {
+                    if self.is_hardbool(specifier.syntax, attribute) {
+                        self.hardbool_error(HardboolFault::Type, site);
+                    }
+                }
+            }
+            chain = item.next;
+        }
+    }
+
     /// Checks a bit-field member of a hardbool type at `end`, its declarator
     /// (GCC reports at the record's closing brace): the patterns are cut
     /// to the field's width, which warns for a signed type when a pattern
@@ -155,7 +181,17 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let Some((bits, signed)) = self.integer_type(member.ty) else {
             return;
         };
-        if width == 0 || width >= bits {
+        if width >= bits {
+            return;
+        }
+        // GCC 14 refuses a zero-width field of an unsigned hardbool type,
+        // whose two patterns cut to no bits are one, and accepts a signed
+        // one silently (verified for several widths and patterns).
+        if width == 0 {
+            if !signed {
+                let ty = self.hardbool_spelling(member.ty);
+                self.hardbool_values(ty, end);
+            }
             return;
         }
         let narrow = patterns.in_width(width, signed);
@@ -165,11 +201,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 // GCC converts the written argument to the narrow type; it
                 // computes a default pattern in that type itself, which
                 // changes nothing, as cutting commutes with negation.
-                if let Some((value, written)) = self.hardbool_written(member.ty, false_value)
-                    && value != cut
+                if let Some(written) = self.hardbool_written(member.ty, false_value)
+                    && self.hardbool_changes(written.0, cut, width)
                 {
-                    let from = self.hardbool_spelling(written);
-                    self.hardbool_overflow(from, to, value, cut, end);
+                    self.hardbool_overflow(written, to, cut, end);
                 }
             }
         }
@@ -336,14 +371,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let to = self.hardbool_spelling(value.unqualified());
         let mut converted = [0_i128; 2];
         for (slot, argument) in converted.iter_mut().zip(arguments) {
-            let Some((written, from)) = argument else {
+            let Some(written) = argument else {
                 continue;
             };
-            let value = extend(written, bits, signed);
-            let from_bits = self.integer_type(from).map_or(0, |(bits, _)| bits);
-            if signed && value != written && from_bits > bits {
-                let from = self.hardbool_spelling(from);
-                self.hardbool_overflow(from, to, written, value, site);
+            let value = extend(written.0.value, bits, signed);
+            if signed && self.hardbool_changes(written.0, value, bits) {
+                self.hardbool_overflow(written, to, value, site);
             }
             *slot = value;
         }
@@ -403,7 +436,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// The value and type of the argument that wrote the pattern
     /// `false_value` (or the true one) of the hardbool type `ty`, as GCC
     /// names them in a warning; `None` for a default pattern.
-    fn hardbool_written(&self, ty: TypeId, false_value: bool) -> Option<(i128, TypeId)> {
+    fn hardbool_written(&self, ty: TypeId, false_value: bool) -> Option<(Integer, TypeId)> {
         let ty = self.types.non_atomic(ty).unqualified();
         let TypeKind::Tag(id) = self.types.nodes[ty.index] else {
             return None;
@@ -424,7 +457,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         specifier: &'tu AttributeSpecifier<'tu>,
         attribute: WrittenAttribute<'_>,
         site: SourceVectors,
-    ) -> Option<[Option<(i128, TypeId)>; 2]> {
+    ) -> Option<[Option<(Integer, TypeId)>; 2]> {
         let mut leaves: ArenaVec<'_, &'tu Expression<'tu>> = ArenaVec::new_in(self.scratch);
         let mut work: ArenaVec<'_, &'tu Expression<'tu>> = ArenaVec::new_in(self.scratch);
         work.extend(
@@ -460,10 +493,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let mut arguments = [None; 2];
         for (slot, &expression) in arguments.iter_mut().zip(leaves.iter()) {
             let info = self.expression_info(expression);
+            // The exact value, of any width: a pattern takes its low bits.
             let value = info
                 .integer
-                .filter(|_| info.ice && self.integer_type(info.ty).is_some())
-                .and_then(super::super::Integer::to_i128);
+                .filter(|_| info.ice && self.integer_type(info.ty).is_some());
             let Some(value) = value else {
                 self.hardbool_error(HardboolFault::Argument, expression.source_vectors);
                 return None;
@@ -504,16 +537,32 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         );
     }
 
-    /// GCC's `-Wattributes` warning for a pattern that a conversion to a
-    /// narrower signed type changes.
+    /// Whether GCC's conversion of the argument `written` to a signed type
+    /// of `bits` bits, which gives `converted`, changes it: whether
+    /// `converted` converted back to the argument's type differs from it
+    /// (`warnings_for_convert_and_check` as GCC's `hardbool` calls it).
+    fn hardbool_changes(&self, written: Integer, converted: i128, bits: u32) -> bool {
+        let converted = Integer {
+            value: converted,
+            bits,
+            signed: true,
+            wide: None,
+        };
+        let back = self.wide.convert(converted, written.bits, written.signed);
+        self.wide.compare(back, written).is_ne()
+    }
+
+    /// GCC's `-Wattributes` warning for the argument `written` that a
+    /// conversion to the narrower signed type `to` changes to `cut`.
     fn hardbool_overflow(
         &mut self,
-        from: &str,
+        (written, from): (Integer, TypeId),
         to: &str,
-        value: i128,
         cut: i128,
         site: SourceVectors,
     ) {
+        let from = self.hardbool_spelling(from);
+        let value = self.hardbool_number(written);
         let words = crate::diagnostics::format_in!(
             self.scratch,
             "overflows in conversion from '{from}' to '{to}' changes value from '{value}' to \
@@ -527,5 +576,49 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             Some(name),
             None,
         );
+    }
+
+    /// `value` as GCC prints a constant: in decimal when a 64-bit host
+    /// integer holds it, else in hexadecimal, signed.
+    fn hardbool_number(&self, value: Integer) -> &'tu str {
+        let small = value.wide.is_none()
+            && (i64::try_from(value.value).is_ok()
+                || (!(value.signed && value.value < 0)
+                    && u64::try_from(value.value.cast_unsigned()).is_ok()));
+        if small {
+            return crate::diagnostics::format_in!(self.types.tu, "{value}");
+        }
+        let count = (value.bits as usize).div_ceil(64) + 1;
+        let mut limbs = ArenaVec::with_capacity_in(count, self.scratch);
+        limbs.resize(count, 0_u64);
+        self.wide.write_limbs(value, &mut limbs);
+        let negative = self.wide.negative(value);
+        if negative {
+            // The magnitude of a two's-complement value.
+            let mut carry = true;
+            for limb in &mut limbs {
+                let (sum, overflow) = (!*limb).overflowing_add(u64::from(carry));
+                *limb = sum;
+                carry = overflow;
+            }
+        }
+        let mut text = crate::util::bump::ArenaString::new_in(self.types.tu);
+        text.push_str(if negative { "-0x" } else { "0x" });
+        let mut started = false;
+        for limb in limbs.iter().rev() {
+            for shift in (0..16).rev() {
+                let digit = (limb >> (shift * 4)) & 0xF;
+                if digit != 0 || started {
+                    started = true;
+                    text.push(
+                        char::from_digit(u32::try_from(digit).unwrap_or(0), 16).unwrap_or('0'),
+                    );
+                }
+            }
+        }
+        if !started {
+            text.push('0');
+        }
+        text.into_str()
     }
 }

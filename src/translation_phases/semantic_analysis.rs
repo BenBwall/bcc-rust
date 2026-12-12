@@ -971,11 +971,22 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             },
             | Work::Spec(s, q, source, force) => {
                 self.work.push(Work::SpecDone(s, q, source, force));
-                let attributes = match s {
-                    | TypeSpecifiers::StructOrUnion(record) => record.attributes,
-                    | TypeSpecifiers::Enum(enumeration) => enumeration.attributes,
-                    | _ => None,
+                let (attributes, tag_site) = match s {
+                    | TypeSpecifiers::StructOrUnion(record) => (
+                        record.attributes,
+                        record
+                            .identifier
+                            .map_or(record.source_vectors, |name| name.source_vectors),
+                    ),
+                    | TypeSpecifiers::Enum(enumeration) => (
+                        enumeration.attributes,
+                        enumeration
+                            .name
+                            .map_or(enumeration.source_vectors, |name| name.source_vectors),
+                    ),
+                    | _ => (None, source),
                 };
+                self.hardbool_tag(attributes, tag_site);
                 if self.unused.missing_fields {
                     self.note_tag_specifier(s);
                 }
@@ -2561,7 +2572,7 @@ struct Analyzer<'a, 'tu, 's> {
     /// The values and types of the arguments of the `hardbool` attribute
     /// that made each hardbool tag, for GCC's bit-field warnings
     /// (`attributes/hardbool.rs`).
-    hardbool_operands:        ArenaMap<'s, usize, [Option<(i128, TypeId)>; 2]>,
+    hardbool_operands:        ArenaMap<'s, usize, [Option<(Integer, TypeId)>; 2]>,
     /// Conversion records in the order they were applied, grouped by
     /// expression when analysis ends.
     conversions:              ArenaVec<'s, Conversion<'tu>>,

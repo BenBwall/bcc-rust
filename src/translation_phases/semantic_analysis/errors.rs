@@ -4677,6 +4677,14 @@ pub(crate) enum HardboolFault {
     /// passes the argument promoted to `int`, whose bits GCC 14 reads as
     /// the parameter's pattern without converting it.
     OldStyleParameter,
+    /// `__typeof__` of a hardbool bit-field, which GCC refuses for every
+    /// bit-field ("'typeof' applied to a bit-field").
+    TypeofBitField,
+    /// An atomic builtin (`__atomic_*`, `__sync_*`, `__c11_atomic_*`, and so
+    /// the `<stdatomic.h>` macros) on a hardbool object: GCC 14 works on the
+    /// pattern there, and its results skip the check and the conversion
+    /// to `_Bool` that a read makes.
+    Atomic,
     /// `++`, `--` or a compound assignment of a hardbool object, which
     /// GCC 14 computes on the stored pattern rather than on the boolean
     /// value: `++` adds the true pattern to the stored one, and `|=`
@@ -4696,6 +4704,8 @@ impl HardboolFault {
             | Self::Incompatible => "incompatible type",
             | Self::Update => "update of a hardbool object",
             | Self::Subscript => "hardbool subscript",
+            | Self::Atomic => "atomic builtin on a hardbool object",
+            | Self::TypeofBitField => "a bit-field",
             | Self::OldStyleParameter => "hardbool parameter of an old-style definition",
         }
     }
@@ -4726,6 +4736,16 @@ impl HardboolFault {
                 "incompatible types in conversion to a hardbool type",
                 "GCC hardbool: a value converts to a hardbool type as to `_Bool`, except that a \
                  pointer or an aggregate converts only by a cast",
+            ),
+            | Self::TypeofBitField => (
+                "`typeof` applied to a bit-field",
+                "GCC gives a bit-field a type of its own width, which no declaration can name",
+            ),
+            | Self::Atomic => (
+                "an atomic builtin on a hardbool object is not supported",
+                "GCC hardbool: GCC 14's atomic builtins and <stdatomic.h> macros work on the \
+                 stored pattern, and their results skip the check and conversion a read makes; \
+                 read and assign the `_Atomic` object itself instead",
             ),
             | Self::Subscript => (
                 "an array subscript of a hardbool type is not supported",
