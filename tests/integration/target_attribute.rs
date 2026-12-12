@@ -397,6 +397,67 @@ mod tests {
         assert!(String::from_utf8_lossy(&output.stdout).contains("shrx"));
     }
 
+    /// Under `-march=native` LLVM generates for the host processor's name,
+    /// which claims every feature of its model, though a virtual machine may
+    /// hide some (AVX-512) and the kernel may not save the state of others
+    /// (APX): a function whose `target` attribute keeps that processor, and
+    /// whose list replaces the machine's, starts from the host's features,
+    /// each on or off, with its own after them, as in Clang 23, which passes
+    /// every function the host's list. Without them, `-O2` gave such a
+    /// function an AVX-512 broadcast on a CI runner without AVX-512, and the
+    /// program died of SIGILL.
+    #[test]
+    fn native_functions_start_from_the_host_features() {
+        let program = "__attribute__((target(\"sse4.1\"))) int f(int x) { return x; \
+                       }\n__attribute__((target(\"no-avx\"))) int g(int x) { return x; }\n";
+        let features = |text: &str, name: &str| {
+            let attributes = attributes_of(text, name);
+            attributes
+                .split_once("\"target-features\"=\"")
+                .and_then(|(_, rest)| rest.split_once('"'))
+                .map_or_else(|| panic!("no features in {attributes}"), |(list, _)| list)
+                .split(',')
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        // Clang's driver passes the same LLVM's host features.
+        let clang = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/llvm/bin/clang");
+        let host: Option<Vec<String>> = clang.exists().then(|| {
+            let probe = source("int x;\n");
+            let output = Command::new(&clang)
+                .args(["-###", "-march=native", "-c"])
+                .arg(&probe)
+                .output()
+                .unwrap();
+            fs::remove_file(probe).unwrap();
+            let words: Vec<String> = stderr(&output)
+                .split_whitespace()
+                .map(|word| word.trim_matches('"').to_owned())
+                .collect();
+            words
+                .windows(2)
+                .filter(|pair| pair[0] == "-target-feature")
+                .map(|pair| pair[1].clone())
+                .collect()
+        });
+        for identity in ["--gcc-mode", "--clang-mode"] {
+            let text = llvm(&[identity, "-march=native"], program);
+            let f = features(&text, "f");
+            // The host's list names features off on any processor, and the
+            // baseline SSE2 the command line never names.
+            assert!(f.iter().any(|feature| feature.starts_with('-')), "{f:?}");
+            assert!(f.iter().any(|feature| feature == "+sse2"), "{f:?}");
+            if let Some(host) = &host {
+                assert_eq!(&f[..host.len()], &host[..], "{identity}");
+                assert!(f[host.len()..].contains(&"+sse4.1".to_owned()), "{f:?}");
+            }
+            // The attribute's features come after the host's, so they win.
+            let g = features(&text, "g");
+            let avx = g.iter().rev().find(|feature| feature[1..] == *"avx");
+            assert_eq!(avx.map(String::as_str), Some("-avx"), "{g:?}");
+        }
+    }
+
     /// A function's `arch=` sets its processor's features in place of the
     /// command line's, where a baseline processor leaves none: GCC 14 drops
     /// even `-mavx`, Clang 23 keeps it, and `tune=` alone keeps everything.

@@ -843,7 +843,12 @@ static long long _mm_tzcnt_64(unsigned long long x) { return x != 0; }
         assert!(built.status.success(), "{context}: {}", text(&built.stderr));
         let run = run_native(&mut Command::new(&executable)).unwrap();
         std::fs::remove_file(&executable).unwrap();
-        assert_eq!(run.status.code(), Some(0), "{context}");
+        assert_eq!(
+            run.status.code(),
+            Some(0),
+            "{context}: {}",
+            exit_report(&run, flags)
+        );
         text(&run.stdout)
     }
 
@@ -1187,7 +1192,12 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(_xgetbv(0)), long long), 
         );
         let run = run_native(&mut Command::new(&executable)).unwrap();
         std::fs::remove_file(executable).unwrap();
-        assert_eq!(run.status.code(), Some(0), "{compiler} {extra:?}");
+        assert_eq!(
+            run.status.code(),
+            Some(0),
+            "{compiler} {extra:?}: {}",
+            exit_report(&run, extra)
+        );
         text(&run.stdout)
     }
 
@@ -1346,7 +1356,12 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(_xgetbv(0)), long long), 
                 assert!(built.status.success(), "{context}: {}", text(&built.stderr));
                 let run = run_native(&mut Command::new(&executable)).unwrap();
                 std::fs::remove_file(&executable).unwrap();
-                assert_eq!(run.status.code(), Some(0), "{context}");
+                assert_eq!(
+                    run.status.code(),
+                    Some(0),
+                    "{context}: {}",
+                    exit_report(&run, flags)
+                );
                 assert_lines(&text(&run.stdout), expected, &context);
             }
         }
@@ -1411,7 +1426,12 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(_xgetbv(0)), long long), 
                 assert!(built.status.success(), "{context}: {}", text(&built.stderr));
                 let run = run_native(&mut Command::new(&executable)).unwrap();
                 std::fs::remove_file(&executable).unwrap();
-                assert_eq!(run.status.code(), Some(0), "{context}");
+                assert_eq!(
+                    run.status.code(),
+                    Some(0),
+                    "{context}: {}",
+                    exit_report(&run, flags)
+                );
                 assert_lines(&text(&run.stdout), expected, &context);
             }
         }
@@ -1507,7 +1527,12 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(_xgetbv(0)), long long), 
                     text(&built.stderr)
                 );
                 let run = run_native(&mut Command::new(&executable)).unwrap();
-                assert_eq!(run.status.code(), Some(0), "{identity} {flags:?}");
+                assert_eq!(
+                    run.status.code(),
+                    Some(0),
+                    "{identity} {flags:?}: {}",
+                    exit_report(&run, &[features, flags].concat())
+                );
                 assert_lines(
                     &text(&run.stdout),
                     &expected,
@@ -1535,6 +1560,77 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(_xgetbv(0)), long long), 
         let run = run_native(&mut Command::new(&executable)).unwrap();
         std::fs::remove_file(executable).unwrap();
         (run.status.code() == Some(0)).then(|| text(&run.stdout))
+    }
+
+    /// How a program built with `args` ended, for a failed run's message: its
+    /// exit code or terminating signal and its standard error, and, for a
+    /// `-march=native` build, the processor the build was for.
+    fn exit_report(run: &Output, args: &[&str]) -> String {
+        #[cfg(unix)]
+        let signal = std::os::unix::process::ExitStatusExt::signal(&run.status);
+        #[cfg(not(unix))]
+        let signal: Option<i32> = None;
+        let mut report = format!(
+            "exit code {:?}, signal {signal:?}\nstderr:\n{}",
+            run.status.code(),
+            text(&run.stderr)
+        );
+        if args.contains(&"-march=native") {
+            report.push_str(&host_report());
+        }
+        report
+    }
+
+    /// The host processor as `/proc/cpuinfo` names it and its flags, and the
+    /// processor name and features LLVM's host detection gives
+    /// `-march=native`, as the pinned Clang, built from the LLVM bcc links,
+    /// passes them to its compiler.
+    fn host_report() -> String {
+        use std::fmt::Write as _;
+
+        let cpu = std::fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
+        let line = |key: &str| {
+            cpu.lines()
+                .find(|line| {
+                    line.split(':')
+                        .next()
+                        .is_some_and(|name| name.trim() == key)
+                })
+                .unwrap_or("")
+                .to_owned()
+        };
+        let mut report = format!("\n{}\n{}", line("model name"), line("flags"));
+        let clang = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/llvm/bin/clang");
+        let probe = temporary("probe.c");
+        if std::fs::write(&probe, "int x;\n").is_ok()
+            && let Ok(output) = Command::new(&clang)
+                .args(["-###", "-march=native", "-c"])
+                .arg(&probe)
+                .output()
+        {
+            let words: Vec<String> = text(&output.stderr)
+                .split_whitespace()
+                .map(|word| word.trim_matches('"').to_owned())
+                .collect();
+            let after = |flag: &str| {
+                words
+                    .windows(2)
+                    .filter(|pair| pair[0] == flag)
+                    .map(|pair| pair[1].as_str())
+                    .collect::<Vec<_>>()
+                    .join(",")
+            };
+            _ = write!(
+                report,
+                "\nLLVM host processor: {}\nLLVM host features: {}",
+                after("-target-cpu"),
+                after("-target-feature")
+            );
+        } else {
+            _ = write!(report, "\n{} is unavailable", clang.display());
+        }
+        drop(std::fs::remove_file(probe));
+        report
     }
 
     /// Compares output with expectations line by line, reporting the first
