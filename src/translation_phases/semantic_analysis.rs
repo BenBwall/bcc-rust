@@ -200,6 +200,7 @@ pub(crate) use types::{
     ArrayBound,
     Field,
     FieldPath,
+    Hardbool,
     Layout,
     Member,
     Parameter,
@@ -653,6 +654,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             },
             | Work::FunctionBase(f, bound_start) => {
                 let base = self.take_type();
+                self.hardbool_function(f.declaration_specifiers.extensions, f.declarator);
                 self.work.push(Work::FunctionBody(f, bound_start));
                 self.work
                     .push(Work::Declarator(f.declarator, base, false, false));
@@ -934,6 +936,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             },
             | Work::DeclaredAlignment(alignment) => {
                 let ty = self.take_type();
+                let ty = self.hardbool_declaration(ty, alignment);
                 let ty = self.declared_alignment(ty, alignment);
                 self.values.push(ty);
             },
@@ -2545,6 +2548,10 @@ struct Analyzer<'a, 'tu, 's> {
     /// Unions whose definition requests `transparent_union`, until their
     /// completion decides whether they qualify.
     transparent_unions:       ArenaMap<'s, usize, SourceVectors>,
+    /// The values and types of the arguments of the `hardbool` attribute
+    /// that made each hardbool tag, for GCC's bit-field warnings
+    /// (`attributes/hardbool.rs`).
+    hardbool_operands:        ArenaMap<'s, usize, [Option<(i128, TypeId)>; 2]>,
     /// Conversion records in the order they were applied, grouped by
     /// expression when analysis ends.
     conversions:              ArenaVec<'s, Conversion<'tu>>,

@@ -492,6 +492,17 @@ impl CompilerConfiguration {
         }
     }
 
+    /// Whether GCC 14's `hardbool` type attribute is known: under the GCC
+    /// identity only, in every language mode, as GCC reads attributes in
+    /// all of them. Clang, clang-cl, TCC and `cl` do not know it, so it
+    /// stays an unknown attribute there. A [`super::Feature`] bit would be
+    /// the natural gate, but the 128-bit feature sets are full.
+    /// GNU extension: GCC manual, "Common Type Attributes", `hardbool`.
+    /// <https://gcc.gnu.org/onlinedocs/gcc/Common-Type-Attributes.html>
+    pub(crate) const fn hardbool(self) -> bool {
+        matches!(self.identity, super::CompilerIdentity::Gcc)
+    }
+
     /// Whether a tentative definition with internal linkage and the given
     /// kind of incomplete type is refused: by GCC for an array under
     /// `-pedantic` ("array size missing"), and by `cl`, which bcc has no

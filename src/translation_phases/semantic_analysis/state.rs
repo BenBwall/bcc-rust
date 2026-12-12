@@ -130,6 +130,7 @@ impl<'c, 'tu, 's> Analyzer<'c, 'tu, 's> {
             initializers: super::facts::InitializerFacts::new(tu),
             initializer_buffers: None,
             transparent_unions: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            hardbool_operands: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             conversions: ArenaVec::new_in(scratch),
             const_members: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             declarator_alignments: ArenaMap::with_hasher_in(FxBuildHasher, scratch),

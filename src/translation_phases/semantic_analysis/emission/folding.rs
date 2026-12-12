@@ -630,10 +630,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             return value;
         };
         let ty = self.expression_info(expression).ty;
-        if matches!(
-            self.types.nodes[self.types.non_atomic(ty).index],
-            TypeKind::Scalar(Scalar::Bool)
-        ) {
+        if self.truth_type(ty) {
             return Value::Integer(Integer::int(i128::from(!integer.is_zero())).cast(8, false));
         }
         self.integer_type(ty).map_or(value, |(bits, signed)| {
@@ -783,6 +780,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// [`Self::cast_value`] to type `ty`, as a conversion by assignment.
     fn cast_to(&self, value: Value, ty: TypeId) -> Option<Value> {
         let ty = self.types.non_atomic(ty);
+        if self.types.hardbool(ty).is_some() {
+            return value
+                .truth()
+                .map(|truth| Value::Integer(Integer::int(i128::from(truth)).cast(8, false)));
+        }
         match self.types.nodes[ty.index] {
             | TypeKind::Scalar(Scalar::Void) => Some(Value::Other),
             | TypeKind::Scalar(Scalar::Bool) => value

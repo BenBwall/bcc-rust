@@ -36,6 +36,17 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         generic: &'tu GenericSelection<'tu>,
     ) -> ExpressionInfo<'tu> {
         let controlling = match generic.controlling {
+            // GCC selects by a `hardbool` type itself, not by the `_Bool`
+            // its value converts to (`attributes/hardbool.rs`).
+            | SyntaxOperand::Expression(operand)
+                if self
+                    .types
+                    .hardbool(self.expression_info(operand).ty)
+                    .is_some() =>
+            {
+                let ty = self.expression_info(operand).ty;
+                self.types.non_atomic(ty).unqualified()
+            },
             | SyntaxOperand::Expression(operand) => self.converted(self.expression_info(operand)),
             | SyntaxOperand::Type(name) => self
                 .resolved_type_names

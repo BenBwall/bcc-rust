@@ -145,6 +145,18 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             }
             return info;
         }
+        // GNU: bcc refuses to step a hardbool object, which GCC 14 does on
+        // its pattern (`HardboolFault::Update`).
+        if matches!(
+            op,
+            U::PreIncrement | U::PreDecrement | U::PostIncrement | U::PostDecrement
+        ) && self.types.hardbool(operand.ty).is_some()
+        {
+            return self.invalid_expression(
+                e,
+                SemanticErrorKind::Hardbool(super::super::errors::HardboolFault::Update),
+            );
+        }
         let ty = self.converted(operand);
         if let Some((element, _, _)) = self.vector(ty) {
             if matches!(op, U::Plus | U::Minus)
@@ -503,6 +515,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             }
             self.note_parameter_write(left.binding);
             self.note_nonnull_change(e);
+            // GNU: nor a compound assignment of one, which GCC 14 computes
+            // from the stored pattern (`HardboolFault::Update`).
+            if compound.is_some() && self.types.hardbool(left.ty).is_some() {
+                return self.invalid_expression(
+                    e,
+                    SemanticErrorKind::Hardbool(super::super::errors::HardboolFault::Update),
+                );
+            }
             if let Some(operation) = compound {
                 // This is one bounded delegation, never a traversal of syntax.
                 if matches!(operation, B::Addition | B::Subtraction) {
@@ -538,6 +558,16 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             }
         }
         let op = compound.unwrap_or(op);
+        // GNU: bcc refuses a hardbool subscript, which GCC 14 takes as the
+        // stored pattern (`HardboolFault::Subscript`).
+        if op == B::Subscript
+            && (self.types.hardbool(left.ty).is_some() || self.types.hardbool(right.ty).is_some())
+        {
+            return self.invalid_expression(
+                e,
+                SemanticErrorKind::Hardbool(super::super::errors::HardboolFault::Subscript),
+            );
+        }
         // GCC subscripts a register array without taking its address
         // ("ISO C forbids subscripting 'register' array" under -pedantic);
         // Clang rejects the conversion as anywhere else.
@@ -1714,11 +1744,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let nullptr_cast = if self.nullptr_type(target) {
             self.null_pointer_constant(operand)
         } else if self.nullptr_type(from) {
-            void || self.pointer_target(target).is_some()
-                || matches!(
-                    self.types.nodes[target.index],
-                    TypeKind::Scalar(Scalar::Bool)
-                )
+            void || self.pointer_target(target).is_some() || self.truth_type(target)
         } else {
             true
         };
@@ -1733,10 +1759,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         // Known pointer truth is an accepted arithmetic constant form, but
         // not an integer constant expression. C99 §6.3.1.2p1, p. 43;
         // PDF p. 55; implementation latitude §6.6p10, p. 96; PDF p. 108.
-        if matches!(
-            self.types.nodes[target.index],
-            TypeKind::Scalar(Scalar::Bool)
-        ) && (self.pointer_target(from).is_some() || self.nullptr_type(from))
+        if self.truth_type(target)
+            && (self.pointer_target(from).is_some() || self.nullptr_type(from))
             && self.address_value(operand)
         {
             let truth = Self::constant_truth(operand).unwrap_or(true);
@@ -1830,10 +1854,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     })
             } else {
                 operand.integer.map(|v| {
-                    if matches!(
-                        self.types.nodes[target.index],
-                        TypeKind::Scalar(Scalar::Bool)
-                    ) {
+                    if self.truth_type(target) {
                         Integer::int(i128::from(!v.is_zero())).cast(1, false)
                     } else {
                         self.wide.convert(v, bits, signed)
@@ -1854,10 +1875,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             && let Some(value) = self.floating_value(operand)
             && self.integer_type(target).is_some()
         {
-            info.integer = if matches!(
-                self.types.nodes[target.index],
-                TypeKind::Scalar(Scalar::Bool)
-            ) {
+            info.integer = if self.truth_type(target) {
                 Some(Integer::int(i128::from(value.truth())).cast(1, false))
             } else {
                 self.saturated_float_cast(target, FloatTokenType::LongDouble(value.real), None)
@@ -2517,6 +2535,21 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 self.types.intern(TypeKind::Pointer(info.ty)),
                 Some(ConversionKind::FunctionDecay),
             ),
+            // GNU: the value of a `hardbool` type is that of `_Bool`, checked
+            // to be one of the type's two patterns (`hardbool.rs`).
+            | _ if self.types.hardbool(info.ty).is_some() => (
+                self.types.scalar(Scalar::Bool),
+                Some(
+                    if matches!(
+                        info.category,
+                        ValueCategory::Lvalue | ValueCategory::ModifiableLvalue
+                    ) {
+                        ConversionKind::Lvalue
+                    } else {
+                        ConversionKind::Arithmetic
+                    },
+                ),
+            ),
             | _ if matches!(
                 info.category,
                 ValueCategory::Lvalue | ValueCategory::ModifiableLvalue
@@ -2541,6 +2574,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     ) -> TypeId {
         if self.storage_half(ty) {
             return self.types.scalar(Scalar::Float);
+        }
+        // GNU: a hardbool value is a `_Bool` (`attributes/hardbool.rs`).
+        if self.types.hardbool(ty).is_some() {
+            return self.types.scalar(Scalar::Int);
         }
         if matches!(self.types.nodes[ty.index], TypeKind::BitInt { .. }) {
             return ty.unqualified();

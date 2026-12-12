@@ -368,7 +368,9 @@ fn scalar<'tu>(
             return Some(());
         }
         if s.integer() {
-            let value = if s == Scalar::Bool {
+            // GNU: a hardbool object holds the pattern for the truth.
+            let hardbool = sema.types.hardbool(ty);
+            let value = if s == Scalar::Bool || hardbool.is_some() {
                 if let Some(value) = info.integer {
                     i128::from(!value.is_zero())
                 } else if let Some(value) = info.floating() {
@@ -398,6 +400,7 @@ fn scalar<'tu>(
             } else {
                 return None;
             };
+            let value = hardbool.map_or(value, |patterns| patterns.pattern(value != 0));
             let (start, width) = field.map_or((start, width), |f| {
                 (start + u64::from(f.bit_offset), u64::from(f.width))
             });
