@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from run_gcc_torture_execute import (classify, disagreement, invoke, summary, source_options, supported_options,
-                                     survey_file, target_option, ARMS, TARGET)
+                                     survey_file, target_option, x_file_options, ARMS, TARGET)
 
 
 def result(stderr="", exit_code=0, timeout=False, stdout=""):
@@ -107,6 +107,50 @@ class SourceOptionsTests(unittest.TestCase):
             self.assertIn("-fgnu89-inline", command)
             self.assertNotIn("-fno-dce", command)
             self.assertEqual(row["arms"]["interpret"]["command"], command)
+
+    def test_x_file_flags_are_read_only_from_trivial_top_level_statements(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cases = {
+                # compare-fp-3.x, uabs-1.x, abs-1.x and pr38016.x.
+                "lappend": ('lappend additional_flags "-fno-trapping-math"\nreturn 0\n',
+                            ["-fno-trapping-math"], [], []),
+                "set": ('# comment\nset additional_flags "-fno-builtin-uabs -std=c2y"\nreturn 0\n',
+                        ["-fno-builtin-uabs", "-std=c2y"], [], []),
+                "bare": ("set additional_flags -fno-builtin-abs\nreturn 0\n", ["-fno-builtin-abs"], [], []),
+                "unsupported": ('lappend additional_flags "-fno-ivopts" "-fno-gcse"\nreturn 0\n',
+                                [], ["-fno-ivopts", "-fno-gcse"], []),
+                # 920810-1.x and fp-cmp-6.x: conditional flags and skips are listed.
+                "conditional": ('load_lib target-supports.exp\nif { [check_effective_target_newlib_nano_io] } {\n'
+                                '    lappend additional_flags "-Wl,-u,_printf_float"\n}\nreturn 0\n', [], [],
+                                ["if { [check_effective_target_newlib_nano_io] } {",
+                                 'lappend additional_flags "-Wl,-u,_printf_float"']),
+                "skip": ('lappend additional_flags "-std=gnu17"\nif [istarget "avr-*-*"] {\n    return 1\n}\n',
+                         ["-std=gnu17"], [], ['if [istarget "avr-*-*"] {']),
+            }
+            for name, (text, applied, unsupported, unapplied) in cases.items():
+                (root / f"{name}.x").write_text(text, encoding="utf-8")
+                options = x_file_options(root / f"{name}.c")
+                self.assertEqual((options["applied_options"], options["unsupported_options"], options["unapplied"]),
+                                 (applied, unsupported, unapplied), name)
+            self.assertIsNone(x_file_options(root / "none.c"))
+
+    def test_x_file_flags_follow_the_source_options_only_when_asked(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "test.c"
+            source.write_text('/* { dg-options "-w" } */\nint main(void) { return 0; }', encoding="utf-8")
+            (root / "test.x").write_text('lappend additional_flags "-fno-trapping-math"\nreturn 0\n',
+                                         encoding="utf-8")
+            for asked, expected in ((False, ["-w"]), (True, ["-w", "-fno-trapping-math"])):
+                args = SimpleNamespace(output=root / f"output-{asked}", bcc=Path("bcc"), timeout=1, target=TARGET,
+                                       memory_limit_mb=0, bcc_option=[], x_file_options=asked)
+                with patch("run_gcc_torture_execute.ARMS", {"interpret": ["--interpret"]}), \
+                        patch("run_gcc_torture_execute.invoke", return_value={**result(), "seconds": 0}) as call:
+                    row = survey_file(source, root, args, {})
+                self.assertEqual(row["applied_options"], expected)
+                self.assertEqual(call.call_args.args[0][3:-1], expected)
+                self.assertEqual("x_file" in row, asked)
 
     def test_every_arm_compiles_for_the_selected_target_and_caps_the_program(self):
         with tempfile.TemporaryDirectory() as directory:
