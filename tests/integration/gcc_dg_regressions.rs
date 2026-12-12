@@ -204,10 +204,17 @@ mod tests {
     #[test]
     fn gcc_prefetch_arguments_out_of_range_are_warnings() {
         run_everywhere("gcc_dg_prefetch_arguments.c", &[], "5\n");
-        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/programs/gcc_dg_prefetch_arguments.c");
-        let source = source.to_str().unwrap();
-        let gcc = text(&bcc(&["--compiler-identity=gcc", "--emit=ir", source]).stderr);
+        // No host header, so the diagnostics are checked on every host.
+        let source = concat!(
+            "enum { bogus = 4 };\n",
+            "void f(int *a) {\n",
+            "  __builtin_prefetch (a, 0, 3);\n",
+            "  __builtin_prefetch (a, -1, 0);\n",
+            "  __builtin_prefetch (a, 2, 1);\n",
+            "  __builtin_prefetch (a, 1, bogus);\n",
+            "}\n",
+        );
+        let gcc = text(&bcc(&["--compiler-identity=gcc", "--emit=ir", "--input", source]).stderr);
         assert_eq!(
             gcc.matches("warning: invalid second argument to '__builtin_prefetch'; using zero")
                 .count(),
@@ -220,7 +227,7 @@ mod tests {
             1,
             "{gcc}"
         );
-        let clang = bcc(&["--compiler-identity=clang", "--emit=ir", source]);
+        let clang = bcc(&["--compiler-identity=clang", "--emit=ir", "--input", source]);
         assert!(!clang.status.success());
         assert_eq!(
             text(&clang.stderr).matches("error:").count(),
