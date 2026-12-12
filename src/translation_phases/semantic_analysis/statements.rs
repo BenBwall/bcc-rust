@@ -1530,9 +1530,9 @@ impl<'s> State<'_, 's> {
 }
 
 /// The innermost selection header of `slot`, if it has one.
-pub(super) fn selection_header<'tu>(
-    mut slot: ExpressionSlot<'tu>,
-) -> Option<&'tu crate::translation_phases::parsing::syntax::SelectionHeader<'tu>> {
+pub(super) fn selection_header(
+    mut slot: ExpressionSlot<'_>,
+) -> Option<&crate::translation_phases::parsing::syntax::SelectionHeader<'_>> {
     let mut header = None;
     while let ExpressionSlot::Selection(inner) = slot {
         header = Some(inner);

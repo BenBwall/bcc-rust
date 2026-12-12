@@ -1120,7 +1120,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 self.scratch,
                 "invalid {position} argument to '__builtin_prefetch'; using zero"
             );
-            let text = self.context.string_cache.intern(&text);
+            let text = self.context.string_cache.intern(text);
             self.error(
                 SemanticErrorKind::CompilerWarning(text),
                 argument.source_vectors,

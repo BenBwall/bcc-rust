@@ -123,8 +123,13 @@ impl<'tu, 's> TypeInterner<'tu, 's> {
     /// for a composite whose members come from both, and takes `x`, whose
     /// layout is the same.
     /// C23 (N3220): §6.2.7 paragraphs 1 and 3, pp. 43-44; PDF pp. 56-57.
-    fn corresponding_tags(&mut self, x: usize, y: usize, mode: Correspondence) -> Option<bool> {
-        let (a, b) = (self.tags[x], self.tags[y]);
+    fn corresponding_tags(
+        &mut self,
+        left_tag: usize,
+        right_tag: usize,
+        mode: Correspondence,
+    ) -> Option<bool> {
+        let (a, b) = (self.tags[left_tag], self.tags[right_tag]);
         if a.kind != b.kind
             || a.kind == TagKind::Enum
             || (mode == Correspondence::Compatible && a.name.is_none())
@@ -141,7 +146,7 @@ impl<'tu, 's> TypeInterner<'tu, 's> {
         if self
             .tag_pairs
             .iter()
-            .any(|&pair| pair == (x, y) || pair == (y, x))
+            .any(|&pair| pair == (left_tag, right_tag) || pair == (right_tag, left_tag))
         {
             return Some(false);
         }
@@ -149,7 +154,7 @@ impl<'tu, 's> TypeInterner<'tu, 's> {
         if left.len() != right.len() {
             return None;
         }
-        self.tag_pairs.push((x, y));
+        self.tag_pairs.push((left_tag, right_tag));
         let mut first = true;
         let mut second = true;
         let mut corresponds = true;
@@ -163,14 +168,14 @@ impl<'tu, 's> TypeInterner<'tu, 's> {
                 && m.explicit_alignment == n.explicit_alignment
                 && !self.flexible_against_fixed(m.ty, n.ty)
                 && match (self.nodes[m.ty.index], self.nodes[n.ty.index]) {
-                    | (TypeKind::Tag(p), TypeKind::Tag(q))
-                        if m.anonymous || self.tags[p].name.is_none() =>
+                    | (TypeKind::Tag(inner_left), TypeKind::Tag(inner_right))
+                        if m.anonymous || self.tags[inner_left].name.is_none() =>
                         m.ty.qualifiers == n.ty.qualifiers
-                            && (self.canonical_tag(p) == self.canonical_tag(q)
+                            && (self.canonical_tag(inner_left) == self.canonical_tag(inner_right)
                                 || self
                                     .corresponding_tags(
-                                        p,
-                                        q,
+                                        inner_left,
+                                        inner_right,
                                         if mode == Correspondence::Same {
                                             Correspondence::Same
                                         } else {
