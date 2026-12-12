@@ -135,7 +135,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 specifier.syntax,
                 attribute.namespace,
                 attribute.name,
-                self.context.configuration.target(),
+                self.context.configuration,
             ) else {
                 continue;
             };
@@ -300,7 +300,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             specifier.syntax,
             attribute.namespace,
             attribute.name,
-            self.context.configuration.target(),
+            self.context.configuration,
         )
         .is_some();
         for token in attribute.arguments.unwrap_or_default() {

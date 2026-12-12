@@ -67,7 +67,10 @@ mod transparent;
 mod written;
 mod written_types;
 
-pub(crate) use catalog::clang_attribute_version;
+pub(crate) use catalog::{
+    clang_attribute_version,
+    gcc_attribute_version,
+};
 pub(super) use entities::{
     AttributeState,
     FormatHolder,
@@ -125,7 +128,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 specifier.syntax,
                 attribute.namespace,
                 attribute.name,
-                self.context.configuration.target(),
+                self.context.configuration,
             ) else {
                 // GCC's identity knows `scalar_storage_order`, which
                 // Clang's catalog lacks (`storage_order.rs`).
@@ -458,7 +461,7 @@ pub(super) fn noreturn_spelling(
                 specifier.syntax,
                 attribute.namespace,
                 attribute.name,
-                context.configuration.target(),
+                context.configuration,
             )
             .is_none()
         {
@@ -487,7 +490,7 @@ pub(super) fn weak_spelling(
                 specifier.syntax,
                 attribute.namespace,
                 attribute.name,
-                context.configuration.target(),
+                context.configuration,
             )
             .is_some()
     })

@@ -42,6 +42,8 @@ and none of GCC's default flags, target selectors, effective targets,
 | `agent/small-fixes-4` (`7ae1ab22d`) | 1,914 | 1,916 | 1,914 |
 | `main` at `8518664fb` (after #504, `hardbool`) | 1,924 | 1,926 | 1,924 |
 | `agent/small-fixes-4` (`2c7e6c317`, merged with it) | 1,926 | 1,928 | 1,926 |
+| `agent/gccdg-gaps-3` (`8896f96e7`, before #505) | 1,932 | 1,934 | 1,932 |
+| `agent/gccdg-gaps-3` (`97d48897a`, merged with #505) | 1,934 | 1,936 | 1,934 |
 
 Between #499 and `main`, four tests began passing in both arms:
 `builtin-tgmath-1`, `-2`, `-3` and `torture/builtin-issignaling-2` (#497).
@@ -79,13 +81,13 @@ outside the corpus came up while testing a fix and is fixed (see below).
 
 | Tests | Cause | Status |
 | ---: | --- | --- |
-| 12 | `hardbool` (GCC 14) is ignored as an unknown attribute (`torture/hardbool*`) | Left: a new type kind across semantic analysis, constant folding, bit-fields and lowering |
+| 12 | `hardbool` (GCC 14) is ignored as an unknown attribute (`torture/hardbool*`) | **Fixed** (#504) |
 | 10 | C23 tag compatibility: a structure or union with the same tag and corresponding members, in another scope or defined again in the same one (`c23-tag-5`, `c23-tag-alias-4`, `-6`, `-7`, `c23-tag-composite-7`, `-10`, `gnu23-tag-alias-1`, `-6`, `gnu23-tag-composite-3`, `-4`) | **Fixed** |
 | 6 | C2y `if` and `switch` declarations, refused by lowering (`c2y-if-decls-1`, `-4`, `-5`, `-6`, `-8`, `-11`) | **Fixed** |
-| 6 | Static initializers calling `_FloatN` math builtins (`acosh`, `cbrt`, ...), which GCC folds (`torture/float{16,32,64,128,32x,64x}-builtin`; Clang rejects them too) | Left: constant folding of math builtins in static initializers belongs to another branch |
+| 6 | Static initializers calling `_FloatN` math builtins (`acosh`, `cbrt`, ...), which GCC folds (`torture/float{16,32,64,128,32x,64x}-builtin`; Clang rejects them too) | **Fixed** (`agent/gccdg-gaps-3`): the `_FloatN` builtins are registered and exact results fold |
 | 4 | C23's empty initializer `{}` for a scalar, refused by lowering (`c23-empty-init-1`, `torture/dfp-default-init-1`, `-2`, `-3`) | **Fixed** |
 | 3 | `typeof ((_Atomic int) x)` and a call of a function returning `_Atomic int` kept `_Atomic`, and a sole `typeof` parameter naming `void` was reported as unnamed (`c11-typeof-2`, `gnu11-typeof-3`, `c23-typeof-1`) | **Fixed** |
-| 2 | C2y named `break` and `continue`, refused by lowering; semantic analysis resolves no target for them either (`c2y-named-loops-4`, `gnu99-named-loops-4`; a GCC 15 feature) | Left: needs label-to-loop resolution and control facts through every flow analysis |
+| 2 | C2y named `break` and `continue`, refused by lowering; semantic analysis resolves no target for them either (`c2y-named-loops-4`, `gnu99-named-loops-4`; a GCC 15 feature) | **Fixed** (`agent/gccdg-gaps-3`) |
 | 2 | Fixed-underlying enumeration types are unmodeled (`c23-tag-alias-3`; `c23-enum-6`, which also redeclares a tag as `enum s1 : char;` in an inner scope) | **Fixed** (`agent/small-fixes-4`) |
 | 1 | `__builtin_prefetch` with a constant read/write or locality argument out of range: GCC warns and uses zero (`builtin-prefetch-1`) | **Fixed** |
 | 1 | `<float.h>` had no `FLT16_SNAN` (`torture/float16-nan-floath`) | **Fixed** |
@@ -244,3 +246,33 @@ merged with it and run again: `main` at `8518664fb` passes 1,924 in both
 arms and the branch at `2c7e6c317` 1,926, the same two tests fail → pass, no
 test passes in fewer arms, and the `-std=c17` diagnostics again differ only
 for `c23-enum-6`.
+
+## Third round (`agent/gccdg-gaps-3`)
+
+Run as above (`build/scratch.dg3`, the same lists and `run-dg.sh`) on
+`main` at `8518664fb` and on the branch at `8896f96e7`: eight tests change,
+each fail → pass in both arms, and none passes in fewer arms than before.
+Merged with `main` after #505, the branch (`97d48897a`) passes 1,934 in
+both arms: these eight and #505's `c23-enum-6` and `c23-tag-alias-3`, again
+with none in fewer arms.
+
+| Tests | Baseline (A0/B0) | Fix |
+| --- | --- | --- |
+| `c2y-named-loops-4`, `gnu99-named-loops-4` | lowering refusal | C2y named `break` and `continue` resolve to the statement their label names, under GCC's or Clang's rules, through every flow analysis |
+| `torture/float16-builtin`, `float32-`, `float64-`, `float128-`, `float32x-`, `float64x-builtin` | lowering refusal | GCC's `_FloatN` and `_FloatNx` math builtins are declared, and math builtins whose result is exact fold in constant expressions, bit for bit as GCC 14.2 folds them |
+
+The same branch answers `__has_attribute`, `__has_c_attribute` and
+`__has_cpp_attribute` as GCC 14.2 does under the GCC identity, for the
+attributes bcc implements; no `gcc.dg` run test depends on it.
+
+After the review round (`693ccda44`: zero signs, subnormals and argument
+conversions in the math folding, GCC's attribute answers limited to what
+bcc implements, `-Wc23-c2y-compat`), the run passes 1,934 and 1,936 again,
+with no test changed.
+
+What the round leaves: GCC folds an inexact math call too (MPFR's correctly
+rounded value, as `__builtin_exp (1.0)`); bcc refuses such a static
+initializer by name. GCC 15's named-loop tests were checked against their
+`dg-error` and `dg-warning` lines, all of which bcc reports in GCC's words,
+except that bcc words the pre-C2y extension diagnostic in its own words as
+it does every C2y extension; GCC 15 itself was not run.

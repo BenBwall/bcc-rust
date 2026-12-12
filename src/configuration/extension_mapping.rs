@@ -350,10 +350,14 @@ pub(crate) enum ExtensionGroup {
     VariadicMacros,
     /// Clang's `-Wvariadic-macro-arguments-omitted`.
     VariadicMacroArgumentsOmitted,
+    /// GCC 15's `-Wc23-c2y-compat`, which bcc files only C2y's named
+    /// `break` and `continue` under (`pedwarn_c23` in GCC 15's
+    /// `c-errors.cc`); GCC files other C2y syntax there too.
+    C23C2yCompat,
 }
 
 impl ExtensionGroup {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 11] = [
         Self::Pedantic,
         Self::C11Extensions,
         Self::C23Extensions,
@@ -364,6 +368,7 @@ impl ExtensionGroup {
         Self::Vla,
         Self::VariadicMacros,
         Self::VariadicMacroArgumentsOmitted,
+        Self::C23C2yCompat,
     ];
     const COUNT: usize = Self::ALL.len();
 
@@ -377,7 +382,12 @@ impl ExtensionGroup {
     /// them is silent there.
     /// GNU extension: GCC manual, "Alternate Keywords".
     pub(crate) const fn gcc_outlasts_extension(self) -> bool {
-        matches!(self, Self::Vla | Self::DeclarationAfterStatement)
+        // `pedwarn_c23` reports under `-Wc23-c2y-compat` in every mode once
+        // the option is on by its own name, as `pedwarn_c90` does for these.
+        matches!(
+            self,
+            Self::Vla | Self::DeclarationAfterStatement | Self::C23C2yCompat
+        )
     }
 
     /// Whether GCC's `-Wpedantic` enables and classifies the group, which is
@@ -402,6 +412,7 @@ impl ExtensionGroup {
             | Self::Vla => "vla",
             | Self::VariadicMacros => "variadic-macros",
             | Self::VariadicMacroArgumentsOmitted => "variadic-macro-arguments-omitted",
+            | Self::C23C2yCompat => "c23-c2y-compat",
         }
     }
 }
@@ -458,6 +469,7 @@ impl ExtensionOptionName {
             | "vla" => (Self::Group(ExtensionGroup::Vla), true),
             | "variadic-macros" => (Self::Group(ExtensionGroup::VariadicMacros), true),
             | "pointer-arith" => (Self::Group(ExtensionGroup::PointerArith), true),
+            | "c23-c2y-compat" => (Self::Group(ExtensionGroup::C23C2yCompat), true),
             | _ => return None,
         })
     }

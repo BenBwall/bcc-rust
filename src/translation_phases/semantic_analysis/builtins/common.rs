@@ -792,6 +792,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 | BuiltinId::LibraryLlabs
                 | BuiltinId::LibraryImaxabs
         ) {
+            self.fold_math_library(info, id, callee, arguments);
             return;
         }
         let ([argument], Some((bits, true))) = (arguments, self.integer_type(info.ty)) else {

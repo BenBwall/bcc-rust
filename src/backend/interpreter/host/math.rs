@@ -36,6 +36,22 @@ pub(super) fn call(
     long_width: u32,
     text: &mut crate::util::bump::ArenaVec<'_, u8>,
 ) -> Option<Result<Outcome, Fault>> {
+    // glibc's `_Float128` functions compute in binary128: the exact ones
+    // `quad.rs` computes, and every other stops the call by name, as for
+    // a binary128 `long double`.
+    if !super::quad::FUNCTIONS.contains(&call.name)
+        && call
+            .name
+            .strip_suffix("f128")
+            .is_some_and(|base| lookup(base, Type::F64).is_some())
+    {
+        return Some(Err(Fault::Unsupported(Unsupported::WideFloat)));
+    }
+    let mut alias = [0; 32];
+    let call = match floatn_alias(call.name, &mut alias) {
+        | Some(name) => HostCall { name, ..call },
+        | None => call,
+    };
     if let Some((precision, reentrant)) = glibc_lgamma(call.name, long_double) {
         return Some(log_gamma(call, memory, precision, reentrant));
     }
@@ -62,6 +78,24 @@ pub(super) fn call(
             signgam: None,
         }),
     )
+}
+
+/// The function glibc's `_Float32`, `_Float64`, `_Float32x` or
+/// `_Float64x` alias `name` stands for (`acoshf32` is `acoshf`, `acoshf64`
+/// and `acoshf32x` are `acosh`, `acoshf64x` is `acoshl`), spelled in
+/// `buffer`; `None` for any other name. glibc defines no `_Float16`
+/// function, and the `_Float128` ones compute in binary128.
+/// GNU extension: glibc manual, "Mathematics" (the `_FloatN` and
+/// `_FloatNx` variants); C23: Annex H, §H.11, pp. 577-582; PDF pp.
+/// 590-595.
+fn floatn_alias<'b>(name: &str, buffer: &'b mut [u8; 32]) -> Option<&'b str> {
+    let (base, suffix) = [("f32x", ""), ("f64x", "l"), ("f32", "f"), ("f64", "")]
+        .into_iter()
+        .find_map(|(alias, suffix)| Some((name.strip_suffix(alias)?, suffix)))?;
+    let spelled = buffer.get_mut(..base.len() + suffix.len())?;
+    spelled[..base.len()].copy_from_slice(base.as_bytes());
+    spelled[base.len()..].copy_from_slice(suffix.as_bytes());
+    std::str::from_utf8(spelled).ok()
 }
 
 /// What a math function returned: its value, the `errno` it set (or
@@ -1031,6 +1065,52 @@ mod tests {
             Bump,
         },
     };
+
+    /// glibc's `_Float32`, `_Float64`, `_Float32x` and `_Float64x` names
+    /// are its `float`, `double` and `long double` functions; other names,
+    /// the `_Float16` and `_Float128` ones among them, are none.
+    #[test]
+    fn floatn_aliases_name_the_standard_functions() {
+        let mut buffer = [0; 32];
+        for (alias, function) in [
+            ("acoshf32", Some("acoshf")),
+            ("cbrtf64", Some("cbrt")),
+            ("expf32x", Some("exp")),
+            ("ilogbf64x", Some("ilogbl")),
+            ("acoshf16", None),
+            ("acoshf128", None),
+            ("acosh", None),
+        ] {
+            assert_eq!(floatn_alias(alias, &mut buffer), function, "{alias}");
+        }
+        assert!(lookup("acoshf", Type::F80).is_some());
+    }
+
+    /// glibc's `_Float128` functions the interpreter does not compute stop
+    /// it by name, as a binary128 `long double` function does.
+    #[test]
+    fn binary128_math_functions_are_unsupported_by_name() {
+        let arena = Bump::new();
+        let mut memory = Memory::new(&arena, 1024);
+        let mut text = ArenaVec::new_in(&arena);
+        let call = HostCall {
+            name:      "cbrtf128",
+            args:      &[],
+            arg_types: &[],
+            result:    None,
+            va_list:   HostVaList::None,
+        };
+        assert!(matches!(
+            super::call(call, &mut memory, Type::F80, 64, &mut text),
+            Some(Err(Fault::Unsupported(Unsupported::WideFloat)))
+        ));
+        // `quad.rs` computes the exact ones.
+        let call = HostCall {
+            name: "sqrtf128",
+            ..call
+        };
+        assert!(super::call(call, &mut memory, Type::F80, 64, &mut text).is_none());
+    }
 
     #[test]
     fn every_host_math_name_rejects_malformed_signatures() {

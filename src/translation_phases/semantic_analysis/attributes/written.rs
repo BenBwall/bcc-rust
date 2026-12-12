@@ -64,14 +64,14 @@ pub(in crate::translation_phases::semantic_analysis) fn known_names<'a>(
     specifier: &'a AttributeSpecifier<'_>,
     context: &'a Context<'_>,
 ) -> impl Iterator<Item = (usize, &'a str)> {
-    let target = context.configuration.target();
+    let configuration = context.configuration;
     written(specifier, context)
         .filter(move |attribute| {
             super::catalog::rule(
                 specifier.syntax,
                 attribute.namespace,
                 attribute.name,
-                target,
+                configuration,
             )
             .is_some()
         })
@@ -95,7 +95,7 @@ pub(in crate::translation_phases::semantic_analysis) fn fallthrough_form(
     specifier: &AttributeSpecifier<'_>,
     context: &Context<'_>,
 ) -> Option<FallthroughForm> {
-    let target = context.configuration.target();
+    let configuration = context.configuration;
     written(specifier, context)
         .find(|attribute| {
             attribute.name == "fallthrough"
@@ -103,7 +103,7 @@ pub(in crate::translation_phases::semantic_analysis) fn fallthrough_form(
                     specifier.syntax,
                     attribute.namespace,
                     attribute.name,
-                    target,
+                    configuration,
                 )
                 .is_some()
         })

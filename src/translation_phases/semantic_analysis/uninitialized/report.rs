@@ -752,6 +752,8 @@ fn clang_statement_range(statement: &Statement<'_>) -> SourceVectors {
             | S::ComputedGoto(_)
             | S::Break
             | S::Continue
+            | S::NamedBreak(_)
+            | S::NamedContinue(_)
             | S::DoWhile { .. }
             | S::Asm(_)
     );
