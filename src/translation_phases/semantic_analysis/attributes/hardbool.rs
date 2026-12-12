@@ -383,6 +383,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             transparent:          Cell::new(false),
             reverse_storage:      Cell::new(false),
             hardbool:             Cell::new(Some(&*patterns)),
+            underlying:           Cell::new(None),
             max_member_alignment: Cell::new(0),
             alignment:            Cell::new(0),
             required_alignment:   Cell::new(0),
