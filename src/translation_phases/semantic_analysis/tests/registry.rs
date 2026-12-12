@@ -43,7 +43,7 @@ fn m4_registry_ids_suffixes_and_preprocessing_support_agree() {
             .unwrap();
         }
     }
-    assert_eq!(ids.len(), 981);
+    assert_eq!(ids.len(), 1313);
     source.push_str("int following;\n");
     for target in [
         Target::LinuxGnu,
@@ -583,4 +583,44 @@ fn every_builtin_spelling_has_clangs_purity_listed() {
         missing.is_empty() && stale.is_empty(),
         "run scripts/generate_clang_builtin_purity.py; missing {missing:?}, stale {stale:?}"
     );
+}
+
+/// GCC 14's math builtins for the interchange and extended types exist
+/// where those types do (GCC's identity, or `-ffloatn-types`), with GCC's
+/// signatures and library names.
+#[test]
+fn interchange_math_builtins_follow_their_types() {
+    use crate::{
+        builtins::{
+            SignatureType as T,
+            lookup,
+        },
+        configuration::CompilerIdentity,
+        target::Scalar as S,
+    };
+    let gcc = crate::configuration::CompilerConfiguration::default()
+        .with_compiler_identity(CompilerIdentity::Gcc);
+    let clang = crate::configuration::CompilerConfiguration::default();
+    for (spelling, library, result) in [
+        (
+            "__builtin_acoshf32",
+            Some("acoshf32"),
+            T::Scalar(S::Float32),
+        ),
+        (
+            "__builtin_cbrtf64x",
+            Some("cbrtf64x"),
+            T::Scalar(S::Float64x),
+        ),
+        ("__builtin_ilogbf128", Some("ilogbf128"), T::Scalar(S::Int)),
+        ("__builtin_lroundf16", Some("lroundf16"), T::Scalar(S::Long)),
+        ("__builtin_fabsf32x", None, T::Scalar(S::Float32x)),
+    ] {
+        let descriptor = lookup(spelling).unwrap();
+        assert_eq!(descriptor.library, library, "{spelling}");
+        assert_eq!(descriptor.signature.result, result, "{spelling}");
+        assert!(descriptor.accepted(gcc), "{spelling}");
+        assert!(!descriptor.accepted(clang), "{spelling}");
+    }
+    assert!(lookup("__builtin_acoshf128x").is_none());
 }

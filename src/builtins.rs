@@ -6,9 +6,10 @@
 //! supplies the sorted name index; `scalar.rs`, `library.rs`, `math.rs`,
 //! `atomic.rs` and `checked.rs` hold scalar operations, general library
 //! aliases, C99 real math, atomic contracts and the object-size-checking
-//! aliases of fortified headers. `x86.rs` is generated from the resource
-//! headers' x86 calls, and `x86_gcc_immediates.rs` from GCC's checks of
-//! their immediates; `vector.rs` and `type_generic.rs` hold the vector and
+//! aliases of fortified headers; `interchange.rs` holds GCC's math builtins
+//! for the `_FloatN` and `_FloatNx` types. `x86.rs` is generated from the
+//! resource headers' x86 calls, and `x86_gcc_immediates.rs` from GCC's checks
+//! of their immediates; `vector.rs` and `type_generic.rs` hold the vector and
 //! type-generic families, whose calls their own semantic handlers type, and
 //! `bits.rs` the type-generic bit operations, and `decimal.rs` GCC's
 //! decimal floating constructors and classifications.
@@ -36,6 +37,7 @@ mod clang_purity;
 mod decimal;
 mod external;
 mod index;
+mod interchange;
 mod library;
 mod math;
 mod scalar;
