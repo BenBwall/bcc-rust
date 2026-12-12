@@ -43,6 +43,7 @@ and none of GCC's default flags, target selectors, effective targets,
 | `main` at `8518664fb` (after #504, `hardbool`) | 1,924 | 1,926 | 1,924 |
 | `agent/small-fixes-4` (`2c7e6c317`, merged with it) | 1,926 | 1,928 | 1,926 |
 | `agent/gccdg-gaps-3` (`8896f96e7`, before #505) | 1,932 | 1,934 | 1,932 |
+| `agent/gccdg-gaps-3` (`97d48897a`, merged with #505) | 1,934 | 1,936 | 1,934 |
 
 Between #499 and `main`, four tests began passing in both arms:
 `builtin-tgmath-1`, `-2`, `-3` and `torture/builtin-issignaling-2` (#497).
@@ -251,6 +252,9 @@ for `c23-enum-6`.
 Run as above (`build/scratch.dg3`, the same lists and `run-dg.sh`) on
 `main` at `8518664fb` and on the branch at `8896f96e7`: eight tests change,
 each fail → pass in both arms, and none passes in fewer arms than before.
+Merged with `main` after #505, the branch (`97d48897a`) passes 1,934 in
+both arms: these eight and #505's `c23-enum-6` and `c23-tag-alias-3`, again
+with none in fewer arms.
 
 | Tests | Baseline (A0/B0) | Fix |
 | --- | --- | --- |
