@@ -155,8 +155,12 @@ impl<'tu, 's> TypeInterner<'tu, 's> {
         mode: Correspondence,
     ) -> Option<bool> {
         let (a, b) = (self.tags[left_tag], self.tags[right_tag]);
+        if a.kind == TagKind::Enum && b.kind == TagKind::Enum {
+            return self.corresponding_enumerations(a, b, mode);
+        }
         if a.kind != b.kind
             || a.kind == TagKind::Enum
+            || b.kind == TagKind::Enum
             // Two untagged types are distinct, except as types within two
             // corresponding records, which Clang compares member by member.
             || (mode == Correspondence::Compatible
@@ -240,6 +244,43 @@ impl<'tu, 's> TypeInterner<'tu, 's> {
         corresponds.then_some(second && !first)
     }
 
+    /// Whether the distinct enumerations `a` and `b` correspond: both
+    /// defined with the same tag, with the same compatible integer type,
+    /// both with compatible fixed underlying types (`Same`: the same) or
+    /// both without, and the same members with the same values, in any
+    /// order. GCC 14 also takes an enumeration without a fixed underlying
+    /// type for compatible with a fixed one of its compatible type, against
+    /// §6.2.7p1. `Some(false)`: the composite is `a`.
+    /// C23 (N3220): §6.2.7 paragraph 1, pp. 43-44; PDF pp. 56-57; §6.7.3.4
+    /// paragraph 1, p. 114; PDF p. 127.
+    fn corresponding_enumerations(
+        &mut self,
+        a: &Tag<'tu>,
+        b: &Tag<'tu>,
+        mode: Correspondence,
+    ) -> Option<bool> {
+        let (Some(left), Some(right)) = (a.enumerators.get(), b.enumerators.get()) else {
+            return None;
+        };
+        if a.name.is_none()
+            || a.name != b.name
+            || a.tainted.get()
+            || b.tainted.get()
+            || a.compatible.get() != b.compatible.get()
+            || left.len() != right.len()
+            || !left.iter().all(|member| right.contains(member))
+        {
+            return None;
+        }
+        match (a.underlying.get(), b.underlying.get()) {
+            | (None, None) => Some(false),
+            | (Some(p), Some(q)) if mode == Correspondence::Same =>
+                self.same_type(p, q).then_some(false),
+            | (Some(p), Some(q)) => self.composite(p, q).map(|_| false),
+            | _ => None,
+        }
+    }
+
     /// Whether the records `a` and `b` are represented alike: the same size
     /// and alignment, from whatever `#pragma pack` or attribute gave them,
     /// the same byte order (`scalar_storage_order`), bit-field layout
@@ -262,8 +303,7 @@ impl<'tu, 's> TypeInterner<'tu, 's> {
         (match (a.layout.get(), b.layout.get()) {
             | (Some(left), Some(right)) => left == right,
             | _ => alignment(a) == alignment(b),
-        })
-            && a.reverse_storage.get() == b.reverse_storage.get()
+        }) && a.reverse_storage.get() == b.reverse_storage.get()
             && a.microsoft_layout.get() == b.microsoft_layout.get()
             && a.transparent.get() == b.transparent.get()
     }
@@ -408,23 +448,6 @@ impl<'tu, 's> TypeInterner<'tu, 's> {
                         continue;
                     }
                     let (ak, bk) = (self.nodes[a.index], self.nodes[b.index]);
-                    // C23: two enumerations with fixed underlying types,
-                    // which are otherwise unmodeled, are compatible only
-                    // when declared with one tag over compatible types
-                    // (§6.2.7p1); GCC and Clang compare the types.
-                    if let (TypeKind::Tag(x), TypeKind::Tag(y)) = (ak, bk)
-                        && let (Some(p), Some(q)) =
-                            (self.tags[x].underlying.get(), self.tags[y].underlying.get())
-                    {
-                        if a.qualifiers != b.qualifiers
-                            || self.tags[x].name != self.tags[y].name
-                            || self.composite(p, q).is_none()
-                        {
-                            return None;
-                        }
-                        values.push(a);
-                        continue;
-                    }
                     if matches!(ak, TypeKind::Unknown | TypeKind::Unmodeled(_))
                         || matches!(ak, TypeKind::Tag(id) if self.tags[id].tainted.get())
                     {
@@ -889,7 +912,6 @@ pub(crate) enum UnmodeledType {
     /// GCC types an object inferred from a bit-field with the bit-field's
     /// own type, which no declaration can name.
     InferredBitField,
-    FixedEnum,
     PointerModifier,
     ExtendedVector,
 }
@@ -902,7 +924,6 @@ impl UnmodeledType {
             | Self::VariableMembers =>
                 "structures with variably modified members in Microsoft record layout",
             | Self::InferredBitField => "types inferred from bit-fields",
-            | Self::FixedEnum => "fixed-underlying enum types",
             | Self::PointerModifier => "MSVC pointer modifiers",
             | Self::ExtendedVector => "ext_vector_type types",
         }
@@ -1039,10 +1060,17 @@ pub(crate) struct Tag<'tu> {
     /// a containing record. Set at completion; 0 elsewhere.
     /// C11: §6.7.5 paragraph 6, p. 127; PDF p. 145; MSVC extension.
     pub(crate) required_alignment:   Cell<u32>,
-    /// C23: the fixed underlying type an enumeration specifier names, which
-    /// semantic analysis does not otherwise model; two fixed enumerations
-    /// of one tag compare by it.
+    /// C23: the fixed underlying type an enumeration specifier names; the
+    /// enumeration is complete from it on, and [`Self::compatible`] is its
+    /// scalar.
+    /// C23 (N3220): §6.7.3.3 paragraphs 2 and 5, p. 109; PDF p. 122.
     pub(crate) underlying:           Cell<Option<TypeId>>,
+    /// An enumeration's members and their values in declaration order, set
+    /// when its definition ends; `None` until it is defined. Two
+    /// enumerations of one tag are compatible when their members
+    /// correspond.
+    /// C23 (N3220): §6.2.7 paragraph 1, pp. 43-44; PDF pp. 56-57.
+    pub(crate) enumerators:          Cell<Option<&'tu [(StringCacheId, i128)]>>,
 }
 
 /// GNU extension: the layout of a structure or union with a member of

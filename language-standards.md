@@ -853,11 +853,11 @@ mode gate and policy diagnostics (`Imaginary` reports an unsupported type); a
 | BitInt | - | - | - | - | - | Y | Y | extension | parser |
 | DecimalTypes | - | - | - | - | - | Y | Y | extension | parser, sema, lowering, interpreter, LLVM, native |
 | EmptyInitializers | - | - | - | - | - | Y | Y | extension | parser |
-| EnumUnderlyingType | - | - | - | - | - | Y | Y | extension | parser |
+| EnumUnderlyingType | - | - | - | - | - | Y | Y | extension | parser, sema, lowering, interpreter, LLVM, native |
 | AutoTypeInference | - | - | - | - | - | Y | Y | extension | parser |
 | Constexpr | - | - | - | - | - | Y | Y | extension | parser, sema, lowering |
 | Nullptr | - | - | - | - | - | Y | Y | extension | parser |
-| WideEnumerators | - | - | - | - | - | Y | Y | extension | semantic analysis |
+| WideEnumerators | - | - | - | - | - | Y | Y | extension | semantic analysis (C23 enumerator types in every revision) |
 | Countof | - | - | - | - | - | - | Y | extension | parser |
 | IfSwitchDeclarations | - | - | - | - | - | - | Y | extension | parser |
 | NamedLoops | - | - | - | - | - | - | Y | extension | parser |
@@ -1111,7 +1111,7 @@ functions.
 | C89/C90/C95 | Native implicit int; C99-origin mixed blocks, for declarations, designated initializers, compound literals, flexible array members, long long, trailing enum comma, `__func__`, and unambiguous qualified/static/`[*]` array syntax follow Allow/Warn/Deny | Variable bounds need constant evaluation to distinguish VLAs from constant arrays; flexible-member position and object layout |
 | C99 | Full C99 grammar; implicit int is retained under `-Wimplicit-int` ([C type-safety permerrors](#c-type-safety-permerrors-2026-11-02)) | Type/name/control-flow constraints listed in the C99 checklist |
 | C11/C17 | `_Alignas` expression/type operands, `_Alignof` types (expression operands as a GNU extension), `_Atomic` type/qualifier, `_Generic` associations, `_Noreturn`, `_Static_assert`, `_Thread_local`, anonymous untagged aggregates; `_Alignas` in a plain type name is a constraint error | Alignment validity, storage-class combinations and aggregate layout; atomic eligibility and generic selection are analyzed |
-| C23 | All `[[...]]` attribute positions with standard/vendor names and balanced arguments; `bool`/`true`/`false`, `nullptr`, `constexpr`, `typeof`/`typeof_unqual`, message-optional `static_assert`, `alignas`/`alignof`/`thread_local` aliases; labels before declarations and at block end; `{}`; `_BitInt` with signedness; fixed enum underlying specifier-qualifier lists; `auto` type inference, alone or beside another storage class except `typedef`; unnamed definition parameters; ellipsis-only prototypes; empty parameter lists as prototypes; rejected identifier-list declarators; decimal type keywords; compound-literal storage classes | Attribute applicability/meaning, width values, enum type legality and decimal literal support; inferred types and compound-literal storage are analyzed (see "Type inference" and "Compound-literal storage classes") |
+| C23 | All `[[...]]` attribute positions with standard/vendor names and balanced arguments; `bool`/`true`/`false`, `nullptr`, `constexpr`, `typeof`/`typeof_unqual`, message-optional `static_assert`, `alignas`/`alignof`/`thread_local` aliases; labels before declarations and at block end; `{}`; `_BitInt` with signedness; fixed enum underlying specifier-qualifier lists; `auto` type inference, alone or beside another storage class except `typedef`; unnamed definition parameters; ellipsis-only prototypes; empty parameter lists as prototypes; rejected identifier-list declarators; decimal type keywords; compound-literal storage classes | Attribute applicability/meaning, width values and decimal literal support; fixed enumerations are analyzed (see "C23 enumerations"); inferred types and compound-literal storage are analyzed (see "Type inference" and "Compound-literal storage classes") |
 | C2y subset | `_Countof` unary expression or parenthesized type; type-controlling `_Generic`; `if`/`switch` declaration headers with an optional following expression; case ranges; `break`/`continue` label | Array/type/count evaluation, selection conversion, range overlap, and named control-target resolution |
 
 The keyword classifier reports reserved keywords, so parser consumers do not
@@ -2334,8 +2334,9 @@ alignment, while explicit object alignment requests remain inherited.
 
 Lowering diagnostics for unmodeled types retain the actual construct through
 typedefs, arrays and record members: `_BitInt`, decimal types,
-types GCC infers from bit-fields, fixed-underlying enums, MSVC pointer
-modifiers or `ext_vector_type`. They no longer list unrelated possible causes.
+types GCC infers from bit-fields, MSVC pointer modifiers or
+`ext_vector_type` (fixed-underlying enums were among them until they were
+modeled; see "C23 enumerations"). They no longer list unrelated possible causes.
 
 The reachable old-GCC glibc
 `tgmath.h` path uses these primitives, not `__builtin_tgmath`; the pinned
@@ -5450,9 +5451,8 @@ other's offsets; bcc refuses them under both identities, as it refuses
 Clang 23's packed or more aligned twins. A named
 member's untagged record type is compatible only with itself under GCC's
 rules, and compared member by member under Clang's, as each compiler does.
-Two enumerations with fixed underlying types declared with one tag compare by
-those types, so `enum E : int` and `enum E : unsigned` are incompatible. One
-comparison compares each pair of tags once. A pointer to one converts
+Two enumerations of one tag compare by their members and underlying types
+(see "C23 enumerations"). One comparison compares each pair of tags once. A pointer to one converts
 to a pointer to the other silently, and a conditional's composite is the one
 whose member types are each the composite of the pair (`char (*)[n]` beside
 `char (*)[]`), else the first; bcc builds no merged record when the members'
@@ -5465,9 +5465,8 @@ redefinition's declarators declare the first definition's type. A redefinition
 with other members, with a variably modified member, or nested inside another
 definition of its tag is the error it was before C23; under GCC's rules a
 member whose type is a new untagged record (`struct { int x; } a[1];`) makes
-the redefinition such an error, as GCC reports it. Enumerations without a
-fixed underlying type are not covered: `enum E { A }` in two scopes, or twice
-in one, keeps its pre-C23 behaviour, which GCC 14 and Clang 23 accept.
+the redefinition such an error, as GCC reports it. An enumeration defined
+again in its scope follows the same rule (see "C23 enumerations").
 
 Known differences from GCC 14: an `int` bit-field and a `signed int` one are
 the same type to bcc, so `struct s { int x:3; }` and `struct s { signed int
@@ -5475,3 +5474,68 @@ x:3; }` correspond; GCC's `transaction_safe` type attribute does not make two
 records incompatible. Clang 23 gives `1 ? &s : &t` the type `void *` for two
 such records and does not match an array of length zero with a flexible array
 member; bcc follows GCC under both identities.
+
+## C23 enumerations (2026-12-12)
+
+An enumeration may name a fixed underlying type (`enum E : unsigned char {
+... }`, N3220 §6.7.3.3): any integer type, through a typedef, `typeof` or
+with qualifiers, which are dropped, and `bool` and `char` included; not an
+enumeration, a bit-precise integer type, or a non-integer type. GCC drops
+`_Atomic` from it, which Clang refuses, and bcc follows each. The
+enumeration is complete from its `:` on, so `enum E : short { A = sizeof
+(enum E) }` and the opaque declaration `enum E : short;` followed by uses
+of `enum E` work; it is compatible with its underlying type and has its
+size, alignment, conversions and promotions, so `enum E : unsigned char`
+promotes to `int`, and a conversion to an enumeration over `bool` tests
+truth (`(enum B)5 == 1`), in constants, static initializers and on every
+back end. Under GCC's rules a pointer or `nullptr` also converts to one by
+its truth, as GCC accepts; Clang refuses it. A bit-field of such a type is
+as wide as the underlying type at most (one bit for `bool`). Each
+enumerator has the enumeration's type and a value the underlying type must
+hold: GCC compares the value itself, Clang its significant bits, so Clang
+takes `enum E : unsigned { A = -1 }`. An implicit value past the
+underlying type's maximum is GCC's "overflow in enumeration values" in both
+identities. `enum E : T` that neither defines the enumeration nor is the
+whole declaration `enum E : T;` is an error (`enum E : int x;`, a member,
+a parameter, a type name, an unnamed `enum : long;`), and under GCC's rules
+so is another specifier beside it (`extern enum E : int;`), which Clang
+only warns of and bcc accepts. `enum E : T;` alone declares the tag in its
+scope, hiding an outer one. A redeclaration with an incompatible underlying
+type, or with and without one, is an error; a specifier nested in the type
+of the one that declares the tag (`enum E : typeof ((enum E : long {
+... })0, 0L)`) sees it as fixed. GCC ignores `packed` on such an
+enumeration, and so does bcc. DWARF describes it with its underlying type
+as the base type. Before C23 both compilers accept the underlying type as
+an extension, reported under `-pedantic` as before.
+
+An enumeration without a fixed underlying type whose values `int` does not
+all hold gives each enumerator, while its list is open, its expression's
+type, or for an implicit value the previous enumerator's type, widened to
+`long` or `unsigned long` when that does not hold it (§6.7.3.3p12), and
+once complete the enumeration's own type (§6.7.3.3p15). GCC 14 and Clang
+23 type them so in every revision, and so does bcc now; before, they kept
+`intmax_t` or `uintmax_t`. An enumeration that is packed or has a fixed
+underlying type narrower than `int` now promotes to `int`, where bcc gave
+the narrower type.
+
+The members of each enumeration and their values are retained with its
+tag. From C23 on, two enumerations of one tag in different scopes are
+compatible when they have the same members with the same values, in any
+order, the same compatible integer type, and compatible fixed underlying
+types or none (§6.2.7p1); `__attribute__((packed))` on one changes its
+compatible type and so its compatibility. GCC 14 also takes `enum E { A }`
+for compatible with `enum E : unsigned { A }`, whose underlying type is
+its compatible type; bcc follows the standard and Clang 23 there. A
+definition again in its scope with the same members is the same type, and
+its enumerators are declared again without an error (§6.7.3.3p14,
+§6.7.3.4p1); one with other members is the error it was before C23, and
+GCC's rules also report an enumerator whose value changed, as GCC does,
+where Clang reports the definition once. Before C23 nothing changes.
+
+Not reproduced: Clang's `-Wunderlying-cv-qualifier-ignored` warning, GCC's
+`-Wattributes` warning for `packed` on a fixed enumeration, GCC's warning
+that a bit-field is narrower than its enumeration's values, and GCC's
+`-Woverflow` for a constant that changes value when assigned to an
+enumeration over a narrower type. `_Thread_local` beside `enum E : T;` is
+not refused under GCC's rules. Clang names its pre-C23 warning group
+`-Wfixed-enum-extension`; bcc's is `-Wc23-extensions`.

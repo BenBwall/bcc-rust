@@ -273,7 +273,7 @@ mod tests {
     /// leaves them compatible. Under GCC's rules a named member's untagged
     /// record type is compatible only with itself; Clang compares it member
     /// by member. Two fixed enumerations of one tag compare by their
-    /// underlying types.
+    /// underlying types and members.
     #[test]
     fn c23_tag_compatibility_follows_representation_and_identity() {
         let compatible = |identity: &str, prelude: &str, inner: &str, expect: bool| {
@@ -395,28 +395,68 @@ mod tests {
     fn c23_tag_compatibility_compares_placed_alignments() {
         let cases: &[(&str, &str, bool)] = &[
             ("{ char x; } __attribute__((packed))", "{ char x; }", true),
-            ("{ char c; char x __attribute__((packed)); }", "{ char c; char x; }", true),
+            (
+                "{ char c; char x __attribute__((packed)); }",
+                "{ char c; char x; }",
+                true,
+            ),
             ("{ _Alignas(4) int x; }", "{ int x; }", true),
             ("{ int x __attribute__((aligned(4))); }", "{ int x; }", true),
             ("{ int x __attribute__((aligned(1))); }", "{ int x; }", true),
             ("{ int x; } __attribute__((aligned(4)))", "{ int x; }", true),
-            ("{ char a:3; char c; } __attribute__((packed))", "{ char a:3; char c; }", true),
+            (
+                "{ char a:3; char c; } __attribute__((packed))",
+                "{ char a:3; char c; }",
+                true,
+            ),
             ("{ int x; } __attribute__((packed))", "{ int x; }", false),
             ("{ int x __attribute__((packed)); }", "{ int x; }", false),
-            ("{ int x __attribute__((aligned(1), packed)); }", "{ int x; }", false),
-            ("{ long l; int x __attribute__((aligned(8))); }", "{ long l; int x; }", false),
-            ("{ int x; } __attribute__((aligned(16)))", "{ int x; }", false),
-            ("{ int x; int a[]; }", "{ int x; int a[n]; } __attribute__((aligned(16)))", false),
-            ("{ char x; char a[]; }", "{ char x; char a[n]; } __attribute__((packed))", true),
-            ("{ char x; int a[]; }", "{ char x; int a[n]; } __attribute__((packed))", false),
+            (
+                "{ int x __attribute__((aligned(1), packed)); }",
+                "{ int x; }",
+                false,
+            ),
+            (
+                "{ long l; int x __attribute__((aligned(8))); }",
+                "{ long l; int x; }",
+                false,
+            ),
+            (
+                "{ int x; } __attribute__((aligned(16)))",
+                "{ int x; }",
+                false,
+            ),
+            (
+                "{ int x; int a[]; }",
+                "{ int x; int a[n]; } __attribute__((aligned(16)))",
+                false,
+            ),
+            (
+                "{ char x; char a[]; }",
+                "{ char x; char a[n]; } __attribute__((packed))",
+                true,
+            ),
+            (
+                "{ char x; int a[]; }",
+                "{ char x; int a[n]; } __attribute__((packed))",
+                false,
+            ),
         ];
         let pragma: &[(&str, &str, bool)] = &[
             ("{ char x; int y; }", "{ char x; int y; }", true),
             ("{ char x; long y; }", "{ char x; long y; }", false),
             ("{ int x; int a[]; }", "{ int x; int a[n]; }", true),
             ("{ int x; long a[]; }", "{ int x; long a[n]; }", false),
-            ("{ int x; int a[1]; int z; }", "{ int x; int a[n]; int z; }", true),
-            ("{ int x; int a[1]; long z; }", "{ int x; int a[n]; long z; }", false),
+            (
+                "{ int x; int a[1]; int z; }",
+                "{ int x; int a[n]; int z; }",
+                true,
+            ),
+            (
+                "{ int x; int a[1]; long z; }",
+                "{ int x; int a[n]; long z; }",
+                false,
+            ),
         ];
         let all = cases
             .iter()
@@ -450,6 +490,254 @@ mod tests {
                 assert!(
                     output.status.success(),
                     "{identity} {source}: {}",
+                    text(&output.stderr)
+                );
+            }
+        }
+    }
+
+    /// C23 enumerations with a fixed underlying type (N3220 §6.7.3.3) take
+    /// its size, conversions and promotions, are complete from the `:` on,
+    /// and give their enumerators their own type; a conversion to one over
+    /// `bool` tests truth. GCC 14 and Clang 23 diagnose the same shapes:
+    /// values outside the underlying type (Clang takes a negative value for
+    /// an unsigned type), invalid underlying types (Clang also refuses
+    /// `_Atomic`), redeclarations with another underlying type or without
+    /// one, and `enum E : T` where it neither defines the enumeration nor is
+    /// the whole declaration (Clang only warns of an extra specifier).
+    #[test]
+    fn c23_fixed_enums_follow_their_underlying_types() {
+        run_everywhere(
+            "gcc_dg_c23_fixed_enum.c",
+            &["-std=gnu23"],
+            "1 8 1 2 2\n203 400 1 1\n-128 -200 1099511627776 -128\n6 1 -3\n1 1 1 2\n1 1 8 1\n1 1\n",
+        );
+        let range = "enumerator value outside the range of the underlying type";
+        let invalid = "invalid enumeration underlying type";
+        let here = "an enumeration's underlying type cannot be specified here";
+        let both = "enumeration declared both with and without a fixed underlying type";
+        // Each case: source, standard, GCC's outcome, Clang's (`None` when
+        // accepted, else a fragment of the error).
+        let cases: &[(&str, &str, Option<&str>, Option<&str>)] = &[
+            (
+                "enum E : unsigned char { A = 256 };",
+                "c23",
+                Some(range),
+                Some(range),
+            ),
+            (
+                "enum E : unsigned char { A = 255, B };",
+                "c23",
+                Some("overflow in enumeration values"),
+                Some("overflow in enumeration values"),
+            ),
+            ("enum E : unsigned { A = -1 };", "c23", Some(range), None),
+            (
+                "enum E : _BitInt(8) { A };",
+                "c23",
+                Some(invalid),
+                Some(invalid),
+            ),
+            ("enum E : float { A };", "c23", Some(invalid), Some(invalid)),
+            (
+                "enum F { X }; enum E : enum F;",
+                "c23",
+                Some(invalid),
+                Some(invalid),
+            ),
+            ("enum E : _Atomic int { A };", "c23", None, Some(invalid)),
+            (
+                "enum E : int; enum E : long;",
+                "c23",
+                Some("incompatible underlying type"),
+                Some("incompatible underlying type"),
+            ),
+            ("enum E : int; enum E { A };", "c23", Some(both), Some(both)),
+            ("enum E { A }; enum E : int;", "c23", Some(both), Some(both)),
+            ("enum E : int x;", "c23", Some(here), Some(here)),
+            ("enum : long;", "c23", Some(here), Some(here)),
+            ("extern enum E : int;", "c23", Some(here), None),
+            (
+                "enum B : bool { F, T }; struct S { enum B b : 2; };",
+                "c23",
+                Some("bit-field width"),
+                Some("bit-field width"),
+            ),
+            ("enum E : int { A }; enum E : int { A };", "c23", None, None),
+            (
+                "enum E : int { A }; enum E : int { A };",
+                "c17",
+                Some("tag is already defined"),
+                Some("tag is already defined"),
+            ),
+            (
+                "enum E : int { A }; enum E : int { A = 1 };",
+                "c23",
+                Some("tag is already defined"),
+                Some("tag is already defined"),
+            ),
+            (
+                "enum E : const short; enum E : short { A = sizeof (enum E) };\n_Static_assert (A \
+                 == 2 && sizeof (enum E) == 2, \"\");",
+                "c17",
+                None,
+                None,
+            ),
+            (
+                "enum E : typeof ((enum E : long { X = sizeof (enum E) })0, 0L);\n_Static_assert \
+                 (X == 8, \"\");",
+                "c23",
+                None,
+                None,
+            ),
+            (
+                "enum B : bool { F, T }; int x;\n_Static_assert ((enum B) 5 == 1, \
+                 \"\");\n_Static_assert (_Generic (+T, int: 1, default: 0), \"\");",
+                "c23",
+                None,
+                None,
+            ),
+            (
+                "enum s1 : int { X };\nvoid f (void) { enum s1 : char; _Static_assert (sizeof \
+                 (enum s1) == 1, \"\"); }",
+                "c23",
+                None,
+                None,
+            ),
+        ];
+        for &(source, standard, gcc, clang) in cases {
+            for (identity, expected) in [("gcc", gcc), ("clang", clang)] {
+                let output = bcc(&[
+                    &format!("--compiler-identity={identity}"),
+                    &format!("-std={standard}"),
+                    "-fsyntax-only",
+                    "--input",
+                    source,
+                ]);
+                let stderr = text(&output.stderr);
+                assert!(!stderr.contains("internal error"), "{source}: {stderr}");
+                match expected {
+                    | None => assert!(output.status.success(), "{identity} {source}: {stderr}"),
+                    | Some(fragment) => assert!(
+                        !output.status.success() && stderr.contains(fragment),
+                        "{identity} {source}: expected `{fragment}`: {stderr}"
+                    ),
+                }
+            }
+        }
+        // Before C23 the underlying type is an extension of both compilers,
+        // reported under `-pedantic`.
+        let source = "enum E : short { A };";
+        let quiet = bcc(&["-std=c17", "-fsyntax-only", "--input", source]);
+        assert!(
+            quiet.status.success() && quiet.stderr.is_empty(),
+            "{}",
+            text(&quiet.stderr)
+        );
+        let pedantic = bcc(&["-std=c17", "-pedantic", "-fsyntax-only", "--input", source]);
+        assert!(
+            text(&pedantic.stderr).contains("is a C23 extension"),
+            "{}",
+            text(&pedantic.stderr)
+        );
+    }
+
+    /// C23 compares two enumerations of one tag by their members: the same
+    /// names with the same values, in any order, and compatible fixed
+    /// underlying types or none (N3220 §6.2.7p1). One defined again in its
+    /// scope with the same members is the same type and declares its
+    /// enumerators again (§6.7.3.3p14, §6.7.3.4p1); another redefinition
+    /// stays an error, which GCC also reports at the enumerator whose value
+    /// changed. GCC 14 also takes an enumeration without a fixed type for
+    /// compatible with one fixed to its compatible type; Clang 23 and bcc
+    /// follow the standard.
+    #[test]
+    fn c23_enumerations_of_one_tag_compare_members() {
+        let pairs: &[(&str, &str, bool)] = &[
+            ("{ A }", "{ A }", true),
+            ("{ A, B = 1 }", "{ B = 1, A = 0 }", true),
+            ("{ A }", "{ B }", false),
+            ("{ A }", "{ A = 1 }", false),
+            ("{ A }", "{ A, B }", false),
+            (": int { A }", ": int { A }", true),
+            (": int { A }", ": signed { A }", true),
+            (": int { A }", ": unsigned { A }", false),
+            (": unsigned { A }", "{ A }", false),
+            ("{ A } __attribute__((packed))", "{ A }", false),
+        ];
+        for &(outer, inner, expect) in pairs {
+            let source = format!(
+                "typedef enum E {outer} Outer;\nvoid f (void) {{\n  enum E {inner};\n  \
+                 _Static_assert ({}__builtin_types_compatible_p (enum E, Outer), \"\");\n}}\n",
+                if expect { "" } else { "!" }
+            );
+            for identity in ["--compiler-identity=gcc", "--compiler-identity=clang"] {
+                let output = bcc(&[identity, "-std=gnu23", "-fsyntax-only", "--input", &source]);
+                assert!(
+                    output.status.success(),
+                    "{identity} {source}: {}",
+                    text(&output.stderr)
+                );
+            }
+        }
+        let twice = "enum E { A, B };\nenum E { A, B };\nenum E e = B;\n";
+        for identity in ["--compiler-identity=gcc", "--compiler-identity=clang"] {
+            let c23 = bcc(&[identity, "-std=c23", "-fsyntax-only", "--input", twice]);
+            assert!(c23.status.success(), "{}", text(&c23.stderr));
+            let c17 = bcc(&[identity, "-std=c17", "-fsyntax-only", "--input", twice]);
+            assert!(text(&c17.stderr).contains("tag is already defined"));
+        }
+        let changed = "enum E { A };\nenum E { A = 1 };\n";
+        let gcc = text(
+            &bcc(&[
+                "--compiler-identity=gcc",
+                "-std=c23",
+                "-fsyntax-only",
+                "--input",
+                changed,
+            ])
+            .stderr,
+        );
+        assert!(gcc.contains("tag is already defined") && gcc.contains("declared more than once"));
+        let clang = text(
+            &bcc(&[
+                "--compiler-identity=clang",
+                "-std=c23",
+                "-fsyntax-only",
+                "--input",
+                changed,
+            ])
+            .stderr,
+        );
+        assert!(
+            clang.contains("tag is already defined") && !clang.contains("declared more than once"),
+            "{clang}"
+        );
+    }
+
+    /// An enumerator whose value `int` does not hold has its expression's
+    /// type while the list is open, or for an implicit value the previous
+    /// enumerator's type widened, and the enumeration's type once it is
+    /// complete (N3220 §6.7.3.3p12 and p15), as GCC 14 and Clang 23 type
+    /// it in every revision.
+    #[test]
+    fn wide_enumerators_take_their_enumeration_type() {
+        let source = concat!(
+            "enum W { WA = 0x100000000, WB };\n",
+            "_Static_assert (_Generic (WA, enum W: 1, default: 0), \"\");\n",
+            "enum X { XA = 0x100000000LL, XB = _Generic (XA, long long: 1, default: 0),\n",
+            "  XC = 0xffffffffu, XE, XF = _Generic (XE, unsigned long: 1, default: 0),\n",
+            "  XD = _Generic (XC, unsigned: 1, default: 0) };\n",
+            "_Static_assert (XB == 1 && XD == 1 && XF == 1, \"\");\n",
+            "enum N { NA = 1 };\n",
+            "_Static_assert (_Generic (NA, int: 1, default: 0), \"\");\n",
+        );
+        for identity in ["--compiler-identity=gcc", "--compiler-identity=clang"] {
+            for standard in ["-std=c17", "-std=c23"] {
+                let output = bcc(&[identity, standard, "-fsyntax-only", "--input", source]);
+                assert!(
+                    output.status.success(),
+                    "{identity} {standard}: {}",
                     text(&output.stderr)
                 );
             }

@@ -814,6 +814,29 @@ pub(crate) enum SemanticErrorKind {
     /// C99: §6.7.2.2p4, p. 105; PDF p. 117. Values outside int that share
     /// one 64-bit type are the policy extension of §6.7.2.2p2.
     EnumeratorRange,
+    /// An enumeration's fixed underlying type is not an integer type, or is
+    /// an enumeration, a bit-precise type, or (under Clang's rules) atomic.
+    /// C23 (N3220): §6.7.3.3 paragraph 5, p. 109; PDF p. 122.
+    InvalidEnumUnderlyingType,
+    /// Two declarations of an enumeration give incompatible fixed
+    /// underlying types.
+    /// C23 (N3220): §6.7.3.3 paragraph 7, p. 110; PDF p. 123.
+    EnumUnderlyingMismatch,
+    /// An enumeration is declared both with and without a fixed underlying
+    /// type.
+    /// C23 (N3220): §6.7.3.3 paragraph 8, p. 110; PDF p. 123.
+    EnumFixedMismatch,
+    /// `enum E : T` that neither defines the enumeration nor is the whole
+    /// declaration `enum E : T;`.
+    /// C23 (N3220): §6.7.3.3 paragraph 6, p. 110; PDF p. 123.
+    MisplacedEnumUnderlyingType,
+    /// An enumerator of an enumeration with a fixed underlying type whose
+    /// value that type does not hold; an implicit one past its maximum is
+    /// an overflow.
+    /// C23 (N3220): §6.7.3.3 paragraph 3, p. 109; PDF p. 122.
+    EnumeratorUnderlyingRange {
+        implicit: bool,
+    },
     /// C99: §6.7.2.1p2, p. 101; PDF p. 113.
     InvalidMember,
     /// C99: §6.7p3; 6.2.3p1, p. 97; 31; PDF p. 109; 43.
@@ -1501,6 +1524,14 @@ impl SemanticErrorKind {
                 "not an integer constant expression",
             | Self::ConstantOverflow => "overflow or invalid operation",
             | Self::EnumeratorRange => "no supported enum type holds this value with the others",
+            | Self::InvalidEnumUnderlyingType => "not a valid underlying type",
+            | Self::EnumUnderlyingMismatch => "another underlying type",
+            | Self::EnumFixedMismatch => "fixed underlying type given or omitted here",
+            | Self::MisplacedEnumUnderlyingType => "underlying type not allowed here",
+            | Self::EnumeratorUnderlyingRange { implicit: false } =>
+                "value outside the underlying type",
+            | Self::EnumeratorUnderlyingRange { implicit: true } =>
+                "one past the underlying type's maximum",
             | Self::InvalidMember => "incomplete member type",
             | Self::DuplicateMember => "member declared again here",
             | Self::InvalidBitFieldType => "not an integer type",
@@ -3137,6 +3168,35 @@ impl SemanticErrorKind {
                 "constant expression overflows or has an invalid operation",
                 "C99 §6.6p4: a constant expression is representable in its type; §6.5p5 forbids \
                  exceptional evaluation",
+            ),
+            | Self::InvalidEnumUnderlyingType => (
+                "invalid enumeration underlying type",
+                "C23 §6.7.3.3p5: the enum type specifier names an integer type that is neither an \
+                 enumeration nor a bit-precise integer type",
+            ),
+            | Self::EnumUnderlyingMismatch => (
+                "enumeration redeclared with an incompatible underlying type",
+                "C23 §6.7.3.3p7: enum specifiers of one type give compatible underlying types",
+            ),
+            | Self::EnumFixedMismatch => (
+                "enumeration declared both with and without a fixed underlying type",
+                "C23 §6.7.3.3p8: an enumeration with a fixed underlying type is declared with \
+                 one every time an enum type specifier is written, and defined with one",
+            ),
+            | Self::MisplacedEnumUnderlyingType => (
+                "an enumeration's underlying type cannot be specified here",
+                "C23 §6.7.3.3p6: `enum identifier : type` defines the enumeration or forms the \
+                 whole declaration `enum identifier : type;`",
+            ),
+            | Self::EnumeratorUnderlyingRange { implicit: false } => (
+                "enumerator value outside the range of the underlying type",
+                "C23 §6.7.3.3p3: the value of an enumeration constant is representable in the \
+                 fixed underlying type",
+            ),
+            | Self::EnumeratorUnderlyingRange { implicit: true } => (
+                "overflow in enumeration values",
+                "C23 §6.7.3.3p3: an enumerator without a value follows one that is not the \
+                 underlying type's maximum",
             ),
             | Self::EnumeratorRange => (
                 "enumeration values have no common supported integer type",
