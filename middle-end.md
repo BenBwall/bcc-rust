@@ -5104,7 +5104,17 @@ GCC's `ieee/compare-fp-3` relies on, the one regression of the
 
 GCC's dominator and value-range passes fold `x > +Inf` to `false` at
 `-O2`, losing the exception that its `torture/inf-compare-*` tests expect
-(they turn those passes off). bcc does not fold it. Without bcc's optimizer an unused relational comparison
+(they turn those passes off). bcc folds it only where the comparison may
+be removed (`Draft::raises_where_moved`): a quiet one, or a signaling one
+under `-fno-trapping-math` or `-ffinite-math-only`, as GCC's
+`ieee/fp-cmp-7` asks. `combine` decides a comparison with an infinity of
+an interchange format from the relations left (`compare::beyond_infinity`):
+nothing is greater than +Inf or less than -Inf, so `x > +Inf` and
+`x < -Inf` are false and `!(x > +Inf)` true for every `x`, a NaN included;
+`x <= +Inf` and `x >= -Inf` become `fcmp ord x, x` and their negations
+`fcmp uno x, x`, keeping the signaling flag, since a comparison of `x`
+with itself raises for exactly the operands the original raises for, so
+those two rewrites apply with traps kept too. Without bcc's optimizer an unused relational comparison
 (`(void) (x < y)`) still runs, where GCC's front end drops it.
 
 **Back ends.**

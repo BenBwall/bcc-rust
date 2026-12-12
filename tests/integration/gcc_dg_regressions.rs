@@ -1278,6 +1278,29 @@ mod tests {
         assert!(output.status.success(), "{}", text(&output.stderr));
     }
 
+    /// Nothing lies beyond an infinity (`ieee/fp-cmp-7`): `x > +Inf` is
+    /// false for every `x`, so under `-fno-trapping-math` bcc's optimizer
+    /// removes the call it guards, as GCC does. With traps kept, the GCC
+    /// identity's signaling comparison stays, since it raises "invalid" for
+    /// a NaN; the Clang identity's quiet one folds either way.
+    #[test]
+    fn comparisons_beyond_an_infinity_fold() {
+        for options in [&[][..], &["-fno-trapping-math"]] {
+            run_everywhere("gcc_dg_infinity_compares.c", options, "35 35 19 35 12 35\n");
+        }
+        let source = "extern void link_error (void);\nvoid f (double x) { if (x > __builtin_inf \
+                      ()) link_error (); }\nvoid g (float x) { if (-__builtin_inff () > x) \
+                      link_error (); }\n";
+        let calls = |options: &[&str]| {
+            let output = bcc(&[options, &["--opt=bcc", "--emit=ir", "--input", source]].concat());
+            assert!(output.status.success(), "{}", text(&output.stderr));
+            text(&output.stdout).matches("call @link_error").count()
+        };
+        assert_eq!(calls(&["--compiler-identity=gcc", "-fno-trapping-math"]), 0);
+        assert_eq!(calls(&["--compiler-identity=gcc"]), 2);
+        assert_eq!(calls(&["--compiler-identity=clang"]), 0);
+    }
+
     /// Runs the program `fixture` with `options` under the GCC identity on
     /// every back end, expecting exit status 0 and `expected` on stdout.
     fn run_everywhere(fixture: &str, options: &[&str], expected: &str) {
