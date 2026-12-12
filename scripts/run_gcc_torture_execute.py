@@ -97,7 +97,10 @@ LANGUAGE_FLAGS = {"-fgnu89-inline", "-fno-gnu89-inline", "-w", "--suppress-warni
                   "-fsignaling-nans", "-fno-signaling-nans",
                   "-fexcess-precision=standard", "-fexcess-precision=fast",
                   "-fno-signed-zeros", "-fsigned-zeros",
-                  "-mms-bitfields", "-mno-ms-bitfields"}
+                  "-mms-bitfields", "-mno-ms-bitfields",
+                  # Guarded frames, on both back ends since 2026-12-12.
+                  "-fstack-protector", "-fstack-protector-strong",
+                  "-fstack-protector-all", "-fno-stack-protector"}
 # GCC machine options whose effect bcc's own command line spells otherwise
 # (its GCC personality maps them the same way): passed in bcc's spelling.
 GCC_SPELLINGS = {"-mgeneral-regs-only": "--general-regs-only", "-muintr": "--user-interrupts"}
