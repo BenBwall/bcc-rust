@@ -230,6 +230,22 @@ mod tests {
         );
     }
 
+    /// `<float.h>` defines `FLT16_SNAN` after C17, as GCC's does; C17 has
+    /// none.
+    #[test]
+    fn float_h_defines_a_float16_signaling_nan() {
+        run_everywhere("gcc_dg_float16_snan.c", &["-std=c23"], "1 1\n");
+        let output = bcc(&[
+            "--compiler-identity=gcc",
+            "-std=c17",
+            "--emit=ir",
+            "--input",
+            "#define __STDC_WANT_IEC_60559_TYPES_EXT__\n#include <float.h>\n#ifdef \
+             FLT16_SNAN\n#error defined\n#endif\n",
+        ]);
+        assert!(output.status.success(), "{}", text(&output.stderr));
+    }
+
     /// Runs the program `fixture` with `options` under the GCC identity on
     /// every back end, expecting exit status 0 and `expected` on stdout.
     fn run_everywhere(fixture: &str, options: &[&str], expected: &str) {
