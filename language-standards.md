@@ -5430,16 +5430,24 @@ accepted, where Clang reports conflicting types.
 
 From C23 on, in both identities, two complete structures or unions declared
 with the same tag are compatible when their members correspond one to one:
-compatible types, the same names, bit-field widths, packing and alignment
-specifiers, in the same order, anonymous members compared the same way, and a
-flexible array member (or GNU's array of length zero) matched only by another
-or by an array of variable length (N3220 §6.2.7p1). They must also be
-represented alike, as GCC 14 requires: the same size and alignment, whatever
-`#pragma pack` or attribute gave them, the same member offsets, byte order
-(`scalar_storage_order`), bit-field layout (`ms_struct`, `gcc_struct`) and
-`transparent_union`; a `#pragma pack` that moves nothing changes nothing.
-Clang 23 takes a packed or more aligned twin for compatible, which would read
-members at the other's offsets; bcc refuses it under both identities. A named
+compatible types, the same names and bit-field widths, in the same order,
+anonymous members compared the same way, and a flexible array member (or
+GNU's array of length zero) matched only by another or by an array of
+variable length (N3220 §6.2.7p1). Each member must also be placed at the same
+alignment, as GCC 14 compares its `DECL_ALIGN`: what decides is the alignment
+the layout applied, not the `packed`, `aligned`, `_Alignas` or `#pragma pack`
+that gave it, so `struct __attribute__((packed)) S { char x; }`, a member's
+`aligned(4)` on an `int`, or a `#pragma pack(4)` around `struct S { int x;
+int a[n]; }` changes nothing, while `packed` on an `int` member, or
+`aligned(8)` on an `int` placed at offset 8 anyway, does. bcc also requires
+the same representation: the same size and alignment, the same member
+offsets, byte order (`scalar_storage_order`), bit-field layout (`ms_struct`,
+`gcc_struct`) and `transparent_union`; for a record with a member of variable
+size, the same alignment. GCC 14 compares none of these, so it takes a twin
+with a record `aligned(16)`, a packed one whose bit-fields give it another
+size, or a `transparent_union` for compatible, and reads members at the
+other's offsets; bcc refuses them under both identities, as it refuses
+Clang 23's packed or more aligned twins. A named
 member's untagged record type is compatible only with itself under GCC's
 rules, and compared member by member under Clang's, as each compiler does.
 Two enumerations with fixed underlying types declared with one tag compare by

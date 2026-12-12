@@ -384,6 +384,78 @@ mod tests {
         }
     }
 
+    /// C23 tag compatibility compares the alignment each member was placed
+    /// at, as GCC 14 compares `DECL_ALIGN`, not the `packed`, `aligned`,
+    /// `_Alignas` or `#pragma pack` that gave it: a request that changes
+    /// nothing leaves the twins compatible, also for a record with a member
+    /// of variable size, while one that moves a member or changes its
+    /// alignment does not. A record `aligned` past its members' alignment
+    /// changes its size, which bcc refuses where GCC 14 does not compare it.
+    #[test]
+    fn c23_tag_compatibility_compares_placed_alignments() {
+        let cases: &[(&str, &str, bool)] = &[
+            ("{ char x; } __attribute__((packed))", "{ char x; }", true),
+            ("{ char c; char x __attribute__((packed)); }", "{ char c; char x; }", true),
+            ("{ _Alignas(4) int x; }", "{ int x; }", true),
+            ("{ int x __attribute__((aligned(4))); }", "{ int x; }", true),
+            ("{ int x __attribute__((aligned(1))); }", "{ int x; }", true),
+            ("{ int x; } __attribute__((aligned(4)))", "{ int x; }", true),
+            ("{ char a:3; char c; } __attribute__((packed))", "{ char a:3; char c; }", true),
+            ("{ int x; } __attribute__((packed))", "{ int x; }", false),
+            ("{ int x __attribute__((packed)); }", "{ int x; }", false),
+            ("{ int x __attribute__((aligned(1), packed)); }", "{ int x; }", false),
+            ("{ long l; int x __attribute__((aligned(8))); }", "{ long l; int x; }", false),
+            ("{ int x; } __attribute__((aligned(16)))", "{ int x; }", false),
+            ("{ int x; int a[]; }", "{ int x; int a[n]; } __attribute__((aligned(16)))", false),
+            ("{ char x; char a[]; }", "{ char x; char a[n]; } __attribute__((packed))", true),
+            ("{ char x; int a[]; }", "{ char x; int a[n]; } __attribute__((packed))", false),
+        ];
+        let pragma: &[(&str, &str, bool)] = &[
+            ("{ char x; int y; }", "{ char x; int y; }", true),
+            ("{ char x; long y; }", "{ char x; long y; }", false),
+            ("{ int x; int a[]; }", "{ int x; int a[n]; }", true),
+            ("{ int x; long a[]; }", "{ int x; long a[n]; }", false),
+            ("{ int x; int a[1]; int z; }", "{ int x; int a[n]; int z; }", true),
+            ("{ int x; int a[1]; long z; }", "{ int x; int a[n]; long z; }", false),
+        ];
+        let all = cases
+            .iter()
+            .map(|&(outer, inner, expect)| (outer, inner.to_owned(), expect))
+            .chain(pragma.iter().map(|&(outer, inner, expect)| {
+                (
+                    outer,
+                    format!("\n#pragma pack(push, 4)\nstruct S {inner};\n#pragma pack(pop)\n"),
+                    expect,
+                )
+            }));
+        for (outer, inner, expect) in all {
+            let inner = if inner.starts_with('\n') {
+                inner
+            } else {
+                format!("struct S {inner};")
+            };
+            let source = format!(
+                "typedef struct S {outer} Outer;\nvoid f(int n) {{\n{inner}\n  \
+                 static_assert({}__builtin_types_compatible_p(struct S, Outer), \"\");\n}}\n",
+                if expect { "" } else { "!" }
+            );
+            // Clang has no members of variable size.
+            let identities: &[&str] = if source.contains("[n]") {
+                &["--compiler-identity=gcc"]
+            } else {
+                &["--compiler-identity=gcc", "--compiler-identity=clang"]
+            };
+            for identity in identities {
+                let output = bcc(&[identity, "-std=gnu23", "-fsyntax-only", "--input", &source]);
+                assert!(
+                    output.status.success(),
+                    "{identity} {source}: {}",
+                    text(&output.stderr)
+                );
+            }
+        }
+    }
+
     /// A conditional of a pointer to a variable length array and one to an
     /// array of unknown size has the variable length array's composite (C99
     /// §6.2.7p3) in every revision and identity, as GCC 14 and Clang 23

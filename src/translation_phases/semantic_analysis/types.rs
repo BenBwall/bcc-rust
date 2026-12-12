@@ -114,8 +114,8 @@ impl<'tu, 's> TypeInterner<'tu, 's> {
     /// Whether the distinct structures or unions `x` and `y` correspond:
     /// both complete and declared with the same tag, with a one-to-one
     /// correspondence of members of compatible types (`Same`: the same
-    /// types), the same names, bit-field widths, packing and alignment
-    /// specifiers, in the same order, a flexible array member matched only
+    /// types), the same names, bit-field widths and placed alignments, in
+    /// the same order, a flexible array member matched only
     /// by one. The untagged types of corresponding anonymous members are
     /// compared the same way. `Some(true)` when the composite is `y`, whose
     /// member types are each the composite of the pair (`char (*)[n]` beside
@@ -167,8 +167,6 @@ impl<'tu, 's> TypeInterner<'tu, 's> {
             || !b.complete.get()
             || a.tainted.get()
             || b.tainted.get()
-            || a.packed.get() != b.packed.get()
-            || a.alignment.get() != b.alignment.get()
             || !Self::same_representation(a, b)
         {
             return None;
@@ -195,8 +193,10 @@ impl<'tu, 's> TypeInterner<'tu, 's> {
                 && m.name.map(|name| name.name) == n.name.map(|name| name.name)
                 && m.width == n.width
                 && m.anonymous == n.anonymous
-                && m.packed == n.packed
-                && m.explicit_alignment == n.explicit_alignment
+                // GCC compares the alignment each member was placed at, not
+                // the requests that gave it, so a redundant `packed` or
+                // `aligned` changes nothing.
+                && m.placed_alignment == n.placed_alignment
                 // A record with a member of variable size (GNU) places its
                 // members from run-time bases; their types decide.
                 && (!constant || (m.offset == n.offset && m.bit_offset == n.bit_offset))
@@ -240,19 +240,29 @@ impl<'tu, 's> TypeInterner<'tu, 's> {
         corresponds.then_some(second && !first)
     }
 
-    /// Whether the records `a` and `b` are represented alike, which GCC
-    /// requires of compatible ones: the same size and alignment, from
-    /// whatever `#pragma pack` or attribute gave them, the same byte order
-    /// (`scalar_storage_order`), bit-field layout (`ms_struct`,
-    /// `gcc_struct`) and `transparent_union`. Members are compared offset
-    /// by offset beside this.
+    /// Whether the records `a` and `b` are represented alike: the same size
+    /// and alignment, from whatever `#pragma pack` or attribute gave them,
+    /// the same byte order (`scalar_storage_order`), bit-field layout
+    /// (`ms_struct`, `gcc_struct`) and `transparent_union`. Members are
+    /// compared offset by offset beside this. GCC 14 compares only the
+    /// members, so it also takes a twin of another record alignment, or one
+    /// whose packed bit-fields give it another size, for compatible; bcc
+    /// refuses those rather than read one through the other's layout.
     fn same_representation(a: &Tag<'_>, b: &Tag<'_>) -> bool {
         // A record with a member of variable size (GNU) has no constant
-        // layout to compare; the packing it was laid out under must match.
-        let (left, right) = (a.layout.get(), b.layout.get());
-        (left == right
-            || ((left.is_none() || right.is_none())
-                && a.max_member_alignment.get() == b.max_member_alignment.get()))
+        // layout to compare; its alignment must match, and its members'
+        // placed alignments are compared beside this, whatever packing
+        // gave them.
+        let alignment = |tag: &Tag<'_>| {
+            tag.layout
+                .get()
+                .map(|layout| layout.align)
+                .or_else(|| tag.variable.get().map(|variable| variable.align))
+        };
+        (match (a.layout.get(), b.layout.get()) {
+            | (Some(left), Some(right)) => left == right,
+            | _ => alignment(a) == alignment(b),
+        })
             && a.reverse_storage.get() == b.reverse_storage.get()
             && a.microsoft_layout.get() == b.microsoft_layout.get()
             && a.transparent.get() == b.transparent.get()
@@ -1117,6 +1127,10 @@ pub(crate) struct Member {
     /// Alignment requested by this member's own attributes or _Alignas.
     /// Typedef alignment remains on `ty`; GCC packing only honors this fact.
     pub(crate) explicit_alignment: u32,
+    /// The alignment the record's layout placed this member at, after
+    /// packing, `#pragma pack` and alignment requests (GCC's `DECL_ALIGN`);
+    /// 0 until the record is laid out, or when it has no layout.
+    pub(crate) placed_alignment:   u32,
 }
 
 /// One name in a record's member namespace, including the names an anonymous

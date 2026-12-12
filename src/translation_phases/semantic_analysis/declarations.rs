@@ -1971,6 +1971,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     .width
                     .is_some_and(|width| u64::from(width) == layout.size.saturating_mul(8));
             let mut resolved = member;
+            resolved.placed_alignment = u32::try_from(layout.align).unwrap_or(u32::MAX);
             if pack != 0 {
                 resolved.ty = resolved
                     .ty
@@ -2329,6 +2330,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if pack != 0 && member.width != Some(0) {
             align = align.min(pack);
         }
+        resolved.placed_alignment = u32::try_from(align).unwrap_or(u32::MAX);
         if pack != 0 {
             resolved.ty = resolved
                 .ty
@@ -3098,6 +3100,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             anonymous:          true,
             packed:             self.layout_attribute_chain(member.extensions).packed,
             explicit_alignment: self.explicit_member_alignment(member.extensions, None, None),
+            placed_alignment:   0,
         })
     }
 

@@ -1816,6 +1816,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         anonymous: false,
                         packed,
                         explicit_alignment,
+                        placed_alignment: 0,
                     },
                 );
             },
