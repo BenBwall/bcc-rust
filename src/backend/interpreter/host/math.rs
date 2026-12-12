@@ -36,13 +36,14 @@ pub(super) fn call(
     long_width: u32,
     text: &mut crate::util::bump::ArenaVec<'_, u8>,
 ) -> Option<Result<Outcome, Fault>> {
-    // glibc's `_Float128` functions compute in binary128, which the
-    // interpreter has no math library for, as for a binary128 `long
-    // double`: the call stops by name.
-    if call
-        .name
-        .strip_suffix("f128")
-        .is_some_and(|base| lookup(base, Type::F64).is_some())
+    // glibc's `_Float128` functions compute in binary128: the exact ones
+    // `quad.rs` computes, and every other stops the call by name, as for
+    // a binary128 `long double`.
+    if !super::quad::FUNCTIONS.contains(&call.name)
+        && call
+            .name
+            .strip_suffix("f128")
+            .is_some_and(|base| lookup(base, Type::F64).is_some())
     {
         return Some(Err(Fault::Unsupported(Unsupported::WideFloat)));
     }
@@ -1085,8 +1086,8 @@ mod tests {
         assert!(lookup("acoshf", Type::F80).is_some());
     }
 
-    /// glibc's `_Float128` functions stop the interpreter by name, as a
-    /// binary128 `long double` function does.
+    /// glibc's `_Float128` functions the interpreter does not compute stop
+    /// it by name, as a binary128 `long double` function does.
     #[test]
     fn binary128_math_functions_are_unsupported_by_name() {
         let arena = Bump::new();
@@ -1103,6 +1104,12 @@ mod tests {
             super::call(call, &mut memory, Type::F80, 64, &mut text),
             Some(Err(Fault::Unsupported(Unsupported::WideFloat)))
         ));
+        // `quad.rs` computes the exact ones.
+        let call = HostCall {
+            name: "sqrtf128",
+            ..call
+        };
+        assert!(super::call(call, &mut memory, Type::F80, 64, &mut text).is_none());
     }
 
     #[test]
