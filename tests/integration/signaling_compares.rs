@@ -553,4 +553,105 @@ int main(void) {
             assert_eq!(printed, "3 0\n3 0\n3 0\n3 0\n", "{what}");
         }
     }
+
+    /// The shapes of GCC's `ieee/compare-fp-3.c`, written anew: each
+    /// signaling comparison runs only for ordered operands, below the false
+    /// edge of `isunordered`, so it cannot raise and folds with the others,
+    /// and the call is gone, as with GCC 13.3 and Clang 23 at `-O2`. Under
+    /// the GCC identity this needs `known-bits` to make those comparisons
+    /// quiet (`middle-end.md`, "Signaling floating comparisons").
+    const ORDERED_SHAPES: &str = "
+extern void unreachable_call(void);
+void ge_or_lt(float x, float y) {
+    if (__builtin_isunordered(x, y) || x >= y || x < y) ; else unreachable_call();
+}
+void le_or_gt(double x, double y) {
+    if (__builtin_isunordered(y, x) || x <= y || y < x) ; else unreachable_call();
+}
+void gt_or_le(long double x, long double y) {
+    if (__builtin_isunordered(x, y) || x > y || x <= y) ; else unreachable_call();
+}
+void neither(double x, double y) {
+    if (!__builtin_isunordered(x, y) && !(x < y) && !(x >= y)) unreachable_call();
+}
+int unordered_or_less(double x, double y) { return __builtin_isunordered(x, y) || x < y; }
+int converted(int i, long j) { return (double) i < (double) j; }
+int unguarded(double x, double y) { return x < y; }
+";
+
+    #[test]
+    fn comparisons_of_ordered_operands_fold_as_quiet_ones() {
+        for identity in ["--compiler-identity=gcc", "--compiler-identity=clang"] {
+            let text = stdout(&[identity, "--opt=bcc", "--emit=ir"], ORDERED_SHAPES);
+            for name in ["ge_or_lt", "le_or_gt", "gt_or_le", "neither"] {
+                let body = function(&text, name);
+                assert!(!body.contains("call"), "{identity} {name}: {body}");
+                assert!(!body.contains("fcmp"), "{identity} {name}: {body}");
+            }
+            let body = function(&text, "unordered_or_less");
+            assert!(body.contains("fcmp.f64 ult v0, v1"), "{identity}: {body}");
+            assert!(!body.contains("brif"), "{identity}: {body}");
+            assert!(
+                !function(&text, "converted").contains("signaling"),
+                "{text}"
+            );
+        }
+        // A comparison with no fact keeps its flag.
+        let text = stdout(
+            &["--compiler-identity=gcc", "--opt=bcc", "--emit=ir"],
+            ORDERED_SHAPES,
+        );
+        assert!(
+            function(&text, "unguarded").contains("fcmp.f64 signaling olt"),
+            "{text}"
+        );
+    }
+
+    /// The folded and quieted forms raise nothing for a NaN, and a
+    /// comparison without the fact still raises: GCC 13.3 at `-O0` and
+    /// `-O2` prints the same lines.
+    const ORDERED_FLAGS: &str = r#"#include <fenv.h>
+#include <stdio.h>
+__attribute__((noinline)) int either(float x, float y) {
+    return __builtin_isunordered(x, y) || x >= y || x < y;
+}
+__attribute__((noinline)) int unordered_or_less(double x, double y) {
+    return __builtin_isunordered(x, y) || x < y;
+}
+__attribute__((noinline)) int ordered_less(long double x, long double y) {
+    return !__builtin_isunordered(x, y) && x < y;
+}
+__attribute__((noinline)) int converted(int i, long j) { return (double) i < (double) j; }
+__attribute__((noinline)) int unguarded(double x, double y) { return x < y; }
+static volatile float nan_f = __builtin_nanf("");
+static volatile double nan_d = __builtin_nan("");
+static volatile long double nan_l = __builtin_nanl("");
+static volatile int three = 3;
+#define ROW(e)                                                  \
+    {                                                           \
+        feclearexcept(FE_ALL_EXCEPT);                           \
+        int result = (e);                                       \
+        printf("%d %d\n", result, !!fetestexcept(FE_INVALID)); \
+    }
+int main(void) {
+    ROW(either(nan_f, 1.0f))
+    ROW(unordered_or_less(nan_d, 1.0))
+    ROW(ordered_less(nan_l, 1.0L))
+    ROW(converted(three, 4))
+    ROW(unguarded(nan_d, 1.0))
+    return 0;
+}
+"#;
+
+    #[test]
+    fn quieted_comparisons_raise_nothing_for_a_nan() {
+        if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            return;
+        }
+        for (what, printed) in
+            run_everywhere("ordered", &["--compiler-identity=gcc"], ORDERED_FLAGS)
+        {
+            assert_eq!(printed, "1 0\n1 0\n0 0\n1 0\n0 1\n", "{what}");
+        }
+    }
 }

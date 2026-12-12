@@ -714,6 +714,32 @@ bcc implements are applied, so read the
 and the [2026-12-12 rerun](docs/research/gcc-torture-execute-linux-2026-12-12.md) of all three surveys
 (torture, `gcc.dg` and `gcc.dg/dfp`) on `main` after #507,
 before treating a failure as a miscompile.
+`--x-file-options` applies the flags a source's DejaGnu `.x` file sets with a
+top-level `set additional_flags` or `lappend additional_flags` (such as
+`ieee/compare-fp-3.x`'s `-fno-trapping-math`) and records the rest of the
+file as unapplied; without it no `.x` file is read.
+
+`scripts/run_gcc_dg_execute.py` runs GCC's `gcc.dg` and `gcc.dg/torture`
+`dg-do run` tests the same way, with the same arms, classes, output files and
+process limits:
+
+```sh
+python scripts/run_gcc_dg_execute.py --source <gcc-15.2.0> --arms A0,B0 \
+    --bcc-option=--compiler-identity=gcc --target x86_64-unknown-linux-gnu \
+    --output target/compiler-corpus/dg-run --jobs 4 --timeout 60
+```
+
+Its selection is the surveys' since 2026-12-11 (2,117 tests of GCC 15.2,
+leaving out nine for other architectures), each test compiled alone with the
+unconditional `dg-options` bcc implements. Three flags bring a run closer to
+DejaGnu, each off by default so that earlier counts stay reproducible:
+`--additional-sources` compiles the files of `dg-additional-sources` with the
+test; `--target-selectors` evaluates the target selectors of option, source
+and `dg-shouldfail` directives for x86-64 Linux LP64 (triplet globs, `lp64`,
+`int128`, `ia32`, `ilp32`, `!`, `&&`, `||`; anything else stays unapplied and
+is listed in the summary) and expands `${srcdir}`; and `--shouldfail` expects
+a `dg-shouldfail` test's program to fail. `dg-require-effective-target`,
+`dg-skip-if` and GCC's default `-ansi -pedantic-errors` are not applied.
 
 ### libc header survey
 

@@ -10,8 +10,19 @@
 //! `brif` on `c` there becomes a `jump` ([`decide_branch`]). Branching on
 //! poison is undefined behaviour, so `c` is not poison wherever the edge was
 //! taken.
+//!
+//! The walk also tracks floating values known not to be NaNs ([`numbers`]):
+//! the operands of a floating comparison below an edge that its result
+//! takes only for ordered operands, numeric constants, and the results of
+//! integer-to-floating conversions. A signaling comparison of two such
+//! values cannot raise the invalid exception, so it becomes its quiet form
+//! ([`quiet`]), which the other passes may then fold, speculate and merge.
 
 use super::{
+    combine::compare::{
+        self,
+        Relations,
+    },
     draft::{
         Constant,
         Draft,
@@ -70,6 +81,11 @@ pub(super) fn run(draft: &mut Draft<'_, '_>, report: &mut OptimizationReport) ->
     let mut zeros = ArenaVec::with_capacity_in(draft.value_count(), scratch);
     zeros.resize(draft.value_count(), 0_u128);
     let mut undo = ArenaVec::new_in(scratch);
+    // The floating values known not to be NaNs on the current dominator
+    // path, and the values whose fact each scope added.
+    let mut numbers = ArenaVec::with_capacity_in(draft.value_count(), scratch);
+    numbers.resize(draft.value_count(), false);
+    let mut numbered: ArenaVec<'_, Value> = ArenaVec::new_in(scratch);
     let mut ordered = ArenaVec::new_in(scratch);
     // The branch conditions decided on the current dominator path.
     let mut decided: ArenaVec<'_, (Value, bool)> = ArenaVec::new_in(scratch);
@@ -81,7 +97,12 @@ pub(super) fn run(draft: &mut Draft<'_, '_>, report: &mut OptimizationReport) ->
     while let Some(visit) = stack.pop() {
         match visit {
             | Visit::Enter { block } => {
-                stack.push(Visit::Leave(undo.len(), ordered.len(), decided.len()));
+                stack.push(Visit::Leave {
+                    zeros:     undo.len(),
+                    relations: ordered.len(),
+                    decided:   decided.len(),
+                    numbers:   numbered.len(),
+                });
                 for &child in children[block.index()].iter().rev() {
                     stack.push(Visit::Enter { block: child });
                 }
@@ -102,6 +123,13 @@ pub(super) fn run(draft: &mut Draft<'_, '_>, report: &mut OptimizationReport) ->
                         &mut zeros,
                         &mut undo,
                         &mut ordered,
+                    );
+                    ordered_operands(
+                        draft,
+                        *cond,
+                        then.target == block,
+                        &mut numbers,
+                        &mut numbered,
                     );
                 }
                 // Single-predecessor parameters carry their edge arguments'
@@ -125,7 +153,9 @@ pub(super) fn run(draft: &mut Draft<'_, '_>, report: &mut OptimizationReport) ->
                         // The rewrite added a constant, which may be a new
                         // value with facts of its own.
                         zeros.resize(draft.value_count(), 0);
+                        numbers.resize(draft.value_count(), false);
                     }
+                    changed |= quiet(draft, inst, &numbers, report);
                     if let Some(value) = draft.inst_result(inst) {
                         let bits = propagated(draft, inst, &zeros, &ordered);
                         remember(value, bits, &mut zeros, &mut undo);
@@ -133,13 +163,21 @@ pub(super) fn run(draft: &mut Draft<'_, '_>, report: &mut OptimizationReport) ->
                 }
                 changed |= decide_branch(draft, block, &decided, report);
             },
-            | Visit::Leave(mark, relations, conditions) => {
+            | Visit::Leave {
+                zeros: mark,
+                relations,
+                decided: conditions,
+                numbers: added,
+            } => {
                 while undo.len() > mark {
                     let (value, old) = undo.pop().expect("a saved fact remains");
                     zeros[value.index()] = old;
                 }
                 ordered.truncate(relations);
                 decided.truncate(conditions);
+                for value in numbered.drain(added..) {
+                    numbers[value.index()] = false;
+                }
             },
         }
     }
@@ -167,16 +205,21 @@ fn only_edge<'d, 's>(
 }
 
 #[derive(Clone, Copy)]
-#[cfg_attr(
-    target_pointer_width = "64",
-    expect(
-        variant_size_differences,
-        reason = "Leave saves three scope marks on the explicit stack."
-    )
+#[expect(
+    variant_size_differences,
+    reason = "Leave saves four scope marks on the explicit stack."
 )]
 enum Visit {
-    Enter { block: Block },
-    Leave(usize, usize, usize),
+    Enter {
+        block: Block,
+    },
+    /// The lengths of the walk's scoped lists when the block was entered.
+    Leave {
+        zeros:     usize,
+        relations: usize,
+        decided:   usize,
+        numbers:   usize,
+    },
 }
 
 /// How many of the innermost decided conditions a branch is looked up in,
@@ -302,6 +345,115 @@ fn condition<'s>(
             remember(hi, sign, zeros, undo);
         }
     }
+}
+
+/// Records the operands of the floating comparison `value` as numbers
+/// below the edge that its result `truth` takes, when that edge is taken
+/// only for ordered operands: the true edge of an ordered condition (`olt`,
+/// `oeq`, `ord`, …) and the false edge of an unordered one (`uno`, `ult`,
+/// …), whether the comparison is quiet or signaling. Unordered means that
+/// one operand is a NaN, quiet or signaling, so neither operand is one
+/// there. The result is not poison, since the program branched on it.
+/// C99: §7.12.14 paragraph 1, p. 240; PDF p. 252.
+fn ordered_operands(
+    draft: &Draft<'_, '_>,
+    value: Value,
+    truth: bool,
+    numbers: &mut [bool],
+    numbered: &mut ArenaVec<'_, Value>,
+) {
+    let ValueDef::Result(inst) = draft.value_def(draft.resolve(value)) else {
+        return;
+    };
+    let InstData::FloatCompare { cond, args, .. } = *draft.inst(inst) else {
+        return;
+    };
+    let accepts_unordered = Relations::of_float(cond).0 & Relations::UNORDERED != 0;
+    if accepts_unordered == truth {
+        return;
+    }
+    for arg in args {
+        let arg = draft.resolve(arg);
+        if !numbers[arg.index()] {
+            numbers[arg.index()] = true;
+            numbered.push(arg);
+        }
+    }
+}
+
+/// Whether `value` is known not to be a NaN: a fact of the walk, a numeric
+/// constant, or the result of an integer-to-floating conversion, which
+/// rounds an integer to a finite value or an infinity.
+/// C99: §6.3.1.4 paragraph 2, pp. 43-44; PDF pp. 55-56; §F.3 paragraph 1,
+/// p. 445; PDF p. 457.
+fn is_number(draft: &Draft<'_, '_>, value: Value, numbers: &[bool]) -> bool {
+    let value = draft.resolve(value);
+    if numbers.get(value.index()).copied().unwrap_or(false) || compare::is_number(draft, value) {
+        return true;
+    }
+    let ValueDef::Result(inst) = draft.value_def(value) else {
+        return false;
+    };
+    !draft.is_removed(inst)
+        && draft.inst_constant(inst).is_none()
+        && matches!(
+            *draft.inst(inst),
+            InstData::Unary {
+                opcode: Opcode::Sitofp | Opcode::Uitofp,
+                ..
+            }
+        )
+}
+
+/// Makes the signaling comparison `inst` quiet when neither operand can be
+/// a NaN. A signaling comparison differs from the quiet one only in
+/// raising the invalid exception for a quiet NaN operand; for two ordered
+/// operands both raise nothing and give the same result, so the quiet form
+/// may be run where and as often as the passes like, which is what lets
+/// `simplify-cfg` merge `isunordered (x, y) || x < y` into one branch and
+/// `combine` fold the pair. A signaling NaN is a NaN too, so the fact
+/// excludes it. Only while the flag constrains the passes: in a module
+/// whose floating environment is observable every comparison stays pinned
+/// anyway, and the flag only picks the instruction.
+/// C99: §7.12.14 paragraph 1, p. 240; PDF p. 252; §F.3 paragraph 1, p. 446;
+/// PDF p. 458 (IEC 60559 §5.11: a signaling comparison raises invalid for a
+/// NaN operand, a quiet one only for a signaling NaN).
+fn quiet(
+    draft: &mut Draft<'_, '_>,
+    inst: Inst,
+    numbers: &[bool],
+    report: &mut OptimizationReport,
+) -> bool {
+    if draft.inst_constant(inst).is_some() {
+        return false;
+    }
+    let data = *draft.inst(inst);
+    let InstData::FloatCompare {
+        cond,
+        flags,
+        ty,
+        args,
+    } = data
+    else {
+        return false;
+    };
+    if !draft.raises_where_moved(&data)
+        || draft.keeps_floating_environment(&data)
+        || !args.iter().all(|&arg| is_number(draft, arg, numbers))
+        || !report.allow()
+    {
+        return false;
+    }
+    draft.replace_inst(
+        inst,
+        InstData::FloatCompare {
+            cond,
+            flags: flags.difference(InstFlags::SIGNALING),
+            ty,
+            args,
+        },
+    );
+    true
 }
 
 /// Propagates inexpensive masks and the sign of an nsw ordered subtraction.

@@ -16,6 +16,11 @@ x86_64-w64-windows-gnu); the native arms need a host that runs it. Generated
 programs run under the deadline and, on POSIX hosts, under --memory-limit-mb.
 --bcc-option adds a compiler option to every arm; it cannot name a target.
 --output-anywhere lifts the rule that output stays beneath target/.
+--x-file-options applies the options a source's DejaGnu `.x` file sets with a
+top-level `set additional_flags ...` or `lappend additional_flags ...`
+(compare-fp-3.x adds -fno-trapping-math), after the source's own; the other
+Tcl in `.x` files (skips, expected failures, conditional flags) is recorded
+as unapplied. Without it no `.x` file is read.
 """
 
 import argparse
@@ -92,11 +97,14 @@ VALUE_FLAGS = {"-D", "-U", "-I", "-include", "-iquote", "-isystem", "-idirafter"
                "--iquote", "--isystem", "--idirafter", "--include-directory", "--source-date-epoch"}
 
 
-def source_options(source):
+def source_options(source, evaluate=None):
     """Apply bcc front-end flags, retaining unsupported tokens and selectors.
 
     dg-options replaces the base list; dg-additional-options appends to it.
-    DejaGnu target/effective-target expressions are deliberately not evaluated.
+    DejaGnu target/effective-target expressions are not evaluated unless
+    `evaluate` is given (run_gcc_dg_execute.py's --target-selectors): it maps
+    a selector to True (apply the directive), False (drop it) or None (leave
+    it deferred).
     Back-end/output options cannot override the four survey arms.
     """
     base, additional, directives = [], [], []
@@ -104,27 +112,21 @@ def source_options(source):
         text, end = directive_word(source, match.end())
         if text is None:
             continue
-        # Find the closing outer brace without confusing quoted strings or
-        # nested target selector braces for the end of the directive.
-        depth, quoted, escaped, start = 1, False, False, end
-        while end < len(source) and depth:
-            char = source[end]
-            if escaped:
-                escaped = False
-            elif char == "\\":
-                escaped = True
-            elif char == '"':
-                quoted = not quoted
-            elif not quoted:
-                depth += (char == "{") - (char == "}")
-            end += 1
-        selector = source[start:end - 1].strip()
+        selector, end, closed = directive_rest(source, end)
         record = {"directive": match[1], "text": text, "selector": selector,
                   "applied_options": [], "unsupported_options": []}
         directives.append(record)
-        if depth or selector:
-            record["deferred_reason"] = "unterminated directive" if depth else "target selector not evaluated"
+        if not closed:
+            record["deferred_reason"] = "unterminated directive"
             continue
+        if selector:
+            decided = evaluate(selector) if evaluate else None
+            if decided is None:
+                record["deferred_reason"] = "target selector not evaluated"
+                continue
+            if not decided:
+                record["deferred_reason"] = "target selector false for the target"
+                continue
         try:
             tokens = shlex.split(text)
         except ValueError:
@@ -139,6 +141,69 @@ def source_options(source):
     return {"applied_options": base + additional,
             "unsupported_options": [flag for item in directives for flag in item["unsupported_options"]],
             "option_directives": directives}
+
+
+def directive_rest(source, end):
+    """The rest of a directive after its word: its selector, end and closure.
+
+    Finds the closing outer brace without confusing quoted strings or nested
+    target selector braces for the end of the directive. Returns the text
+    before that brace, stripped, the offset after it, and whether it was
+    found.
+    """
+    depth, quoted, escaped, start = 1, False, False, end
+    while end < len(source) and depth:
+        char = source[end]
+        if escaped:
+            escaped = False
+        elif char == "\\":
+            escaped = True
+        elif char == '"':
+            quoted = not quoted
+        elif not quoted:
+            depth += (char == "{") - (char == "}")
+        end += 1
+    return source[start:end - 1].strip(), end, not depth
+
+
+X_FLAGS = re.compile(r"(set|lappend)\s+additional_flags\s+(.*)")
+# Top-level `.x` statements that change nothing for the survey.
+X_INERT = re.compile(r"return\s+0;?|load_lib\s+\S+|global\s+[\w\s]+")
+
+
+def x_file_options(path):
+    """The options a source's `.x` file sets unconditionally, or None.
+
+    Only the trivial Tcl forms are read: a top-level `set additional_flags
+    WORDS` replaces the list and `lappend additional_flags WORDS` extends
+    it, each word quoted with "" or bare and split into options as DejaGnu
+    splits the list. Every other top-level statement
+    but `return 0`, `load_lib` and `global`, and any statement inside a
+    block that names additional_flags, is listed as unapplied; a test the
+    file would skip (`return 1`) still runs.
+    """
+    x_file = path.with_suffix(".x")
+    if not x_file.is_file():
+        return None
+    tokens, unapplied, depth = [], [], 0
+    for line in x_file.read_text(encoding="utf-8", errors="replace").splitlines():
+        statement = line.strip()
+        if statement and not statement.startswith("#"):
+            if depth == 0 and (match := X_FLAGS.fullmatch(statement)):
+                try:
+                    # DejaGnu splits the flags string again.
+                    words = [flag for word in shlex.split(match[2]) for flag in word.split()]
+                except ValueError:
+                    unapplied.append(statement)
+                else:
+                    tokens = words if match[1] == "set" else tokens + words
+            elif depth or not X_INERT.fullmatch(statement):
+                if depth == 0 or "additional_flags" in statement:
+                    unapplied.append(statement)
+        depth = max(0, depth + statement.count("{") - statement.count("}"))
+    applied, unsupported = supported_options(tokens)
+    return {"file": x_file.name, "applied_options": applied, "unsupported_options": unsupported,
+            "unapplied": unapplied}
 
 
 def directive_word(source, start):
@@ -226,6 +291,8 @@ def main():
                              "(for example --bcc-option=--compiler-identity=gcc)")
     parser.add_argument("--output-anywhere", action="store_true",
                         help="Allow --output outside this worktree's target/")
+    parser.add_argument("--x-file-options", action="store_true",
+                        help="Apply the additional_flags a source's .x file sets unconditionally")
     args = parser.parse_args()
     if args.arms:
         unknown = [arm for arm in args.arms.split(",") if arm not in ARMS]
@@ -265,6 +332,7 @@ def main():
         "memory_limit_mb": args.memory_limit_mb if os.name == "posix" else None,
         "arms": ARMS, "bcc_options": args.bcc_option, "jobs": args.jobs, "timeout_seconds": args.timeout,
         "match": args.match, "limit": args.limit, "host": platform.platform(),
+        **({"x_file_options": True} if args.x_file_options else {}),
         "python_version": platform.python_version(),
         "git_head": invoke(["git", "rev-parse", "HEAD"], args.timeout, environment, ROOT)["stdout"].strip(),
         "git_status": invoke(["git", "status", "--short"], args.timeout, environment, ROOT)["stdout"],
@@ -368,6 +436,10 @@ def survey_file(path, execute, args, environment):
     source = path.read_text(encoding="utf-8", errors="replace")
     row = {"file": relative, "source_sha512": sha512(path),
            "dg_directives": re.findall(r"\{ dg-[^\n]*", source), **source_options(source), "arms": {}}
+    x_options = x_file_options(path) if getattr(args, "x_file_options", False) else None
+    if x_options is not None:
+        row["x_file"] = x_options
+        row["applied_options"] = row["applied_options"] + x_options["applied_options"]
     for arm, flags in ARMS.items():
         work = args.output / "work" / relative / arm
         work.mkdir(parents=True)

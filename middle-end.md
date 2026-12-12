@@ -1561,7 +1561,11 @@ become a logical shift and a mask for any dividend. The same edges decide the
 branch condition itself: below the true edge of `brif c` the value `c` is
 true, and below the false edge false, so a `brif` on `c` in a block that edge
 dominates becomes a `jump` (branching on poison is undefined, so `c` is
-defined there); the 64 innermost decided conditions are searched. Each
+defined there); the 64 innermost decided conditions are searched. The
+same walk records the floating values that cannot be NaNs and makes a
+signaling comparison of two of them quiet ([Signaling floating
+comparisons](#signaling-floating-comparisons-2026-12-12), "Ordered
+operands"). Each
 rewrite consumes one `allow()` call. Later pipeline rounds let these cheap shifts enable select
 formation, including the Collatz parity diamond.
 
@@ -5041,6 +5045,11 @@ program did not. bcc's passes follow the same rule:
   `x < y || x > y` to one signaling `one`, as in GCC, and
   `x < 0.24 || x > 0.26` becomes a select, while `b && x < 1.0` keeps its
   branch, as GCC's code does.
+- `known-bits` makes a signaling comparison quiet where neither operand
+  can be a NaN (`known_bits::quiet`), and the other passes then fold,
+  speculate and merge it like any quiet one: `isunordered (x, y) || x >= y
+  || x < y` folds to true and `isunordered (x, y) || x < y` becomes one
+  quiet `ult`, as in GCC. See "Ordered operands" below.
 - Under `-fno-trapping-math` or `-ffinite-math-only`
   (`Module::signaling_compares_trap`), a signaling comparison moves freely,
   as GCC's does, though the flag stays and the native back end still emits
@@ -5048,17 +5057,54 @@ program did not. bcc's passes follow the same rule:
 - In a module whose floating environment is observable, every comparison
   stays pinned as before ([The floating environment](#the-optimizer)).
 
-GCC goes further in two places bcc does not follow: it merges
-`isunordered (x, y) || x < y` into one quiet `ult` (the second comparison
-runs only for ordered operands, where it cannot raise), which bcc leaves as
-two comparisons and a branch (so GCC's `ieee/compare-fp-3` no longer links
-in arms A1 and B1 without the `-fno-trapping-math` its `.x` file asks for,
-the one regression of the
-[2026-12-12 torture survey](docs/research/gcc-torture-execute-linux-2026-12-12.md#regression)),
-and GCC's dominator and value-range passes
-fold `x > +Inf` to `false` at `-O2`, losing the exception that its
-`torture/inf-compare-*` tests expect (they turn those passes off). bcc does
-not fold it. Without bcc's optimizer an unused relational comparison
+**Ordered operands.** A signaling comparison differs from the quiet one
+of the same condition only in raising the invalid exception when an
+operand is a quiet NaN; for operands that are both numbers (finite or
+infinite) neither raises anything and both give the same result (IEEE
+754-2008 §5.11; C99 §F.3p1, p. 446). A signaling NaN is a NaN, so "neither operand
+is a NaN" excludes it too, and for it both forms raise anyway. So where
+neither operand can be a NaN, the signaling comparison and the quiet one
+are the same operation, and replacing one by the other is sound for every
+later transformation: it may be removed, merged, speculated or if-converted
+as a quiet comparison is, because no execution of it, here or on any other
+path, can raise. `known-bits` walks the dominator tree and records the
+values that are not NaNs:
+
+- both operands of a floating comparison below an edge its result takes
+  only for ordered operands: the true edge of an ordered condition (`ord`,
+  `oeq`, `olt`, `one`, …) and the false edge of an unordered one (`uno`,
+  `ult`, `une`, …), whether the comparison is quiet (`isunordered`,
+  `isless`) or signaling (a `<` the program ran). The branch is taken only
+  if the result is not poison (branching on poison is undefined), and an
+  unordered relation means that one operand is a NaN, so on that edge
+  neither is. The fact holds in the blocks the edge dominates, which a
+  single-predecessor edge from the immediate dominator gives, as for
+  `known-bits`' integer facts; it is a fact about SSA values, so a value
+  computed from an operand (`x + 1`) has none, and siblings, joins and the
+  other edge (`uno` true, `olt` false) get none;
+- numeric constants of the interchange formats (`f16`, `bf16`, `f32`,
+  `f64`, `f128`);
+- the results of `sitofp` and `uitofp`, which round an integer to a finite
+  value or an infinity (C99 §6.3.1.4p2, pp. 43-44; §F.3p1, p. 445).
+
+A signaling `fcmp` both of whose operands are among them loses its flag
+(`known_bits::quiet`), one rewrite each, while traps are kept; elsewhere
+the flag does not restrict the passes, and in a module whose floating
+environment is observable every comparison stays pinned anyway, so the
+flag is left there. This differs from the guard rule above
+(`Draft::signals_for`): there a signaling comparison of the same operands
+has already run and raised what the moved one would, so nothing new is
+raised only if no call, inline assembly or other effect between them can
+clear or read the flags, and the guard must be in the branching block.
+Here no exception can occur at all, so no barrier is needed and the fact
+reaches every block the edge dominates.
+The rule restores the fold of `isunordered (x, y) || x >= y || x < y` that
+GCC's `ieee/compare-fp-3` relies on, the one regression of the
+[2026-12-12 torture survey](docs/research/gcc-torture-execute-linux-2026-12-12.md#regression).
+
+GCC's dominator and value-range passes fold `x > +Inf` to `false` at
+`-O2`, losing the exception that its `torture/inf-compare-*` tests expect
+(they turn those passes off). bcc does not fold it. Without bcc's optimizer an unused relational comparison
 (`(void) (x < y)`) still runs, where GCC's front end drops it.
 
 **Back ends.**
@@ -5110,4 +5156,5 @@ both back ends, with and without bcc's optimizer and at `--llvm-opt=O2`;
 under the Clang identity they fail as Clang's do.
 `tests/integration/signaling_compares.rs` checks the IR flag, the optimizer
 rule, the instructions per operator and type, and the flags a program reads
-at run time.
+at run time, and that the shapes of GCC's `ieee/compare-fp-3.c` fold under
+both identities while the quieted comparisons raise nothing for a NaN.
