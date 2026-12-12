@@ -319,8 +319,16 @@ this identity they reach the checked functions. Its `math.h` also defines
 `__builtin_isgreater` and the like, and `issignaling` and C23's `roundeven`
 as `__builtin_issignaling` and `__builtin_roundeven`; bcc provides those
 builtins under every identity, and GCC's `__builtin_iseqsig` under the GCC
-identity only (`Feature::GccOnlyBuiltins`; bcc does not raise its "invalid"
-exception for a NaN operand). The comparisons take two real operands, at
+identity only (`Feature::GccOnlyBuiltins`), a signaling equality that raises
+"invalid" for any NaN operand. The relational operators `<`, `<=`, `>` and
+`>=` are signaling comparisons under the GCC identity, which raise "invalid"
+for a quiet NaN too, as GCC's `comisd`, `fcomip` and `__lttf2` do even
+without `FENV_ACCESS` and under `-fno-trapping-math`; under the Clang
+identities, MSVC and TCC they are quiet, as Clang's are, unless the
+floating environment is observable (`#pragma STDC FENV_ACCESS ON`,
+`-ftrapping-math` given, `-fsignaling-nans`), where Clang's strict exception
+behavior makes them signaling too (C99 §7.12.14p1, §F.3p1; `middle-end.md`,
+"Signaling floating comparisons"). The comparisons take two real operands, at
 least one floating, in their common real type, as GCC and Clang check them,
 fold constant operands, and raise no "invalid" for a quiet NaN, binary128
 included, as GCC compares it (Clang 23 calls libgcc's signaling
