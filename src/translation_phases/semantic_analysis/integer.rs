@@ -593,7 +593,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         // A decimal constant truncates toward zero (C23 §6.3.1.4 paragraph
         // 2, p. 47; PDF p. 60); `_Bool` compares it with zero.
         if let Some(decimal) = value.decimal_value() {
-            if self.converts_as_bool(ty) {
+            if self.truth_type(ty) || self.converts_as_bool(ty) {
                 return Some(Integer::int(i128::from(!decimal.is_zero())).cast(1, false));
             }
             let value = decimal.to_integer(signed, bits)?;
@@ -642,7 +642,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             },
             | _ => return None,
         };
-        if self.converts_as_bool(ty) {
+        if self.truth_type(ty) || self.converts_as_bool(ty) {
             return Some(Integer {
                 value:  i128::from(mantissa != 0),
                 bits:   1,
@@ -730,7 +730,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             ),
             | _ => return None,
         };
-        if self.converts_as_bool(ty) {
+        if self.truth_type(ty) || self.converts_as_bool(ty) {
             // Only a NaN or an infinity is no finite value float_cast reads.
             return Some((
                 self.float_cast(ty, value).unwrap_or(Integer {

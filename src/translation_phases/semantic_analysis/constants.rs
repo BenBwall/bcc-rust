@@ -689,7 +689,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 }
             }));
         } else if let Some(value) = operand.binary128() {
-            if self.converts_as_bool(ty) {
+            if self.truth_type(ty) || self.converts_as_bool(ty) {
                 info.integer = Some(Integer::int(i128::from(value.truth())).cast(1, false));
             } else if let Some((bits, signed)) = self.integer_type(ty) {
                 info.integer = if bits > 128 {

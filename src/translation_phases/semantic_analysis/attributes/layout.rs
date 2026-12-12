@@ -200,6 +200,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         for argument in attribute.arguments.iter().rev() {
             if !super::known_names(attribute, self.context)
                 .any(|(index, _)| index == argument.index)
+                && !super::written::written(attribute, self.context).any(|written| {
+                    written.index == argument.index && self.is_hardbool(attribute.syntax, written)
+                })
             {
                 continue;
             }

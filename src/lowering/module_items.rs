@@ -2664,10 +2664,14 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
             }
             return Ok(());
         }
+        // GNU: a hardbool leaf stores the pattern for its value's truth,
+        // which is computed as for `_Bool`.
+        let hardbool = self.sema.types.hardbool(ty);
+        let boolean = representation == Repr::Bool || hardbool.is_some();
         let value = if let Some(value) = integer {
             // A wide value's low bits are the low bits of `value`, but
             // whether it is zero takes all of them.
-            Some(if representation == Repr::Bool {
+            Some(if boolean {
                 i128::from(!value.is_zero())
             } else {
                 value.value
@@ -2675,7 +2679,7 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
         } else if let Some(folded) = info.decimal()
             && matches!(representation, Repr::Int { .. } | Repr::Bool)
         {
-            if representation == Repr::Bool {
+            if boolean {
                 Some(i128::from(!folded.is_zero()))
             } else {
                 // GCC saturates a value out of the integer's range.
@@ -2685,7 +2689,7 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
         } else if let Some(folded) = info.binary128()
             && matches!(representation, Repr::Int { .. } | Repr::Bool)
         {
-            if representation == Repr::Bool {
+            if boolean {
                 Some(i128::from(!folded.real.is_zero() || !folded.imag.is_zero()))
             } else {
                 let (width, signed) = integer_destination(representation);
@@ -2697,14 +2701,14 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
         {
             // A floating constant truncates toward zero (§6.3.1.4p1); `_Bool`
             // compares with zero (§6.3.1.2p1).
-            if representation == Repr::Bool {
+            if boolean {
                 Some(i128::from(!folded.real.is_zero() || !folded.imag.is_zero()))
             } else {
                 let (width, signed) = integer_destination(representation);
                 let bits = floats::to_integer(&folded.real, width, signed);
                 Some(bits.ok_or_else(unsupported)?.cast_signed())
             }
-        } else if representation == Repr::Bool
+        } else if boolean
             && (info.constant == ConstantClass::Address
                 || matches!(
                     self.sema.types.kind(info.ty),
@@ -2716,6 +2720,10 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
             Some(1)
         } else {
             None
+        };
+        let value = match (value, hardbool) {
+            | (Some(value), Some(patterns)) => Some(patterns.pattern(value != 0)),
+            | (value, _) => value,
         };
         if let Some(value) = value {
             let value = match representation {

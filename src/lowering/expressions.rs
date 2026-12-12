@@ -168,8 +168,11 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 repr(&self.unit.sema.types, info.ty)
         {
             let ty = representation.value_type().expect("integers have values");
+            // A folded hardbool value is its truth; the pattern stands for it.
             let value = if representation == Repr::Bool {
                 i128::from(!value.is_zero())
+            } else if let Some(patterns) = self.hardbool(info.ty) {
+                patterns.pattern(!value.is_zero())
             } else {
                 value.value
             };
@@ -864,7 +867,15 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 } else if rvalue {
                     // A member of a structure rvalue is not an lvalue
                     // (§6.5.2.3p3), so it is read at once.
-                    let item = self.read(place, access_ty, info.ty.unqualified(), source)?;
+                    // GNU: a hardbool bit-field's cut pattern is checked
+                    // here, where its width is known (`hardbool.rs`).
+                    let item = if self.hardbool(access_ty).is_some()
+                        && matches!(place, Place::BitField(..))
+                    {
+                        self.read_hardbool_truth(place, access_ty, source)?
+                    } else {
+                        self.read(place, access_ty, info.ty.unqualified(), source)?
+                    };
                     self.operands.push(item);
                 } else {
                     self.push_item(Operand::Place(place), access_ty);
@@ -1067,6 +1078,14 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                         if !self.discarded(expression) {
                             self.check_read(expression, place, item.ty, update);
                         }
+                        // GNU: a hardbool object's pattern is checked as it
+                        // is read, against those of a bit-field's width.
+                        if self.hardbool(item.ty).is_some()
+                            && self.hardbool(conversion.ty).is_none()
+                        {
+                            item = self.read_hardbool(place, item.ty, conversion.ty, source)?;
+                            continue;
+                        }
                         let read = self.read(place, item.ty, conversion.ty, source)?;
                         if !update
                             && let Place::Memory(_) = place
@@ -1192,6 +1211,21 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         source: SourceVectors,
     ) -> Result<Item, LoweringError> {
         let target = self.repr(to, source)?;
+        // GNU: a hardbool value converts through its truth (`hardbool.rs`).
+        let hardbool_from = self.hardbool(item.ty).is_some();
+        if hardbool_from
+            && self.unit.sema.types.non_atomic(item.ty).index
+                == self.unit.sema.types.non_atomic(to).index
+            && matches!(item.operand, Operand::Value(_))
+        {
+            return Ok(Item { ty: to, ..item });
+        }
+        if hardbool_from && !matches!(item.operand, Operand::Truth(_)) {
+            return self.convert_from_hardbool(item, None, to, source);
+        }
+        if self.hardbool(to).is_some() {
+            return self.convert_to_hardbool(item, to, source);
+        }
         if let Some(widened) = self.widen_plain(item, to) {
             return Ok(widened);
         }
@@ -1479,6 +1513,14 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             && let Operand::Value(value) = item.operand
         {
             return self.decimal_truth(value, format, source);
+        }
+        // GNU: a hardbool pattern is true when it is the true one, and
+        // checked (`hardbool.rs`).
+        if self.hardbool(item.ty).is_some()
+            && let Operand::Value(_) = item.operand
+            && let Operand::Truth(truth) = self.hardbool_truth(item, None, source)?.operand
+        {
+            return Ok(truth);
         }
         let value = match item.operand {
             | Operand::Truth(truth) => return Ok(truth),

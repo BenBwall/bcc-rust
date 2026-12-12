@@ -37,6 +37,7 @@ mod freestanding_cli;
 mod gcc_dg_regressions;
 mod global_register_variables;
 mod half_precision;
+mod hardbool;
 mod hosted_cli;
 mod icx_cli;
 mod identity_programs;

@@ -201,6 +201,7 @@ pub(crate) use types::{
     ArrayBound,
     Field,
     FieldPath,
+    Hardbool,
     Layout,
     Member,
     Parameter,
@@ -658,6 +659,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             },
             | Work::FunctionBase(f, bound_start) => {
                 let base = self.take_type();
+                self.hardbool_function(f.declaration_specifiers.extensions, f.declarator);
                 self.work.push(Work::FunctionBody(f, bound_start));
                 self.work
                     .push(Work::Declarator(f.declarator, base, false, false));
@@ -939,6 +941,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             },
             | Work::DeclaredAlignment(alignment) => {
                 let ty = self.take_type();
+                let ty = self.hardbool_declaration(ty, alignment);
                 let ty = self.declared_alignment(ty, alignment);
                 self.values.push(ty);
             },
@@ -966,11 +969,22 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             },
             | Work::Spec(s, q, source, force) => {
                 self.work.push(Work::SpecDone(s, q, source, force));
-                let attributes = match s {
-                    | TypeSpecifiers::StructOrUnion(record) => record.attributes,
-                    | TypeSpecifiers::Enum(enumeration) => enumeration.attributes,
-                    | _ => None,
+                let (attributes, tag_site) = match s {
+                    | TypeSpecifiers::StructOrUnion(record) => (
+                        record.attributes,
+                        record
+                            .identifier
+                            .map_or(record.source_vectors, |name| name.source_vectors),
+                    ),
+                    | TypeSpecifiers::Enum(enumeration) => (
+                        enumeration.attributes,
+                        enumeration
+                            .name
+                            .map_or(enumeration.source_vectors, |name| name.source_vectors),
+                    ),
+                    | _ => (None, source),
                 };
+                self.hardbool_tag(attributes, tag_site);
                 if self.unused.missing_fields {
                     self.note_tag_specifier(s);
                 }
@@ -2379,6 +2393,10 @@ struct Analyzer<'a, 'tu, 's> {
     /// Unions whose definition requests `transparent_union`, until their
     /// completion decides whether they qualify.
     transparent_unions:       ArenaMap<'s, usize, SourceVectors>,
+    /// The values and types of the arguments of the `hardbool` attribute
+    /// that made each hardbool tag, for GCC's bit-field warnings
+    /// (`attributes/hardbool.rs`).
+    hardbool_operands:        ArenaMap<'s, usize, [Option<(Integer, TypeId)>; 2]>,
     /// Conversion records in the order they were applied, grouped by
     /// expression when analysis ends.
     conversions:              ArenaVec<'s, Conversion<'tu>>,

@@ -129,6 +129,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         } else {
             diagnostic_site
         };
+        // GNU: only an arithmetic value converts to a hardbool type here.
+        if self.hardbool_incompatible(target, source, site, gcc_site) {
+            return true;
+        }
         // GCC checks a conversion as by assignment only at these sites
         // (`convert_for_assignment`); an atomic builtin's operands convert
         // as by a cast (`sync_resolve_params` in GCC's `c-common.cc`).

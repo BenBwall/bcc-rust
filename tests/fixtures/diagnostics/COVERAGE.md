@@ -1429,10 +1429,27 @@ lvalues against Clang. Arena allocation tests exercise exact decimal and
 subnormal parsing, unfolded arithmetic constants and selection diagnostics.
 
 
+### GCC hardbool types
+
+`hardbool-gcc` covers `Hardbool` (checked 12 December 2026 against GCC 14.2's
+`cc1`): the attribute on `_Bool`, floating, complex, enumeration, record,
+pointer, array and function types and twice on one type, equal patterns
+(also after a conversion), too many arguments, arguments GCC 14 crashes on,
+the `-Wattributes` warnings for a narrowing conversion and for patterns a
+signed bit-field cuts, a hardbool vector element, pointers and aggregates
+converted as by assignment, and bcc's refusals of `++`, `--`, compound
+assignment, a hardbool subscript and an old-style definition's hardbool
+parameter. The words are GCC's but for the refusal and the argument error;
+GCC reports the bit-field diagnostics at the record's closing brace, bcc at
+the member, and GCC points at column 1 of the declaration's line where bcc
+points at the declared identifier. `hardbool-clang` keeps the
+unknown-attribute warning of the Clang identity.
+
 ### GNU vector constraints
 
 The four `sema-vector-*` fixtures cover `InvalidVectorAttribute` (invalid byte
-count and void element), `InvalidVectorOperand` (unsafe scalar splat, floating
+count), `InvalidVectorElement` (a void element, which GCC words "invalid vector
+type for attribute 'vector_size'"), `InvalidVectorOperand` (unsafe scalar splat, floating
 remainder, logical negation and vector element addresses), `InvalidVectorBuiltin` (runtime shuffle index
 and a non-vector conversion type), and `InvalidImmediate` (runtime and
 out-of-range SSE2 shuffle control). Each keeps a following ordinary declaration.

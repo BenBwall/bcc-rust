@@ -1271,6 +1271,7 @@ impl<'u, 'a, 'tu, 'ir, 's> FunctionLowerer<'u, 'a, 'tu, 'ir, 's> {
             runtime_constants: ArenaVec::new_in(scratch),
             query_starts: ArenaVec::new_in(scratch),
             conditional_arms: ArenaVec::new_in(scratch),
+            hardbool_selects: ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, scratch),
             plain_arm: false,
             floating_conversion: None,
             distributions: ArenaVec::new_in(scratch),

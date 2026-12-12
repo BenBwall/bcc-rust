@@ -762,6 +762,16 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         };
         let written_functions = self.written_function_types(spec, Some(declarator));
         if self.old_parameter_mode {
+            // GNU: bcc refuses a hardbool parameter here, whose promoted
+            // argument GCC 14 reads as its pattern (`HardboolFault`).
+            if self.types.hardbool(ty).is_some() {
+                self.error(
+                    SemanticErrorKind::Hardbool(super::errors::HardboolFault::OldStyleParameter),
+                    name.source_vectors,
+                    None,
+                    None,
+                );
+            }
             let ty = if self.validate_old_parameter(name, spec, ty, initialized) {
                 ty
             } else {
@@ -2168,6 +2178,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
         tag.complete.set(true);
         self.storage_order_punning(id, members);
+        if self.context.configuration.hardbool() {
+            for &member in members {
+                self.hardbool_bit_field(member, member.source_vectors);
+            }
+        }
         tag.required_alignment
             .set(u32::try_from(required).unwrap_or(u32::MAX));
         // TCC's Microsoft layout rounds the size of a record whose members
@@ -2860,6 +2875,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             microsoft_layout: Cell::new(None),
             transparent: Cell::new(false),
             reverse_storage: Cell::new(false),
+            hardbool: Cell::new(None),
             max_member_alignment: Cell::new(0),
             alignment: Cell::new(0),
             required_alignment: Cell::new(0),

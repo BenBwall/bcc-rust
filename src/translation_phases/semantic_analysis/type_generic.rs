@@ -401,7 +401,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             return self.invalid_expression(e, SemanticErrorKind::InvalidArgumentCount);
         }
         let class = if let Some(&argument) = arguments.first() {
-            let ty = self.converted(self.expression_info(argument));
+            // GNU: GCC classes a hardbool operand by its enumeration type,
+            // not by the `_Bool` its value converts to.
+            let info = self.expression_info(argument);
+            let ty = if self.types.hardbool(info.ty).is_some() {
+                self.types.non_atomic(info.ty).unqualified()
+            } else {
+                self.converted(info)
+            };
             match self.types.nodes[ty.index] {
                 | TypeKind::Scalar(Scalar::Bool) => 4,
                 | TypeKind::Scalar(s) if s.integer() => 1,

@@ -1194,7 +1194,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         let bit_width = bits.map(|bits| bits.width);
         let bit_field = bits.is_some();
         let folds = self.context.configuration.folds_exceptional_constants();
-        let boolean = self.converts_as_bool(target);
+        let boolean = self.truth_type(target) || self.converts_as_bool(target);
         // An address's truth converts without a relocation (C99 §6.3.1.2p1).
         if folds
             && boolean
@@ -1262,8 +1262,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     TypeKind::Array(..) | TypeKind::Function { .. }
                 ));
         // C99 §6.3.1.2p1 and §6.6p7: address constants initialize bool,
-        // including C11 atomic bool.
-        let valid = if self.takes_pointer_truth(target) && address {
+        // including C11 atomic bool, and a GNU hardbool type.
+        let valid = if (self.truth_type(target) || self.takes_pointer_truth(target)) && address {
             true
         } else if self.arithmetic(target) {
             (info.constant == ConstantClass::Arithmetic
@@ -2604,7 +2604,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         {
             // C99 §6.3.1.2p1, p. 43; PDF p. 55: _Bool uses truth
             // conversion rather than truncating to its one-bit model.
-            self.bindings[index].value = if self.converts_as_bool(ty) {
+            self.bindings[index].value = if self.truth_type(ty) || self.converts_as_bool(ty) {
                 Some(Integer::int(i128::from(!value.is_zero())).cast(bits, signed))
             } else {
                 Some(self.wide.convert(value, bits, signed))

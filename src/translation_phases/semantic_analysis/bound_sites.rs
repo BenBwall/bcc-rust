@@ -248,6 +248,23 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if let SyntaxOperand::Expression(expression) = operand {
             let info = self.expression_info(expression);
             self.inferred_storage_order(info, expression.source_vectors);
+            // GNU: GCC's type of a hardbool bit-field is one of its width,
+            // which `typeof` may not name (`attributes/hardbool.rs`).
+            if info.bit_field.is_some()
+                && self.types.hardbool(info.ty).is_some()
+                && self.context.configuration.hardbool()
+            {
+                self.error(
+                    super::SemanticErrorKind::Hardbool(
+                        super::errors::HardboolFault::TypeofBitField,
+                    ),
+                    expression.source_vectors,
+                    None,
+                    None,
+                );
+                self.values.push(self.types.unknown());
+                return;
+            }
         }
         let mut bounds = &[][..];
         if !self.types.variably_modified(ty) {

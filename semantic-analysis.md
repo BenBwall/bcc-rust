@@ -3813,3 +3813,60 @@ completion either aliases the new tag to the first or reports
 `TagRedefinition`. An enumeration with a fixed type is complete before it
 is defined, so `tag` asks whether its `enumerators` are set, not whether it
 is complete, before treating a list as a redefinition.
+
+## GCC hardbool types (2026-12-12)
+
+GCC 14's `hardbool` attribute (`language-standards.md`, "GCC hardbool types",
+holds GCC's rules as verified and where bcc differs) is known under the GCC
+identity only (`CompilerConfiguration::hardbool`; the 128-bit `Feature` sets
+are full). GCC builds an enumeration type for it, and so does bcc
+(`attributes/hardbool.rs`): an anonymous complete enum `Tag` whose
+`compatible` integer type is the attribute's operand, whose layout is that
+type's, and whose `Tag::hardbool` holds the two patterns, extended from the
+operand type's width by its signedness. Distinct tags make each such type
+distinct and compatible with its operand type, as GCC's are; `_Atomic`,
+qualifiers and a typedef's alignment carry over to the new type.
+
+- **Where.** `Work::DeclaredAlignment`, which runs on the finished type of
+  every declarator, type name, parameter and member, applies each
+  `hardbool` that the declaration writes in source order
+  (`Analyzer::hardbool_declaration`), with its diagnostics at the declared
+  identifier. A function definition's attribute is the type error
+  (`hardbool_function`). The parser keeps the attribute's arguments as one
+  comma expression, as for `nonnull`, and the attribute pass analyzes them
+  as constant expressions.
+- **Values.** `value_conversion` turns the value of every hardbool operand
+  into a `_Bool`: an lvalue conversion to `_Bool` for an object, an
+  arithmetic conversion to `_Bool` for any other operand (a call's result, a
+  cast, an assignment). Every operator, call, store and condition reads that
+  `_Bool`, so no rule elsewhere needs to know the type; `_Generic` takes the
+  controlling expression's own type instead, and `sizeof` and `__typeof__`
+  read no value. Lowering checks the pattern in that conversion.
+- **Conversions to it.** `truth_type` makes every folding of a conversion to
+  `_Bool` fold one to a hardbool type the same way: a folded value of a
+  hardbool type is its truth, 0 or 1, and only the bytes of an object
+  (`initializers/bss.rs`, lowering's static scalars) hold the pattern.
+  `hardbool_incompatible` reports a pointer, array, function or aggregate
+  converted as by assignment, in GCC's words for the site.
+- **Refusals.** `++`, `--` and compound assignment of a hardbool object are
+  `HardboolFault::Update`, an error: GCC 14 computes them on the pattern. So
+  are an array subscript of a hardbool type (`Subscript`), which GCC 14 takes
+  as the unchecked pattern, a hardbool parameter of an old-style
+  definition (`OldStyleParameter`), whose promoted `int` argument GCC 14
+  reads as the pattern, and an atomic builtin on a hardbool object
+  (`Atomic`, in `builtins/atomics.rs`), whose results GCC 14 takes from the
+  pattern inconsistently. `__typeof__` of a hardbool bit-field is GCC's
+  error (`TypeofBitField`).
+- **Elsewhere.** `hardbool_tag` reports the attribute on a structure, union
+  or enumeration specifier. `_Generic` gives a bit-field narrower than its
+  type, and an assignment to one, a type of its own under the GCC identity
+  (`generic.rs`). `__builtin_classify_type` classes a hardbool operand by
+  its enumeration type. An `asm` `+` operand of a hardbool type is read raw
+  (`assembly.rs`). The arguments keep their exact `Integer`, of any width.
+- **Bit-fields.** Record completion checks each bit-field of a hardbool type
+  (`hardbool_bit_field`): the patterns cut to its width must differ, and a
+  written pattern that a signed field changes warns. The member keeps the
+  hardbool type; lowering compares a read with the cut patterns.
+
+`SemanticErrorKind::Hardbool(HardboolFault)` holds the attribute's errors and
+the refusal; the conversion warning is a `ValueWarning(GccAttributes)`.
