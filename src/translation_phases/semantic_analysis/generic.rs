@@ -77,6 +77,25 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             let ty = self.types.recovery_type(&[controlling]);
             return Self::expression_result(e, ty);
         }
+        // GCC gives a bit-field narrower than its declared type, and an
+        // assignment to one, a type of its own width, which no type name
+        // writes: only `default` selects it (`c_build_bitfield_integer_type`).
+        // C99: §6.7.2.1 paragraph 4, p. 101; PDF p. 113 (bit-field types are
+        // implementation-defined).
+        let narrow_bit_field = match generic.controlling {
+            | SyntaxOperand::Expression(operand) =>
+                self.context.configuration.compiler_identity()
+                    == crate::configuration::CompilerIdentity::Gcc
+                    && self
+                        .expression_info(operand)
+                        .promotion_width
+                        .is_some_and(|width| {
+                            let declared = self.types.non_atomic(self.expression_info(operand).ty);
+                            self.integer_type(declared)
+                                .is_some_and(|(bits, _)| u32::from(width.get()) < bits)
+                        }),
+            | SyntaxOperand::Type(_) => false,
+        };
         let mut types = ArenaVec::new_in(self.scratch);
         let mut selected = None;
         let mut default = None;
@@ -100,7 +119,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     invalid |= self.types.composite(previous, ty).is_some();
                 }
                 types.push(ty);
-                if self.types.composite(controlling, ty).is_some() {
+                if !narrow_bit_field && self.types.composite(controlling, ty).is_some() {
                     invalid |= selected.is_some();
                     selected = Some(association.expression);
                 }
