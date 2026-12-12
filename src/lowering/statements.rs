@@ -199,6 +199,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 then_statement,
                 else_statement,
             } => {
+                let (declaration, condition) = self.selection(condition_expression, source)?;
                 if let crate::translation_phases::semantic_analysis::GeneratedControl::If(taken) =
                     control.generated
                 {
@@ -210,24 +211,23 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                         self.tasks.push(child(selected));
                     }
                     // A condition GCC's rules decide still runs first.
-                    let condition = expression(condition_expression, source)?;
-                    if self.unit.sema.decided_condition(condition) {
+                    if let Condition::Expression(condition) = condition
+                        && self.unit.sema.decided_condition(condition)
+                    {
                         self.tasks.push(Task::Discard);
                         self.tasks.push(Task::Evaluate(condition));
                     }
+                    // A C2y header's declaration runs before the condition.
+                    if let Some(declaration) = declaration {
+                        self.tasks.push(Task::Declaration(declaration));
+                    }
                     return Ok(());
                 }
-                let condition = expression(condition_expression, source)?;
                 let then = self.draft.create_block(&[]);
                 let join = self.draft.create_block(&[]);
                 if let Some(else_statement) = else_statement {
                     let otherwise = self.draft.create_block(&[]);
                     self.push_all(&[
-                        Task::Condition {
-                            expression: condition,
-                            then,
-                            otherwise,
-                        },
                         Task::Enter {
                             block: then,
                             seal:  true,
@@ -251,13 +251,9 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                             seal:  false,
                         },
                     ]);
+                    self.selection_condition(declaration, condition, then, otherwise, source);
                 } else {
                     self.push_all(&[
-                        Task::Condition {
-                            expression: condition,
-                            then,
-                            otherwise: join,
-                        },
                         Task::Enter {
                             block: then,
                             seal:  true,
@@ -272,6 +268,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                             seal:  false,
                         },
                     ]);
+                    self.selection_condition(declaration, condition, then, join, source);
                 }
             },
             | S::While {
@@ -536,6 +533,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                         continue_to: None,
                     },
                 );
+                let (declaration, condition) = self.selection(condition_expression, source)?;
                 if matches!(
                     control.generated,
                     crate::translation_phases::semantic_analysis::GeneratedControl::Runtime
@@ -543,15 +541,39 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                     self.tasks.push(Task::EndSwitch { statement, exit });
                     self.tasks.push(child(body_statement));
                     self.tasks.push(Task::Switch { statement, exit });
-                    self.tasks
-                        .push(Task::Evaluate(expression(condition_expression, source)?));
-                    return Ok(());
+                    self.tasks.push(match condition {
+                        | Condition::Expression(condition) => Task::Evaluate(condition),
+                        // The declared object's value, promoted as the
+                        // switch's controlling value is (§6.8.4.2p5).
+                        | Condition::Declared(binding) => Task::DeclaredValue {
+                            binding,
+                            to: Some(
+                                self.unit
+                                    .sema
+                                    .control
+                                    .statement(statement)
+                                    .and_then(|s| s.switch)
+                                    .map(|id| self.unit.sema.control.switches[id.0].ty)
+                                    .ok_or_else(|| {
+                                        LoweringError::missing(
+                                            "switch dispatch facts are not retained",
+                                            source,
+                                        )
+                                    })?,
+                            ),
+                            source,
+                        },
+                    });
+                } else {
+                    self.push_all(&[
+                        Task::Switch { statement, exit },
+                        child(body_statement),
+                        Task::EndSwitch { statement, exit },
+                    ]);
                 }
-                self.push_all(&[
-                    Task::Switch { statement, exit },
-                    child(body_statement),
-                    Task::EndSwitch { statement, exit },
-                ]);
+                if let Some(declaration) = declaration {
+                    self.tasks.push(Task::Declaration(declaration));
+                }
             },
             | S::Declaration(declaration) => self.tasks.push(Task::Declaration(declaration)),
             | S::Attributed(attributed) => self.tasks.push(labeled_child(attributed.statement)),
@@ -589,6 +611,69 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 return Err(LoweringError::unsupported(Construct::NamedJump, source)),
         }
         Ok(())
+    }
+
+    /// The declaration a C2y `if` or `switch` header makes, if any, and
+    /// what the statement tests. A header nested in another one's
+    /// expression is refused by name.
+    /// C2y (N3356): the selection-statement header.
+    fn selection(
+        &self,
+        slot: ExpressionSlot<'tu>,
+        source: SourceVectors,
+    ) -> Result<(Option<&'tu Declaration<'tu>>, Condition<'tu>), LoweringError> {
+        let ExpressionSlot::Selection(header) = slot else {
+            return Ok((None, Condition::Expression(expression(slot, source)?)));
+        };
+        let condition = match header.expression {
+            | Some(slot) => Condition::Expression(expression(slot, source)?),
+            | None => {
+                let binding = match header.declaration.init_declarators.as_slice() {
+                    | [init] => self
+                        .unit
+                        .sema
+                        .correspondence
+                        .declaration(init.declarator)
+                        .and_then(|fact| fact.binding),
+                    | _ => None,
+                };
+                Condition::Declared(binding.ok_or_else(|| {
+                    LoweringError::missing("a selection header declares no object", source)
+                })?)
+            },
+        };
+        Ok((Some(header.declaration), condition))
+    }
+
+    /// Branches to `then` or `otherwise` on `condition`, after the
+    /// declaration of a C2y selection header.
+    /// C2y (N3356): the selection-statement header.
+    fn selection_condition(
+        &mut self,
+        declaration: Option<&'tu Declaration<'tu>>,
+        condition: Condition<'tu>,
+        then: Block,
+        otherwise: Block,
+        source: SourceVectors,
+    ) {
+        match condition {
+            | Condition::Expression(expression) => self.tasks.push(Task::Condition {
+                expression,
+                then,
+                otherwise,
+            }),
+            | Condition::Declared(binding) => {
+                self.tasks.push(Task::Branch { then, otherwise });
+                self.tasks.push(Task::DeclaredValue {
+                    binding,
+                    to: None,
+                    source,
+                });
+            },
+        }
+        if let Some(declaration) = declaration {
+            self.tasks.push(Task::Declaration(declaration));
+        }
     }
 
     /// Pops the switch's promoted controlling value and dispatches on it:
@@ -1519,6 +1604,14 @@ impl<'u, 'a, 'tu, 'ir, 's> FunctionLowerer<'u, 'a, 'tu, 'ir, 's> {
     }
 }
 
+/// What a selection statement tests: an expression, or the object a C2y
+/// header declares without one.
+#[derive(Clone, Copy)]
+enum Condition<'tu> {
+    Expression(&'tu Expression<'tu>),
+    Declared(usize),
+}
+
 /// The expression a statement holds.
 fn expression(
     slot: ExpressionSlot<'_>,
@@ -1526,6 +1619,7 @@ fn expression(
 ) -> Result<&Expression<'_>, LoweringError> {
     match slot {
         | ExpressionSlot::Parsed(expression) => Ok(expression),
+        // A C2y header nested in another one's expression.
         | ExpressionSlot::Selection(_) => Err(LoweringError::unsupported(
             Construct::SelectionDeclaration,
             source,

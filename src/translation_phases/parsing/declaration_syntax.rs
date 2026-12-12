@@ -119,6 +119,20 @@ impl<'tu> TypeSpecifiers<'tu> {
 }
 
 impl TypeSpecifiers<'_> {
+    /// Whether these specifiers may name `void`, so that a sole unnamed
+    /// parameter with them may be the `void` of an empty parameter list:
+    /// `void` itself, or a typedef name or `typeof` (GNU, C23) that may
+    /// denote it, which semantic analysis resolves.
+    /// C99: §6.7.5.3 paragraph 10, p. 119; PDF p. 131.
+    pub(crate) const fn may_name_void(&self) -> bool {
+        matches!(
+            self,
+            Self::Void
+                | Self::TypedefName(_)
+                | Self::Extended(super::modern::ExtendedType::Typeof { .. })
+        )
+    }
+
     /// Passes `bind` the ordinary identifiers these specifiers declare, the
     /// enumeration constants of nested enum bodies. `pending` is empty scan
     /// storage, reused across calls and left empty.

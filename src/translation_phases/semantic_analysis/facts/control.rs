@@ -369,7 +369,9 @@ pub(crate) struct SwitchFacts<'tu> {
         not(test),
         expect(dead_code, reason = "Retained switch controlling expression identity.")
     )]
-    pub(crate) control:          &'tu Expression<'tu>,
+    /// The controlling expression; none when a C2y header's declared object
+    /// controls the switch.
+    pub(crate) control:          Option<&'tu Expression<'tu>>,
     pub(crate) ty:               TypeId,
     pub(crate) dispatch:         ControlPoint,
     pub(crate) exit:             ControlPoint,

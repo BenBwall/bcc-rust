@@ -163,7 +163,7 @@ fn m1_switch_cases_retain_converted_endpoints_order_and_owner() {
                         .unwrap()
                 )
             );
-            assert!(s.control.expression_point(outer.control).is_some());
+            assert!(s.control.expression_point(outer.control.unwrap()).is_some());
             assert_eq!(
                 s.types.kind(outer.ty),
                 TypeKind::Scalar(Scalar::UnsignedInt)

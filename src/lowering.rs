@@ -669,6 +669,11 @@ impl<'u, 'a, 'tu, 'ir, 's> FunctionLowerer<'u, 'a, 'tu, 'ir, 's> {
                 then,
                 otherwise,
             } => self.condition(expression, then, otherwise),
+            | Task::DeclaredValue {
+                binding,
+                to,
+                source,
+            } => self.declared_value(binding, to, source),
             | Task::Branch { then, otherwise } => self.branch(then, otherwise),
             | Task::Logical { and, right, merge } => self.logical(and, right, merge),
             | Task::JumpWithValue { merge, truth } => self.jump_with_value(merge, truth),

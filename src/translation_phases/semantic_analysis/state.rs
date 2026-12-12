@@ -162,6 +162,7 @@ impl<'c, 'tu, 's> Analyzer<'c, 'tu, 's> {
             overload_previous: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             attributes: super::attributes::AttributeState::new(scratch),
             defining: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            tag_redefinitions: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             enum_ranges: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             inferences: ArenaVec::new_in(scratch),
             inferred_leaves: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
@@ -171,6 +172,12 @@ impl<'c, 'tu, 's> Analyzer<'c, 'tu, 's> {
             union_cast_members: ArenaMap::with_hasher_in(FxBuildHasher, tu),
             underspecified: 0,
         };
+        // C23 (N3220) §6.2.7p1: records declared with the same tag are
+        // compatible when their members correspond.
+        analyzer.types.tag_compatibility =
+            configuration.standard() >= crate::configuration::CStandard::C23;
+        analyzer.types.gcc_tag_rules =
+            configuration.compiler_identity().rules() == crate::configuration::RuleSet::Gcc;
         analyzer.scopes.push(Scope {
             parent: None,
             kind:   ScopeKind::File,

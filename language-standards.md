@@ -1137,6 +1137,11 @@ C2y grammar follows WG14 [N3388 selection declarations](https://open-std.org/jtc
 [GCC primary implementation patch](https://gcc.gnu.org/pipermail/gcc-patches/2025-May/683845.html).
 The C2y octal prefixes and delimited escapes are lexical; see
 [Lexical and preprocessing behavior](#lexical-and-preprocessing-behavior).
+`if` and `switch` declaration headers compile on every back end: the
+declaration runs first, and a header without an expression tests its single
+object's value (an array's address), promoted for `switch`; an object whose
+value cannot be the condition is the ordinary condition error. Named `break`
+and `continue` are still refused by lowering.
 
 ## GNU syntax
 
@@ -5504,3 +5509,45 @@ giving the name both internal and external linkage, where GCC accepts it.
 Under the Clang identities a declaration of a builtin's reserved name with
 an incompatible type (`int __builtin_vprintf (const char *, int);`) is
 accepted, where Clang reports conflicting types.
+
+## C23 tag compatibility (2026-12-12)
+
+From C23 on, in both identities, two complete structures or unions declared
+with the same tag are compatible when their members correspond one to one:
+compatible types, the same names, bit-field widths, packing and alignment
+specifiers, in the same order, anonymous members compared the same way, and a
+flexible array member (or GNU's array of length zero) matched only by another
+or by an array of variable length (N3220 §6.2.7p1). They must also be
+represented alike, as GCC 14 requires: the same size and alignment, whatever
+`#pragma pack` or attribute gave them, the same member offsets, byte order
+(`scalar_storage_order`), bit-field layout (`ms_struct`, `gcc_struct`) and
+`transparent_union`; a `#pragma pack` that moves nothing changes nothing.
+Clang 23 takes a packed or more aligned twin for compatible, which would read
+members at the other's offsets; bcc refuses it under both identities. A named
+member's untagged record type is compatible only with itself under GCC's
+rules, and compared member by member under Clang's, as each compiler does.
+Two enumerations with fixed underlying types declared with one tag compare by
+those types, so `enum E : int` and `enum E : unsigned` are incompatible. One
+comparison compares each pair of tags once. A pointer to one converts
+to a pointer to the other silently, and a conditional's composite is the one
+whose member types are each the composite of the pair (`char (*)[n]` beside
+`char (*)[]`), else the first; bcc builds no merged record when the members'
+composites come from both, so `extern struct f { char (*x)[3]; char (*y)[]; }
+q;` redeclared with `char (*x)[]; char (*y)[4];` keeps the first's `y`.
+
+A structure or union defined again in its tag's scope is that same type when
+its members have the same, not merely compatible, types (§6.7.3.4p1); the
+redefinition's declarators declare the first definition's type. A redefinition
+with other members, with a variably modified member, or nested inside another
+definition of its tag is the error it was before C23; under GCC's rules a
+member whose type is a new untagged record (`struct { int x; } a[1];`) makes
+the redefinition such an error, as GCC reports it. Enumerations without a
+fixed underlying type are not covered: `enum E { A }` in two scopes, or twice
+in one, keeps its pre-C23 behaviour, which GCC 14 and Clang 23 accept.
+
+Known differences from GCC 14: an `int` bit-field and a `signed int` one are
+the same type to bcc, so `struct s { int x:3; }` and `struct s { signed int
+x:3; }` correspond; GCC's `transaction_safe` type attribute does not make two
+records incompatible. Clang 23 gives `1 ? &s : &t` the type `void *` for two
+such records and does not match an array of length zero with a flexible array
+member; bcc follows GCC under both identities.

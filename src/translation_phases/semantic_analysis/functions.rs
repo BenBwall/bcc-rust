@@ -41,7 +41,6 @@ use crate::{
                 Declarator,
                 DirectDeclarator,
                 TypeQualifiers,
-                TypeSpecifiers,
             },
             syntax::{
                 Expression,
@@ -478,10 +477,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     let parser_exempt = syntax.is_some_and(|p| {
                         parameters.len() == 1
                             && p.declarator.is_none()
-                            && matches!(
-                                p.declaration_specifiers.type_specifiers,
-                                TypeSpecifiers::Void | TypeSpecifiers::TypedefName(_)
-                            )
+                            && p.declaration_specifiers.type_specifiers.may_name_void()
                     });
                     // The parser already reports the C23 spelling wherever
                     // the command line alone classifies it, under a pedantic

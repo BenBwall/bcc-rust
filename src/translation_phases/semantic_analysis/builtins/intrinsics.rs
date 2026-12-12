@@ -336,6 +336,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 max_member_alignment: Cell::new(0),
                 alignment:            Cell::new(0),
                 required_alignment:   Cell::new(0),
+                underlying:           Cell::new(None),
             }));
             id
         };

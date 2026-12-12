@@ -567,6 +567,24 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
         ty: TypeId,
         mask: u8,
     ) -> Result<(), LoweringError> {
+        // A scalar held in a variable, as by a C23 empty initializer
+        // (N3220 §6.7.11p11), gets the zero of its value type.
+        if let Object::Local(binding) = object
+            && let Local::Variable(var) = self.local(
+                binding,
+                self.unit.sema.bindings[binding].name.source_vectors,
+            )?
+        {
+            let value_type = self.draft.var_type(var);
+            let zero = match value_type {
+                // Zero bits are positive zero in every floating format.
+                | _ if value_type.is_float() => self.fconst(value_type, 0),
+                | Type::Ptr => self.nullary(Opcode::Null),
+                | _ => self.iconst(value_type, 0),
+            };
+            self.draft.def_var(var, zero);
+            return Ok(());
+        }
         let base = self.object_address(object)?;
         let address = self.offset_address(base, offset);
         if mask != u8::MAX {
