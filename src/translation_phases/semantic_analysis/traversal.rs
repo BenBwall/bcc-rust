@@ -228,6 +228,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 base_expression, ..
             } => self.work.push(Work::Expression(base_expression)),
             | E::StatementExpression(s) => {
+                self.work.push(Work::EndStatementExpressionLayouts(
+                    self.types.runtime_bounds.len(),
+                ));
                 self.note_statement_expression();
                 // Code generation resumes after the statement expression
                 // even when its body jumps away.
@@ -360,8 +363,16 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         self.taint(s.recovered);
         // A compound statement's own statements and declarations take the
         // record layouts no evaluation reaches (`bound_sites.rs`).
+        // GCC lays out a record in a `for` statement's clauses after its
+        // initializer, and one in a `case` label where only a fall through
+        // reaches it, which bcc refuses (`bound_sites.rs`).
         if !matches!(s.kind, S::Compound { .. }) {
-            self.begin_layout_target(std::ptr::from_ref(s).addr());
+            let refusal = match s.kind {
+                | S::For(_) => Some(super::LayoutRefusal::ForStatement),
+                | S::Case(..) | S::CaseRange(_) => Some(super::LayoutRefusal::CaseLabel),
+                | _ => None,
+            };
+            self.begin_layout_target(std::ptr::from_ref(s).addr(), refusal);
         }
         let value_statement = self
             .functions
@@ -658,6 +669,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 if let Some(initializer) = f.initializer {
                     match initializer {
                         | ForInitializer::Declaration(d) => {
+                            _ = self
+                                .layouts
+                                .for_declarations
+                                .insert(std::ptr::from_ref(d).addr(), ());
                             self.report_for_declaration(d.source_vectors);
                             self.for_declaration(d);
                             self.work.push(Work::Declaration(d));

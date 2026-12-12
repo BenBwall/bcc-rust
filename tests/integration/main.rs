@@ -65,6 +65,7 @@ mod pointer_diagnostics;
 mod powi;
 mod preprocessing_cli;
 mod reachable_functions;
+mod record_layout_sweep;
 mod runtime_names;
 mod semantic_cli;
 mod static_compound_literals;

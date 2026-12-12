@@ -89,12 +89,8 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             | None => Ok(()),
             | Some(RecordLayouts::Evaluate(bounds)) =>
                 self.prepare_bound_tasks(bounds, tasks, source),
-            | Some(RecordLayouts::Refused(at)) => Err(LoweringError::unsupported(
-                super::Construct::PrototypeRecordLayout,
-                at,
-            )),
-            | Some(RecordLayouts::StatementExpression(at)) => Err(LoweringError::unsupported(
-                super::Construct::LaidOutStatementExpression,
+            | Some(RecordLayouts::Refused(at, reason)) => Err(LoweringError::unsupported(
+                super::Construct::RecordLayout(reason),
                 at,
             )),
         }
