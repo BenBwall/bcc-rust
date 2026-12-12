@@ -56,6 +56,26 @@ mod tests {
         assert!(!stderr.contains("internal error"), "{stderr}");
     }
 
+    /// An atomic structure passed or returned by value is refused by name:
+    /// its calling convention is not modeled.
+    #[test]
+    fn atomic_structures_by_value_are_refused() {
+        let output = bcc(&[
+            "--compiler-identity=gcc",
+            "--emit=ir",
+            "--input",
+            "struct p { int a, b; };\n\
+             _Atomic struct p make (int a) { return (struct p) { a, a }; }",
+        ]);
+        let stderr = text(&output.stderr);
+        assert!(!output.status.success(), "{stderr}");
+        assert!(
+            stderr.contains("passing or returning an atomic structure or union by value"),
+            "{stderr}"
+        );
+        assert!(!stderr.contains("internal error"), "{stderr}");
+    }
+
     /// Runs the program `fixture` with `options` under the GCC identity on
     /// every back end, expecting exit status 0 and `expected` on stdout.
     fn run_everywhere(fixture: &str, options: &[&str], expected: &str) {

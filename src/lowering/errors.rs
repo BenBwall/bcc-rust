@@ -146,6 +146,10 @@ pub(crate) enum Construct {
     /// that lowering does not implement. GNU extension: GCC manual,
     /// "Variable Length".
     VariableSizeRecord,
+    /// A structure or union of atomic type passed or returned by value,
+    /// whose calling convention (an atomic type may be larger than its
+    /// non-atomic one, C11 §6.2.5p27) lowering does not model.
+    AtomicAggregateValue,
     /// A GNU record with a member of variable size, defined in a
     /// prototype's parameter, whose bound reads one of the prototype's
     /// parameters: GCC lays it out where the prototype is, reading a
@@ -299,6 +303,8 @@ impl Construct {
             | Self::VariableLengthArray => "variable length arrays",
             | Self::VariableSizeRecord =>
                 "this use of a structure or union with a member of variable size",
+            | Self::AtomicAggregateValue =>
+                "passing or returning an atomic structure or union by value",
             | Self::PrototypeRecordLayout =>
                 "a structure or union with a member of variable size in a prototype's parameter \
                  whose size reads a parameter of that prototype",
