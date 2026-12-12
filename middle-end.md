@@ -1178,7 +1178,18 @@ padding and unstored members are poison bytes, which a scalar read of the
 object would spread to the members it holds. Generic buffers and large
 objects call the platform `libatomic` ABI; executable linking adds `-latomic`
 for buffer, 128-bit or under-aligned atomic operations. Objects using those paths
-require the same runtime at final link. Windows native execution of these paths
+require the same runtime at final link. On Linux, an `__atomic_is_lock_free`
+(or `__c11_atomic_is_lock_free`) whose size is not one that is always lock
+free calls libatomic's `__atomic_is_lock_free (size_t, const volatile void *)`,
+as GCC and Clang do, so the processor's answer is the library's and a
+program may supply the routine itself (GCC's `atomic-lockfree`); its `bool`
+is read unnormalized, as GCC reads it. The LLVM driver links `-latomic` for
+it too, and for any `__atomic_` routine a module declares without defining
+(a program calling `__atomic_store_16` by name), as the native driver does
+for a call it emits. Other targets keep the inline answer (1, 2, 4 and 8
+bytes at an aligned address). The interpreter answers as libatomic does on
+x86-64: an object within one aligned 8-byte word is lock free.
+Windows native execution of these paths
 requires a compatible libatomic installation; interpreter coverage of the
 Windows data model does not verify that runtime. The interpreter executes each
 operation as one indivisible step in its single-threaded model, including

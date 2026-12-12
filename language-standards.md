@@ -2357,7 +2357,8 @@ orders cannot release, but need not be weaker than the success order in the
 pinned Clang. GNU generic buffers and compare-exchange expected buffers warn
 when their conversions discard qualifiers. Only lock-free queries fold:
 1/2/4/8-byte operations and the zero-size query are lock-free on the four
-default targets; 16-byte `is_lock_free` remains runtime. An `always_lock_free`
+default targets; 16-byte `is_lock_free` remains runtime: on Linux a call
+of libatomic's `__atomic_is_lock_free`, as GCC and Clang emit (2026-12-12). An `always_lock_free`
 query with a constant size can fold false. Pointer type alignment and typed
 null pointers affect GNU lock-free queries, as in Clang.
 

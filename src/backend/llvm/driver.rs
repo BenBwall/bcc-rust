@@ -336,21 +336,29 @@ pub(crate) fn write_command<'a>(
     out.write_all(b"\n")
 }
 
-/// Whether LLVM lowers some atomic operation of `module` to a libatomic
-/// call: a generic byte-wise operation, a 128-bit one, or a misaligned one.
-/// An executable that contains it links `-latomic`.
+/// Whether `module` calls libatomic: LLVM lowers some atomic operation of
+/// it to a libatomic call (a generic byte-wise operation, a 128-bit one,
+/// or a misaligned one), or it declares one of libatomic's `__atomic_`
+/// routines without defining it, as lowering does for an
+/// `__atomic_is_lock_free` it cannot decide and a program does that calls
+/// `__atomic_store_16` by name. An executable that contains it links
+/// `-latomic`, as the native back end's does for a call it emits.
 pub(crate) fn needs_atomic_runtime(module: &crate::ir::Module<'_>) -> bool {
-    module.functions().any(|(_, f)| {
-        f.body.as_ref().is_some_and(|body| {
-            body.blocks().any(|block| {
-                body.block_insts(block).iter().any(|&inst| {
-                    matches!(body.inst(inst), crate::ir::InstData::Atomic { op, ty, align, .. }
+    let declared = module
+        .functions()
+        .any(|(_, f)| f.body.is_none() && f.name.starts_with("__atomic_"));
+    declared
+        || module.functions().any(|(_, f)| {
+            f.body.as_ref().is_some_and(|body| {
+                body.blocks().any(|block| {
+                    body.block_insts(block).iter().any(|&inst| {
+                        matches!(body.inst(inst), crate::ir::InstData::Atomic { op, ty, align, .. }
                         if op.is_bytes() || *ty == crate::ir::Type::I128
                             || !op.is_fence() && align.bytes() < u64::from(ty.bits() / 8))
+                    })
                 })
             })
         })
-    })
 }
 
 /// A temporary file beside the output (an object, or the native back

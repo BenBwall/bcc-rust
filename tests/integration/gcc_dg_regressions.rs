@@ -1323,6 +1323,52 @@ mod tests {
         assert_eq!(calls(&["--compiler-identity=clang"]), 0);
     }
 
+    /// `__atomic_is_lock_free` with a size that is not always lock free
+    /// calls libatomic's routine of the same name on Linux, as GCC and
+    /// Clang do (`atomic-lockfree` defines its own to see the call), and
+    /// the LLVM back end links `-latomic` for it, as for a program that
+    /// calls `__atomic_store_16` by name (`atomic-store-6`). Sizes always
+    /// lock free fold to 1; other targets keep the inline answer.
+    #[test]
+    fn lock_free_queries_ask_libatomic() {
+        run_everywhere("gcc_dg_lock_free_library.c", &[], "1 1 0 1 0\n");
+        let source = "int a (void) { return __atomic_is_lock_free (8, 0); }\nint b (void) { \
+                      return __atomic_is_lock_free (16, 0); }\nint c (unsigned long n, int *p) { \
+                      return __atomic_is_lock_free (n, p); }\n";
+        for identity in ["--compiler-identity=gcc", "--compiler-identity=clang"] {
+            let output = bcc(&[identity, "--emit=ir", "--input", source]);
+            assert!(output.status.success(), "{}", text(&output.stderr));
+            let ir = text(&output.stdout);
+            assert_eq!(ir.matches("call @__atomic_is_lock_free").count(), 2, "{ir}");
+            let windows = bcc(&[
+                identity,
+                "--target=x86_64-pc-windows-msvc",
+                "--emit=ir",
+                "--input",
+                source,
+            ]);
+            assert!(windows.status.success(), "{}", text(&windows.stderr));
+            assert!(!text(&windows.stdout).contains("__atomic_is_lock_free"));
+        }
+        if cfg!(all(target_arch = "x86_64", target_os = "linux")) {
+            let source = "int main (void) { static __int128 i;\n__atomic_store_16 (&i, -1, 0); \
+                          return i != -1; }\n";
+            let executable = temporary("store16.exe");
+            let built = bcc(&[
+                "--compiler-identity=gcc",
+                "--backend=llvm",
+                "-o",
+                executable.to_str().unwrap(),
+                "--input",
+                source,
+            ]);
+            assert!(built.status.success(), "{}", text(&built.stderr));
+            let run = run_native(&mut Command::new(&executable)).unwrap();
+            assert_eq!(run.status.code(), Some(0));
+            std::fs::remove_file(executable).unwrap();
+        }
+    }
+
     /// Runs the program `fixture` with `options` under the GCC identity on
     /// every back end, expecting exit status 0 and `expected` on stdout.
     fn run_everywhere(fixture: &str, options: &[&str], expected: &str) {
