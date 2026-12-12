@@ -317,6 +317,14 @@ mod tests {
                 true,
             );
         }
+        // GNU: a member of variable size matches a flexible array member;
+        // the record has no constant layout to compare.
+        compatible(
+            "--compiler-identity=gcc",
+            "typedef struct S { int x; int f[]; } Outer;",
+            "int n = 3; struct S { int x; int f[n]; };",
+            true,
+        );
         compatible(
             "--compiler-identity=gcc",
             "typedef struct S { int x; } Outer;",

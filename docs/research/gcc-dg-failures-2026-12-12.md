@@ -134,6 +134,44 @@ the other is not given; GCC's `transaction_safe` type attribute does not make
 records incompatible; Clang 23 gives `1 ? &s : &t` the type `void *` for two
 compatible records, and bcc follows GCC under both identities.
 
+### Review round
+
+A review of the first head (`c1fa72983`) found these, each now fixed with a
+test run on every back end where it runs:
+
+- A variable length array declared in an `if` or `switch` header was not
+  released when the statement was a loop's body without braces: such a
+  statement records its normal exit twice, and the second record replaced the
+  region the exit leaves. 4,096 iterations of `if (volatile int a[n]; 1)` with
+  `n = 1024` overflowed an 8 MiB stack on LLVM and native and grew the
+  interpreter to 238 MiB; they now run in 44 MiB, `break`, `continue`, `goto`,
+  `return` and a `switch`'s fallthrough exit included.
+- C23 tag compatibility ignored representation: a twin laid out under
+  `#pragma pack`, another `scalar_storage_order`, or with a packed or more
+  aligned member was compatible and read at the other's offsets. Compatible
+  records now have the same size, alignment, member offsets, byte order,
+  bit-field layout and `transparent_union`, as GCC 14 requires.
+- `_Atomic struct S s = {};` was an internal error; GCC's rules zero it and
+  Clang's refuse it in Clang's words.
+- A named member's untagged record type is compatible only with itself under
+  GCC's rules, also in a same-scope redefinition (`struct { int x; } a[1];`),
+  and compared member by member under Clang's, as each compiler does.
+- Two fixed enumerations of one tag compared compatible whatever their
+  underlying types (an unmodeled type matched anything); they now compare by
+  those types. Same-tag enumerations without a fixed type stay as before
+  (GCC 14 and Clang 23 accept them in two scopes and twice in one).
+- Tag comparison recomputed pairs reached by several paths: 25 records with
+  two pointers each to the next took over 6 s; one comparison now decides each
+  pair once, and 200 records with three edges compile in 0.14 s.
+- The composite of a pointer to a variable length array and one to an array of
+  unknown size now keeps the length in every revision, as GCC 14 and Clang 23
+  give it (C99 §6.2.7p3); `main` refused `sizeof` of it. Across the 2,117
+  sources compiled with `-std=c17` under both identities, diagnostics differ
+  from `main` only for the tests this branch fixes.
+- The Windows CI failure was `gcc_prefetch_arguments_out_of_range_are_warnings`:
+  its diagnostics half compiled a fixture including `<stdio.h>`, which that
+  host lacks; it now compiles a source without headers.
+
 ## Changes from baseline to branch
 
 All 25 changes are fail → pass in both arms, and no test passes in fewer arms

@@ -185,6 +185,7 @@ impl<'tu, 's> TypeInterner<'tu, 's> {
             return None;
         }
         self.tag_pairs.push((left_tag, right_tag));
+        let constant = a.layout.get().is_some() && b.layout.get().is_some();
         let mut first = true;
         let mut second = true;
         let mut corresponds = true;
@@ -196,8 +197,9 @@ impl<'tu, 's> TypeInterner<'tu, 's> {
                 && m.anonymous == n.anonymous
                 && m.packed == n.packed
                 && m.explicit_alignment == n.explicit_alignment
-                && m.offset == n.offset
-                && m.bit_offset == n.bit_offset
+                // A record with a member of variable size (GNU) places its
+                // members from run-time bases; their types decide.
+                && (!constant || (m.offset == n.offset && m.bit_offset == n.bit_offset))
                 && !self.flexible_against_fixed(m.ty, n.ty)
                 && match (self.nodes[m.ty.index], self.nodes[n.ty.index]) {
                     // C23 §6.2.7p1 compares an anonymous member's untagged
@@ -243,10 +245,14 @@ impl<'tu, 's> TypeInterner<'tu, 's> {
     /// whatever `#pragma pack` or attribute gave them, the same byte order
     /// (`scalar_storage_order`), bit-field layout (`ms_struct`,
     /// `gcc_struct`) and `transparent_union`. Members are compared offset
-    /// by offset beside this. A record with a member of variable size (GNU)
-    /// has no constant layout; its members' types decide.
+    /// by offset beside this.
     fn same_representation(a: &Tag<'_>, b: &Tag<'_>) -> bool {
-        a.layout.get() == b.layout.get()
+        // A record with a member of variable size (GNU) has no constant
+        // layout to compare; the packing it was laid out under must match.
+        let (left, right) = (a.layout.get(), b.layout.get());
+        (left == right
+            || ((left.is_none() || right.is_none())
+                && a.max_member_alignment.get() == b.max_member_alignment.get()))
             && a.reverse_storage.get() == b.reverse_storage.get()
             && a.microsoft_layout.get() == b.microsoft_layout.get()
             && a.transparent.get() == b.transparent.get()
