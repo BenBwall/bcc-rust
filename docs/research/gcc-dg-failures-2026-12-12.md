@@ -1,0 +1,169 @@
+Research date: 2026-12-12.
+
+GCC 15.2.0's `gcc.dg` and `gcc.dg/torture` `dg-do run` tests were run again
+through bcc, with the runner, selection and options of the
+[2026-12-11 survey](gcc-torture-execute-linux-2026-12-11.md#gccdg-run-tests),
+to triage every remaining failure and fix the bcc causes that most tests share.
+The 2,117 applicable sources are the survey's: the runner's 2,126 minus the nine
+tests for other architectures it leaves out (`var-expand3`,
+`torture/arm-fp16-*`, `torture/mips-hilo-2`, `torture/pr19683-1`).
+
+The compiler is the **dev-profile** binary. The baseline is `main` at
+`7a817b6e7`, after #499 (the survey's B13-B18), #497 and #500; the branch
+`agent/gccdg-gaps-2` adds the fixes below.
+
+## Commands
+
+```sh
+cargo build                                       # dev profile
+d=build/scratch.dg2                               # copies of the survey's lists and tools
+bash $d/run-dg.sh $d/bin/bcc-main-7a817b6e7 dg-base
+bash $d/run-dg.sh $d/bin/bcc-branch-<head> dg-after
+python3 $d/tools/count.py $d/dg-base/results.jsonl $d/dg-after/results.jsonl
+python3 -I $d/tools/dg_ref2.py $d dg-base         # host gcc 13.3 with each test's full options
+python3 $d/tools/triage.py $d dg-base             # the cause table below
+```
+
+`run-dg.sh` is the survey's `runs-dg.sh` with the binary and output as
+arguments: GCC identity, arms A0 (LLVM at `-O0`) and B0 (native), four
+workers, a 60-second deadline, `--target x86_64-unknown-linux-gnu`, each run in
+its own 6 GiB scope. The runner applies only the `dg-options` bcc implements
+and none of GCC's default flags, target selectors, effective targets,
+`dg-additional-sources` or `dg-shouldfail`.
+
+## Counts
+
+| Binary | A0 pass | B0 pass | Pass in both |
+| --- | ---: | ---: | ---: |
+| #499's last run (`1a96741d8`) | 1,883 | 1,885 | 1,883 |
+| `main` at `7a817b6e7` (baseline) | 1,887 | 1,889 | 1,887 |
+| this branch (`e095d9774`) | 1,912 | 1,914 | 1,912 |
+
+Between #499 and `main`, four tests began passing in both arms:
+`builtin-tgmath-1`, `-2`, `-3` and `torture/builtin-issignaling-2` (#497).
+
+## Triage of the 230 baseline failures
+
+Each test failing in an arm is counted once, under one cause. The classes:
+**R**, bcc rejects valid code or lacks a feature GCC 14 has (bcc identifies as
+GCC 14); **M**, bcc miscompiles; **I**, bcc reports an internal error or
+panics; **O**, the test needs something outside this work (another target, a
+GCC option, plugin, dump scan or optimization the test asserts, threads, LTO,
+profile feedback, or what the runner does not apply); **G**, the test fails with
+host GCC 13.3 too, built with all its options. "gcc 13.3" below means that
+build, run on this host (`ref/gcc13-full.txt`); GCC 14.2's `cc1`
+(`build/scratch.011gCi/bin/gcc-14`) settled what GCC 13 lacks, compile-only.
+
+| Class | Tests |
+| --- | ---: |
+| R, rejects valid code or lacks a GCC 14 feature | 56 |
+| M, miscompiles | 0 |
+| I, internal error or panic | 0 |
+| O, out of scope | 173 |
+| G, fails with GCC 13.3 too | 1 |
+| Total | 230 |
+
+No failure was an internal error or a miscompile. Every wrong result was read
+until its cause was known: each needs an option bcc does not implement, a GCC
+optimization the test asserts (type-based alias analysis, `link_error` calls
+GCC folds away, a `__builtin_constant_p` that is 1 only once inlined, code
+that depends on undefined behaviour), or `FE_INVALID` from an ordered compare
+without `FENV_ACCESS`, which Clang does not raise either. One internal error
+outside the corpus came up while testing a fix and is fixed (see below).
+
+### R: bcc causes
+
+| Tests | Cause | Status |
+| ---: | --- | --- |
+| 12 | `hardbool` (GCC 14) is ignored as an unknown attribute (`torture/hardbool*`) | Left: a new type kind across semantic analysis, constant folding, bit-fields and lowering |
+| 10 | C23 tag compatibility: a structure or union with the same tag and corresponding members, in another scope or defined again in the same one (`c23-tag-5`, `c23-tag-alias-4`, `-6`, `-7`, `c23-tag-composite-7`, `-10`, `gnu23-tag-alias-1`, `-6`, `gnu23-tag-composite-3`, `-4`) | **Fixed** |
+| 6 | C2y `if` and `switch` declarations, refused by lowering (`c2y-if-decls-1`, `-4`, `-5`, `-6`, `-8`, `-11`) | **Fixed** |
+| 6 | Static initializers calling `_FloatN` math builtins (`acosh`, `cbrt`, ...), which GCC folds (`torture/float{16,32,64,128,32x,64x}-builtin`; Clang rejects them too) | Left: constant folding of math builtins in static initializers belongs to another branch |
+| 4 | C23's empty initializer `{}` for a scalar, refused by lowering (`c23-empty-init-1`, `torture/dfp-default-init-1`, `-2`, `-3`) | **Fixed** |
+| 3 | `typeof ((_Atomic int) x)` and a call of a function returning `_Atomic int` kept `_Atomic`, and a sole `typeof` parameter naming `void` was reported as unnamed (`c11-typeof-2`, `gnu11-typeof-3`, `c23-typeof-1`) | **Fixed** |
+| 2 | C2y named `break` and `continue`, refused by lowering; semantic analysis resolves no target for them either (`c2y-named-loops-4`, `gnu99-named-loops-4`; a GCC 15 feature) | Left: needs label-to-loop resolution and control facts through every flow analysis |
+| 2 | Fixed-underlying enumeration types are unmodeled (`c23-tag-alias-3`; `c23-enum-6`, which also redeclares a tag as `enum s1 : char;` in an inner scope) | Left: a new type model |
+| 1 | `__builtin_prefetch` with a constant read/write or locality argument out of range: GCC warns and uses zero (`builtin-prefetch-1`) | **Fixed** |
+| 1 | `<float.h>` had no `FLT16_SNAN` (`torture/float16-nan-floath`) | **Fixed** |
+| 9 | One test each, each a new feature: C2y `++` on a complex operand (`c2y-complex-1`), C2y's `1ill` suffix (`c2y-imaginary-constants-11`), a designator into a flexible array member (`pr56078`), aliases of assembler labels (`alias-7`), an `__int128` operand for the `x` constraint (`pr87054`), the `__BC__` complex `__bf16` mode (`torture/bfloat16-complex`), `__builtin_call_with_static_chain` (`cwsc1`), an SSE builtin lowering lacks (`torture/pr50444`), GCC 15's `__builtin_counted_by_ref` (`builtin-counted-by-ref-1`) | Left |
+
+### O and G: outside this work
+
+| Tests | Cause |
+| ---: | --- |
+| 33 | GCC's object-size precision, `counted_by` and `-fstrict-flex-arrays` |
+| 24 | Multi-file tests (`dg-additional-sources`) |
+| 20 | A GCC optimization or fold the test asserts: `link_error` calls GCC removes, folds GCC makes at every level (`torture/pr27302`, `torture/builtin-math-7`), an inlined `__builtin_constant_p` (`va-arg-pack-len-1`), undefined behaviour (`fwrapv-2`, `signbit-6`), an undefined `extern` `-O2` removes (`loop-2`) |
+| 12 | `_Float128x`, which x86-64 does not have (GCC skips these by effective target) |
+| 11 | `FE_INVALID` from an ordered compare with a NaN without `FENV_ACCESS` (`torture/inf-compare-*`, `pr52451`, `pr91323`, `pr93133`); `clang -O0` fails them too |
+| 10 | GCC's GIMPLE front end |
+| 45 | Options bcc does not implement: `-fexceptions` with `unwind.h` (7), `-fsplit-stack` (7), `-foptimize-sibling-calls` (7), `-fsignaling-nans` (5), `-mgeneral-regs-only` (5), `-fstack-protector` (3), `-frounding-math` (3), and one each of `-funsigned-bitfields`, `-mms-bitfields`, `-fprofile-arcs`, `-fshort-wchar`, `-fno-signed-zeros`, `-Ofast`, `--specs`, `-fexec-charset` |
+| 8 | What the runner does not apply: an option under a target selector or GCC's default flags (`atomic-store-6`, `strlenopt-64`, `pragma-align`), `${srcdir}` (`pr33919`), an `ilp32` effective target (`attr-ms_struct-1`, `-2`), `dg-shouldfail` (`pr82274-1`, `field-merge-6`: the program fails as the test expects, with bcc as with GCC) |
+| 4 | GCC's type-based alias analysis at `-O2` (`alias-14`, `gnu23-tag-alias-2`, `-5`, `-7`) |
+| 2 | `-flto` (`gnu23-tag-alias-3`, `pr114713`) |
+| 4 | One each: `-fplan9-extensions` (`anon-struct-12`), C23 `nullptr` under GCC 15's default `-std=gnu23` (`torture/pr119973`), `-fshort-enums` not applied (`torture/pr71598-2`), a `[*]` bound in a parameter's compound literal, which Clang rejects too (`vla-stexp-2`) |
+| 1 | G: `pr119151` aborts with GCC 13.3 at `-O2` too (libgcc's `_Unwind_Find_FDE`) |
+
+## Fixes
+
+One commit each, each with a program under `tests/fixtures/programs/gcc_dg_*.c`
+that `tests/integration/gcc_dg_regressions.rs` runs in the interpreter, LLVM and
+native back ends, each without and with `--opt=bcc`.
+
+| Cause | Tests |
+| --- | ---: |
+| A scalar's C23 `{}` is a zero leaf of its own brace scope, stored or imaged as any zero; a bit-field's `{}` stays refused by name, since its leaf would clear the whole storage unit | 4 |
+| Under GCC's rules a cast to an atomic type and a call of a function returning one have the plain type (C17 §6.5.4p5, §6.7.6.3p5), as GCC gives them in every revision; Clang's rules keep `_Atomic`. A sole `typeof` parameter may name `void`, as a typedef name may | 3 |
+| C2y `if`/`switch` declaration headers: the declaration runs before the condition, also before one semantic analysis decides; a header without an expression tests its object's value (an array's address), promoted for `switch`; that read counts as a use, so an unreferenced static survives `--opt=bcc` and no `-Wunused-variable` fires | 6 |
+| C23 tag compatibility (N3220 §6.2.7p1, §6.7.3.4p1), and the composite of an array of unknown size with one of variable length is the variable length (C99 §6.2.7p3) | 10 |
+| `__builtin_prefetch`'s constant arguments out of range are GCC's warning under GCC's rules | 1 |
+| `FLT16_SNAN` in `<float.h>` | 1 |
+
+Found while testing the `_Atomic` fix and fixed separately: a function
+returning `_Atomic struct s` stopped lowering with the internal error "an
+aggregate value has no nominal layout" (on `main` too, under both identities).
+Lowering now refuses such a signature by name ("passing or returning an atomic
+structure or union by value"): an atomic type may be larger than its non-atomic
+one (C11 §6.2.5p27), and its calling convention is not modeled.
+
+Known differences the fixes leave, recorded in `language-standards.md`: bcc
+builds no merged record for a composite of two compatible records whose member
+composites come from both (it takes the first); an `int` bit-field and a
+`signed int` one are the same type to bcc, so GCC's error for redefining one as
+the other is not given; GCC's `transaction_safe` type attribute does not make
+records incompatible; Clang 23 gives `1 ? &s : &t` the type `void *` for two
+compatible records, and bcc follows GCC under both identities.
+
+## Changes from baseline to branch
+
+All 25 changes are fail → pass in both arms, and no test passes in fewer arms
+than before. The branch run used `e095d9774`; the commit after it only renames
+variables for clippy.
+
+| Tests | Baseline (A0/B0) |
+| --- | --- |
+| `c23-tag-5`, `c23-tag-alias-4`, `-6`, `-7`, `c23-tag-composite-7`, `-10`, `gnu23-tag-alias-1`, `-6`, `gnu23-tag-composite-3`, `-4` | front-end error |
+| `c2y-if-decls-1`, `-4`, `-5`, `-6`, `-8`, `-11` | lowering refusal |
+| `c23-empty-init-1`, `torture/dfp-default-init-1`, `-2`, `-3` | lowering refusal |
+| `c11-typeof-2`, `gnu11-typeof-3`, `c23-typeof-1` | front-end error |
+| `builtin-prefetch-1`, `torture/float16-nan-floath` | front-end error |
+
+## What was checked and how
+
+- Counts come from each run's `results.jsonl` by `tools/count.py`, which also
+  lists every test whose status changed and flags any arm that passed before
+  and does not now.
+- Every failure was built and run with host GCC 13.3 and all its options
+  (`tools/dg_ref2.py`); the earlier survey's `-O0` builds with GCC 13.3 and the
+  pinned Clang were reused. GCC 14.2's `cc1` checked what GCC 13 lacks (C23
+  tags, `hardbool`, the `typeof` cases).
+- Each fix was compared with GCC 14.2 and Clang 23 on its own test and on
+  small programs of its own, including the C23 tag compile tests of `gcc.dg`
+  (`c23-tag-*`, `gnu23-tag-*`), whose `dg-error` lines bcc now reports except
+  for the three known differences above and the enumeration tests, unchanged.
+- Not checked: GCC 15 itself (the C2y fixes follow N3356 and GCC 15's tests),
+  targets other than `x86_64-unknown-linux-gnu`, and the multi-file and
+  effective-target tests under a real DejaGnu harness.
+
+The runs, the scripts named above and the reference results are in
+`build/scratch.dg2`.
