@@ -1586,6 +1586,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(_xgetbv(0)), long long), 
     /// `-march=native`, as the pinned Clang, built from the LLVM bcc links,
     /// passes them to its compiler.
     fn host_report() -> String {
+        use std::fmt::Write as _;
+
         let cpu = std::fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
         let line = |key: &str| {
             cpu.lines()
@@ -1618,13 +1620,14 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(_xgetbv(0)), long long), 
                     .collect::<Vec<_>>()
                     .join(",")
             };
-            report.push_str(&format!(
+            _ = write!(
+                report,
                 "\nLLVM host processor: {}\nLLVM host features: {}",
                 after("-target-cpu"),
                 after("-target-feature")
-            ));
+            );
         } else {
-            report.push_str(&format!("\n{} is unavailable", clang.display()));
+            _ = write!(report, "\n{} is unavailable", clang.display());
         }
         drop(std::fs::remove_file(probe));
         report
