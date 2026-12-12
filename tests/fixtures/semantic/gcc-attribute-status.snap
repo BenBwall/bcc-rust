@@ -1,0 +1,137 @@
+# name | GCC 14.2 __has_attribute | bcc | what bcc does (GNU spelling)
+NSObject | 1 | 0 | not implemented: an Objective-C attribute
+_Noreturn | 202311 | 202311 | unknown to bcc
+access | 1 | 0 | not implemented: no -Wstringop-overflow diagnostics
+alias | 1 | 1 | Alias
+aligned | 1 | 1 | Aligned
+alloc_align | 1 | 1 | accepted: an optimization promise; bcc's optimizer assumes nothing
+alloc_size | 1 | 0 | not implemented: __builtin_object_size does not read it
+always_inline | 1 | 1 | AlwaysInline
+artificial | 1 | 1 | accepted: debugging information only
+assume | 1 | 1 | accepted: an optimization promise; bcc evaluates nothing it holds
+assume_aligned | 1 | 1 | accepted: an optimization promise; bcc's optimizer assumes nothing
+callee_pop_aggregate_return | 1 | 0 | unknown to bcc
+cdecl | 1 | 1 | Convention(Default)
+cf_check | 1 | 0 | not implemented: -fcf-protection does not read it
+cleanup | 1 | 1 | Cleanup
+cold | 1 | 1 | accepted: a placement hint
+common | 1 | 1 | Common(true)
+const | 1 | 1 | accepted: kept for Clang's purity rules (`attributes/entities.rs`); a promise
+constructor | 1 | 1 | Constructor
+copy | 1 | 0 | Ignored
+deprecated | 202311 | 202311 | accepted: standard; its diagnostic is recommended practice
+designated_init | 1 | 0 | not implemented: no -Wdesignated-init diagnostic
+destructor | 1 | 1 | Destructor
+error | 1 | 1 | CallDiagnostic
+expected_throw | 1 | 0 | unknown to bcc
+externally_visible | 1 | 1 | accepted: only -fwhole-program and LTO read it
+fallthrough | 202311 | 202311 | accepted: -Wimplicit-fallthrough reads it (`reachability/gcc_fallthrough`)
+fastcall | 1 | 1 | Convention(X86)
+fd_arg | 1 | 0 | unknown to bcc
+fd_arg_read | 1 | 0 | unknown to bcc
+fd_arg_write | 1 | 0 | unknown to bcc
+fentry_name | 1 | 0 | not implemented: -pg does not read it
+fentry_section | 1 | 0 | unknown to bcc
+flatten | 1 | 1 | accepted: an inlining hint
+force_align_arg_pointer | 1 | 0 | not implemented: the stack is not realigned on entry
+format | 1 | 1 | Format
+format_arg | 1 | 1 | FormatArg
+function_return | 1 | 0 | not implemented: no return thunks
+gcc_struct | 1 | 1 | RecordLayout
+gnu_inline | 1 | 1 | accepted: GNU inline semantics (`functions.rs`)
+hardbool | 1 | 1 | type construction under GCC's identity
+hot | 1 | 1 | accepted: a placement hint
+ifunc | 1 | 1 | Ifunc
+indirect_branch | 1 | 0 | not implemented: no indirect branch thunks
+indirect_return | 1 | 0 | not implemented: -fcf-protection does not read it
+interrupt | 1 | 1 | Interrupt
+leaf | 1 | 1 | accepted: an optimization promise
+malloc | 1 | 1 | accepted: an optimization promise
+may_alias | 1 | 1 | accepted: bcc's optimizer has no type-based alias analysis
+maybe_unused | 202311 | 202311 | accepted: silences -Wunused (`unused.rs`)
+mode | 1 | 1 | Representation
+ms_abi | 1 | 0 | Convention(Microsoft)
+ms_hook_prologue | 1 | 0 | not implemented: no hot-patch prologue
+ms_struct | 1 | 1 | RecordLayout
+naked | 1 | 1 | Naked
+no_address_safety_analysis | 1 | 0 | not implemented: not the no_sanitize_address it names
+no_callee_saved_registers | 1 | 0 | Convention(Other)
+no_caller_saved_registers | 1 | 1 | NoCallerSaved
+no_icf | 1 | 1 | accepted: bcc folds no identical functions
+no_instrument_function | 1 | 1 | NoInstrument
+no_profile_instrument_function | 1 | 1 | accepted: bcc has no -fprofile-generate
+no_reorder | 1 | 1 | accepted: bcc emits top-level entities in order
+no_sanitize | 1 | 1 | NoSanitize
+no_sanitize_address | 1 | 1 | NoSanitize
+no_sanitize_coverage | 1 | 1 | accepted: bcc has no -fsanitize-coverage
+no_sanitize_thread | 1 | 1 | NoSanitize
+no_sanitize_undefined | 1 | 1 | NoSanitize
+no_split_stack | 1 | 1 | accepted: bcc has no -fsplit-stack
+no_stack_limit | 1 | 1 | accepted: bcc has no -fstack-limit
+no_stack_protector | 1 | 1 | NoStackProtector
+nocf_check | 1 | 0 | not implemented: -fcf-protection does not read it
+noclone | 1 | 1 | accepted: bcc clones no functions
+nocommon | 1 | 1 | Common(false)
+nodirect_extern_access | 1 | 0 | unknown to bcc
+nodiscard | 202311 | 202311 | accepted: standard; its diagnostic is recommended practice
+noinit | 1 | 0 | unknown to bcc
+noinline | 1 | 1 | NoInline
+noipa | 1 | 1 | NoInline
+nonnull | 1 | 1 | Nonnull
+nonstring | 1 | 0 | not implemented: no -Wstringop-truncation diagnostics
+noplt | 1 | 1 | accepted: a call-sequence hint; the PLT call stays correct
+noreturn | 202311 | 202311 | accepted: a `noreturn` function (`attributes.rs`, `emission/noreturn.rs`)
+nothrow | 1 | 1 | accepted: C has no exceptions bcc unwinds
+null_terminated_string_arg | 1 | 0 | not implemented: no -Wstringop-overread diagnostics
+objc_nullability | 1 | 0 | unknown to bcc
+objc_root_class | 1 | 0 | not implemented: an Objective-C attribute
+optimize | 1 | 1 | accepted: an optimization-level hint
+packed | 1 | 1 | Representation
+patchable_function_entry | 1 | 0 | not implemented: no patchable entry padding
+persistent | 1 | 0 | unknown to bcc
+pure | 1 | 1 | accepted: kept for Clang's purity rules (`attributes/entities.rs`); a promise
+regparm | 1 | 1 | Convention(Default)
+retain | 1 | 0 | not implemented: no SHF_GNU_RETAIN section; --gc-sections may drop the object
+returns_nonnull | 1 | 1 | ReturnsNonnull
+returns_twice | 1 | 1 | ReturnsTwice
+scalar_storage_order | 1 | 1 | type construction under GCC's identity
+section | 1 | 1 | Section
+sentinel | 1 | 0 | not implemented: no missing-sentinel diagnostic
+signed_bool_precision | 1 | 0 | unknown to bcc
+simd | 1 | 0 | not implemented: no vector variants are emitted
+sseregparm | 1 | 0 | unknown to bcc
+stack_protect | 1 | 0 | not implemented: -fstack-protector does not read it
+stdcall | 1 | 1 | Convention(X86)
+strict_flex_array | 1 | 0 | not implemented: __builtin_object_size does not read it
+strub | 1 | 0 | unknown to bcc
+symver | 1 | 0 | unknown to bcc
+sysv_abi | 1 | 1 | Convention(SystemV)
+tainted_args | 1 | 0 | unknown to bcc
+target | 1 | 1 | Target
+target_clones | 1 | 0 | Ignored
+target_version | 1 | 0 | Unsupported(Multiversioning)
+thiscall | 1 | 1 | Convention(X86)
+tls_model | 1 | 1 | accepted: the general model bcc uses is correct for every model
+transaction_callable | 1 | 0 | unknown to bcc
+transaction_may_cancel_outer | 1 | 0 | unknown to bcc
+transaction_pure | 1 | 0 | unknown to bcc
+transaction_safe | 1 | 0 | unknown to bcc
+transaction_safe_dynamic | 1 | 0 | unknown to bcc
+transaction_unsafe | 1 | 0 | unknown to bcc
+transaction_wrap | 1 | 0 | unknown to bcc
+transparent_union | 1 | 1 | TransparentUnion
+unavailable | 1 | 1 | accepted: an error at each use (`attributes/functions.rs`)
+uninitialized | 1 | 1 | accepted: bcc has no -ftrivial-auto-var-init
+unused | 1 | 1 | accepted: silences -Wunused (`unused.rs`)
+used | 1 | 1 | Used
+vector_mask | 1 | 0 | unknown to bcc
+vector_size | 1 | 1 | Representation
+visibility | 1 | 1 | Visibility
+volatile | 1 | 0 | unknown to bcc
+warn_if_not_aligned | 1 | 0 | not implemented: no -Wif-not-aligned diagnostic
+warn_unused | 1 | 1 | accepted: only C++ types differ
+warn_unused_result | 1 | 0 | not implemented: no -Wunused-result diagnostic
+warning | 1 | 1 | CallDiagnostic
+weak | 1 | 1 | Weak
+weakref | 1 | 1 | Weakref
+zero_call_used_regs | 1 | 0 | not implemented: call-used registers are not zeroed on return

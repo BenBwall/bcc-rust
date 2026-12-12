@@ -30,6 +30,10 @@ use spellings::Spellings;
 
 use super::super::UnsupportedAttribute;
 use crate::{
+    configuration::{
+        CompilerConfiguration,
+        CompilerIdentity,
+    },
     target::Target,
     translation_phases::parsing::AttributeSyntax,
 };
@@ -143,6 +147,33 @@ pub(in crate::translation_phases::semantic_analysis) fn rule(
     syntax: AttributeSyntax,
     namespace: Option<&str>,
     name: &str,
+    configuration: CompilerConfiguration,
+) -> Option<Rule> {
+    let target = configuration.target();
+    let gnu_rule = clang_rule(syntax, namespace, name, target);
+    // GCC gives every attribute of its own both the GNU and the `gnu::`
+    // spelling, which Clang does for some names only (`unavailable`): under
+    // GCC's identity a `gnu::` name GCC knows takes its GNU spelling's rule.
+    if gnu_rule.is_none()
+        && configuration.compiler_identity() == CompilerIdentity::Gcc
+        && syntax == AttributeSyntax::Standard
+        && namespace == Some("gnu")
+        && gcc::gcc(
+            name,
+            matches!(target, Target::WindowsGnu | Target::WindowsMsvc),
+        )
+        .is_some_and(|(_, scoped, _)| scoped)
+    {
+        return clang_rule(AttributeSyntax::Gnu, None, name, target);
+    }
+    gnu_rule
+}
+
+/// [`rule`] in the spellings bundled Clang knows for `target`.
+fn clang_rule(
+    syntax: AttributeSyntax,
+    namespace: Option<&str>,
+    name: &str,
     target: Target,
 ) -> Option<Rule> {
     let clang = spellings::clang(name, target);
@@ -220,39 +251,51 @@ pub(crate) fn gcc_attribute_version(
     namespace: Option<&str>,
     name: &str,
     c_attribute: bool,
-    target: Target,
+    configuration: CompilerConfiguration,
 ) -> u64 {
+    let target = configuration.target();
     let windows = matches!(target, Target::WindowsGnu | Target::WindowsMsvc);
-    let Some((version, scoped, standard)) = gcc::gcc(name, windows) else {
+    let Some((version, scoped, standard_version)) = gcc::gcc(name, windows) else {
         return 0;
     };
-    let answer = match namespace {
-        | None if c_attribute => standard,
-        | None => version,
-        | Some("gnu") if scoped => 1,
+    // The answer and the rule of the spelling the query names.
+    let (answer, rule) = match namespace {
+        | None if c_attribute => (
+            standard_version,
+            standard(name.strip_prefix('_').unwrap_or(name)),
+        ),
+        | None => (
+            version,
+            rule(AttributeSyntax::Gnu, None, name, configuration)
+                .or_else(|| standard(name.strip_prefix('_').unwrap_or(name))),
+        ),
+        | Some("gnu") if scoped => (
+            1,
+            rule(AttributeSyntax::Standard, Some("gnu"), name, configuration),
+        ),
         | Some(_) => return 0,
     };
-    if answer != 0 && gcc_implemented(name, target) {
+    if answer != 0 && gcc_implemented(name, rule, windows) {
         answer
     } else {
         0
     }
 }
 
-/// Whether bcc gives the GCC attribute `name` its meaning on `target`
-/// under GCC's identity, or it has none to honor: not refused, not dropped
-/// with a warning, and not a calling convention of another target. An
-/// x86 convention x86-64 ignores, bcc ignores with GCC's warning.
-fn gcc_implemented(name: &str, target: Target) -> bool {
-    let windows = matches!(target, Target::WindowsGnu | Target::WindowsMsvc);
-    let standard_name = name.strip_prefix('_').unwrap_or(name);
-    match rule(AttributeSyntax::Gnu, None, name, target).or_else(|| standard(standard_name)) {
+/// Whether bcc gives the GCC attribute `name`, whose rule in the queried
+/// spelling is `rule`, its meaning under GCC's identity, or it has none to
+/// honor: not refused, not dropped with a warning, not a calling
+/// convention of another target, and not one of [`gcc::UNIMPLEMENTED`],
+/// which bcc accepts without the effect GCC gives them. An x86 convention
+/// x86-64 ignores, bcc ignores with GCC's warning.
+fn gcc_implemented(name: &str, rule: Option<Rule>, windows: bool) -> bool {
+    if gcc::UNIMPLEMENTED.iter().any(|(entry, _)| *entry == name) {
+        return false;
+    }
+    match rule {
         // GCC's identity alone knows these (`storage_order.rs`,
         // `hardbool.rs`).
         | None => matches!(name, "scalar_storage_order" | "hardbool"),
-        // GCC's Windows `shared` puts a section in memory every process
-        // shares; the name Clang accepts is CUDA's.
-        | Some(_) if name == "shared" => false,
         | Some(Rule::Unsupported(_) | Rule::Ignored) => false,
         | Some(Rule::Convention(convention)) => match convention {
             | Convention::Default | Convention::X86 => true,

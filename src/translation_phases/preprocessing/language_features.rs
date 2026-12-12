@@ -258,7 +258,7 @@ impl<'pp: 'x, 'x> Expander<'_, '_, 'pp, 'x> {
                                 namespace,
                                 attribute,
                                 name == "__has_c_attribute",
-                                self.context.configuration.target(),
+                                self.context.configuration,
                             )
                         },
                         | ("__has_builtin", builtin) =>

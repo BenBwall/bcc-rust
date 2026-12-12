@@ -49,7 +49,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     list.syntax,
                     attribute.namespace,
                     attribute.name,
-                    self.context.configuration.target(),
+                    self.context.configuration,
                 )
                 .is_none()
                 {
@@ -112,7 +112,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     list.syntax,
                     attribute.namespace,
                     attribute.name,
-                    self.context.configuration.target(),
+                    self.context.configuration,
                 )
                 .is_none()
                 {
@@ -217,7 +217,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                             list.syntax,
                             attribute.namespace,
                             attribute.name,
-                            self.context.configuration.target(),
+                            self.context.configuration,
                         )
                         .is_none()
                         {

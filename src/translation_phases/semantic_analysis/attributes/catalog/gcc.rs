@@ -35,6 +35,146 @@ pub(super) fn gcc(name: &str, windows: bool) -> Option<(u64, bool, u64)> {
     Some((version, scoped, standard))
 }
 
+/// The GCC attributes bcc accepts without the effect GCC gives them, which
+/// GCC's identity therefore answers 0 for, with what bcc lacks. The others
+/// GCC answers nonzero for bcc implements, or they have no effect bcc must
+/// honor (`tests/fixtures/semantic/gcc-attribute-status.snap` lists each).
+pub(super) const UNIMPLEMENTED: &[(&str, &str)] = &[
+    ("NSObject", "an Objective-C attribute"),
+    ("access", "no -Wstringop-overflow diagnostics"),
+    ("alloc_size", "__builtin_object_size does not read it"),
+    ("cf_check", "-fcf-protection does not read it"),
+    ("designated_init", "no -Wdesignated-init diagnostic"),
+    ("fentry_name", "-pg does not read it"),
+    (
+        "force_align_arg_pointer",
+        "the stack is not realigned on entry",
+    ),
+    ("function_return", "no return thunks"),
+    ("indirect_branch", "no indirect branch thunks"),
+    ("indirect_return", "-fcf-protection does not read it"),
+    ("ms_hook_prologue", "no hot-patch prologue"),
+    (
+        "no_address_safety_analysis",
+        "not the no_sanitize_address it names",
+    ),
+    ("nocf_check", "-fcf-protection does not read it"),
+    ("nonstring", "no -Wstringop-truncation diagnostics"),
+    (
+        "null_terminated_string_arg",
+        "no -Wstringop-overread diagnostics",
+    ),
+    ("objc_root_class", "an Objective-C attribute"),
+    ("patchable_function_entry", "no patchable entry padding"),
+    (
+        "retain",
+        "no SHF_GNU_RETAIN section; --gc-sections may drop the object",
+    ),
+    ("sentinel", "no missing-sentinel diagnostic"),
+    (
+        "shared",
+        "no section shared between processes; Clang's name is CUDA's",
+    ),
+    ("simd", "no vector variants are emitted"),
+    ("stack_protect", "-fstack-protector does not read it"),
+    (
+        "strict_flex_array",
+        "__builtin_object_size does not read it",
+    ),
+    ("warn_if_not_aligned", "no -Wif-not-aligned diagnostic"),
+    ("warn_unused_result", "no -Wunused-result diagnostic"),
+    (
+        "zero_call_used_regs",
+        "call-used registers are not zeroed on return",
+    ),
+];
+
+/// Why bcc answers nonzero for a GCC attribute its catalog only accepts
+/// ([`super::Rule::Accepted`]): what implements it, or why it has no effect
+/// bcc must honor. A unit test requires a reason for every such name.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "The reasons the status snapshot prints; answers read the rules."
+    )
+)]
+pub(super) const ACCEPTED: &[(&str, &str)] = &[
+    (
+        "alloc_align",
+        "an optimization promise; bcc's optimizer assumes nothing",
+    ),
+    ("artificial", "debugging information only"),
+    (
+        "assume",
+        "an optimization promise; bcc evaluates nothing it holds",
+    ),
+    (
+        "assume_aligned",
+        "an optimization promise; bcc's optimizer assumes nothing",
+    ),
+    ("cold", "a placement hint"),
+    (
+        "const",
+        "kept for Clang's purity rules (`attributes/entities.rs`); a promise",
+    ),
+    (
+        "deprecated",
+        "standard; its diagnostic is recommended practice",
+    ),
+    ("externally_visible", "only -fwhole-program and LTO read it"),
+    (
+        "fallthrough",
+        "-Wimplicit-fallthrough reads it (`reachability/gcc_fallthrough`)",
+    ),
+    ("flatten", "an inlining hint"),
+    ("gnu_inline", "GNU inline semantics (`functions.rs`)"),
+    ("hot", "a placement hint"),
+    ("leaf", "an optimization promise"),
+    ("malloc", "an optimization promise"),
+    (
+        "may_alias",
+        "bcc's optimizer has no type-based alias analysis",
+    ),
+    ("maybe_unused", "silences -Wunused (`unused.rs`)"),
+    ("no_icf", "bcc folds no identical functions"),
+    (
+        "no_profile_instrument_function",
+        "bcc has no -fprofile-generate",
+    ),
+    ("no_reorder", "bcc emits top-level entities in order"),
+    ("no_sanitize_coverage", "bcc has no -fsanitize-coverage"),
+    ("no_split_stack", "bcc has no -fsplit-stack"),
+    ("no_stack_limit", "bcc has no -fstack-limit"),
+    ("noclone", "bcc clones no functions"),
+    (
+        "nodiscard",
+        "standard; its diagnostic is recommended practice",
+    ),
+    ("noplt", "a call-sequence hint; the PLT call stays correct"),
+    (
+        "noreturn",
+        "a `noreturn` function (`attributes.rs`, `emission/noreturn.rs`)",
+    ),
+    ("nothrow", "C has no exceptions bcc unwinds"),
+    ("optimize", "an optimization-level hint"),
+    (
+        "pure",
+        "kept for Clang's purity rules (`attributes/entities.rs`); a promise",
+    ),
+    (
+        "tls_model",
+        "the general model bcc uses is correct for every model",
+    ),
+    (
+        "unavailable",
+        "an error at each use (`attributes/functions.rs`)",
+    ),
+    ("uninitialized", "bcc has no -ftrivial-auto-var-init"),
+    ("unused", "silences -Wunused (`unused.rs`)"),
+    ("warn_unused", "only C++ types differ"),
+];
+
 /// The names GCC's Microsoft Windows targets add, from the GCC manual
 /// ("Microsoft Windows Function Attributes", "Microsoft Windows Variable
 /// Attributes"); no GCC for those targets was at hand to query.
@@ -190,16 +330,32 @@ const GCC: &[(&str, u64, bool, u64)] = &[
 // Tests
 #[cfg(test)]
 mod tests {
+    use std::fmt::Write as _;
+
     use super::{
-        super::gcc_attribute_version,
+        super::{
+            AttributeSyntax,
+            Rule,
+            gcc_attribute_version,
+            rule,
+        },
+        ACCEPTED,
         GCC,
+        UNIMPLEMENTED,
     };
-    use crate::target::Target;
+    use crate::{
+        configuration::{
+            CompilerConfiguration,
+            CompilerIdentity,
+        },
+        target::Target,
+    };
 
     /// The names GCC 14.2 knows on x86-64 Linux whose meaning bcc refuses,
-    /// drops with a warning, or does not know: GCC's identity answers 0 for
-    /// each, which `language-standards.md` lists.
-    const NOT_IMPLEMENTED: &[&str] = &[
+    /// drops with a warning, or does not know at all; with
+    /// [`UNIMPLEMENTED`] they are what GCC's identity answers 0 for, which
+    /// `language-standards.md` lists.
+    const REFUSED_OR_UNKNOWN: &[&str] = &[
         "callee_pop_aggregate_return",
         "copy",
         "expected_throw",
@@ -231,34 +387,69 @@ mod tests {
         "volatile",
     ];
 
-    /// Under GCC's identity every query answers as GCC 14.2 does, except
-    /// that each name of [`NOT_IMPLEMENTED`], and only those, answers 0.
+    fn gcc(target: Target) -> CompilerConfiguration {
+        CompilerConfiguration::default()
+            .with_compiler_identity(CompilerIdentity::Gcc)
+            .with_target(target)
+    }
+
+    /// Under GCC's identity every query answers as GCC 14.2 does, in both
+    /// the GNU and the `gnu::` spelling, except that each name bcc does not
+    /// implement, and only those, answers 0.
     #[test]
     fn gcc_answers_follow_gcc_14_for_implemented_attributes() {
         assert!(GCC.windows(2).all(|pair| pair[0].0 < pair[1].0), "sorted");
+        let configuration = gcc(Target::LinuxGnu);
         for &(name, version, scoped, standard) in GCC {
-            let excluded = NOT_IMPLEMENTED.contains(&name);
+            let excluded = REFUSED_OR_UNKNOWN.contains(&name)
+                || UNIMPLEMENTED.iter().any(|(entry, _)| *entry == name);
             let expected = |answer: u64| if excluded { 0 } else { answer };
-            let target = Target::LinuxGnu;
             assert_eq!(
-                gcc_attribute_version(None, name, false, target),
+                gcc_attribute_version(None, name, false, configuration),
                 expected(version),
                 "{name}"
             );
             assert_eq!(
-                gcc_attribute_version(Some("gnu"), name, false, target),
+                gcc_attribute_version(Some("gnu"), name, false, configuration),
                 expected(u64::from(scoped)),
                 "gnu::{name}"
             );
             assert_eq!(
-                gcc_attribute_version(None, name, true, target),
+                gcc_attribute_version(None, name, true, configuration),
                 expected(standard),
                 "__has_c_attribute({name})"
             );
-            assert_eq!(gcc_attribute_version(Some("clang"), name, false, target), 0);
+            assert_eq!(
+                gcc_attribute_version(Some("clang"), name, false, configuration),
+                0
+            );
+            // A name answered nonzero in a spelling has a rule there, so
+            // the attribute is not ignored as unknown when written so.
+            // The standard attributes GCC also answers `__has_attribute`
+            // for (202311) are the C23 spelling's.
+            if !excluded && version == 1 && !matches!(name, "hardbool" | "scalar_storage_order") {
+                assert!(
+                    rule(AttributeSyntax::Gnu, None, name, configuration).is_some(),
+                    "{name}"
+                );
+            }
+            if !excluded && scoped && !matches!(name, "hardbool" | "scalar_storage_order") {
+                assert!(
+                    rule(AttributeSyntax::Standard, Some("gnu"), name, configuration).is_some(),
+                    "gnu::{name}"
+                );
+            }
         }
-        for name in NOT_IMPLEMENTED {
+        for name in REFUSED_OR_UNKNOWN {
             assert!(GCC.iter().any(|entry| entry.0 == *name), "{name}");
+        }
+        for (name, _) in UNIMPLEMENTED {
+            assert!(
+                GCC.iter()
+                    .chain(super::WINDOWS)
+                    .any(|entry| entry.0 == *name),
+                "{name}"
+            );
         }
     }
 
@@ -268,46 +459,94 @@ mod tests {
     /// the target.
     #[test]
     fn gcc_answers_depend_on_gcc_and_the_target() {
+        let linux = gcc(Target::LinuxGnu);
         for name in [
             "overloadable",
             "unsequenced",
             "reproducible",
             "unknown_name",
         ] {
-            assert_eq!(gcc_attribute_version(None, name, true, Target::LinuxGnu), 0);
-            assert_eq!(
-                gcc_attribute_version(None, name, false, Target::LinuxGnu),
-                0
-            );
+            assert_eq!(gcc_attribute_version(None, name, true, linux), 0);
+            assert_eq!(gcc_attribute_version(None, name, false, linux), 0);
         }
         assert_eq!(
-            gcc_attribute_version(None, "nodiscard", false, Target::LinuxGnu),
+            gcc_attribute_version(None, "nodiscard", false, linux),
             202_311
         );
         assert_eq!(
-            gcc_attribute_version(Some("gnu"), "nodiscard", true, Target::LinuxGnu),
+            gcc_attribute_version(Some("gnu"), "nodiscard", true, linux),
             0
         );
+        assert_eq!(gcc_attribute_version(None, "hardbool", false, linux), 1);
         assert_eq!(
-            gcc_attribute_version(None, "hardbool", false, Target::LinuxGnu),
+            gcc_attribute_version(Some("gnu"), "unavailable", true, linux),
             1
         );
+        assert_eq!(gcc_attribute_version(None, "retain", false, linux), 0);
         for (target, windows) in [
             (Target::LinuxGnu, false),
             (Target::WindowsGnu, true),
             (Target::WindowsMsvc, true),
         ] {
+            let configuration = gcc(target);
             let answer = u64::from(windows);
             assert_eq!(
-                gcc_attribute_version(None, "dllimport", false, target),
+                gcc_attribute_version(None, "dllimport", false, configuration),
                 answer
             );
-            assert_eq!(gcc_attribute_version(None, "ms_abi", false, target), answer);
             assert_eq!(
-                gcc_attribute_version(None, "sysv_abi", false, target),
+                gcc_attribute_version(None, "ms_abi", false, configuration),
+                answer
+            );
+            assert_eq!(
+                gcc_attribute_version(None, "sysv_abi", false, configuration),
                 1 - answer
             );
-            assert_eq!(gcc_attribute_version(None, "shared", false, target), 0);
+            assert_eq!(
+                gcc_attribute_version(None, "shared", false, configuration),
+                0
+            );
         }
+    }
+
+    /// What bcc does with each attribute GCC 14.2 answers nonzero for on
+    /// x86-64 Linux, and its answer there under GCC's identity: the rule of
+    /// its GNU spelling, or why it answers 0. `BLESS=1` rewrites it.
+    #[test]
+    #[expect(
+        clippy::disallowed_types,
+        clippy::disallowed_macros,
+        clippy::disallowed_methods,
+        reason = "The test builds the snapshot text it compares."
+    )]
+    fn gcc_attribute_status_matches_the_snapshot() {
+        let configuration = gcc(Target::LinuxGnu);
+        let mut table = String::from(
+            "# name | GCC 14.2 __has_attribute | bcc | what bcc does (GNU spelling)\n",
+        );
+        for &(name, version, ..) in GCC {
+            let answer = gcc_attribute_version(None, name, false, configuration);
+            let accepted = ACCEPTED.iter().find(|(entry, _)| *entry == name);
+            let what = match UNIMPLEMENTED.iter().find(|(entry, _)| *entry == name) {
+                | Some((_, reason)) => format!("not implemented: {reason}"),
+                | None => match rule(AttributeSyntax::Gnu, None, name, configuration) {
+                    | Some(Rule::Accepted) if answer != 0 => {
+                        let (_, reason) = accepted.unwrap_or_else(|| {
+                            panic!("{name}: say why an accepted attribute is answered")
+                        });
+                        format!("accepted: {reason}")
+                    },
+                    | Some(rule) => format!("{rule:?}"),
+                    | None if matches!(name, "hardbool" | "scalar_storage_order") =>
+                        "type construction under GCC's identity".to_owned(),
+                    | None => "unknown to bcc".to_owned(),
+                },
+            };
+            writeln!(table, "{name} | {version} | {answer} | {what}").unwrap();
+        }
+        crate::test_support::assert_snapshot(
+            "tests/fixtures/semantic/gcc-attribute-status.snap",
+            &table,
+        );
     }
 }

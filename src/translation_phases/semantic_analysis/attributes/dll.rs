@@ -413,7 +413,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         {
             return spec;
         }
-        let target = self.context.configuration.target();
+        let configuration = self.context.configuration;
         let (mut import, mut export) = (false, false);
         for specifier in self.declaration_attribute_lists(spec.extensions, Some(declarator)) {
             if specifier.recovered {
@@ -424,7 +424,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     specifier.syntax,
                     attribute.namespace,
                     attribute.name,
-                    target,
+                    configuration,
                 ) {
                     | Some(Rule::DllImport) => import = true,
                     | Some(Rule::DllExport) => export = true,
