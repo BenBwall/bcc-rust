@@ -5051,7 +5051,11 @@ program did not. bcc's passes follow the same rule:
 GCC goes further in two places bcc does not follow: it merges
 `isunordered (x, y) || x < y` into one quiet `ult` (the second comparison
 runs only for ordered operands, where it cannot raise), which bcc leaves as
-two comparisons and a branch, and GCC's dominator and value-range passes
+two comparisons and a branch (so GCC's `ieee/compare-fp-3` no longer links
+in arms A1 and B1 without the `-fno-trapping-math` its `.x` file asks for,
+the one regression of the
+[2026-12-12 torture survey](docs/research/gcc-torture-execute-linux-2026-12-12.md#regression)),
+and GCC's dominator and value-range passes
 fold `x > +Inf` to `false` at `-O2`, losing the exception that its
 `torture/inf-compare-*` tests expect (they turn those passes off). bcc does
 not fold it. Without bcc's optimizer an unused relational comparison

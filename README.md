@@ -127,7 +127,7 @@ the GCC and Clang personalities read `-Ofast` as `-O3 -ffast-math`
 runs no LLVM IR passes, so `--opt=bcc --llvm-opt=O2
 --llvm-codegen-only` is comparison arm A1 of
 [middle-end.md](middle-end.md#comparison-arms). Errors, constructs lowering
-does not support yet (such as decimal floating types) and clang failures exit
+does not support yet (such as returning an atomic structure by value) and clang failures exit
 with status 1.
 
 As in Clang, Linux code is position-independent executable code by default
@@ -711,6 +711,8 @@ bcc implements are applied, so read the
 [October 2026 execute results](docs/research/gcc-torture-execute-results.md) (Windows), the
 [December 2026 Linux results](docs/research/gcc-torture-execute-linux-2026-12-06.md) and their
 [2026-12-11 rerun](docs/research/gcc-torture-execute-linux-2026-12-11.md), which adds `gcc.dg` run tests,
+and the [2026-12-12 rerun](docs/research/gcc-torture-execute-linux-2026-12-12.md) of all three surveys
+(torture, `gcc.dg` and `gcc.dg/dfp`) on `main` after #507,
 before treating a failure as a miscompile.
 
 ### libc header survey
