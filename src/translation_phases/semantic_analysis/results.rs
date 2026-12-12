@@ -157,13 +157,41 @@ pub(crate) struct BoundSiteFacts<'tu> {
 /// member bounds of records with members of variable size it defines in an
 /// operand no evaluation reaches (a constant `sizeof`, `_Alignof`, a `typeof`
 /// that is not variably modified, a prototype's parameter), which GCC lays
-/// out there all the same. `Refused` names a bound that reads a prototype's
-/// parameter, which has no value there.
+/// out there all the same. `Refused` names a record bcc does not lay out
+/// where GCC would, at its bound, with the reason ([`LayoutRefusal`]).
 /// GNU extension: GCC manual, "Variable Length".
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum RecordLayouts<'tu> {
     Evaluate(&'tu [usize]),
-    Refused(crate::translation_phases::SourceVectors),
+    Refused(crate::translation_phases::SourceVectors, LayoutRefusal),
+}
+
+/// Why a record no evaluation reaches is refused rather than laid out
+/// before its statement: where bcc cannot run its bounds when and as often
+/// as GCC 13 does, it says so instead of approximating.
+/// GNU extension: GCC manual, "Variable Length".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LayoutRefusal {
+    /// A bound reads a parameter of a prototype written in the statement,
+    /// which has no value there (GCC reads an indeterminate one).
+    PrototypeParameter,
+    /// A bound runs a statement expression, whose statements belong to the
+    /// operand that holds them.
+    StatementExpression,
+    /// The record is in a `for` statement's clauses, which GCC lays out
+    /// after the initializer.
+    ForStatement,
+    /// The record is in a `case` label, which GCC lays out where only a
+    /// fall through from the case before reaches.
+    CaseLabel,
+    /// The record is in a declaration of several declarators, which GCC
+    /// lays out between them.
+    SeveralDeclarators,
+    /// A bound reads an object declared earlier in the same statement.
+    SameStatementObject,
+    /// A bound in an operand code generation omits evaluates a type of
+    /// variable size, whose own bounds that operand never runs.
+    OmittedVariableType,
 }
 
 /// The flexible array member a static object's initializer leaves with

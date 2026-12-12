@@ -595,7 +595,7 @@ expression 372 type=void category=rvalue
 expression 373 type=void category=rvalue
 expression 374 type="double (double)" category=function-designator binding=__builtin_fabs
 expression 375 type=double category=rvalue real=0x1p+0 imag=0x0p+0 constant=arithmetic
-expression 376 type=double category=rvalue
+expression 376 type=double category=rvalue real=0x1p+0 imag=0x0p+0 constant=arithmetic
 expression 377 type=void category=rvalue
 expression 378 type="double (double)" category=function-designator binding=__builtin_floor
 expression 379 type=double category=rvalue real=0x1p+0 imag=0x0p+0 constant=arithmetic

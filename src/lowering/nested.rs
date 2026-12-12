@@ -747,7 +747,9 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
             .unit
             .bound_owner(index)
             .filter(|&owner| owner != self.record.scope)
-            .ok_or_else(|| LoweringError::missing("VLA bound was not evaluated", source))?;
+            .ok_or_else(|| {
+                LoweringError::unsupported(Construct::UnevaluatedVariableSize, source)
+            })?;
         let word = self.unit.nested.bound_word(owner, index);
         let record = self.record_of(owner, source)?;
         let at = self.offset_address(record, 8 * u64::from(word));

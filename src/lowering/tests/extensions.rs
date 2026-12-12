@@ -1045,3 +1045,106 @@ function @target(i64 noundef, f64 noundef) -> i64 external
         }
     }
 }
+
+/// `__builtin_fabs`, `__builtin_fabsf` and `__builtin_fabsl` of a constant
+/// fold after converting the argument to the parameter type as an
+/// assignment would: narrowed from a wider format (an x87 or binary128
+/// `long double`, `__float128`), from an integer or `_Float16`, the real
+/// part of a complex value, and under GCC's rules a decimal one. The bytes
+/// are what GCC 13 and 14 and Clang 18 and 23 store, on x86-64 and wasm32.
+/// C99: §7.12.7.2, p. 228; PDF p. 240.
+#[test]
+fn floating_absolute_values_fold_converted_arguments() {
+    use crate::configuration::{
+        CompilerConfiguration,
+        CompilerIdentity as I,
+    };
+    const X86: Target = Target::LinuxGnu;
+    const WASM: Target = Target::Wasm32Unknown;
+    for (target, identity, declaration, bytes) in [
+        (X86, I::Gcc, "float r = __builtin_fabsf(-1.1L);", "cdcc8c3f"),
+        (
+            X86,
+            I::Gcc,
+            "double r = __builtin_fabs(-1.1Q);",
+            "9a9999999999f13f",
+        ),
+        (X86, I::Gcc, "float r = __builtin_fabsf(-1.1Q);", "cdcc8c3f"),
+        (
+            X86,
+            I::Gcc,
+            "long double r = __builtin_fabsl(-1.1Q);",
+            "cdcccccccccccc8cff3f000000000000",
+        ),
+        (
+            X86,
+            I::Clang,
+            "double r = __builtin_fabs(-9007199254740993LL);",
+            "0000000000004043",
+        ),
+        (
+            X86,
+            I::Clang,
+            "float r = __builtin_fabsf((_Float16)-1.099609375);",
+            "00c08c3f",
+        ),
+        (
+            X86,
+            I::Gcc,
+            "double r = __builtin_fabs(-1.25DD);",
+            "000000000000f43f",
+        ),
+        (
+            X86,
+            I::Clang,
+            "long double r = __builtin_fabsl(-2.5 + 1.0i);",
+            "00000000000000a00040000000000000",
+        ),
+        (
+            X86,
+            I::Clang,
+            "float r = __builtin_fabsf(-1e300);",
+            "0000807f",
+        ),
+        (
+            WASM,
+            I::Clang,
+            "double r = __builtin_fabs(-1.1L);",
+            "9a9999999999f13f",
+        ),
+        (
+            WASM,
+            I::Gcc,
+            "float r = __builtin_fabsf(-1.1L);",
+            "cdcc8c3f",
+        ),
+        (
+            WASM,
+            I::Clang,
+            "long double r = __builtin_fabsl(-9007199254740993LL);",
+            "00000000000000080000000000003440",
+        ),
+        (
+            WASM,
+            I::Gcc,
+            "long double r = __builtin_fabsl(-1e300);",
+            "00000000000000c0590780c8437ee343",
+        ),
+        (
+            WASM,
+            I::Clang,
+            "long double r = __builtin_fabsl(-2.5 + 1.0i);",
+            "00000000000000000000000000400040",
+        ),
+    ] {
+        let configuration = CompilerConfiguration::default()
+            .with_compiler_identity(identity)
+            .with_target(target);
+        let text = lower_with(declaration, configuration)
+            .unwrap_or_else(|errors| panic!("{target:?} {identity:?} {declaration}: {errors:?}"));
+        assert!(
+            text.contains(&format!("= bytes \"{bytes}\"")),
+            "{target:?} {identity:?} {declaration}: {text}"
+        );
+    }
+}

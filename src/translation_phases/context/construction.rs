@@ -89,6 +89,8 @@ impl<'tu> Context<'tu> {
             recorded_errors: 0,
             suppressed_errors: 0,
             drained_errors: 0,
+            queue_edits: 0,
+            error_tally: std::cell::Cell::default(),
             relocated_errors: 0,
             source_files: DedupArena::new(tu),
             presumed_files: ArenaMap::with_hasher_in(FxBuildHasher, tu),

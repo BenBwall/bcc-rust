@@ -84,3 +84,17 @@ use crate::{
 pub(super) fn modeled(keyword: KeywordTokenType) -> bool {
     registry::keyword_descriptor(keyword).is_some()
 }
+
+/// Whether `e` is a call of `__builtin_offsetof`, whose type name GCC lays
+/// out where no evaluation reaches it, as a constant `sizeof`'s.
+/// C99: §7.17 paragraph 3, p. 254; PDF p. 266.
+pub(super) fn offsetof_call(
+    e: &crate::translation_phases::parsing::syntax::Expression<'_>,
+) -> bool {
+    matches!(
+        e.kind,
+        crate::translation_phases::parsing::syntax::ExpressionType::Builtin(b)
+            if registry::keyword_descriptor(b.keyword)
+                .is_some_and(|descriptor| descriptor.type_rule == crate::builtins::TypeRule::Offsetof)
+    )
+}
