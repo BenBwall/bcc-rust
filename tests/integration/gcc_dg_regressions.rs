@@ -151,6 +151,54 @@ mod tests {
         assert!(!stderr.contains("internal error"), "{stderr}");
     }
 
+    /// C23 tag compatibility: a structure or union defined again in its
+    /// scope with the same members is that type, one in an inner scope with
+    /// corresponding members is compatible, and their composite takes a
+    /// variable length over an unknown size. A redefinition whose members
+    /// differ, a flexible array member against a fixed array, a variably
+    /// modified member and a nested redefinition are errors, as with GCC
+    /// 14; before C23 every redefinition is.
+    #[test]
+    fn c23_tags_with_corresponding_members_are_compatible() {
+        run_everywhere(
+            "gcc_dg_c23_tag_compatibility.c",
+            &["-std=gnu23"],
+            "5 9 7 9\n",
+        );
+        let source = concat!(
+            "struct a { int x; };\n",
+            "struct a { long x; };\n",
+            "struct b { int x; char t[]; };\n",
+            "struct b { int x; char t[1]; };\n",
+            "void f (int n) {\n",
+            "  struct c { int (*p)[n]; };\n",
+            "  struct c { int (*p)[n]; };\n",
+            "  struct d { struct d *next; };\n",
+            "  struct d { struct d { struct d *next; } *next; };\n",
+            "}\n",
+            "struct e { int x; };\n",
+            "struct e { int x; };\n",
+        );
+        let lines = |standard: &str| {
+            let output = bcc(&[
+                "--compiler-identity=gcc",
+                standard,
+                "--emit=ir",
+                "--input",
+                source,
+            ]);
+            let stderr = text(&output.stderr);
+            assert!(!stderr.contains("internal error"), "{stderr}");
+            stderr
+                .lines()
+                .filter(|line| line.trim_start().starts_with("--> "))
+                .map(|line| line.rsplit(':').nth(1).unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(lines("-std=c23"), ["2", "4", "7", "9"]);
+        assert_eq!(lines("-std=c17"), ["2", "4", "7", "9", "9", "12"]);
+    }
+
     /// Runs the program `fixture` with `options` under the GCC identity on
     /// every back end, expecting exit status 0 and `expected` on stdout.
     fn run_everywhere(fixture: &str, options: &[&str], expected: &str) {

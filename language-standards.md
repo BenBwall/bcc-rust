@@ -5419,3 +5419,32 @@ giving the name both internal and external linkage, where GCC accepts it.
 Under the Clang identities a declaration of a builtin's reserved name with
 an incompatible type (`int __builtin_vprintf (const char *, int);`) is
 accepted, where Clang reports conflicting types.
+
+## C23 tag compatibility (2026-12-12)
+
+From C23 on, in both identities, two complete structures or unions declared
+with the same tag are compatible when their members correspond one to one:
+compatible types, the same names, bit-field widths, packing and alignment
+specifiers, in the same order, anonymous members compared the same way, and a
+flexible array member (or GNU's array of length zero) matched only by another
+or by an array of variable length (N3220 §6.2.7p1). A pointer to one converts
+to a pointer to the other silently, and a conditional's composite is the one
+whose member types are each the composite of the pair (`char (*)[n]` beside
+`char (*)[]`), else the first; bcc builds no merged record when the members'
+composites come from both, so `extern struct f { char (*x)[3]; char (*y)[]; }
+q;` redeclared with `char (*x)[]; char (*y)[4];` keeps the first's `y`.
+
+A structure or union defined again in its tag's scope is that same type when
+its members have the same, not merely compatible, types (§6.7.3.4p1); the
+redefinition's declarators declare the first definition's type. A redefinition
+with other members, with a variably modified member, or nested inside another
+definition of its tag is the error it was before C23. Enumerations are not
+covered: an inner `enum e : T;` and enumeration compatibility across scopes
+keep their pre-C23 behaviour.
+
+Known differences from GCC 14: an `int` bit-field and a `signed int` one are
+the same type to bcc, so `struct s { int x:3; }` and `struct s { signed int
+x:3; }` correspond; GCC's `transaction_safe` type attribute does not make two
+records incompatible. Clang 23 gives `1 ? &s : &t` the type `void *` for two
+such records and does not match an array of length zero with a flexible array
+member; bcc follows GCC under both identities.

@@ -2590,6 +2590,10 @@ struct Analyzer<'a, 'tu, 's> {
     attributes:               attributes::AttributeState<'tu, 's>,
     /// Tags whose member or enumerator list is open.
     defining:                 ArenaMap<'s, usize, ()>,
+    /// C23: a structure or union defined again in its tag's scope, with the
+    /// tag it redefines and where each was written, checked for matching
+    /// content when the new definition completes (N3220 §6.7.3.4p1).
+    tag_redefinitions:        ArenaMap<'s, usize, (usize, SourceVectors, SourceVectors)>,
     /// Least and greatest enumerator values of an open enumeration.
     enum_ranges:              ArenaMap<'s, usize, (i128, i128)>,
     /// Inferred declarations whose initializers are being analyzed,

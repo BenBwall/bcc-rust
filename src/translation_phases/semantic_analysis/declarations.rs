@@ -2199,6 +2199,44 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             _ = self.member_indices.insert((id, field.name.name), index);
         }
         tag.complete.set(true);
+        if let Some((previous, source, earlier)) = self.tag_redefinitions.remove(&id) {
+            if self.types.same_definition(previous, id) {
+                // The specifier that defined it again names the first type,
+                // so its declarators declare that type.
+                let (again, first) = (
+                    self.types.intern(TypeKind::Tag(id)),
+                    self.types.intern(TypeKind::Tag(previous)),
+                );
+                if let Some(value) = self
+                    .values
+                    .iter_mut()
+                    .rev()
+                    .find(|value| value.index == again.index)
+                {
+                    value.index = first.index;
+                }
+            } else {
+                // A member whose own definition was refused has said so.
+                let refused = |mut ty: TypeId| loop {
+                    match self.types.nodes[ty.index] {
+                        | TypeKind::Pointer(next)
+                        | TypeKind::Array(next, _)
+                        | TypeKind::Atomic(next) => ty = next,
+                        | TypeKind::Tag(inner) => break self.types.tags[inner].tainted.get(),
+                        | _ => break false,
+                    }
+                };
+                if !tag.members.get().iter().any(|member| refused(member.ty)) {
+                    self.error(
+                        SemanticErrorKind::TagRedefinition,
+                        source,
+                        tag.name,
+                        Some(earlier),
+                    );
+                }
+                tag.tainted.set(true);
+            }
+        }
         self.storage_order_punning(id, members);
         tag.required_alignment
             .set(u32::try_from(required).unwrap_or(u32::MAX));
@@ -2768,6 +2806,25 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             }
             // A nested list redefines a tag whose own list is still open: its
             // type is incomplete until the closing brace (§6.7.2.3p1 and p4).
+            // C23: a structure or union may be defined again in its scope
+            // with the same content, checked once the new definition is
+            // complete; the tag keeps naming the first.
+            if body
+                && tag.complete.get()
+                && kind != TagKind::Enum
+                && self.types.tag_compatibility
+                && let Some(name) = name
+                && !self
+                    .defining
+                    .keys()
+                    .any(|&open| self.types.tags[open].name == Some(name.name))
+            {
+                let index = self.new_tag(kind, Some(name));
+                _ = self
+                    .tag_redefinitions
+                    .insert(index, (entry.binding, source, entry.name.source_vectors));
+                return (index, true);
+            }
             if body && (tag.complete.get() || self.defining.contains_key(&entry.binding)) {
                 self.error(
                     SemanticErrorKind::TagRedefinition,
