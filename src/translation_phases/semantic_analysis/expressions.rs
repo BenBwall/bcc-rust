@@ -108,6 +108,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 self.report_predefined_identifier(name);
                 let (found, self_reference) = self.identifier_lookup(name);
                 if let Some(index) = found {
+                    self.ambiguous_enumerator(index, name.source_vectors);
                     let binding = self.bindings[index];
                     info.ty = binding.ty;
                     if let Some(&alignment) = self.binding_alignments.get(&index) {

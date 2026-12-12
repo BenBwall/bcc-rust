@@ -417,6 +417,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             reverse_storage:      Cell::new(false),
             hardbool:             Cell::new(Some(&*patterns)),
             underlying:           Cell::new(None),
+            // Not an enumeration of members: never compared as one.
+            enumerators:          Cell::new(None),
             max_member_alignment: Cell::new(0),
             alignment:            Cell::new(0),
             required_alignment:   Cell::new(0),

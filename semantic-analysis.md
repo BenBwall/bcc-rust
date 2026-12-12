@@ -432,8 +432,9 @@ Stage-1 boundaries, with their current disposition:
 
 - Stage 2 types sizeof/alignof expression operands and evaluates their modeled
   constant sizes. VLA sizes remain runtime expressions.
-- Extension-derived types, fixed-underlying enums, decimal
-  types and layout-changing extensions are unanalyzed. MSVC `__int8`,
+- Extension-derived types, decimal types and layout-changing extensions
+  are unanalyzed; C23 enumerations with a fixed underlying type are
+  modeled (`enumerations.rs`). MSVC `__int8`,
   `__int16`, `__int32` and `__int64` are not: as in Clang, they are `char`,
   `short`, `int` and `long long`, and `signed` or `unsigned` selects that
   variant. Only alignment
@@ -787,7 +788,7 @@ return expressions.
   checked instances"). A type built from an extension that analysis does not
   model stays a conservative unknown, which lowering refuses by name
   (`UnmodeledType` in `semantic_analysis/types.rs`): decimal floating types,
-  enumerations with a fixed underlying type, MSVC pointer modifiers,
+  MSVC pointer modifiers,
   `ext_vector_type` vectors, and a `_BitInt` whose width could not be
   checked.
 - Floating constants follow the IEC 60559 arithmetic of Annex F, as GCC and
@@ -3779,6 +3780,66 @@ literal's bytes, in a reverse container. String literals are stored as GCC
 stores them, in the target's order whatever the array's element type.
 Constant evaluation reads retained values, never bytes, so a folded read of a
 `const` member is the value the initializer stored.
+
+## C23 enumerations (2026-12-12)
+
+`enumerations.rs` owns enumeration specifiers: `Analyzer::enum_specifier`
+declares or finds the tag, `enum_underlying` takes a fixed underlying type
+once its type name is typed, `enum_member` and `enumerator_done` give each
+enumerator its value and type, and `complete_enumeration` ends the list.
+The retained `Tag` keeps the fixed type in `underlying` and the members
+with their values, in declaration order, in `enumerators` (`None` until
+the enumeration is defined). A fixed enumeration sets `compatible` to its
+underlying scalar, `complete` and its layout at the `:`, before its
+members, so everything that reads an enumeration through its compatible
+type (promotions, usual arithmetic conversions, `integer_type`, layout,
+lowering's `scalar_repr`, debug types) handles it unchanged, and
+`UnmodeledType::FixedEnum` is gone. A fixed type of `bool` converts by
+truth: `Analyzer::converts_as_bool` replaces the `Scalar::Bool` test at the
+constant conversion sites, and `takes_pointer_truth` at the assignment and
+initializer constraints for a pointer or `nullptr` source, under GCC's
+rules only. `promote_width` now promotes an enumeration as its compatible
+type, so a packed one or one fixed below `int` promotes to `int`.
+
+Each enumerator of a fixed enumeration has the enumeration's type and is
+checked against the underlying type (`EnumeratorUnderlyingRange`, GCC's
+value range or Clang's significant bits). Without a fixed type, a value
+outside `int` types its enumerator by its expression (or the previous
+enumerator's type, widened) while the list is open; when the list ends,
+`give_enumerators_their_type` gives each such binding the enumeration's
+type and its value the compatible type's width, as C23 §6.7.3.3p15 and
+both compilers in every revision do. The new diagnostics are
+`InvalidEnumUnderlyingType`, `EnumUnderlyingMismatch`, `EnumFixedMismatch`
+and `MisplacedEnumUnderlyingType`; an enumerator whose value changes in a
+redefinition stays `DuplicateDeclaration` under GCC's rules.
+
+`TypeInterner::corresponding_enumerations` compares two enumerations of
+one tag for C23 compatibility and for a redefinition (`Correspondence::Same`
+compares the underlying types by identity). A redefinition in the tag's
+scope takes the record path: `tag` creates a new tag recorded in
+`tag_redefinitions`, an enumerator that the first definition declared with
+the same value is not bound again (`redeclared_enumerator`), and
+completion either aliases the new tag to the first or reports
+`TagRedefinition`. An enumeration with a fixed type is complete before it
+is defined, so `tag` asks whether its `enumerators` are set, not whether it
+is complete, before treating a list as a redefinition.
+
+A review round added: enumerator values are checked against a fixed
+underlying type by `fits_underlying` over the whole 128-bit range and
+incremented in that type, so an implicit value past its maximum is
+`EnumeratorUnderlyingRange { implicit: true }`; a wide value of an
+enumeration without a fixed type is incremented exactly and typed by
+`wide_enumerator_type`, which never picks a type that does not hold it.
+While a definition again is open, `redeclared_enumerators` holds each
+constant it declares again with its first type: under GCC's rules the
+binding has the in-list type until the list ends, under Clang's a
+reference to it is `AmbiguousEnumerator`. `corresponding_enumerations`
+takes two opaque fixed enumerations as corresponding, and an opaque one
+beside a defined one under Clang's rules only. For records without a
+constant layout `TypeInterner::placement_inputs` compares each bit-field's
+packing, capped alignment request and typedef alignment beside its placed
+alignment. A hardbool tag has neither `underlying` nor `enumerators`, so
+none of this treats it as an enumeration.
 
 ## GCC hardbool types (2026-12-12)
 

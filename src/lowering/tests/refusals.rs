@@ -141,10 +141,6 @@ fn unsupported_type_diagnostics_retain_the_actual_construct() {
             "__attribute__((ext_vector_type(4))) int value;",
             "ext_vector_type types",
         ),
-        (
-            "enum E : unsigned int { A }; enum E value;",
-            "fixed-underlying enum types",
-        ),
     ] {
         let errors = lower_with(
             source,

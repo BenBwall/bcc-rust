@@ -294,41 +294,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     self.work.push(Work::RecordMembers(tag, list, 0, members));
                 }
             },
-            | S::Enum(s) => {
-                let (tag, define) = self.tag(
-                    TagKind::Enum,
-                    s.name,
-                    s.enumeration_list.is_some(),
-                    false,
-                    s.underlying_type.is_some(),
-                    s.source_vectors,
-                );
-                self.note_tag_attributes(tag, s.attributes, define);
-                let ty = self.types.intern(TypeKind::Tag(tag));
-                self.values.push(ty);
-                if define {
-                    let attributes = self.layout_attribute_chain(s.attributes);
-                    self.types.tags[tag].packed.set(attributes.packed);
-                    self.types.tags[tag].alignment.set(attributes.alignment);
-                    self.enum_storage_order(s.attributes);
-                }
-                self.inapplicable_transparent_union(TagKind::Enum, s.attributes);
-                if define && let Some(list) = s.enumeration_list {
-                    _ = self.defining.insert(tag, ());
-                    self.work.push(Work::EnumMembers(tag, list, 0, None));
-                }
-                if (define && self.unmodeled_extension(s.attributes)) || s.underlying_type.is_some()
-                {
-                    self.types.tags[tag].tainted.set(true);
-                }
-                if let Some(name) = s.underlying_type {
-                    self.types.tags[tag]
-                        .unmodeled
-                        .set(Some(UnmodeledType::FixedEnum));
-                    self.work.push(Work::EnumUnderlying(tag));
-                    self.work.push(Work::TypeName(name, false));
-                }
-            },
+            | S::Enum(s) => self.enum_specifier(s, force),
             | S::Extended(extended) => {
                 if let super::ExtendedType::Atomic(name) = *extended {
                     self.work.push(Work::Atomic(source));
@@ -1981,6 +1947,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     .width
                     .is_some_and(|width| u64::from(width) == layout.size.saturating_mul(8));
             let mut resolved = member;
+            resolved.placed_alignment = u32::try_from(layout.align).unwrap_or(u32::MAX);
             if pack != 0 {
                 resolved.ty = resolved
                     .ty
@@ -2344,6 +2311,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if pack != 0 && member.width != Some(0) {
             align = align.min(pack);
         }
+        resolved.placed_alignment = u32::try_from(align).unwrap_or(u32::MAX);
         if pack != 0 {
             resolved.ty = resolved
                 .ty
@@ -2790,7 +2758,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
 
     /// A tag-only declaration shadows outer tags; a reference reuses visible
     /// tags. C99: §6.7.2.3p1-9, pp. 106-107; PDF pp. 118-119.
-    fn tag(
+    pub(super) fn tag(
         &mut self,
         kind: TagKind,
         name: Option<Identifier>,
@@ -2823,12 +2791,17 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             }
             // A nested list redefines a tag whose own list is still open: its
             // type is incomplete until the closing brace (§6.7.2.3p1 and p4).
-            // C23: a structure or union may be defined again in its scope
-            // with the same content, checked once the new definition is
-            // complete; the tag keeps naming the first.
+            // C23: a tag may be defined again in its scope with the same
+            // content, checked once the new definition is complete; the tag
+            // keeps naming the first. An enumeration with a fixed underlying
+            // type is complete before it is defined.
+            let defined = if kind == TagKind::Enum {
+                tag.enumerators.get().is_some()
+            } else {
+                tag.complete.get()
+            };
             if body
-                && tag.complete.get()
-                && kind != TagKind::Enum
+                && defined
                 && self.types.tag_compatibility
                 && let Some(name) = name
                 && !self
@@ -2842,7 +2815,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     .insert(index, (entry.binding, source, entry.name.source_vectors));
                 return (index, true);
             }
-            if body && (tag.complete.get() || self.defining.contains_key(&entry.binding)) {
+            if body && (defined || self.defining.contains_key(&entry.binding)) {
                 self.error(
                     SemanticErrorKind::TagRedefinition,
                     source,
@@ -2907,6 +2880,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             alignment: Cell::new(0),
             required_alignment: Cell::new(0),
             underlying: Cell::new(None),
+            enumerators: Cell::new(None),
         });
         self.types.tags.push(tag);
         index
@@ -3114,6 +3088,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             anonymous:          true,
             packed:             self.layout_attribute_chain(member.extensions).packed,
             explicit_alignment: self.explicit_member_alignment(member.extensions, None, None),
+            placed_alignment:   0,
         })
     }
 

@@ -1626,11 +1626,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             return Self::expression_result(e, ty);
         }
         // GCC's cast to `_Bool` asks for a truth value, as a condition does.
-        if matches!(
-            self.types.nodes[self.types.non_atomic(target).index],
-            TypeKind::Scalar(Scalar::Bool)
-        ) && self.context.configuration.compiler_identity().rules()
-            != crate::configuration::RuleSet::Clang
+        if self.converts_as_bool(target)
+            && self.context.configuration.compiler_identity().rules()
+                != crate::configuration::RuleSet::Clang
         {
             self.gcc_address_warning(operand.expression, None);
         }
@@ -1743,7 +1741,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let nullptr_cast = if self.nullptr_type(target) {
             self.null_pointer_constant(operand)
         } else if self.nullptr_type(from) {
-            void || self.pointer_target(target).is_some() || self.truth_type(target)
+            void || self.pointer_target(target).is_some()
+                || self.truth_type(target)
+                || self.takes_pointer_truth(target)
         } else {
             true
         };
@@ -1758,7 +1758,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         // Known pointer truth is an accepted arithmetic constant form, but
         // not an integer constant expression. C99 §6.3.1.2p1, p. 43;
         // PDF p. 55; implementation latitude §6.6p10, p. 96; PDF p. 108.
-        if self.truth_type(target)
+        if (self.truth_type(target) || self.takes_pointer_truth(target))
             && (self.pointer_target(from).is_some() || self.nullptr_type(from))
             && self.address_value(operand)
         {
@@ -1853,7 +1853,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     })
             } else {
                 operand.integer.map(|v| {
-                    if self.truth_type(target) {
+                    if self.truth_type(target) || self.converts_as_bool(target) {
                         Integer::int(i128::from(!v.is_zero())).cast(1, false)
                     } else {
                         self.wide.convert(v, bits, signed)
@@ -1874,7 +1874,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             && let Some(value) = self.floating_value(operand)
             && self.integer_type(target).is_some()
         {
-            info.integer = if self.truth_type(target) {
+            info.integer = if self.truth_type(target) || self.converts_as_bool(target) {
                 Some(Integer::int(i128::from(value.truth())).cast(1, false))
             } else {
                 self.saturated_float_cast(target, FloatTokenType::LongDouble(value.real), None)
@@ -2591,18 +2591,16 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if matches!(self.types.nodes[ty.index], TypeKind::BitInt { .. }) {
             return ty.unqualified();
         }
-        // An enumeration's compatible type has at least the rank of int, so
-        // the enumeration promotes to that type unless it is a narrow
-        // bit-field (§6.3.1.1p1-2).
+        // An enumeration promotes as its compatible type does, a bit-field
+        // as one of that type and width does (§6.3.1.1p1-2; C23
+        // §6.7.3.3p16): to int when narrow or of a type below int (packed,
+        // or a C23 fixed underlying type), and under GCC's identity to a
+        // type of its own width when wider than int.
         if let TypeKind::Tag(id) = self.types.nodes[ty.index]
             && self.types.tags[id].kind == TagKind::Enum
         {
-            let promoted = if promotion_width.is_some_and(|width| width.get() < 32) {
-                Scalar::Int
-            } else {
-                self.types.tags[id].compatible.get()
-            };
-            return self.types.scalar(promoted);
+            let compatible = self.types.scalar(self.types.tags[id].compatible.get());
+            return self.promote_width(promotion_width, compatible);
         }
         // GCC gives a bit-field wider than int but narrower than its declared
         // type a type of its own width, which converts as `_BitInt(N)` does:
@@ -3079,11 +3077,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             return self.null_pointer_constant(source);
         }
         if self.nullptr_type(from) {
-            return self.pointer_target(target).is_some()
-                || matches!(
-                    self.types.nodes[target.index],
-                    TypeKind::Scalar(Scalar::Bool)
-                );
+            return self.pointer_target(target).is_some() || self.takes_pointer_truth(target);
         }
         if self.vector_value_assignment(target, source, from) {
             return true;
@@ -3091,11 +3085,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if self.arithmetic(target) && self.arithmetic(from) {
             return true;
         }
-        if matches!(
-            self.types.nodes[target.index],
-            TypeKind::Scalar(Scalar::Bool)
-        ) && self.pointer_target(from).is_some()
-        {
+        if self.takes_pointer_truth(target) && self.pointer_target(from).is_some() {
             return true;
         }
         if let Some(to) = self.pointer_target(target) {

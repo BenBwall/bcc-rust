@@ -21,13 +21,14 @@
 //!   stack balance; `collection.rs` builds scratch lists; `scopes.rs` installs,
 //!   finds and restores names; `results.rs` defines the retained output.
 //! - Syntax and constraints: `traversal.rs` schedules child syntax;
-//!   `declarations.rs` constructs types and bindings; `inference.rs` types C23
-//!   `auto` and GNU `__auto_type` objects from their initializers;
-//!   `expressions.rs` and `expressions/` type expressions and conversions;
-//!   `initializers.rs` walks subobjects; `statements.rs` checks jumps and
-//!   returns; `functions.rs` checks definitions and completes the translation
-//!   unit; `emission.rs` models which code Clang's code generation skips in
-//!   folded switches and after calls that do not return.
+//!   `declarations.rs` constructs types and bindings; `enumerations.rs`
+//!   declares enumerations, their fixed underlying types and enumerators;
+//!   `inference.rs` types C23 `auto` and GNU `__auto_type` objects from their
+//!   initializers; `expressions.rs` and `expressions/` type expressions and
+//!   conversions; `initializers.rs` walks subobjects; `statements.rs` checks
+//!   jumps and returns; `functions.rs` checks definitions and completes the
+//!   translation unit; `emission.rs` models which code Clang's code generation
+//!   skips in folded switches and after calls that do not return.
 //! - Retained facts: `facts/` records lexical/VM/block-expression regions and
 //!   resolved destinations on the same work stack, then finalizes compact
 //!   transitions using iterative heavy-light indexing. It also retains
@@ -73,6 +74,7 @@ mod state;
 mod cl_warnings;
 mod declarations;
 mod emission;
+mod enumerations;
 mod expressions;
 mod facts;
 mod format;
@@ -141,7 +143,6 @@ pub(crate) use decimal::{
     decimal_constant,
     decimal_float_bits,
 };
-use declarations::compatible_enum_type;
 pub(crate) use errors::{
     ClErrorCode,
     EditText,
@@ -437,13 +438,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             | Work::DiscardType => {
                 _ = self.values.pop();
             },
-            | Work::EnumUnderlying(tag) => {
-                if let Some(ty) = self.values.pop()
-                    && self.types.tags[tag].underlying.get().is_none()
-                {
-                    self.types.tags[tag].underlying.set(Some(ty.unqualified()));
-                }
-            },
+            | Work::EnumUnderlying(tag, apply, source) => self.enum_underlying(tag, apply, source),
             | Work::BitIntWidth(width, signed, source, errors_before) =>
                 self.bit_int_width(width, signed, source, errors_before),
             | Work::UnknownType(reason) => {
@@ -489,6 +484,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 self.implicit_declaration_defaults(d);
                 self.work
                     .push(Work::DeclarationBase(d, self.types.runtime_bounds.len()));
+                if d.init_declarators.is_empty() {
+                    self.bare_enum_declaration(d.declaration_specifiers);
+                }
                 self.spec(d.declaration_specifiers, d.init_declarators.is_empty());
             },
             | Work::DeclarationBase(d, bound_start) => {
@@ -1833,188 +1831,14 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         anonymous: false,
                         packed,
                         explicit_alignment,
+                        placed_alignment: 0,
                     },
                 );
             },
-            | Work::EnumMembers(tag, list, index, previous) => {
-                if let Some(item) = list.as_slice().get(index) {
-                    self.check_extension_chain(item.attributes);
-                    self.work.push(Work::EnumeratorDone(
-                        tag,
-                        list,
-                        index,
-                        self.semantic_errors,
-                        index != 0 && previous.is_none() && item.expression.is_none(),
-                    ));
-                    if let Some(expression) = item.expression {
-                        self.work.push(Work::Eval(expression.expression()));
-                        self.constant_expression(
-                            expression.expression(),
-                            exceptional_constants::ConstantSite::Enumerator(item.name.name),
-                        );
-                    } else {
-                        self.integers.push(
-                            previous
-                                .and_then(|value| Integer { bits: 64, ..value }.increment())
-                                .or_else(|| (index == 0).then_some(Integer::int(0))),
-                        );
-                    }
-                } else {
-                    _ = self.defining.remove(&tag);
-                    let range = self.enum_ranges.remove(&tag).unwrap_or((0, 0));
-                    let tag = self.types.tags[tag];
-                    tag.complete.set(true);
-                    if !tag.tainted.get() {
-                        let compatible =
-                            compatible_enum_type(range, &self.types.target, tag.packed.get());
-                        tag.compatible.set(compatible);
-                        tag.layout
-                            .set(self.types.target.scalar(compatible).map(|layout| Layout {
-                                align: layout.align.max(u64::from(tag.alignment.get())),
-                                ..layout
-                            }));
-                    }
-                }
-            },
-            | Work::EnumeratorDone(tag, list, index, errors_before, invalid_implicit) => {
-                let mut value = self.integers.pop().flatten();
-                let item = list.as_slice()[index];
-                // The enum ABI still selects a standard integer type, at most
-                // 64 bits. Do not truncate a full-width unsigned value here.
-                // C99: implementation-defined §6.7.2.2p4, p. 105; PDF p. 117.
-                if self.types.target.fixed_enum_type.is_none()
-                    && value.is_some_and(|v| {
-                        v.to_i128()
-                            .is_none_or(|n| n < i128::from(i64::MIN) || n > i128::from(u64::MAX))
-                    })
-                {
-                    self.error(
-                        SemanticErrorKind::EnumeratorRange,
-                        item.source_vectors,
-                        Some(item.name.name),
-                        None,
-                    );
-                    self.types.tags[tag].tainted.set(true);
-                    value = None;
-                }
-                if let Some(v) = value
-                    && v.bits == 128
-                    && v.to_i128().is_some_and(|n| i32::try_from(n).is_err())
-                {
-                    value = Some(
-                        v.cast(
-                            64,
-                            v.to_i128()
-                                .is_some_and(|n| n < 0 || (v.signed && n <= i128::from(i64::MAX))),
-                        ),
-                    );
-                }
-                if value.is_none()
-                    && self.semantic_errors == errors_before
-                    && !invalid_implicit
-                    && !item
-                        .expression
-                        .is_some_and(|e| self.unanalyzed_constant(e.expression()))
-                {
-                    // An implicit value past the previous one that no
-                    // 64-bit type holds has no integer type at all.
-                    self.error(
-                        if item.expression.is_none() {
-                            SemanticErrorKind::EnumeratorRange
-                        } else {
-                            SemanticErrorKind::InvalidConstant
-                        },
-                        item.source_vectors,
-                        Some(item.name.name),
-                        None,
-                    );
-                }
-                // C99 §6.7.2.2p2 requires int values; GCC and Clang accept
-                // wider ones, which C23 adopts.
-                let wide =
-                    value.is_some_and(|v| v.to_i128().is_none_or(|n| i32::try_from(n).is_err()));
-                if wide && !self.tainted && !self.types.tags[tag].tainted.get() {
-                    self.report_extension(
-                        crate::configuration::Feature::WideEnumerators,
-                        "enumerator value outside the range of int",
-                        item.source_vectors,
-                    );
-                }
-                if let Some(v) = value
-                    && !self.types.tags[tag].tainted.get()
-                {
-                    let (low, high) = self
-                        .enum_ranges
-                        .get(&tag)
-                        .copied()
-                        .unwrap_or((v.value, v.value));
-                    let (low, high) = (low.min(v.value), high.max(v.value));
-                    if low < 0
-                        && high > i128::from(i64::MAX)
-                        && self.types.target.fixed_enum_type.is_none()
-                    {
-                        self.error(
-                            SemanticErrorKind::EnumeratorRange,
-                            item.name.source_vectors,
-                            Some(item.name.name),
-                            None,
-                        );
-                        self.types.tags[tag].tainted.set(true);
-                    } else {
-                        _ = self.enum_ranges.insert(tag, (low, high));
-                    }
-                }
-                if value.is_none() {
-                    self.types.tags[tag].tainted.set(true);
-                }
-                let opaque = self.types.tags[tag].tainted.get();
-                let (ty, retained) = match value {
-                    | _ if opaque => (self.types.unknown(), None),
-                    | Some(v) if self.types.target.fixed_enum_type.is_some() =>
-                        (self.types.scalar(Scalar::Int), Some(v.cast(32, true))),
-                    | Some(v) if wide => (
-                        self.types.scalar(match (v.bits, v.signed) {
-                            | (64, true) => self.types.target.intmax_t,
-                            | (64, false) => self.types.target.uintmax_t,
-                            | _ => Scalar::UnsignedInt,
-                        }),
-                        Some(v),
-                    ),
-                    | _ => (
-                        self.types.scalar(Scalar::Int),
-                        value.map(|v| Integer::int(v.value)),
-                    ),
-                };
-                if self.context.configuration.debug_info().is_some()
-                    && let Some(value) = retained.and_then(Integer::to_i128)
-                {
-                    self.enumerators.push(RetainedEnumerator {
-                        tag,
-                        name: item.name.name,
-                        value,
-                    });
-                }
-                self.bind(
-                    item.name,
-                    ty,
-                    BindingKind::Enumerator,
-                    Linkage::None,
-                    Duration::None,
-                    retained,
-                );
-                let unused = self.attribute_chain_exempts(item.attributes);
-                self.note_enumerator(tag, item.name, retained, unused);
-                self.work.push(Work::EnumMembers(
-                    tag,
-                    list,
-                    index + 1,
-                    if self.types.target.fixed_enum_type.is_some() {
-                        retained
-                    } else {
-                        value
-                    },
-                ));
-            },
+            | Work::EnumMembers(tag, list, index, previous) =>
+                self.enum_member(tag, list, index, previous),
+            | Work::EnumeratorDone(tag, list, index, errors_before, invalid_implicit) =>
+                self.enumerator_done(tag, list, index, errors_before, invalid_implicit),
             | Work::Eval(expression) => self.evaluate(expression),
             | Work::Unary(op, source, ty) => {
                 let value = self.integers.pop().flatten();
@@ -2117,7 +1941,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             | Work::CastDone(ty, _source) => {
                 let value = self.integers.pop().flatten();
                 let result = value.zip(self.integer_type(ty)).map(|(v, (bits, signed))| {
-                    if matches!(self.types.nodes[ty.index], TypeKind::Scalar(Scalar::Bool)) {
+                    if self.converts_as_bool(ty) {
                         Integer {
                             value:  i128::from(!v.is_zero()),
                             bits:   1,
@@ -2287,9 +2111,9 @@ enum Work<'tu, 's> {
     RuntimeBound(bool),
     OldSignature(&'tu FunctionDefinition<'tu>),
     DiscardType,
-    /// Retains the type on top of the stack as the fixed underlying type
-    /// of the enumeration tag.
-    EnumUnderlying(usize),
+    /// Takes the type on top of the stack as the fixed underlying type of
+    /// the enumeration tag, when the flag says to, written at the source.
+    EnumUnderlying(usize, bool, SourceVectors),
     VectorAttributes(Option<&'tu SpecifierExtension<'tu>>, vectors::AttributeSite),
     VectorAttributesDone(Option<&'tu SpecifierExtension<'tu>>, vectors::AttributeSite),
     VectorDeclaratorAttributes(ArenaList<'tu, DirectDeclarator<'tu>>),
@@ -2636,6 +2460,13 @@ struct Analyzer<'a, 'tu, 's> {
     tag_redefinitions:        ArenaMap<'s, usize, (usize, SourceVectors, SourceVectors)>,
     /// Least and greatest enumerator values of an open enumeration.
     enum_ranges:              ArenaMap<'s, usize, (i128, i128)>,
+    /// Enumeration constants a definition again declares again, while its
+    /// list is open, with that definition's tag and their own type.
+    redeclared_enumerators:   ArenaMap<'s, usize, (usize, TypeId)>,
+    /// Enumerations whose fixed underlying type is being analyzed.
+    pending_underlying:       ArenaMap<'s, usize, ()>,
+    /// The enumerators of an open enumeration, in declaration order.
+    enum_members:             ArenaMap<'s, usize, ArenaVec<'s, enumerations::OpenEnumerator>>,
     /// Inferred declarations whose initializers are being analyzed,
     /// innermost last.
     inferences:               ArenaVec<'s, inference::Inference>,
