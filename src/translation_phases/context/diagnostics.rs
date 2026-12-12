@@ -145,6 +145,7 @@ impl<'tu> Context<'tu> {
     pub(crate) fn pop_pending_error(&mut self) -> Option<TranslationError<'tu>> {
         loop {
             let error = self.pending_errors.pop_front()?;
+            self.queue_edits += 1;
             self.relocated_errors = self.relocated_errors.saturating_sub(1);
             self.recorded_errors = self.recorded_errors.saturating_sub(1);
             if error.is_suppressed() {
@@ -233,6 +234,7 @@ impl<'tu> Context<'tu> {
     /// as the header delimiter, even though phase 3 lexed it as an escape.
     pub(crate) fn withdraw_quoted_header_lexer_error(&mut self, source: &SourceVector) {
         self.record_readings();
+        self.queue_edits += 1;
         self.pending_errors.retain(|error| {
             !matches!(error.unclassified(), TranslationError::PreprocessorTokenizining(error) if error.is_unclosed_header_string_at(source))
         });
@@ -248,17 +250,34 @@ impl<'tu> Context<'tu> {
     /// Withdrawn and suppressed diagnostics do not count, so the result can
     /// fall when a phase withdraws one. Code generation must not start while
     /// it is nonzero.
+    /// Semantic analysis asks after each function under Clang's rules, so
+    /// the count resumes where the last one stopped while the queue has
+    /// only grown since ([`ErrorTally`]); recounting every warning each
+    /// time cost the product of functions and warnings.
     /// C99: §5.1.1.3 paragraph 1, p. 11; PDF p. 23.
     pub(crate) fn error_count(&self) -> usize {
-        self.drained_errors
+        let tally = self.error_tally.get();
+        let (start, counted) =
+            if tally.edits == self.queue_edits && tally.counted <= self.pending_errors.len() {
+                (tally.counted, tally.errors)
+            } else {
+                (0, 0)
+            };
+        let errors = counted
             + self
                 .pending_errors
-                .iter()
+                .iter_from(start)
                 .filter(|error| {
                     !error.is_suppressed()
                         && error.configured_severity(self) == ErrorSeverity::Error
                 })
-                .count()
+                .count();
+        self.error_tally.set(ErrorTally {
+            edits: self.queue_edits,
+            counted: self.pending_errors.len(),
+            errors,
+        });
+        self.drained_errors + errors
     }
 
     /// Where the first queued error that is an error by default, rather than
@@ -366,6 +385,7 @@ impl<'tu> Context<'tu> {
     pub(crate) fn suppress_extension(&mut self, marker: &std::cell::Cell<bool>) {
         if !marker.replace(true) {
             self.suppressed_errors += 1;
+            self.queue_edits += 1;
         }
     }
 
@@ -400,6 +420,7 @@ impl<'tu> Context<'tu> {
         self.record_readings();
         self.relocated_errors = self.relocated_errors.min(keep);
         self.recorded_errors = keep;
+        self.queue_edits += 1;
         self.pending_errors.split_off(keep)
     }
 
@@ -434,4 +455,15 @@ impl<'tu> Context<'tu> {
             .get(&(core::ptr::from_ref(statement) as usize))
             .copied()
     }
+}
+
+/// How many of the first `counted` pending errors are errors, as
+/// [`Context::error_count`] last counted them while `Context::queue_edits`
+/// was `edits`. Appending to the queue leaves it valid; everything that
+/// removes a queued diagnostic or suppresses one moves `queue_edits`.
+#[derive(Clone, Copy, Default)]
+pub(super) struct ErrorTally {
+    edits:   u64,
+    counted: usize,
+    errors:  usize,
 }

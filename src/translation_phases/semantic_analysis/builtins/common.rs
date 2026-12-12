@@ -40,6 +40,7 @@ use crate::{
             TagKind,
             TypeId,
             TypeKind,
+            constants::Binary128Value,
             integer::Integer,
         },
     },
@@ -754,11 +755,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// floating operand converts to the parameter type first (§6.3.1.4p1).
     /// The most negative value overflows: GCC folds it to itself
     /// ("overflow in constant expression") and no longer takes the call
-    /// for an integer constant expression; Clang does not fold it. The
-    /// ordinary names stay calls of the library function.
+    /// for an integer constant expression; Clang does not fold it.
+    /// `__builtin_fabs`, `__builtin_fabsf` and `__builtin_fabsl` fold the
+    /// same way ([`Self::fold_floating_absolute_value`]). The ordinary
+    /// names stay calls of the library function: Clang never folds them,
+    /// and GCC folds them only with a `-Wpedantic` warning.
     /// C99: §7.20.6.1, p. 319; PDF p. 331; §7.8.2.1, p. 199; PDF p. 211.
     pub(in crate::translation_phases::semantic_analysis) fn fold_absolute_value(
-        &self,
+        &mut self,
         info: &mut ExpressionInfo<'tu>,
         callee: &'tu Expression<'tu>,
         arguments: &[&'tu Expression<'tu>],
@@ -771,14 +775,23 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let super::super::BindingOrigin::Intrinsic(id) = data.origin else {
             return;
         };
+        if self.context.string_cache.at(data.name.name) != id.descriptor().spelling {
+            return;
+        }
+        if matches!(
+            id,
+            BuiltinId::LibraryFabs | BuiltinId::LibraryFabsf | BuiltinId::LibraryFabsl
+        ) {
+            self.fold_floating_absolute_value(info, arguments);
+            return;
+        }
         if !matches!(
             id,
             BuiltinId::LibraryAbs
                 | BuiltinId::LibraryLabs
                 | BuiltinId::LibraryLlabs
                 | BuiltinId::LibraryImaxabs
-        ) || self.context.string_cache.at(data.name.name) != id.descriptor().spelling
-        {
+        ) {
             return;
         }
         let ([argument], Some((bits, true))) = (arguments, self.integer_type(info.ty)) else {
@@ -805,6 +818,43 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
         info.integer = Some(Integer::int(value.wrapping_abs()).cast(bits, true));
         info.ice = operand.ice && !overflow;
+        info.constant = ConstantClass::Arithmetic;
+    }
+
+    /// Folds `__builtin_fabs`, `__builtin_fabsf` or `__builtin_fabsl` of an
+    /// arithmetic constant, as GCC and Clang do in a static initializer:
+    /// the operand converted to the parameter type as a cast converts it
+    /// (`fold_conversion`: narrowed from a wider format, a complex operand's
+    /// real part, a decimal one by libgcc's rules), then its sign cleared,
+    /// which is exact in every rounding mode. As for the binary128 forms in
+    /// `floating_builtin`, the call is no integer constant expression.
+    /// C99: §7.12.7.2, p. 228; PDF p. 240; §6.5.2.2 paragraph 7, p. 72;
+    /// PDF p. 84 (the argument converted as if by assignment).
+    fn fold_floating_absolute_value(
+        &mut self,
+        info: &mut ExpressionInfo<'tu>,
+        arguments: &[&'tu Expression<'tu>],
+    ) {
+        let [argument] = arguments else {
+            return;
+        };
+        let operand = self.expression_info(argument);
+        if operand.constant != ConstantClass::Arithmetic {
+            return;
+        }
+        let mut converted = Self::expression_result(argument, info.ty);
+        self.fold_conversion(&mut converted, info.ty, operand);
+        if converted.constant != ConstantClass::Arithmetic || converted.unfolded_binary128 {
+            return;
+        }
+        if let Some(value) = converted.binary128() {
+            info.set_binary128(Some(Binary128Value::real(value.real.with_sign(false))));
+        } else if let Some(value) = converted.floating() {
+            info.set_floating(Some(Floating::real(value.real.with_sign(false))));
+        } else {
+            return;
+        }
+        info.ice = false;
         info.constant = ConstantClass::Arithmetic;
     }
 

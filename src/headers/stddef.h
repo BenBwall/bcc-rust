@@ -3,13 +3,14 @@
    __need_ macro defined it provides only the requested subset, the protocol
    C library headers such as glibc's use; otherwise it provides everything.
    Each type has the conventional guard, so a C library's own definition is
-   kept. Only Clang's header knows __need_unreachable: GCC's ignores it and
-   leaves it defined. */
+   kept. Only Clang's header knows __need_unreachable and __need_nullptr_t:
+   GCC's ignores them and leaves them defined. */
 #if !defined(__need_ptrdiff_t) && !defined(__need_size_t) &&                  \
     !defined(__need_rsize_t) && !defined(__need_wchar_t) &&                   \
     !defined(__need_NULL) && !defined(__need_max_align_t) &&                   \
     !defined(__need_offsetof) && !defined(__need_wint_t) &&                    \
-    (!defined(__need_unreachable) || !defined(__clang__))
+    (!defined(__need_unreachable) || !defined(__clang__)) &&                   \
+    (!defined(__need_nullptr_t) || !defined(__clang__))
 #define __need_ptrdiff_t
 #define __need_size_t
 #ifdef __STDC_WANT_LIB_EXT1__
@@ -28,11 +29,12 @@
 #endif
 #endif
 #define __need_offsetof
-/* C23 §7.21.1 (p. 315; PDF p. 328): GCC defines it after C17, Clang from
-   C23. */
+/* C23 §7.21.1 (p. 315; PDF p. 328) and §7.21p3 (p. 314; PDF p. 327): GCC
+   defines unreachable and nullptr_t after C17, Clang from C23. */
 #ifdef __STDC_VERSION__
 #if __STDC_VERSION__ > 201710L
 #define __BCC_NEED_UNREACHABLE
+#define __BCC_NEED_NULLPTR_T
 #endif
 #endif
 #define __BCC_STDDEF_H
@@ -105,6 +107,27 @@ typedef __WINT_TYPE__ wint_t;
 #if defined(__need_unreachable) && defined(__clang__)
 #define __BCC_NEED_UNREACHABLE
 #undef __need_unreachable
+#endif
+/* Clang's header takes a request in any mode (setting its guard) and
+   defines the type only from C23. Each guard is the header's own: Clang's
+   _NULLPTR_T and GCC's _GCC_NULLPTR_T. */
+#if defined(__need_nullptr_t) && defined(__clang__)
+#define __BCC_NEED_NULLPTR_T
+#undef __need_nullptr_t
+#endif
+#ifdef __BCC_NEED_NULLPTR_T
+#ifdef __clang__
+#ifndef _NULLPTR_T
+#define _NULLPTR_T
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ > 201710L
+typedef __typeof__(nullptr) nullptr_t;
+#endif
+#endif
+#elif !defined(_GCC_NULLPTR_T)
+#define _GCC_NULLPTR_T
+typedef __typeof__(nullptr) nullptr_t;
+#endif
+#undef __BCC_NEED_NULLPTR_T
 #endif
 /* As each compiler spells it; a definition made first is kept, as in
    Clang. */

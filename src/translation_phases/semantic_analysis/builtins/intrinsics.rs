@@ -51,7 +51,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 } else {
                     self.convert_vector_builtin(e, b)
                 },
-            | R::Offsetof => return self.type_offsetof(e, b),
+            | R::Offsetof => {
+                let info = self.type_offsetof(e, b);
+                // GNU: a record its type name defines is laid out before the
+                // statement, as for a constant `sizeof` (`bound_sites.rs`).
+                self.unevaluated_layouts(std::ptr::from_ref(e).addr());
+                return info;
+            },
             | _ => {},
         }
         if b.recovered {

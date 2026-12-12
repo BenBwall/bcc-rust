@@ -9,10 +9,12 @@ use super::{
     BindingKind,
     BoundEvaluationSite,
     ExtendedType,
+    LayoutRefusal,
     RecordLayouts,
     SyntaxOperand,
     TypeId,
     TypeKind,
+    TypeName,
     TypeSpecifiers,
 };
 use crate::{
@@ -201,8 +203,21 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// enclosing declaration or definition would evaluate: the site that
     /// wrote them evaluates them itself ([`Self::with_member_bounds`]).
     /// GNU extension: GCC manual, "Variable Length".
+    ///
+    /// In an operand code generation omits, that site never runs, so the
+    /// records wait for the statement around it instead, which GCC lays
+    /// out all the same: a cast, a compound literal or a `sizeof` of
+    /// variable size in `0 && ...` ([`Self::unevaluated_layouts`]).
     pub(super) fn claim_member_bounds(&mut self, start: usize) {
         let first = self.member_bounds.partition_point(|&bound| bound < start);
+        if self.functions.elided {
+            for index in first..self.member_bounds.len() {
+                let bound = self.member_bounds[index];
+                if self.layouts.members.remove(&bound).is_some() {
+                    self.layouts.pending.push(bound);
+                }
+            }
+        }
         self.member_bounds.truncate(first);
     }
 
@@ -297,32 +312,35 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
 /// GNU extension: GCC manual, "Variable Length".
 pub(super) struct UnevaluatedLayouts<'tu, 's> {
     /// The runtime bounds written in a record's member list.
-    members:            ArenaMap<'s, usize, ()>,
+    members: ArenaMap<'s, usize, ()>,
     /// Where the runtime bounds of a `sizeof`, `_Alignof` or `typeof`
     /// operand begin, by the address of its syntax.
-    starts:             ArenaMap<'s, usize, usize>,
+    starts: ArenaMap<'s, usize, usize>,
     /// Member bounds no evaluation reaches, waiting for the statement or
     /// declaration around them.
-    pending:            ArenaVec<'s, usize>,
+    pending: ArenaVec<'s, usize>,
     /// The statements and declarations being analyzed: the address of each,
-    /// where its part of `pending` begins, and how many bindings there were
-    /// when it began.
-    targets:            ArenaVec<'s, (usize, usize, usize)>,
+    /// where its part of `pending` begins, how many bindings there were
+    /// when it began, and what it refuses to lay out.
+    targets: ArenaVec<'s, (usize, usize, usize, Option<LayoutRefusal>)>,
+    /// The declarations that begin `for` statements, by address.
+    pub(super) for_declarations: ArenaMap<'s, usize, ()>,
     /// `pending`'s length where each function definition being typed began:
     /// its parameters' records are laid out on entry.
-    definitions:        ArenaVec<'s, usize>,
+    definitions: ArenaVec<'s, usize>,
     pub(super) hoisted: ArenaMap<'tu, usize, RecordLayouts<'tu>>,
 }
 
 impl<'tu, 's> UnevaluatedLayouts<'tu, 's> {
     pub(super) fn new(tu: &'tu Bump, scratch: &'s Bump) -> Self {
         Self {
-            members:     ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, scratch),
-            starts:      ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, scratch),
-            pending:     ArenaVec::new_in(scratch),
-            targets:     ArenaVec::new_in(scratch),
-            definitions: ArenaVec::new_in(scratch),
-            hoisted:     ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, tu),
+            members:          ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, scratch),
+            starts:           ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, scratch),
+            pending:          ArenaVec::new_in(scratch),
+            targets:          ArenaVec::new_in(scratch),
+            for_declarations: ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, scratch),
+            definitions:      ArenaVec::new_in(scratch),
+            hoisted:          ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, tu),
         }
     }
 }
@@ -338,13 +356,21 @@ impl Analyzer<'_, '_, '_> {
     }
 
     /// The operand at `syntax` is not evaluated: the member bounds of the
-    /// records defined in it wait for the statement around it.
+    /// records defined in it wait for the statement around it, also inside
+    /// an operand code generation omits (`0 && ...`, an arm
+    /// `__builtin_choose_expr` does not select), as GCC lays them out
+    /// ([`Self::end_layout_target`] lowers them there).
+    ///
+    /// A bound is queued once, for the innermost such operand: a record in
+    /// a statement expression inside `sizeof` waits for that statement,
+    /// which never runs, not for the one around the `sizeof`, as GCC adds
+    /// the layout to the innermost statement list.
     pub(super) fn unevaluated_layouts(&mut self, syntax: usize) {
         let Some(&start) = self.layouts.starts.get(&syntax) else {
             return;
         };
         for index in start..self.types.runtime_bounds.len() {
-            if self.layouts.members.contains_key(&index) {
+            if self.layouts.members.remove(&index).is_some() {
                 self.layouts.pending.push(index);
             }
         }
@@ -362,6 +388,7 @@ impl Analyzer<'_, '_, '_> {
         for index in first..self.member_bounds.len() {
             let bound = self.member_bounds[index];
             if bound < bound_start {
+                _ = self.layouts.members.remove(&bound);
                 self.layouts.pending.push(bound);
             }
         }
@@ -381,20 +408,45 @@ impl Analyzer<'_, '_, '_> {
     }
 
     /// The statement or declaration at `syntax` (its address) begins; it
-    /// takes the layouts no evaluation inside it reaches.
-    pub(super) fn begin_layout_target(&mut self, syntax: usize) {
-        self.layouts
-            .targets
-            .push((syntax, self.layouts.pending.len(), self.bindings.len()));
+    /// takes the layouts no evaluation inside it reaches, unless GCC lays
+    /// them out at a point inside it, where bcc refuses them (`refusal`).
+    pub(super) fn begin_layout_target(&mut self, syntax: usize, refusal: Option<LayoutRefusal>) {
+        let refusal = refusal.or_else(|| {
+            self.layouts
+                .for_declarations
+                .contains_key(&syntax)
+                .then_some(LayoutRefusal::ForStatement)
+        });
+        self.layouts.targets.push((
+            syntax,
+            self.layouts.pending.len(),
+            self.bindings.len(),
+            refusal,
+        ));
         self.work.push(super::Work::EndLayoutTarget);
     }
 
+    /// A statement expression's body begins writing runtime bounds at
+    /// `start`; [`Self::end_statement_expression_layouts`] keeps them
+    /// inside it.
+    pub(super) fn end_statement_expression_layouts(&mut self, start: usize) {
+        // Its own statements laid out what they define; nothing in it is
+        // laid out for a statement around it, as GCC adds those layouts to
+        // the statement expression's own statement list.
+        for index in start..self.types.runtime_bounds.len() {
+            _ = self.layouts.members.remove(&index);
+        }
+    }
+
     /// Retains the layouts the statement or declaration that ends runs
-    /// before itself. A bound that reads a parameter of a prototype written
-    /// in it has no value there (GCC reads an indeterminate one), so the
-    /// statement is refused by name instead.
+    /// before itself. Where bcc cannot run a bound when and as often as GCC
+    /// does, the statement is refused by name instead ([`LayoutRefusal`]):
+    /// a bound reading a prototype's parameter or an object declared in the
+    /// statement, which has no value before it; one running a statement
+    /// expression; and in an omitted operand one evaluating a type of
+    /// variable size, whose bounds lowering would run there too.
     pub(super) fn end_layout_target(&mut self) {
-        let Some((syntax, start, bindings)) = self.layouts.targets.pop() else {
+        let Some((syntax, start, bindings, refusal)) = self.layouts.targets.pop() else {
             return;
         };
         if self.layouts.pending.len() <= start {
@@ -405,18 +457,52 @@ impl Analyzer<'_, '_, '_> {
         self.layouts.pending.truncate(start);
         bounds.sort_unstable();
         bounds.dedup();
+        if let Some(reason) = refusal {
+            let at = self.types.runtime_bounds[bounds[0]].source_vectors;
+            _ = self
+                .layouts
+                .hoisted
+                .insert(syntax, RecordLayouts::Refused(at, reason));
+            return;
+        }
         let mut work = ArenaVec::new_in(self.scratch);
         let mut names = ArenaVec::new_in(self.scratch);
         for &bound in &bounds {
-            work.push(self.types.runtime_bounds[bound]);
+            let root = self.types.runtime_bounds[bound];
+            work.push((root, self.expression_info(root).elided));
         }
-        while let Some(expression) = work.pop() {
+        while let Some((expression, omitted)) = work.pop() {
+            let refused = |reason| RecordLayouts::Refused(expression.source_vectors, reason);
+            // Its statements belong to the operand that holds them.
+            if matches!(expression.kind, ExpressionType::StatementExpression(_)) {
+                _ = self
+                    .layouts
+                    .hoisted
+                    .insert(syntax, refused(LayoutRefusal::StatementExpression));
+                return;
+            }
+            if omitted && self.variable_type_operand(expression) {
+                _ = self
+                    .layouts
+                    .hoisted
+                    .insert(syntax, refused(LayoutRefusal::OmittedVariableType));
+                return;
+            }
+            // A bound typed in an operand code generation omits runs here.
+            if let Some(&index) = self
+                .expression_indices
+                .get(&std::ptr::from_ref(expression).addr())
+            {
+                self.expressions[index].elided = false;
+            }
             if let Some(binding) = self.expression_info(expression).binding {
-                if binding >= bindings && self.bindings[binding].kind == BindingKind::Parameter {
-                    _ = self
-                        .layouts
-                        .hoisted
-                        .insert(syntax, RecordLayouts::Refused(expression.source_vectors));
+                if binding >= bindings {
+                    let reason = if self.bindings[binding].kind == BindingKind::Parameter {
+                        LayoutRefusal::PrototypeParameter
+                    } else {
+                        LayoutRefusal::SameStatementObject
+                    };
+                    _ = self.layouts.hoisted.insert(syntax, refused(reason));
                     return;
                 }
                 if let ExpressionType::Identifier(name) = expression.kind {
@@ -424,7 +510,7 @@ impl Analyzer<'_, '_, '_> {
                 }
             }
             super::emission::labels::expression_children(self.scratch, expression, |child| {
-                work.push(child);
+                work.push((child, omitted));
             });
         }
         // What the bounds name is used where they now run, not only in the
@@ -438,5 +524,29 @@ impl Analyzer<'_, '_, '_> {
             .layouts
             .hoisted
             .insert(syntax, RecordLayouts::Evaluate(bounds));
+    }
+
+    /// Whether `expression` has a type name operand of variably modified
+    /// type, whose bounds lowering evaluates with the expression: a cast,
+    /// a compound literal, `sizeof`, `_Alignof`, `_Countof`, a builtin's
+    /// type operand. C99: §6.7.5.2 paragraph 5, p. 117; PDF p. 129.
+    fn variable_type_operand(&self, expression: &Expression<'_>) -> bool {
+        let variable = |name: &TypeName<'_>| {
+            self.resolved_type_names
+                .get(&super::type_name_identity(name))
+                .is_some_and(|&ty| self.types.variably_modified(ty))
+        };
+        match expression.kind {
+            | ExpressionType::Cast { target_type, .. } => variable(target_type),
+            | ExpressionType::CompoundLiteral { type_name, .. }
+            | ExpressionType::SizeofType(type_name)
+            | ExpressionType::AlignofType(type_name)
+            | ExpressionType::Countof(SyntaxOperand::Type(type_name)) => variable(type_name),
+            | ExpressionType::Builtin(b) => b
+                .operands
+                .iter()
+                .any(|operand| matches!(operand, SyntaxOperand::Type(name) if variable(name))),
+            | _ => false,
+        }
     }
 }

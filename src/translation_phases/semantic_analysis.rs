@@ -178,6 +178,7 @@ pub(crate) use results::{
     EntityReference,
     FlexibleArray,
     FunctionRecord,
+    LayoutRefusal,
     Linkage,
     RecordLayouts,
     RetainedEnumerator,
@@ -466,7 +467,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     return;
                 }
                 self.taint(d.recovered);
-                self.begin_layout_target(std::ptr::from_ref(d).addr());
+                // GCC lays out a record between the declarators.
+                let several =
+                    (d.init_declarators.len() > 1).then_some(LayoutRefusal::SeveralDeclarators);
+                self.begin_layout_target(std::ptr::from_ref(d).addr(), several);
                 self.enter_extension_declaration(d.declaration_specifiers);
                 self.validate_declaration_list_item(d);
                 self.report_empty_declaration(d);
@@ -917,6 +921,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             },
             | Work::TypeofDone(syntax) => self.finish_typeof(syntax),
             | Work::EndLayoutTarget => self.end_layout_target(),
+            | Work::EndStatementExpressionLayouts(start) =>
+                self.end_statement_expression_layouts(start),
             | Work::VectorAttributes(chain, site) => {
                 self.work.push(Work::VectorAttributesDone(chain, site));
                 self.attribute_chain_operands(chain);
@@ -2375,6 +2381,9 @@ enum Work<'tu, 's> {
     /// The statement or declaration that takes unevaluated record layouts
     /// ends (`bound_sites.rs`).
     EndLayoutTarget,
+    /// A statement expression whose body began writing runtime bounds at
+    /// this index ends (`bound_sites.rs`).
+    EndStatementExpressionLayouts(usize),
 }
 
 struct Analyzer<'a, 'tu, 's> {

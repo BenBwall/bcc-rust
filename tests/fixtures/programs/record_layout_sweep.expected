@@ -1,0 +1,1136 @@
+# name	kind	output (lines joined by |); scripts/record_layout_sweep.py writes it
+argument-alignof-call	gcc	start|bound|end|calls 1
+argument-alignof-local	gcc	start|end|calls 0
+argument-alignof-nested	gcc	start|bound|end|calls 1
+argument-alignof-param	gcc	start|end|calls 0
+argument-alignof-typeof	gcc	start|bound|end|calls 1
+argument-and0-call	gcc	start|bound|end|calls 1
+argument-and0-local	gcc	start|end|calls 0
+argument-and0-nested	refused	
+argument-and0-param	gcc	start|end|calls 0
+argument-and0-typeof	refused	
+argument-cast-call	gcc	start|bound|end|calls 1
+argument-cast-local	gcc	start|end|calls 0
+argument-cast-nested	gcc	start|bound|end|calls 1
+argument-cast-param	gcc	start|end|calls 0
+argument-cast-typeof	gcc	start|bound|end|calls 1
+argument-choose-call	gcc	start|bound|end|calls 1
+argument-choose-local	gcc	start|end|calls 0
+argument-choose-nested	refused	
+argument-choose-param	gcc	start|end|calls 0
+argument-choose-typeof	refused	
+argument-compound-call	gcc	start|bound|end|calls 1
+argument-compound-local	gcc	start|end|calls 0
+argument-compound-nested	gcc	start|bound|end|calls 1
+argument-compound-param	gcc	start|end|calls 0
+argument-compound-typeof	gcc	start|bound|end|calls 1
+argument-cond_else-call	gcc	start|bound|end|calls 1
+argument-cond_else-local	gcc	start|end|calls 0
+argument-cond_else-nested	gcc	start|bound|end|calls 1
+argument-cond_else-param	gcc	start|end|calls 0
+argument-cond_else-typeof	gcc	start|bound|end|calls 1
+argument-cond_then-call	gcc	start|bound|end|calls 1
+argument-cond_then-local	gcc	start|end|calls 0
+argument-cond_then-nested	gcc	start|bound|end|calls 1
+argument-cond_then-param	gcc	start|end|calls 0
+argument-cond_then-typeof	gcc	start|bound|end|calls 1
+argument-constant_p-call	documented	start|end|calls 0
+argument-constant_p-local	gcc	start|end|calls 0
+argument-constant_p-nested	documented	start|end|calls 0
+argument-constant_p-param	gcc	start|end|calls 0
+argument-constant_p-typeof	documented	start|end|calls 0
+argument-evaluated-call	gcc	start|bound|end|calls 1
+argument-evaluated-local	gcc	start|end|calls 0
+argument-evaluated-nested	gcc	start|bound|end|calls 1
+argument-evaluated-param	gcc	start|end|calls 0
+argument-evaluated-typeof	gcc	start|bound|end|calls 1
+argument-generic-call	documented	start|end|calls 0
+argument-generic-local	gcc	start|end|calls 0
+argument-generic-nested	documented	start|end|calls 0
+argument-generic-param	gcc	start|end|calls 0
+argument-generic-typeof	documented	start|end|calls 0
+argument-offsetof-call	gcc	start|bound|end|calls 1
+argument-offsetof-local	gcc	start|end|calls 0
+argument-offsetof-nested	gcc	start|bound|end|calls 1
+argument-offsetof-param	gcc	start|end|calls 0
+argument-offsetof-typeof	gcc	start|bound|end|calls 1
+argument-or1-call	gcc	start|bound|end|calls 1
+argument-or1-local	gcc	start|end|calls 0
+argument-or1-nested	refused	
+argument-or1-param	gcc	start|end|calls 0
+argument-or1-typeof	refused	
+argument-sizeof_ptr-call	gcc	start|bound|end|calls 1
+argument-sizeof_ptr-local	gcc	start|end|calls 0
+argument-sizeof_ptr-nested	gcc	start|bound|end|calls 1
+argument-sizeof_ptr-param	gcc	start|end|calls 0
+argument-sizeof_ptr-typeof	gcc	start|bound|end|calls 1
+argument-typeof-call	gcc	start|bound|end|calls 1
+argument-typeof-local	gcc	start|end|calls 0
+argument-typeof-nested	gcc	start|bound|end|calls 1
+argument-typeof-param	gcc	start|end|calls 0
+argument-typeof-typeof	gcc	start|bound|end|calls 1
+case-alignof-call	gcc	start|default|end|calls 0
+case-alignof-local	gcc	start|default|end|calls 0
+case-alignof-nested	gcc	start|default|end|calls 0
+case-alignof-param	gcc	start|default|end|calls 0
+case-alignof-typeof	gcc	start|default|end|calls 0
+case-and0-call	gcc	start|default|end|calls 0
+case-and0-local	gcc	start|default|end|calls 0
+case-and0-nested	gcc	start|default|end|calls 0
+case-and0-param	gcc	start|default|end|calls 0
+case-and0-typeof	gcc	start|default|end|calls 0
+case-cast-call	rejected	
+case-cast-local	rejected	
+case-cast-nested	rejected	
+case-cast-param	rejected	
+case-cast-typeof	rejected	
+case-choose-call	refused	
+case-choose-local	refused	
+case-choose-nested	refused	
+case-choose-param	refused	
+case-choose-typeof	refused	
+case-compound-call	rejected	
+case-compound-local	rejected	
+case-compound-nested	rejected	
+case-compound-param	rejected	
+case-compound-typeof	rejected	
+case-cond_else-call	refused	
+case-cond_else-local	refused	
+case-cond_else-nested	refused	
+case-cond_else-param	refused	
+case-cond_else-typeof	refused	
+case-cond_then-call	refused	
+case-cond_then-local	refused	
+case-cond_then-nested	refused	
+case-cond_then-param	refused	
+case-cond_then-typeof	refused	
+case-constant_p-call	gcc	start|default|end|calls 0
+case-constant_p-local	gcc	start|default|end|calls 0
+case-constant_p-nested	gcc	start|default|end|calls 0
+case-constant_p-param	gcc	start|default|end|calls 0
+case-constant_p-typeof	gcc	start|default|end|calls 0
+case-evaluated-call	rejected	
+case-evaluated-local	rejected	
+case-evaluated-nested	rejected	
+case-evaluated-param	rejected	
+case-evaluated-typeof	rejected	
+case-generic-call	gcc	start|case|default|end|calls 0
+case-generic-local	gcc	start|case|default|end|calls 0
+case-generic-nested	gcc	start|case|default|end|calls 0
+case-generic-param	gcc	start|case|default|end|calls 0
+case-generic-typeof	gcc	start|case|default|end|calls 0
+case-offsetof-call	rejected	
+case-offsetof-local	rejected	
+case-offsetof-nested	rejected	
+case-offsetof-param	rejected	
+case-offsetof-typeof	rejected	
+case-or1-call	gcc	start|default|end|calls 0
+case-or1-local	gcc	start|default|end|calls 0
+case-or1-nested	gcc	start|default|end|calls 0
+case-or1-param	gcc	start|default|end|calls 0
+case-or1-typeof	gcc	start|default|end|calls 0
+case-sizeof_ptr-call	gcc	start|default|end|calls 0
+case-sizeof_ptr-local	gcc	start|default|end|calls 0
+case-sizeof_ptr-nested	gcc	start|default|end|calls 0
+case-sizeof_ptr-param	gcc	start|default|end|calls 0
+case-sizeof_ptr-typeof	gcc	start|default|end|calls 0
+case-typeof-call	gcc	start|default|end|calls 0
+case-typeof-local	gcc	start|default|end|calls 0
+case-typeof-nested	gcc	start|default|end|calls 0
+case-typeof-param	gcc	start|default|end|calls 0
+case-typeof-typeof	gcc	start|default|end|calls 0
+decl_init-alignof-call	gcc	start|bound|end|calls 1
+decl_init-alignof-local	gcc	start|end|calls 0
+decl_init-alignof-nested	gcc	start|bound|end|calls 1
+decl_init-alignof-param	gcc	start|end|calls 0
+decl_init-alignof-typeof	gcc	start|bound|end|calls 1
+decl_init-and0-call	gcc	start|bound|end|calls 1
+decl_init-and0-local	gcc	start|end|calls 0
+decl_init-and0-nested	refused	
+decl_init-and0-param	gcc	start|end|calls 0
+decl_init-and0-typeof	refused	
+decl_init-cast-call	gcc	start|bound|end|calls 1
+decl_init-cast-local	gcc	start|end|calls 0
+decl_init-cast-nested	gcc	start|bound|end|calls 1
+decl_init-cast-param	gcc	start|end|calls 0
+decl_init-cast-typeof	gcc	start|bound|end|calls 1
+decl_init-choose-call	gcc	start|bound|end|calls 1
+decl_init-choose-local	gcc	start|end|calls 0
+decl_init-choose-nested	refused	
+decl_init-choose-param	gcc	start|end|calls 0
+decl_init-choose-typeof	refused	
+decl_init-compound-call	gcc	start|bound|end|calls 1
+decl_init-compound-local	gcc	start|end|calls 0
+decl_init-compound-nested	gcc	start|bound|end|calls 1
+decl_init-compound-param	gcc	start|end|calls 0
+decl_init-compound-typeof	gcc	start|bound|end|calls 1
+decl_init-cond_else-call	gcc	start|bound|end|calls 1
+decl_init-cond_else-local	gcc	start|end|calls 0
+decl_init-cond_else-nested	gcc	start|bound|end|calls 1
+decl_init-cond_else-param	gcc	start|end|calls 0
+decl_init-cond_else-typeof	gcc	start|bound|end|calls 1
+decl_init-cond_then-call	gcc	start|bound|end|calls 1
+decl_init-cond_then-local	gcc	start|end|calls 0
+decl_init-cond_then-nested	gcc	start|bound|end|calls 1
+decl_init-cond_then-param	gcc	start|end|calls 0
+decl_init-cond_then-typeof	gcc	start|bound|end|calls 1
+decl_init-constant_p-call	documented	start|end|calls 0
+decl_init-constant_p-local	gcc	start|end|calls 0
+decl_init-constant_p-nested	documented	start|end|calls 0
+decl_init-constant_p-param	gcc	start|end|calls 0
+decl_init-constant_p-typeof	documented	start|end|calls 0
+decl_init-evaluated-call	gcc	start|bound|end|calls 1
+decl_init-evaluated-local	gcc	start|end|calls 0
+decl_init-evaluated-nested	gcc	start|bound|end|calls 1
+decl_init-evaluated-param	gcc	start|end|calls 0
+decl_init-evaluated-typeof	gcc	start|bound|end|calls 1
+decl_init-generic-call	documented	start|end|calls 0
+decl_init-generic-local	gcc	start|end|calls 0
+decl_init-generic-nested	documented	start|end|calls 0
+decl_init-generic-param	gcc	start|end|calls 0
+decl_init-generic-typeof	documented	start|end|calls 0
+decl_init-offsetof-call	gcc	start|bound|end|calls 1
+decl_init-offsetof-local	gcc	start|end|calls 0
+decl_init-offsetof-nested	gcc	start|bound|end|calls 1
+decl_init-offsetof-param	gcc	start|end|calls 0
+decl_init-offsetof-typeof	gcc	start|bound|end|calls 1
+decl_init-or1-call	gcc	start|bound|end|calls 1
+decl_init-or1-local	gcc	start|end|calls 0
+decl_init-or1-nested	refused	
+decl_init-or1-param	gcc	start|end|calls 0
+decl_init-or1-typeof	refused	
+decl_init-sizeof_ptr-call	gcc	start|bound|end|calls 1
+decl_init-sizeof_ptr-local	gcc	start|end|calls 0
+decl_init-sizeof_ptr-nested	gcc	start|bound|end|calls 1
+decl_init-sizeof_ptr-param	gcc	start|end|calls 0
+decl_init-sizeof_ptr-typeof	gcc	start|bound|end|calls 1
+decl_init-typeof-call	gcc	start|bound|end|calls 1
+decl_init-typeof-local	gcc	start|end|calls 0
+decl_init-typeof-nested	gcc	start|bound|end|calls 1
+decl_init-typeof-param	gcc	start|end|calls 0
+decl_init-typeof-typeof	gcc	start|bound|end|calls 1
+do-alignof-call	gcc	start|bound|body|body|end|calls 1
+do-alignof-local	gcc	start|body|body|end|calls 0
+do-alignof-nested	gcc	start|bound|body|body|end|calls 1
+do-alignof-param	gcc	start|body|body|end|calls 0
+do-alignof-typeof	gcc	start|bound|body|body|end|calls 1
+do-and0-call	gcc	start|bound|body|end|calls 1
+do-and0-local	gcc	start|body|end|calls 0
+do-and0-nested	refused	
+do-and0-param	gcc	start|body|end|calls 0
+do-and0-typeof	refused	
+do-cast-call	documented	start|body|bound|end|calls 1
+do-cast-local	gcc	start|body|end|calls 0
+do-cast-nested	documented	start|body|bound|end|calls 1
+do-cast-param	gcc	start|body|end|calls 0
+do-cast-typeof	documented	start|body|bound|end|calls 1
+do-choose-call	gcc	start|bound|body|body|end|calls 1
+do-choose-local	gcc	start|body|body|end|calls 0
+do-choose-nested	refused	
+do-choose-param	gcc	start|body|body|end|calls 0
+do-choose-typeof	refused	
+do-compound-call	documented	start|body|bound|end|calls 1
+do-compound-local	gcc	start|body|end|calls 0
+do-compound-nested	documented	start|body|bound|end|calls 1
+do-compound-param	gcc	start|body|end|calls 0
+do-compound-typeof	documented	start|body|bound|end|calls 1
+do-cond_else-call	gcc	start|bound|body|body|end|calls 1
+do-cond_else-local	gcc	start|body|body|end|calls 0
+do-cond_else-nested	gcc	start|bound|body|body|end|calls 1
+do-cond_else-param	gcc	start|body|body|end|calls 0
+do-cond_else-typeof	gcc	start|bound|body|body|end|calls 1
+do-cond_then-call	gcc	start|bound|body|body|end|calls 1
+do-cond_then-local	gcc	start|body|body|end|calls 0
+do-cond_then-nested	gcc	start|bound|body|body|end|calls 1
+do-cond_then-param	gcc	start|body|body|end|calls 0
+do-cond_then-typeof	gcc	start|bound|body|body|end|calls 1
+do-constant_p-call	documented	start|body|end|calls 0
+do-constant_p-local	gcc	start|body|end|calls 0
+do-constant_p-nested	documented	start|body|end|calls 0
+do-constant_p-param	gcc	start|body|end|calls 0
+do-constant_p-typeof	documented	start|body|end|calls 0
+do-evaluated-call	documented	start|body|bound|body|end|calls 1
+do-evaluated-local	gcc	start|body|body|end|calls 0
+do-evaluated-nested	documented	start|body|bound|body|end|calls 1
+do-evaluated-param	gcc	start|body|body|end|calls 0
+do-evaluated-typeof	documented	start|body|bound|body|end|calls 1
+do-generic-call	documented	start|body|body|end|calls 0
+do-generic-local	gcc	start|body|body|end|calls 0
+do-generic-nested	documented	start|body|body|end|calls 0
+do-generic-param	gcc	start|body|body|end|calls 0
+do-generic-typeof	documented	start|body|body|end|calls 0
+do-offsetof-call	gcc	start|bound|body|body|end|calls 1
+do-offsetof-local	gcc	start|body|body|end|calls 0
+do-offsetof-nested	gcc	start|bound|body|body|end|calls 1
+do-offsetof-param	gcc	start|body|body|end|calls 0
+do-offsetof-typeof	gcc	start|bound|body|body|end|calls 1
+do-or1-call	gcc	start|bound|body|body|end|calls 1
+do-or1-local	gcc	start|body|body|end|calls 0
+do-or1-nested	refused	
+do-or1-param	gcc	start|body|body|end|calls 0
+do-or1-typeof	refused	
+do-sizeof_ptr-call	gcc	start|bound|body|body|end|calls 1
+do-sizeof_ptr-local	gcc	start|body|body|end|calls 0
+do-sizeof_ptr-nested	gcc	start|bound|body|body|end|calls 1
+do-sizeof_ptr-param	gcc	start|body|body|end|calls 0
+do-sizeof_ptr-typeof	gcc	start|bound|body|body|end|calls 1
+do-typeof-call	gcc	start|bound|body|body|end|calls 1
+do-typeof-local	gcc	start|body|body|end|calls 0
+do-typeof-nested	gcc	start|bound|body|body|end|calls 1
+do-typeof-param	gcc	start|body|body|end|calls 0
+do-typeof-typeof	gcc	start|bound|body|body|end|calls 1
+for_cond-alignof-call	refused	
+for_cond-alignof-local	refused	
+for_cond-alignof-nested	refused	
+for_cond-alignof-param	refused	
+for_cond-alignof-typeof	refused	
+for_cond-and0-call	refused	
+for_cond-and0-local	refused	
+for_cond-and0-nested	refused	
+for_cond-and0-param	refused	
+for_cond-and0-typeof	refused	
+for_cond-cast-call	gcc	start|init|bound|end|calls 1
+for_cond-cast-local	gcc	start|init|end|calls 0
+for_cond-cast-nested	gcc	start|init|bound|end|calls 1
+for_cond-cast-param	gcc	start|init|end|calls 0
+for_cond-cast-typeof	gcc	start|init|bound|end|calls 1
+for_cond-choose-call	refused	
+for_cond-choose-local	refused	
+for_cond-choose-nested	refused	
+for_cond-choose-param	refused	
+for_cond-choose-typeof	refused	
+for_cond-compound-call	gcc	start|init|bound|end|calls 1
+for_cond-compound-local	gcc	start|init|end|calls 0
+for_cond-compound-nested	gcc	start|init|bound|end|calls 1
+for_cond-compound-param	gcc	start|init|end|calls 0
+for_cond-compound-typeof	gcc	start|init|bound|end|calls 1
+for_cond-cond_else-call	refused	
+for_cond-cond_else-local	refused	
+for_cond-cond_else-nested	refused	
+for_cond-cond_else-param	refused	
+for_cond-cond_else-typeof	refused	
+for_cond-cond_then-call	refused	
+for_cond-cond_then-local	refused	
+for_cond-cond_then-nested	refused	
+for_cond-cond_then-param	refused	
+for_cond-cond_then-typeof	refused	
+for_cond-constant_p-call	documented	start|init|end|calls 0
+for_cond-constant_p-local	gcc	start|init|end|calls 0
+for_cond-constant_p-nested	documented	start|init|end|calls 0
+for_cond-constant_p-param	gcc	start|init|end|calls 0
+for_cond-constant_p-typeof	documented	start|init|end|calls 0
+for_cond-evaluated-call	gcc	start|init|bound|body|end|calls 1
+for_cond-evaluated-local	gcc	start|init|body|end|calls 0
+for_cond-evaluated-nested	gcc	start|init|bound|body|end|calls 1
+for_cond-evaluated-param	gcc	start|init|body|end|calls 0
+for_cond-evaluated-typeof	gcc	start|init|bound|body|end|calls 1
+for_cond-generic-call	documented	start|init|body|end|calls 0
+for_cond-generic-local	gcc	start|init|body|end|calls 0
+for_cond-generic-nested	documented	start|init|body|end|calls 0
+for_cond-generic-param	gcc	start|init|body|end|calls 0
+for_cond-generic-typeof	documented	start|init|body|end|calls 0
+for_cond-offsetof-call	refused	
+for_cond-offsetof-local	refused	
+for_cond-offsetof-nested	refused	
+for_cond-offsetof-param	refused	
+for_cond-offsetof-typeof	refused	
+for_cond-or1-call	refused	
+for_cond-or1-local	refused	
+for_cond-or1-nested	refused	
+for_cond-or1-param	refused	
+for_cond-or1-typeof	refused	
+for_cond-sizeof_ptr-call	refused	
+for_cond-sizeof_ptr-local	refused	
+for_cond-sizeof_ptr-nested	refused	
+for_cond-sizeof_ptr-param	refused	
+for_cond-sizeof_ptr-typeof	refused	
+for_cond-typeof-call	refused	
+for_cond-typeof-local	refused	
+for_cond-typeof-nested	refused	
+for_cond-typeof-param	refused	
+for_cond-typeof-typeof	refused	
+for_init-alignof-call	refused	
+for_init-alignof-local	refused	
+for_init-alignof-nested	refused	
+for_init-alignof-param	refused	
+for_init-alignof-typeof	refused	
+for_init-and0-call	refused	
+for_init-and0-local	refused	
+for_init-and0-nested	refused	
+for_init-and0-param	refused	
+for_init-and0-typeof	refused	
+for_init-cast-call	gcc	start|init|bound|end|calls 1
+for_init-cast-local	gcc	start|init|end|calls 0
+for_init-cast-nested	gcc	start|init|bound|end|calls 1
+for_init-cast-param	gcc	start|init|end|calls 0
+for_init-cast-typeof	gcc	start|init|bound|end|calls 1
+for_init-choose-call	refused	
+for_init-choose-local	refused	
+for_init-choose-nested	refused	
+for_init-choose-param	refused	
+for_init-choose-typeof	refused	
+for_init-compound-call	gcc	start|init|bound|end|calls 1
+for_init-compound-local	gcc	start|init|end|calls 0
+for_init-compound-nested	gcc	start|init|bound|end|calls 1
+for_init-compound-param	gcc	start|init|end|calls 0
+for_init-compound-typeof	gcc	start|init|bound|end|calls 1
+for_init-cond_else-call	refused	
+for_init-cond_else-local	refused	
+for_init-cond_else-nested	refused	
+for_init-cond_else-param	refused	
+for_init-cond_else-typeof	refused	
+for_init-cond_then-call	refused	
+for_init-cond_then-local	refused	
+for_init-cond_then-nested	refused	
+for_init-cond_then-param	refused	
+for_init-cond_then-typeof	refused	
+for_init-constant_p-call	documented	start|init|end|calls 0
+for_init-constant_p-local	gcc	start|init|end|calls 0
+for_init-constant_p-nested	documented	start|init|end|calls 0
+for_init-constant_p-param	gcc	start|init|end|calls 0
+for_init-constant_p-typeof	documented	start|init|end|calls 0
+for_init-evaluated-call	gcc	start|init|bound|end|calls 1
+for_init-evaluated-local	gcc	start|init|end|calls 0
+for_init-evaluated-nested	gcc	start|init|bound|end|calls 1
+for_init-evaluated-param	gcc	start|init|end|calls 0
+for_init-evaluated-typeof	gcc	start|init|bound|end|calls 1
+for_init-generic-call	documented	start|init|end|calls 0
+for_init-generic-local	gcc	start|init|end|calls 0
+for_init-generic-nested	documented	start|init|end|calls 0
+for_init-generic-param	gcc	start|init|end|calls 0
+for_init-generic-typeof	documented	start|init|end|calls 0
+for_init-offsetof-call	refused	
+for_init-offsetof-local	refused	
+for_init-offsetof-nested	refused	
+for_init-offsetof-param	refused	
+for_init-offsetof-typeof	refused	
+for_init-or1-call	refused	
+for_init-or1-local	refused	
+for_init-or1-nested	refused	
+for_init-or1-param	refused	
+for_init-or1-typeof	refused	
+for_init-sizeof_ptr-call	refused	
+for_init-sizeof_ptr-local	refused	
+for_init-sizeof_ptr-nested	refused	
+for_init-sizeof_ptr-param	refused	
+for_init-sizeof_ptr-typeof	refused	
+for_init-typeof-call	refused	
+for_init-typeof-local	refused	
+for_init-typeof-nested	refused	
+for_init-typeof-param	refused	
+for_init-typeof-typeof	refused	
+for_step-alignof-call	refused	
+for_step-alignof-local	refused	
+for_step-alignof-nested	refused	
+for_step-alignof-param	refused	
+for_step-alignof-typeof	refused	
+for_step-and0-call	refused	
+for_step-and0-local	refused	
+for_step-and0-nested	refused	
+for_step-and0-param	refused	
+for_step-and0-typeof	refused	
+for_step-cast-call	documented	start|init|body|bound|body|bound|end|calls 2
+for_step-cast-local	gcc	start|init|body|body|end|calls 0
+for_step-cast-nested	documented	start|init|body|bound|body|bound|end|calls 2
+for_step-cast-param	gcc	start|init|body|body|end|calls 0
+for_step-cast-typeof	documented	start|init|body|bound|body|bound|end|calls 2
+for_step-choose-call	refused	
+for_step-choose-local	refused	
+for_step-choose-nested	refused	
+for_step-choose-param	refused	
+for_step-choose-typeof	refused	
+for_step-compound-call	documented	start|init|body|bound|body|bound|end|calls 2
+for_step-compound-local	gcc	start|init|body|body|end|calls 0
+for_step-compound-nested	documented	start|init|body|bound|body|bound|end|calls 2
+for_step-compound-param	gcc	start|init|body|body|end|calls 0
+for_step-compound-typeof	documented	start|init|body|bound|body|bound|end|calls 2
+for_step-cond_else-call	refused	
+for_step-cond_else-local	refused	
+for_step-cond_else-nested	refused	
+for_step-cond_else-param	refused	
+for_step-cond_else-typeof	refused	
+for_step-cond_then-call	refused	
+for_step-cond_then-local	refused	
+for_step-cond_then-nested	refused	
+for_step-cond_then-param	refused	
+for_step-cond_then-typeof	refused	
+for_step-constant_p-call	documented	start|init|body|body|end|calls 0
+for_step-constant_p-local	gcc	start|init|body|body|end|calls 0
+for_step-constant_p-nested	documented	start|init|body|body|end|calls 0
+for_step-constant_p-param	gcc	start|init|body|body|end|calls 0
+for_step-constant_p-typeof	documented	start|init|body|body|end|calls 0
+for_step-evaluated-call	documented	start|init|body|bound|body|bound|end|calls 2
+for_step-evaluated-local	gcc	start|init|body|body|end|calls 0
+for_step-evaluated-nested	documented	start|init|body|bound|body|bound|end|calls 2
+for_step-evaluated-param	gcc	start|init|body|body|end|calls 0
+for_step-evaluated-typeof	documented	start|init|body|bound|body|bound|end|calls 2
+for_step-generic-call	documented	start|init|body|body|end|calls 0
+for_step-generic-local	gcc	start|init|body|body|end|calls 0
+for_step-generic-nested	documented	start|init|body|body|end|calls 0
+for_step-generic-param	gcc	start|init|body|body|end|calls 0
+for_step-generic-typeof	documented	start|init|body|body|end|calls 0
+for_step-offsetof-call	refused	
+for_step-offsetof-local	refused	
+for_step-offsetof-nested	refused	
+for_step-offsetof-param	refused	
+for_step-offsetof-typeof	refused	
+for_step-or1-call	refused	
+for_step-or1-local	refused	
+for_step-or1-nested	refused	
+for_step-or1-param	refused	
+for_step-or1-typeof	refused	
+for_step-sizeof_ptr-call	refused	
+for_step-sizeof_ptr-local	refused	
+for_step-sizeof_ptr-nested	refused	
+for_step-sizeof_ptr-param	refused	
+for_step-sizeof_ptr-typeof	refused	
+for_step-typeof-call	refused	
+for_step-typeof-local	refused	
+for_step-typeof-nested	refused	
+for_step-typeof-param	refused	
+for_step-typeof-typeof	refused	
+if-alignof-call	gcc	start|bound|then|end|calls 1
+if-alignof-local	gcc	start|then|end|calls 0
+if-alignof-nested	gcc	start|bound|then|end|calls 1
+if-alignof-param	gcc	start|then|end|calls 0
+if-alignof-typeof	gcc	start|bound|then|end|calls 1
+if-and0-call	gcc	start|bound|end|calls 1
+if-and0-local	gcc	start|end|calls 0
+if-and0-nested	gcc	start|bound|end|calls 1
+if-and0-param	gcc	start|end|calls 0
+if-and0-typeof	gcc	start|bound|end|calls 1
+if-cast-call	documented	start|end|calls 0
+if-cast-local	gcc	start|end|calls 0
+if-cast-nested	documented	start|end|calls 0
+if-cast-param	gcc	start|end|calls 0
+if-cast-typeof	documented	start|end|calls 0
+if-choose-call	gcc	start|bound|then|end|calls 1
+if-choose-local	gcc	start|then|end|calls 0
+if-choose-nested	refused	
+if-choose-param	gcc	start|then|end|calls 0
+if-choose-typeof	refused	
+if-compound-call	documented	start|end|calls 0
+if-compound-local	gcc	start|end|calls 0
+if-compound-nested	documented	start|end|calls 0
+if-compound-param	gcc	start|end|calls 0
+if-compound-typeof	documented	start|end|calls 0
+if-cond_else-call	gcc	start|bound|then|end|calls 1
+if-cond_else-local	gcc	start|then|end|calls 0
+if-cond_else-nested	gcc	start|bound|then|end|calls 1
+if-cond_else-param	gcc	start|then|end|calls 0
+if-cond_else-typeof	gcc	start|bound|then|end|calls 1
+if-cond_then-call	gcc	start|bound|then|end|calls 1
+if-cond_then-local	gcc	start|then|end|calls 0
+if-cond_then-nested	gcc	start|bound|then|end|calls 1
+if-cond_then-param	gcc	start|then|end|calls 0
+if-cond_then-typeof	gcc	start|bound|then|end|calls 1
+if-constant_p-call	documented	start|end|calls 0
+if-constant_p-local	gcc	start|end|calls 0
+if-constant_p-nested	documented	start|end|calls 0
+if-constant_p-param	gcc	start|end|calls 0
+if-constant_p-typeof	documented	start|end|calls 0
+if-evaluated-call	gcc	start|bound|then|end|calls 1
+if-evaluated-local	gcc	start|then|end|calls 0
+if-evaluated-nested	gcc	start|bound|then|end|calls 1
+if-evaluated-param	gcc	start|then|end|calls 0
+if-evaluated-typeof	gcc	start|bound|then|end|calls 1
+if-generic-call	documented	start|then|end|calls 0
+if-generic-local	gcc	start|then|end|calls 0
+if-generic-nested	documented	start|then|end|calls 0
+if-generic-param	gcc	start|then|end|calls 0
+if-generic-typeof	documented	start|then|end|calls 0
+if-offsetof-call	gcc	start|bound|then|end|calls 1
+if-offsetof-local	gcc	start|then|end|calls 0
+if-offsetof-nested	gcc	start|bound|then|end|calls 1
+if-offsetof-param	gcc	start|then|end|calls 0
+if-offsetof-typeof	gcc	start|bound|then|end|calls 1
+if-or1-call	gcc	start|bound|then|end|calls 1
+if-or1-local	gcc	start|then|end|calls 0
+if-or1-nested	gcc	start|bound|then|end|calls 1
+if-or1-param	gcc	start|then|end|calls 0
+if-or1-typeof	gcc	start|bound|then|end|calls 1
+if-sizeof_ptr-call	gcc	start|bound|then|end|calls 1
+if-sizeof_ptr-local	gcc	start|then|end|calls 0
+if-sizeof_ptr-nested	gcc	start|bound|then|end|calls 1
+if-sizeof_ptr-param	gcc	start|then|end|calls 0
+if-sizeof_ptr-typeof	gcc	start|bound|then|end|calls 1
+if-typeof-call	gcc	start|bound|then|end|calls 1
+if-typeof-local	gcc	start|then|end|calls 0
+if-typeof-nested	gcc	start|bound|then|end|calls 1
+if-typeof-param	gcc	start|then|end|calls 0
+if-typeof-typeof	gcc	start|bound|then|end|calls 1
+nested_fn-alignof-call	gcc	start|bound|end|calls 1
+nested_fn-alignof-local	gcc	start|end|calls 0
+nested_fn-alignof-nested	gcc	start|bound|end|calls 1
+nested_fn-alignof-param	gcc	start|end|calls 0
+nested_fn-alignof-typeof	gcc	start|bound|end|calls 1
+nested_fn-and0-call	gcc	start|bound|end|calls 1
+nested_fn-and0-local	gcc	start|end|calls 0
+nested_fn-and0-nested	refused	
+nested_fn-and0-param	gcc	start|end|calls 0
+nested_fn-and0-typeof	refused	
+nested_fn-cast-call	gcc	start|bound|end|calls 1
+nested_fn-cast-local	gcc	start|end|calls 0
+nested_fn-cast-nested	gcc	start|bound|end|calls 1
+nested_fn-cast-param	gcc	start|end|calls 0
+nested_fn-cast-typeof	gcc	start|bound|end|calls 1
+nested_fn-choose-call	gcc	start|bound|end|calls 1
+nested_fn-choose-local	gcc	start|end|calls 0
+nested_fn-choose-nested	refused	
+nested_fn-choose-param	gcc	start|end|calls 0
+nested_fn-choose-typeof	refused	
+nested_fn-compound-call	gcc	start|bound|end|calls 1
+nested_fn-compound-local	gcc	start|end|calls 0
+nested_fn-compound-nested	gcc	start|bound|end|calls 1
+nested_fn-compound-param	gcc	start|end|calls 0
+nested_fn-compound-typeof	gcc	start|bound|end|calls 1
+nested_fn-cond_else-call	gcc	start|bound|end|calls 1
+nested_fn-cond_else-local	gcc	start|end|calls 0
+nested_fn-cond_else-nested	gcc	start|bound|end|calls 1
+nested_fn-cond_else-param	gcc	start|end|calls 0
+nested_fn-cond_else-typeof	gcc	start|bound|end|calls 1
+nested_fn-cond_then-call	gcc	start|bound|end|calls 1
+nested_fn-cond_then-local	gcc	start|end|calls 0
+nested_fn-cond_then-nested	gcc	start|bound|end|calls 1
+nested_fn-cond_then-param	gcc	start|end|calls 0
+nested_fn-cond_then-typeof	gcc	start|bound|end|calls 1
+nested_fn-constant_p-call	documented	start|end|calls 0
+nested_fn-constant_p-local	gcc	start|end|calls 0
+nested_fn-constant_p-nested	documented	start|end|calls 0
+nested_fn-constant_p-param	gcc	start|end|calls 0
+nested_fn-constant_p-typeof	documented	start|end|calls 0
+nested_fn-evaluated-call	gcc	start|bound|end|calls 1
+nested_fn-evaluated-local	gcc	start|end|calls 0
+nested_fn-evaluated-nested	gcc	start|bound|end|calls 1
+nested_fn-evaluated-param	gcc	start|end|calls 0
+nested_fn-evaluated-typeof	gcc	start|bound|end|calls 1
+nested_fn-generic-call	documented	start|end|calls 0
+nested_fn-generic-local	gcc	start|end|calls 0
+nested_fn-generic-nested	documented	start|end|calls 0
+nested_fn-generic-param	gcc	start|end|calls 0
+nested_fn-generic-typeof	documented	start|end|calls 0
+nested_fn-offsetof-call	gcc	start|bound|end|calls 1
+nested_fn-offsetof-local	gcc	start|end|calls 0
+nested_fn-offsetof-nested	gcc	start|bound|end|calls 1
+nested_fn-offsetof-param	gcc	start|end|calls 0
+nested_fn-offsetof-typeof	gcc	start|bound|end|calls 1
+nested_fn-or1-call	gcc	start|bound|end|calls 1
+nested_fn-or1-local	gcc	start|end|calls 0
+nested_fn-or1-nested	refused	
+nested_fn-or1-param	gcc	start|end|calls 0
+nested_fn-or1-typeof	refused	
+nested_fn-sizeof_ptr-call	gcc	start|bound|end|calls 1
+nested_fn-sizeof_ptr-local	gcc	start|end|calls 0
+nested_fn-sizeof_ptr-nested	gcc	start|bound|end|calls 1
+nested_fn-sizeof_ptr-param	gcc	start|end|calls 0
+nested_fn-sizeof_ptr-typeof	gcc	start|bound|end|calls 1
+nested_fn-static_assert-call	documented	start|end|calls 0
+nested_fn-static_assert-local	gcc	start|end|calls 0
+nested_fn-static_assert-nested	documented	start|end|calls 0
+nested_fn-static_assert-param	gcc	start|end|calls 0
+nested_fn-static_assert-typeof	documented	start|end|calls 0
+nested_fn-typeof-call	gcc	start|bound|end|calls 1
+nested_fn-typeof-local	gcc	start|end|calls 0
+nested_fn-typeof-nested	gcc	start|bound|end|calls 1
+nested_fn-typeof-param	gcc	start|end|calls 0
+nested_fn-typeof-typeof	gcc	start|bound|end|calls 1
+plain-alignof-call	gcc	start|bound|end|calls 1
+plain-alignof-local	gcc	start|end|calls 0
+plain-alignof-nested	gcc	start|bound|end|calls 1
+plain-alignof-param	gcc	start|end|calls 0
+plain-alignof-typeof	gcc	start|bound|end|calls 1
+plain-and0-call	gcc	start|bound|end|calls 1
+plain-and0-local	gcc	start|end|calls 0
+plain-and0-nested	refused	
+plain-and0-param	gcc	start|end|calls 0
+plain-and0-typeof	refused	
+plain-cast-call	gcc	start|bound|end|calls 1
+plain-cast-local	gcc	start|end|calls 0
+plain-cast-nested	gcc	start|bound|end|calls 1
+plain-cast-param	gcc	start|end|calls 0
+plain-cast-typeof	gcc	start|bound|end|calls 1
+plain-choose-call	gcc	start|bound|end|calls 1
+plain-choose-local	gcc	start|end|calls 0
+plain-choose-nested	refused	
+plain-choose-param	gcc	start|end|calls 0
+plain-choose-typeof	refused	
+plain-compound-call	gcc	start|bound|end|calls 1
+plain-compound-local	gcc	start|end|calls 0
+plain-compound-nested	gcc	start|bound|end|calls 1
+plain-compound-param	gcc	start|end|calls 0
+plain-compound-typeof	gcc	start|bound|end|calls 1
+plain-cond_else-call	gcc	start|bound|end|calls 1
+plain-cond_else-local	gcc	start|end|calls 0
+plain-cond_else-nested	gcc	start|bound|end|calls 1
+plain-cond_else-param	gcc	start|end|calls 0
+plain-cond_else-typeof	gcc	start|bound|end|calls 1
+plain-cond_then-call	gcc	start|bound|end|calls 1
+plain-cond_then-local	gcc	start|end|calls 0
+plain-cond_then-nested	gcc	start|bound|end|calls 1
+plain-cond_then-param	gcc	start|end|calls 0
+plain-cond_then-typeof	gcc	start|bound|end|calls 1
+plain-constant_p-call	documented	start|end|calls 0
+plain-constant_p-local	gcc	start|end|calls 0
+plain-constant_p-nested	documented	start|end|calls 0
+plain-constant_p-param	gcc	start|end|calls 0
+plain-constant_p-typeof	documented	start|end|calls 0
+plain-evaluated-call	gcc	start|bound|end|calls 1
+plain-evaluated-local	gcc	start|end|calls 0
+plain-evaluated-nested	gcc	start|bound|end|calls 1
+plain-evaluated-param	gcc	start|end|calls 0
+plain-evaluated-typeof	gcc	start|bound|end|calls 1
+plain-generic-call	documented	start|end|calls 0
+plain-generic-local	gcc	start|end|calls 0
+plain-generic-nested	documented	start|end|calls 0
+plain-generic-param	gcc	start|end|calls 0
+plain-generic-typeof	documented	start|end|calls 0
+plain-offsetof-call	gcc	start|bound|end|calls 1
+plain-offsetof-local	gcc	start|end|calls 0
+plain-offsetof-nested	gcc	start|bound|end|calls 1
+plain-offsetof-param	gcc	start|end|calls 0
+plain-offsetof-typeof	gcc	start|bound|end|calls 1
+plain-or1-call	gcc	start|bound|end|calls 1
+plain-or1-local	gcc	start|end|calls 0
+plain-or1-nested	refused	
+plain-or1-param	gcc	start|end|calls 0
+plain-or1-typeof	refused	
+plain-sizeof_ptr-call	gcc	start|bound|end|calls 1
+plain-sizeof_ptr-local	gcc	start|end|calls 0
+plain-sizeof_ptr-nested	gcc	start|bound|end|calls 1
+plain-sizeof_ptr-param	gcc	start|end|calls 0
+plain-sizeof_ptr-typeof	gcc	start|bound|end|calls 1
+plain-static_assert-call	documented	start|end|calls 0
+plain-static_assert-local	gcc	start|end|calls 0
+plain-static_assert-nested	documented	start|end|calls 0
+plain-static_assert-param	gcc	start|end|calls 0
+plain-static_assert-typeof	documented	start|end|calls 0
+plain-typeof-call	gcc	start|bound|end|calls 1
+plain-typeof-local	gcc	start|end|calls 0
+plain-typeof-nested	gcc	start|bound|end|calls 1
+plain-typeof-param	gcc	start|end|calls 0
+plain-typeof-typeof	gcc	start|bound|end|calls 1
+return-alignof-call	gcc	start|bound|calls 1
+return-alignof-local	gcc	start|calls 0
+return-alignof-nested	gcc	start|bound|calls 1
+return-alignof-param	gcc	start|calls 0
+return-alignof-typeof	gcc	start|bound|calls 1
+return-and0-call	gcc	start|bound|calls 1
+return-and0-local	gcc	start|calls 0
+return-and0-nested	refused	
+return-and0-param	gcc	start|calls 0
+return-and0-typeof	refused	
+return-cast-call	gcc	start|bound|calls 1
+return-cast-local	gcc	start|calls 0
+return-cast-nested	gcc	start|bound|calls 1
+return-cast-param	gcc	start|calls 0
+return-cast-typeof	gcc	start|bound|calls 1
+return-choose-call	gcc	start|bound|calls 1
+return-choose-local	gcc	start|calls 0
+return-choose-nested	refused	
+return-choose-param	gcc	start|calls 0
+return-choose-typeof	refused	
+return-compound-call	gcc	start|bound|calls 1
+return-compound-local	gcc	start|calls 0
+return-compound-nested	gcc	start|bound|calls 1
+return-compound-param	gcc	start|calls 0
+return-compound-typeof	gcc	start|bound|calls 1
+return-cond_else-call	gcc	start|bound|calls 1
+return-cond_else-local	gcc	start|calls 0
+return-cond_else-nested	gcc	start|bound|calls 1
+return-cond_else-param	gcc	start|calls 0
+return-cond_else-typeof	gcc	start|bound|calls 1
+return-cond_then-call	gcc	start|bound|calls 1
+return-cond_then-local	gcc	start|calls 0
+return-cond_then-nested	gcc	start|bound|calls 1
+return-cond_then-param	gcc	start|calls 0
+return-cond_then-typeof	gcc	start|bound|calls 1
+return-constant_p-call	documented	start|calls 0
+return-constant_p-local	gcc	start|calls 0
+return-constant_p-nested	documented	start|calls 0
+return-constant_p-param	gcc	start|calls 0
+return-constant_p-typeof	documented	start|calls 0
+return-evaluated-call	gcc	start|bound|calls 1
+return-evaluated-local	gcc	start|calls 0
+return-evaluated-nested	gcc	start|bound|calls 1
+return-evaluated-param	gcc	start|calls 0
+return-evaluated-typeof	gcc	start|bound|calls 1
+return-generic-call	documented	start|calls 0
+return-generic-local	gcc	start|calls 0
+return-generic-nested	documented	start|calls 0
+return-generic-param	gcc	start|calls 0
+return-generic-typeof	documented	start|calls 0
+return-offsetof-call	gcc	start|bound|calls 1
+return-offsetof-local	gcc	start|calls 0
+return-offsetof-nested	gcc	start|bound|calls 1
+return-offsetof-param	gcc	start|calls 0
+return-offsetof-typeof	gcc	start|bound|calls 1
+return-or1-call	gcc	start|bound|calls 1
+return-or1-local	gcc	start|calls 0
+return-or1-nested	refused	
+return-or1-param	gcc	start|calls 0
+return-or1-typeof	refused	
+return-sizeof_ptr-call	gcc	start|bound|calls 1
+return-sizeof_ptr-local	gcc	start|calls 0
+return-sizeof_ptr-nested	gcc	start|bound|calls 1
+return-sizeof_ptr-param	gcc	start|calls 0
+return-sizeof_ptr-typeof	gcc	start|bound|calls 1
+return-typeof-call	gcc	start|bound|calls 1
+return-typeof-local	gcc	start|calls 0
+return-typeof-nested	gcc	start|bound|calls 1
+return-typeof-param	gcc	start|calls 0
+return-typeof-typeof	gcc	start|bound|calls 1
+second_decl-alignof-call	refused	
+second_decl-alignof-local	refused	
+second_decl-alignof-nested	refused	
+second_decl-alignof-param	refused	
+second_decl-alignof-typeof	refused	
+second_decl-and0-call	refused	
+second_decl-and0-local	refused	
+second_decl-and0-nested	refused	
+second_decl-and0-param	refused	
+second_decl-and0-typeof	refused	
+second_decl-cast-call	gcc	start|first|bound|end|calls 1
+second_decl-cast-local	gcc	start|first|end|calls 0
+second_decl-cast-nested	gcc	start|first|bound|end|calls 1
+second_decl-cast-param	gcc	start|first|end|calls 0
+second_decl-cast-typeof	gcc	start|first|bound|end|calls 1
+second_decl-choose-call	refused	
+second_decl-choose-local	refused	
+second_decl-choose-nested	refused	
+second_decl-choose-param	refused	
+second_decl-choose-typeof	refused	
+second_decl-compound-call	gcc	start|first|bound|end|calls 1
+second_decl-compound-local	gcc	start|first|end|calls 0
+second_decl-compound-nested	gcc	start|first|bound|end|calls 1
+second_decl-compound-param	gcc	start|first|end|calls 0
+second_decl-compound-typeof	gcc	start|first|bound|end|calls 1
+second_decl-cond_else-call	refused	
+second_decl-cond_else-local	refused	
+second_decl-cond_else-nested	refused	
+second_decl-cond_else-param	refused	
+second_decl-cond_else-typeof	refused	
+second_decl-cond_then-call	refused	
+second_decl-cond_then-local	refused	
+second_decl-cond_then-nested	refused	
+second_decl-cond_then-param	refused	
+second_decl-cond_then-typeof	refused	
+second_decl-constant_p-call	documented	start|first|end|calls 0
+second_decl-constant_p-local	gcc	start|first|end|calls 0
+second_decl-constant_p-nested	documented	start|first|end|calls 0
+second_decl-constant_p-param	gcc	start|first|end|calls 0
+second_decl-constant_p-typeof	documented	start|first|end|calls 0
+second_decl-evaluated-call	gcc	start|first|bound|end|calls 1
+second_decl-evaluated-local	gcc	start|first|end|calls 0
+second_decl-evaluated-nested	gcc	start|first|bound|end|calls 1
+second_decl-evaluated-param	gcc	start|first|end|calls 0
+second_decl-evaluated-typeof	gcc	start|first|bound|end|calls 1
+second_decl-generic-call	documented	start|first|end|calls 0
+second_decl-generic-local	gcc	start|first|end|calls 0
+second_decl-generic-nested	documented	start|first|end|calls 0
+second_decl-generic-param	gcc	start|first|end|calls 0
+second_decl-generic-typeof	documented	start|first|end|calls 0
+second_decl-offsetof-call	refused	
+second_decl-offsetof-local	refused	
+second_decl-offsetof-nested	refused	
+second_decl-offsetof-param	refused	
+second_decl-offsetof-typeof	refused	
+second_decl-or1-call	refused	
+second_decl-or1-local	refused	
+second_decl-or1-nested	refused	
+second_decl-or1-param	refused	
+second_decl-or1-typeof	refused	
+second_decl-sizeof_ptr-call	refused	
+second_decl-sizeof_ptr-local	refused	
+second_decl-sizeof_ptr-nested	refused	
+second_decl-sizeof_ptr-param	refused	
+second_decl-sizeof_ptr-typeof	refused	
+second_decl-typeof-call	refused	
+second_decl-typeof-local	refused	
+second_decl-typeof-nested	refused	
+second_decl-typeof-param	refused	
+second_decl-typeof-typeof	refused	
+stmt_expr-alignof-call	gcc	start|bound|end|calls 1
+stmt_expr-alignof-local	gcc	start|end|calls 0
+stmt_expr-alignof-nested	gcc	start|bound|end|calls 1
+stmt_expr-alignof-param	gcc	start|end|calls 0
+stmt_expr-alignof-typeof	gcc	start|bound|end|calls 1
+stmt_expr-and0-call	gcc	start|bound|end|calls 1
+stmt_expr-and0-local	gcc	start|end|calls 0
+stmt_expr-and0-nested	refused	
+stmt_expr-and0-param	gcc	start|end|calls 0
+stmt_expr-and0-typeof	refused	
+stmt_expr-cast-call	gcc	start|bound|end|calls 1
+stmt_expr-cast-local	gcc	start|end|calls 0
+stmt_expr-cast-nested	gcc	start|bound|end|calls 1
+stmt_expr-cast-param	gcc	start|end|calls 0
+stmt_expr-cast-typeof	gcc	start|bound|end|calls 1
+stmt_expr-choose-call	gcc	start|bound|end|calls 1
+stmt_expr-choose-local	gcc	start|end|calls 0
+stmt_expr-choose-nested	refused	
+stmt_expr-choose-param	gcc	start|end|calls 0
+stmt_expr-choose-typeof	refused	
+stmt_expr-compound-call	gcc	start|bound|end|calls 1
+stmt_expr-compound-local	gcc	start|end|calls 0
+stmt_expr-compound-nested	gcc	start|bound|end|calls 1
+stmt_expr-compound-param	gcc	start|end|calls 0
+stmt_expr-compound-typeof	gcc	start|bound|end|calls 1
+stmt_expr-cond_else-call	gcc	start|bound|end|calls 1
+stmt_expr-cond_else-local	gcc	start|end|calls 0
+stmt_expr-cond_else-nested	gcc	start|bound|end|calls 1
+stmt_expr-cond_else-param	gcc	start|end|calls 0
+stmt_expr-cond_else-typeof	gcc	start|bound|end|calls 1
+stmt_expr-cond_then-call	gcc	start|bound|end|calls 1
+stmt_expr-cond_then-local	gcc	start|end|calls 0
+stmt_expr-cond_then-nested	gcc	start|bound|end|calls 1
+stmt_expr-cond_then-param	gcc	start|end|calls 0
+stmt_expr-cond_then-typeof	gcc	start|bound|end|calls 1
+stmt_expr-constant_p-call	documented	start|end|calls 0
+stmt_expr-constant_p-local	gcc	start|end|calls 0
+stmt_expr-constant_p-nested	documented	start|end|calls 0
+stmt_expr-constant_p-param	gcc	start|end|calls 0
+stmt_expr-constant_p-typeof	documented	start|end|calls 0
+stmt_expr-evaluated-call	gcc	start|bound|end|calls 1
+stmt_expr-evaluated-local	gcc	start|end|calls 0
+stmt_expr-evaluated-nested	gcc	start|bound|end|calls 1
+stmt_expr-evaluated-param	gcc	start|end|calls 0
+stmt_expr-evaluated-typeof	gcc	start|bound|end|calls 1
+stmt_expr-generic-call	documented	start|end|calls 0
+stmt_expr-generic-local	gcc	start|end|calls 0
+stmt_expr-generic-nested	documented	start|end|calls 0
+stmt_expr-generic-param	gcc	start|end|calls 0
+stmt_expr-generic-typeof	documented	start|end|calls 0
+stmt_expr-offsetof-call	gcc	start|bound|end|calls 1
+stmt_expr-offsetof-local	gcc	start|end|calls 0
+stmt_expr-offsetof-nested	gcc	start|bound|end|calls 1
+stmt_expr-offsetof-param	gcc	start|end|calls 0
+stmt_expr-offsetof-typeof	gcc	start|bound|end|calls 1
+stmt_expr-or1-call	gcc	start|bound|end|calls 1
+stmt_expr-or1-local	gcc	start|end|calls 0
+stmt_expr-or1-nested	refused	
+stmt_expr-or1-param	gcc	start|end|calls 0
+stmt_expr-or1-typeof	refused	
+stmt_expr-sizeof_ptr-call	gcc	start|bound|end|calls 1
+stmt_expr-sizeof_ptr-local	gcc	start|end|calls 0
+stmt_expr-sizeof_ptr-nested	gcc	start|bound|end|calls 1
+stmt_expr-sizeof_ptr-param	gcc	start|end|calls 0
+stmt_expr-sizeof_ptr-typeof	gcc	start|bound|end|calls 1
+stmt_expr-static_assert-call	gcc	start|bound|end|calls 1
+stmt_expr-static_assert-local	gcc	start|end|calls 0
+stmt_expr-static_assert-nested	gcc	start|bound|end|calls 1
+stmt_expr-static_assert-param	gcc	start|end|calls 0
+stmt_expr-static_assert-typeof	gcc	start|bound|end|calls 1
+stmt_expr-typeof-call	gcc	start|bound|end|calls 1
+stmt_expr-typeof-local	gcc	start|end|calls 0
+stmt_expr-typeof-nested	gcc	start|bound|end|calls 1
+stmt_expr-typeof-param	gcc	start|end|calls 0
+stmt_expr-typeof-typeof	gcc	start|bound|end|calls 1
+stmt_unevaluated-alignof-call	gcc	start|end|calls 0
+stmt_unevaluated-alignof-local	gcc	start|end|calls 0
+stmt_unevaluated-alignof-nested	gcc	start|end|calls 0
+stmt_unevaluated-alignof-param	gcc	start|end|calls 0
+stmt_unevaluated-alignof-typeof	gcc	start|end|calls 0
+stmt_unevaluated-and0-call	gcc	start|end|calls 0
+stmt_unevaluated-and0-local	gcc	start|end|calls 0
+stmt_unevaluated-and0-nested	gcc	start|end|calls 0
+stmt_unevaluated-and0-param	gcc	start|end|calls 0
+stmt_unevaluated-and0-typeof	gcc	start|end|calls 0
+stmt_unevaluated-cast-call	gcc	start|end|calls 0
+stmt_unevaluated-cast-local	gcc	start|end|calls 0
+stmt_unevaluated-cast-nested	gcc	start|end|calls 0
+stmt_unevaluated-cast-param	gcc	start|end|calls 0
+stmt_unevaluated-cast-typeof	gcc	start|end|calls 0
+stmt_unevaluated-choose-call	gcc	start|end|calls 0
+stmt_unevaluated-choose-local	gcc	start|end|calls 0
+stmt_unevaluated-choose-nested	gcc	start|end|calls 0
+stmt_unevaluated-choose-param	gcc	start|end|calls 0
+stmt_unevaluated-choose-typeof	gcc	start|end|calls 0
+stmt_unevaluated-compound-call	gcc	start|end|calls 0
+stmt_unevaluated-compound-local	gcc	start|end|calls 0
+stmt_unevaluated-compound-nested	gcc	start|end|calls 0
+stmt_unevaluated-compound-param	gcc	start|end|calls 0
+stmt_unevaluated-compound-typeof	gcc	start|end|calls 0
+stmt_unevaluated-cond_else-call	gcc	start|end|calls 0
+stmt_unevaluated-cond_else-local	gcc	start|end|calls 0
+stmt_unevaluated-cond_else-nested	gcc	start|end|calls 0
+stmt_unevaluated-cond_else-param	gcc	start|end|calls 0
+stmt_unevaluated-cond_else-typeof	gcc	start|end|calls 0
+stmt_unevaluated-cond_then-call	gcc	start|end|calls 0
+stmt_unevaluated-cond_then-local	gcc	start|end|calls 0
+stmt_unevaluated-cond_then-nested	gcc	start|end|calls 0
+stmt_unevaluated-cond_then-param	gcc	start|end|calls 0
+stmt_unevaluated-cond_then-typeof	gcc	start|end|calls 0
+stmt_unevaluated-constant_p-call	gcc	start|end|calls 0
+stmt_unevaluated-constant_p-local	gcc	start|end|calls 0
+stmt_unevaluated-constant_p-nested	gcc	start|end|calls 0
+stmt_unevaluated-constant_p-param	gcc	start|end|calls 0
+stmt_unevaluated-constant_p-typeof	gcc	start|end|calls 0
+stmt_unevaluated-evaluated-call	gcc	start|end|calls 0
+stmt_unevaluated-evaluated-local	gcc	start|end|calls 0
+stmt_unevaluated-evaluated-nested	gcc	start|end|calls 0
+stmt_unevaluated-evaluated-param	gcc	start|end|calls 0
+stmt_unevaluated-evaluated-typeof	gcc	start|end|calls 0
+stmt_unevaluated-generic-call	gcc	start|end|calls 0
+stmt_unevaluated-generic-local	gcc	start|end|calls 0
+stmt_unevaluated-generic-nested	gcc	start|end|calls 0
+stmt_unevaluated-generic-param	gcc	start|end|calls 0
+stmt_unevaluated-generic-typeof	gcc	start|end|calls 0
+stmt_unevaluated-offsetof-call	gcc	start|end|calls 0
+stmt_unevaluated-offsetof-local	gcc	start|end|calls 0
+stmt_unevaluated-offsetof-nested	gcc	start|end|calls 0
+stmt_unevaluated-offsetof-param	gcc	start|end|calls 0
+stmt_unevaluated-offsetof-typeof	gcc	start|end|calls 0
+stmt_unevaluated-or1-call	gcc	start|end|calls 0
+stmt_unevaluated-or1-local	gcc	start|end|calls 0
+stmt_unevaluated-or1-nested	gcc	start|end|calls 0
+stmt_unevaluated-or1-param	gcc	start|end|calls 0
+stmt_unevaluated-or1-typeof	gcc	start|end|calls 0
+stmt_unevaluated-sizeof_ptr-call	gcc	start|end|calls 0
+stmt_unevaluated-sizeof_ptr-local	gcc	start|end|calls 0
+stmt_unevaluated-sizeof_ptr-nested	gcc	start|end|calls 0
+stmt_unevaluated-sizeof_ptr-param	gcc	start|end|calls 0
+stmt_unevaluated-sizeof_ptr-typeof	gcc	start|end|calls 0
+stmt_unevaluated-typeof-call	gcc	start|end|calls 0
+stmt_unevaluated-typeof-local	gcc	start|end|calls 0
+stmt_unevaluated-typeof-nested	gcc	start|end|calls 0
+stmt_unevaluated-typeof-param	gcc	start|end|calls 0
+stmt_unevaluated-typeof-typeof	gcc	start|end|calls 0
+switch-alignof-call	gcc	start|bound|switch|end|calls 1
+switch-alignof-local	gcc	start|switch|end|calls 0
+switch-alignof-nested	gcc	start|bound|switch|end|calls 1
+switch-alignof-param	gcc	start|switch|end|calls 0
+switch-alignof-typeof	gcc	start|bound|switch|end|calls 1
+switch-and0-call	gcc	start|bound|switch|end|calls 1
+switch-and0-local	gcc	start|switch|end|calls 0
+switch-and0-nested	refused	
+switch-and0-param	gcc	start|switch|end|calls 0
+switch-and0-typeof	refused	
+switch-cast-call	documented	start|switch|end|calls 0
+switch-cast-local	gcc	start|switch|end|calls 0
+switch-cast-nested	documented	start|switch|end|calls 0
+switch-cast-param	gcc	start|switch|end|calls 0
+switch-cast-typeof	documented	start|switch|end|calls 0
+switch-choose-call	gcc	start|bound|switch|end|calls 1
+switch-choose-local	gcc	start|switch|end|calls 0
+switch-choose-nested	refused	
+switch-choose-param	gcc	start|switch|end|calls 0
+switch-choose-typeof	refused	
+switch-compound-call	documented	start|switch|end|calls 0
+switch-compound-local	gcc	start|switch|end|calls 0
+switch-compound-nested	documented	start|switch|end|calls 0
+switch-compound-param	gcc	start|switch|end|calls 0
+switch-compound-typeof	documented	start|switch|end|calls 0
+switch-cond_else-call	gcc	start|bound|switch|end|calls 1
+switch-cond_else-local	gcc	start|switch|end|calls 0
+switch-cond_else-nested	gcc	start|bound|switch|end|calls 1
+switch-cond_else-param	gcc	start|switch|end|calls 0
+switch-cond_else-typeof	gcc	start|bound|switch|end|calls 1
+switch-cond_then-call	gcc	start|bound|switch|end|calls 1
+switch-cond_then-local	gcc	start|switch|end|calls 0
+switch-cond_then-nested	gcc	start|bound|switch|end|calls 1
+switch-cond_then-param	gcc	start|switch|end|calls 0
+switch-cond_then-typeof	gcc	start|bound|switch|end|calls 1
+switch-constant_p-call	documented	start|switch|end|calls 0
+switch-constant_p-local	gcc	start|switch|end|calls 0
+switch-constant_p-nested	documented	start|switch|end|calls 0
+switch-constant_p-param	gcc	start|switch|end|calls 0
+switch-constant_p-typeof	documented	start|switch|end|calls 0
+switch-evaluated-call	gcc	start|bound|switch|end|calls 1
+switch-evaluated-local	gcc	start|switch|end|calls 0
+switch-evaluated-nested	gcc	start|bound|switch|end|calls 1
+switch-evaluated-param	gcc	start|switch|end|calls 0
+switch-evaluated-typeof	gcc	start|bound|switch|end|calls 1
+switch-generic-call	documented	start|switch|end|calls 0
+switch-generic-local	gcc	start|switch|end|calls 0
+switch-generic-nested	documented	start|switch|end|calls 0
+switch-generic-param	gcc	start|switch|end|calls 0
+switch-generic-typeof	documented	start|switch|end|calls 0
+switch-offsetof-call	gcc	start|bound|switch|end|calls 1
+switch-offsetof-local	gcc	start|switch|end|calls 0
+switch-offsetof-nested	gcc	start|bound|switch|end|calls 1
+switch-offsetof-param	gcc	start|switch|end|calls 0
+switch-offsetof-typeof	gcc	start|bound|switch|end|calls 1
+switch-or1-call	gcc	start|bound|switch|end|calls 1
+switch-or1-local	gcc	start|switch|end|calls 0
+switch-or1-nested	refused	
+switch-or1-param	gcc	start|switch|end|calls 0
+switch-or1-typeof	refused	
+switch-sizeof_ptr-call	gcc	start|bound|switch|end|calls 1
+switch-sizeof_ptr-local	gcc	start|switch|end|calls 0
+switch-sizeof_ptr-nested	gcc	start|bound|switch|end|calls 1
+switch-sizeof_ptr-param	gcc	start|switch|end|calls 0
+switch-sizeof_ptr-typeof	gcc	start|bound|switch|end|calls 1
+switch-typeof-call	gcc	start|bound|switch|end|calls 1
+switch-typeof-local	gcc	start|switch|end|calls 0
+switch-typeof-nested	gcc	start|bound|switch|end|calls 1
+switch-typeof-param	gcc	start|switch|end|calls 0
+switch-typeof-typeof	gcc	start|bound|switch|end|calls 1
+while-alignof-call	gcc	start|bound|body|body|end|calls 1
+while-alignof-local	gcc	start|body|body|end|calls 0
+while-alignof-nested	gcc	start|bound|body|body|end|calls 1
+while-alignof-param	gcc	start|body|body|end|calls 0
+while-alignof-typeof	gcc	start|bound|body|body|end|calls 1
+while-and0-call	gcc	start|bound|end|calls 1
+while-and0-local	gcc	start|end|calls 0
+while-and0-nested	refused	
+while-and0-param	gcc	start|end|calls 0
+while-and0-typeof	refused	
+while-cast-call	gcc	start|bound|end|calls 1
+while-cast-local	gcc	start|end|calls 0
+while-cast-nested	gcc	start|bound|end|calls 1
+while-cast-param	gcc	start|end|calls 0
+while-cast-typeof	gcc	start|bound|end|calls 1
+while-choose-call	gcc	start|bound|body|body|end|calls 1
+while-choose-local	gcc	start|body|body|end|calls 0
+while-choose-nested	refused	
+while-choose-param	gcc	start|body|body|end|calls 0
+while-choose-typeof	refused	
+while-compound-call	gcc	start|bound|end|calls 1
+while-compound-local	gcc	start|end|calls 0
+while-compound-nested	gcc	start|bound|end|calls 1
+while-compound-param	gcc	start|end|calls 0
+while-compound-typeof	gcc	start|bound|end|calls 1
+while-cond_else-call	gcc	start|bound|body|body|end|calls 1
+while-cond_else-local	gcc	start|body|body|end|calls 0
+while-cond_else-nested	gcc	start|bound|body|body|end|calls 1
+while-cond_else-param	gcc	start|body|body|end|calls 0
+while-cond_else-typeof	gcc	start|bound|body|body|end|calls 1
+while-cond_then-call	gcc	start|bound|body|body|end|calls 1
+while-cond_then-local	gcc	start|body|body|end|calls 0
+while-cond_then-nested	gcc	start|bound|body|body|end|calls 1
+while-cond_then-param	gcc	start|body|body|end|calls 0
+while-cond_then-typeof	gcc	start|bound|body|body|end|calls 1
+while-constant_p-call	documented	start|end|calls 0
+while-constant_p-local	gcc	start|end|calls 0
+while-constant_p-nested	documented	start|end|calls 0
+while-constant_p-param	gcc	start|end|calls 0
+while-constant_p-typeof	documented	start|end|calls 0
+while-evaluated-call	documented	start|bound|body|bound|body|end|calls 2
+while-evaluated-local	gcc	start|body|body|end|calls 0
+while-evaluated-nested	documented	start|bound|body|bound|body|end|calls 2
+while-evaluated-param	gcc	start|body|body|end|calls 0
+while-evaluated-typeof	documented	start|bound|body|bound|body|end|calls 2
+while-generic-call	documented	start|body|body|end|calls 0
+while-generic-local	gcc	start|body|body|end|calls 0
+while-generic-nested	documented	start|body|body|end|calls 0
+while-generic-param	gcc	start|body|body|end|calls 0
+while-generic-typeof	documented	start|body|body|end|calls 0
+while-offsetof-call	gcc	start|bound|body|body|end|calls 1
+while-offsetof-local	gcc	start|body|body|end|calls 0
+while-offsetof-nested	gcc	start|bound|body|body|end|calls 1
+while-offsetof-param	gcc	start|body|body|end|calls 0
+while-offsetof-typeof	gcc	start|bound|body|body|end|calls 1
+while-or1-call	gcc	start|bound|body|body|end|calls 1
+while-or1-local	gcc	start|body|body|end|calls 0
+while-or1-nested	refused	
+while-or1-param	gcc	start|body|body|end|calls 0
+while-or1-typeof	refused	
+while-sizeof_ptr-call	gcc	start|bound|body|body|end|calls 1
+while-sizeof_ptr-local	gcc	start|body|body|end|calls 0
+while-sizeof_ptr-nested	gcc	start|bound|body|body|end|calls 1
+while-sizeof_ptr-param	gcc	start|body|body|end|calls 0
+while-sizeof_ptr-typeof	gcc	start|bound|body|body|end|calls 1
+while-typeof-call	gcc	start|bound|body|body|end|calls 1
+while-typeof-local	gcc	start|body|body|end|calls 0
+while-typeof-nested	gcc	start|bound|body|body|end|calls 1
+while-typeof-param	gcc	start|body|body|end|calls 0
+while-typeof-typeof	gcc	start|bound|body|body|end|calls 1
