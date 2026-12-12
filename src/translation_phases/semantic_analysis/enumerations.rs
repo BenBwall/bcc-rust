@@ -132,12 +132,14 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
         if let Some(name) = s.underlying_type {
             // A misplaced type still fixes the enumeration it names, as GCC
-            // and Clang take it, so its uses do not fail again.
-            if !mismatch && previous.underlying.get().is_none() {
+            // and Clang take it, so its uses do not fail again; a tag of
+            // another kind keeps its own type.
+            let apply = !mismatch && previous.kind == TagKind::Enum;
+            if apply && previous.underlying.get().is_none() {
                 _ = self.pending_underlying.insert(tag, ());
             }
             self.work
-                .push(Work::EnumUnderlying(tag, !mismatch, name.source_vectors));
+                .push(Work::EnumUnderlying(tag, apply, name.source_vectors));
             self.work.push(Work::TypeName(name, false));
         }
     }
@@ -368,6 +370,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         let (binding, ty) = if let Some(first) = self.redeclared_enumerator(tag, item, retained) {
             (None, first)
         } else {
+            let before = self.bindings.len();
             self.bind(
                 item.name,
                 ty,
@@ -378,9 +381,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             );
             let unused = self.attribute_chain_exempts(item.attributes);
             self.note_enumerator(tag, item.name, retained, unused);
+            // Only a binding this enumerator made is retyped at completion.
             let binding = self
                 .lookup(super::scopes::Namespace::Ordinary, item.name.name)
-                .map(|entry| entry.binding);
+                .map(|entry| entry.binding)
+                .filter(|&binding| binding >= before);
             (binding, ty)
         };
         let scratch = self.scratch;
@@ -412,16 +417,23 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     ) -> Option<Integer> {
         let (bits, signed) = self.types.target.integer(scalar)?;
         let value = value?;
+        // Values are retained as `i128`: an unsigned 128-bit value past it
+        // is refused as bcc's other enumerations refuse it.
         let Some(number) = value.to_i128() else {
+            self.error(
+                SemanticErrorKind::EnumeratorRange,
+                item.source_vectors,
+                Some(item.name.name),
+                None,
+            );
             self.types.tags[tag].tainted.set(true);
             return None;
         };
         let clang = self.context.configuration.compiler_identity().rules() == RuleSet::Clang;
         let (minimum, maximum) = match scalar {
             | Scalar::Bool => (if clang { -1 } else { 0 }, 1),
-            | _ if signed => (-(1_i128 << (bits - 1)), (1_i128 << (bits - 1)) - 1),
-            | _ if clang => (-(1_i128 << (bits - 1)), (1_i128 << bits) - 1),
-            | _ => (0, (1_i128 << bits) - 1),
+            | _ if signed || !clang => integer_range(bits, signed),
+            | _ => (integer_range(bits, true).0, integer_range(bits, false).1),
         };
         if !(minimum..=maximum).contains(&number) {
             self.error(
@@ -584,11 +596,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         let number = value.to_i128().unwrap_or(0);
         let holds = |types: &super::types::TypeInterner<'tu, 's>, scalar: Scalar| {
             types.target.integer(scalar).is_some_and(|(bits, signed)| {
-                if signed {
-                    number >= -(1_i128 << (bits - 1)) && number < (1_i128 << (bits - 1))
-                } else {
-                    number >= 0 && number < (1_i128 << bits)
-                }
+                let (minimum, maximum) = integer_range(bits, signed);
+                (minimum..=maximum).contains(&number)
             })
         };
         let written = match item.expression {
@@ -742,6 +751,20 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 }
             }
         }
+    }
+}
+
+/// The least and greatest values of an integer type of `bits` bits, at
+/// most 128, that `i128` holds (an unsigned 128-bit type's upper half is
+/// not among them).
+/// C99: §6.2.6.2 paragraphs 1-2, pp. 38-39; PDF pp. 50-51.
+fn integer_range(bits: u32, signed: bool) -> (i128, i128) {
+    match (bits, signed) {
+        | (0, _) => (0, 0),
+        | (128.., true) => (i128::MIN, i128::MAX),
+        | (127.., false) => (0, i128::MAX),
+        | (_, true) => (-(1_i128 << (bits - 1)), (1_i128 << (bits - 1)) - 1),
+        | (_, false) => (0, (1_i128 << bits) - 1),
     }
 }
 

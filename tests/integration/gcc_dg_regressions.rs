@@ -604,6 +604,38 @@ mod tests {
                 None,
                 None,
             ),
+            // A tag of another kind keeps its type.
+            (
+                "struct S { int x; }; enum S : int y;",
+                "c23",
+                Some("different kind"),
+                Some("different kind"),
+            ),
+            // 128-bit underlying and expression types, within what bcc's
+            // values hold; an unsigned value past them is refused by name.
+            (
+                "enum E : __int128 { A = -1, B = ((__int128) 1 << 100) };\nenum F : unsigned \
+                 __int128 { C = (unsigned __int128) 1 << 100 };\nenum G { D = (__int128) \
+                 0x100000000 };",
+                "gnu23",
+                None,
+                None,
+            ),
+            (
+                "enum E : unsigned __int128 { A = ~(unsigned __int128) 0 };",
+                "gnu23",
+                Some("no common supported integer type"),
+                Some("no common supported integer type"),
+            ),
+            // An enumerator that clashes with an object leaves the object's
+            // type alone when its enumeration takes the enumerators.
+            (
+                "int A;\nenum W { A = 0x100000000 };\n_Static_assert (_Generic (&A, int *: 1, \
+                 default: 0), \"\");",
+                "c23",
+                Some("declared more than once"),
+                Some("declared more than once"),
+            ),
         ];
         for &(source, standard, gcc, clang) in cases {
             for (identity, expected) in [("gcc", gcc), ("clang", clang)] {
