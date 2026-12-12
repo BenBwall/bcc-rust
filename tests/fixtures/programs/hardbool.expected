@@ -70,6 +70,12 @@ t = fc ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
 h_int128_static = 03 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
 h_int128_true = fc ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
   cast: 1 0 1
+h_uint128: f=0 t=1 !f=1 !t=0 sizeof=16
+f = 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 80
+t = 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+h_uint128_static = 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 80
+h_uint128_true = 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  cast: 1 0 1
 s_int = a5
 s_zero = 5a
 s_float = a5
@@ -113,4 +119,8 @@ union: 1
 union raw: 5a
 memcpy: 1
 qualified: 1 0 1
+omitted: 2 1 1 1
+vla: 4 8 member: 0 1
+generic: 2 2 1
+classify: 1
 a = a5

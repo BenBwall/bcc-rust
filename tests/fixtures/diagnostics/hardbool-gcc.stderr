@@ -92,3 +92,41 @@ hardbool-gcc.c: In function 'old_style':
 hardbool-gcc.c:48:22: error: a hardbool parameter of an old-style function definition is not supported
    48 | int old_style (b) hb b; { return b; }
       |                      ^
+hardbool-gcc.c: At top level:
+hardbool-gcc.c:50:33: error: 'hardbool' attribute only supported on integral types
+   50 | enum __attribute__ ((hardbool)) prefix_enum { PREFIX };
+      |                                 ^~~~~~~~~~~
+hardbool-gcc.c:51:6: error: 'hardbool' attribute only supported on integral types
+   51 | enum postfix_enum { POSTFIX } __attribute__ ((hardbool));
+      |      ^~~~~~~~~~~~
+hardbool-gcc.c:52:35: error: 'hardbool' attribute only supported on integral types
+   52 | struct __attribute__ ((hardbool)) prefix_record { int b; };
+      |                                   ^~~~~~~~~~~~~
+hardbool-gcc.c:53:8: error: 'hardbool' attribute only supported on integral types
+   53 | struct postfix_record { int b; } __attribute__ ((hardbool));
+      |        ^~~~~~~~~~~~~~
+hardbool-gcc.c:54:34: error: 'hardbool' attribute only supported on integral types
+   54 | union __attribute__ ((hardbool)) prefix_union { int b; };
+      |                                  ^~~~~~~~~~~~
+hardbool-gcc.c:58:24: error: 'hardbool' attribute requires different values for 'false' and 'true' for type 'enum <anonymous>'
+   58 | struct widths { narrow :0; int a; signed_narrow :0; int b; narrow one:1; };
+      |                        ^~
+hardbool-gcc.c:58:67: error: 'hardbool' attribute requires different values for 'false' and 'true' for type 'enum <anonymous>'
+   58 | struct widths { narrow :0; int a; signed_narrow :0; int b; narrow one:1; };
+      |                                                                   ^~~~~
+hardbool-gcc.c:60:13: error: 'typeof' applied to a bit-field
+   60 | __typeof__ (field.b) field_type;
+      |             ^~~~~~~
+hardbool-gcc.c:63:74: warning: overflows in conversion from '__int128 unsigned' to 'short int' changes value from '0x80000000000000000000000000000000' to '0' [-Wattributes]
+   63 | typedef short __attribute__ ((hardbool (((unsigned __int128)1 << 127)))) top_short;
+      |                                                                          ^~~~~~~~~
+hardbool-gcc.c: In function 'atomics':
+hardbool-gcc.c:69:27: error: an atomic builtin on a hardbool object is not supported
+   69 |   return __atomic_load_n (p, __ATOMIC_RELAXED)
+      |                           ^
+hardbool-gcc.c:70:33: error: an atomic builtin on a hardbool object is not supported
+   70 |          + __atomic_exchange_n (p, 1, __ATOMIC_RELAXED)
+      |                                 ^
+hardbool-gcc.c:71:33: error: an atomic builtin on a hardbool object is not supported
+   71 |          + __sync_fetch_and_or (p, 0);
+      |                                 ^

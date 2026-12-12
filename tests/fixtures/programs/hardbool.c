@@ -43,6 +43,7 @@ VARIANT(h_ulong, unsigned long, 0xa53cc35a)
 VARIANT(h_llong, long long, 0x781ee187a53cc35all)
 VARIANT(h_ullong, unsigned long long, 0, 0x8000000000000000ull)
 VARIANT(h_int128, __int128, 3)
+VARIANT(h_uint128, unsigned __int128, ((unsigned __int128)1 << 127), 0)
 
 typedef unsigned char __attribute__((hardbool(0x5a))) hb;
 typedef unsigned char __attribute__((__hardbool__(1, 0))) zb;
@@ -69,6 +70,15 @@ union pun {
 };
 
 static int take(hb v) { return v ? 10 : 20; }
+static struct record make(int x) {
+    struct record r = {{1, 0}, 0, 0, 0, 0};
+    r.x = x;
+    return r;
+}
+static int vla(hb n) {
+    int a[n + 1];
+    return (int)sizeof a;
+}
 static hb give(int v) { return v; }
 static hb pass(hb v) { return v; }
 static int count(int n, ...);
@@ -96,6 +106,7 @@ int main(void) {
     h_llong_check();
     h_ullong_check();
     h_int128_check();
+    h_uint128_check();
 
     SHOW(s_int);
     SHOW(s_zero);
@@ -193,6 +204,18 @@ int main(void) {
     _Atomic hb a = 0;
     a = v;
     printf("qualified: %d %d %d\n", v, c, a);
+
+    /* GNU `?:` converts its first operand once, as any read. */
+    hb of = 0, ot = 1;
+    printf("omitted: %d %d %d %d\n", of ?: 2, ot ?: 2, v ?: 3, a ?: 4);
+    /* A variable length array's bound and a member of a structure value. */
+    printf("vla: %d %d member: %d %d\n", vla(of), vla(ot), make(0).x, make(5).x);
+    /* A narrower bit-field, and an assignment to one, have a type of their
+       own width, which only `default` selects; a full-width one is `hb`. */
+    struct { hb narrow : 3; hb full : 8; } bits = {0, 0};
+    printf("generic: %d %d %d\n", _Generic(bits.narrow, hb: 1, default: 2),
+           _Generic(bits.narrow = 1, hb: 1, default: 2), _Generic(bits.full, hb: 1, default: 2));
+    printf("classify: %d\n", __builtin_classify_type(of));
     SHOW(a);
     return 0;
 }

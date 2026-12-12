@@ -108,7 +108,8 @@ mod tests {
     }
 
     /// A pattern that is neither `false`'s nor `true`'s traps where it is
-    /// read, as GCC's `__builtin_trap` does: through a union, after
+    /// read, as GCC's `__builtin_trap` does: through a union (as the first
+    /// operand of GNU `?:` too, plain, `volatile` and `_Atomic`), after
     /// `memcpy`, in a bit-field, discarded, through a `volatile` lvalue and
     /// when only a copy reads it, before and after each optimizer.
     #[test]
@@ -117,6 +118,12 @@ mod tests {
             return;
         }
         let programs = [
+            "union u { hb b; unsigned char c; };\nint main(void) { union u x; x.c = 3; return x.b \
+             ?: 2; }\n",
+            "union u { hb b; unsigned char c; };\nint main(void) { volatile union u x; x.c = 3; \
+             return x.b ?: 2; }\n",
+            "union u { _Atomic hb b; unsigned char c; };\nint main(void) { union u x; x.c = 3; \
+             return x.b ?: 2; }\n",
             "union u { hb b; unsigned char c; };\nint main(void) { union u x; x.c = 3; return x.b \
              ? 1 : 2; }\n",
             "void *memcpy(void *, const void *, unsigned long);\nhb var;\nint main(void) { \
@@ -295,6 +302,53 @@ mod tests {
         ]);
         assert!(output.status.success(), "{}", text(&output.stderr));
         assert_eq!(text(&output.stderr), "", "no diagnostics");
+        std::fs::remove_file(source).unwrap();
+    }
+
+    /// GCC's narrower bit-field of a hardbool type, and an assignment to
+    /// one, have a type of their own width, which only `default` selects in
+    /// `_Generic` and `__typeof__` may not name; a hardbool operand is of
+    /// GCC's enumeration class; and a pattern may be any value of a 128-bit
+    /// type.
+    #[test]
+    fn narrow_bit_fields_and_wide_patterns_follow_gcc() {
+        let source = temporary("narrow.c");
+        std::fs::write(
+            &source,
+            "typedef unsigned char __attribute__((hardbool(0x5a))) hb;\nstruct { hb narrow : 3; \
+             hb full : 8; } bf;\n_Static_assert(_Generic(bf.narrow, hb: 0, default: 1), \
+             \"narrow\");\n_Static_assert(_Generic(bf.narrow = 1, hb: 0, default: 1), \
+             \"assignment\");\n_Static_assert(_Generic(bf.full, hb: 1, default: 0), \
+             \"full\");\n_Static_assert(__builtin_classify_type(bf.full) == 1, \
+             \"class\");\ntypedef unsigned __int128 __attribute__((hardbool(((unsigned __int128)1 \
+             << 127), 0))) top;\n",
+        )
+        .unwrap();
+        let output = bcc(&[
+            GCC,
+            "--target=x86_64-unknown-linux-gnu",
+            "-fsyntax-only",
+            source.to_str().unwrap(),
+        ]);
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        assert_eq!(text(&output.stderr), "", "no diagnostics");
+        std::fs::write(
+            &source,
+            "typedef unsigned char __attribute__((hardbool)) hb;\nstruct { hb b : 3; } \
+             s;\n__typeof__(s.b) t;\n",
+        )
+        .unwrap();
+        let output = bcc(&[
+            GCC,
+            "--target=x86_64-unknown-linux-gnu",
+            "-fsyntax-only",
+            source.to_str().unwrap(),
+        ]);
+        assert!(
+            text(&output.stderr).contains("`typeof` applied to a bit-field"),
+            "{}",
+            text(&output.stderr)
+        );
         std::fs::remove_file(source).unwrap();
     }
 
