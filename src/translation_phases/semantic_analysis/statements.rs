@@ -165,6 +165,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     } else {
                         self.promote(info, ty)
                     }
+                } else if let Some((_, ty)) =
+                    selection_header(slot).and_then(|header| self.declared_condition(header))
+                    && !self.types.unanalyzed(ty)
+                {
+                    // C2y (N3356): the declared object's value controls
+                    // the switch, promoted (§6.8.4.2p5).
+                    self.promote_width(None, ty)
                 } else {
                     self.types.unknown()
                 };
@@ -1271,15 +1278,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             .control
             .statement_id(self.statements.switches[index].statement)
             && let Some(dispatch) = self.statements.switches[index].point
-            && let Some(control) =
-                slot_expression(match self.statements.switches[index].statement.kind {
-                    | crate::translation_phases::parsing::syntax::StatementType::Switch {
-                        condition_expression,
-                        ..
-                    } => condition_expression,
-                    | _ => unreachable!("switch syntax"),
-                })
         {
+            let control = slot_expression(match self.statements.switches[index].statement.kind {
+                | crate::translation_phases::parsing::syntax::StatementType::Switch {
+                    condition_expression,
+                    ..
+                } => condition_expression,
+                | _ => unreachable!("switch syntax"),
+            });
             let mut facts = ArenaVec::new_in(self.scratch);
             for case in list {
                 if let Some(id) = self.control.statement_id(case.statement)
@@ -1521,6 +1527,21 @@ impl<'s> State<'_, 's> {
             seh_filter: false,
         }
     }
+}
+
+/// The innermost selection header of `slot`, if it has one.
+pub(super) fn selection_header<'tu>(
+    mut slot: ExpressionSlot<'tu>,
+) -> Option<&'tu crate::translation_phases::parsing::syntax::SelectionHeader<'tu>> {
+    let mut header = None;
+    while let ExpressionSlot::Selection(inner) = slot {
+        header = Some(inner);
+        let Some(e) = inner.expression else {
+            break;
+        };
+        slot = e;
+    }
+    header
 }
 
 pub(super) fn slot_expression(mut slot: ExpressionSlot<'_>) -> Option<&Expression<'_>> {

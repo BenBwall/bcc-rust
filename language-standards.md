@@ -1137,6 +1137,11 @@ C2y grammar follows WG14 [N3388 selection declarations](https://open-std.org/jtc
 [GCC primary implementation patch](https://gcc.gnu.org/pipermail/gcc-patches/2025-May/683845.html).
 The C2y octal prefixes and delimited escapes are lexical; see
 [Lexical and preprocessing behavior](#lexical-and-preprocessing-behavior).
+`if` and `switch` declaration headers compile on every back end: the
+declaration runs first, and a header without an expression tests its single
+object's value (an array's address), promoted for `switch`; an object whose
+value cannot be the condition is the ordinary condition error. Named `break`
+and `continue` are still refused by lowering.
 
 ## GNU syntax
 

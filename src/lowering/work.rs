@@ -205,6 +205,13 @@ pub(super) enum Task<'tu> {
         then:       Block,
         otherwise:  Block,
     },
+    /// Push the value of the object a C2y selection header declares
+    /// without an expression, converted to the type given.
+    DeclaredValue {
+        binding: usize,
+        to:      Option<TypeId>,
+        source:  crate::translation_phases::SourceVectors,
+    },
     /// Pop an operand and branch on whether it is nonzero.
     Branch {
         then:      Block,

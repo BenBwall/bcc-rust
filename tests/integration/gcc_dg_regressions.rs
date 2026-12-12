@@ -81,7 +81,9 @@ mod tests {
         ]);
         let stderr = text(&output.stderr);
         assert_eq!(
-            stderr.matches("redeclaration has an incompatible type").count(),
+            stderr
+                .matches("redeclaration has an incompatible type")
+                .count(),
             2,
             "{stderr}"
         );
@@ -101,6 +103,49 @@ mod tests {
         assert!(!output.status.success(), "{stderr}");
         assert!(
             stderr.contains("passing or returning an atomic structure or union by value"),
+            "{stderr}"
+        );
+        assert!(!stderr.contains("internal error"), "{stderr}");
+    }
+
+    /// C2y `if` and `switch` declarations (N3356): a header without an
+    /// expression tests the declared object, an array's address, and a
+    /// switch promotes it; the declaration runs first, also before a
+    /// constant condition. An object whose value cannot be the condition
+    /// is an error.
+    #[test]
+    fn selection_headers_declare_and_test_objects() {
+        run_everywhere(
+            "gcc_dg_selection_declarations.c",
+            &["-std=c2y", "-Wall", "-Wextra"],
+            "-95 38 4\n1 2 9 255\n",
+        );
+        let output = bcc(&[
+            "-std=c2y",
+            "--emit=ir",
+            "--input",
+            concat!(
+                "struct S { int a; };\n",
+                "void f (void) {\n",
+                "  if (struct S s = { 1 });\n",
+                "  switch (double d = 1.0);\n",
+                "  switch (int a[2] = { 0 });\n",
+                "}\n",
+            ),
+        ]);
+        let stderr = text(&output.stderr);
+        assert_eq!(
+            stderr
+                .matches("error: condition requires scalar type")
+                .count(),
+            1,
+            "{stderr}"
+        );
+        assert_eq!(
+            stderr
+                .matches("error: switch controlling expression requires integer type")
+                .count(),
+            2,
             "{stderr}"
         );
         assert!(!stderr.contains("internal error"), "{stderr}");

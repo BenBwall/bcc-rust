@@ -31,6 +31,7 @@ use crate::{
                 ExpressionSlot,
                 ExpressionType,
                 Identifier,
+                SelectionHeader,
                 UnaryOperator,
             },
         },
@@ -2555,6 +2556,16 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         info: ExpressionInfo<'tu>,
         ty: TypeId,
     ) -> TypeId {
+        self.promote_width(info.promotion_width, ty)
+    }
+
+    /// [`Self::promote`] of a value of type `ty` that is a bit-field of
+    /// `promotion_width` bits, or no bit-field.
+    pub(in crate::translation_phases::semantic_analysis) fn promote_width(
+        &mut self,
+        promotion_width: Option<NonZeroU8>,
+        ty: TypeId,
+    ) -> TypeId {
         if self.storage_half(ty) {
             return self.types.scalar(Scalar::Float);
         }
@@ -2567,7 +2578,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if let TypeKind::Tag(id) = self.types.nodes[ty.index]
             && self.types.tags[id].kind == TagKind::Enum
         {
-            let promoted = if info.promotion_width.is_some_and(|width| width.get() < 32) {
+            let promoted = if promotion_width.is_some_and(|width| width.get() < 32) {
                 Scalar::Int
             } else {
                 self.types.tags[id].compatible.get()
@@ -2581,7 +2592,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         // GCC identity itself, not GCC's rule set.
         // C99: §6.7.2.1p4, p. 101; PDF p. 113 (implementation-defined
         // bit-field types). C23: §6.3.1.8p1 (bit-precise conversions).
-        if let Some(width) = info.promotion_width.map(|width| u32::from(width.get()))
+        if let Some(width) = promotion_width.map(|width| u32::from(width.get()))
             && width > 32
             && self.context.configuration.compiler_identity()
                 == crate::configuration::CompilerIdentity::Gcc
@@ -2593,7 +2604,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
         // Clang's implementation-defined extended bit-field promotions.
         // C99: §6.3.1.1p2, p. 42; PDF p. 54; §6.7.2.1p4, p. 101; PDF p. 113.
-        if let Some(width) = info.promotion_width.map(NonZeroU8::get)
+        if let Some(width) = promotion_width.map(NonZeroU8::get)
             && width <= 32
             && matches!(
                 self.types.nodes[ty.index],
@@ -2615,7 +2626,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             });
         }
         if self.integer_type(ty).is_some_and(|(bits, _)| bits < 32)
-            || (info.promotion_width.is_some_and(|width| width.get() < 32)
+            || (promotion_width.is_some_and(|width| width.get() < 32)
                 && matches!(
                     self.types.nodes[ty.index],
                     TypeKind::Scalar(Scalar::Int | Scalar::UnsignedInt | Scalar::Bool)
@@ -3388,6 +3399,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     ) {
         while let ExpressionSlot::Selection(header) = slot {
             let Some(e) = header.expression else {
+                self.check_declared_condition(header, integer);
                 return;
             };
             slot = e;
@@ -3426,6 +3438,65 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 );
             }
         }
+    }
+
+    /// Checks the object a selection header declares without an
+    /// expression, whose value is the condition (`if (int i = f ())`): a
+    /// scalar for `if`, an integer for `switch`.
+    /// C2y (N3356): the selection-statement header.
+    fn check_declared_condition(&mut self, header: &'tu SelectionHeader<'tu>, integer: bool) {
+        let Some((binding, ty)) = self.declared_condition(header) else {
+            return;
+        };
+        // The condition reads the object, as its name would.
+        self.record_binding_use(binding, self.bindings[binding].name);
+        self.note_reference(binding, false, false);
+        if self.types.unanalyzed(ty)
+            || if integer {
+                self.integer_type(ty).is_some()
+            } else {
+                self.scalar_type(ty)
+            }
+        {
+            return;
+        }
+        self.error(
+            if integer {
+                SemanticErrorKind::InvalidSwitchExpression
+            } else {
+                SemanticErrorKind::InvalidCondition
+            },
+            header.declaration.source_vectors,
+            None,
+            None,
+        );
+    }
+
+    /// The object a selection header without an expression declares, and
+    /// the type of its value after lvalue conversion: an array's decays to
+    /// a pointer. `None` when the header has an expression, or its single
+    /// declarator was not accepted.
+    /// C2y (N3356): the selection-statement header.
+    /// C99: §6.3.2.1 paragraphs 2-3, p. 46; PDF p. 58.
+    pub(in crate::translation_phases::semantic_analysis) fn declared_condition(
+        &mut self,
+        header: &'tu SelectionHeader<'tu>,
+    ) -> Option<(usize, TypeId)> {
+        if header.expression.is_some() {
+            return None;
+        }
+        let [init] = header.declaration.init_declarators.as_slice() else {
+            return None;
+        };
+        let binding = self.correspondence.binding_of(init.declarator)?;
+        let ty = self.bindings[binding].ty;
+        Some((
+            binding,
+            match self.types.nodes[ty.index] {
+                | TypeKind::Array(element, _) => self.types.intern(TypeKind::Pointer(element)),
+                | _ => self.types.non_atomic(ty).unqualified(),
+            },
+        ))
     }
 
     /// Gives the element `info` of a string literal `pointer`, subscripted
