@@ -51,6 +51,7 @@ use super::{
     AsmRegisterClass,
     AsmRole,
     ConstantClass,
+    ConversionKind,
     ExpressionInfo,
     JumpId,
     Scalar,
@@ -494,7 +495,15 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 ),
             };
             if read {
-                _ = self.converted(self.expression_info(operand.expression));
+                let info = self.expression_info(operand.expression);
+                // GNU: GCC gives a `+` operand of a hardbool type its stored
+                // pattern, unchecked, as the output replaces the pattern.
+                if role == AsmRole::Update && self.types.hardbool(info.ty).is_some() {
+                    let pattern = self.value_type_of(info.ty);
+                    self.convert(operand.expression, pattern, ConversionKind::Lvalue);
+                } else {
+                    _ = self.converted(info);
+                }
             }
             operands.push(AsmOperandFacts {
                 expression: operand.expression,

@@ -196,6 +196,41 @@ mod tests {
         }
     }
 
+    /// An `asm` operand of a hardbool type is given its value, checked, as
+    /// an input and its stored pattern, unchecked, as a `+` operand, which
+    /// the output then replaces: as GCC 14 compiles them.
+    #[test]
+    fn asm_operands_take_the_value_or_the_pattern() {
+        if !linux_x86_64() {
+            return;
+        }
+        let source = temporary("asm.c");
+        std::fs::write(
+            &source,
+            "int printf(const char *, ...);\ntypedef int __attribute__((hardbool(0x5a))) hb;\nint \
+             main(void) {\n    hb b = 1;\n    int in;\n    __asm__(\"movzbl %b1, %0\" : \
+             \"=r\"(in) : \"r\"(b));\n    __asm__(\"\" : \"+r\"(b));\n    int raw;\n    \
+             __asm__(\"movl %1, %0\" : \"=r\"(raw) : \"r\"(*(int *)&b));\n    printf(\"%d %d \
+             %x\\n\", in, b, raw);\n    return 0;\n}\n",
+        )
+        .unwrap();
+        let source = source.to_str().unwrap().to_owned();
+        for flags in EXECUTABLE_ARMS {
+            let executable = temporary("asm.exe");
+            let built = bcc(&[
+                &[GCC, &source, "-o", executable.to_str().unwrap()][..],
+                flags,
+            ]
+            .concat());
+            assert!(built.status.success(), "{flags:?}: {}", text(&built.stderr));
+            let run = run_native(&mut Command::new(&executable)).unwrap();
+            assert_eq!(run.status.code(), Some(0), "{flags:?}: {run:?}");
+            assert_eq!(text(&run.stdout), "1 1 ffffffa5\n", "{flags:?}");
+            std::fs::remove_file(executable).unwrap();
+        }
+        std::fs::remove_file(source).unwrap();
+    }
+
     /// The pattern check survives bcc's optimizer, which may not deduce a
     /// value from a load it has not checked: a function that only reads a
     /// hardbool object keeps its `trap`.
