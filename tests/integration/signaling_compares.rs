@@ -315,7 +315,8 @@ int main(void) {
     /// `fetestexcept`, which it may without `FENV_ACCESS`), and Clang 23 at
     /// `-O0` the Clang identity's for the types other than binary128, whose
     /// relational operators call libgcc's signaling `__lttf2` and its
-    /// siblings under both identities.
+    /// siblings under both identities. `iseqsig`, GCC's only, raises
+    /// "invalid" for a NaN of every type, binary128 included.
     #[test]
     fn programs_read_the_exceptions_gcc_raises() {
         if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
@@ -337,39 +338,81 @@ __float128 1111 00 000000 1 3
             ("--compiler-identity=gcc", gcc),
             ("--compiler-identity=clang", clang),
         ] {
-            for backend in ["llvm", "native"] {
-                for opt in ["--opt=none", "--opt=bcc"] {
-                    let path = std::env::temp_dir().join(format!(
-                        "signaling-{}-{}-{backend}-{}",
-                        std::process::id(),
-                        &identity[20..],
-                        &opt[6..]
-                    ));
-                    let flags = [
-                        identity,
-                        opt,
-                        "--backend",
-                        backend,
-                        "-o",
-                        path.to_str().unwrap(),
-                        "-lm",
-                    ];
-                    let output = bcc(&flags, FLAGS);
-                    assert!(
-                        output.status.success(),
-                        "{flags:?}: {}",
-                        String::from_utf8_lossy(&output.stderr)
-                    );
-                    let run = Command::new(&path).output().unwrap();
-                    std::fs::remove_file(&path).unwrap();
-                    assert_eq!(run.status.code(), Some(0), "{flags:?}");
-                    assert_eq!(
-                        String::from_utf8(run.stdout).unwrap(),
-                        expected,
-                        "{flags:?}"
-                    );
-                }
+            for (what, printed) in run_everywhere("flags", &[identity], FLAGS) {
+                assert_eq!(printed, expected, "{what}");
             }
         }
+        // `iseqsig` of a NaN and 1, of 1 and 1, and of 1 and 2: the results,
+        // then whether each raised "invalid".
+        let expected = "float 010 100
+double 010 100
+long-double 010 100
+__float128 010 100
+";
+        for (what, printed) in run_everywhere("eqsig", &["--compiler-identity=gcc"], EQSIG) {
+            assert_eq!(printed, expected, "{what}");
+        }
+    }
+
+    const EQSIG: &str = r#"#include <fenv.h>
+#include <stdio.h>
+#define ROW(T, name)                                                          \
+    {                                                                         \
+        volatile T n = __builtin_nan(""), one = 1, same = 1, two = 2;         \
+        int r[3], e[3];                                                       \
+        feclearexcept(FE_INVALID);                                            \
+        r[0] = __builtin_iseqsig(n, one), e[0] = !!fetestexcept(FE_INVALID);  \
+        feclearexcept(FE_INVALID);                                            \
+        r[1] = __builtin_iseqsig(one, same), e[1] = !!fetestexcept(FE_INVALID); \
+        feclearexcept(FE_INVALID);                                            \
+        r[2] = __builtin_iseqsig(one, two), e[2] = !!fetestexcept(FE_INVALID); \
+        printf("%s %d%d%d %d%d%d\n", name, r[0], r[1], r[2], e[0], e[1], e[2]); \
+    }
+int main(void) {
+    ROW(float, "float")
+    ROW(double, "double")
+    ROW(long double, "long-double")
+    ROW(__float128, "__float128")
+    return 0;
+}
+"#;
+
+    /// What `source` prints, built under `flags` with each back end, with
+    /// and without bcc's optimizer.
+    fn run_everywhere(name: &str, flags: &[&str], source: &str) -> Vec<(String, String)> {
+        let mut printed = Vec::new();
+        for backend in ["llvm", "native"] {
+            for opt in ["--opt=none", "--opt=bcc"] {
+                let path = std::env::temp_dir().join(format!(
+                    "signaling-{}-{name}-{}-{backend}-{}",
+                    std::process::id(),
+                    flags.join("").replace(['-', '='], ""),
+                    &opt[6..]
+                ));
+                let mut arguments = flags.to_vec();
+                arguments.extend([
+                    opt,
+                    "--backend",
+                    backend,
+                    "-o",
+                    path.to_str().unwrap(),
+                    "-lm",
+                ]);
+                let output = bcc(&arguments, source);
+                assert!(
+                    output.status.success(),
+                    "{arguments:?}: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                let run = Command::new(&path).output().unwrap();
+                std::fs::remove_file(&path).unwrap();
+                assert_eq!(run.status.code(), Some(0), "{arguments:?}");
+                printed.push((
+                    format!("{arguments:?}"),
+                    String::from_utf8(run.stdout).unwrap(),
+                ));
+            }
+        }
+        printed
     }
 }

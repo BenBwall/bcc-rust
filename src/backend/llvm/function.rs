@@ -842,46 +842,12 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
             | InstData::IntCompare {
                 cond, args: [a, b], ..
             } => api.icmp(int_condition(cond), self.value(a)?, self.value(b)?),
-            // Under `-fsignaling-nans`, the comparison keeps its exceptions:
-            // a quiet one raises the invalid exception for a signaling NaN
-            // only, a signaling one for a quiet NaN too. Elsewhere, while
-            // traps are kept, a signaling comparison is LLVM's
-            // `constrained.fcmps` with `fpexcept.maytrap`, which x86 selects
-            // as `comisd` or `fcomi`. LLVM then neither speculates it nor
-            // keeps it when unused or decided by constants, as GCC does
-            // under `-ftrapping-math`, and the function's other operations
-            // stay ordinary ones, optimized as before: the function is not
-            // `strictfp`, which only orders constrained operations among
-            // themselves (`LangRef`, "Constrained Floating-Point
-            // Intrinsics"). A quiet comparison is a plain `fcmp`, which LLVM
-            // takes to raise nothing.
             | InstData::FloatCompare {
                 cond,
                 flags,
                 args: [a, b],
                 ..
-            } if self.strict(&[self.body.value_type(a)])
-                || flags.contains(InstFlags::SIGNALING)
-                    && self.emitter.module.signaling_compares_trap()
-                    && self.body.value_type(a) != Type::BF16 =>
-            {
-                let operand = api.ty(self.body.value_type(a));
-                let (a, b) = (self.value(a)?, self.value(b)?);
-                let predicate = api.metadata_string(float_condition_name(cond));
-                let (name, behavior) =
-                    match (flags.contains(InstFlags::SIGNALING), self.emitter.strict) {
-                        | (false, _) => ("llvm.experimental.constrained.fcmp", "fpexcept.strict"),
-                        | (true, true) =>
-                            ("llvm.experimental.constrained.fcmps", "fpexcept.strict"),
-                        | (true, false) =>
-                            ("llvm.experimental.constrained.fcmps", "fpexcept.maytrap"),
-                    };
-                let behavior = api.metadata_string(behavior);
-                self.intrinsic(name, &[a, b, predicate, behavior], &[operand])
-            },
-            | InstData::FloatCompare {
-                cond, args: [a, b], ..
-            } => api.fcmp(float_condition(cond), self.value(a)?, self.value(b)?),
+            } => self.float_compare(cond, flags, a, b)?,
             | InstData::Select {
                 args: [cond, a, b], ..
             } => api.select(self.value(cond)?, self.value(a)?, self.value(b)?),
@@ -1279,6 +1245,64 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
         let register = api.inline_asm(ty, "", "=r,0", false);
         let buffer = api.call(ty, register, &[buffer]);
         self.intrinsic("llvm.eh.sjlj.longjmp", &[buffer], &[])
+    }
+
+    /// An `fcmp`. Under `-fsignaling-nans`, the comparison keeps its
+    /// exceptions: a quiet one raises the invalid exception for a signaling
+    /// NaN only, a signaling one for a quiet NaN too. Elsewhere, while traps
+    /// are kept, a signaling comparison is LLVM's `constrained.fcmps` with
+    /// `fpexcept.maytrap`, which x86 selects as `comisd` or `fcomi`. LLVM
+    /// then neither speculates it nor keeps it when unused or decided by
+    /// constants, as GCC does under `-ftrapping-math`, and the function's
+    /// other operations stay ordinary ones, optimized as before: the
+    /// function is not `strictfp`, which only orders constrained operations
+    /// among themselves (`LangRef`, "Constrained Floating-Point
+    /// Intrinsics"). A quiet comparison is a plain `fcmp`, which LLVM takes
+    /// to raise nothing.
+    fn float_compare(
+        &self,
+        cond: FloatCC,
+        flags: InstFlags,
+        a: Value,
+        b: Value,
+    ) -> Result<Val<'id>, EmitError<'m>> {
+        let api = self.emitter.api;
+        let ty = self.body.value_type(a);
+        let signaling = flags.contains(InstFlags::SIGNALING);
+        let (a, b) = (self.value(a)?, self.value(b)?);
+        let traps = signaling && self.emitter.module.signaling_compares_trap() && ty != Type::BF16;
+        if !(self.strict(&[ty]) || traps) {
+            return Ok(api.fcmp(float_condition(cond), a, b));
+        }
+        let operand = api.ty(ty);
+        let strict = if self.emitter.strict {
+            "fpexcept.strict"
+        } else {
+            "fpexcept.maytrap"
+        };
+        let compare = |name: &str, cond: FloatCC, behavior: &str| {
+            let predicate = api.metadata_string(float_condition_name(cond));
+            let behavior = api.metadata_string(behavior);
+            self.intrinsic(name, &[a, b, predicate, behavior], &[operand])
+        };
+        Ok(if !signaling {
+            compare(
+                "llvm.experimental.constrained.fcmp",
+                cond,
+                "fpexcept.strict",
+            )
+        } else if ty == Type::F128
+            && let Some((first, second, opcode)) = quad_signaling_halves(cond)
+        {
+            let fcmps = "llvm.experimental.constrained.fcmps";
+            api.binary(
+                opcode,
+                compare(fcmps, first, strict),
+                compare(fcmps, second, strict),
+            )
+        } else {
+            compare("llvm.experimental.constrained.fcmps", cond, strict)
+        })
     }
 
     /// Whether an operation on values of `types` is emitted as a constrained
@@ -1868,6 +1892,24 @@ fn int_condition(value: IntCC) -> LLVMIntPredicate {
         | IntCC::Ugt => LLVMIntPredicate::LLVMIntUGT,
         | IntCC::Uge => LLVMIntPredicate::LLVMIntUGE,
     }
+}
+
+/// A signaling binary128 condition LLVM 23 would compute with a quiet
+/// libgcc routine (`__eqtf2`, `__netf2`, `__unordtf2`), even for
+/// `constrained.fcmps`, as the two ordering conditions whose `and` or `or`
+/// it is: LLVM calls `__letf2`, `__lttf2` and their siblings for those,
+/// which raise the invalid exception for any NaN. `oeq` is `ole` and `oge`,
+/// `ord` is `ole` or `ogt`, and so on.
+const fn quad_signaling_halves(cond: FloatCC) -> Option<(FloatCC, FloatCC, LLVMOpcode)> {
+    Some(match cond {
+        | FloatCC::Oeq => (FloatCC::Ole, FloatCC::Oge, LLVMOpcode::LLVMAnd),
+        | FloatCC::Une => (FloatCC::Ult, FloatCC::Ugt, LLVMOpcode::LLVMOr),
+        | FloatCC::Ueq => (FloatCC::Ule, FloatCC::Uge, LLVMOpcode::LLVMAnd),
+        | FloatCC::One => (FloatCC::Olt, FloatCC::Ogt, LLVMOpcode::LLVMOr),
+        | FloatCC::Ord => (FloatCC::Ole, FloatCC::Ogt, LLVMOpcode::LLVMOr),
+        | FloatCC::Uno => (FloatCC::Ule, FloatCC::Ugt, LLVMOpcode::LLVMAnd),
+        | _ => return None,
+    })
 }
 
 /// The predicate's name as a constrained comparison spells it.

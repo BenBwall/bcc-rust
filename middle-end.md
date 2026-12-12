@@ -5077,9 +5077,12 @@ not fold it. Without bcc's optimizer an unused relational comparison
   accepts the mix. This is what Clang's `-ffp-exception-behavior=maytrap`
   asks of the comparison, without making the whole function strict. Under
   `-fsignaling-nans` (`strictfp` functions) it is `constrained.fcmps` with
-  `fpexcept.strict`, and a quiet one `constrained.fcmp`. Under
-  `-fno-trapping-math` or `-ffinite-math-only`, and for `bf16`, it is a
-  plain `fcmp`.
+  `fpexcept.strict`, and a quiet one `constrained.fcmp`. LLVM 23 computes a
+  binary128 `oeq`, `une`, `ueq`, `one`, `ord` or `uno` with libgcc's quiet
+  routines even for `constrained.fcmps`, so a signaling one is the `and` or
+  `or` of two ordering `fcmps`, which call the signaling ones (`oeq` is
+  `ole` and `oge`, `ord` is `ole` or `ogt`). Under `-fno-trapping-math` or
+  `-ffinite-math-only`, and for `bf16`, it is a plain `fcmp`.
 - *Interpreter.* The flag changes nothing: the interpreter keeps no
   exception flags and stops a program that calls `<fenv.h>`'s functions
   by name.
