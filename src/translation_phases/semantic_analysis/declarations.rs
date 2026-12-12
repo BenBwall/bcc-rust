@@ -325,7 +325,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     self.types.tags[tag]
                         .unmodeled
                         .set(Some(UnmodeledType::FixedEnum));
-                    self.syntax_operand(super::SyntaxOperand::Type(name));
+                    self.work.push(Work::EnumUnderlying(tag));
+                    self.work.push(Work::TypeName(name, false));
                 }
             },
             | S::Extended(extended) => {
@@ -2199,6 +2200,43 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             _ = self.member_indices.insert((id, field.name.name), index);
         }
         tag.complete.set(true);
+        self.storage_order_punning(id, members);
+        tag.required_alignment
+            .set(u32::try_from(required).unwrap_or(u32::MAX));
+        // TCC's Microsoft layout rounds the size of a record whose members
+        // an `aligned` request raises past `#pragma pack` only to the pack,
+        // or to the record's own `aligned`, though the record keeps their
+        // alignment. An array of it then has elements its alignment does
+        // not hold, as in TCC.
+        let pack = u64::from(tag.max_member_alignment.get());
+        let size_alignment = if tcc_ms && pack != 0 && pack < alignment {
+            pack.max(u64::from(tag.alignment.get()))
+        } else {
+            alignment.max(u64::from(tag.alignment.get()))
+        };
+        alignment = alignment.max(u64::from(tag.alignment.get()));
+        if let Some(variable) = variable
+            && !tag.tainted.get()
+            && (variable.current != 0 || !variable.segments.is_empty())
+        {
+            tag.variable.set(Some(self.types.tu.alloc(VariableRecord {
+                align:           alignment,
+                segments:        variable.segments.leak(),
+                member_segments: variable.member_segments.leak(),
+                end:             bytes,
+            })));
+        } else if !tag.tainted.get() {
+            tag.layout
+                .set(align_up(bytes, size_alignment).map(|size| Layout {
+                    size,
+                    align: alignment,
+                }));
+        }
+        if let Some(source) = self.transparent_unions.remove(&id) {
+            let ty = self.types.intern(TypeKind::Tag(id));
+            self.make_transparent_union(ty, source);
+        }
+        // A C23 redefinition is compared once laid out.
         if let Some((previous, source, earlier)) = self.tag_redefinitions.remove(&id) {
             if self.types.same_definition(previous, id) {
                 // The specifier that defined it again names the first type,
@@ -2236,42 +2274,6 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 }
                 tag.tainted.set(true);
             }
-        }
-        self.storage_order_punning(id, members);
-        tag.required_alignment
-            .set(u32::try_from(required).unwrap_or(u32::MAX));
-        // TCC's Microsoft layout rounds the size of a record whose members
-        // an `aligned` request raises past `#pragma pack` only to the pack,
-        // or to the record's own `aligned`, though the record keeps their
-        // alignment. An array of it then has elements its alignment does
-        // not hold, as in TCC.
-        let pack = u64::from(tag.max_member_alignment.get());
-        let size_alignment = if tcc_ms && pack != 0 && pack < alignment {
-            pack.max(u64::from(tag.alignment.get()))
-        } else {
-            alignment.max(u64::from(tag.alignment.get()))
-        };
-        alignment = alignment.max(u64::from(tag.alignment.get()));
-        if let Some(variable) = variable
-            && !tag.tainted.get()
-            && (variable.current != 0 || !variable.segments.is_empty())
-        {
-            tag.variable.set(Some(self.types.tu.alloc(VariableRecord {
-                align:           alignment,
-                segments:        variable.segments.leak(),
-                member_segments: variable.member_segments.leak(),
-                end:             bytes,
-            })));
-        } else if !tag.tainted.get() {
-            tag.layout
-                .set(align_up(bytes, size_alignment).map(|size| Layout {
-                    size,
-                    align: alignment,
-                }));
-        }
-        if let Some(source) = self.transparent_unions.remove(&id) {
-            let ty = self.types.intern(TypeKind::Tag(id));
-            self.make_transparent_union(ty, source);
         }
     }
 
@@ -2888,6 +2890,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             max_member_alignment: Cell::new(0),
             alignment: Cell::new(0),
             required_alignment: Cell::new(0),
+            underlying: Cell::new(None),
         });
         self.types.tags.push(tag);
         index

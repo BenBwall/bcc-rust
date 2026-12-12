@@ -5433,7 +5433,18 @@ with the same tag are compatible when their members correspond one to one:
 compatible types, the same names, bit-field widths, packing and alignment
 specifiers, in the same order, anonymous members compared the same way, and a
 flexible array member (or GNU's array of length zero) matched only by another
-or by an array of variable length (N3220 §6.2.7p1). A pointer to one converts
+or by an array of variable length (N3220 §6.2.7p1). They must also be
+represented alike, as GCC 14 requires: the same size and alignment, whatever
+`#pragma pack` or attribute gave them, the same member offsets, byte order
+(`scalar_storage_order`), bit-field layout (`ms_struct`, `gcc_struct`) and
+`transparent_union`; a `#pragma pack` that moves nothing changes nothing.
+Clang 23 takes a packed or more aligned twin for compatible, which would read
+members at the other's offsets; bcc refuses it under both identities. A named
+member's untagged record type is compatible only with itself under GCC's
+rules, and compared member by member under Clang's, as each compiler does.
+Two enumerations with fixed underlying types declared with one tag compare by
+those types, so `enum E : int` and `enum E : unsigned` are incompatible. One
+comparison compares each pair of tags once. A pointer to one converts
 to a pointer to the other silently, and a conditional's composite is the one
 whose member types are each the composite of the pair (`char (*)[n]` beside
 `char (*)[]`), else the first; bcc builds no merged record when the members'
@@ -5444,9 +5455,11 @@ A structure or union defined again in its tag's scope is that same type when
 its members have the same, not merely compatible, types (§6.7.3.4p1); the
 redefinition's declarators declare the first definition's type. A redefinition
 with other members, with a variably modified member, or nested inside another
-definition of its tag is the error it was before C23. Enumerations are not
-covered: an inner `enum e : T;` and enumeration compatibility across scopes
-keep their pre-C23 behaviour.
+definition of its tag is the error it was before C23; under GCC's rules a
+member whose type is a new untagged record (`struct { int x; } a[1];`) makes
+the redefinition such an error, as GCC reports it. Enumerations without a
+fixed underlying type are not covered: `enum E { A }` in two scopes, or twice
+in one, keeps its pre-C23 behaviour, which GCC 14 and Clang 23 accept.
 
 Known differences from GCC 14: an `int` bit-field and a `signed int` one are
 the same type to bcc, so `struct s { int x:3; }` and `struct s { signed int

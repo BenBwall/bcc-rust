@@ -175,6 +175,8 @@ impl<'c, 'tu, 's> Analyzer<'c, 'tu, 's> {
         // compatible when their members correspond.
         analyzer.types.tag_compatibility =
             configuration.standard() >= crate::configuration::CStandard::C23;
+        analyzer.types.gcc_tag_rules =
+            configuration.compiler_identity().rules() == crate::configuration::RuleSet::Gcc;
         analyzer.scopes.push(Scope {
             parent: None,
             kind:   ScopeKind::File,

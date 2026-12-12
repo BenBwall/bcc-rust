@@ -433,6 +433,13 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             | Work::DiscardType => {
                 _ = self.values.pop();
             },
+            | Work::EnumUnderlying(tag) => {
+                if let Some(ty) = self.values.pop()
+                    && self.types.tags[tag].underlying.get().is_none()
+                {
+                    self.types.tags[tag].underlying.set(Some(ty.unqualified()));
+                }
+            },
             | Work::BitIntWidth(width, signed, source, errors_before) =>
                 self.bit_int_width(width, signed, source, errors_before),
             | Work::UnknownType(reason) => {
@@ -2263,6 +2270,9 @@ enum Work<'tu, 's> {
     RuntimeBound(bool),
     OldSignature(&'tu FunctionDefinition<'tu>),
     DiscardType,
+    /// Retains the type on top of the stack as the fixed underlying type
+    /// of the enumeration tag.
+    EnumUnderlying(usize),
     VectorAttributes(Option<&'tu SpecifierExtension<'tu>>, vectors::AttributeSite),
     VectorAttributesDone(Option<&'tu SpecifierExtension<'tu>>, vectors::AttributeSite),
     VectorDeclaratorAttributes(ArenaList<'tu, DirectDeclarator<'tu>>),

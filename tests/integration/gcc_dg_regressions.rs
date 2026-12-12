@@ -14,6 +14,7 @@
 )]
 mod tests {
     use std::{
+        fmt::Write as _,
         path::{
             Path,
             PathBuf,
@@ -263,6 +264,147 @@ mod tests {
         };
         assert_eq!(lines("-std=c23"), ["2", "4", "7", "9"]);
         assert_eq!(lines("-std=c17"), ["2", "4", "7", "9", "9", "12"]);
+    }
+
+    /// C23 tag compatibility also requires the same representation: a
+    /// record laid out under `#pragma pack`, with another byte order, or
+    /// with a packed or more aligned member is incompatible with the plain
+    /// one, as GCC 14 rejects it, while a `#pragma pack` that moves nothing
+    /// leaves them compatible. Under GCC's rules a named member's untagged
+    /// record type is compatible only with itself; Clang compares it member
+    /// by member. Two fixed enumerations of one tag compare by their
+    /// underlying types.
+    #[test]
+    fn c23_tag_compatibility_follows_representation_and_identity() {
+        let compatible = |identity: &str, prelude: &str, inner: &str, expect: bool| {
+            let source = format!(
+                "{prelude}\nvoid f(void) {{\n{inner}\n  static_assert({}_Generic((struct S *)0, \
+                 Outer *: 1, default: 0), \"\");\n}}\n",
+                if expect { "" } else { "!" }
+            );
+            let output = bcc(&[identity, "-std=c23", "--emit=ir", "--input", &source]);
+            assert!(
+                output.status.success(),
+                "{identity} {source}: {}",
+                text(&output.stderr)
+            );
+        };
+        for identity in ["--compiler-identity=gcc", "--compiler-identity=clang"] {
+            let plain = "typedef struct S { char x; int y; } Outer;";
+            compatible(
+                identity,
+                plain,
+                "#pragma pack(push, 1)\nstruct S { char x; int y; };\n#pragma pack(pop)",
+                false,
+            );
+            compatible(
+                identity,
+                plain,
+                "struct S { char x; int y __attribute__((packed)); };",
+                false,
+            );
+            compatible(
+                identity,
+                plain,
+                "struct S { char x; _Alignas(8) int y; };",
+                false,
+            );
+            compatible(identity, plain, "struct S { char x; int y; };", true);
+            compatible(
+                identity,
+                "typedef struct S { char x; } Outer;",
+                "#pragma pack(push, 1)\nstruct S { char x; };\n#pragma pack(pop)",
+                true,
+            );
+        }
+        compatible(
+            "--compiler-identity=gcc",
+            "typedef struct S { int x; } Outer;",
+            "#pragma scalar_storage_order big-endian\nstruct S { int x; };\n#pragma \
+             scalar_storage_order default",
+            false,
+        );
+        let named = "typedef struct S { struct { int x; } m; } Outer;";
+        let inner = "struct S { struct { int x; } m; };";
+        compatible("--compiler-identity=gcc", named, inner, false);
+        compatible("--compiler-identity=clang", named, inner, true);
+        let pointer = "typedef struct S { struct { int x; } *m; } Outer;";
+        let inner = "struct S { struct { int x; } *m; };";
+        compatible("--compiler-identity=gcc", pointer, inner, false);
+        compatible("--compiler-identity=clang", pointer, inner, true);
+        let repeat =
+            "struct S { struct { int x; } a[1]; };\nstruct S { struct { int x; } a[1]; };\n";
+        let gcc = bcc(&[
+            "--compiler-identity=gcc",
+            "-std=c23",
+            "--emit=ir",
+            "--input",
+            repeat,
+        ]);
+        assert!(
+            text(&gcc.stderr).contains("tag is already defined"),
+            "{}",
+            text(&gcc.stderr)
+        );
+        let clang = bcc(&[
+            "--compiler-identity=clang",
+            "-std=c23",
+            "--emit=ir",
+            "--input",
+            repeat,
+        ]);
+        assert!(clang.status.success(), "{}", text(&clang.stderr));
+        for (inner, expect) in [("unsigned int", false), ("signed int", true)] {
+            let source = format!(
+                "typedef enum E : signed int {{ A }} Outer;\nvoid f(void) {{\n  enum E : {inner} \
+                 {{ A }};\n  static_assert({}_Generic((enum E *)0, Outer *: 1, default: 0), \
+                 \"\");\n}}\n",
+                if expect { "" } else { "!" }
+            );
+            let output = bcc(&[
+                "--compiler-identity=gcc",
+                "-std=c23",
+                "--emit=ir",
+                "--input",
+                &source,
+            ]);
+            assert!(
+                output.status.success(),
+                "{source}: {}",
+                text(&output.stderr)
+            );
+        }
+    }
+
+    /// Comparing two records compares each pair of tags once: 200 records
+    /// in a cycle, each with three pointers to the next, compare as fast as
+    /// one chain, where repeating shared pairs took time exponential in the
+    /// depth (25 records with two edges already took seconds).
+    #[test]
+    fn c23_tag_comparison_is_linear_in_shared_pairs() {
+        let records = |count: usize| {
+            let mut text = String::new();
+            for i in 0..count {
+                let next = (i + 1) % count;
+                writeln!(
+                    text,
+                    "struct S{next}; struct S{i} {{ struct S{next} *a, *b, *c; }};"
+                )
+                .unwrap();
+            }
+            text
+        };
+        let source = format!(
+            "typedef struct S0 Outer;\n{}void f(void) {{\n{}  static_assert(_Generic((struct S0 \
+             *)0, Outer *: 1, default: 0), \"\");\n}}\n",
+            records(200),
+            records(200)
+        );
+        let start = std::time::Instant::now();
+        let output = bcc(&["-std=c23", "--emit=ir", "--input", &source]);
+        let elapsed = start.elapsed();
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        assert!(elapsed.as_secs() < 30, "{elapsed:?}");
     }
 
     /// GCC warns of a constant `__builtin_prefetch` read/write or locality

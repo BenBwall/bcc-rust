@@ -129,10 +129,39 @@ impl<'tu, 's> TypeInterner<'tu, 's> {
         right_tag: usize,
         mode: Correspondence,
     ) -> Option<bool> {
+        // One top-level comparison remembers each pair it decided, so a
+        // pair reached by many paths is compared once. A result decided
+        // while an enclosing pair was assumed to correspond holds for the
+        // rest of this comparison: had that pair failed, so would the
+        // top-level one, whose memo is then dropped with it.
+        let top = self.tag_pairs.is_empty();
+        if top {
+            self.tag_results.clear();
+        } else if let Some(&result) = self.tag_results.get(&(left_tag, right_tag, mode)) {
+            return result;
+        }
+        let result = self.compare_tags(left_tag, right_tag, mode);
+        if !top {
+            _ = self.tag_results.insert((left_tag, right_tag, mode), result);
+        }
+        result
+    }
+
+    /// [`Self::corresponding_tags`] without the memo.
+    fn compare_tags(
+        &mut self,
+        left_tag: usize,
+        right_tag: usize,
+        mode: Correspondence,
+    ) -> Option<bool> {
         let (a, b) = (self.tags[left_tag], self.tags[right_tag]);
         if a.kind != b.kind
             || a.kind == TagKind::Enum
-            || (mode == Correspondence::Compatible && a.name.is_none())
+            // Two untagged types are distinct, except as types within two
+            // corresponding records, which Clang compares member by member.
+            || (mode == Correspondence::Compatible
+                && a.name.is_none()
+                && (self.gcc_tag_rules || self.tag_pairs.is_empty()))
             || a.name != b.name
             || !a.complete.get()
             || !b.complete.get()
@@ -140,6 +169,7 @@ impl<'tu, 's> TypeInterner<'tu, 's> {
             || b.tainted.get()
             || a.packed.get() != b.packed.get()
             || a.alignment.get() != b.alignment.get()
+            || !Self::same_representation(a, b)
         {
             return None;
         }
@@ -166,10 +196,17 @@ impl<'tu, 's> TypeInterner<'tu, 's> {
                 && m.anonymous == n.anonymous
                 && m.packed == n.packed
                 && m.explicit_alignment == n.explicit_alignment
+                && m.offset == n.offset
+                && m.bit_offset == n.bit_offset
                 && !self.flexible_against_fixed(m.ty, n.ty)
                 && match (self.nodes[m.ty.index], self.nodes[n.ty.index]) {
+                    // C23 §6.2.7p1 compares an anonymous member's untagged
+                    // type member by member; Clang also compares a named
+                    // member's, where GCC takes two untagged types as
+                    // distinct.
                     | (TypeKind::Tag(inner_left), TypeKind::Tag(inner_right))
-                        if m.anonymous || self.tags[inner_left].name.is_none() =>
+                        if m.anonymous
+                            || (!self.gcc_tag_rules && self.tags[inner_left].name.is_none()) =>
                         m.ty.qualifiers == n.ty.qualifiers
                             && (self.canonical_tag(inner_left) == self.canonical_tag(inner_right)
                                 || self
@@ -199,6 +236,20 @@ impl<'tu, 's> TypeInterner<'tu, 's> {
         }
         _ = self.tag_pairs.pop();
         corresponds.then_some(second && !first)
+    }
+
+    /// Whether the records `a` and `b` are represented alike, which GCC
+    /// requires of compatible ones: the same size and alignment, from
+    /// whatever `#pragma pack` or attribute gave them, the same byte order
+    /// (`scalar_storage_order`), bit-field layout (`ms_struct`,
+    /// `gcc_struct`) and `transparent_union`. Members are compared offset
+    /// by offset beside this. A record with a member of variable size (GNU)
+    /// has no constant layout; its members' types decide.
+    fn same_representation(a: &Tag<'_>, b: &Tag<'_>) -> bool {
+        a.layout.get() == b.layout.get()
+            && a.reverse_storage.get() == b.reverse_storage.get()
+            && a.microsoft_layout.get() == b.microsoft_layout.get()
+            && a.transparent.get() == b.transparent.get()
     }
 
     /// Whether one of `left` and `right` is an array of unknown size, as a
@@ -235,7 +286,8 @@ impl<'tu, 's> TypeInterner<'tu, 's> {
             match (self.nodes[a.index], self.nodes[b.index]) {
                 | (TypeKind::Tag(x), TypeKind::Tag(y)) =>
                     if self.canonical_tag(x) != self.canonical_tag(y)
-                        && !(self.tags[x].name.is_none()
+                        && !(!self.gcc_tag_rules
+                            && self.tags[x].name.is_none()
                             && self
                                 .corresponding_tags(x, y, Correspondence::Same)
                                 .is_some())
@@ -340,6 +392,23 @@ impl<'tu, 's> TypeInterner<'tu, 's> {
                         continue;
                     }
                     let (ak, bk) = (self.nodes[a.index], self.nodes[b.index]);
+                    // C23: two enumerations with fixed underlying types,
+                    // which are otherwise unmodeled, are compatible only
+                    // when declared with one tag over compatible types
+                    // (§6.2.7p1); GCC and Clang compare the types.
+                    if let (TypeKind::Tag(x), TypeKind::Tag(y)) = (ak, bk)
+                        && let (Some(p), Some(q)) =
+                            (self.tags[x].underlying.get(), self.tags[y].underlying.get())
+                    {
+                        if a.qualifiers != b.qualifiers
+                            || self.tags[x].name != self.tags[y].name
+                            || self.composite(p, q).is_none()
+                        {
+                            return None;
+                        }
+                        values.push(a);
+                        continue;
+                    }
                     if matches!(ak, TypeKind::Unknown | TypeKind::Unmodeled(_))
                         || matches!(ak, TypeKind::Tag(id) if self.tags[id].tainted.get())
                     {
@@ -648,6 +717,8 @@ impl<'tu, 's> TypeInterner<'tu, 's> {
             tag_compatibility: false,
             tag_pairs: ArenaVec::new_in(scratch),
             tag_aliases: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            tag_results: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            gcc_tag_rules: false,
         };
         _ = result.intern(TypeKind::Unknown);
         result
@@ -781,6 +852,11 @@ pub(crate) struct TypeInterner<'tu, 's> {
     /// C23: a structure or union defined again in its scope with the same
     /// content, mapped to the first definition, whose type it is.
     tag_aliases: ArenaMap<'s, usize, usize>,
+    /// The pairs one top-level tag comparison decided.
+    tag_results: ArenaMap<'s, (usize, usize, Correspondence), Option<bool>>,
+    /// GCC's rules: the untagged record type of a named member is
+    /// compatible only with itself; Clang compares it member by member.
+    pub(crate) gcc_tag_rules: bool,
 }
 
 /// The particular type-forming construct semantic analysis cannot model.
@@ -947,6 +1023,10 @@ pub(crate) struct Tag<'tu> {
     /// a containing record. Set at completion; 0 elsewhere.
     /// C11: §6.7.5 paragraph 6, p. 127; PDF p. 145; MSVC extension.
     pub(crate) required_alignment:   Cell<u32>,
+    /// C23: the fixed underlying type an enumeration specifier names, which
+    /// semantic analysis does not otherwise model; two fixed enumerations
+    /// of one tag compare by it.
+    pub(crate) underlying:           Cell<Option<TypeId>>,
 }
 
 /// GNU extension: the layout of a structure or union with a member of
@@ -1091,7 +1171,7 @@ pub(crate) enum ArrayBound {
 }
 
 /// How [`TypeInterner::corresponding_tags`] compares two records' members.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Correspondence {
     /// Compatible types, for compatibility and composites.
     Compatible,
