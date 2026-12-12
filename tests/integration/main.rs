@@ -36,6 +36,7 @@ mod file_scope_asm;
 mod freestanding_cli;
 mod global_register_variables;
 mod half_precision;
+mod hardbool;
 mod hosted_cli;
 mod icx_cli;
 mod identity_programs;

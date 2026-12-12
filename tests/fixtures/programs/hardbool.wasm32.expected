@@ -1,0 +1,116 @@
+h_char: f=0 t=1 !f=1 !t=0 sizeof=1
+f = 00
+t = ff
+h_char_static = 00
+h_char_true = ff
+  cast: 1 0 1
+h_schar: f=0 t=1 !f=1 !t=0 sizeof=1
+f = 5a
+t = a5
+h_schar_static = 5a
+h_schar_true = a5
+  cast: 1 0 1
+h_uchar: f=0 t=1 !f=1 !t=0 sizeof=1
+f = 01
+t = 00
+h_uchar_static = 01
+h_uchar_true = 00
+  cast: 1 0 1
+h_short: f=0 t=1 !f=1 !t=0 sizeof=2
+f = a5 5a
+t = 5a a5
+h_short_static = a5 5a
+h_short_true = 5a a5
+  cast: 1 0 1
+h_ushort: f=0 t=1 !f=1 !t=0 sizeof=2
+f = 00 00
+t = ff ff
+h_ushort_static = 00 00
+h_ushort_true = ff ff
+  cast: 1 0 1
+h_int: f=0 t=1 !f=1 !t=0 sizeof=4
+f = 5a c3 3c a5
+t = a5 3c c3 5a
+h_int_static = 5a c3 3c a5
+h_int_true = a5 3c c3 5a
+  cast: 1 0 1
+h_uint: f=0 t=1 !f=1 !t=0 sizeof=4
+f = 07 00 00 00
+t = 09 00 00 00
+h_uint_static = 07 00 00 00
+h_uint_true = 09 00 00 00
+  cast: 1 0 1
+h_long: f=0 t=1 !f=1 !t=0 sizeof=4
+f = ff ff ff ff
+t = 00 00 00 00
+h_long_static = ff ff ff ff
+h_long_true = 00 00 00 00
+  cast: 1 0 1
+h_ulong: f=0 t=1 !f=1 !t=0 sizeof=4
+f = 5a c3 3c a5
+t = a5 3c c3 5a
+h_ulong_static = 5a c3 3c a5
+h_ulong_true = a5 3c c3 5a
+  cast: 1 0 1
+h_llong: f=0 t=1 !f=1 !t=0 sizeof=8
+f = 5a c3 3c a5 87 e1 1e 78
+t = a5 3c c3 5a 78 1e e1 87
+h_llong_static = 5a c3 3c a5 87 e1 1e 78
+h_llong_true = a5 3c c3 5a 78 1e e1 87
+  cast: 1 0 1
+h_ullong: f=0 t=1 !f=1 !t=0 sizeof=8
+f = 00 00 00 00 00 00 00 00
+t = 00 00 00 00 00 00 00 80
+h_ullong_static = 00 00 00 00 00 00 00 00
+h_ullong_true = 00 00 00 00 00 00 00 80
+  cast: 1 0 1
+h_int128: f=0 t=1 !f=1 !t=0 sizeof=16
+f = 03 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+t = fc ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+h_int128_static = 03 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+h_int128_true = fc ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+  cast: 1 0 1
+s_int = a5
+s_zero = 5a
+s_float = a5
+s_address = a5
+s_back=1 s_back_zero=0
+s_array = a5 5a a5 00
+s_atomic = a5
+s_record = a5 5a 69 00 2a 00 00 00
+arith: 2 1 3 -1 -1
+compare: 1 1 0 1 1
+logic: 0 1 0 7
+comma: 1
+shift: 16
+switch 1
+types: 1 4 4 1
+generic: 1 1 1
+same = 5a
+auto: 1 1
+z = 00
+w = a5
+w = 5a
+w = a5
+w = a5
+w = 5a
+t = 5a
+copy = a5
+floating: 1 0
+pointer: 1
+calls: 10 20 10 1
+r = 5a
+r = 5a
+varargs: 101
+local = 5a a5 96
+fields: 1 0 0 7
+local = 5a a5 e9
+copied: 1 1
+array = a5 00 00
+array: 1
+literal: 1
+union: 1
+union raw: 5a
+memcpy: 1
+qualified: 1 0 1
+a = a5
