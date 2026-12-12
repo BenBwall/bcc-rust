@@ -106,6 +106,13 @@ pub(crate) struct MFunction<'a> {
     pub(crate) asm:              ArenaVec<'a, AsmMachine<'a>>,
     /// Whether each block keeps its [`MBlockData::sources`].
     pub(crate) tracks_sources:   bool,
+    /// Whether the function keeps a stack protector's guard
+    /// (`-fstack-protector` and its relatives, [`stack_protected`]): the
+    /// prologue copies the C library's canary into a slot above every
+    /// object of the frame, and each return compares it first.
+    ///
+    /// [`stack_protected`]: super::frame::stack_protected
+    pub(crate) stack_protector:  bool,
     /// The general registers the module fixes, each a GNU global register
     /// variable: no value is allocated one, no operand of an `asm` is
     /// placed in one, and the prologue saves none, since the function's
@@ -140,6 +147,7 @@ impl<'a> MFunction<'a> {
             indirect_symbols: ArenaVec::new_in(arena),
             asm:              ArenaVec::new_in(arena),
             tracks_sources:   false,
+            stack_protector:  false,
             fixed:            PRegSet::EMPTY,
         }
     }

@@ -4318,6 +4318,40 @@ function), `local-bounds`, `implicit-conversion` and the other checks outside
 `undefined`; a `_BitInt` of a non-standard width, a GNU complex integer, a
 vector, a 16-bit floating type, and a floating conversion to a 128-bit integer.
 
+## Stack protector (2026-12-12)
+
+`-fstack-protector`, `-fstack-protector-strong` and `-fstack-protector-all`
+(`Hardening::stack_protector`, Linux targets only, as the command line
+reads them; `-fno-stack-protector` turns them off) guard a function's frame
+with a copy of the C library's canary, which glibc and musl keep at
+`%fs:40` in the thread's control block, checked before each return; a
+changed copy calls `__stack_chk_fail`, which does not return (GCC manual,
+"Instrumentation Options"). GNU `no_stack_protector` exempts a function.
+
+- *LLVM.* Clang's function attributes `ssp`, `sspstrong` and `sspreq`;
+  LLVM places the guard and the check.
+- *Native* (`frame::stack_protected`). Which functions: under `-all` every
+  function with the C entry; under `-strong` one with an IR stack slot (each
+  local whose address is taken and each aggregate) or a dynamic
+  allocation; under `-fstack-protector` one with a dynamic allocation or a
+  slot of at least 8 bytes. The slots carry no type, so this guards every
+  8-byte object where GCC guards character arrays, as LLVM's `ssp` does
+  with the `[N x i8]` allocas bcc gives it. The guard is an 8-byte slot
+  right below the callee-saved pushes, above every stack slot, so a write
+  past the end of one reaches it before the saved registers and the return
+  address; the frame keeps 16-byte alignment and leaves the red zone, since
+  the check may call. The prologue copies the canary through `%r11` (no
+  argument is passed in it, psABI §3.2.3); each epilogue, before the frame
+  is released, compares it with `xorq %fs:40, %r11` and calls
+  `__stack_chk_fail@PLT` when they differ. A handler, a naked function and a
+  function that preserves every register keep no guard. `-fcf-protection`
+  still reaches only the LLVM back end.
+- *Interpreter.* An overflow is undefined behaviour it stops by itself.
+
+GCC's `ssp-1` and `ssp-2` pass on both back ends; `-fstack-protector-explicit`
+and the `stack_protect` attribute are not implemented (bcc's command line
+refuses the option).
+
 ## x86 `target` attributes (2026-11-08)
 
 A function's `target("...")` attribute, read in semantic analysis

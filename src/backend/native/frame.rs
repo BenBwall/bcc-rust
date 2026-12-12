@@ -10,6 +10,8 @@
 //!                             first, at CFA - 16, with a System V frame pointer or
 //!                             when the frame address is taken; on Win64 the frame
 //!                             address is 0(%rsp) instead)
+//!  stack protector's guard    8 bytes, under `-fstack-protector` and its
+//!                             relatives ([`stack_protected`])
 //!  stack slots                each at its alignment (at most 16); slots
 //!                             never in use at once share one
 //!                             (`sharing.rs`)
@@ -92,6 +94,7 @@ use super::{
 };
 use crate::{
     ir::EntryConvention,
+    target::StackProtector,
     util::bump::{
         ArenaVec,
         Bump,
@@ -137,6 +140,8 @@ pub(crate) struct Frame<'a> {
     pub(crate) entry:     EntryConvention,
     /// A handler's slot for the entry `%rsp`.
     pub(crate) entry_rsp: u32,
+    /// The stack protector's guard slot, above every stack slot.
+    guard:                Option<u32>,
     slots:                ArenaVec<'a, u32>,
     spills:               u32,
     outgoing_end:         u32,
@@ -218,8 +223,13 @@ impl<'a> Frame<'a> {
                 | (false, _) => {},
             }
         }
-        // A dynamic block is 16-byte aligned only if `%rsp` is.
-        let mut aligned = func.calls || !xmm.is_empty() || func.register_save || func.dynamic;
+        // A dynamic block is 16-byte aligned only if `%rsp` is. A guarded
+        // function may call `__stack_chk_fail`.
+        let mut aligned = func.calls
+            || !xmm.is_empty()
+            || func.register_save
+            || func.dynamic
+            || func.stack_protector;
         // Dynamic allocations start right above the outgoing arguments and
         // keep 16-byte alignment.
         // Offsets are summed in 64 bits and narrowed once they are known to
@@ -254,6 +264,14 @@ impl<'a> Frame<'a> {
         for index in 0..slots.len() {
             slots[index] = slots[home(func, index)];
         }
+        // The guard sits right below the pushes and above every object, so
+        // a write running past the end of one reaches it before the saved
+        // registers and the return address.
+        let guard = func.stack_protector.then(|| {
+            end = end.next_multiple_of(8);
+            end += 8;
+            end - 8
+        });
         let pushes = 8 * u64::try_from(saved.len()).expect("at most 16 registers");
         let mut entry_rsp = 0;
         let mut size = end.next_multiple_of(8);
@@ -285,6 +303,7 @@ impl<'a> Frame<'a> {
             && !func.register_save
             && func.slot_align <= 16
             && saved_xmm.is_empty()
+            && !func.stack_protector
             && leaf(func);
         let narrow = |offset: u64| u32::try_from(offset).expect("bounded by the reach");
         let mut saved_xmm_offsets = ArenaVec::with_capacity_in(saved_xmm.len(), arena);
@@ -306,6 +325,7 @@ impl<'a> Frame<'a> {
             red_zone,
             entry: func.entry,
             entry_rsp: narrow(entry_rsp),
+            guard: guard.map(narrow),
             slots: slot_offsets,
             spills: narrow(spills),
             outgoing_end: narrow(outgoing_end),
@@ -340,6 +360,18 @@ impl<'a> Frame<'a> {
             | FrameObject::FrameAddress if self.win64 => 0,
             | FrameObject::FrameAddress => self.home - 16,
         };
+        self.locate(offset)
+    }
+
+    /// The register and offset that address the stack protector's guard,
+    /// if the function keeps one.
+    pub(crate) fn guard(&self) -> Option<(PReg, i64)> {
+        self.guard.map(|offset| self.locate(offset))
+    }
+
+    /// The register and offset of the fixed frame's `offset`, which counts
+    /// from `%rsp` after the prologue.
+    fn locate(&self, offset: u32) -> (PReg, i64) {
         if self.rbp_based {
             (PReg::Rbp, i64::from(offset) - i64::from(self.rbp_offset()))
         } else {
@@ -396,6 +428,37 @@ impl<'a> Frame<'a> {
         let (_, offset) = self.address(FrameObject::Slot(slot));
         let base = if self.rbp_based { self.rbp_offset() } else { 0 };
         offset + i64::from(base) - i64::from(self.cfa_offset())
+    }
+}
+
+/// Whether `-fstack-protector` (`level`) guards `func`: a function with the
+/// C entry, without GNU `no_stack_protector` (`exempt`), and under
+/// `-fstack-protector-all` any such function; under
+/// `-fstack-protector-strong` one with an IR stack slot, which is every
+/// local whose address is taken and every aggregate, or a dynamic
+/// allocation; under `-fstack-protector` one with a dynamic allocation or
+/// a slot of at least 8 bytes. bcc's slots carry no type, so the last
+/// protects every 8-byte object where GCC protects character arrays:
+/// LLVM's `ssp` does the same with the `[N x i8]` allocas bcc gives it.
+/// A handler, a naked function and one that preserves every register keep
+/// no guard: the check needs a scratch register they do not have.
+/// GNU extension: GCC manual, "Instrumentation Options",
+/// `-fstack-protector`.
+pub(crate) fn stack_protected(
+    level: StackProtector,
+    exempt: bool,
+    slots: impl IntoIterator<Item = u32>,
+    func: &MFunction<'_>,
+) -> bool {
+    if exempt || func.entry != EntryConvention::C {
+        return false;
+    }
+    let mut sizes = slots.into_iter();
+    match level {
+        | StackProtector::Off => false,
+        | StackProtector::All => true,
+        | StackProtector::Strong => func.dynamic || sizes.next().is_some(),
+        | StackProtector::Basic => func.dynamic || sizes.any(|size| size >= 8),
     }
 }
 

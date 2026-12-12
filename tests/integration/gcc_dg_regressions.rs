@@ -1369,6 +1369,87 @@ mod tests {
         }
     }
 
+    /// `-fstack-protector`, `-strong` and `-all` guard the frame on the
+    /// native back end as LLVM's `ssp`, `sspstrong` and `sspreq` do
+    /// (`ssp-1`, `ssp-2`): a write past a buffer calls `__stack_chk_fail`
+    /// at the return, and the checks pass through calls, variadic
+    /// arguments, a dynamic allocation and register results. The
+    /// interpreter stops the overflow itself, as undefined behaviour.
+    #[test]
+    fn the_stack_protector_guards_both_back_ends() {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/programs/gcc_dg_stack_protector.c");
+        let source = source.to_str().unwrap();
+        if cfg!(all(target_arch = "x86_64", target_os = "linux")) {
+            for level in [
+                "-fstack-protector",
+                "-fstack-protector-strong",
+                "-fstack-protector-all",
+            ] {
+                for backend in ["--backend=llvm", "--backend=native"] {
+                    for optimizer in ["--opt=none", "--opt=bcc"] {
+                        let executable = temporary("guarded.exe");
+                        let built = bcc(&[
+                            "--compiler-identity=gcc",
+                            level,
+                            backend,
+                            optimizer,
+                            source,
+                            "-o",
+                            executable.to_str().unwrap(),
+                        ]);
+                        assert!(built.status.success(), "{}", text(&built.stderr));
+                        let run = run_native(&mut Command::new(&executable)).unwrap();
+                        assert_eq!(
+                            (run.status.code(), text(&run.stdout).as_str()),
+                            (Some(0), "5 12345 6.5 1\nsmashed\n"),
+                            "{level} {backend} {optimizer}"
+                        );
+                        std::fs::remove_file(executable).unwrap();
+                    }
+                }
+            }
+        }
+        // Which functions each level guards, in the native listing, on
+        // every host.
+        let source = "void use (void *);\nvoid word (void) { int x; use (&x); }\nvoid buffer \
+                      (void) { char b[8]; use (b); }\nint none (int x) { return x + 1; \
+                      }\n__attribute__ ((no_stack_protector)) void exempt (void) { char b[64]; \
+                      use (b); }\n";
+        let guarded = |level: &str| {
+            let output = bcc(&[
+                "--compiler-identity=gcc",
+                "--target=x86_64-unknown-linux-gnu",
+                "--backend=native",
+                level,
+                "-S",
+                "-o",
+                "-",
+                "--input",
+                source,
+            ]);
+            assert!(output.status.success(), "{}", text(&output.stderr));
+            let listing = text(&output.stdout);
+            let mut names = Vec::new();
+            for function in ["word", "buffer", "none", "exempt"] {
+                let body = listing
+                    .split(&format!("\n{function}:\n"))
+                    .nth(1)
+                    .and_then(|rest| rest.split(".cfi_endproc").next())
+                    .unwrap();
+                if body.contains("movq\t%fs:40, %r11") {
+                    assert!(body.contains("callq\t__stack_chk_fail@PLT"), "{body}");
+                    names.push(function);
+                }
+            }
+            names
+        };
+        assert_eq!(guarded("-fno-stack-protector"), [""; 0]);
+        assert_eq!(guarded("-fstack-protector"), ["buffer"]);
+        assert_eq!(guarded("-fstack-protector-strong"), ["word", "buffer"]);
+        assert_eq!(guarded("-fstack-protector-all"), ["word", "buffer", "none"]);
+    }
+
     /// Runs the program `fixture` with `options` under the GCC identity on
     /// every back end, expecting exit status 0 and `expected` on stdout.
     fn run_everywhere(fixture: &str, options: &[&str], expected: &str) {

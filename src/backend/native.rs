@@ -103,8 +103,10 @@ use crate::{
 /// Symbols the back end calls or reads on its own (`_tls_index` is the
 /// Windows image's TLS index); a module may not define them internally,
 /// since those references would bind to its definition.
-pub(crate) const RUNTIME_SYMBOLS: [&str; 68] = [
+pub(crate) const RUNTIME_SYMBOLS: [&str; 69] = [
     "memmove",
+    // The stack protector's failure routine (`frame::stack_protected`).
+    "__stack_chk_fail",
     "__main",
     "___chkstk_ms",
     "__chkstk",
@@ -400,6 +402,12 @@ fn emit<'m>(
                 function: Some(function.name),
                 construct,
             })?;
+            func.stack_protector = frame::stack_protected(
+                code.hardening.stack_protector,
+                function.no_stack_protector,
+                body.stack_slots().map(|(_, slot)| slot.size),
+                &func,
+            );
             if module.general_regs_only() && func.uses_floating_registers() {
                 return Err(Unsupported {
                     function:  Some(function.name),
