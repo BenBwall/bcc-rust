@@ -3897,3 +3897,47 @@ qualifiers and a typedef's alignment carry over to the new type.
 
 `SemanticErrorKind::Hardbool(HardboolFault)` holds the attribute's errors and
 the refusal; the conversion warning is a `ValueWarning(GccAttributes)`.
+
+## Deprecated and unavailable declarations (2026-12-12)
+
+`attributes/availability.rs` gives `deprecated` its warning
+(`-Wdeprecated-declarations`, on by default in both compilers) and
+`unavailable` its error at each use of a function, object, parameter,
+typedef, tag, member or enumerator that carries one, in each compiler's words
+(`'f' is deprecated: message`), with Clang's note at the attribute
+(`'f' has been explicitly marked deprecated here`, at the name for an
+unavailable one) or GCC's `declared here` at the latest declaration, or at an
+earlier definition (`merge_decls`); GCC notes a tag's declaration but not a
+typedef's. Where a declaration's attributes apply, the attribute is recorded
+on its entity, tag or member, so a use asks one map, and only once something
+in the unit is marked; a redeclaration keeps the marks and moves GCC's note.
+An `unavailable` function that is an overload keeps its call contract
+(`attributes/overloads.rs`), which reports the candidate a call chooses.
+
+The places follow each compiler. Clang reports at the name. GCC reports at
+its `input_location`: the first token of the line its lexer has read last (one
+token past a name it looks up, none past a member's name, the token after a
+declarator for a typedef or tag in the specifiers), unless the name after a
+structure's, union's or enumeration's keyword, or an enumerator's name, came
+later on that line. GCC's `In function` line names the function it compiles,
+which a diagnostic's own place may precede (`SemanticError::function_anchor`).
+
+Neither compiler exempts `sizeof`, `typeof`, `_Generic` or code that does not
+run. Clang leaves out a use inside a declaration that is deprecated or
+unavailable (its specifiers, judged by the first declarator, its declarator
+and initializer, a function's definition, a record's members): a deprecated
+use there, or an unavailable one inside an unavailable declaration
+(`ShouldDiagnoseAvailabilityInContext`), and reports a typedef or tag in a
+declaration's specifiers once, after its declarator. GCC reports such a type
+for each declarator, unless the specifiers or the GNU attributes after that
+declarator say `deprecated` (or `unavailable`, which silences both), and
+always in a parameter, a member, a type name or a definition's specifiers; it
+reports a use inside a deprecated function. A standard attribute after a
+function's parameters appertains to the type, which neither compiler marks.
+
+Known differences: GCC quotes no source for a note at the place of the
+diagnostic before it (`union __attribute__((deprecated)) U {...} u;`), and
+underlines a parameter's whole declaration in its note; bcc quotes the
+source and points at the name. A use whose lookahead token comes from a
+macro takes the invocation's line. The fixtures `sema-deprecated-*` and
+`sema-unavailable-*` match GCC 14.2 and Clang 23.1.5 byte for byte.

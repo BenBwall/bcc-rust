@@ -1117,6 +1117,17 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 .cleanup_sizes
                 .insert(binding, value);
         }
+        // Clang asks about the function's use as it resolves it; GCC does
+        // not.
+        if self.context.configuration.compiler_identity().rules() == RuleSet::Clang {
+            self.check_identifier_availability(
+                entry.binding,
+                crate::translation_phases::parsing::syntax::Identifier {
+                    name:           identifier.contents,
+                    source_vectors: identifier.source_vectors,
+                },
+            );
+        }
         if let Some(contract) = self.function_extensions.function(entry.binding) {
             if let Some(message) = contract.unavailable {
                 self.call_attribute_diagnostic(identifier.source_vectors, message, false);
@@ -1866,6 +1877,9 @@ pub(in crate::translation_phases::semantic_analysis) struct AttributeState<'tu, 
     /// nonnull from then on (`RecordModifiableNonNullParam` in
     /// `SemaExpr.cpp`, `FunctionScopeInfo::ModifiedNonNullParams`).
     pub(super) modified_parameters: ArenaSet<'s, usize>,
+    /// The `deprecated` and `unavailable` attributes (`availability.rs`).
+    pub(in crate::translation_phases::semantic_analysis) availability:
+        super::availability::AvailabilityState<'s>,
 }
 
 /// What holds a function pointer's `format` attribute: a linked object's
@@ -1912,6 +1926,7 @@ impl<'tu, 's> AttributeState<'tu, 's> {
             parameter_nonnull:   None,
             own_nonnull:         ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             modified_parameters: ArenaSet::with_hasher_in(FxBuildHasher, scratch),
+            availability:        super::availability::AvailabilityState::new(scratch),
         }
     }
 

@@ -237,6 +237,7 @@ impl Analyzer<'_, '_, '_> {
                 parameter,
                 related,
                 fix_it: self.conversion_fix_it,
+                function_anchor: self.function_anchor,
             }),
         );
     }
@@ -332,6 +333,7 @@ impl Analyzer<'_, '_, '_> {
             parameter: None,
             related: self.related_notes,
             fix_it: None,
+            function_anchor: self.function_anchor,
         };
         self.context
             .classified_error(site, TranslationError::Semantic(error));
@@ -367,6 +369,7 @@ impl Analyzer<'_, '_, '_> {
             parameter: None,
             related: super::RelatedNotes::default(),
             fix_it: None,
+            function_anchor: SourceVectors::default(),
         };
         self.context
             .classified_error(at, TranslationError::Semantic(error));
@@ -403,6 +406,7 @@ impl Analyzer<'_, '_, '_> {
                 parameter: self.argument_parameter_note(kind),
                 related: super::RelatedNotes::default(),
                 fix_it: None,
+                function_anchor: SourceVectors::default(),
             };
             let severity = crate::translation_phases::GetSeverity::severity(&error);
             let hard = usize::from(severity == crate::translation_phases::ErrorSeverity::Error);
@@ -507,6 +511,7 @@ impl Analyzer<'_, '_, '_> {
                         parameter: None,
                         related: super::RelatedNotes::default(),
                         fix_it: None,
+                        function_anchor: SourceVectors::default(),
                     })
                 },
             );

@@ -63,6 +63,9 @@ pub(crate) struct Diagnostic<'d> {
     /// about, before it was moved to a place in a file, whose order says
     /// which reading of a file read twice it is in.
     pub(crate) reading:          Option<SourceVectors>,
+    /// A place in the function GCC names in its `In function` line, when
+    /// the diagnostic's own place lies before that function's name.
+    pub(crate) function_anchor:  Option<SourceVectors>,
     /// `cl`'s code generator reported it, which `cl` leads with the file's
     /// full path and the line alone: `C:\src\a.c(3) : warning C4715: ...`;
     /// or TCC's, after the unit, which names the line before.
@@ -255,6 +258,7 @@ impl<'d> Explanation<'d> {
             help: self.help,
             fix_its: ArenaVec::new_in(self.arena),
             reading: None,
+            function_anchor: None,
             back_end: false,
             msvc_notes: ArenaVec::new_in(self.arena),
         }

@@ -63,6 +63,11 @@ pub(crate) struct SemanticError {
     pub(crate) related:            RelatedNotes,
     /// The edit Clang suggests for a conversion it refuses.
     pub(crate) fix_it:             Option<ConversionFixIt>,
+    /// A place in the function GCC is compiling, which its `In function`
+    /// line names, for a diagnostic at its `input_location` that lies before
+    /// the function's name (the first token of a definition's line); empty
+    /// when the place itself says.
+    pub(crate) function_anchor:    SourceVectors,
 }
 
 /// The edit Clang suggests for a conversion it refuses, which its words
@@ -1008,6 +1013,13 @@ pub(crate) enum SemanticErrorKind {
     CallAttribute,
     /// GNU function `warning` attribute on an emitted direct call.
     CallAttributeWarning,
+    /// A use of a declaration marked `deprecated`, whose words semantic
+    /// analysis puts together (`attributes/availability.rs`).
+    /// C23: §6.7.13.5p6, p. 146; PDF p. 159.
+    Deprecated,
+    /// A use of a declaration marked `unavailable`, an error in GCC and
+    /// Clang. GNU extension: GCC manual, "Common Function Attributes".
+    Unavailable,
     /// Clang extension: overload candidates require viable conversions and
     /// satisfied `enable_if` predicates.
     /// <https://clang.llvm.org/docs/AttributeReference.html#overloadable>
@@ -1321,6 +1333,7 @@ impl SemanticErrorKind {
             | Self::DllImportDropped | Self::DllExportAdded =>
                 Some(DiagnosticGroup::InconsistentDllimport),
             | Self::CallAttributeWarning => Some(DiagnosticGroup::AttributeWarning),
+            | Self::Deprecated => Some(DiagnosticGroup::DeprecatedDeclarations),
             | Self::ImmediateOutOfRange { .. } => Some(DiagnosticGroup::ArgumentOutsideRange),
             | Self::ConstantConversion(_) => Some(DiagnosticGroup::ConstantConversion),
             | Self::FloatOverflow(_) => Some(DiagnosticGroup::Overflow),
@@ -1400,6 +1413,8 @@ impl SemanticErrorKind {
             | Self::InvalidMachineEntry(fault) => fault.label(),
             | Self::ExcessiveRegsave(_) => "saves every register the callee may change",
             | Self::CallAttribute | Self::CallAttributeWarning => "function attribute diagnostic",
+            | Self::Deprecated => "deprecated declaration used here",
+            | Self::Unavailable => "unavailable declaration used here",
             | Self::NoViableOverload => "no viable overload",
             | Self::AmbiguousOverload => "ambiguous overload",
             | Self::UnknownAttribute => "unknown attribute",
@@ -1706,6 +1721,8 @@ impl SemanticErrorKind {
         match self {
             | Self::CallAttribute
             | Self::CallAttributeWarning
+            | Self::Deprecated
+            | Self::Unavailable
             | Self::NoViableOverload
             | Self::AmbiguousOverload
             | Self::UnknownAttribute
@@ -1889,6 +1906,7 @@ impl SemanticErrorKind {
                     | crate::configuration::DiagnosticGroup::SwitchBool
                     | crate::configuration::DiagnosticGroup::KnrPromotedParameter
                     | crate::configuration::DiagnosticGroup::DeprecatedNonPrototype
+                    | crate::configuration::DiagnosticGroup::DeprecatedDeclarations
                     | crate::configuration::DiagnosticGroup::CallArgumentCount
                     | crate::configuration::DiagnosticGroup::Switch
                     | crate::configuration::DiagnosticGroup::SwitchEnum
@@ -3293,6 +3311,14 @@ impl SemanticErrorKind {
                 "function attribute diagnostic",
                 "GNU error/warning and Clang diagnose_if/unavailable attach a diagnostic to calls",
             ),
+            | Self::Deprecated => (
+                "use of a deprecated declaration",
+                "C23 §6.7.13.5p6: an implementation should diagnose the use of a deprecated name",
+            ),
+            | Self::Unavailable => (
+                "use of an unavailable declaration",
+                "GNU and Clang unavailable: any use of the declaration is an error",
+            ),
             | Self::NoViableOverload => (
                 "no matching function for call",
                 "Clang overloadable/enable_if: a candidate needs viable argument conversions and \
@@ -3570,6 +3596,9 @@ impl SemanticErrorKind {
             | Self::FallthroughPlacement
             | Self::SwitchCases(_)
             | Self::DeprecatedNonPrototype
+            // `DoEmitAvailabilityWarning` names the use's place alone.
+            | Self::Deprecated
+            | Self::Unavailable
             | Self::JumpIntoSehBlock
             | Self::SwitchIntoSehBlock
             | Self::IndirectJumpSehBlock
@@ -4155,6 +4184,8 @@ impl ToDiagnostic for SemanticError {
             self.kind,
             SemanticErrorKind::CallAttribute
                 | SemanticErrorKind::CallAttributeWarning
+                | SemanticErrorKind::Deprecated
+                | SemanticErrorKind::Unavailable
                 | SemanticErrorKind::ClearPaddingOperand
                 | SemanticErrorKind::NamedJump(_)
         ) {
@@ -4438,10 +4469,13 @@ impl ToDiagnostic for SemanticError {
                 diagnostic.related_points = true;
             }
         }
-        // Clang's notes about a jump into or out of a SEH block name places.
+        // Clang's notes about a jump into or out of a SEH block, and at a
+        // deprecated or unavailable declaration, name places.
         if matches!(
             self.kind,
-            SemanticErrorKind::JumpIntoSehBlock
+            SemanticErrorKind::Deprecated
+                | SemanticErrorKind::Unavailable
+                | SemanticErrorKind::JumpIntoSehBlock
                 | SemanticErrorKind::SwitchIntoSehBlock
                 | SemanticErrorKind::IndirectJumpSehBlock
         ) {
@@ -4482,6 +4516,9 @@ impl ToDiagnostic for SemanticError {
         }
         if self.origin.length() != 0 {
             diagnostic.reading = Some(self.origin);
+        }
+        if self.function_anchor.length() != 0 {
+            diagnostic.function_anchor = Some(self.function_anchor);
         }
         diagnostic.point = self.kind.clang_names_no_range();
         if let Some(ConversionFixIt { value, edit }) = self.fix_it {

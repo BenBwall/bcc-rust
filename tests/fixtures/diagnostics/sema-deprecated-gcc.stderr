@@ -1,0 +1,191 @@
+sema-deprecated-gcc.c: In function 'use':
+sema-deprecated-gcc.c:16:3: warning: 'T' is deprecated: old type [-Wdeprecated-declarations]
+   16 |   T t = 0;
+      |   ^
+sema-deprecated-gcc.c:17:10: warning: 'S' is deprecated [-Wdeprecated-declarations]
+   17 |   struct S s;
+      |          ^
+sema-deprecated-gcc.c:8:23: note: declared here
+    8 | struct [[deprecated]] S { int a; };
+      |                       ^
+sema-deprecated-gcc.c:19:3: warning: 'm' is deprecated [-Wdeprecated-declarations]
+   19 |   p.m = 1;
+      |   ^
+sema-deprecated-gcc.c:9:16: note: declared here
+    9 | struct P { int m [[deprecated]]; int n; };
+      |                ^
+sema-deprecated-gcc.c:20:3: warning: 'f' is deprecated [-Wdeprecated-declarations]
+   20 |   return f() + g() + obj + A + t + sizeof(obj) + p.n
+      |   ^~~~~~
+sema-deprecated-gcc.c:3:33: note: declared here
+    3 | __attribute__((deprecated)) int f(void);
+      |                                 ^
+sema-deprecated-gcc.c:20:3: warning: 'g' is deprecated: use g2 [-Wdeprecated-declarations]
+   20 |   return f() + g() + obj + A + t + sizeof(obj) + p.n
+      |   ^~~~~~
+sema-deprecated-gcc.c:4:43: note: declared here
+    4 | __attribute__((deprecated("use g2"))) int g(void);
+      |                                           ^
+sema-deprecated-gcc.c:20:3: warning: 'obj' is deprecated [-Wdeprecated-declarations]
+   20 |   return f() + g() + obj + A + t + sizeof(obj) + p.n
+      |   ^~~~~~
+sema-deprecated-gcc.c:5:20: note: declared here
+    5 | [[deprecated]] int obj;
+      |                    ^~~
+sema-deprecated-gcc.c:20:3: warning: 'A' is deprecated [-Wdeprecated-declarations]
+   20 |   return f() + g() + obj + A + t + sizeof(obj) + p.n
+      |   ^~~~~~
+sema-deprecated-gcc.c:10:10: note: declared here
+   10 | enum E { A [[deprecated]], B };
+      |          ^
+sema-deprecated-gcc.c:20:3: warning: 'obj' is deprecated [-Wdeprecated-declarations]
+   20 |   return f() + g() + obj + A + t + sizeof(obj) + p.n
+      |   ^~~~~~
+sema-deprecated-gcc.c:5:20: note: declared here
+    5 | [[deprecated]] int obj;
+      |                    ^~~
+sema-deprecated-gcc.c:22:5: warning: 'scoped' is deprecated: old object [-Wdeprecated-declarations]
+   22 |     + tabbed;
+      |     ^
+sema-deprecated-gcc.c:6:39: note: declared here
+    6 | [[gnu::deprecated("old object")]] int scoped;
+      |                                       ^~~~~~
+sema-deprecated-gcc.c:22:5: warning: 'tabbed' is deprecated: tab\there [-Wdeprecated-declarations]
+   22 |     + tabbed;
+      |     ^
+sema-deprecated-gcc.c:13:33: note: declared here
+   13 | [[deprecated("tab\there")]] int tabbed;
+      |                                 ^~~~~~
+sema-deprecated-gcc.c: In function 'lines':
+sema-deprecated-gcc.c:28:6: warning: 'f' is deprecated [-Wdeprecated-declarations]
+   28 |      f();
+      |      ^
+sema-deprecated-gcc.c:3:33: note: declared here
+    3 | __attribute__((deprecated)) int f(void);
+      |                                 ^
+sema-deprecated-gcc.c:29:3: warning: 'obj' is deprecated [-Wdeprecated-declarations]
+   29 |   y += obj;
+      |   ^
+sema-deprecated-gcc.c:5:20: note: declared here
+    5 | [[deprecated]] int obj;
+      |                    ^~~
+sema-deprecated-gcc.c:31:7: warning: 'obj' is deprecated [-Wdeprecated-declarations]
+   31 |       obj)
+      |       ^~~
+sema-deprecated-gcc.c:5:20: note: declared here
+    5 | [[deprecated]] int obj;
+      |                    ^~~
+sema-deprecated-gcc.c:33:3: warning: 'obj' is deprecated [-Wdeprecated-declarations]
+   33 |   while (obj) break;
+      |   ^~~~~
+sema-deprecated-gcc.c:5:20: note: declared here
+    5 | [[deprecated]] int obj;
+      |                    ^~~
+sema-deprecated-gcc.c:34:3: warning: 'obj' is deprecated [-Wdeprecated-declarations]
+   34 |   switch (obj) { default: ; }
+      |   ^~~~~~
+sema-deprecated-gcc.c:5:20: note: declared here
+    5 | [[deprecated]] int obj;
+      |                    ^~~
+sema-deprecated-gcc.c:36:5: warning: 'obj' is deprecated [-Wdeprecated-declarations]
+   36 |     obj;
+      |     ^~~
+sema-deprecated-gcc.c:5:20: note: declared here
+    5 | [[deprecated]] int obj;
+      |                    ^~~
+sema-deprecated-gcc.c: In function 'old':
+sema-deprecated-gcc.c:41:1: warning: 'obj' is deprecated [-Wdeprecated-declarations]
+   41 | __attribute__((deprecated)) int old(void) { return obj + f(); }
+      | ^~~~~~~~~~~~~
+sema-deprecated-gcc.c:5:20: note: declared here
+    5 | [[deprecated]] int obj;
+      |                    ^~~
+sema-deprecated-gcc.c:41:1: warning: 'f' is deprecated [-Wdeprecated-declarations]
+   41 | __attribute__((deprecated)) int old(void) { return obj + f(); }
+      | ^~~~~~~~~~~~~
+sema-deprecated-gcc.c:3:33: note: declared here
+    3 | __attribute__((deprecated)) int f(void);
+      |                                 ^
+sema-deprecated-gcc.c: At top level:
+sema-deprecated-gcc.c:42:1: warning: 'self' is deprecated [-Wdeprecated-declarations]
+   42 | __attribute__((deprecated)) int self = sizeof self;
+      | ^~~~~~~~~~~~~
+sema-deprecated-gcc.c:42:33: note: declared here
+   42 | __attribute__((deprecated)) int self = sizeof self;
+      |                                 ^~~~
+sema-deprecated-gcc.c:44:1: warning: 'U' is deprecated [-Wdeprecated-declarations]
+   44 | U a1 __attribute__((deprecated)), b1;
+      | ^
+sema-deprecated-gcc.c:45:1: warning: 'U' is deprecated [-Wdeprecated-declarations]
+   45 | U c1, d1 __attribute__((deprecated));
+      | ^
+sema-deprecated-gcc.c: In function 'h':
+sema-deprecated-gcc.c:46:1: warning: 'obj' is deprecated [-Wdeprecated-declarations]
+   46 | int h(void) { return sizeof(obj) + _Generic(obj, int: 1); }
+      | ^~~
+sema-deprecated-gcc.c:5:20: note: declared here
+    5 | [[deprecated]] int obj;
+      |                    ^~~
+sema-deprecated-gcc.c:46:1: warning: 'obj' is deprecated [-Wdeprecated-declarations]
+   46 | int h(void) { return sizeof(obj) + _Generic(obj, int: 1); }
+      | ^~~
+sema-deprecated-gcc.c:5:20: note: declared here
+    5 | [[deprecated]] int obj;
+      |                    ^~~
+sema-deprecated-gcc.c: At top level:
+sema-deprecated-gcc.c:47:1: warning: 'obj' is deprecated [-Wdeprecated-declarations]
+   47 | typeof(obj) tv;
+      | ^~~~~~
+sema-deprecated-gcc.c:5:20: note: declared here
+    5 | [[deprecated]] int obj;
+      |                    ^~~
+sema-deprecated-gcc.c: In function 'k2':
+sema-deprecated-gcc.c:54:1: warning: 'late' is deprecated: late [-Wdeprecated-declarations]
+   54 | int k2(void) { return late(); }
+      | ^~~
+sema-deprecated-gcc.c:53:5: note: declared here
+   53 | int late(void) __attribute__((deprecated("late")));
+      |     ^~~~
+sema-deprecated-gcc.c: In function 'k3':
+sema-deprecated-gcc.c:56:1: warning: 'f' is deprecated [-Wdeprecated-declarations]
+   56 | int k3(void) { return f(); }
+      | ^~~
+sema-deprecated-gcc.c:55:5: note: declared here
+   55 | int f(void);
+      |     ^
+sema-deprecated-gcc.c: At top level:
+sema-deprecated-gcc.c:59:1: warning: 'U' is deprecated [-Wdeprecated-declarations]
+   59 | U fn(U x);
+      | ^
+sema-deprecated-gcc.c:59:1: warning: 'U' is deprecated [-Wdeprecated-declarations]
+sema-deprecated-gcc.c:60:8: warning: 'S' is deprecated [-Wdeprecated-declarations]
+   60 | struct S *sp;
+      |        ^
+sema-deprecated-gcc.c:8:23: note: declared here
+    8 | struct [[deprecated]] S { int a; };
+      |                       ^
+sema-deprecated-gcc.c:61:8: warning: 'U' is deprecated [-Wdeprecated-declarations]
+   61 | struct Q { U m; struct S *s; };
+      |        ^
+sema-deprecated-gcc.c:61:24: warning: 'S' is deprecated [-Wdeprecated-declarations]
+   61 | struct Q { U m; struct S *s; };
+      |                        ^
+sema-deprecated-gcc.c:8:23: note: declared here
+    8 | struct [[deprecated]] S { int a; };
+      |                       ^
+sema-deprecated-gcc.c:62:1: warning: 'U' is deprecated [-Wdeprecated-declarations]
+   62 | typedef U V;
+      | ^~~~~~~
+sema-deprecated-gcc.c:63:1: warning: 'U' is deprecated [-Wdeprecated-declarations]
+   63 | int sz = sizeof(U);
+      | ^~~
+sema-deprecated-gcc.c:64:1: warning: 'U' is deprecated [-Wdeprecated-declarations]
+   64 | int cs = (U)1;
+      | ^~~
+sema-deprecated-gcc.c:65:8: warning: 'U' is deprecated [-Wdeprecated-declarations]
+   65 | struct R { U q __attribute__((deprecated)); U r; };
+      |        ^
+sema-deprecated-gcc.c:65:8: warning: 'U' is deprecated [-Wdeprecated-declarations]
+sema-deprecated-gcc.c:66:36: warning: 'U' is deprecated [-Wdeprecated-declarations]
+   66 | struct __attribute__((deprecated)) R2 { U m; };
+      |                                    ^~

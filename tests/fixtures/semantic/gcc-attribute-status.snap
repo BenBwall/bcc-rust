@@ -19,7 +19,7 @@ common | 1 | 1 | Common(true)
 const | 1 | 1 | accepted: kept for Clang's purity rules (`attributes/entities.rs`); a promise
 constructor | 1 | 1 | Constructor
 copy | 1 | 0 | Ignored
-deprecated | 202311 | 202311 | accepted: standard; its diagnostic is recommended practice
+deprecated | 202311 | 202311 | accepted: -Wdeprecated-declarations at each use (`attributes/availability.rs`)
 designated_init | 1 | 0 | not implemented: no -Wdesignated-init diagnostic
 destructor | 1 | 1 | Destructor
 error | 1 | 1 | CallDiagnostic
@@ -120,7 +120,7 @@ transaction_safe_dynamic | 1 | 0 | unknown to bcc
 transaction_unsafe | 1 | 0 | unknown to bcc
 transaction_wrap | 1 | 0 | unknown to bcc
 transparent_union | 1 | 1 | TransparentUnion
-unavailable | 1 | 1 | accepted: an error at each use (`attributes/functions.rs`)
+unavailable | 1 | 1 | accepted: an error at each use (`attributes/availability.rs`)
 uninitialized | 1 | 1 | accepted: bcc has no -ftrivial-auto-var-init
 unused | 1 | 1 | accepted: silences -Wunused (`unused.rs`)
 used | 1 | 1 | Used

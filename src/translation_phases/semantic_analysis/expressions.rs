@@ -120,6 +120,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                             .and_then(NonZeroU8::new);
                     }
                     info.binding = Some(index);
+                    self.check_identifier_availability(index, name);
                     if self.unused.tracking {
                         self.note_identifier_use(index, e);
                     }

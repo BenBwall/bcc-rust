@@ -125,6 +125,7 @@ fn warn(
         parameter: None,
         related: super::RelatedNotes::default(),
         fix_it: None,
+        function_anchor: crate::translation_phases::SourceVectors::default(),
     })]);
 }
 

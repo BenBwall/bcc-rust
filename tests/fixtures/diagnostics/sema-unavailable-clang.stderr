@@ -1,0 +1,55 @@
+sema-unavailable-clang.c:14:3: error: 'T' is unavailable
+   14 |   T t = 0;
+      |   ^
+sema-unavailable-clang.c:7:13: note: 'T' has been explicitly marked unavailable here
+    7 | typedef int T __attribute__((unavailable));
+      |             ^
+sema-unavailable-clang.c:15:10: error: 'S' is unavailable
+   15 |   struct S *s;
+      |          ^
+sema-unavailable-clang.c:8:37: note: 'S' has been explicitly marked unavailable here
+    8 | struct __attribute__((unavailable)) S { int a; };
+      |                                     ^
+sema-unavailable-clang.c:16:10: error: 'f' is unavailable
+   16 |   return f() + g() + v + A + t + p->m;
+      |          ^
+sema-unavailable-clang.c:4:5: note: 'f' has been explicitly marked unavailable here
+    4 | int f(void) __attribute__((unavailable));
+      |     ^
+sema-unavailable-clang.c:16:16: error: 'g' is unavailable: gone
+   16 |   return f() + g() + v + A + t + p->m;
+      |                ^
+sema-unavailable-clang.c:5:5: note: 'g' has been explicitly marked unavailable here
+    5 | int g(void) __attribute__((unavailable("gone")));
+      |     ^
+sema-unavailable-clang.c:16:22: error: 'v' is unavailable
+   16 |   return f() + g() + v + A + t + p->m;
+      |                      ^
+sema-unavailable-clang.c:6:34: note: 'v' has been explicitly marked unavailable here
+    6 | __attribute__((unavailable)) int v;
+      |                                  ^
+sema-unavailable-clang.c:16:26: error: 'A' is unavailable
+   16 |   return f() + g() + v + A + t + p->m;
+      |                          ^
+sema-unavailable-clang.c:10:10: note: 'A' has been explicitly marked unavailable here
+   10 | enum E { A __attribute__((unavailable)), B };
+      |          ^
+sema-unavailable-clang.c:16:37: error: 'm' is unavailable
+   16 |   return f() + g() + v + A + t + p->m;
+      |                                     ^
+sema-unavailable-clang.c:9:16: note: 'm' has been explicitly marked unavailable here
+    9 | struct P { int m __attribute__((unavailable)); };
+      |                ^
+sema-unavailable-clang.c:18:19: error: 'f' is unavailable
+   18 | int (*fp)(void) = f;
+      |                   ^
+sema-unavailable-clang.c:4:5: note: 'f' has been explicitly marked unavailable here
+    4 | int f(void) __attribute__((unavailable));
+      |     ^
+sema-unavailable-clang.c:22:22: error: 'both' is unavailable: both
+   22 | int b(void) { return both(); }
+      |                      ^
+sema-unavailable-clang.c:21:5: note: 'both' has been explicitly marked unavailable here
+   21 | int both(void) __attribute__((deprecated, unavailable("both")));
+      |     ^
+9 errors generated.

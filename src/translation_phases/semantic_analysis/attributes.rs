@@ -22,6 +22,8 @@
 //! - `written.rs` splits a specifier into attribute entries;
 //! - `catalog.rs` gives every known name its rule;
 //! - `entities.rs` applies entity attributes and finalizes them;
+//! - `availability.rs` reports uses of `deprecated` and `unavailable`
+//!   declarations;
 //! - `nonnull.rs` keeps GNU `nonnull` as GCC and Clang read it, and checks the
 //!   arguments of calls against it;
 //! - `function_target.rs` reads x86 `target` as GCC and Clang do;
@@ -46,6 +48,7 @@
 
 mod abi_names;
 mod abi_types;
+mod availability;
 mod call_diagnostics;
 mod catalog;
 mod dll;
@@ -67,6 +70,10 @@ mod transparent;
 mod written;
 mod written_types;
 
+pub(super) use availability::{
+    AvailabilityWork,
+    Level as AvailabilityLevel,
+};
 pub(crate) use catalog::{
     clang_attribute_version,
     gcc_attribute_version,
@@ -365,6 +372,17 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         if let (Subject::Function { binding, .. }, Some(declarator)) = (subject, declarator) {
             self.keep_parameter_nonnull(binding, declarator);
         }
+        let defines = matches!(
+            subject,
+            Subject::Function {
+                definition: true,
+                ..
+            } | Subject::Object {
+                definition: true,
+                ..
+            }
+        );
+        self.subject_availability(subject, specifiers, declarator, defines);
     }
 
     /// Source-ordered lists on this declaration, excluding nested function

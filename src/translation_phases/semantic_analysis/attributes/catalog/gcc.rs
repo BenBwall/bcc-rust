@@ -120,7 +120,7 @@ pub(super) const ACCEPTED: &[(&str, &str)] = &[
     ),
     (
         "deprecated",
-        "standard; its diagnostic is recommended practice",
+        "-Wdeprecated-declarations at each use (`attributes/availability.rs`)",
     ),
     ("externally_visible", "only -fwhole-program and LTO read it"),
     (
@@ -168,7 +168,7 @@ pub(super) const ACCEPTED: &[(&str, &str)] = &[
     ),
     (
         "unavailable",
-        "an error at each use (`attributes/functions.rs`)",
+        "an error at each use (`attributes/availability.rs`)",
     ),
     ("uninitialized", "bcc has no -ftrivial-auto-var-init"),
     ("unused", "silences -Wunused (`unused.rs`)"),

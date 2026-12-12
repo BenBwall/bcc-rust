@@ -83,6 +83,7 @@ impl<'c, 'tu, 's> Analyzer<'c, 'tu, 's> {
             conversion_fix_it: None,
             conversion_context: crate::translation_phases::SourceVectors::default(),
             report_order: super::ReportOrder::AtSite,
+            function_anchor: crate::translation_phases::SourceVectors::default(),
             function_name: None,
             old_parameter_mode: false,
             runtime_bound: false,

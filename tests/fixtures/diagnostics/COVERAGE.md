@@ -1,5 +1,21 @@
 # Diagnostic golden corpus
 
+Deprecated and unavailable declarations (2026-12-12):
+`sema-deprecated-gcc` and `-clang` pin `-Wdeprecated-declarations` for
+functions, objects, typedefs, tags, members and enumerators in the GNU, C23
+and `gnu::` spellings, with and without a message: each compiler's place (the
+name in Clang; GCC's `input_location`, the first token of the line its lexer
+read last or a tag's name after it), its note, the uses each leaves out (in a
+deprecated declaration, its initializer and a deprecated function's body for
+Clang, in a declaration whose specifiers or trailing attributes say
+`deprecated` for GCC), `sizeof`, `typeof` and `_Generic`, a declaration that
+adds the attribute later or leaves it out, and the typedefs and tags in
+specifiers, parameters, members and type names, once per declaration in Clang
+and once per declarator in GCC. `sema-unavailable-*` pins the errors, which an
+unavailable declaration also keeps a deprecated use quiet in under Clang's
+rules. The four match GCC 14.2 and
+Clang 23.1.5 byte for byte (checked 2026-12-12).
+
 `-Wimplicit-fallthrough` (2026-12-07): a `case` or `default` label the code
 before it can fall into, as each compiler finds it. `sema-fallthrough-gcc` and
 `sema-fallthrough-clang` pin the forms of an `if`, a conditional operator,

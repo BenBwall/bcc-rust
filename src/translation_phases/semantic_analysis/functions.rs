@@ -183,6 +183,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 definition: true,
             };
             self.attributes.declaration_start = Some(f.declaration_specifiers.source_vectors);
+            self.attributes.availability.specifiers_start = f.declaration_specifiers.source_vectors;
             self.declaration_attributes(
                 subject,
                 f.declaration_specifiers.extensions,
@@ -190,6 +191,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             );
             self.declaration_dll(subject, f.declaration_specifiers, false);
         }
+        // GCC reports a definition's specifiers whatever it says
+        // (`start_function`); Clang's context holds what the definition says.
+        self.report_specifier_availability(
+            f.declaration_specifiers.type_specifiers,
+            f.declarator.source_vectors,
+            super::attributes::AvailabilityLevel::None,
+            super::attributes::AvailabilityLevel::None,
+        );
         let ty = binding.map_or_else(|| self.types.unknown(), |i| self.bindings[i].ty);
         let derivation = function_derivation(f.declarator, self.scratch);
         if derivation.is_none()
@@ -423,6 +432,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                         if self.unused.tracking {
                             self.inherit_unused_exemption(prototype, self.bindings.len() - 1);
                         }
+                        self.inherit_availability(prototype, self.bindings.len() - 1);
                         if let Some(&alignment) = self.binding_alignments.get(&prototype) {
                             _ = self
                                 .binding_alignments

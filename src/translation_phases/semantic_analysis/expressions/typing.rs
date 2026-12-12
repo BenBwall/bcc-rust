@@ -1544,6 +1544,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             }
             path = next;
         }
+        self.check_member_availability(declaring_tag, member);
         if let Some(&alignment) = self.member_alignments.get(&(declaring_tag, member.name)) {
             field_ty = field_ty.with_alignment(alignment);
         }

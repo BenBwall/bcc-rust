@@ -134,6 +134,7 @@ impl CallDiagnostic {
                     parameter:          None,
                     related:            crate::translation_phases::semantic_analysis::RelatedNotes::default(),
                     fix_it:             None,
+                    function_anchor:    SourceVectors::default(),
                 },
             ),
         );
