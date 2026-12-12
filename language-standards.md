@@ -5558,7 +5558,10 @@ int a[n]; }` changes nothing, while `packed` on an `int` member, or
 the same representation: the same size and alignment, the same member
 offsets, byte order (`scalar_storage_order`), bit-field layout (`ms_struct`,
 `gcc_struct`) and `transparent_union`; for a record with a member of variable
-size, the same alignment. GCC 14 compares none of these, so it takes a twin
+size, which has no constant offsets to compare, the same alignment and, for
+each bit-field, the same packing, alignment request (as `#pragma pack` caps
+it) and typedef alignment, so a twin whose bit-field has a redundant-looking
+`aligned(4)` that moves it is incompatible, as GCC 14 finds it. GCC 14 compares none of these, so it takes a twin
 with a record `aligned(16)`, a packed one whose bit-fields give it another
 size, or a `transparent_union` for compatible, and reads members at the
 other's offsets; bcc refuses them under both identities, as it refuses
@@ -5604,10 +5607,13 @@ promotes to `int`, and a conversion to an enumeration over `bool` tests
 truth (`(enum B)5 == 1`), in constants, static initializers and on every
 back end. Under GCC's rules a pointer or `nullptr` also converts to one by
 its truth, as GCC accepts; Clang refuses it. A bit-field of such a type is
-as wide as the underlying type at most (one bit for `bool`). Each
+as wide as the underlying type at most (one bit for `bool`), and promotes as
+an integer bit-field of that type and width does, so under GCC's rules a
+33-bit one of `enum E : unsigned long long` has GCC's 33-bit type. Each
 enumerator has the enumeration's type and a value the underlying type must
-hold: GCC compares the value itself, Clang its significant bits, so Clang
-takes `enum E : unsigned { A = -1 }`. An implicit value past the
+hold, over the whole range of a 128-bit underlying type: GCC compares the
+value itself, Clang its significant bits, so Clang takes `enum E :
+unsigned { A = -1 }`. An implicit value past the
 underlying type's maximum is GCC's "overflow in enumeration values" in both
 identities. `enum E : T` that neither defines the enumeration nor is the
 whole declaration `enum E : T;` is an error (`enum E : int x;`, a member,
@@ -5617,16 +5623,21 @@ only warns of and bcc accepts. `enum E : T;` alone declares the tag in its
 scope, hiding an outer one. A redeclaration with an incompatible underlying
 type, or with and without one, is an error; a specifier nested in the type
 of the one that declares the tag (`enum E : typeof ((enum E : long {
-... })0, 0L)`) sees it as fixed. GCC ignores `packed` on such an
-enumeration, and so does bcc. DWARF describes it with its underlying type
+... })0, 0L)`) sees it as fixed. GCC ignores `packed` and `aligned` on such an
+enumeration, and so does bcc under its rules; Clang raises its alignment by
+an `aligned` written on any declaration of it, the opaque one included, and
+so does bcc under Clang's. DWARF describes it with its underlying type
 as the base type. Before C23 both compilers accept the underlying type as
 an extension, reported under `-pedantic` as before.
 
 An enumeration without a fixed underlying type whose values `int` does not
 all hold gives each enumerator, while its list is open, its expression's
 type, or for an implicit value the previous enumerator's type, widened to
-`long` or `unsigned long` when that does not hold it (§6.7.3.3p12), and
-once complete the enumeration's own type (§6.7.3.3p15). GCC 14 and Clang
+`long`, `long long` or `__int128`, or `unsigned long`, when that does not
+hold it (§6.7.3.3p12); a bit-precise expression keeps its own type. No
+value is truncated: a value past `unsigned long long` or below `long long`
+is refused as before. Once complete, each takes
+the enumeration's own type (§6.7.3.3p15). GCC 14 and Clang
 23 type them so in every revision, and so does bcc now; before, they kept
 `intmax_t` or `uintmax_t`. An enumeration that is packed or has a fixed
 underlying type narrower than `int` now promotes to `int`, where bcc gave
@@ -5637,12 +5648,19 @@ tag. From C23 on, two enumerations of one tag in different scopes are
 compatible when they have the same members with the same values, in any
 order, the same compatible integer type, and compatible fixed underlying
 types or none (§6.2.7p1); `__attribute__((packed))` on one changes its
-compatible type and so its compatibility. GCC 14 also takes `enum E { A }`
+compatible type and so its compatibility. Two opaque declarations `enum E :
+int;` in two scopes are compatible, as both compilers take them; one beside
+a defined `enum E : int { A }` is compatible under Clang's rules and not
+under GCC's, as each compiler has it. GCC 14 also takes `enum E { A }`
 for compatible with `enum E : unsigned { A }`, whose underlying type is
 its compatible type; bcc follows the standard and Clang 23 there. A
 definition again in its scope with the same members is the same type, and
 its enumerators are declared again without an error (§6.7.3.3p14,
-§6.7.3.4p1); one with other members is the error it was before C23, and
+§6.7.3.4p1). While its list is open, a constant it declares again has the
+type the first definition's list gave it, so `enum E { A = 0x80000000, B =
+sizeof (A), C = -0x80000001L }` written twice is accepted as GCC accepts
+it; under Clang's rules a reference to such a constant there is ambiguous,
+as Clang 23 reports it; one with other members is the error it was before C23, and
 GCC's rules also report an enumerator whose value changed, as GCC does,
 where Clang reports the definition once. Before C23 nothing changes.
 

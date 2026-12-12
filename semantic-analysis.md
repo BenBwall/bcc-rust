@@ -3814,6 +3814,23 @@ completion either aliases the new tag to the first or reports
 is defined, so `tag` asks whether its `enumerators` are set, not whether it
 is complete, before treating a list as a redefinition.
 
+A review round added: enumerator values are checked against a fixed
+underlying type by `fits_underlying` over the whole 128-bit range and
+incremented in that type, so an implicit value past its maximum is
+`EnumeratorUnderlyingRange { implicit: true }`; a wide value of an
+enumeration without a fixed type is incremented exactly and typed by
+`wide_enumerator_type`, which never picks a type that does not hold it.
+While a definition again is open, `redeclared_enumerators` holds each
+constant it declares again with its first type: under GCC's rules the
+binding has the in-list type until the list ends, under Clang's a
+reference to it is `AmbiguousEnumerator`. `corresponding_enumerations`
+takes two opaque fixed enumerations as corresponding, and an opaque one
+beside a defined one under Clang's rules only. For records without a
+constant layout `TypeInterner::placement_inputs` compares each bit-field's
+packing, capped alignment request and typedef alignment beside its placed
+alignment. A hardbool tag has neither `underlying` nor `enumerators`, so
+none of this treats it as an enumeration.
+
 ## GCC hardbool types (2026-12-12)
 
 GCC 14's `hardbool` attribute (`language-standards.md`, "GCC hardbool types",
