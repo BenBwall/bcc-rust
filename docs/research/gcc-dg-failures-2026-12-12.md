@@ -40,6 +40,8 @@ and none of GCC's default flags, target selectors, effective targets,
 | this branch (`e095d9774`) | 1,912 | 1,914 | 1,912 |
 | `main` at `f59ff57ac` (after #502) | 1,912 | 1,914 | 1,912 |
 | `agent/small-fixes-4` (`7ae1ab22d`) | 1,914 | 1,916 | 1,914 |
+| `main` at `8518664fb` (after #504, `hardbool`) | 1,924 | 1,926 | 1,924 |
+| `agent/small-fixes-4` (`2c7e6c317`, merged with it) | 1,926 | 1,928 | 1,926 |
 
 Between #499 and `main`, four tests began passing in both arms:
 `builtin-tgmath-1`, `-2`, `-3` and `torture/builtin-issignaling-2` (#497).
@@ -236,3 +238,9 @@ enumeration tests (`c23-enum-*`, `c23-tag-enum-*`, `c11-enum-*`,
 `c11-enum-3` and `-6` (bcc has no `-Wno-c11-c23-compat`), `c23-enum-4`
 (enumerations wider than 64 bits, refused as before) and one `_Thread_local`
 line of `c23-enum-7`.
+
+After `main` gained `hardbool` (#504) and a review round, the branch was
+merged with it and run again: `main` at `8518664fb` passes 1,924 in both
+arms and the branch at `2c7e6c317` 1,926, the same two tests fail → pass, no
+test passes in fewer arms, and the `-std=c17` diagnostics again differ only
+for `c23-enum-6`.
