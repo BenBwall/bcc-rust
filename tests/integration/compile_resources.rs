@@ -71,8 +71,10 @@ mod tests {
     }
 
     /// Runs the compiler on `source` with `args`, and with `-c` if
-    /// `compile`, failing if it exceeds `budget` or does not succeed; the
-    /// time it took.
+    /// `compile`, failing if it exceeds `budget` (wall time, which only
+    /// catches a run that does not end) or does not succeed; the processor
+    /// time the compiler used, user and system, which time spent waiting
+    /// for a loaded machine does not inflate.
     fn run_within(source: &str, args: &[&str], compile: bool, budget: Budget) -> Duration {
         let scratch = Scratch::new();
         let input = scratch.0.join("input.c");
@@ -100,7 +102,7 @@ mod tests {
         let pid = libc::pid_t::try_from(child.id()).unwrap();
         let limit = budget.megabytes << 20;
         let start = Instant::now();
-        let (status, peak, elapsed) = loop {
+        let (status, peak, processor) = loop {
             let mut status = 0;
             // SAFETY: `rusage` is plain old data that wait4 fills in.
             let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
@@ -114,7 +116,7 @@ mod tests {
                 break (
                     status,
                     u64::try_from(usage.ru_maxrss).unwrap() << 10,
-                    start.elapsed(),
+                    processor_time(&usage.ru_utime) + processor_time(&usage.ru_stime),
                 );
             }
             let resident = resident_bytes(pid);
@@ -144,7 +146,13 @@ mod tests {
             "{args:?}: peak {} MiB exceeds {budget:?}",
             peak >> 20
         );
-        elapsed
+        processor
+    }
+
+    /// A `timeval` from `wait4`'s resource usage as a duration.
+    fn processor_time(time: &libc::timeval) -> Duration {
+        Duration::from_secs(u64::try_from(time.tv_sec).unwrap())
+            + Duration::from_micros(u64::try_from(time.tv_usec).unwrap())
     }
 
     /// The child's current resident set, or 0 once it has exited.
@@ -262,13 +270,13 @@ mod tests {
     /// in a debug build on a 4-CPU machine, 100,000 functions took 11 s to
     /// 19 s with each identity, and 64 s to 68 s with the quadratic lookup,
     /// so a budget the linear version kept clear of under load let the
-    /// quadratic one pass too. So the check is relative: 50,000 functions
-    /// with a `switch` against as many with an `if`, back to back, which a
-    /// loaded machine slows alike. With the lookup that took 0.7 to 1.2
-    /// times as long (once 1.4), and with the quadratic lookup 3.4 to 5
-    /// times (30 s against 7 s), at load averages of 2 to 4; the bound is
-    /// twice, in either of two tries. The budget only stops a run that never
-    /// ends: each took 3.5 s to 11 s.
+    /// quadratic one pass too. So the check is relative: the processor time
+    /// of 50,000 functions with a `switch` against as many with an `if`,
+    /// which waiting for a loaded machine does not inflate. With the lookup
+    /// that took 1.16 to 1.33 times as long (5.1 s to 5.9 s against 4.4 s),
+    /// and with the quadratic lookup 3.6 to 3.9 times (18 s to 20 s against
+    /// 5 s to 5.3 s); the bound is twice, in either of two tries. The wall
+    /// clock budget only stops a run that never ends.
     #[test]
     fn functions_with_a_switch_stay_linear() {
         let count = 50_000;
@@ -288,8 +296,8 @@ mod tests {
         };
         for identity in ["--compiler-identity=gcc", "--compiler-identity=clang"] {
             let args = [identity, "-fsyntax-only"];
-            // A second measurement before failing, so that one burst of
-            // load on the machine is not taken for the lookup.
+            // A second measurement before failing, so that one disturbance
+            // (a cold cache, memory pressure) is not taken for the lookup.
             let mut times = Vec::new();
             for _ in 0..2 {
                 let reference = run_within(&conditions, &args, false, budget);
@@ -312,12 +320,12 @@ mod tests {
     /// so far, warnings included, so a unit of warned-about functions cost
     /// the product of the two: with one `-Wempty-body` warning in each of
     /// 25,000 functions, 58 s, against 4.5 s now, and 225 s against 9.4 s
-    /// for 50,000. As for the switch lookup, the check is relative: 20,000
-    /// such functions with their warnings against the same with `-w`, back
-    /// to back. In a debug build that took 17 times as long with the
-    /// quadratic count (28 s against 1.6 s) and 1.4 times as long now (2.4 s
-    /// against 1.8 s), the warnings taking their printing; the bound is six
-    /// times, in either of two tries.
+    /// for 50,000. As for the switch lookup, the check is relative: the
+    /// processor time of 20,000 such functions with their warnings against
+    /// the same with `-w`. In a debug build that took 20 times as long with
+    /// the quadratic count (26.6 s against 1.3 s) and 1.4 times as long now
+    /// (1.95 s against 1.39 s), the warnings taking their printing; the
+    /// bound is six times, in either of two tries.
     #[test]
     fn many_warnings_stay_linear() {
         let count = 20_000;
