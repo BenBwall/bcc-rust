@@ -10,7 +10,11 @@
 //! implemented, has no code-generation meaning to honor, is dropped with a
 //! warning because dropping it cannot change a program's behavior, or is
 //! refused because dropping it would. `__has_attribute` answers from the
-//! same table, so it matches Clang even for attributes bcc refuses.
+//! same table, so it matches Clang even for attributes bcc refuses. Under
+//! GCC's identity it answers as GCC 14.2 does (`gcc.rs`), but only for the
+//! attributes whose meaning bcc implements or has nothing to honor: a
+//! program that tests for an attribute bcc refuses or drops is told it is
+//! missing.
 //! `language-standards.md` ("Attribute status") documents the same table.
 //! GNU extension: GCC manual, "Attribute Syntax" and the attribute pages.
 //! <https://gcc.gnu.org/onlinedocs/gcc/Attribute-Syntax.html>
@@ -19,6 +23,7 @@
 //! C23: §6.7.13.2p1-3, pp. 142-143; PDF pp. 155-156 (standard attributes
 //! and implementation-defined vendor prefixes).
 
+mod gcc;
 mod spellings;
 
 use spellings::Spellings;
@@ -200,6 +205,62 @@ pub(crate) fn clang_attribute_version(namespace: Option<&str>, name: &str, targe
                 1
             },
         | _ => 0,
+    }
+}
+
+/// GCC 14.2's answer to `__has_attribute(name)`, `__has_cpp_attribute`
+/// (the same) or, with `c_attribute`, `__has_c_attribute`, each with an
+/// optional `namespace`, for an attribute bcc implements on `target`, and 0
+/// for one bcc refuses, drops with a warning, or does not know, whatever
+/// GCC answers (`language-standards.md`, "Attribute status").
+/// GNU extension: GCC preprocessor manual, "`__has_attribute`".
+/// <https://gcc.gnu.org/onlinedocs/cpp/_005f_005fhas_005fattribute.html>
+/// C23: §6.10.1 paragraph 12, p. 165; PDF p. 178.
+pub(crate) fn gcc_attribute_version(
+    namespace: Option<&str>,
+    name: &str,
+    c_attribute: bool,
+    target: Target,
+) -> u64 {
+    let windows = matches!(target, Target::WindowsGnu | Target::WindowsMsvc);
+    let Some((version, scoped, standard)) = gcc::gcc(name, windows) else {
+        return 0;
+    };
+    let answer = match namespace {
+        | None if c_attribute => standard,
+        | None => version,
+        | Some("gnu") if scoped => 1,
+        | Some(_) => return 0,
+    };
+    if answer != 0 && gcc_implemented(name, target) {
+        answer
+    } else {
+        0
+    }
+}
+
+/// Whether bcc gives the GCC attribute `name` its meaning on `target`
+/// under GCC's identity, or it has none to honor: not refused, not dropped
+/// with a warning, and not a calling convention of another target. An
+/// x86 convention x86-64 ignores, bcc ignores with GCC's warning.
+fn gcc_implemented(name: &str, target: Target) -> bool {
+    let windows = matches!(target, Target::WindowsGnu | Target::WindowsMsvc);
+    let standard_name = name.strip_prefix('_').unwrap_or(name);
+    match rule(AttributeSyntax::Gnu, None, name, target).or_else(|| standard(standard_name)) {
+        // GCC's identity alone knows these (`storage_order.rs`,
+        // `hardbool.rs`).
+        | None => matches!(name, "scalar_storage_order" | "hardbool"),
+        // GCC's Windows `shared` puts a section in memory every process
+        // shares; the name Clang accepts is CUDA's.
+        | Some(_) if name == "shared" => false,
+        | Some(Rule::Unsupported(_) | Rule::Ignored) => false,
+        | Some(Rule::Convention(convention)) => match convention {
+            | Convention::Default | Convention::X86 => true,
+            | Convention::Microsoft => windows,
+            | Convention::SystemV => !windows,
+            | Convention::Pascal | Convention::Other => false,
+        },
+        | Some(_) => true,
     }
 }
 

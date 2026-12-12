@@ -1692,6 +1692,27 @@ attribute catalog exactly as bundled Clang does for the selected target
 (`external_source_symbol` is 20230206), including attributes that bcc
 refuses or only accepts, and 0 for other names and vendors; see
 [the attribute status](#gnu-entity-attributes-and-attribute-status-2026-10-14).
+
+Under the GCC identity the queries answer as GCC 14.2 does
+(`catalog/gcc.rs`, read from GCC 14.2's `cc1` for x86-64 Linux, plus the
+Windows names the GCC manual lists), but only for attributes bcc implements
+or has nothing to honor: `__has_attribute(hardbool)` and
+`(scalar_storage_order)` are 1, a standard attribute answers 202311 in
+`__has_attribute` too, `__has_attribute(gnu::name)` takes GCC's scoped
+names, `__has_c_attribute(unsequenced)` and `(reproducible)` are 0 (GCC 14
+lacks them), and Clang-only names such as `overloadable` are 0. GCC also
+defines `__has_cpp_attribute` in C, with `__has_attribute`'s answers, which
+only the GCC identity does. A program must not be told an attribute exists
+when bcc refuses or drops it, so these names GCC 14.2 knows answer 0:
+`callee_pop_aggregate_return`, `copy`, `expected_throw`, `fd_arg`,
+`fd_arg_read`, `fd_arg_write`, `fentry_section`, `ms_abi` (outside Windows;
+`sysv_abi` on Windows), `no_callee_saved_registers`,
+`nodirect_extern_access`, `noinit`, `objc_nullability`, `persistent`,
+`signed_bool_precision`, `sseregparm`, `strub`, `symver`, `tainted_args`,
+`target_clones`, `target_version`, the seven `transaction_*` attributes,
+`vector_mask`, `volatile`, Windows `shared`, and `ifunc` on musl; the unit
+test in `catalog/gcc.rs` pins the list. bcc still answers `__has_c_attribute`
+only in a conditional expression, where GCC also answers in text.
 `__has_builtin` returns 1 for `__builtin_va_arg`, x86 `__rdtsc` (and
 Microsoft's `__debugbreak` and `__assume` with Microsoft extensions, and
 Clang's `__builtin_assume` and `__builtin_unpredictable` under the Clang
@@ -3216,7 +3237,7 @@ availability queries remain zero. Unknown names warn as Clang's `-Wunknown-attri
 `clang::` is unknown, as in Clang. GCC attributes Clang lacks that bcc
 accepts (`noipa`, `access`, `optimize` and others in the table) keep their
 GNU and `gnu::` spellings, while `__has_attribute` answers Clang's 0 for
-them. Under the GCC identity only, GCC's `scalar_storage_order` (GNU and
+them under the Clang identities and GCC's answer under the GCC identity. Under the GCC identity only, GCC's `scalar_storage_order` (GNU and
 `gnu::` spellings) follows GCC: a missing or invalid argument is GCC's error;
 on a structure or union definition the last one names the byte order of the
 record's scalars, `"little-endian"` being the native order of every bcc
@@ -3754,9 +3775,6 @@ Where bcc differs from GCC 14.2:
   (a variable, a floating constant, a string); bcc reports "`hardbool`
   attribute argument is not an integer constant", for a null pointer
   constant too, which GCC takes as 0.
-- `__has_attribute(hardbool)` is 0, as bcc answers every identity's
-  attribute queries from Clang's table (`scalar_storage_order` too); GCC
-  14 gives 1.
 - GCC reports the bit-field diagnostics at the record's closing brace; bcc
   at the member's declarator. GCC's words for a conversion of a pointer or
   aggregate name the hardbool type through its typedef with an `aka`, which

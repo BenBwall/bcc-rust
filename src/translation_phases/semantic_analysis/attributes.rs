@@ -67,7 +67,10 @@ mod transparent;
 mod written;
 mod written_types;
 
-pub(crate) use catalog::clang_attribute_version;
+pub(crate) use catalog::{
+    clang_attribute_version,
+    gcc_attribute_version,
+};
 pub(super) use entities::{
     AttributeState,
     FormatHolder,

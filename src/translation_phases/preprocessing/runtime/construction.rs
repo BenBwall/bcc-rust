@@ -83,9 +83,7 @@ impl<'tu, 'pp> Preprocessor<'tu, 'pp> {
                 .insert(context.string_cache.intern(name), MacroDefinition::BuiltIn);
         }
         for &(name, feature) in language_features::LANGUAGE_BUILTINS {
-            if context.configuration.accepts(feature)
-                || context.configuration.always_tests_feature(feature)
-            {
+            if language_features::language_builtin_defined(context.configuration, name, feature) {
                 _ = macro_definitions
                     .insert(context.string_cache.intern(name), MacroDefinition::BuiltIn);
             }

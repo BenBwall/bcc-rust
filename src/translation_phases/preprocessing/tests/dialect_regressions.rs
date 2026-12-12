@@ -785,6 +785,69 @@ fn attribute_queries_answer_as_clang() {
     }
 }
 
+/// Under GCC's identity the attribute queries answer as GCC 14.2 does for
+/// the attributes bcc implements (`hardbool` and `scalar_storage_order`
+/// among them, standard attributes at 202311 in `__has_attribute` too) and
+/// 0 for those it refuses or lacks (`ifunc` is glibc's; `transaction_safe`
+/// and Clang's `overloadable` are unknown), and `__has_cpp_attribute`,
+/// which GCC defines in C as well, is defined.
+#[test]
+fn attribute_queries_answer_as_gcc_under_its_identity() {
+    use std::fmt::Write as _;
+
+    let queries = [
+        "__has_attribute(hardbool)",
+        "__has_attribute(__scalar_storage_order__)",
+        "__has_attribute(nodiscard) == 202311",
+        "__has_attribute(gnu::noinline)",
+        "__has_c_attribute(gnu::hardbool)",
+        "__has_c_attribute(nodiscard) == 202311",
+        "__has_c_attribute(unsequenced)",
+        "__has_c_attribute(clang::overloadable)",
+        "__has_attribute(overloadable)",
+        "__has_attribute(transaction_safe)",
+        "__has_attribute(ifunc)",
+        "defined(__has_cpp_attribute)",
+    ];
+    let mut source = String::new();
+    for query in queries {
+        writeln!(source, "#if {query}\n1\n#else\n0\n#endif").unwrap();
+    }
+    for (identity, target, expected) in [
+        (
+            CompilerIdentity::Gcc,
+            crate::target::Target::LinuxGnu,
+            "1 1 1 1 1 1 0 0 0 0 1 1",
+        ),
+        (
+            CompilerIdentity::Gcc,
+            crate::target::Target::LinuxMusl,
+            "1 1 1 1 1 1 0 0 0 0 0 1",
+        ),
+        (
+            CompilerIdentity::Clang,
+            crate::target::Target::LinuxGnu,
+            "0 0 0 0 0 1 1 1 1 0 1 0",
+        ),
+    ] {
+        let (tokens, errors) = observe(
+            &source,
+            mode(CStandard::C23)
+                .with_target(target)
+                .with_compiler_identity(identity),
+        );
+        assert!(errors.is_empty(), "{identity:?} {target:?}: {errors:?}");
+        assert_eq!(texts(&tokens), expected, "{identity:?} {target:?}");
+    }
+    let (tokens, errors) = observe(
+        "#if __has_cpp_attribute(gnu::weak) && __has_cpp_attribute(nodiscard) == \
+         202311\n1\n#endif\n",
+        mode(CStandard::C17).with_compiler_identity(CompilerIdentity::Gcc),
+    );
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(texts(&tokens), "1");
+}
+
 /// Clang declares x86 `__rdtsc` for every x86 target and mode, and
 /// Microsoft's `__debugbreak`, `__annotation` and `__assume` only with
 /// Microsoft extensions.

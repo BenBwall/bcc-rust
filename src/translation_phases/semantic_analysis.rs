@@ -131,7 +131,10 @@ mod inspection;
 #[cfg(test)]
 use std::cell::Cell;
 
-pub(crate) use attributes::clang_attribute_version;
+pub(crate) use attributes::{
+    clang_attribute_version,
+    gcc_attribute_version,
+};
 use collection::Collection;
 pub(crate) use constants::Floating;
 pub(crate) use decimal::{

@@ -241,7 +241,26 @@ impl<'pp: 'x, 'x> Expander<'_, '_, 'pp, 'x> {
                         );
                         return Some(self.integer_pp_token(0, token.source_vectors));
                     }
+                    let gcc =
+                        self.context.configuration.compiler_identity() == CompilerIdentity::Gcc;
                     match (name, &*operand) {
+                        // GCC 14.2's answers, for the attributes bcc
+                        // implements (`catalog::gcc_attribute_version`).
+                        | ("__has_attribute" | "__has_cpp_attribute" | "__has_c_attribute", attribute)
+                            if gcc =>
+                        {
+                            let (namespace, attribute) = attribute
+                                .split_once("::")
+                                .map_or((None, attribute), |(namespace, attribute)| {
+                                    (Some(namespace), attribute)
+                                });
+                            crate::translation_phases::semantic_analysis::gcc_attribute_version(
+                                namespace,
+                                attribute,
+                                name == "__has_c_attribute",
+                                self.context.configuration.target(),
+                            )
+                        },
                         | ("__has_builtin", builtin) =>
                             u64::from(has_builtin(self.context, builtin)),
                         | ("__has_feature", feature) =>
@@ -997,6 +1016,20 @@ impl<'tu, 'pp: 'x, 'x> Expander<'_, 'tu, 'pp, 'x> {
     }
 }
 
+/// Whether the language builtin `name`, gated by `feature`, is defined
+/// under `configuration`: GCC defines `__has_cpp_attribute` in C as well,
+/// and Clang does not, so only GCC's identity has it.
+/// GNU extension: GCC preprocessor manual, "`__has_cpp_attribute`".
+pub(super) fn language_builtin_defined(
+    configuration: CompilerConfiguration,
+    name: &str,
+    feature: Feature,
+) -> bool {
+    (configuration.accepts(feature) || configuration.always_tests_feature(feature))
+        && (name != "__has_cpp_attribute"
+            || configuration.compiler_identity() == CompilerIdentity::Gcc)
+}
+
 /// Predefined dialect macros and later-standard conditional query operators.
 /// GNU extension: GCC preprocessor manual, "Common Predefined Macros".
 /// <https://gcc.gnu.org/onlinedocs/cpp/Common-Predefined-Macros.html>
@@ -1014,6 +1047,9 @@ pub(super) const LANGUAGE_BUILTINS: &[(&str, Feature)] = &[
     ("__has_embed", Feature::HasEmbed),
     ("__has_c_attribute", Feature::HasCAttribute),
     ("__has_attribute", Feature::HasAttribute),
+    // GCC defines it in C too, and only GCC's identity does
+    // ([`language_builtin_defined`]).
+    ("__has_cpp_attribute", Feature::HasAttribute),
     ("__has_builtin", Feature::HasBuiltin),
     // Clang's other feature-checking macros share `__has_attribute`'s gate.
     ("__has_feature", Feature::HasAttribute),
