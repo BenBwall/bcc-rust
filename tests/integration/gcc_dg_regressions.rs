@@ -74,8 +74,10 @@ mod tests {
             "--compiler-identity=clang",
             "--emit=ir",
             "--input",
-            "_Atomic int a; int i; extern __typeof__ ((_Atomic int) a) i;\n\
-             _Atomic int f (void); extern __typeof__ (f ()) i;",
+            concat!(
+                "_Atomic int a; int i; extern __typeof__ ((_Atomic int) a) i;\n",
+                "_Atomic int f (void); extern __typeof__ (f ()) i;\n",
+            ),
         ]);
         let stderr = text(&output.stderr);
         assert_eq!(
@@ -93,8 +95,7 @@ mod tests {
             "--compiler-identity=gcc",
             "--emit=ir",
             "--input",
-            "struct p { int a, b; };\n\
-             _Atomic struct p make (int a) { return (struct p) { a, a }; }",
+            "struct p { int a; };\n_Atomic struct p make (void) { return (struct p) { 1 }; }",
         ]);
         let stderr = text(&output.stderr);
         assert!(!output.status.success(), "{stderr}");
