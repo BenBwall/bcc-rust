@@ -3954,10 +3954,17 @@ does not silence it, and functions it never lowers say nothing); it is not
 modeled, so `__has_attribute(warn_unused_result)` stays 0 under GCC's
 identity.
 
+GCC's `-Wswitch-bool` (`statements/switch_warnings.rs`) asks as it finishes a
+`switch` whose condition is a `_Bool` or, after its commas, a comparison,
+`!`, `&&` or `||` that did not fold, and was not cast to an integer type at
+its start: it warns at the keyword when a `case` lies outside `0` and `1`,
+or when `0`, `1` and `default` are all there (`c_do_switch_warnings`).
+Clang's warns of every boolean condition, as before.
+
 Known differences: GCC quotes no source for a note at the place of the
 diagnostic before it (`union __attribute__((deprecated)) U {...} u;`), and
 underlines a parameter's whole declaration in its note; bcc quotes the
 source and points at the name. A use whose lookahead token comes from a
 macro takes the invocation's line. The fixtures `sema-deprecated-*`,
 `sema-unavailable-*`, `sema-nodiscard-*`, `sema-attribute-options-*` and
-`sema-attribute-flags-*` match GCC 14.2 and Clang 23.1.5 byte for byte.
+`sema-switch-bool-*` match GCC 14.2 and Clang 23.1.5 byte for byte.

@@ -335,6 +335,7 @@ impl<'s> UnusedState<'s> {
                 G::SwitchEnum,
                 G::SwitchDefault,
                 G::SwitchOutsideRange,
+                G::SwitchBool,
             ]),
             // TCC warns of a reachable end by default, as its code
             // generator finds it.

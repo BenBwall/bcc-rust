@@ -22,8 +22,13 @@ modeled). `sema-attribute-options-*` pins `#pragma GCC diagnostic` regions
 and a system header's declarations and macros (`system-headers/attribute-macros.h`),
 and `sema-attribute-flags-*` `-Werror=deprecated-declarations` and
 `-Wno-unused-value`, which holds `-Wunused-result` in Clang alone.
-The ten match GCC 14.2 and
-Clang 23.1.5 byte for byte (checked 2026-12-12).
+`sema-switch-bool-gcc` and `-clang` pin `-Wswitch-bool`: GCC's for a `case`
+outside `0` and `1` or both with a `default`, after the `switch`'s other
+warnings, Clang's for every boolean condition. The twelve match GCC 14.2 and
+Clang 23.1.5 byte for byte (checked 2026-12-12). `sema-switch-gcc` gains
+GCC's `-Wswitch-bool` on line 20, which GCC reports without quoting the
+source again after its `-Wswitch-default` there; bcc still reports
+`-Wswitch-default` at its place, before the `case`, so it quotes it.
 
 `-Wimplicit-fallthrough` (2026-12-07): a `case` or `default` label the code
 before it can fall into, as each compiler finds it. `sema-fallthrough-gcc` and

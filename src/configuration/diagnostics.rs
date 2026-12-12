@@ -1575,8 +1575,9 @@ diagnostic_groups! {
     LogicalNotParentheses => Some("logical-not-parentheses"), ClangWarning, false;
     /// `if (a) if (b) c; else d;`.
     DanglingElse => Some("dangling-else"), ClangWarning, false;
-    /// `switch (a == b)`.
-    SwitchBool => Some("switch-bool"), ClangWarning, false;
+    /// `switch (a == b)`: Clang's for any boolean condition, GCC's for one
+    /// with a `case` that is not `0` or `1`. A warning by default in both.
+    SwitchBool => Some("switch-bool"), Warning, false;
     /// `~` on a truth value, and GCC's `++` and `--` of a `_Bool`, which
     /// `-Wall` holds in both compilers.
     BoolOperation => Some("bool-operation"), Ignored, false;
