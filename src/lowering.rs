@@ -729,6 +729,9 @@ struct FunctionLowerer<'u, 'a, 'tu, 'ir, 's> {
     /// The arms of GCC's conditionals, by address, and whether either arm
     /// of each is evaluated with excess precision (`half.rs`).
     conditional_arms:    ArenaVec<'s, (usize, bool)>,
+    /// GNU: each hardbool pattern this function selected, and the truth it
+    /// selected it by, whose conversion back needs no check (`hardbool.rs`).
+    hardbool_selects:    ArenaMap<'s, crate::ir::Value, crate::ir::Value>,
     /// Whether the conversions being applied belong to an arm of a GCC
     /// conditional neither of whose arms keeps excess precision.
     plain_arm:           bool,

@@ -57,7 +57,7 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
     /// patterns, which traps otherwise, and taken as `_Bool`'s `true` when
     /// it is the true one. A bit-field place compares the patterns cut to
     /// its width.
-    pub(super) fn from_hardbool(
+    pub(super) fn convert_from_hardbool(
         &mut self,
         item: Item,
         place: Option<Place>,
@@ -73,6 +73,15 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
         };
         let value = self.value(item, source)?;
         let ty = self.draft.value_type(value);
+        // A pattern this function selected is valid: its truth is the
+        // selection's, and no check is needed.
+        if let Some(&condition) = self.hardbool_selects.get(&value) {
+            let truth = Item {
+                operand: Operand::Truth(condition),
+                ty:      item.ty,
+            };
+            return self.convert_value(truth, to, source);
+        }
         let true_value = self.iconst(ty, patterns.true_value);
         let false_value = self.iconst(ty, patterns.false_value);
         let truth = self.icmp(IntCC::Eq, value, true_value);
@@ -92,7 +101,7 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
 
     /// `item` converted to the hardbool type `to`: the true pattern when
     /// its value is nonzero, else the false one.
-    pub(super) fn to_hardbool(
+    pub(super) fn convert_to_hardbool(
         &mut self,
         item: Item,
         to: TypeId,
@@ -117,6 +126,8 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
         }
         let true_value = self.iconst(ty, patterns.true_value);
         let false_value = self.iconst(ty, patterns.false_value);
-        self.choose(truth, true_value, false_value)
+        let pattern = self.choose(truth, true_value, false_value);
+        _ = self.hardbool_selects.insert(pattern, truth);
+        pattern
     }
 }

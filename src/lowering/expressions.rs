@@ -1078,8 +1078,12 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                             let types = &self.unit.sema.types;
                             let pattern = types.non_atomic(item.ty).unqualified();
                             let raw = self.read(place, item.ty, pattern, source)?;
-                            let read =
-                                self.from_hardbool(raw, Some(place), conversion.ty, source)?;
+                            let read = self.convert_from_hardbool(
+                                raw,
+                                Some(place),
+                                conversion.ty,
+                                source,
+                            )?;
                             item = read;
                             continue;
                         }
@@ -1218,10 +1222,10 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             return Ok(Item { ty: to, ..item });
         }
         if hardbool_from && !matches!(item.operand, Operand::Truth(_)) {
-            return self.from_hardbool(item, None, to, source);
+            return self.convert_from_hardbool(item, None, to, source);
         }
         if self.hardbool(to).is_some() {
-            return self.to_hardbool(item, to, source);
+            return self.convert_to_hardbool(item, to, source);
         }
         if let Some(widened) = self.widen_plain(item, to) {
             return Ok(widened);
