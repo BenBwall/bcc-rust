@@ -1,0 +1,39 @@
+sema-attribute-options-gcc.c: In function 'uses':
+sema-attribute-options-gcc.c:8:3: warning: 'sys_old' is deprecated [-Wdeprecated-declarations]
+    8 |   int a = sys_old();
+      |   ^~~
+In file included from sema-attribute-options-gcc.c:3:
+system-headers/attribute-macros.h:2:33: note: declared here
+    2 | __attribute__((deprecated)) int sys_old(void);
+      |                                 ^~~~~~~
+sema-attribute-options-gcc.c:9:3: warning: 'sys_old' is deprecated [-Wdeprecated-declarations]
+    9 |   int b = SYS_OLD();
+      |   ^~~
+system-headers/attribute-macros.h:2:33: note: declared here
+    2 | __attribute__((deprecated)) int sys_old(void);
+      |                                 ^~~~~~~
+sema-attribute-options-gcc.c:10:3: warning: ignoring return value of 'sys_checked', declared with attribute 'nodiscard' [-Wunused-result]
+   10 |   sys_checked();
+      |   ^~~~~~~~~~~~~
+system-headers/attribute-macros.h:3:19: note: declared here
+    3 | [[nodiscard]] int sys_checked(void);
+      |                   ^~~~~~~~~~~
+sema-attribute-options-gcc.c:18:3: warning: 'old' is deprecated [-Wdeprecated-declarations]
+   18 |   int d = old();
+      |   ^~~
+sema-attribute-options-gcc.c:4:33: note: declared here
+    4 | __attribute__((deprecated)) int old(void);
+      |                                 ^~~
+sema-attribute-options-gcc.c:19:3: warning: ignoring return value of 'checked', declared with attribute 'nodiscard' [-Wunused-result]
+   19 |   checked();
+      |   ^~~~~~~~~
+sema-attribute-options-gcc.c:5:19: note: declared here
+    5 | [[nodiscard]] int checked(void);
+      |                   ^~~~~~~
+sema-attribute-options-gcc.c:21:3: error: 'old' is deprecated [-Werror=deprecated-declarations]
+   21 |   int e = old();
+      |   ^~~
+sema-attribute-options-gcc.c:4:33: note: declared here
+    4 | __attribute__((deprecated)) int old(void);
+      |                                 ^~~
+cc1: some warnings being treated as errors

@@ -1,0 +1,40 @@
+sema-attribute-options-clang.c:8:11: warning: 'sys_old' is deprecated [-Wdeprecated-declarations]
+    8 |   int a = sys_old();
+      |           ^
+./system-headers/attribute-macros.h:2:16: note: 'sys_old' has been explicitly marked deprecated here
+    2 | __attribute__((deprecated)) int sys_old(void);
+      |                ^
+sema-attribute-options-clang.c:9:11: warning: 'sys_old' is deprecated [-Wdeprecated-declarations]
+    9 |   int b = SYS_OLD();
+      |           ^
+./system-headers/attribute-macros.h:5:19: note: expanded from macro 'SYS_OLD'
+    5 | #define SYS_OLD() sys_old()
+      |                   ^
+./system-headers/attribute-macros.h:2:16: note: 'sys_old' has been explicitly marked deprecated here
+    2 | __attribute__((deprecated)) int sys_old(void);
+      |                ^
+sema-attribute-options-clang.c:10:3: warning: ignoring return value of function declared with 'nodiscard' attribute [-Wunused-result]
+   10 |   sys_checked();
+      |   ^~~~~~~~~~~~~
+sema-attribute-options-clang.c:11:3: warning: ignoring return value of function declared with 'nodiscard' attribute [-Wunused-result]
+   11 |   SYS_CHECKED();
+      |   ^~~~~~~~~~~~~
+./system-headers/attribute-macros.h:6:23: note: expanded from macro 'SYS_CHECKED'
+    6 | #define SYS_CHECKED() sys_checked()
+      |                       ^~~~~~~~~~~~~
+sema-attribute-options-clang.c:18:11: warning: 'old' is deprecated [-Wdeprecated-declarations]
+   18 |   int d = old();
+      |           ^
+sema-attribute-options-clang.c:4:16: note: 'old' has been explicitly marked deprecated here
+    4 | __attribute__((deprecated)) int old(void);
+      |                ^
+sema-attribute-options-clang.c:19:3: warning: ignoring return value of function declared with 'nodiscard' attribute [-Wunused-result]
+   19 |   checked();
+      |   ^~~~~~~~~
+sema-attribute-options-clang.c:21:11: error: 'old' is deprecated [-Werror,-Wdeprecated-declarations]
+   21 |   int e = old();
+      |           ^
+sema-attribute-options-clang.c:4:16: note: 'old' has been explicitly marked deprecated here
+    4 | __attribute__((deprecated)) int old(void);
+      |                ^
+6 warnings and 1 error generated.

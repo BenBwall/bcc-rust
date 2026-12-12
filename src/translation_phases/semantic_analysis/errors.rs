@@ -1020,6 +1020,11 @@ pub(crate) enum SemanticErrorKind {
     /// A use of a declaration marked `unavailable`, an error in GCC and
     /// Clang. GNU extension: GCC manual, "Common Function Attributes".
     Unavailable,
+    /// A discarded call to a function or of a type marked `nodiscard` or
+    /// `warn_unused_result`, in the group named, whose words semantic
+    /// analysis puts together (`attributes/discard.rs`).
+    /// C23: §6.7.13.3p4, p. 144; PDF p. 157.
+    DiscardedResult(crate::configuration::DiagnosticGroup),
     /// Clang extension: overload candidates require viable conversions and
     /// satisfied `enable_if` predicates.
     /// <https://clang.llvm.org/docs/AttributeReference.html#overloadable>
@@ -1337,7 +1342,7 @@ impl SemanticErrorKind {
             | Self::ImmediateOutOfRange { .. } => Some(DiagnosticGroup::ArgumentOutsideRange),
             | Self::ConstantConversion(_) => Some(DiagnosticGroup::ConstantConversion),
             | Self::FloatOverflow(_) => Some(DiagnosticGroup::Overflow),
-            | Self::ExceptionalConstant(group, _) => Some(group),
+            | Self::ExceptionalConstant(group, _) | Self::DiscardedResult(group) => Some(group),
             | Self::PedanticOverflow => Some(DiagnosticGroup::PedanticOverflow),
             | Self::LiteralConversion(_) => Some(DiagnosticGroup::LiteralConversion),
             | Self::ExcessString | Self::ExcessElements(_) =>
@@ -1415,6 +1420,7 @@ impl SemanticErrorKind {
             | Self::CallAttribute | Self::CallAttributeWarning => "function attribute diagnostic",
             | Self::Deprecated => "deprecated declaration used here",
             | Self::Unavailable => "unavailable declaration used here",
+            | Self::DiscardedResult(_) => "value discarded here",
             | Self::NoViableOverload => "no viable overload",
             | Self::AmbiguousOverload => "ambiguous overload",
             | Self::UnknownAttribute => "unknown attribute",
@@ -1723,6 +1729,7 @@ impl SemanticErrorKind {
             | Self::CallAttributeWarning
             | Self::Deprecated
             | Self::Unavailable
+            | Self::DiscardedResult(_)
             | Self::NoViableOverload
             | Self::AmbiguousOverload
             | Self::UnknownAttribute
@@ -1907,6 +1914,7 @@ impl SemanticErrorKind {
                     | crate::configuration::DiagnosticGroup::KnrPromotedParameter
                     | crate::configuration::DiagnosticGroup::DeprecatedNonPrototype
                     | crate::configuration::DiagnosticGroup::DeprecatedDeclarations
+                    | crate::configuration::DiagnosticGroup::UnusedResult
                     | crate::configuration::DiagnosticGroup::CallArgumentCount
                     | crate::configuration::DiagnosticGroup::Switch
                     | crate::configuration::DiagnosticGroup::SwitchEnum
@@ -3319,6 +3327,11 @@ impl SemanticErrorKind {
                 "use of an unavailable declaration",
                 "GNU and Clang unavailable: any use of the declaration is an error",
             ),
+            | Self::DiscardedResult(_) => (
+                "discarded result of a nodiscard call",
+                "C23 §6.7.13.3p4: an implementation should diagnose a discarded call to a \
+                 nodiscard function or type",
+            ),
             | Self::NoViableOverload => (
                 "no matching function for call",
                 "Clang overloadable/enable_if: a candidate needs viable argument conversions and \
@@ -4186,6 +4199,7 @@ impl ToDiagnostic for SemanticError {
                 | SemanticErrorKind::CallAttributeWarning
                 | SemanticErrorKind::Deprecated
                 | SemanticErrorKind::Unavailable
+                | SemanticErrorKind::DiscardedResult(_)
                 | SemanticErrorKind::ClearPaddingOperand
                 | SemanticErrorKind::NamedJump(_)
         ) {
@@ -4475,6 +4489,7 @@ impl ToDiagnostic for SemanticError {
             self.kind,
             SemanticErrorKind::Deprecated
                 | SemanticErrorKind::Unavailable
+                | SemanticErrorKind::DiscardedResult(_)
                 | SemanticErrorKind::JumpIntoSehBlock
                 | SemanticErrorKind::SwitchIntoSehBlock
                 | SemanticErrorKind::IndirectJumpSehBlock

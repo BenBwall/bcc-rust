@@ -3898,7 +3898,7 @@ qualifiers and a typedef's alignment carry over to the new type.
 `SemanticErrorKind::Hardbool(HardboolFault)` holds the attribute's errors and
 the refusal; the conversion warning is a `ValueWarning(GccAttributes)`.
 
-## Deprecated and unavailable declarations (2026-12-12)
+## Deprecated, unavailable and discarded declarations (2026-12-12)
 
 `attributes/availability.rs` gives `deprecated` its warning
 (`-Wdeprecated-declarations`, on by default in both compilers) and
@@ -3935,9 +3935,29 @@ always in a parameter, a member, a type name or a definition's specifiers; it
 reports a use inside a deprecated function. A standard attribute after a
 function's parameters appertains to the type, which neither compiler marks.
 
+`attributes/discard.rs` gives `nodiscard` and `warn_unused_result` their
+warning for a call whose value a statement, a comma's left operand, a `for`
+clause or a statement expression's statement discards. Clang
+(`DiagnoseNoDiscard`) reports at once, a macro's body included, at the
+callee, a cast around the call at its `(`, under `-Wunused-result` for a
+function (`ignoring return value of function declared with 'nodiscard'
+attribute`, the spelling as written, `gnu::` included) or `-Wunused-value`
+for a returned tag; `-Wunused-value` holds `-Wunused-result`, and a callee
+named through `*`, `&` or a pointer object counts, a cast callee does not.
+GCC's front end (`maybe_warn_nodiscard`) reports a direct call to a
+`nodiscard` function or any call returning a `nodiscard` tag, at the call's
+place with its range, through casts to the call's own type, a unary `+`,
+commas and a statement expression that holds only the call, with a note at
+the function. A cast to `void` silences both. GCC's `warn_unused_result`
+warning comes from a pass over its middle end when it compiles (`(void)`
+does not silence it, and functions it never lowers say nothing); it is not
+modeled, so `__has_attribute(warn_unused_result)` stays 0 under GCC's
+identity.
+
 Known differences: GCC quotes no source for a note at the place of the
 diagnostic before it (`union __attribute__((deprecated)) U {...} u;`), and
 underlines a parameter's whole declaration in its note; bcc quotes the
 source and points at the name. A use whose lookahead token comes from a
-macro takes the invocation's line. The fixtures `sema-deprecated-*` and
-`sema-unavailable-*` match GCC 14.2 and Clang 23.1.5 byte for byte.
+macro takes the invocation's line. The fixtures `sema-deprecated-*`,
+`sema-unavailable-*`, `sema-nodiscard-*`, `sema-attribute-options-*` and
+`sema-attribute-flags-*` match GCC 14.2 and Clang 23.1.5 byte for byte.

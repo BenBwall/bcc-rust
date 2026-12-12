@@ -229,7 +229,10 @@ impl CompilerConfiguration {
             | DiagnosticGroup::UnusedVariable if clang => &[DiagnosticGroup::UnusedConstVariable],
             | DiagnosticGroup::UnusedButSetVariable if clang =>
                 &[DiagnosticGroup::UnusedButSetGlobal],
-            | DiagnosticGroup::UnusedValue if clang => &[DiagnosticGroup::UnusedComparison],
+            | DiagnosticGroup::UnusedValue if clang => &[
+                DiagnosticGroup::UnusedComparison,
+                DiagnosticGroup::UnusedResult,
+            ],
             | DiagnosticGroup::Main => &[DiagnosticGroup::MainExtension],
             // GCC's and Clang's `-Wattributes` hold the attributes they
             // drop, known or not.
@@ -1702,6 +1705,10 @@ diagnostic_groups! {
     UnusedValue => Some("unused-value"), ClangWarning, false;
     /// Clang: a discarded comparison, also a warning by default.
     UnusedComparison => Some("unused-comparison"), ClangWarning, false;
+    /// A discarded call to a function declared `nodiscard` or
+    /// `warn_unused_result`, a warning by default in both compilers, which
+    /// Clang's `-Wunused-value` holds.
+    UnusedResult => Some("unused-result"), Warning, false;
     /// The forms of `main` that Clang warns about and GCC's `-Wmain`, which
     /// is off until `-Wall` or `-Wpedantic` enables it and which every form
     /// `-pedantic-errors` makes an error of.

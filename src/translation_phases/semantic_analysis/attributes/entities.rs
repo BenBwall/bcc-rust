@@ -1880,6 +1880,8 @@ pub(in crate::translation_phases::semantic_analysis) struct AttributeState<'tu, 
     /// The `deprecated` and `unavailable` attributes (`availability.rs`).
     pub(in crate::translation_phases::semantic_analysis) availability:
         super::availability::AvailabilityState<'s>,
+    /// The `nodiscard` and `warn_unused_result` attributes (`discard.rs`).
+    pub(super) discard: super::discard::DiscardState<'s>,
 }
 
 /// What holds a function pointer's `format` attribute: a linked object's
@@ -1927,6 +1929,7 @@ impl<'tu, 's> AttributeState<'tu, 's> {
             own_nonnull:         ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             modified_parameters: ArenaSet::with_hasher_in(FxBuildHasher, scratch),
             availability:        super::availability::AvailabilityState::new(scratch),
+            discard:             super::discard::DiscardState::new(scratch),
         }
     }
 

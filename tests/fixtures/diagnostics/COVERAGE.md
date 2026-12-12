@@ -1,6 +1,6 @@
 # Diagnostic golden corpus
 
-Deprecated and unavailable declarations (2026-12-12):
+Deprecated, unavailable and discarded declarations (2026-12-12):
 `sema-deprecated-gcc` and `-clang` pin `-Wdeprecated-declarations` for
 functions, objects, typedefs, tags, members and enumerators in the GNU, C23
 and `gnu::` spellings, with and without a message: each compiler's place (the
@@ -13,7 +13,16 @@ adds the attribute later or leaves it out, and the typedefs and tags in
 specifiers, parameters, members and type names, once per declaration in Clang
 and once per declarator in GCC. `sema-unavailable-*` pins the errors, which an
 unavailable declaration also keeps a deprecated use quiet in under Clang's
-rules. The four match GCC 14.2 and
+rules. `sema-nodiscard-*` pins `nodiscard` and `warn_unused_result` on
+functions and returned tags: Clang's words and places for calls, casts,
+commas, `*`, `&`, a pointer, a macro, `for` clauses, statement expressions
+and code that does not run, and GCC's front-end warning (`nodiscard` alone;
+GCC's `warn_unused_result` warning comes from its middle end and is not
+modeled). `sema-attribute-options-*` pins `#pragma GCC diagnostic` regions
+and a system header's declarations and macros (`system-headers/attribute-macros.h`),
+and `sema-attribute-flags-*` `-Werror=deprecated-declarations` and
+`-Wno-unused-value`, which holds `-Wunused-result` in Clang alone.
+The ten match GCC 14.2 and
 Clang 23.1.5 byte for byte (checked 2026-12-12).
 
 `-Wimplicit-fallthrough` (2026-12-07): a `case` or `default` label the code

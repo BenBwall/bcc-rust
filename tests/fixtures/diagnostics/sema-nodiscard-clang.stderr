@@ -1,0 +1,73 @@
+sema-nodiscard-clang.c:16:3: warning: ignoring return value of function declared with 'nodiscard' attribute [-Wunused-result]
+   16 |   f();
+      |   ^~~
+sema-nodiscard-clang.c:17:3: warning: ignoring return value of function declared with 'nodiscard' attribute: check it [-Wunused-result]
+   17 |   g();
+      |   ^~~
+sema-nodiscard-clang.c:18:3: warning: ignoring return value of function declared with 'warn_unused_result' attribute [-Wunused-result]
+   18 |   h();
+      |   ^~~
+sema-nodiscard-clang.c:19:3: warning: ignoring return value of function declared with 'gnu::warn_unused_result' attribute [-Wunused-result]
+   19 |   h2();
+      |   ^~~~
+sema-nodiscard-clang.c:20:3: warning: ignoring return value of type 'R' declared with 'nodiscard' attribute [-Wunused-value]
+   20 |   mk();
+      |   ^~~~
+sema-nodiscard-clang.c:21:3: warning: ignoring return value of type 'E' declared with 'nodiscard' attribute: an enum [-Wunused-value]
+   21 |   me();
+      |   ^~~~
+sema-nodiscard-clang.c:24:3: warning: ignoring return value of function declared with 'nodiscard' attribute [-Wunused-result]
+   24 |   f(), g();
+      |   ^~~
+sema-nodiscard-clang.c:24:8: warning: ignoring return value of function declared with 'nodiscard' attribute: check it [-Wunused-result]
+   24 |   f(), g();
+      |        ^~~
+sema-nodiscard-clang.c:25:4: warning: ignoring return value of function declared with 'nodiscard' attribute [-Wunused-result]
+   25 |   (f());
+      |    ^~~
+sema-nodiscard-clang.c:26:3: warning: ignoring return value of function declared with 'nodiscard' attribute [-Wunused-result]
+   26 |   (*f)();
+      |   ^~~~~~
+sema-nodiscard-clang.c:27:3: warning: ignoring return value of function declared with 'nodiscard' attribute [-Wunused-result]
+   27 |   (&f)();
+      |   ^~~~~~
+sema-nodiscard-clang.c:28:3: warning: ignoring return value of function declared with 'nodiscard' attribute [-Wunused-result]
+   28 |   (int)f();
+      |   ^    ~~~
+sema-nodiscard-clang.c:29:3: warning: ignoring return value of type 'R' declared with 'nodiscard' attribute [-Wunused-value]
+   29 |   mkp();
+      |   ^~~~~
+sema-nodiscard-clang.c:30:3: warning: ignoring return value of type 'R' declared with 'nodiscard' attribute [-Wunused-value]
+   30 |   (*mkp)();
+      |   ^~~~~~~~
+sema-nodiscard-clang.c:31:3: warning: ignoring return value of type 'R' declared with 'nodiscard' attribute [-Wunused-value]
+   31 |   (c ? mk : *mkp)();
+      |   ^~~~~~~~~~~~~~~~~
+sema-nodiscard-clang.c:33:3: warning: ignoring return value of function declared with 'nodiscard' attribute [-Wunused-result]
+   33 |   CALL;
+      |   ^~~~
+sema-nodiscard-clang.c:13:14: note: expanded from macro 'CALL'
+   13 | #define CALL f()
+      |              ^~~
+sema-nodiscard-clang.c:34:8: warning: ignoring return value of function declared with 'nodiscard' attribute [-Wunused-result]
+   34 |   for (f(); c; f()) ;
+      |        ^~~
+sema-nodiscard-clang.c:34:16: warning: ignoring return value of function declared with 'nodiscard' attribute [-Wunused-result]
+   34 |   for (f(); c; f()) ;
+      |                ^~~
+sema-nodiscard-clang.c:35:6: warning: ignoring return value of function declared with 'nodiscard' attribute [-Wunused-result]
+   35 |   ({ f(); });
+      |      ^~~
+sema-nodiscard-clang.c:36:15: warning: ignoring return value of function declared with 'nodiscard' attribute [-Wunused-result]
+   36 |   ({ plain(); f(); });
+      |               ^~~
+sema-nodiscard-clang.c:37:14: warning: ignoring return value of function declared with 'nodiscard' attribute [-Wunused-result]
+   37 |   int x = ({ f(); 1; });
+      |              ^~~
+sema-nodiscard-clang.c:38:10: warning: ignoring return value of function declared with 'nodiscard' attribute [-Wunused-result]
+   38 |   if (0) f();
+      |          ^~~
+sema-nodiscard-clang.c:40:3: warning: ignoring return value of function declared with 'nodiscard' attribute [-Wunused-result]
+   40 |   f();
+      |   ^~~
+23 warnings generated.

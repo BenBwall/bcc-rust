@@ -303,7 +303,7 @@ impl<'s> UnusedState<'s> {
             G::UnusedParameter,
             G::UnusedButSetVariable,
         ]);
-        let values = on(&[G::UnusedValue, G::UnusedComparison]);
+        let values = on(&[G::UnusedValue, G::UnusedComparison, G::UnusedResult]);
         Self {
             tracking,
             cl,
@@ -412,6 +412,9 @@ pub(crate) enum UnusedRule {
     ClangRelational,
     ClangCommaLeft,
     ClangVoidPointerCast,
+    /// A call to a function or of a type marked `nodiscard` or
+    /// `warn_unused_result`, which `discard.rs` words.
+    ClangNodiscard,
     /// GCC's words for a typedef a block declares and never uses.
     GccLocalTypedef,
     /// Clang's.
@@ -444,6 +447,7 @@ impl UnusedRule {
             | Self::ClangResult
             | Self::ClangCommaLeft
             | Self::ClangVoidPointerCast => G::UnusedValue,
+            | Self::ClangNodiscard => G::UnusedResult,
             | Self::GccLocalTypedef => G::UnusedLocalTypedefs,
             | Self::ClangLocalTypedef => G::UnusedLocalTypedef,
         }
@@ -475,6 +479,7 @@ impl UnusedRule {
                 "expression result unused; should this cast be to 'void'?",
                 "",
             ),
+            | Self::ClangNodiscard => ("ignoring return value", ""),
             | Self::GccLocalTypedef => ("typedef", "locally defined but not used"),
             | Self::ClangLocalTypedef => ("unused typedef", ""),
             // `cl`'s own words are `Analyzer::msvc_message`'s.
@@ -498,7 +503,8 @@ impl UnusedRule {
             | Self::ClangInequality
             | Self::ClangRelational
             | Self::ClangCommaLeft
-            | Self::ClangVoidPointerCast => "result is discarded",
+            | Self::ClangVoidPointerCast
+            | Self::ClangNodiscard => "result is discarded",
             | _ => "never used",
         }
     }
@@ -1849,6 +1855,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
         let start = GccLocation::point(Context::first_token_vector(e.source_vectors));
         let (folded, location) = self.gcc_folded(e);
+        // `emit_side_effect_warnings` asks about `nodiscard` first.
+        self.gcc_discard(folded, location);
         let location = location.unwrap_or(start);
         if !self.computes_more(folded, true) {
             self.gcc_unused_rule(UnusedRule::GccNoEffect, location);
@@ -1962,7 +1970,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
 
     /// Whether the cast `e` of `operand` is to the operand's own type, which
     /// GCC's `build_c_cast` drops.
-    fn gcc_same_type_cast(&self, e: &'tu Expression<'tu>, operand: &'tu Expression<'tu>) -> bool {
+    pub(super) fn gcc_same_type_cast(
+        &self,
+        e: &'tu Expression<'tu>,
+        operand: &'tu Expression<'tu>,
+    ) -> bool {
         let (to, from) = (self.expression_info(e).ty, self.expression_info(operand).ty);
         self.types.non_atomic(to).unqualified() == self.types.non_atomic(from).unqualified()
     }
@@ -2175,6 +2187,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if inhibited && comparison.is_none() {
             return;
         }
+        // Clang words a discarded `nodiscard` call at once, a macro's body
+        // included (`DiagnoseUnusedExprResult` asks before `ShouldSuppress`).
+        if let Some((UnusedRule::ClangNodiscard, site, call)) = self.clang_unused_result(e) {
+            if !self.clang_macro_statement_expression(e, site) {
+                self.report_clang_discard(call, site);
+            }
+            return;
+        }
         if let Some((rule, site, anchor)) = self.clang_unused_result(e)
             && !self
                 .context
@@ -2282,7 +2302,27 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     e,
                 )),
             },
+            // A call `discard.rs` finds marked, at its callee's first token.
+            | E::Call {
+                function_expression,
+                ..
+            } => self.clang_discards_result(e).then(|| {
+                (
+                    UnusedRule::ClangNodiscard,
+                    Context::first_token_vector(function_expression.source_vectors),
+                    e,
+                )
+            }),
             | E::Cast { .. } => {
+                // Clang words a cast of a marked call for the call, at the
+                // cast's `(`.
+                if let Some(call) = self.clang_cast_call(e) {
+                    return Some((
+                        UnusedRule::ClangNodiscard,
+                        Context::first_token_vector(e.source_vectors),
+                        call,
+                    ));
+                }
                 let ty = self.expression_info(e).ty;
                 if let TypeKind::Pointer(target) = self.types.nodes[ty.index]
                     && ty.qualifiers.is_empty()
@@ -2355,6 +2395,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
         if self.context.configuration.compiler_identity().rules() == RuleSet::Clang {
             if !self.evaluation_inhibited()
+                && let Some((UnusedRule::ClangNodiscard, site, call)) =
+                    self.clang_unused_result(left)
+            {
+                if !self.clang_macro_statement_expression(left, site) {
+                    self.report_clang_discard(call, site);
+                }
+            } else if !self.evaluation_inhibited()
                 && let Some((_, site, anchor)) = self.clang_unused_result(left)
                 && !self
                     .context
@@ -2373,6 +2420,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         } else if self.is_void_or_unknown(left) {
         } else if !self.computes_more(left, true) {
             self.unused_rule(UnusedRule::GccCommaLeft, Self::operator_site(comma), None);
+            self.gcc_discard(left, Some(GccLocation::point(Self::operator_site(comma))));
         } else {
             // GCC's `build_compound_expr` reports it at the comma unless the
             // operand has a place of its own.
@@ -2380,6 +2428,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 .gcc_location(left)
                 .unwrap_or_else(|| GccLocation::point(Self::operator_site(comma)));
             self.gcc_unused_effectful_value(left, locus);
+            // `build_compound_expr` asks about `nodiscard` after the value.
+            self.gcc_discard(left, Some(GccLocation::point(Self::operator_site(comma))));
         }
     }
 

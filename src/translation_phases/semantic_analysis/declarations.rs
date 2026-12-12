@@ -228,6 +228,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 );
                 self.note_tag_attributes(tag, s.attributes, define);
                 self.tag_availability(tag, s.identifier, s.attributes, define);
+                self.tag_discard(tag, s.attributes);
                 let ty = self.types.intern(TypeKind::Tag(tag));
                 self.values.push(ty);
                 if define {

@@ -73,7 +73,7 @@ nocf_check | 1 | 0 | not implemented: -fcf-protection does not read it
 noclone | 1 | 1 | accepted: bcc clones no functions
 nocommon | 1 | 1 | Common(false)
 nodirect_extern_access | 1 | 0 | unknown to bcc
-nodiscard | 202311 | 202311 | accepted: standard; its diagnostic is recommended practice
+nodiscard | 202311 | 202311 | accepted: -Wunused-result for a discarded call (`attributes/discard.rs`)
 noinit | 1 | 0 | unknown to bcc
 noinline | 1 | 1 | NoInline
 noipa | 1 | 1 | NoInline
@@ -130,7 +130,7 @@ visibility | 1 | 1 | Visibility
 volatile | 1 | 0 | unknown to bcc
 warn_if_not_aligned | 1 | 0 | not implemented: no -Wif-not-aligned diagnostic
 warn_unused | 1 | 1 | accepted: only C++ types differ
-warn_unused_result | 1 | 0 | not implemented: no -Wunused-result diagnostic
+warn_unused_result | 1 | 0 | not implemented: GCC's middle end reports it when compiling; not modeled
 warning | 1 | 1 | CallDiagnostic
 weak | 1 | 1 | Weak
 weakref | 1 | 1 | Weakref

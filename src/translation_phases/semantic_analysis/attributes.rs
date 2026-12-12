@@ -24,6 +24,8 @@
 //! - `entities.rs` applies entity attributes and finalizes them;
 //! - `availability.rs` reports uses of `deprecated` and `unavailable`
 //!   declarations;
+//! - `discard.rs` reports discarded calls to `nodiscard` and
+//!   `warn_unused_result` functions;
 //! - `nonnull.rs` keeps GNU `nonnull` as GCC and Clang read it, and checks the
 //!   arguments of calls against it;
 //! - `function_target.rs` reads x86 `target` as GCC and Clang do;
@@ -51,6 +53,7 @@ mod abi_types;
 mod availability;
 mod call_diagnostics;
 mod catalog;
+mod discard;
 mod dll;
 mod entities;
 mod formats;
@@ -383,6 +386,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             }
         );
         self.subject_availability(subject, specifiers, declarator, defines);
+        if let Subject::Function { binding, .. } = subject {
+            self.function_discard(binding, specifiers, declarator, defines);
+        }
     }
 
     /// Source-ordered lists on this declaration, excluding nested function
