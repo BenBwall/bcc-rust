@@ -70,7 +70,9 @@ pub(in crate::translation_phases::semantic_analysis) struct Builder<'tu, 's> {
     address_taken: ArenaMap<'s, FunctionId, ArenaVec<'s, LabelId>>,
     label_addresses: ArenaMap<'s, usize, LabelId>,
     label_differences: ArenaMap<'s, usize, (LabelId, LabelId)>,
-    normal_destinations: ArenaVec<'s, (RegionId, RegionId)>,
+    /// Each statement's normal exit: the region it leaves, where it goes,
+    /// and whether an exit was recorded yet.
+    normal_destinations: ArenaVec<'s, (RegionId, RegionId, bool)>,
     pub(in crate::translation_phases::semantic_analysis) ancestry: Option<Ancestry<'s>>,
 }
 
@@ -199,7 +201,8 @@ impl<'tu, 's> Builder<'tu, 's> {
             jump: None,
             switch: None,
         });
-        self.normal_destinations.push((entry.region, entry.region));
+        self.normal_destinations
+            .push((entry.region, entry.region, false));
         _ = self.statement_indices.insert(key, id);
         Some(id)
     }
@@ -239,9 +242,16 @@ impl<'tu, 's> Builder<'tu, 's> {
         statement: &Statement<'_>,
         destination: RegionId,
     ) {
+        // A substatement's implicit block records the exit of the statement
+        // it holds again, after the statement's own block has closed: the
+        // exit leaves the innermost region recorded first, a C2y selection
+        // header's variable length array included, for the outermost
+        // destination.
         if let Some(id) = self.statement_id(statement) {
+            let current = self.current.expect("statement has a region");
+            let (from, _, recorded) = self.normal_destinations[id.0];
             self.normal_destinations[id.0] =
-                (self.current.expect("statement has a region"), destination);
+                (if recorded { from } else { current }, destination, true);
         }
     }
 
@@ -419,7 +429,7 @@ impl<'tu, 's> Builder<'tu, 's> {
         tu: &'tu Bump,
     ) {
         let ancestry = Ancestry::new(&self.regions, scratch);
-        for (i, &(from, to)) in self.normal_destinations.iter().enumerate() {
+        for (i, &(from, to, _)) in self.normal_destinations.iter().enumerate() {
             self.statements[i].exit = ancestry.transition(&self.regions, from, to);
         }
         for jump in &mut self.jumps {

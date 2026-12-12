@@ -151,6 +151,25 @@ mod tests {
         assert!(!stderr.contains("internal error"), "{stderr}");
     }
 
+    /// A variable length array a C2y `if` or `switch` header declares is
+    /// released when the statement is left, also when the statement is a
+    /// loop's body without braces: the program overflows an 8 MiB stack
+    /// otherwise, and the interpreter's memory grows by 64 MiB a loop.
+    #[test]
+    fn selection_header_arrays_end_with_their_statement() {
+        run_everywhere("gcc_dg_selection_vla_lifetime.c", &["-std=c2y"], "28672\n");
+        let output = bcc(&[
+            "-std=c2y",
+            "--emit=ir",
+            "--input",
+            "void f(int n, int i) { for (;;) if (volatile char a[n]; i) a[0] = 1; }\n",
+        ]);
+        let ir = text(&output.stdout);
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        assert_eq!(ir.matches("stack_save").count(), 1, "{ir}");
+        assert_eq!(ir.matches("stack_restore").count(), 1, "{ir}");
+    }
+
     /// C23 tag compatibility: a structure or union defined again in its
     /// scope with the same members is that type, one in an inner scope with
     /// corresponding members is compatible, and their composite takes a
