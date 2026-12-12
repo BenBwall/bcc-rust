@@ -36,6 +36,16 @@ pub(super) fn call(
     long_width: u32,
     text: &mut crate::util::bump::ArenaVec<'_, u8>,
 ) -> Option<Result<Outcome, Fault>> {
+    // glibc's `_Float128` functions compute in binary128, which the
+    // interpreter has no math library for, as for a binary128 `long
+    // double`: the call stops by name.
+    if call
+        .name
+        .strip_suffix("f128")
+        .is_some_and(|base| lookup(base, Type::F64).is_some())
+    {
+        return Some(Err(Fault::Unsupported(Unsupported::WideFloat)));
+    }
     let mut alias = [0; 32];
     let call = match floatn_alias(call.name, &mut alias) {
         | Some(name) => HostCall { name, ..call },
@@ -1073,6 +1083,26 @@ mod tests {
             assert_eq!(floatn_alias(alias, &mut buffer), function, "{alias}");
         }
         assert!(lookup("acoshf", Type::F80).is_some());
+    }
+
+    /// glibc's `_Float128` functions stop the interpreter by name, as a
+    /// binary128 `long double` function does.
+    #[test]
+    fn binary128_math_functions_are_unsupported_by_name() {
+        let arena = Bump::new();
+        let mut memory = Memory::new(&arena, 1024);
+        let mut text = ArenaVec::new_in(&arena);
+        let call = HostCall {
+            name:      "cbrtf128",
+            args:      &[],
+            arg_types: &[],
+            result:    None,
+            va_list:   HostVaList::None,
+        };
+        assert!(matches!(
+            super::call(call, &mut memory, Type::F80, 64, &mut text),
+            Some(Err(Fault::Unsupported(Unsupported::WideFloat)))
+        ));
     }
 
     #[test]
