@@ -750,7 +750,11 @@ fn opaque_type_operands_preserve_nested_declaration_names() {
                     align: 4,
                 })
             );
-            assert!(s.types.tags[1].layout.get().is_none());
+            // C23: a fixed underlying type gives the enumeration its layout.
+            assert_eq!(
+                s.types.tags[1].layout.get(),
+                Some(Layout { size: 8, align: 8 })
+            );
         },
     );
 }

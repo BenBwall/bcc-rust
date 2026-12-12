@@ -114,8 +114,8 @@ impl<'tu, 's> TypeInterner<'tu, 's> {
     /// Whether the distinct structures or unions `x` and `y` correspond:
     /// both complete and declared with the same tag, with a one-to-one
     /// correspondence of members of compatible types (`Same`: the same
-    /// types), the same names, bit-field widths, packing and alignment
-    /// specifiers, in the same order, a flexible array member matched only
+    /// types), the same names, bit-field widths and placed alignments, in
+    /// the same order, a flexible array member matched only
     /// by one. The untagged types of corresponding anonymous members are
     /// compared the same way. `Some(true)` when the composite is `y`, whose
     /// member types are each the composite of the pair (`char (*)[n]` beside
@@ -155,8 +155,12 @@ impl<'tu, 's> TypeInterner<'tu, 's> {
         mode: Correspondence,
     ) -> Option<bool> {
         let (a, b) = (self.tags[left_tag], self.tags[right_tag]);
+        if a.kind == TagKind::Enum && b.kind == TagKind::Enum {
+            return self.corresponding_enumerations(a, b, mode);
+        }
         if a.kind != b.kind
             || a.kind == TagKind::Enum
+            || b.kind == TagKind::Enum
             // Two untagged types are distinct, except as types within two
             // corresponding records, which Clang compares member by member.
             || (mode == Correspondence::Compatible
@@ -167,8 +171,6 @@ impl<'tu, 's> TypeInterner<'tu, 's> {
             || !b.complete.get()
             || a.tainted.get()
             || b.tainted.get()
-            || a.packed.get() != b.packed.get()
-            || a.alignment.get() != b.alignment.get()
             || !Self::same_representation(a, b)
         {
             return None;
@@ -195,11 +197,18 @@ impl<'tu, 's> TypeInterner<'tu, 's> {
                 && m.name.map(|name| name.name) == n.name.map(|name| name.name)
                 && m.width == n.width
                 && m.anonymous == n.anonymous
-                && m.packed == n.packed
-                && m.explicit_alignment == n.explicit_alignment
+                // GCC compares the alignment each member was placed at, not
+                // the requests that gave it, so a redundant `packed` or
+                // `aligned` changes nothing.
+                && m.placed_alignment == n.placed_alignment
                 // A record with a member of variable size (GNU) places its
-                // members from run-time bases; their types decide.
-                && (!constant || (m.offset == n.offset && m.bit_offset == n.bit_offset))
+                // members from run-time bases, so it has no offsets to
+                // compare: every input its placement reads must match.
+                && (if constant {
+                    m.offset == n.offset && m.bit_offset == n.bit_offset
+                } else {
+                    Self::placement_inputs(a, m) == Self::placement_inputs(b, n)
+                })
                 && !self.flexible_against_fixed(m.ty, n.ty)
                 && match (self.nodes[m.ty.index], self.nodes[n.ty.index]) {
                     // C23 §6.2.7p1 compares an anonymous member's untagged
@@ -240,20 +249,99 @@ impl<'tu, 's> TypeInterner<'tu, 's> {
         corresponds.then_some(second && !first)
     }
 
-    /// Whether the records `a` and `b` are represented alike, which GCC
-    /// requires of compatible ones: the same size and alignment, from
-    /// whatever `#pragma pack` or attribute gave them, the same byte order
-    /// (`scalar_storage_order`), bit-field layout (`ms_struct`,
-    /// `gcc_struct`) and `transparent_union`. Members are compared offset
-    /// by offset beside this.
+    /// Whether the distinct enumerations `a` and `b` correspond: both
+    /// declared with the same tag, with the same compatible integer type,
+    /// both with compatible fixed underlying types (`Same`: the same) or
+    /// both without, and the same members with the same values, in any
+    /// order. An enumeration with a fixed underlying type that is declared
+    /// but not defined (`enum E : int;`) has no members to compare: two such
+    /// correspond, as GCC 14 and Clang 23 take them; one beside a defined
+    /// one corresponds under Clang's rules and not under GCC's. GCC 14 also
+    /// takes an enumeration without a fixed underlying type for compatible
+    /// with a fixed one of its compatible type, against §6.2.7p1.
+    /// `Some(false)`: the composite is `a`.
+    /// C23 (N3220): §6.2.7 paragraph 1, pp. 43-44; PDF pp. 56-57; §6.7.3.4
+    /// paragraph 1, p. 114; PDF p. 127.
+    fn corresponding_enumerations(
+        &mut self,
+        a: &Tag<'tu>,
+        b: &Tag<'tu>,
+        mode: Correspondence,
+    ) -> Option<bool> {
+        if a.name.is_none()
+            || a.name != b.name
+            || a.tainted.get()
+            || b.tainted.get()
+            || a.compatible.get() != b.compatible.get()
+        {
+            return None;
+        }
+        let both_fixed = a.underlying.get().is_some() && b.underlying.get().is_some();
+        let members = match (a.enumerators.get(), b.enumerators.get()) {
+            | (Some(left), Some(right)) =>
+                left.len() == right.len() && left.iter().all(|member| right.contains(member)),
+            | (None, None) => both_fixed,
+            | _ => both_fixed && !self.gcc_tag_rules,
+        };
+        if !members {
+            return None;
+        }
+        match (a.underlying.get(), b.underlying.get()) {
+            | (None, None) => Some(false),
+            | (Some(p), Some(q)) if mode == Correspondence::Same =>
+                self.same_type(p, q).then_some(false),
+            | (Some(p), Some(q)) => self.composite(p, q).map(|_| false),
+            | _ => None,
+        }
+    }
+
+    /// What places `member` of the record `tag` besides its type, width and
+    /// placed alignment when the record has no constant layout (GNU). An
+    /// ordinary member is placed at its placed alignment, which its type's
+    /// and its own alignment, packing and `#pragma pack` decide. A
+    /// bit-field also reads its packing, which lets it straddle a unit, its
+    /// own alignment request as `#pragma pack` caps it, which rounds its
+    /// start up beyond its placed alignment, and its type's alignment from
+    /// a typedef (`place_variable_member` in `declarations.rs`).
+    /// GNU extension: GCC manual, "Variable Length"; GCC's `stor-layout.cc`.
+    fn placement_inputs(tag: &Tag<'_>, member: &Member) -> Option<(bool, u32, u32)> {
+        _ = member.width?;
+        let pack = tag.max_member_alignment.get();
+        let requested = if pack == 0 {
+            member.explicit_alignment
+        } else {
+            member.explicit_alignment.min(pack)
+        };
+        Some((
+            member.packed || tag.packed.get(),
+            requested,
+            member.ty.alignment,
+        ))
+    }
+
+    /// Whether the records `a` and `b` are represented alike: the same size
+    /// and alignment, from whatever `#pragma pack` or attribute gave them,
+    /// the same byte order (`scalar_storage_order`), bit-field layout
+    /// (`ms_struct`, `gcc_struct`) and `transparent_union`. Members are
+    /// compared offset by offset beside this. GCC 14 compares only the
+    /// members, so it also takes a twin of another record alignment, or one
+    /// whose packed bit-fields give it another size, for compatible; bcc
+    /// refuses those rather than read one through the other's layout.
     fn same_representation(a: &Tag<'_>, b: &Tag<'_>) -> bool {
         // A record with a member of variable size (GNU) has no constant
-        // layout to compare; the packing it was laid out under must match.
-        let (left, right) = (a.layout.get(), b.layout.get());
-        (left == right
-            || ((left.is_none() || right.is_none())
-                && a.max_member_alignment.get() == b.max_member_alignment.get()))
-            && a.reverse_storage.get() == b.reverse_storage.get()
+        // layout to compare; its alignment must match, and its members'
+        // placed alignments are compared beside this, whatever packing
+        // gave them.
+        let alignment = |tag: &Tag<'_>| {
+            tag.layout
+                .get()
+                .map(|layout| layout.align)
+                .or_else(|| tag.variable.get().map(|variable| variable.align))
+        };
+        (match (a.layout.get(), b.layout.get()) {
+            | (Some(left), Some(right)) => left == right,
+            | _ => alignment(a) == alignment(b),
+        }) && a.reverse_storage.get() == b.reverse_storage.get()
             && a.microsoft_layout.get() == b.microsoft_layout.get()
             && a.transparent.get() == b.transparent.get()
     }
@@ -398,23 +486,6 @@ impl<'tu, 's> TypeInterner<'tu, 's> {
                         continue;
                     }
                     let (ak, bk) = (self.nodes[a.index], self.nodes[b.index]);
-                    // C23: two enumerations with fixed underlying types,
-                    // which are otherwise unmodeled, are compatible only
-                    // when declared with one tag over compatible types
-                    // (§6.2.7p1); GCC and Clang compare the types.
-                    if let (TypeKind::Tag(x), TypeKind::Tag(y)) = (ak, bk)
-                        && let (Some(p), Some(q)) =
-                            (self.tags[x].underlying.get(), self.tags[y].underlying.get())
-                    {
-                        if a.qualifiers != b.qualifiers
-                            || self.tags[x].name != self.tags[y].name
-                            || self.composite(p, q).is_none()
-                        {
-                            return None;
-                        }
-                        values.push(a);
-                        continue;
-                    }
                     if matches!(ak, TypeKind::Unknown | TypeKind::Unmodeled(_))
                         || matches!(ak, TypeKind::Tag(id) if self.tags[id].tainted.get())
                     {
@@ -886,7 +957,6 @@ pub(crate) enum UnmodeledType {
     /// GCC types an object inferred from a bit-field with the bit-field's
     /// own type, which no declaration can name.
     InferredBitField,
-    FixedEnum,
     PointerModifier,
     ExtendedVector,
 }
@@ -899,7 +969,6 @@ impl UnmodeledType {
             | Self::VariableMembers =>
                 "structures with variably modified members in Microsoft record layout",
             | Self::InferredBitField => "types inferred from bit-fields",
-            | Self::FixedEnum => "fixed-underlying enum types",
             | Self::PointerModifier => "MSVC pointer modifiers",
             | Self::ExtendedVector => "ext_vector_type types",
         }
@@ -1042,10 +1111,17 @@ pub(crate) struct Tag<'tu> {
     /// a containing record. Set at completion; 0 elsewhere.
     /// C11: §6.7.5 paragraph 6, p. 127; PDF p. 145; MSVC extension.
     pub(crate) required_alignment:   Cell<u32>,
-    /// C23: the fixed underlying type an enumeration specifier names, which
-    /// semantic analysis does not otherwise model; two fixed enumerations
-    /// of one tag compare by it.
+    /// C23: the fixed underlying type an enumeration specifier names; the
+    /// enumeration is complete from it on, and [`Self::compatible`] is its
+    /// scalar.
+    /// C23 (N3220): §6.7.3.3 paragraphs 2 and 5, p. 109; PDF p. 122.
     pub(crate) underlying:           Cell<Option<TypeId>>,
+    /// An enumeration's members and their values in declaration order, set
+    /// when its definition ends; `None` until it is defined. Two
+    /// enumerations of one tag are compatible when their members
+    /// correspond.
+    /// C23 (N3220): §6.2.7 paragraph 1, pp. 43-44; PDF pp. 56-57.
+    pub(crate) enumerators:          Cell<Option<&'tu [(StringCacheId, i128)]>>,
 }
 
 /// The representations of GCC's `hardbool` type: the two patterns of the
@@ -1189,6 +1265,10 @@ pub(crate) struct Member {
     /// Alignment requested by this member's own attributes or _Alignas.
     /// Typedef alignment remains on `ty`; GCC packing only honors this fact.
     pub(crate) explicit_alignment: u32,
+    /// The alignment the record's layout placed this member at, after
+    /// packing, `#pragma pack` and alignment requests (GCC's `DECL_ALIGN`);
+    /// 0 until the record is laid out, or when it has no layout.
+    pub(crate) placed_alignment:   u32,
 }
 
 /// One name in a record's member namespace, including the names an anonymous

@@ -593,7 +593,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         // A decimal constant truncates toward zero (C23 §6.3.1.4 paragraph
         // 2, p. 47; PDF p. 60); `_Bool` compares it with zero.
         if let Some(decimal) = value.decimal_value() {
-            if self.truth_type(ty) {
+            if self.truth_type(ty) || self.converts_as_bool(ty) {
                 return Some(Integer::int(i128::from(!decimal.is_zero())).cast(1, false));
             }
             let value = decimal.to_integer(signed, bits)?;
@@ -642,7 +642,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             },
             | _ => return None,
         };
-        if self.truth_type(ty) {
+        if self.truth_type(ty) || self.converts_as_bool(ty) {
             return Some(Integer {
                 value:  i128::from(mantissa != 0),
                 bits:   1,
@@ -730,7 +730,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             ),
             | _ => return None,
         };
-        if self.truth_type(ty) {
+        if self.truth_type(ty) || self.converts_as_bool(ty) {
             // Only a NaN or an infinity is no finite value float_cast reads.
             return Some((
                 self.float_cast(ty, value).unwrap_or(Integer {
@@ -792,7 +792,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     pub(super) fn integer_type(&self, ty: TypeId) -> Option<(u32, bool)> {
         let ty = self.types.non_atomic(ty);
         match self.types.nodes[ty.index] {
-            | TypeKind::Scalar(Scalar::Bool) => Some((1, false)),
+            | _ if self.converts_as_bool(ty) => Some((1, false)),
             | TypeKind::BitInt { width, signed } => Some((width, signed)),
             | TypeKind::Scalar(s) => self.types.target.integer(s),
             | TypeKind::Tag(id)
