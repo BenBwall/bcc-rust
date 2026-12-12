@@ -43,7 +43,7 @@ and none of GCC's default flags, target selectors, effective targets,
 | `main` at `8518664fb` (after #504, `hardbool`) | 1,924 | 1,926 | 1,924 |
 | `agent/small-fixes-4` (`2c7e6c317`, merged with it) | 1,926 | 1,928 | 1,926 |
 | `main` at `ff00af16c` (after #505; the same code as `2c7e6c317`, run again) | 1,929 | 1,930 | 1,928 |
-| `agent/signaling-compares` (`2a8a8f252`) | 1,943 | 1,944 | 1,942 |
+| `agent/signaling-compares` (`2a8a8f252`; `642b2ed89` after review, the same results) | 1,943 | 1,944 | 1,942 |
 
 `agent/signaling-compares` makes the relational operators signaling
 comparisons under the GCC identity (`middle-end.md`, "Signaling floating
