@@ -20,6 +20,8 @@
 //!   checked library calls. `common.rs` checks scalar calls; their effect
 //!   classes feed the retained expression effects in `facts/effects.rs`.
 //!   `designators.rs` rejects non-call uses of intrinsic-only functions.
+//!   `math_folding.rs` folds the math library calls GCC folds whose result is
+//!   exact.
 //! - Atomic calls: `atomics.rs` checks atomic operands and orders.
 //! - Type-generic bit operations: `bits.rs` types, checks and folds
 //!   `__builtin_popcountg`, its siblings and the `__builtin_stdc_*` forms.
@@ -45,6 +47,7 @@ mod designators;
 mod floating;
 mod intrinsics;
 mod library;
+mod math_folding;
 mod overflow;
 pub(super) mod registry;
 

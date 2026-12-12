@@ -5509,6 +5509,51 @@ GCC's and Clang's other words for a constant of more than four characters; GCC's
 constant bcc has no type for; Clang's `-Wunused-value` on a comma, which #284
 adds; and its `-Wdeprecated-non-prototype`.
 
+## Math builtins in constant expressions (2026-12-12)
+
+GCC folds a math builtin whose arguments are constants when every argument
+is finite and the correctly rounded result (MPFR's) is finite, so
+`static double d = __builtin_cbrt (27.0);` compiles; GCC 15's
+`torture/float{16,32,64,128,32x,64x}-builtin` tests initialize statics
+that way. Clang 23 folds none of them ("initializer element is not a
+compile-time constant"), and bcc's Clang identity keeps refusing them.
+
+Under the GCC identity bcc folds the `__builtin_` spellings
+(`builtins/math_folding.rs`) only where the mathematical result is exact
+and representable in the result's format, so that the value is GCC's in
+every rounding mode: `f(±0) = ±0` for `asin`, `asinh`, `atan`, `atanh`,
+`sin`, `sinh`, `tan`, `tanh`, `erf`, `expm1` and `log1p`; `f(±0) = 1` for
+`cos`, `cosh`, `exp`, `exp2` and `erfc`; `f(1) = +0` for `acos`, `acosh`
+and `log`; `exp2` of an integer, `log2` of a power of two, `log10` of a
+power of ten; `cbrt` and `sqrt` of an exact cube or square; `logb`,
+`ilogb`; `tgamma` of a positive integer whose factorial fits; `trunc`,
+`floor`, `ceil`, `round`, `roundeven`, `lround`, `llround`; `atan2(±0, x)`
+for `x > 0` or `+0`; `fdim`, `fma` and `pow` with an integer power from 2
+to 128 when the result is exact; `pow(1, y)`, `pow(x, ±0)`, `pow(x, 1)`
+and `pow(±0, y > 0)`; `fmax` and `fmin` but for two zeros of opposite
+signs; `fmod` and `remainder` (always exact); `hypot` with a zero operand
+or a sum of squares that is an exact square; `nextafter(x, x)`; `ldexp`,
+`scalbn` and `scalbln` whose result needs no rounding (GCC's own rule).
+Results are checked bit for bit against GCC 14.2 for each format, binary16
+to binary128. Every other call stays a call, and a static initializer
+refuses it by name: an inexact result (`__builtin_exp (1.0)`,
+`__builtin_cbrt (2.0)`) that GCC folds is not reproduced, to avoid a value
+one unit in the last place from MPFR's. GCC 14 itself folds no `rint`,
+`nearbyint`, `lrint`, `llrint` or `lgamma` (which sets `signgam`), nor the
+pointer-taking `frexp`, `modf` and `remquo`, and neither does bcc.
+`-fno-builtin` and `-ffreestanding` keep the `__builtin_` forms; the
+ordinary names stay calls as described in the stream output section below.
+
+The `_FloatN` and `_FloatNx` math builtins GCC 14 declares (60 functions
+for each of `f16`, `f32`, `f64`, `f128`, `f32x` and `f64x`, read from GCC
+14.2's `__has_builtin`) are registered under the GCC identity
+(`builtins/interchange.rs`). A call that does not fold calls the library
+function of the builtin's name (`acoshf32`), as GCC does: glibc defines
+them, and the interpreter computes glibc's `f32`, `f64`, `f32x` and `f64x`
+aliases as the `float`, `double` and `long double` functions. No C library
+defines the `_Float16` functions, which GCC calls too. `fabs` and
+`copysign` of every such format are sign operations.
+
 ## Stream output builtins (2026-12-07)
 
 GCC 15's torture suite calls library builtins bcc had no descriptor for,
@@ -5537,9 +5582,10 @@ Clang 23.1.5:
 
 bcc follows each column under that identity, except that it folds none
 of the ordinary names, under GCC's identity too, so a static initializer
-calling one is an error there. `__builtin_fmin` and `__builtin_fmax` are
-not folded either: GCC folds them only for finite operands, Clang for any.
-The GCC-only aliases are
+calling one is an error there. Under the Clang identity `__builtin_fmin`
+and `__builtin_fmax` are not folded: Clang folds them for any operands,
+GCC only for finite ones, which the GCC identity now folds (next
+paragraph). The GCC-only aliases are
 `Feature::GccOnlyBuiltins`; `builtins::gcc_name` keeps the ordinary names
 from being library functions under the other identities, and
 `builtins::strict_revision` holds the revision from which GCC's strict

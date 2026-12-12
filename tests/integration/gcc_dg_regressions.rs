@@ -368,6 +368,75 @@ mod tests {
         }
     }
 
+    /// GCC folds a math builtin of constant arguments in a static
+    /// initializer; bcc folds those whose result is exact, for the
+    /// standard and the `_FloatN` and `_FloatNx` types, with GCC 14.2's
+    /// values, and the `_FloatN` builtins that do not fold call their
+    /// library functions (`cbrtf32`) or are sign operations.
+    #[test]
+    fn exact_math_builtins_fold_in_static_initializers() {
+        run_everywhere(
+            "gcc_dg_floatn_math_folding.c",
+            &[],
+            concat!(
+                "-0x1p-1 0x1.ap+3 -0x1.8p+0 -0x1p+0 0x0.0000000000001p-1022 -0x1.0c8p+10 ",
+                "-0x1.8p+1 -0x1.bp+4 -0x0p+0 \n-2 0 0.125 1 1 1 13244\n3 2 -3 11\n",
+            ),
+        );
+    }
+
+    /// A math builtin whose result is inexact stays a call, which a static
+    /// initializer refuses by name, rather than risk a value GCC's MPFR
+    /// folding would round differently; so do `rint` and the functions GCC
+    /// 14 does not fold, and every math call under Clang's rules, where
+    /// Clang refuses them and has no `_FloatN` math builtins.
+    #[test]
+    fn inexact_math_builtins_stay_calls() {
+        for (identity, source, folds) in [
+            ("gcc", "static double d = __builtin_cbrt (27.0);", true),
+            ("gcc", "static double d = __builtin_cbrt (2.0);", false),
+            ("gcc", "static double d = __builtin_exp (1.0);", false),
+            ("gcc", "static double d = __builtin_rint (2.0);", false),
+            ("gcc", "static double d = __builtin_lgamma (1.0);", false),
+            (
+                "gcc",
+                "static double d = __builtin_ldexp (1.5, -1074);",
+                false,
+            ),
+            (
+                "gcc",
+                "static _Float32 f = __builtin_hypotf32 (3, 4);",
+                true,
+            ),
+            (
+                "gcc",
+                "static _Float32 f = __builtin_hypotf32 (1, 1);",
+                false,
+            ),
+            ("clang", "static double d = __builtin_cbrt (27.0);", false),
+            ("clang", "static double d = __builtin_fabs (-1.0);", true),
+        ] {
+            let output = bcc(&[
+                &format!("--compiler-identity={identity}"),
+                "--emit=ir",
+                "--input",
+                source,
+            ]);
+            let stderr = text(&output.stderr);
+            assert_eq!(
+                output.status.success(),
+                folds,
+                "{identity}: {source}\n{stderr}"
+            );
+            if !folds {
+                assert!(
+                    stderr.contains("static-storage initializer requires a constant expression"),
+                    "{identity}: {source}\n{stderr}"
+                );
+            }
+        }
+    }
+
     /// C23 tag compatibility: a structure or union defined again in its
     /// scope with the same members is that type, one in an inner scope with
     /// corresponding members is compatible, and their composite takes a
