@@ -1515,10 +1515,14 @@ run, `gvn` does not merge two equal ones (the rounding mode may change
 between them), `dce` does not remove an unused one, and no query operand of
 floating type is answered late. `fneg`, `bitcast`, loads, stores and selects
 only move bits and are free. A quiet comparison (`isless`) is pinned like a
-signaling one (`<`), though it raises nothing for a quiet NaN. Only the bcc
-optimizer honors the record: LLVM's own optimizer (`--llvm-opt`) is told
-only about `-fsignaling-nans`, by `strictfp` and constrained intrinsics,
-and about signaling comparisons by `constrained.fcmps`.
+signaling one (`<`), though it raises nothing for a quiet NaN. The LLVM back
+end honors the record too: in such a module its functions are `strictfp` and
+their floating operations LLVM's constrained intrinsics with
+`fpexcept.strict` (`backend/llvm/function.rs`, `strict`), as Clang's under
+the pragma, so LLVM's code generator and optimizer (`--llvm-opt`) keep them
+as well. A module with a `bf16` value keeps ordinary operations, since LLVM
+23 miscompiles `bf16` conversions in a `strictfp` function; its comparisons
+are still strict constrained ones, which LLVM keeps without `strictfp`.
 
 `simplify-cfg` threads an edge that passes a constant to an empty block
 branching on that parameter straight to the chosen successor, unless the block
@@ -1534,8 +1538,8 @@ environment is observable, where evaluating it on a path that did not would
 raise the invalid exception for a NaN, and except a signaling comparison
 while traps are kept (`Draft::raises_where_moved`), unless the branch
 condition is a signaling comparison of its operands (constant numbers
-aside), which has already raised the exception for a NaN
-(`Draft::signals_for`). Moved
+aside) in the same block with no call or other effect after it, which has
+already raised the exception for a NaN (`Draft::signals_for`). Moved
 instructions lose `nsw`, `nuw`, `exact` and `inbounds`, because the original
 path's facts no longer guard them. Each differing join argument consumes one
 rewrite; a partial bisect run retains the branch and the unconverted arguments.
@@ -5029,8 +5033,11 @@ program did not. bcc's passes follow the same rule:
   (`FoldBranchToCommonDest`) that would evaluate one on a path that skipped
   it (`Draft::raises_where_moved`), unless the branch condition is itself a
   signaling comparison of each of its operands that is not a constant
-  number, which has already raised the exception for a NaN
-  (`Draft::signals_for`): `x < y && x > y` still folds to `false` and
+  number, computed in the branching block with no call, inline assembly,
+  intrinsic or other effect but a load or store after it, which has
+  already raised the exception for a NaN that nothing can have cleared
+  (`Draft::signals_for`; a `feclearexcept` between them would otherwise see
+  an exception raised after it that the program never raised): `x < y && x > y` still folds to `false` and
   `x < y || x > y` to one signaling `one`, as in GCC, and
   `x < 0.24 || x > 0.26` becomes a select, while `b && x < 1.0` keeps its
   branch, as GCC's code does.
@@ -5075,14 +5082,19 @@ not fold it. Without bcc's optimizer an unused relational comparison
   function that uses a constrained intrinsic be constrained, which only
   orders the constrained ones among themselves, and LLVM's verifier
   accepts the mix. This is what Clang's `-ffp-exception-behavior=maytrap`
-  asks of the comparison, without making the whole function strict. Under
-  `-fsignaling-nans` (`strictfp` functions) it is `constrained.fcmps` with
-  `fpexcept.strict`, and a quiet one `constrained.fcmp`. LLVM 23 computes a
+  asks of the comparison, without making the whole function strict. In a
+  module whose floating environment is observable (`FENV_ACCESS ON`,
+  `-ftrapping-math` given, `-fsignaling-nans`; `strictfp` functions) it is
+  `constrained.fcmps` with `fpexcept.strict`, and a quiet one
+  `constrained.fcmp`, also under `-fno-trapping-math`: LLVM may then neither
+  remove nor move either, as bcc's optimizer does not, and the native back
+  end runs what it leaves. LLVM 23 computes a
   binary128 `oeq`, `une`, `ueq`, `one`, `ord` or `uno` with libgcc's quiet
   routines even for `constrained.fcmps`, so a signaling one is the `and` or
   `or` of two ordering `fcmps`, which call the signaling ones (`oeq` is
-  `ole` and `oge`, `ord` is `ole` or `ogt`). Under `-fno-trapping-math` or
-  `-ffinite-math-only`, and for `bf16`, it is a plain `fcmp`.
+  `ole` and `oge`, `ord` is `ole` or `ogt`). Elsewhere, under
+  `-fno-trapping-math` or `-ffinite-math-only`, and for `bf16`, it is a
+  plain `fcmp`.
 - *Interpreter.* The flag changes nothing: the interpreter keeps no
   exception flags and stops a program that calls `<fenv.h>`'s functions
   by name.

@@ -361,11 +361,6 @@ impl<'ir> Module<'ir> {
         self.signaling_nans = signaling;
     }
 
-    /// Whether floating operations keep their exceptions.
-    pub(crate) const fn signaling_nans(&self) -> bool {
-        self.signaling_nans
-    }
-
     /// Says that the program may read the floating exception flags or set
     /// the rounding mode: `#pragma STDC FENV_ACCESS ON` somewhere in the
     /// unit, `-ftrapping-math` given, or `-fsignaling-nans`. The module

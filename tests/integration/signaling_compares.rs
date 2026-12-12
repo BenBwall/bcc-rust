@@ -380,39 +380,177 @@ int main(void) {
     /// What `source` prints, built under `flags` with each back end, with
     /// and without bcc's optimizer.
     fn run_everywhere(name: &str, flags: &[&str], source: &str) -> Vec<(String, String)> {
+        let arms: [&[&str]; 4] = [
+            &["--backend", "llvm", "--opt=none"],
+            &["--backend", "llvm", "--opt=bcc"],
+            &["--backend", "native", "--opt=none"],
+            &["--backend", "native", "--opt=bcc"],
+        ];
+        run_arms(name, flags, source, &arms)
+    }
+
+    /// What `source` prints, built under `flags` and each of `arms`.
+    fn run_arms(
+        name: &str,
+        flags: &[&str],
+        source: &str,
+        arms: &[&[&str]],
+    ) -> Vec<(String, String)> {
         let mut printed = Vec::new();
-        for backend in ["llvm", "native"] {
-            for opt in ["--opt=none", "--opt=bcc"] {
-                let path = std::env::temp_dir().join(format!(
-                    "signaling-{}-{name}-{}-{backend}-{}",
-                    std::process::id(),
-                    flags.join("").replace(['-', '='], ""),
-                    &opt[6..]
-                ));
-                let mut arguments = flags.to_vec();
-                arguments.extend([
-                    opt,
-                    "--backend",
-                    backend,
-                    "-o",
-                    path.to_str().unwrap(),
-                    "-lm",
-                ]);
-                let output = bcc(&arguments, source);
-                assert!(
-                    output.status.success(),
-                    "{arguments:?}: {}",
-                    String::from_utf8_lossy(&output.stderr)
-                );
-                let run = Command::new(&path).output().unwrap();
-                std::fs::remove_file(&path).unwrap();
-                assert_eq!(run.status.code(), Some(0), "{arguments:?}");
-                printed.push((
-                    format!("{arguments:?}"),
-                    String::from_utf8(run.stdout).unwrap(),
-                ));
-            }
+        for (index, arm) in arms.iter().enumerate() {
+            let path = std::env::temp_dir().join(format!(
+                "signaling-{}-{name}-{}-{index}",
+                std::process::id(),
+                flags.join("").replace(['-', '='], ""),
+            ));
+            let mut arguments = flags.to_vec();
+            arguments.extend_from_slice(arm);
+            arguments.extend(["-o", path.to_str().unwrap(), "-lm"]);
+            let output = bcc(&arguments, source);
+            assert!(
+                output.status.success(),
+                "{arguments:?}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let run = Command::new(&path).output().unwrap();
+            std::fs::remove_file(&path).unwrap();
+            assert_eq!(run.status.code(), Some(0), "{arguments:?}");
+            printed.push((
+                format!("{arguments:?}"),
+                String::from_utf8(run.stdout).unwrap(),
+            ));
         }
         printed
+    }
+
+    /// Under `#pragma STDC FENV_ACCESS ON` every comparison runs where the
+    /// program runs it, on both back ends and at every level, under either
+    /// identity: an unused one, one in a loop after the flags are cleared
+    /// whose operands do not change, and one whose branch has two empty
+    /// arms. bcc's optimizer keeps them, the native back end runs them, and
+    /// the LLVM back end makes them strict constrained comparisons in
+    /// `strictfp` functions, so LLVM keeps them too. Clang 23 at `-O0` and
+    /// `-O2` prints the same line; GCC ignores the pragma, and its front
+    /// end drops the comparison of the empty branch even at `-O0`.
+    const FENV_KEPT: &str = r#"#include <fenv.h>
+#include <stdio.h>
+#pragma STDC FENV_ACCESS ON
+static volatile double x = __builtin_nan("");
+static volatile int count = 1;
+int main(void) {
+    int r[3];
+    feclearexcept(FE_ALL_EXCEPT);
+    int unused = x < 1.0;
+    r[0] = !!fetestexcept(FE_INVALID);
+    double y = x;
+    int n = count;
+    r[1] = 0;
+    for (int i = 0; i < n; i++) {
+        feclearexcept(FE_INVALID);
+        int invariant = y < 1.0;
+        (void) invariant;
+        r[1] = !!fetestexcept(FE_INVALID);
+    }
+    feclearexcept(FE_INVALID);
+    if (y > 1.0) {
+    }
+    r[2] = !!fetestexcept(FE_INVALID);
+    printf("%d %d %d\n", r[0], r[1], r[2]);
+    return 0;
+}
+"#;
+
+    #[test]
+    fn the_floating_environment_keeps_every_comparison_on_both_back_ends() {
+        // The LLVM module, which every host can print.
+        let pragma = format!("#pragma STDC FENV_ACCESS ON\n{OPERATORS}");
+        for identity in ["--compiler-identity=gcc", "--compiler-identity=clang"] {
+            for opt in ["--opt=none", "--opt=bcc"] {
+                let llvm = stdout(&[identity, opt, "--emit=llvm"], &pragma);
+                assert!(!llvm.contains("maytrap"), "{identity} {opt}: {llvm}");
+                assert!(!llvm.contains(" fcmp "), "{identity} {opt}: {llvm}");
+                assert!(llvm.contains("fpexcept.strict"), "{identity} {opt}: {llvm}");
+                assert!(llvm.contains("strictfp"), "{identity} {opt}: {llvm}");
+            }
+        }
+        if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            return;
+        }
+        let arms: [&[&str]; 6] = [
+            &["--backend", "llvm", "--opt=none", "--llvm-opt=O0"],
+            &["--backend", "llvm", "--opt=bcc", "--llvm-opt=O0"],
+            &["--backend", "llvm", "--opt=bcc", "--llvm-opt=O2"],
+            &["--backend", "llvm", "--opt=none", "--llvm-opt=O2"],
+            &["--backend", "native", "--opt=none"],
+            &["--backend", "native", "--opt=bcc"],
+        ];
+        for identity in [
+            &["--compiler-identity=gcc"][..],
+            &["--compiler-identity=clang"],
+            &["--compiler-identity=gcc", "-fno-trapping-math"],
+        ] {
+            for (what, printed) in run_arms("fenv", identity, FENV_KEPT, &arms) {
+                assert_eq!(printed, "1 1 1\n", "{what}");
+            }
+        }
+    }
+
+    /// A guard that already compared `x` covers the speculated `x > 0.0`
+    /// only when nothing between them can clear the flags: here
+    /// `feclearexcept`, `feholdexcept`, inline assembly that clears MXCSR's
+    /// flags, or a call in another block intervenes, so the skipped
+    /// comparison must not run after it. GCC 13.3 at `-O0` prints `3 0`
+    /// for each (its `-O2` repeats the guard's comparison after the call).
+    const BARRIERS: &str = r#"#define _GNU_SOURCE
+#include <fenv.h>
+#include <stdio.h>
+static volatile int observed, again = 1;
+static volatile double argument = __builtin_nan("");
+__attribute__((noinline)) int cleared(double x) {
+    int guard = x < 2.0;
+    observed = guard;
+    feclearexcept(FE_INVALID);
+    return guard ? x > 0.0 : 3;
+}
+__attribute__((noinline)) int held(double x) {
+    fenv_t environment;
+    int guard = x < 2.0;
+    observed = guard;
+    feholdexcept(&environment);
+    return guard ? x > 0.0 : 3;
+}
+__attribute__((noinline)) int assembled(double x) {
+    unsigned control = 0;
+    int guard = x < 2.0;
+    observed = guard;
+    __asm__ volatile("stmxcsr %0\n\tandl $-64, %0\n\tldmxcsr %0" : "+m"(control));
+    return guard ? x > 0.0 : 3;
+}
+__attribute__((noinline)) int elsewhere(double x) {
+    int guard = x < 2.0;
+    observed = guard;
+    if (again)
+        feclearexcept(FE_INVALID);
+    return guard ? x > 0.0 : 3;
+}
+int main(void) {
+    int (*functions[])(double) = {cleared, held, assembled, elsewhere};
+    for (int i = 0; i < 4; i++) {
+        feclearexcept(FE_ALL_EXCEPT);
+        int result = functions[i](argument);
+        printf("%d %d\n", result, !!fetestexcept(FE_INVALID));
+    }
+    return 0;
+}
+"#;
+
+    #[test]
+    fn a_guard_covers_no_comparison_past_a_floating_barrier() {
+        if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            return;
+        }
+        for (what, printed) in run_everywhere("barriers", &["--compiler-identity=gcc"], BARRIERS) {
+            assert_eq!(printed, "3 0\n3 0\n3 0\n3 0\n", "{what}");
+        }
     }
 }
