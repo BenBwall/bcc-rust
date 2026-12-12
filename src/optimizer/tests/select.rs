@@ -394,3 +394,59 @@ block2(v5: i1):
         assert_pass_leaves(Pass::SimplifyCfg, &uncovered);
     }
 }
+
+/// The guard covers a speculated signaling comparison only from the same
+/// block with no call, inline assembly or other effect after it: a call to
+/// `feclearexcept` between them would see an exception the program raised
+/// before it as one raised after. Loads and stores do not touch the flags.
+#[test]
+fn a_guard_covers_no_comparison_past_a_floating_barrier() {
+    let base = "function @clear() external
+
+function @f(f64, ptr) -> i1 external {
+block0(v0: f64, v1: ptr):
+    v2 = fconst.f64 0x4000000000000000
+    v3 = fconst.f64 0x0000000000000000
+    v4 = fcmp.f64 signaling olt v0, v2
+    BARRIER
+    brif v4, block1, block2(v4)
+block1:
+    v5 = fcmp.f64 signaling ogt v0, v3
+    jump block2(v5)
+block2(v6: i1):
+    return v6
+}
+";
+    for barrier in ["call @clear()", "asm sideeffect \"\" ()"] {
+        assert_pass_leaves(Pass::SimplifyCfg, &base.replace("BARRIER", barrier));
+    }
+    let stored = base
+        .replace("BARRIER", "store.i32 volatile v3, v1, align 4")
+        .replace(
+            "store.i32 volatile v3",
+            "v7 = iconst.i32 1\n    store.i32 volatile v7",
+        );
+    let (out, _) = optimize_text(&stored, &only(&[Pass::SimplifyCfg]));
+    assert!(!out.contains("brif"), "{out}");
+    // Nor does a guard computed in an earlier block, with the barrier in
+    // the block that branches.
+    let earlier = "function @clear() external
+
+function @f(f64) -> i1 external {
+block0(v0: f64):
+    v1 = fconst.f64 0x4000000000000000
+    v2 = fcmp.f64 signaling olt v0, v1
+    jump block1
+block1:
+    call @clear()
+    brif v2, block2, block3(v2)
+block2:
+    v3 = fcmp.f64 signaling ogt v0, v1
+    jump block3(v3)
+block3(v4: i1):
+    return v4
+}
+";
+    let (out, _) = optimize_text(earlier, &only(&[Pass::SimplifyCfg]));
+    assert!(out.contains("brif"), "{out}");
+}

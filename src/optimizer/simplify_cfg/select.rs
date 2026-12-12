@@ -47,7 +47,7 @@ pub(super) fn run(draft: &mut Draft<'_, '_>, report: &mut OptimizationReport) ->
                 if edge.target != block
                     && edge.target != Draft::entry()
                     && !draft.is_labeled(edge.target)
-                    && cheap_arm(draft, edge.target, cond) =>
+                    && cheap_arm(draft, edge.target, block, cond) =>
                 Some(next.target),
             | _ => None,
         };
@@ -195,17 +195,19 @@ pub(super) fn run(draft: &mut Draft<'_, '_>, report: &mut OptimizationReport) ->
 }
 
 /// LLVM's two-entry phi folding budget is four cost units per arm.
-fn cheap_arm(draft: &Draft<'_, '_>, block: Block, guard: Value) -> bool {
-    cheap_arm_within(draft, block, 4, guard)
+fn cheap_arm(draft: &Draft<'_, '_>, block: Block, branch: Block, guard: Value) -> bool {
+    cheap_arm_within(draft, block, 4, branch, guard)
 }
 
-/// Whether `block`'s instructions are safe to speculate before the branch
-/// on `guard` that leads to it, and cost at most `budget` units. Constants
-/// and addresses cost zero; each permitted computation costs one.
+/// Whether `block`'s instructions are safe to speculate at the end of
+/// `branch`, before its branch on `guard` that leads to them, and cost at
+/// most `budget` units. Constants and addresses cost zero; each permitted
+/// computation costs one.
 pub(super) fn cheap_arm_within(
     draft: &Draft<'_, '_>,
     block: Block,
     budget: u32,
+    branch: Block,
     guard: Value,
 ) -> bool {
     let mut cost = 0;
@@ -251,7 +253,7 @@ pub(super) fn cheap_arm_within(
             | ref data @ InstData::FloatCompare { args, .. }
                 if !draft.raises_where_moved(data)
                     || !draft.keeps_floating_environment(data)
-                        && draft.signals_for(guard, args) =>
+                        && draft.signals_for(guard, branch, args) =>
                 1,
             | InstData::Const { .. }
             | InstData::WideConst { .. }

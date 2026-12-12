@@ -368,18 +368,42 @@ impl<'b, 's> Draft<'b, 's> {
             }
     }
 
-    /// Whether `guard` is the result of a signaling comparison that
-    /// raises the invalid exception whenever one of `operands` is a NaN:
-    /// it compares each of them that is not a constant number. A signaling
-    /// comparison of `operands` placed after it then raises nothing new, so
+    /// Whether `guard`, the condition of the branch that ends `block`, is
+    /// the result of a signaling comparison that raises the invalid
+    /// exception whenever one of `operands` is a NaN: it compares each of
+    /// them that is not a constant number. A signaling comparison of
+    /// `operands` placed at the end of `block` then raises nothing new, so
     /// it may run where the program skipped it, as GCC's
     /// `combine_comparisons` lets `x < y && x > y` become one comparison
     /// under `-ftrapping-math`; `x < 0.24 || x > 0.26` becomes a select.
-    pub(super) fn signals_for(&self, guard: Value, operands: [Value; 2]) -> bool {
+    ///
+    /// That holds only while nothing between the guard and the end of the
+    /// block can clear or read the flags or enable traps: the guard is in
+    /// `block`, and no call, inline assembly, intrinsic or other effect
+    /// but a load or store follows it there. `feclearexcept` between the
+    /// two would otherwise see an exception the program never raised after
+    /// it.
+    pub(super) fn signals_for(&self, guard: Value, block: Block, operands: [Value; 2]) -> bool {
         let ValueDef::Result(inst) = self.value_def(self.resolve(guard)) else {
             return false;
         };
         if self.is_removed(inst) || self.inst_constant(inst).is_some() {
+            return false;
+        }
+        let insts = &self.block(block).insts;
+        let Some(position) = insts.iter().position(|&other| other == inst) else {
+            return false;
+        };
+        let barrier = insts[position + 1..].iter().any(|&other| {
+            !self.is_removed(other)
+                && self.inst_constant(other).is_none()
+                && !matches!(
+                    self.inst(other),
+                    InstData::Load { .. } | InstData::Store { .. }
+                )
+                && super::dce::has_side_effects(self.inst(other))
+        });
+        if barrier {
             return false;
         }
         let InstData::FloatCompare { flags, args, .. } = *self.inst(inst) else {
