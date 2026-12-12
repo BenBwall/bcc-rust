@@ -56,6 +56,53 @@ mod tests {
         assert!(!stderr.contains("internal error"), "{stderr}");
     }
 
+    /// GCC zero-initializes an atomic structure, union or complex object
+    /// given `{}` (reading an atomic complex value stays refused by name);
+    /// Clang's rules refuse an empty initializer for any atomic object in
+    /// Clang's words. Neither is an internal error.
+    #[test]
+    fn empty_initializers_of_atomic_objects_follow_each_compiler() {
+        run_everywhere(
+            "gcc_dg_empty_atomic_initializer.c",
+            &["-std=c23"],
+            "0 0 0 0\n",
+        );
+        let source = concat!(
+            "struct S { int x; };\n",
+            "_Atomic struct S s = {};\n",
+            "_Atomic int i = {};\n",
+            "void f (void) { _Atomic union { int x; } u = {}; (void) u; }\n",
+            "_Atomic _Complex double c = {};\n",
+        );
+        let clang = bcc(&[
+            "--compiler-identity=clang",
+            "-std=c23",
+            "--emit=ir",
+            "--input",
+            source,
+        ]);
+        let stderr = text(&clang.stderr);
+        assert!(!clang.status.success(), "{stderr}");
+        assert_eq!(
+            stderr.matches("error: illegal initializer type").count(),
+            4,
+            "{stderr}"
+        );
+        assert!(
+            stderr.contains("illegal initializer type '_Atomic(struct S)'"),
+            "{stderr}"
+        );
+        assert!(!stderr.contains("internal error"), "{stderr}");
+        let gcc = bcc(&[
+            "--compiler-identity=gcc",
+            "-std=c23",
+            "--emit=ir",
+            "--input",
+            source,
+        ]);
+        assert!(gcc.status.success(), "{}", text(&gcc.stderr));
+    }
+
     /// Under GCC's rules a cast to an atomic type and a call of a function
     /// returning one have the plain type (C17 §6.5.4p5, §6.7.6.3p5), and a
     /// sole `typeof` parameter naming `void` is an empty parameter list,

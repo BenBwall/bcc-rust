@@ -361,7 +361,11 @@ fn replay<'tu, 's>(
                 if bit_field {
                     return Err(LoweringError::unsupported(Construct::Initializer, source));
                 }
-                if !check(destination.ty, source)? {
+                // GCC zero-initializes an atomic structure, union or complex
+                // object given `{}` as well, whose representation lowering
+                // does not see as a scalar.
+                let atomic = matches!(sema.types.kind(destination.ty), TypeKind::Atomic(_));
+                if !atomic && !check(destination.ty, source)? {
                     return Err(LoweringError::missing(
                         "an empty scalar initializer names a non-scalar",
                         source,
