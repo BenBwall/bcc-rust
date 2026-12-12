@@ -244,14 +244,17 @@ use crate::{
 /// arena lifetime is needed. Owned text, object buffers and errors are
 /// unbranded.
 pub(super) struct Session<'id> {
-    builder:     LLVMBuilderRef,
-    module:      LLVMModuleRef,
-    context:     LLVMContextRef,
-    arena:       &'id Bump,
-    diagnostics: &'id dyn DiagnosticStatus,
+    builder:       LLVMBuilderRef,
+    module:        LLVMModuleRef,
+    context:       LLVMContextRef,
+    arena:         &'id Bump,
+    diagnostics:   &'id dyn DiagnosticStatus,
     /// The relocation and thread-local storage models.
-    code:        CodeOptions,
-    _brand:      PhantomData<fn(&'id ()) -> &'id ()>,
+    code:          CodeOptions,
+    /// Under `-march=native`, every feature LLVM knows, on or off as the
+    /// host can use it; empty otherwise.
+    host_features: &'id str,
+    _brand:        PhantomData<fn(&'id ()) -> &'id ()>,
 }
 
 /// The non-default linkages the back end assigns.
@@ -336,6 +339,11 @@ impl Session<'_> {
         let module = unsafe { LLVMModuleCreateWithNameInContext(c"bcc".as_ptr(), context) };
         // SAFETY: The context is live.
         let builder = unsafe { LLVMCreateBuilderInContext(context) };
+        let host_features = if code.x86_features.cpu() == Some(Cpu::Native) {
+            host_features(arena)
+        } else {
+            ""
+        };
         let session = Session {
             builder,
             module,
@@ -343,6 +351,7 @@ impl Session<'_> {
             arena,
             diagnostics: &diagnostics,
             code,
+            host_features,
             _brand: PhantomData,
         };
         let triple = session.name(target.triple());
@@ -1642,12 +1651,27 @@ impl<'id> Session<'id> {
     }
 
     /// The command line's features as the target machine gets them, for a
-    /// function whose own feature list replaces them.
+    /// function whose own feature list replaces them: under `-march=native`,
+    /// the host's, then the command line's, which win.
     pub(super) fn machine_features(&self) -> &'id str {
         let mut buffer = [0; 256];
         let features = self.code.x86_features.llvm_features(&mut buffer);
-        self.arena
-            .alloc_str(features.to_str().expect("feature names are ASCII"))
+        let features = features.to_str().expect("feature names are ASCII");
+        let mut list = ArenaString::new_in(self.arena);
+        list.push_str(self.host_features);
+        if !list.is_empty() && !features.is_empty() {
+            list.push(',');
+        }
+        list.push_str(features);
+        list.into_str()
+    }
+
+    /// The features a function that keeps the target machine's processor
+    /// starts its own list with, which replaces the machine's: under
+    /// `-march=native`, the host's, since the host processor's name alone
+    /// claims features a virtual machine or the kernel may withhold.
+    pub(super) fn host_features(&self) -> &'id str {
+        self.host_features
     }
 
     /// `!{!"name"}` as a value, the operand naming a register to
@@ -1914,6 +1938,11 @@ impl<'id> Session<'id> {
             | None | Some(Cpu::Named(_)) => c"x86-64".as_ptr(),
             | Some(Cpu::V2) => c"x86-64-v2".as_ptr(),
             | Some(Cpu::V3) => c"x86-64-v3".as_ptr(),
+            // The host processor's name claims every feature of its model,
+            // which a virtual machine may hide or the kernel may not save
+            // (AVX-512, APX): the host's feature list, first in
+            // `machine_features`, turns those off, as Clang's driver passes
+            // `getHostCPUFeatures` and GCC's adds a `-mno-` for each.
             | Some(Cpu::Native) => {
                 // SAFETY: Returns a message this function disposes of with
                 // `host`.
@@ -1923,8 +1952,7 @@ impl<'id> Session<'id> {
                 pointer
             },
         };
-        let mut buffer = [0; 256];
-        let features = x86.llvm_features(&mut buffer);
+        let features = self.name(self.machine_features());
         // SAFETY: Known target, terminated triple/CPU/features, valid machine
         // options.
         let machine = Machine(unsafe {
@@ -2145,6 +2173,18 @@ impl DiagnosticStatus for Diagnostics<'_> {
         errors.clear();
         Err(message)
     }
+}
+
+/// Every x86 feature LLVM knows, `+` or `-` as the host can use it: those
+/// whose CPUID bit is set and whose register state the kernel saves (XCR0),
+/// as `-march=native` means in GCC and Clang. Clang's driver passes
+/// `llvm::sys::getHostCPUFeatures` with the host processor's name; GCC's
+/// `host_detect_local_cpu` (`driver-i386.cc`) follows the name with an
+/// option for each feature.
+fn host_features(arena: &Bump) -> &str {
+    // SAFETY: Returns a message `Message` disposes of.
+    let features = Message(unsafe { llvm_sys::target_machine::LLVMGetHostCPUFeatures() });
+    arena.alloc_str(features.text())
 }
 
 extern "C" fn record_diagnostic(info: LLVMDiagnosticInfoRef, state: *mut c_void) {

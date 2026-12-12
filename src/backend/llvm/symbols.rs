@@ -440,7 +440,8 @@ fn machine_entry<'id>(api: &Session<'id>, function: Val<'id>, data: &crate::ir::
 /// function: those of its x86 `target` attribute, which name every feature
 /// the function has and those it turns off, for LLVM reads them in place of
 /// the machine's, an empty list too (`arch=x86-64` under `-march=x86-64-v3`
-/// leaves none, and must not inherit the machine's AVX); then no x87 or SSE
+/// leaves none, and must not inherit the machine's AVX), after the host's
+/// under `-march=native` when it keeps the host processor; then no x87 or SSE
 /// code under `-mgeneral-regs-only`, and `uiret` for a handler under
 /// `-muintr`. GNU extension: GCC manual, "x86 Function Attributes", `target`
 /// and `interrupt`.
@@ -464,6 +465,11 @@ fn code_features<'id>(
     if let Some(target) = data.target {
         if let Some(cpu) = target.llvm_cpu() {
             api.string_attribute(function, "target-cpu", cpu);
+        } else {
+            // The function keeps the machine's processor, whose name under
+            // `-march=native` claims what the host may lack; Clang starts
+            // every function's list with the host's features too.
+            features.push_str(api.host_features());
         }
         if let Some(tune) = target.llvm_tune() {
             api.string_attribute(function, "tune-cpu", tune);
