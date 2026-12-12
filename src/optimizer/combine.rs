@@ -356,13 +356,19 @@ fn not(draft: &Draft<'_, '_>, facts: Facts<'_, '_>, value: Value) -> Option<Rewr
             args,
         })),
         // The inverse accepts a NaN operand exactly where the condition
-        // rejects it: `!(x < y)` is `fcmp uge`, not `fcmp oge`.
-        | InstData::FloatCompare { cond, ty, args } if facts.floats() =>
-            Some(Rewrite::Inst(InstData::FloatCompare {
-                cond: compare::inverse_float(cond),
-                ty,
-                args,
-            })),
+        // rejects it: `!(x < y)` is `fcmp uge`, not `fcmp oge`. A signaling
+        // comparison stays one, since `!(x < y)` runs the same comparison.
+        | InstData::FloatCompare {
+            cond,
+            flags,
+            ty,
+            args,
+        } if facts.floats() => Some(Rewrite::Inst(InstData::FloatCompare {
+            cond: compare::inverse_float(cond),
+            flags,
+            ty,
+            args,
+        })),
         | InstData::Binary {
             opcode: Opcode::Xor,
             ty: Type::I1,

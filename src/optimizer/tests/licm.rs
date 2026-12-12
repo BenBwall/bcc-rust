@@ -370,3 +370,30 @@ block5(v15: i32, v16: i32):
     pretty_assertions::assert_eq!(actual, expected);
     assert_eq!(report.transformations(), 1);
 }
+
+/// A signaling comparison is not hoisted out of a loop that may not run,
+/// where it would raise the invalid exception for a NaN the program never
+/// compared; a quiet one is.
+#[test]
+fn signaling_comparisons_stay_in_loops_that_may_not_run() {
+    let input = "\
+function @f(f64, f64, i32) -> i32 external {
+block0(v0: f64, v1: f64, v2: i32):
+    v3 = iconst.i32 0
+    jump block1(v3)
+block1(v4: i32):
+    v5 = icmp.i32 slt v4, v2
+    brif v5, block2, block3
+block2:
+    v6 = fcmp.f64 signaling olt v0, v1
+    v7 = zext.i32 v6
+    v8 = iadd.i32 v4, v7
+    jump block1(v8)
+block3:
+    return v4
+}
+";
+    assert_pass_leaves(Pass::Licm, input);
+    let (out, _) = optimize_text(&input.replace("signaling ", ""), &only(&[Pass::Licm]));
+    assert!(out.find("fcmp") < out.find("block1("), "{out}");
+}

@@ -146,6 +146,9 @@ pub(super) struct Draft<'b, 's> {
     /// Whether the floating environment is observable; see
     /// [`Draft::keeps_floating_environment`].
     strict_floats:      bool,
+    /// Whether a signaling comparison may raise an exception the program
+    /// did not; see [`Draft::raises_where_moved`].
+    trapping_compares:  bool,
     /// The constants [`Draft::queue_constant`] made that are not in the
     /// entry block yet, each with the position in the block's list it goes
     /// before.
@@ -306,16 +309,42 @@ impl<'b, 's> Draft<'b, 's> {
             labels,
             labeled,
             strict_floats: true,
+            trapping_compares: true,
             queued_constants: ArenaVec::new_in(scratch),
             queued_run: 0,
         }
     }
 
-    /// Says whether the function's floating environment is observable
-    /// (`Module::floating_environment_access`). A new draft takes it to be,
-    /// and the pipeline says otherwise for a module where it is not.
-    pub(super) const fn keep_floating_environment(&mut self, keep: bool) {
-        self.strict_floats = keep;
+    /// Takes the floating rules of `module`: whether the floating
+    /// environment is observable (`Module::floating_environment_access`)
+    /// and whether its signaling comparisons may trap
+    /// (`Module::signaling_compares_trap`). A new draft takes both to hold,
+    /// and the pipeline says otherwise for a module where they do not.
+    pub(super) const fn adopt_floating_rules(&mut self, module: &crate::ir::Module<'_>) {
+        self.strict_floats = module.floating_environment_access();
+        self.trapping_compares = module.signaling_compares_trap();
+    }
+
+    /// Whether running `data` where the program did not would raise an
+    /// exception it did not: what [`Draft::keeps_floating_environment`]
+    /// pins, and, while traps are kept, a signaling comparison, which
+    /// raises the invalid exception for a quiet NaN. `licm` hoists no such
+    /// instruction out of a loop that may not run, and `simplify-cfg` does
+    /// not evaluate one on a path that skipped it. A signaling comparison
+    /// may still be removed when unused, decided from constant operands or
+    /// merged with an equal one, as GCC does under its default
+    /// `-ftrapping-math` without `FENV_ACCESS`: those lose an exception at
+    /// most, which the program cannot count on there.
+    /// C99: §7.6.1 paragraph 2, p. 187; PDF p. 199; §F.8.1, p. 461; PDF
+    /// p. 473; GNU extension: GCC manual, "Optimize Options"
+    /// (`-ftrapping-math`).
+    pub(super) fn raises_where_moved(&self, data: &InstData) -> bool {
+        self.keeps_floating_environment(data)
+            || self.trapping_compares
+                && matches!(
+                    *data,
+                    InstData::FloatCompare { flags, .. } if flags.contains(InstFlags::SIGNALING)
+                )
     }
 
     /// Whether the passes must leave `data` where and as often as the
@@ -337,6 +366,31 @@ impl<'b, 's> Draft<'b, 's> {
                         && (ty.is_float() || self.value_type(arg).is_float()),
                 | _ => false,
             }
+    }
+
+    /// Whether `guard` is the result of a signaling comparison that
+    /// raises the invalid exception whenever one of `operands` is a NaN:
+    /// it compares each of them that is not a constant number. A signaling
+    /// comparison of `operands` placed after it then raises nothing new, so
+    /// it may run where the program skipped it, as GCC's
+    /// `combine_comparisons` lets `x < y && x > y` become one comparison
+    /// under `-ftrapping-math`; `x < 0.24 || x > 0.26` becomes a select.
+    pub(super) fn signals_for(&self, guard: Value, operands: [Value; 2]) -> bool {
+        let ValueDef::Result(inst) = self.value_def(self.resolve(guard)) else {
+            return false;
+        };
+        if self.is_removed(inst) || self.inst_constant(inst).is_some() {
+            return false;
+        }
+        let InstData::FloatCompare { flags, args, .. } = *self.inst(inst) else {
+            return false;
+        };
+        let compared = args.map(|value| self.resolve(value));
+        flags.contains(InstFlags::SIGNALING)
+            && operands.iter().all(|&value| {
+                compared.contains(&self.resolve(value))
+                    || super::combine::compare::is_number(self, value)
+            })
     }
 
     // Values

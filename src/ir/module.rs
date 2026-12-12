@@ -385,6 +385,16 @@ impl<'ir> Module<'ir> {
         self.floating_environment || self.signaling_nans
     }
 
+    /// Whether a signaling `fcmp` may raise the invalid exception where the
+    /// program would see it, so that no pass runs one on a path that did
+    /// not: unless `-fno-trapping-math` gives up traps or
+    /// `-ffinite-math-only` NaNs, as GCC's `-ftrapping-math` makes an
+    /// ordered comparison of floats a trapping operation.
+    /// GNU extension: GCC manual, "Optimize Options" (`-ftrapping-math`).
+    pub(crate) const fn signaling_compares_trap(&self) -> bool {
+        !self.fast_math.no_trapping && !self.fast_math.no_nans
+    }
+
     /// Says that another module of the program may define a
     /// default-visibility symbol this module defines, and every reference
     /// then binds to that definition: code for an ELF shared library

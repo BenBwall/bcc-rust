@@ -211,14 +211,21 @@ impl Selector<'_, '_, '_> {
         });
     }
 
-    /// `fcmp` of `f80` values: `fucomip` with the left operand in
-    /// `%st(0)`, then the same flag tests as `ucomis*`.
-    pub(super) fn x87_compare(&mut self, cond: FloatCC, dst: Reg, [a, b]: [Value; 2]) {
+    /// `fcmp` of `f80` values: `fucomip`, or `fcomip` for a signaling
+    /// comparison, with the left operand in `%st(0)`, then the same flag
+    /// tests as `ucomis*`.
+    pub(super) fn x87_compare(
+        &mut self,
+        cond: FloatCC,
+        signaling: bool,
+        dst: Reg,
+        [a, b]: [Value; 2],
+    ) {
         let (swapped, test) = float_test(cond);
         let (lhs, rhs) = if swapped { (b, a) } else { (a, b) };
         self.x87_push(rhs, SECOND);
         self.x87_push(lhs, FIRST);
-        self.emit(MInst::X87Compare);
+        self.emit(MInst::X87Compare { signaling });
         // `fstp` leaves EFLAGS alone.
         self.emit(MInst::X87Pop);
         self.set_test(test, dst);
@@ -405,7 +412,7 @@ impl Selector<'_, '_, '_> {
         self.x87_push(arg, FIRST);
         self.x87_push_constant(TWO_TO_63);
         // 2^63 <= value: CF or ZF set; `fucomip` pops 2^63.
-        self.emit(MInst::X87Compare);
+        self.emit(MInst::X87Compare { signaling: false });
         self.emit(MInst::Cmov {
             cond:  Cond::Be,
             width: Width::B64,

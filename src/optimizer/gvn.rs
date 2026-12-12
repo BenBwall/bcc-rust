@@ -88,6 +88,7 @@ use crate::{
         GlobalId,
         Inst,
         InstData,
+        InstFlags,
         IntCC,
         Opcode,
         StackSlot,
@@ -288,9 +289,10 @@ enum Key {
         args: [Value; 2],
     },
     FloatCompare {
-        cond: FloatCC,
-        ty:   Type,
-        args: [Value; 2],
+        cond:  FloatCC,
+        flags: InstFlags,
+        ty:    Type,
+        args:  [Value; 2],
     },
     Select {
         ty:   Type,
@@ -371,6 +373,7 @@ fn key(draft: &Draft<'_, '_>, inst: Inst) -> Option<Key> {
         },
         | InstData::FloatCompare {
             cond,
+            flags,
             ty,
             args: [a, b],
         } => {
@@ -378,12 +381,14 @@ fn key(draft: &Draft<'_, '_>, inst: Inst) -> Option<Key> {
             if b < a {
                 Key::FloatCompare {
                     cond: swapped_float(cond),
+                    flags,
                     ty,
                     args: [b, a],
                 }
             } else {
                 Key::FloatCompare {
                     cond,
+                    flags,
                     ty,
                     args: [a, b],
                 }

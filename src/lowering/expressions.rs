@@ -2022,7 +2022,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 // pp. 445-447; PDF pp. 457-459.
                 let a = self.value(left, source)?;
                 let b = self.value(right, source)?;
-                let truth = self.fcmp(float_comparison(cc), a, b);
+                let truth = self.operator_fcmp(float_comparison(cc), a, b);
                 return Ok(Item {
                     operand: Operand::Truth(truth),
                     ty,

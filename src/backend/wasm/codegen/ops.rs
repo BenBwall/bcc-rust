@@ -59,7 +59,9 @@ impl Codegen<'_, '_, '_, '_, '_> {
                 self.int_compare(cond, ty, args);
                 self.store_result(result);
             },
-            | InstData::FloatCompare { cond, ty, args } => {
+            // WebAssembly has no exception flags, so a signaling comparison
+            // is the quiet one.
+            | InstData::FloatCompare { cond, ty, args, .. } => {
                 self.float_compare(cond, ty, args);
                 self.store_result(result);
             },

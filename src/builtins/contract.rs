@@ -645,8 +645,9 @@ pub(crate) enum FloatCompare {
     LessEqual,
     LessGreater,
     Unordered,
-    /// Equality; C23 has it raise "invalid" for any NaN operand, which bcc
-    /// does not model (the value is exact).
+    /// Equality; C23 has it raise "invalid" for any NaN operand, which a
+    /// signaling comparison does where the unit's relational operators
+    /// signal (`InstFlags::SIGNALING`).
     EqualSignaling,
 }
 

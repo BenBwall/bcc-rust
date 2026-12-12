@@ -8,11 +8,13 @@
 //! the function's read-only constants.
 //!
 //! `ucomiss`/`ucomisd` set ZF, PF and CF, and an unordered pair (a NaN
-//! operand) sets all three (Intel SDM Vol. 2, UCOMISD). Each IR condition
-//! therefore maps to a flag test that is false (ordered conditions) or true
-//! (unordered ones) when all three are set: `ogt` is `a` (CF=0 and ZF=0),
-//! `oge` is `ae`, `ult` is `b`, `ule` is `be`, `one` is `ne`, `ueq` is `e`,
-//! `ord` is `np` and `uno` is `p`, with the operands swapped for `olt`,
+//! operand) sets all three (Intel SDM Vol. 2, UCOMISD). A signaling `fcmp`
+//! uses `comiss`/`comisd` instead, which set the flags the same way and
+//! also raise the invalid exception for a quiet NaN, at the same cost. Each IR
+//! condition therefore maps to a flag test that is false (ordered conditions)
+//! or true (unordered ones) when all three are set: `ogt` is `a` (CF=0 and
+//! ZF=0), `oge` is `ae`, `ult` is `b`, `ule` is `be`, `one` is `ne`, `ueq` is
+//! `e`, `ord` is `np` and `uno` is `p`, with the operands swapped for `olt`,
 //! `ole`, `ugt` and `uge`. Only `oeq` (ZF=1 and PF=0) and `une` (ZF=0 or
 //! PF=1) need two flags, combined with a byte `and` or `or`.
 //!
@@ -138,14 +140,23 @@ impl Selector<'_, '_, '_> {
         });
     }
 
-    /// `fcmp`: a canonical `i1` from the flags of `ucomis*`.
-    pub(super) fn float_compare(&mut self, cond: FloatCC, ty: Type, dst: Reg, [a, b]: [Value; 2]) {
+    /// `fcmp`: a canonical `i1` from the flags of `ucomis*`, or of
+    /// `comis*` for a signaling comparison, which sets them the same way.
+    pub(super) fn float_compare(
+        &mut self,
+        cond: FloatCC,
+        signaling: bool,
+        ty: Type,
+        dst: Reg,
+        [a, b]: [Value; 2],
+    ) {
         let a = self.reg(a);
         let b = self.reg(b);
         let (swapped, test) = float_test(cond);
         let (lhs, rhs) = if swapped { (b, a) } else { (a, b) };
         self.emit(MInst::Ucomi {
             width: float_width(ty),
+            signaling,
             lhs,
             rhs,
         });
@@ -433,9 +444,10 @@ impl Selector<'_, '_, '_> {
             imm: i64::MIN,
         });
         self.emit(MInst::Ucomi {
-            width: float,
-            lhs:   x,
-            rhs:   limit,
+            width:     float,
+            signaling: false,
+            lhs:       x,
+            rhs:       limit,
         });
         self.emit(MInst::Cmov {
             cond:  Cond::Ae,

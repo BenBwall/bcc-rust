@@ -281,7 +281,7 @@ impl<'a, 's> Hoisting<'a, 's> {
         // raises exceptions the program did not.
         if draft.inst_constant(inst).is_none()
             && (!is_speculatable(draft, draft.inst(inst))
-                || draft.keeps_floating_environment(draft.inst(inst)))
+                || draft.raises_where_moved(draft.inst(inst)))
         {
             return false;
         }

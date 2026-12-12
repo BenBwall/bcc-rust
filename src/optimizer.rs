@@ -231,7 +231,7 @@ pub(crate) fn fold_constant_branches(module: &mut Module<'_>, func: FuncId, scra
         return;
     };
     let mut draft = Draft::lift(&body, scratch);
-    draft.keep_floating_environment(module.floating_environment_access());
+    draft.adopt_floating_rules(module);
     let mut report = OptimizationReport::new(None);
     let mut changed = false;
     for _ in 0..MAX_ROUNDS {
@@ -277,7 +277,7 @@ fn optimize_function(
         return;
     };
     let mut draft = Draft::lift(&body, scratch);
-    draft.keep_floating_environment(module.floating_environment_access());
+    draft.adopt_floating_rules(module);
     let mut state = Materialized {
         installed: false,
         stale:     options.drop_assumptions && drop_assumptions(&mut draft),

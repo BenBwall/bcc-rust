@@ -842,20 +842,42 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
             | InstData::IntCompare {
                 cond, args: [a, b], ..
             } => api.icmp(int_condition(cond), self.value(a)?, self.value(b)?),
-            // A quiet comparison, as without the option: it raises the
-            // invalid exception for a signaling NaN only.
+            // Under `-fsignaling-nans`, the comparison keeps its exceptions:
+            // a quiet one raises the invalid exception for a signaling NaN
+            // only, a signaling one for a quiet NaN too. Elsewhere, while
+            // traps are kept, a signaling comparison is LLVM's
+            // `constrained.fcmps` with `fpexcept.maytrap`, which x86 selects
+            // as `comisd` or `fcomi`. LLVM then neither speculates it nor
+            // keeps it when unused or decided by constants, as GCC does
+            // under `-ftrapping-math`, and the function's other operations
+            // stay ordinary ones, optimized as before: the function is not
+            // `strictfp`, which only orders constrained operations among
+            // themselves (`LangRef`, "Constrained Floating-Point
+            // Intrinsics"). A quiet comparison is a plain `fcmp`, which LLVM
+            // takes to raise nothing.
             | InstData::FloatCompare {
-                cond, args: [a, b], ..
-            } if self.strict(&[self.body.value_type(a)]) => {
+                cond,
+                flags,
+                args: [a, b],
+                ..
+            } if self.strict(&[self.body.value_type(a)])
+                || flags.contains(InstFlags::SIGNALING)
+                    && self.emitter.module.signaling_compares_trap()
+                    && self.body.value_type(a) != Type::BF16 =>
+            {
                 let operand = api.ty(self.body.value_type(a));
                 let (a, b) = (self.value(a)?, self.value(b)?);
                 let predicate = api.metadata_string(float_condition_name(cond));
-                let behavior = api.metadata_string("fpexcept.strict");
-                self.intrinsic(
-                    "llvm.experimental.constrained.fcmp",
-                    &[a, b, predicate, behavior],
-                    &[operand],
-                )
+                let (name, behavior) =
+                    match (flags.contains(InstFlags::SIGNALING), self.emitter.strict) {
+                        | (false, _) => ("llvm.experimental.constrained.fcmp", "fpexcept.strict"),
+                        | (true, true) =>
+                            ("llvm.experimental.constrained.fcmps", "fpexcept.strict"),
+                        | (true, false) =>
+                            ("llvm.experimental.constrained.fcmps", "fpexcept.maytrap"),
+                    };
+                let behavior = api.metadata_string(behavior);
+                self.intrinsic(name, &[a, b, predicate, behavior], &[operand])
             },
             | InstData::FloatCompare {
                 cond, args: [a, b], ..

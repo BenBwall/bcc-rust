@@ -329,3 +329,68 @@ block0(v0: f32, v1: f32):
 ";
     assert_passes(&[Pass::SimplifyCfg], input, expected);
 }
+
+/// A signaling comparison raises the invalid exception for a NaN, so no
+/// arm evaluates one the program skipped, unless the branch condition is a
+/// signaling comparison of its operands other than constant numbers, which
+/// has already raised it. A quiet one moves freely.
+#[test]
+fn signaling_comparisons_move_only_under_a_covering_guard() {
+    let skipped = "function @f(f64, f64, i1) -> i1 external {
+block0(v0: f64, v1: f64, v2: i1):
+    brif v2, block1, block2(v2)
+block1:
+    v3 = fcmp.f64 signaling olt v0, v1
+    jump block2(v3)
+block2(v4: i1):
+    return v4
+}
+";
+    assert_pass_leaves(Pass::SimplifyCfg, skipped);
+    let quiet = skipped.replace("signaling ", "");
+    let (out, _) = optimize_text(&quiet, &only(&[Pass::SimplifyCfg]));
+    assert!(!out.contains("brif"), "{out}");
+    let covered = "function @f(f64, f64) -> i1 external {
+block0(v0: f64, v1: f64):
+    v2 = fcmp.f64 signaling ogt v0, v1
+    brif v2, block1, block2(v2)
+block1:
+    v3 = fcmp.f64 signaling olt v1, v0
+    jump block2(v3)
+block2(v4: i1):
+    return v4
+}
+";
+    let (out, _) = optimize_text(covered, &only(&[Pass::SimplifyCfg]));
+    assert!(!out.contains("brif"), "{out}");
+    // `x > 1.0` covers `x < 2.0`, whose other operand is a number.
+    let numbers = "function @f(f64) -> i1 external {
+block0(v0: f64):
+    v1 = fconst.f64 0x3FF0000000000000
+    v2 = fconst.f64 0x4000000000000000
+    v3 = fcmp.f64 signaling ogt v0, v1
+    brif v3, block1, block2(v3)
+block1:
+    v4 = fcmp.f64 signaling olt v0, v2
+    jump block2(v4)
+block2(v5: i1):
+    return v5
+}
+";
+    let (out, _) = optimize_text(numbers, &only(&[Pass::SimplifyCfg]));
+    assert!(!out.contains("brif"), "{out}");
+    // A quiet guard, or one that leaves an operand out, covers nothing.
+    for uncovered in [
+        covered.replace("v2 = fcmp.f64 signaling ogt", "v2 = fcmp.f64 ogt"),
+        covered
+            .replace("(f64, f64)", "(f64, f64, f64)")
+            .replace(
+                "block0(v0: f64, v1: f64)",
+                "block0(v0: f64, v1: f64, v5: f64)",
+            )
+            .replace("olt v1, v0", "olt v5, v0"),
+        numbers.replace("0x4000000000000000", "0x7FF8000000000000"),
+    ] {
+        assert_pass_leaves(Pass::SimplifyCfg, &uncovered);
+    }
+}
