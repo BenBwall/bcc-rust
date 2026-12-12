@@ -52,16 +52,55 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
         self.unit.sema.types.hardbool(ty)
     }
 
+    /// The value of the hardbool object of type `ty` at `place`, read and
+    /// converted to `to` by [`Self::convert_from_hardbool`].
+    pub(super) fn read_hardbool(
+        &mut self,
+        place: Place,
+        ty: TypeId,
+        to: TypeId,
+        source: SourceVectors,
+    ) -> Result<Item, LoweringError> {
+        let truth = self.read_hardbool_truth(place, ty, source)?;
+        self.convert_value(truth, to, source)
+    }
+
+    /// [`Self::hardbool_truth`] of the hardbool object of type `ty` at
+    /// `place`, for a reader with no `_Bool` type to convert to.
+    pub(super) fn read_hardbool_truth(
+        &mut self,
+        place: Place,
+        ty: TypeId,
+        source: SourceVectors,
+    ) -> Result<Item, LoweringError> {
+        let pattern = self.unit.sema.types.non_atomic(ty).unqualified();
+        let raw = self.read(place, ty, pattern, source)?;
+        self.hardbool_truth(raw, Some(place), source)
+    }
+
     /// `item`, a pattern of the hardbool type `item.ty` read from `place`
-    /// or computed, converted to `to`: checked to be one of the type's two
-    /// patterns, which traps otherwise, and taken as `_Bool`'s `true` when
-    /// it is the true one. A bit-field place compares the patterns cut to
-    /// its width.
+    /// or computed, converted to `to` through [`Self::hardbool_truth`].
     pub(super) fn convert_from_hardbool(
         &mut self,
         item: Item,
         place: Option<Place>,
         to: TypeId,
+        source: SourceVectors,
+    ) -> Result<Item, LoweringError> {
+        let truth = self.hardbool_truth(item, place, source)?;
+        self.convert_value(truth, to, source)
+    }
+
+    /// The truth of `item`, a pattern of the hardbool type `item.ty` read
+    /// from `place` or computed: checked to be one of the type's two
+    /// patterns, which traps otherwise, and true when it is the true one.
+    /// A bit-field place compares the patterns cut to its width. The result
+    /// is a truth operand of the hardbool type, which every conversion
+    /// takes as `_Bool`'s value.
+    pub(super) fn hardbool_truth(
+        &mut self,
+        item: Item,
+        place: Option<Place>,
         source: SourceVectors,
     ) -> Result<Item, LoweringError> {
         let patterns = self.hardbool(item.ty).ok_or_else(|| {
@@ -72,31 +111,26 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
             | _ => patterns,
         };
         let value = self.value(item, source)?;
-        let ty = self.draft.value_type(value);
         // A pattern this function selected is valid: its truth is the
         // selection's, and no check is needed.
-        if let Some(&condition) = self.hardbool_selects.get(&value) {
-            let truth = Item {
-                operand: Operand::Truth(condition),
-                ty:      item.ty,
-            };
-            return self.convert_value(truth, to, source);
-        }
-        let true_value = self.iconst(ty, patterns.true_value);
-        let false_value = self.iconst(ty, patterns.false_value);
-        let truth = self.icmp(IntCC::Eq, value, true_value);
-        let falsity = self.icmp(IntCC::Eq, value, false_value);
-        let valid = self.binary_inst(Opcode::Or, InstFlags::empty(), truth, falsity);
-        let one = self.iconst(Type::I1, 1);
-        let invalid = self.binary_inst(Opcode::Xor, InstFlags::empty(), valid, one);
-        self.trap_if(invalid);
-        // The truth converts on as from `_Bool`: `convert_value` takes a
-        // truth operand as it is, whatever its type.
-        let truth = Item {
+        let truth = if let Some(&condition) = self.hardbool_selects.get(&value) {
+            condition
+        } else {
+            let ty = self.draft.value_type(value);
+            let true_value = self.iconst(ty, patterns.true_value);
+            let false_value = self.iconst(ty, patterns.false_value);
+            let truth = self.icmp(IntCC::Eq, value, true_value);
+            let falsity = self.icmp(IntCC::Eq, value, false_value);
+            let valid = self.binary_inst(Opcode::Or, InstFlags::empty(), truth, falsity);
+            let one = self.iconst(Type::I1, 1);
+            let invalid = self.binary_inst(Opcode::Xor, InstFlags::empty(), valid, one);
+            self.trap_if(invalid);
+            truth
+        };
+        Ok(Item {
             operand: Operand::Truth(truth),
             ty:      item.ty,
-        };
-        self.convert_value(truth, to, source)
+        })
     }
 
     /// `item` converted to the hardbool type `to`: the true pattern when

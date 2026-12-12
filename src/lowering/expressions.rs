@@ -867,7 +867,15 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 } else if rvalue {
                     // A member of a structure rvalue is not an lvalue
                     // (§6.5.2.3p3), so it is read at once.
-                    let item = self.read(place, access_ty, info.ty.unqualified(), source)?;
+                    // GNU: a hardbool bit-field's cut pattern is checked
+                    // here, where its width is known (`hardbool.rs`).
+                    let item = if self.hardbool(access_ty).is_some()
+                        && matches!(place, Place::BitField(..))
+                    {
+                        self.read_hardbool_truth(place, access_ty, source)?
+                    } else {
+                        self.read(place, access_ty, info.ty.unqualified(), source)?
+                    };
                     self.operands.push(item);
                 } else {
                     self.push_item(Operand::Place(place), access_ty);
@@ -1075,16 +1083,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                         if self.hardbool(item.ty).is_some()
                             && self.hardbool(conversion.ty).is_none()
                         {
-                            let types = &self.unit.sema.types;
-                            let pattern = types.non_atomic(item.ty).unqualified();
-                            let raw = self.read(place, item.ty, pattern, source)?;
-                            let read = self.convert_from_hardbool(
-                                raw,
-                                Some(place),
-                                conversion.ty,
-                                source,
-                            )?;
-                            item = read;
+                            item = self.read_hardbool(place, item.ty, conversion.ty, source)?;
                             continue;
                         }
                         let read = self.read(place, item.ty, conversion.ty, source)?;
@@ -1515,14 +1514,13 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         {
             return self.decimal_truth(value, format, source);
         }
-        // GNU: a hardbool value is true when it is the true pattern; its
-        // check happened where it was read (`hardbool.rs`).
-        if let Some(patterns) = self.hardbool(item.ty)
-            && let Operand::Value(value) = item.operand
+        // GNU: a hardbool pattern is true when it is the true one, and
+        // checked (`hardbool.rs`).
+        if self.hardbool(item.ty).is_some()
+            && let Operand::Value(_) = item.operand
+            && let Operand::Truth(truth) = self.hardbool_truth(item, None, source)?.operand
         {
-            let ty = self.draft.value_type(value);
-            let true_value = self.iconst(ty, patterns.true_value);
-            return Ok(self.icmp(IntCC::Eq, value, true_value));
+            return Ok(truth);
         }
         let value = match item.operand {
             | Operand::Truth(truth) => return Ok(truth),

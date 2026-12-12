@@ -105,6 +105,8 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             },
             | (TypeKind::Array(..), _) =>
                 return Err(LoweringError::missing("an array has no address", source)),
+            // GNU: a hardbool object's pattern is checked (`hardbool.rs`).
+            | _ if self.hardbool(ty).is_some() => self.read_hardbool_truth(place, ty, source)?,
             | _ => self.read(place, ty, value_ty, source)?,
         };
         let item = match to {

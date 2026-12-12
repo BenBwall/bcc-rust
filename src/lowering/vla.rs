@@ -140,9 +140,15 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         let mut item = self.pop();
         let bound = self.unit.sema.runtime_bounds[index];
         let source = bound.expression.source_vectors;
-        if let super::Operand::Place(place) = item.operand {
-            item = self.read(place, item.ty, item.ty, source)?;
-        }
+        // GNU: a hardbool bound is its checked truth (`hardbool.rs`).
+        item = match item.operand {
+            | super::Operand::Place(place) if self.hardbool(item.ty).is_some() =>
+                self.read_hardbool_truth(place, item.ty, source)?,
+            | super::Operand::Place(place) => self.read(place, item.ty, item.ty, source)?,
+            | super::Operand::Value(_) if self.hardbool(item.ty).is_some() =>
+                self.hardbool_truth(item, None, source)?,
+            | _ => item,
+        };
         let signed = self.repr(bound.ty, source)?.signed();
         let (bits, converted_signed) = self
             .unit
