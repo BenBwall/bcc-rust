@@ -271,10 +271,13 @@ impl Machine<'_, '_, '_> {
                 ty,
                 args: [a, b],
             } => int_compare(cond, ty, self.value(a), self.value(b)),
+            // A signaling comparison computes the same result; the
+            // interpreter keeps no exception flags.
             | InstData::FloatCompare {
                 cond,
                 ty,
                 args: [a, b],
+                ..
             } => float_compare(cond, ty, self.value(a), self.value(b)),
             | InstData::Select {
                 args: [cond, a, b], ..

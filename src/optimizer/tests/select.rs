@@ -329,3 +329,124 @@ block0(v0: f32, v1: f32):
 ";
     assert_passes(&[Pass::SimplifyCfg], input, expected);
 }
+
+/// A signaling comparison raises the invalid exception for a NaN, so no
+/// arm evaluates one the program skipped, unless the branch condition is a
+/// signaling comparison of its operands other than constant numbers, which
+/// has already raised it. A quiet one moves freely.
+#[test]
+fn signaling_comparisons_move_only_under_a_covering_guard() {
+    let skipped = "function @f(f64, f64, i1) -> i1 external {
+block0(v0: f64, v1: f64, v2: i1):
+    brif v2, block1, block2(v2)
+block1:
+    v3 = fcmp.f64 signaling olt v0, v1
+    jump block2(v3)
+block2(v4: i1):
+    return v4
+}
+";
+    assert_pass_leaves(Pass::SimplifyCfg, skipped);
+    let quiet = skipped.replace("signaling ", "");
+    let (out, _) = optimize_text(&quiet, &only(&[Pass::SimplifyCfg]));
+    assert!(!out.contains("brif"), "{out}");
+    let covered = "function @f(f64, f64) -> i1 external {
+block0(v0: f64, v1: f64):
+    v2 = fcmp.f64 signaling ogt v0, v1
+    brif v2, block1, block2(v2)
+block1:
+    v3 = fcmp.f64 signaling olt v1, v0
+    jump block2(v3)
+block2(v4: i1):
+    return v4
+}
+";
+    let (out, _) = optimize_text(covered, &only(&[Pass::SimplifyCfg]));
+    assert!(!out.contains("brif"), "{out}");
+    // `x > 1.0` covers `x < 2.0`, whose other operand is a number.
+    let numbers = "function @f(f64) -> i1 external {
+block0(v0: f64):
+    v1 = fconst.f64 0x3FF0000000000000
+    v2 = fconst.f64 0x4000000000000000
+    v3 = fcmp.f64 signaling ogt v0, v1
+    brif v3, block1, block2(v3)
+block1:
+    v4 = fcmp.f64 signaling olt v0, v2
+    jump block2(v4)
+block2(v5: i1):
+    return v5
+}
+";
+    let (out, _) = optimize_text(numbers, &only(&[Pass::SimplifyCfg]));
+    assert!(!out.contains("brif"), "{out}");
+    // A quiet guard, or one that leaves an operand out, covers nothing.
+    for uncovered in [
+        covered.replace("v2 = fcmp.f64 signaling ogt", "v2 = fcmp.f64 ogt"),
+        covered
+            .replace("(f64, f64)", "(f64, f64, f64)")
+            .replace(
+                "block0(v0: f64, v1: f64)",
+                "block0(v0: f64, v1: f64, v5: f64)",
+            )
+            .replace("olt v1, v0", "olt v5, v0"),
+        numbers.replace("0x4000000000000000", "0x7FF8000000000000"),
+    ] {
+        assert_pass_leaves(Pass::SimplifyCfg, &uncovered);
+    }
+}
+
+/// The guard covers a speculated signaling comparison only from the same
+/// block with no call, inline assembly or other effect after it: a call to
+/// `feclearexcept` between them would see an exception the program raised
+/// before it as one raised after. Loads and stores do not touch the flags.
+#[test]
+fn a_guard_covers_no_comparison_past_a_floating_barrier() {
+    let base = "function @clear() external
+
+function @f(f64, ptr) -> i1 external {
+block0(v0: f64, v1: ptr):
+    v2 = fconst.f64 0x4000000000000000
+    v3 = fconst.f64 0x0000000000000000
+    v4 = fcmp.f64 signaling olt v0, v2
+    BARRIER
+    brif v4, block1, block2(v4)
+block1:
+    v5 = fcmp.f64 signaling ogt v0, v3
+    jump block2(v5)
+block2(v6: i1):
+    return v6
+}
+";
+    for barrier in ["call @clear()", "asm sideeffect \"\" ()"] {
+        assert_pass_leaves(Pass::SimplifyCfg, &base.replace("BARRIER", barrier));
+    }
+    let stored = base
+        .replace("BARRIER", "store.i32 volatile v3, v1, align 4")
+        .replace(
+            "store.i32 volatile v3",
+            "v7 = iconst.i32 1\n    store.i32 volatile v7",
+        );
+    let (out, _) = optimize_text(&stored, &only(&[Pass::SimplifyCfg]));
+    assert!(!out.contains("brif"), "{out}");
+    // Nor does a guard computed in an earlier block, with the barrier in
+    // the block that branches.
+    let earlier = "function @clear() external
+
+function @f(f64) -> i1 external {
+block0(v0: f64):
+    v1 = fconst.f64 0x4000000000000000
+    v2 = fcmp.f64 signaling olt v0, v1
+    jump block1
+block1:
+    call @clear()
+    brif v2, block2, block3(v2)
+block2:
+    v3 = fcmp.f64 signaling ogt v0, v1
+    jump block3(v3)
+block3(v4: i1):
+    return v4
+}
+";
+    let (out, _) = optimize_text(earlier, &only(&[Pass::SimplifyCfg]));
+    assert!(out.contains("brif"), "{out}");
+}

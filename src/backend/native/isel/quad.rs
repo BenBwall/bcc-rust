@@ -12,6 +12,17 @@
 //! `__lttf2` and `__letf2` positive and `__gttf2` and `__getf2` negative, so
 //! the unordered conditions are the negated ordered ones of the opposite
 //! routine, and `ueq` and `one` combine `__eqtf2` with `__unordtf2`.
+//! `__lttf2`, `__letf2`, `__gttf2` and `__getf2` raise the invalid exception
+//! for any NaN, which is what a signaling comparison asks, and `__eqtf2`,
+//! `__netf2` and `__unordtf2` only for a signaling one. So a signaling
+//! equality asks `__letf2` instead, which returns zero exactly when its
+//! operands are equal, and a signaling `ord` or `uno` also calls `__letf2`
+//! for its exception. A quiet ordering condition still calls its ordering
+//! routine, as LLVM's code does: the comparison macros that need it quiet
+//! replace a NaN operand by zero first (`lowering/builtins/floating.rs`).
+//! Reference: libgcc `soft-fp` (`FP_CMP_Q` with `ex` 2 in `letf2.c`,
+//! `FP_CMP_EQ_Q` and `FP_CMP_UNORD_Q` with `ex` 1 in `eqtf2.c` and
+//! `unordtf2.c`).
 //! Reference: GCC Internals, "Routines for floating point emulation"
 //! (`__unordtf2`, `__eqtf2` … and their return values).
 //!
@@ -234,8 +245,14 @@ impl Selector<'_, '_, '_> {
     }
 
     /// `fcmp` of `f128` values through the comparison routines.
-    pub(super) fn quad_compare(&mut self, cond: FloatCC, dst: Reg, [a, b]: [Value; 2]) {
-        let (first, second) = match cond {
+    pub(super) fn quad_compare(
+        &mut self,
+        cond: FloatCC,
+        signaling: bool,
+        dst: Reg,
+        [a, b]: [Value; 2],
+    ) {
+        let (mut first, second) = match cond {
             | FloatCC::Oeq => (("__eqtf2", Cond::E), None),
             | FloatCC::Une => (("__netf2", Cond::Ne), None),
             | FloatCC::Olt => (("__lttf2", Cond::L), None),
@@ -251,6 +268,15 @@ impl Selector<'_, '_, '_> {
             | FloatCC::Ueq => (("__eqtf2", Cond::E), Some((AluOp::Or, Cond::Ne))),
             | FloatCC::One => (("__eqtf2", Cond::Ne), Some((AluOp::And, Cond::E))),
         };
+        if signaling {
+            match first.0 {
+                | "__eqtf2" | "__netf2" => first.0 = "__letf2",
+                | "__unordtf2" => {
+                    _ = self.quad_test("__letf2", Cond::E, a, b);
+                },
+                | _ => {},
+            }
+        }
         let byte = self.quad_test(first.0, first.1, a, b);
         if let Some((op, cond)) = second {
             let other = self.quad_test("__unordtf2", cond, a, b);

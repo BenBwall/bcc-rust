@@ -144,6 +144,38 @@ fn plan_examples_round_trip_and_verify() {
     assert_eq!(verify_text(PLAN_EXAMPLES), Vec::<String>::new());
 }
 
+/// A signaling `fcmp` prints, parses and verifies with its flag, which no
+/// other instruction may carry.
+#[test]
+fn signaling_comparisons_round_trip_and_only_fcmp_signals() {
+    let text = "\
+function @f(f64, f64) -> i1 external {
+block0(v0: f64, v1: f64):
+    v2 = fcmp.f64 signaling olt v0, v1
+    v3 = fcmp.f64 uno v0, v1
+    v4 = or.i1 v2, v3
+    return v4
+}
+";
+    assert_round_trip(text);
+    assert_eq!(verify_text(text), Vec::<String>::new());
+    let arena = Bump::new();
+    let module = parse_module(&arena, text).unwrap();
+    let (_, function) = module.functions().next().unwrap();
+    let body = function.body.as_ref().unwrap();
+    let flags: Vec<_> = (0..body.inst_count())
+        .map(|index| body.inst(Inst::new(index)).flags())
+        .collect();
+    assert_eq!(flags[0], InstFlags::SIGNALING);
+    assert_eq!(flags[1], InstFlags::empty());
+    let wrong = text.replace("or.i1 v2", "or.i1 signaling v2");
+    let errors = verify_text(&wrong);
+    assert!(
+        errors.iter().any(|error| error.contains("signaling")),
+        "{errors:?}"
+    );
+}
+
 #[test]
 fn every_form_round_trips_and_verifies() {
     assert_round_trip(EVERY_FORM);

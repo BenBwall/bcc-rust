@@ -205,7 +205,7 @@ iadd isub imul sdiv udiv srem urem          flags: nsw nuw exact
 and or xor shl lshr ashr
 fadd fsub fmul fdiv frem fneg
 icmp <eq|ne|slt|sle|sgt|sge|ult|ule|ugt|uge>  → i1
-fcmp <oeq|one|olt|ole|ogt|oge|ord|ueq|une|ult|ule|ugt|uge|uno>  → i1
+fcmp <oeq|one|olt|ole|ogt|oge|ord|ueq|une|ult|ule|ugt|uge|uno>  → i1   flags: signaling
 select cond, a, b
 freeze v
 is_constant v                                 → i1   (GCC constant query)
@@ -1276,7 +1276,9 @@ conventions, such as the opposite target ABI or `vectorcall`, are refused.
 Floating point and bit-fields are lowered as well. `float`, `double` and
 `long double` become `f32`, `f64` and, on the x86 GNU targets, `f80` (`long
 double` is `f64` on MSVC); arithmetic is `fadd`/`fsub`/`fmul`/`fdiv`/`fneg`,
-comparisons are ordered `fcmp`s except `!=`, which is `une`, and conversions are
+comparisons are ordered `fcmp`s except `!=`, which is `une` (`<`, `<=`, `>` and
+`>=` signaling ones under the GCC identity; see
+[Signaling floating comparisons](#signaling-floating-comparisons-2026-12-12)), and conversions are
 `sitofp`/`uitofp`/`fptosi`/`fptoui`/`fpext`/`fptrunc` (a value converts to
 `_Bool` by comparing with zero). Floating constants and static initializers use
 sema's folded values, rounded to the destination format. Real and complex
@@ -1487,9 +1489,13 @@ its inverse, `fcmp uge`, `true`: the callee must be an external function
 of that name and type that the module does not define and that
 `-fno-builtin` or `-ffreestanding` does not hand to the program (C99
 §7.12.7.2; `fabs (-0)` is +0 and `fabs (NaN)` a NaN, annex F.9.4.2). The
-floating rules remove comparisons and with them the invalid exception of an
-ordered comparison of a NaN, which the IR does not model; they do not apply
-in a module whose floating environment is observable (below).
+floating rules remove comparisons and with them the invalid exception a
+signaling comparison raises for a NaN, as GCC's folds do without
+`FENV_ACCESS`; a comparison that replaces two is signaling if either was,
+and the inverse of a signaling one is signaling (see
+[Signaling floating comparisons](#signaling-floating-comparisons-2026-12-12)).
+They do not apply in a module whose floating environment is observable
+(below).
 
 **The floating environment.** `Module::floating_environment_access` says
 that the program may read the floating exception flags or run under another
@@ -1508,11 +1514,15 @@ skipped comparison, `licm` does not hoist one out of a loop that may not
 run, `gvn` does not merge two equal ones (the rounding mode may change
 between them), `dce` does not remove an unused one, and no query operand of
 floating type is answered late. `fneg`, `bitcast`, loads, stores and selects
-only move bits and are free. The IR's `fcmp` does not say whether the source
-wrote `<` (invalid for a quiet NaN too, C99 §7.12.14) or `isless` (only for a
-signaling one), so no rule is kept for the quiet form. Only the bcc
-optimizer honors the record: LLVM's own optimizer (`--llvm-opt`) is told
-only about `-fsignaling-nans`, by `strictfp` and constrained intrinsics.
+only move bits and are free. A quiet comparison (`isless`) is pinned like a
+signaling one (`<`), though it raises nothing for a quiet NaN. The LLVM back
+end honors the record too: in such a module its functions are `strictfp` and
+their floating operations LLVM's constrained intrinsics with
+`fpexcept.strict` (`backend/llvm/function.rs`, `strict`), as Clang's under
+the pragma, so LLVM's code generator and optimizer (`--llvm-opt`) keep them
+as well. A module with a `bf16` value keeps ordinary operations, since LLVM
+23 miscompiles `bf16` conversions in a `strictfp` function; its comparisons
+are still strict constrained ones, which LLVM keeps without `strictfp`.
 
 `simplify-cfg` threads an edge that passes a constant to an empty block
 branching on that parameter straight to the chosen successor, unless the block
@@ -1525,7 +1535,11 @@ Constants and addresses cost zero. It refuses loads, stores, calls, division,
 remainder and other potentially trapping or expensive instructions. A
 floating comparison counts as cheap, except in a module whose floating
 environment is observable, where evaluating it on a path that did not would
-raise the invalid exception for a NaN. Moved
+raise the invalid exception for a NaN, and except a signaling comparison
+while traps are kept (`Draft::raises_where_moved`), unless the branch
+condition is a signaling comparison of its operands (constant numbers
+aside) in the same block with no call or other effect after it, which has
+already raised the exception for a NaN (`Draft::signals_for`). Moved
 instructions lose `nsw`, `nuw`, `exact` and `inbounds`, because the original
 path's facts no longer guard them. Each differing join argument consumes one
 rewrite; a partial bisect run retains the branch and the unconverted arguments.
@@ -4969,3 +4983,127 @@ types") is lowered as the integer pattern of its compatible integer type
   as after a store of a selected pattern. `--emit=ir --opt=bcc` keeps the
   trap of a function that reads a hardbool object through a pointer
   (`tests/integration/hardbool.rs`).
+
+## Signaling floating comparisons (2026-12-12)
+
+IEC 60559 has two kinds of comparison: a signaling one raises the invalid
+exception for any NaN operand, a quiet one only for a signaling NaN. C's
+relational operators `<`, `<=`, `>` and `>=` are the signaling ones, and
+`==`, `!=` and the comparison macros (`isless`, `isgreater`, …,
+`isunordered`) the quiet ones (C99 §7.12.14p1, p. 240; §F.3p1, p. 446;
+IEEE 754-2008 §5.11). An `fcmp` with the `signaling` flag
+(`InstFlags::SIGNALING`, `fcmp.f64 signaling olt v0, v1`) is a signaling
+comparison; its result is the same as the quiet one's.
+
+**Who signals.** Lowering (`FunctionLowerer::operator_fcmp`) sets the flag on
+a relational operator's comparison, of a scalar or a GNU vector lane, where
+`Unit::signaling_compares` (`lowering/module_items.rs`) holds:
+
+- under the GCC identity always, as GCC compiles `<` to `comiss`/`comisd`,
+  x87 `fcomip` or `__lttf2` at every level, also under `-fno-trapping-math`
+  and `-ffast-math`, and `==`, `!=` and the macros to `ucomis*`, `fucomip`,
+  `__eqtf2` and `__unordtf2` (GCC 13.3 at `-O0` and `-O2` on `float`,
+  `double`, `long double`, `__float128` and `_Float16`, which it compares in
+  `float`). C23's `iseqsig` is a signaling `oeq` there too;
+- under the Clang identity (the default), clang-cl, MSVC and TCC only in a
+  module whose floating environment is observable (`#pragma STDC FENV_ACCESS
+  ON`, `-ftrapping-math` given, `-fsignaling-nans`), where Clang's strict
+  exception behavior emits `llvm.experimental.constrained.fcmps` for `<`.
+  Elsewhere Clang emits a plain, quiet `fcmp`, and so does bcc.
+
+A comparison folded at translation time (a static initializer, a constant
+expression, a comparison semantic analysis decides) raises nothing, as in
+GCC and Clang. The decimal types compare through libgcc's routines, which
+keep their own environment, unchanged.
+
+**Optimizer.** Without `FENV_ACCESS`, the program cannot count on the flags
+(C99 §7.6.1p2), and GCC under its default `-ftrapping-math` treats an
+ordered comparison only as an operation that may trap: it removes an unused
+one, folds one with constant or NaN operands, merges two equal ones and
+combines `x < y || x > y` into one signaling `ltgt`, but runs none where the
+program did not. bcc's passes follow the same rule:
+
+- `dce` removes an unused signaling comparison, `combine` decides one from
+  constants, `gvn` merges two equal ones (the key includes the flag, so a
+  quiet and a signaling comparison stay apart), and `combine`'s pair rule
+  gives the comparison that replaces two the flag if either had it (both
+  ran); `!(x < y)` is a signaling `uge`.
+- `licm` does not hoist a signaling comparison out of a loop that may not
+  run it, and `simplify-cfg` neither forms a select nor merges a branch arm
+  (`FoldBranchToCommonDest`) that would evaluate one on a path that skipped
+  it (`Draft::raises_where_moved`), unless the branch condition is itself a
+  signaling comparison of each of its operands that is not a constant
+  number, computed in the branching block with no call, inline assembly,
+  intrinsic or other effect but a load or store after it, which has
+  already raised the exception for a NaN that nothing can have cleared
+  (`Draft::signals_for`; a `feclearexcept` between them would otherwise see
+  an exception raised after it that the program never raised): `x < y && x > y` still folds to `false` and
+  `x < y || x > y` to one signaling `one`, as in GCC, and
+  `x < 0.24 || x > 0.26` becomes a select, while `b && x < 1.0` keeps its
+  branch, as GCC's code does.
+- Under `-fno-trapping-math` or `-ffinite-math-only`
+  (`Module::signaling_compares_trap`), a signaling comparison moves freely,
+  as GCC's does, though the flag stays and the native back end still emits
+  `comisd`.
+- In a module whose floating environment is observable, every comparison
+  stays pinned as before ([The floating environment](#the-optimizer)).
+
+GCC goes further in two places bcc does not follow: it merges
+`isunordered (x, y) || x < y` into one quiet `ult` (the second comparison
+runs only for ordered operands, where it cannot raise), which bcc leaves as
+two comparisons and a branch, and GCC's dominator and value-range passes
+fold `x > +Inf` to `false` at `-O2`, losing the exception that its
+`torture/inf-compare-*` tests expect (they turn those passes off). bcc does
+not fold it. Without bcc's optimizer an unused relational comparison
+(`(void) (x < y)`) still runs, where GCC's front end drops it.
+
+**Back ends.**
+
+- *Native.* A signaling `fcmp` of `f32` or `f64` is `comiss`/`comisd`, which
+  sets ZF, PF and CF exactly as `ucomis*` does and costs the same (Intel SDM
+  Vol. 2, COMISD), and of `f80` `fcomip` instead of `fucomip` (FCOMI). For
+  `f128`, `__lttf2`, `__letf2`, `__gttf2` and `__getf2` already raise the
+  invalid exception for any NaN (libgcc `soft-fp`), so a signaling ordering
+  condition calls the same routine; a signaling `oeq`, `une`, `ueq` or `one`
+  calls `__letf2` where the quiet one calls `__eqtf2` or `__netf2` (both
+  return zero exactly for equal operands), and a signaling `ord` or `uno`
+  also calls `__letf2` for its exception. A quiet ordering condition of
+  `f128` still calls the ordering routine, as LLVM's code does; the
+  comparison macros replace a NaN operand by zero first
+  (`lowering/builtins/floating.rs`). compiler-rt's routines raise nothing.
+- *LLVM.* A plain `fcmp` is quiet, and LLVM takes it to raise nothing. A
+  signaling `fcmp` becomes `llvm.experimental.constrained.fcmps` with
+  `fpexcept.maytrap` while traps are kept: LLVM 23 selects `comisd` or
+  `fcompi` for it at every level, does not speculate it, and still removes
+  an unused one and folds one of constants, which is GCC's rule. The
+  function is not made `strictfp` and its other operations stay ordinary,
+  so the rest of the function optimizes as before (`select` of
+  `fcmps olt` still becomes `minss`); LangRef asks that every operation of a
+  function that uses a constrained intrinsic be constrained, which only
+  orders the constrained ones among themselves, and LLVM's verifier
+  accepts the mix. This is what Clang's `-ffp-exception-behavior=maytrap`
+  asks of the comparison, without making the whole function strict. In a
+  module whose floating environment is observable (`FENV_ACCESS ON`,
+  `-ftrapping-math` given, `-fsignaling-nans`; `strictfp` functions) it is
+  `constrained.fcmps` with `fpexcept.strict`, and a quiet one
+  `constrained.fcmp`, also under `-fno-trapping-math`: LLVM may then neither
+  remove nor move either, as bcc's optimizer does not, and the native back
+  end runs what it leaves. LLVM 23 computes a
+  binary128 `oeq`, `une`, `ueq`, `one`, `ord` or `uno` with libgcc's quiet
+  routines even for `constrained.fcmps`, so a signaling one is the `and` or
+  `or` of two ordering `fcmps`, which call the signaling ones (`oeq` is
+  `ole` and `oge`, `ord` is `ole` or `ogt`). Elsewhere, under
+  `-fno-trapping-math` or `-ffinite-math-only`, and for `bf16`, it is a
+  plain `fcmp`.
+- *Interpreter.* The flag changes nothing: the interpreter keeps no
+  exception flags and stops a program that calls `<fenv.h>`'s functions
+  by name.
+- *WebAssembly.* WebAssembly has no exception flags; the flag is ignored.
+
+The GCC tests `torture/inf-compare-1` to `-4` (and their `float` forms),
+`torture/pr52451`, `pr91323` and `pr93133` pass under the GCC identity on
+both back ends, with and without bcc's optimizer and at `--llvm-opt=O2`;
+under the Clang identity they fail as Clang's do.
+`tests/integration/signaling_compares.rs` checks the IR flag, the optimizer
+rule, the instructions per operator and type, and the flags a program reads
+at run time.

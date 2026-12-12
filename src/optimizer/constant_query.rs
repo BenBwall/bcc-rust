@@ -122,7 +122,7 @@ fn resolve_function(module: &mut Module<'_>, func: FuncId, scratch: &Bump) {
     };
     let signature = module.function_signature(func);
     let mut draft = Draft::lift(&body, scratch);
-    draft.keep_floating_environment(module.floating_environment_access());
+    draft.adopt_floating_rules(module);
     // The blocks reachable and the edges into each before any answer, which
     // tell what the answers cut off.
     let before = draft.reachable();

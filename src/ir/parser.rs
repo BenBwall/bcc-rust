@@ -986,6 +986,7 @@ impl<'t, 's> BodyParser<'_, '_, 't, '_, '_, 's> {
                 }
             },
             | Opcode::Fcmp => {
+                let flags = self.cursor.flags();
                 let token = self.cursor.next();
                 let cond = match token.kind {
                     | TokenKind::Ident(name) => FloatCC::from_name(name),
@@ -994,6 +995,7 @@ impl<'t, 's> BodyParser<'_, '_, 't, '_, '_, 's> {
                 .ok_or_else(|| token.expected("a floating condition"))?;
                 InstData::FloatCompare {
                     cond,
+                    flags,
                     ty,
                     args: self.values::<2>()?,
                 }

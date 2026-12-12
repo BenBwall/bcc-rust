@@ -817,19 +817,21 @@ impl<'a, 'm, 'ir> Selector<'a, 'm, 'ir> {
             },
             | InstData::FloatCompare {
                 cond,
+                flags,
                 ty: Type::F80,
                 args,
             } => {
                 let dst = self.result_reg(result);
-                self.x87_compare(cond, dst, args);
+                self.x87_compare(cond, flags.contains(InstFlags::SIGNALING), dst, args);
             },
             | InstData::FloatCompare {
                 cond,
+                flags,
                 ty: Type::F128,
                 args,
             } => {
                 let dst = self.result_reg(result);
-                self.quad_compare(cond, dst, args);
+                self.quad_compare(cond, flags.contains(InstFlags::SIGNALING), dst, args);
             },
             | InstData::Binary {
                 ty: Type::I128,
@@ -935,9 +937,14 @@ impl<'a, 'm, 'ir> Selector<'a, 'm, 'ir> {
                 opcode: Opcode::VaEnd | Opcode::Assume,
                 ..
             } => {},
-            | InstData::FloatCompare { cond, ty, args } => {
+            | InstData::FloatCompare {
+                cond,
+                flags,
+                ty,
+                args,
+            } => {
                 let dst = self.result_reg(result);
-                self.float_compare(cond, ty, dst, args);
+                self.float_compare(cond, flags.contains(InstFlags::SIGNALING), ty, dst, args);
             },
             | InstData::Binary { ty, args, .. } => {
                 let dst = self.result_reg(result);

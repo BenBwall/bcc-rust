@@ -361,11 +361,6 @@ impl<'ir> Module<'ir> {
         self.signaling_nans = signaling;
     }
 
-    /// Whether floating operations keep their exceptions.
-    pub(crate) const fn signaling_nans(&self) -> bool {
-        self.signaling_nans
-    }
-
     /// Says that the program may read the floating exception flags or set
     /// the rounding mode: `#pragma STDC FENV_ACCESS ON` somewhere in the
     /// unit, `-ftrapping-math` given, or `-fsignaling-nans`. The module
@@ -383,6 +378,16 @@ impl<'ir> Module<'ir> {
     /// observable in this module's code.
     pub(crate) const fn floating_environment_access(&self) -> bool {
         self.floating_environment || self.signaling_nans
+    }
+
+    /// Whether a signaling `fcmp` may raise the invalid exception where the
+    /// program would see it, so that no pass runs one on a path that did
+    /// not: unless `-fno-trapping-math` gives up traps or
+    /// `-ffinite-math-only` NaNs, as GCC's `-ftrapping-math` makes an
+    /// ordered comparison of floats a trapping operation.
+    /// GNU extension: GCC manual, "Optimize Options" (`-ftrapping-math`).
+    pub(crate) const fn signaling_compares_trap(&self) -> bool {
+        !self.fast_math.no_trapping && !self.fast_math.no_nans
     }
 
     /// Says that another module of the program may define a

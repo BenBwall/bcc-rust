@@ -961,3 +961,49 @@ block5(v19: i1):
     assert_eq!(count(header, "fmul.f64"), 1, "{free}");
     assert_eq!(count(&free, "select"), 1, "{free}");
 }
+
+/// `x < y || x == y` is one signaling `ole`, since both comparisons ran and
+/// one signaled; `!(x < y)` is a signaling `uge`, the same comparison.
+#[test]
+fn merged_and_inverted_comparisons_keep_the_signaling_flag() {
+    let input = "\
+function @f(f64, f64) -> i1 external {
+block0(v0: f64, v1: f64):
+    v2 = fcmp.f64 signaling olt v0, v1
+    v3 = fcmp.f64 oeq v0, v1
+    v4 = or.i1 v2, v3
+    return v4
+}
+";
+    let expected = "\
+function @f(f64, f64) -> i1 external {
+block0(v0: f64, v1: f64):
+    v2 = fcmp.f64 signaling ole v0, v1
+    return v2
+}
+";
+    assert_passes(&[Pass::Combine, Pass::Dce], input, expected);
+    let quiet = input.replace("signaling ", "");
+    assert_passes(
+        &[Pass::Combine, Pass::Dce],
+        &quiet,
+        &expected.replace("signaling ", ""),
+    );
+    let input = "\
+function @f(f64, f64) -> i1 external {
+block0(v0: f64, v1: f64):
+    v2 = fcmp.f64 signaling olt v0, v1
+    v3 = iconst.i1 1
+    v4 = xor.i1 v2, v3
+    return v4
+}
+";
+    let expected = "\
+function @f(f64, f64) -> i1 external {
+block0(v0: f64, v1: f64):
+    v2 = fcmp.f64 signaling uge v0, v1
+    return v2
+}
+";
+    assert_passes(&[Pass::Combine, Pass::Dce], input, expected);
+}

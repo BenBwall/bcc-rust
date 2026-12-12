@@ -319,8 +319,16 @@ this identity they reach the checked functions. Its `math.h` also defines
 `__builtin_isgreater` and the like, and `issignaling` and C23's `roundeven`
 as `__builtin_issignaling` and `__builtin_roundeven`; bcc provides those
 builtins under every identity, and GCC's `__builtin_iseqsig` under the GCC
-identity only (`Feature::GccOnlyBuiltins`; bcc does not raise its "invalid"
-exception for a NaN operand). The comparisons take two real operands, at
+identity only (`Feature::GccOnlyBuiltins`), a signaling equality that raises
+"invalid" for any NaN operand. The relational operators `<`, `<=`, `>` and
+`>=` are signaling comparisons under the GCC identity, which raise "invalid"
+for a quiet NaN too, as GCC's `comisd`, `fcomip` and `__lttf2` do even
+without `FENV_ACCESS` and under `-fno-trapping-math`; under the Clang
+identities, MSVC and TCC they are quiet, as Clang's are, unless the
+floating environment is observable (`#pragma STDC FENV_ACCESS ON`,
+`-ftrapping-math` given, `-fsignaling-nans`), where Clang's strict exception
+behavior makes them signaling too (C99 §7.12.14p1, §F.3p1; `middle-end.md`,
+"Signaling floating comparisons"). The comparisons take two real operands, at
 least one floating, in their common real type, as GCC and Clang check them,
 fold constant operands, and raise no "invalid" for a quiet NaN, binary128
 included, as GCC compares it (Clang 23 calls libgcc's signaling
@@ -2991,15 +2999,16 @@ raises `FE_INEXACT` where its root is inexact, where Clang folds that lane
 alone. Both are conforming, since bcc does not implement `FENV_ACCESS ON`
 and without it the flags a program tests and the modes it runs under are
 undefined (C99 §7.6.1p2, p. 189). Under `-fsignaling-nans` the instruction
-runs for every operand, constants included, as GCC 14's does. bcc
-accepts `#pragma STDC FENV_ACCESS ON` but does not implement it (C99
-§7.6.1p2): its optimizers assume the default floating-point environment, so
-at `-O2` a conversion, a division or a `__builtin_elementwise_sqrt` whose
-result is unused may be deleted together with the flags it would raise
-(Clang 23 keeps the division and the generic square root under the pragma
-but also drops an unused `_mm_cvtps_epi32`). Under the GCC identity's
-`-fsignaling-nans` the LLVM back end keeps the conversions and the generic
-square roots too, though bcc's optimizer still deletes an unused division.
+runs for every operand, constants included, as GCC 14's does. Under
+`#pragma STDC FENV_ACCESS ON`, `-ftrapping-math` given or `-fsignaling-nans`
+the floating environment is observable for the whole unit (C99 §7.6.1p2):
+bcc's optimizer keeps floating arithmetic, conversions and comparisons where
+the program runs them, and the LLVM back end makes the unit's functions
+`strictfp` with constrained operations, so an unused division, conversion,
+comparison or generic square root still raises its flags there, as Clang 23
+keeps the division and the generic square root under the pragma
+(`middle-end.md`, "The floating environment"). The native back end still
+drops an unused conversion to an integer there.
 `_mm256_sqrt_ps` and `_mm256_sqrt_pd` remain
 `__builtin_elementwise_sqrt`, as in Clang's `<avxintrin.h>`; `min` and
 `max` keep the second operand for NaNs; the string comparisons

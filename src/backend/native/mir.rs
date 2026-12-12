@@ -177,7 +177,7 @@ impl<'a> MFunction<'a> {
                                 | MInst::X87Store { .. }
                                 | MInst::X87Arith { .. }
                                 | MInst::X87Pop
-                                | MInst::X87Compare
+                                | MInst::X87Compare { .. }
                                 | MInst::X87ControlWord { .. }
                         )
                 })
@@ -1451,12 +1451,15 @@ pub(crate) enum MInst {
         dst:   Reg,
         src:   Operand,
     },
-    /// `ucomiss`/`ucomisd`: ZF, PF and CF from comparing `lhs` with `rhs`;
-    /// an unordered pair sets all three.
+    /// `ucomiss`/`ucomisd`, or `comiss`/`comisd` if `signaling`: ZF, PF
+    /// and CF from comparing `lhs` with `rhs`; an unordered pair sets all
+    /// three. The signaling form also raises the invalid exception for a
+    /// quiet NaN (Intel SDM Vol. 2, COMISD).
     Ucomi {
-        width: Width,
-        lhs:   Reg,
-        rhs:   Reg,
+        width:     Width,
+        signaling: bool,
+        lhs:       Reg,
+        rhs:       Reg,
     },
     /// `cvtsi2ss`/`cvtsi2sd` of a 32- or 64-bit signed integer.
     IntToFloat {
@@ -1584,9 +1587,13 @@ pub(crate) enum MInst {
     },
     /// `fstp %st(0)`: pops the x87 stack.
     X87Pop,
-    /// `fucomip %st(1), %st`: ZF, PF and CF from comparing `%st(0)` with
-    /// `%st(1)`, as `ucomis*` sets them, then pops `%st(0)`.
-    X87Compare,
+    /// `fucomip %st(1), %st`, or `fcomip` if `signaling`: ZF, PF and CF
+    /// from comparing `%st(0)` with `%st(1)`, as `ucomis*` sets them, then
+    /// pops `%st(0)`. The signaling form also raises the invalid exception
+    /// for a quiet NaN (Intel SDM Vol. 2, FCOMI).
+    X87Compare {
+        signaling: bool,
+    },
     /// `fnstcw` (`store`) or `fldcw` of the x87 control word.
     X87ControlWord {
         store: bool,
@@ -1823,7 +1830,7 @@ impl MInst {
             },
             | Self::X87Arith { .. }
             | Self::X87Pop
-            | Self::X87Compare
+            | Self::X87Compare { .. }
             | Self::Mfence
             | Self::Jmp { .. }
             | Self::Jcc { .. }
@@ -1977,7 +1984,7 @@ impl MInst {
             | Self::Call { .. }
             | Self::SjljSetjmp { .. }
             | Self::InlineAsm { .. }
-            | Self::X87Compare
+            | Self::X87Compare { .. }
             | Self::StringCompare { .. }
             | Self::LockXadd { .. }
             | Self::LockAlu { .. }

@@ -136,8 +136,11 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
     /// binary128 ordered comparison becomes libgcc's `__lttf2` and its
     /// siblings, which do, so there a NaN operand is first replaced by zero
     /// and the result masked by the quiet `uno` test, as GCC compares it
-    /// (Clang 23 raises "invalid" there).
-    /// C99: §7.12.14.1-§7.12.14.6, pp. 240-242; PDF pp. 252-254.
+    /// (Clang 23 raises "invalid" there). `iseqsig` is the signaling
+    /// equality where the unit's relational operators signal
+    /// (`signaling_compares`), unmasked, and the quiet one elsewhere.
+    /// C99: §7.12.14.1-§7.12.14.6, pp. 240-242; PDF pp. 252-254; C23:
+    /// §7.12.17.7 paragraph 2, p. 282; PDF p. 295 (`iseqsig`).
     fn floating_compare(
         &mut self,
         compare: FloatCompare,
@@ -151,7 +154,8 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
             (left, right)
         };
         let ty = self.draft.value_type(left);
-        let unordered = (ty == Type::F128 && compare != FloatCompare::Unordered)
+        let signaling = compare == FloatCompare::EqualSignaling && self.unit.signaling_compares;
+        let unordered = (ty == Type::F128 && compare != FloatCompare::Unordered && !signaling)
             .then(|| self.fcmp(FloatCC::Uno, left, right));
         if let Some(unordered) = unordered {
             let zero = super::super::floats::constant_parts((false, 0, 0), ty)
@@ -169,7 +173,12 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
             | FloatCompare::Unordered => FloatCC::Uno,
             | FloatCompare::EqualSignaling => FloatCC::Oeq,
         };
-        let mut holds = self.fcmp(cc, left, right);
+        let flags = if signaling {
+            InstFlags::SIGNALING
+        } else {
+            InstFlags::empty()
+        };
+        let mut holds = self.float_compare(cc, flags, left, right);
         if let Some(unordered) = unordered {
             let one = self.iconst(Type::I1, 1);
             let ordered = self.plain(Opcode::Xor, unordered, one);

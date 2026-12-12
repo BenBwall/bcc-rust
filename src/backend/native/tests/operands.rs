@@ -499,7 +499,7 @@ fn x86(inst: MInst) -> (Vec<(Reg, Access)>, Flags) {
             Flags::Written
         },
         // `fucomip` sets ZF, PF and CF like `ucomis*`.
-        | MInst::X87Compare => Flags::Written,
+        | MInst::X87Compare { .. } => Flags::Written,
         // `xgetbv` loads %edx:%eax from the control register %ecx names,
         // clearing both upper halves.
         | MInst::Xgetbv => {
@@ -843,7 +843,9 @@ fn forms() -> Vec<MInst> {
                     .collect::<Vec<_>>()
             })
         }).collect::<Vec<_>>(),
-        Ucomi => wide.map(|width| MInst::Ucomi { width, lhs: v(), rhs: v() }),
+        Ucomi => wide.into_iter().flat_map(|width| {
+            [false, true].map(|signaling| MInst::Ucomi { width, signaling, lhs: v(), rhs: v() })
+        }).collect::<Vec<_>>(),
         IntToFloat => wide.into_iter().flat_map(|int| {
             wide.map(|float| MInst::IntToFloat { int, float, dst: v(), src: v() })
         }).collect::<Vec<_>>(),
@@ -880,7 +882,7 @@ fn forms() -> Vec<MInst> {
         X87Arith => [X87Op::Add, X87Op::Sub, X87Op::Mul, X87Op::Div]
             .map(|op| MInst::X87Arith { op }),
         X87Pop => [MInst::X87Pop],
-        X87Compare => [MInst::X87Compare],
+        X87Compare => [false, true].map(|signaling| MInst::X87Compare { signaling }),
         X87ControlWord => [true, false].map(|store| MInst::X87ControlWord { store, mem: mem() }),
         Ret => [MInst::Ret { uses: PRegSet::of(&[PReg::Rax, PReg::Rdx, PReg::Xmm0]) }],
         Ud2 => [MInst::Ud2],

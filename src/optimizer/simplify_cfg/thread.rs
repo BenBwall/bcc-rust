@@ -268,7 +268,7 @@ pub(super) fn merge_branch_conditions(
                 || draft.is_labeled(arm)
                 || !draft.block(arm).alive
                 || incoming[arm.index()] != 1
-                || !cheap_arm_within(draft, arm, MERGE_BUDGET)
+                || !cheap_arm_within(draft, arm, MERGE_BUDGET, block, first)
             {
                 continue;
             }

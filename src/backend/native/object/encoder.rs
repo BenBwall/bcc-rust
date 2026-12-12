@@ -192,11 +192,11 @@ pub(super) fn instruction<'a>(name: &str, args: &'a str) -> Result<Code<'a>> {
             };
             code.rm(prefix, false, false, &[0x0F, opcode], b.reg()?, a)?;
         },
-        | "ucomiss" | "ucomisd" => code.rm(
-            if name == "ucomisd" { &[0x66] } else { &[] },
+        | "ucomiss" | "ucomisd" | "comiss" | "comisd" => code.rm(
+            if name.ends_with('d') { &[0x66] } else { &[] },
             false,
             false,
-            &[0x0F, 0x2E],
+            &[0x0F, if name.starts_with('u') { 0x2E } else { 0x2F }],
             b.reg()?,
             a,
         )?,
@@ -273,6 +273,7 @@ pub(super) fn instruction<'a>(name: &str, args: &'a str) -> Result<Code<'a>> {
         },
         | "fstp" => code.raw(&[0xDD, 0xD8 + a.st()?])?,
         | "fucomip" => code.raw(&[0xDF, 0xE8 + a.st()?])?,
+        | "fcomip" => code.raw(&[0xDF, 0xF0 + a.st()?])?,
         | name if name.starts_with("set") => code.rm(
             &[],
             false,
@@ -679,7 +680,8 @@ fn validate(name: &str, args: &str, operands: &[Operand<'_>]) -> Result<()> {
                 form(&[Xmm, Mem])
             },
         | "xorps" | "addss" | "addsd" | "subss" | "subsd" | "mulss" | "mulsd" | "divss"
-        | "divsd" | "ucomiss" | "ucomisd" | "cvtss2sd" | "cvtsd2ss" => form(&[Xm, Xmm]),
+        | "divsd" | "ucomiss" | "ucomisd" | "comiss" | "comisd" | "cvtss2sd" | "cvtsd2ss" =>
+            form(&[Xm, Xmm]),
         | "cvtsi2ssl" | "cvtsi2ssq" | "cvtsi2sdl" | "cvtsi2sdq" => form(&[Rm(width(name)?), Xmm]),
         | "cvttss2si" | "cvttsd2si" | "cvtss2si" | "cvtsd2si" => {
             if !matches!(b.bits()?, 32 | 64) {
@@ -690,7 +692,7 @@ fn validate(name: &str, args: &str, operands: &[Operand<'_>]) -> Result<()> {
         | "flds" | "fldl" | "fldt" | "filds" | "fildl" | "fildll" | "fstps" | "fstpl" | "fstpt"
         | "fistps" | "fistpl" | "fistpll" | "fnstcw" | "fldcw" => form(&[Mem]),
         | "fstp" => form(&[St]),
-        | "fucomip" => {
+        | "fucomip" | "fcomip" => {
             form(&[St, St])?;
             if b.st()? != 0 {
                 return Err(Error("x87 comparison requires st0 destination"));
