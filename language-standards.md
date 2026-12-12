@@ -5534,9 +5534,20 @@ to 128 when the result is exact; `pow(1, y)`, `pow(x, ±0)`, `pow(x, 1)`
 and `pow(±0, y > 0)`; `fmax` and `fmin` but for two zeros of opposite
 signs; `fmod` and `remainder` (always exact); `hypot` with a zero operand
 or a sum of squares that is an exact square; `nextafter(x, x)`; `ldexp`,
-`scalbn` and `scalbln` whose result needs no rounding (GCC's own rule).
-Results are checked bit for bit against GCC 14.2 for each format, binary16
-to binary128. Every other call stays a call, and a static initializer
+`scalbn` and `scalbln` whose result needs no rounding and whose exponent
+lies within twice the format's exponent range (GCC's own rules, which
+leave `ldexp (0.0, 4090)` a call). A sum of two zeros is -0 only when both
+are (IEEE 754 §6.3), so `fma (0, 1, -0)` is +0. Exact subnormal results
+fold in every format, the x87 ones without their integer bit. Each
+argument converts to its parameter type first: `ldexp (1.0f, 3.7)` takes
+3, and a floating argument outside the parameter's range, or a NaN, leaves
+the call unfolded, as GCC does (with its `-Woverflow` warning). A sweep of
+15,944 initializers over every format, every sign of zero and of finite,
+infinite and NaN operands (`fma` with all 729 operand triples per format)
+found bcc folding 8,499, each byte for byte GCC 14.2's, and none GCC
+refuses; GCC folds 1,795 more, all inexact results, `nextafter` of
+distinct operands, and `fmin`/`fmax` of zeros of opposite signs, which
+bcc leaves to the library. Every other call stays a call, and a static initializer
 refuses it by name: an inexact result (`__builtin_exp (1.0)`,
 `__builtin_cbrt (2.0)`) that GCC folds is not reproduced, to avoid a value
 one unit in the last place from MPFR's. GCC 14 itself folds no `rint`,
@@ -5551,7 +5562,10 @@ for each of `f16`, `f32`, `f64`, `f128`, `f32x` and `f64x`, read from GCC
 (`builtins/interchange.rs`). A call that does not fold calls the library
 function of the builtin's name (`acoshf32`), as GCC does: glibc defines
 them, and the interpreter computes glibc's `f32`, `f64`, `f32x` and `f64x`
-aliases as the `float`, `double` and `long double` functions. No C library
+aliases as the `float`, `double` and `long double` functions; it has no
+binary128 math library, so a `f128` function stops it with "unsupported by
+the interpreter: an f80 or f128 library function", as `cbrtl` does where
+`long double` is binary128. No C library
 defines the `_Float16` functions, which GCC calls too. `fabs` and
 `copysign` of every such format are sign operations.
 

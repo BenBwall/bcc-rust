@@ -55,6 +55,11 @@ fn exact_cases_fold() {
     folds_to("pow", &[real(-0.0), real(3.0)], -0.0);
     folds_to("ldexp", &[real(1.5), Operand::Integer(-4)], 0.093_75);
     folds_to("fma", &[real(2.0), real(3.0), real(-6.0)], 0.0);
+    // A zero product plus a zero of the other sign is +0 (IEEE 754 §6.3).
+    folds_to("fma", &[real(0.0), real(1.0), real(-0.0)], 0.0);
+    folds_to("fma", &[real(-0.0), real(1.0), real(0.0)], 0.0);
+    folds_to("fma", &[real(-0.0), real(1.0), real(-0.0)], -0.0);
+    folds_to("fma", &[real(-1.0), real(0.0), real(-0.0)], -0.0);
     folds_to("tgamma", &[real(5.0)], 24.0);
     folds_to("atan2", &[real(-0.0), real(2.0)], -0.0);
     assert!(matches!(
@@ -110,6 +115,38 @@ fn inexact_cases_stay_calls() {
     };
     assert!(subnormal.fits(double));
     assert!(subnormal.to_long_double().is_some());
+}
+
+/// The least subnormals of the x87 and binary128 formats encode exactly,
+/// the x87 one without its integer bit.
+#[test]
+fn extended_subnormals_encode() {
+    let least_x87 = Exact::new(false, 1, -16445).unwrap();
+    let carrier = least_x87.to_long_double().unwrap();
+    assert_eq!(carrier.x87_parts(), Some((false, 0, 1)));
+    assert_eq!(Exact::from_long_double(carrier), Some(least_x87));
+    let largest_x87 = Exact::new(true, (1 << 63) - 1, -16445).unwrap();
+    assert_eq!(
+        largest_x87.to_long_double().unwrap().x87_parts(),
+        Some((true, 0, (1 << 63) - 1))
+    );
+    let least_quad = Exact::new(false, 1, -16494).unwrap();
+    let quad = least_quad.to_binary128().unwrap();
+    assert_eq!(quad.to_bits(), 1);
+    assert_eq!(Exact::from_binary128(quad), Some(least_quad));
+    // Below the least subnormal, nothing encodes.
+    assert!(
+        Exact::new(false, 1, -16495)
+            .unwrap()
+            .to_binary128()
+            .is_none()
+    );
+    assert!(
+        Exact::new(false, 1, -16446)
+            .unwrap()
+            .to_long_double()
+            .is_none()
+    );
 }
 
 /// Values convert to and from both carriers exactly.

@@ -85,6 +85,18 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             };
             *slot = operand;
         }
+        // GCC bounds the exponent adjustment to twice the format's exponent
+        // range before it folds, zero operands included
+        // (`fold_const_builtin_load_exponent`).
+        if matches!(function, "ldexp" | "scalbn" | "scalbln")
+            && let (Some(format), Operand::Integer(power)) =
+                (self.math_format(info.ty), operands[1])
+        {
+            let bound = 2 * i128::from(format.maximum - format.minimum);
+            if power <= -bound || power >= bound {
+                return;
+            }
+        }
         let Some(result) = fold(function, &operands[..arguments.len()]) else {
             return;
         };
@@ -138,10 +150,29 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             return None;
         }
         if let Some((bits, signed)) = self.integer_type(parameter) {
-            let integer = operand.integer?;
-            return Some(Operand::Integer(
-                self.wide.convert(integer, bits, signed).value,
-            ));
+            // The argument converts to the parameter type as by assignment
+            // (C99 §6.5.2.2p7): an integer wraps to its width, and a
+            // floating value truncates; one out of the type's range is
+            // undefined, and GCC leaves such a call unfolded.
+            if let Some(integer) = operand.integer {
+                return Some(Operand::Integer(
+                    self.wide.convert(integer, bits, signed).value,
+                ));
+            }
+            let exact = match operand.binary128() {
+                | Some(value) => Exact::from_binary128(value.real),
+                | None => Exact::from_long_double(operand.floating()?.real),
+            }?;
+            let value = exact.round(Rounding::Zero)?.to_integer()?;
+            let (low, high) = if signed {
+                let limit = 1_i128.checked_shl(bits - 1)?;
+                (-limit, limit - 1)
+            } else {
+                (0, 1_i128.checked_shl(bits).filter(|limit| *limit > 0)? - 1)
+            };
+            return (low..=high)
+                .contains(&value)
+                .then_some(Operand::Integer(value));
         }
         let exact = if self.math_format(parameter)? == Format::BINARY128 {
             Exact::from_binary128(self.binary128_value(operand)?.real)
@@ -412,6 +443,11 @@ impl Exact {
 
     /// The exact sum, if its significand fits in 128 bits.
     fn add(self, other: Self) -> Option<Self> {
+        // IEEE 754 §6.3: the sum of two zeros is -0 only when both are, in
+        // the default rounding mode.
+        if self.is_zero() && other.is_zero() {
+            return Some(Self::zero(self.negative && other.negative));
+        }
         if self.is_zero() {
             return Some(other);
         }
@@ -580,7 +616,8 @@ impl Exact {
         })
     }
 
-    /// The carrier of the value, exact; `None` beyond the x87 format.
+    /// The carrier of the value, exact, normal or subnormal in the x87
+    /// format (whose subnormals have no integer bit); `None` beyond it.
     fn to_long_double(self) -> Option<LongDouble> {
         if self.is_zero() {
             return Some(LongDouble::ZERO.with_sign(self.negative));
@@ -588,16 +625,23 @@ impl Exact {
         if self.bits() > 64 {
             return None;
         }
-        let biased = u16::try_from(self.lead() + 16383)
-            .ok()
-            .filter(|&biased| (1..0x7FFF).contains(&biased))?;
-        let significand = u64::try_from(self.significand << (64 - self.bits())).ok()?;
+        let (biased, significand) = if self.lead() >= -16382 {
+            let biased = u16::try_from(self.lead() + 16383)
+                .ok()
+                .filter(|&biased| biased < 0x7FFF)?;
+            (biased, self.significand << (64 - self.bits()))
+        } else {
+            // A subnormal is `significand · 2^-16445`.
+            let shift = u32::try_from(i64::from(self.exponent) + 16445).ok()?;
+            (0, self.significand << shift)
+        };
+        let significand = u64::try_from(significand).ok()?;
         let bits = u128::from(significand)
             | u128::from(biased | if self.negative { 0x8000 } else { 0 }) << 64;
         Some(LongDouble::from_x87(X87::from_bits(bits)))
     }
 
-    /// The binary128 encoding of a normal value or zero.
+    /// The binary128 encoding of a value, normal or subnormal, or zero.
     fn to_binary128(self) -> Option<Binary128> {
         if self.is_zero() {
             return Some(Binary128::zero(self.negative));
@@ -605,10 +649,19 @@ impl Exact {
         if self.bits() > 113 {
             return None;
         }
-        let biased = u128::try_from(self.lead() + 16383)
-            .ok()
-            .filter(|&biased| (1..0x7FFF).contains(&biased))?;
-        let fraction = (self.significand << (113 - self.bits())) & ((1 << 112) - 1);
+        let (biased, fraction) = if self.lead() >= -16382 {
+            let biased = u128::try_from(self.lead() + 16383)
+                .ok()
+                .filter(|&biased| biased < 0x7FFF)?;
+            (
+                biased,
+                (self.significand << (113 - self.bits())) & ((1 << 112) - 1),
+            )
+        } else {
+            // A subnormal is `fraction · 2^-16494`.
+            let shift = u32::try_from(i64::from(self.exponent) + 16494).ok()?;
+            (0, self.significand << shift)
+        };
         Some(Binary128::from_bits(
             fraction | biased << 112 | u128::from(self.negative) << 127,
         ))

@@ -17,6 +17,16 @@ static _Float32x x = __builtin_fmodf32x (1e300f32x, 7.0f32x);
 static _Float64x y = __builtin_remainderf64x (-1e4000f64x, 7.0f64x);
 static _Float128 q = __builtin_powf128 (3.0f128, 70.0f128);
 static long n = __builtin_ilogbf128 (1e4000f128) + __builtin_lroundf64 (-42.5f64);
+/* A zero product plus a zero of the other sign is +0 (IEEE 754 §6.3); the
+   least subnormals are exact; an argument converts to its parameter type. */
+static _Float32 zeros[] = {
+  __builtin_fmaf32 (0.0f32, 1.0f32, -0.0f32),
+  __builtin_fmaf32 (-0.0f32, 1.0f32, -0.0f32),
+  __builtin_fmaf32 (-1.0f32, 0.0f32, 0.0f32),
+};
+static _Float64x x87_least = __builtin_ldexpf64x (1.0f64x, -16445);
+static _Float128 quad_least = __builtin_ldexpf128 (1.0f128, -16494);
+static _Float32 converted = __builtin_ldexpf32 (1.0f32, 3.0);
 
 static volatile _Float32 one32 = 1.0f32, neg32 = -2.0f32;
 static volatile _Float64x neg64x = -0.0f64x;
@@ -28,6 +38,10 @@ int main (void)
   printf ("\n%g %g %g %g %Lg %d %ld\n", (double) h, (double) f, (double) g,
           (double) x, (long double) y,
           q == 2503155504993241601315571986085849.0f128, n);
+  printf ("%d %d %d %d %d %g\n", !!__builtin_signbit (zeros[0]),
+          !!__builtin_signbit (zeros[1]), !!__builtin_signbit (zeros[2]),
+          x87_least == __builtin_ldexpl (1.0L, -16445) && x87_least > 0,
+          quad_least > 0 && quad_least / 2 == 0, (double) converted);
   /* Calls that do not fold: library functions, and sign operations. */
   printf ("%g %g %g %d\n", (double) __builtin_cbrtf32 (one32 * 27),
           (double) __builtin_fabsf32 (neg32),

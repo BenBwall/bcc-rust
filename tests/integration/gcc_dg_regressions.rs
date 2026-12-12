@@ -380,7 +380,7 @@ mod tests {
             &[],
             concat!(
                 "-0x1p-1 0x1.ap+3 -0x1.8p+0 -0x1p+0 0x0.0000000000001p-1022 -0x1.0c8p+10 ",
-                "-0x1.8p+1 -0x1.bp+4 -0x0p+0 \n-2 0 0.125 1 1 1 13244\n3 2 -3 11\n",
+                "-0x1.8p+1 -0x1.bp+4 -0x0p+0 \n-2 0 0.125 1 1 1 13244\n0 1 0 1 1 8\n3 2 -3 11\n",
             ),
         );
     }
@@ -401,6 +401,33 @@ mod tests {
             (
                 "gcc",
                 "static double d = __builtin_ldexp (1.5, -1074);",
+                false,
+            ),
+            // GCC bounds the exponent, also for zero; an argument converts
+            // to `int` first, and one out of its range is not folded.
+            (
+                "gcc",
+                "static double d = __builtin_ldexp (0.0, 4090);",
+                false,
+            ),
+            (
+                "gcc",
+                "static double d = __builtin_ldexp (0.0, 4089);",
+                true,
+            ),
+            (
+                "gcc",
+                "static float f = __builtin_ldexpf (1.0f, -3.7);",
+                true,
+            ),
+            (
+                "gcc",
+                "static float f = __builtin_ldexpf (1.0f, 1e30);",
+                false,
+            ),
+            (
+                "gcc",
+                "static float f = __builtin_ldexpf (1.0f, __builtin_nan (\"\"));",
                 false,
             ),
             (
