@@ -661,14 +661,15 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
             | Some(DirectDeclarator::Function { parameter_list, .. }) => {
                 for parameter in parameter_list {
                     // C99 §6.9.1p5: a sole unnamed parameter of type `void`
-                    // takes no identifier. A typedef name may denote `void`;
-                    // whether it does is left to semantic analysis.
+                    // takes no identifier. A typedef name or `typeof` may
+                    // denote `void`; whether it does is left to semantic
+                    // analysis.
                     let void_singleton = parameter_list.len() == 1
                         && parameter.declarator.is_none()
-                        && matches!(
-                            parameter.declaration_specifiers.type_specifiers,
-                            TypeSpecifiers::Void | TypeSpecifiers::TypedefName(_)
-                        );
+                        && parameter
+                            .declaration_specifiers
+                            .type_specifiers
+                            .may_name_void();
                     // A parameter recovered where no token could start one
                     // has no place to report at.
                     if !void_singleton

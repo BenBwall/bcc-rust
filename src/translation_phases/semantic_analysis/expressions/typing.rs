@@ -1373,7 +1373,23 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         {
             return self.invalid_expression(e, SemanticErrorKind::InvalidCall);
         }
-        Self::expression_result(e, result.unqualified())
+        Self::expression_result(e, self.rvalue_type(result))
+    }
+
+    /// The type of a cast's or a call's value of type `ty`: its unqualified
+    /// version. GCC also drops `_Atomic` there, in every revision, so
+    /// `typeof ((_Atomic int) x)` and `typeof (f ())` for a function
+    /// returning `_Atomic int` are `int`; Clang keeps it.
+    /// C17: §6.5.4 paragraph 5, p. 66; PDF p. 79.
+    /// C17: §6.7.6.3 paragraph 5, pp. 96-97; PDF pp. 109-110.
+    fn rvalue_type(&self, ty: TypeId) -> TypeId {
+        if self.context.configuration.compiler_identity().rules()
+            == crate::configuration::RuleSet::Gcc
+        {
+            self.types.non_atomic(ty).unqualified()
+        } else {
+            ty.unqualified()
+        }
     }
 
     /// The member of a transparent union parameter that a prototyped call's
@@ -1728,7 +1744,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         self.pointer_integer_cast_warning(target, from, operand, e.source_vectors);
         self.function_object_cast(e, target, from, operand);
         self.convert(operand.expression, target, ConversionKind::Assignment);
-        let mut info = Self::expression_result(e, target.unqualified());
+        let mut info = Self::expression_result(e, self.rvalue_type(target));
         self.fold_conversion(&mut info, target, operand);
         // Known pointer truth is an accepted arithmetic constant form, but
         // not an integer constant expression. C99 §6.3.1.2p1, p. 43;

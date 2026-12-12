@@ -56,6 +56,35 @@ mod tests {
         assert!(!stderr.contains("internal error"), "{stderr}");
     }
 
+    /// Under GCC's rules a cast to an atomic type and a call of a function
+    /// returning one have the plain type (C17 §6.5.4p5, §6.7.6.3p5), and a
+    /// sole `typeof` parameter naming `void` is an empty parameter list,
+    /// in every revision, `-pedantic-errors` included. Clang's rules keep
+    /// the `_Atomic`, as Clang does.
+    #[test]
+    fn casts_and_calls_drop_atomic_under_gcc_rules() {
+        for standard in ["-std=c11", "-std=gnu17", "-std=c23"] {
+            run_everywhere(
+                "gcc_dg_atomic_rvalues.c",
+                &[standard, "-pedantic-errors"],
+                "6 12 4 8 3 2\n",
+            );
+        }
+        let output = bcc(&[
+            "--compiler-identity=clang",
+            "--emit=ir",
+            "--input",
+            "_Atomic int a; int i; extern __typeof__ ((_Atomic int) a) i;\n\
+             _Atomic int f (void); extern __typeof__ (f ()) i;",
+        ]);
+        let stderr = text(&output.stderr);
+        assert_eq!(
+            stderr.matches("redeclaration has an incompatible type").count(),
+            2,
+            "{stderr}"
+        );
+    }
+
     /// An atomic structure passed or returned by value is refused by name:
     /// its calling convention is not modeled.
     #[test]
