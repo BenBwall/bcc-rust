@@ -175,9 +175,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
 struct Lowering<'s> {
     sequence:              ArenaVec<'s, Gimple>,
     labels:                u32,
-    /// The label a `break` jumps to, innermost last, and whether one does.
-    breaks:                ArenaVec<'s, (u32, bool)>,
-    continues:             ArenaVec<'s, (u32, bool)>,
+    /// The label a `break` jumps to, innermost last, whether one does, and
+    /// the statement it leaves, by identity, which a C2y named `break`
+    /// names.
+    breaks:                ArenaVec<'s, (u32, bool, usize)>,
+    continues:             ArenaVec<'s, (u32, bool, usize)>,
     switches:              ArenaVec<'s, Switch>,
     /// The function's binding, after which its own declarations' come.
     function:              Option<usize>,

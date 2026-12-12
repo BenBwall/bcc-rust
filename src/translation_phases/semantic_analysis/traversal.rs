@@ -392,6 +392,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 | S::Goto(_)
                 | S::Break
                 | S::Continue
+                | S::NamedBreak(_)
+                | S::NamedContinue(_)
                 | S::LocalLabels(_)
                 | S::SehLeave
         );
@@ -478,6 +480,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             },
             | S::Label(name, child) => {
                 _ = self.label(s, name, true);
+                self.note_loop_name(name, child);
                 // A label is a jump target: code generation emits from it,
                 // in a block that the code before it can branch to.
                 self.functions.dead = false;
@@ -738,6 +741,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 self.control_jump(s, true);
                 self.functions.dead = true;
             },
+            | S::NamedBreak(name) => self.named_jump(s, name, false),
+            | S::NamedContinue(name) => self.named_jump(s, name, true),
             | S::Expression(e) => {
                 if let ExpressionSlot::Parsed(expression) = e {
                     if !value_statement {

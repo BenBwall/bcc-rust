@@ -905,6 +905,16 @@ nonempty intervals receive dispatch transitions and enter the sorted case index.
 Duplicate values and overlaps
 are checked in O(n log n), and empty converted ranges produce a warning.
 
+C2y named `break` and `continue` (N3355, `statements/named_jumps.rs`) resolve
+by name against the labels that name an enclosing iteration or `switch`
+statement. Each label naming one is noted as the walk meets it (a chain of
+labels is remembered once, so a long chain stays linear); the name is in force
+from the statement's body to its end, so a header jump finds it noted but not
+in force. A resolved jump is the same `LoopBreak`, `LoopContinue` or
+`SwitchBreak` fact a plain jump records, which the later analyses and lowering
+read; `Analyzer::named_jump_target` answers which statement it names. See
+`language-standards.md` for the GCC and Clang differences.
+
 #### Retained control and lifetime facts
 
 Semantic analysis owns one execution-region tree per function, separate from

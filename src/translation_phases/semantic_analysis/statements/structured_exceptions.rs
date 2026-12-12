@@ -199,7 +199,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         statement: &'tu Statement<'tu>,
         exit: FinallyExit,
     ) {
-        if let Some(point) = self.control.point() {
+        if self.control.point().is_some() {
             let cl = self.context.configuration.compiler_identity()
                 == crate::configuration::CompilerIdentity::Msvc;
             let (target, do_while) = match exit {
@@ -222,24 +222,39 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     )
                 },
             };
-            if self.leaves_finally(point.region, target) {
-                // Only `cl`'s words name the statement.
-                let name = self.context.configuration.msvc_wording().then(|| {
-                    self.context.string_cache.intern(match exit {
-                        | FinallyExit::Break | FinallyExit::Continue if do_while => "identifier",
-                        | FinallyExit::Break => "break",
-                        | FinallyExit::Continue => "continue",
-                        | FinallyExit::Return => "return",
-                    })
-                });
-                self.group_diagnostic(
-                    crate::configuration::DiagnosticGroup::JumpSehFinally,
-                    SemanticErrorKind::JumpOutOfFinally,
-                    Context::first_token_vector(statement.source_vectors),
-                    name,
-                    None,
-                );
-            }
+            self.report_finally_exit(statement, exit, target, do_while);
+        }
+    }
+
+    /// [`Self::check_finally_exit`] once the region `target` the jump goes
+    /// to is known (none for `return`), and whether the statement it ends
+    /// or continues is a do-while loop.
+    pub(in crate::translation_phases::semantic_analysis) fn report_finally_exit(
+        &mut self,
+        statement: &'tu Statement<'tu>,
+        exit: FinallyExit,
+        target: Option<RegionId>,
+        do_while: bool,
+    ) {
+        if let Some(point) = self.control.point()
+            && self.leaves_finally(point.region, target)
+        {
+            // Only `cl`'s words name the statement.
+            let name = self.context.configuration.msvc_wording().then(|| {
+                self.context.string_cache.intern(match exit {
+                    | FinallyExit::Break | FinallyExit::Continue if do_while => "identifier",
+                    | FinallyExit::Break => "break",
+                    | FinallyExit::Continue => "continue",
+                    | FinallyExit::Return => "return",
+                })
+            });
+            self.group_diagnostic(
+                crate::configuration::DiagnosticGroup::JumpSehFinally,
+                SemanticErrorKind::JumpOutOfFinally,
+                Context::first_token_vector(statement.source_vectors),
+                name,
+                None,
+            );
         }
     }
 

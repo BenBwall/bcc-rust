@@ -43,11 +43,11 @@ type LocalLabel = (StringCacheId, usize);
 
 /// The jumps out of a statement it reached.
 #[derive(Clone, Copy, Default)]
-struct JumpsOut {
+pub(super) struct JumpsOut {
     /// A `break` of the innermost statement around it that has one.
-    breaks:    bool,
+    pub(super) breaks:    bool,
     /// A `continue` of the innermost loop around it.
-    continues: bool,
+    pub(super) continues: bool,
 }
 
 /// A statement's last visit.

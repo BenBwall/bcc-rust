@@ -860,7 +860,7 @@ mode gate and policy diagnostics (`Imaginary` reports an unsupported type); a
 | WideEnumerators | - | - | - | - | - | Y | Y | extension | semantic analysis |
 | Countof | - | - | - | - | - | - | Y | extension | parser |
 | IfSwitchDeclarations | - | - | - | - | - | - | Y | extension | parser |
-| NamedLoops | - | - | - | - | - | - | Y | extension | parser |
+| NamedLoops | - | - | - | - | - | - | Y | extension under GCC's rules; refused before C2y under Clang's | parser, sema, lowering |
 | GenericTypeOperand | - | - | - | - | - | - | Y | extension | parser |
 | CaseRanges | - | - | - | - | - | - | Y | GNU earlier | parser |
 | GnuAttribute | - | - | - | - | - | - | - | extension (GNU native) | parser; sema attribute pass; packed/aligned/scalar mode, transparent_union, cleanup, constructor/destructor, alias, weak, section, used, visibility lowering; vector_size sema |
@@ -1112,7 +1112,7 @@ functions.
 | C99 | Full C99 grammar; implicit int is retained under `-Wimplicit-int` ([C type-safety permerrors](#c-type-safety-permerrors-2026-11-02)) | Type/name/control-flow constraints listed in the C99 checklist |
 | C11/C17 | `_Alignas` expression/type operands, `_Alignof` types (expression operands as a GNU extension), `_Atomic` type/qualifier, `_Generic` associations, `_Noreturn`, `_Static_assert`, `_Thread_local`, anonymous untagged aggregates; `_Alignas` in a plain type name is a constraint error | Alignment validity, storage-class combinations and aggregate layout; atomic eligibility and generic selection are analyzed |
 | C23 | All `[[...]]` attribute positions with standard/vendor names and balanced arguments; `bool`/`true`/`false`, `nullptr`, `constexpr`, `typeof`/`typeof_unqual`, message-optional `static_assert`, `alignas`/`alignof`/`thread_local` aliases; labels before declarations and at block end; `{}`; `_BitInt` with signedness; fixed enum underlying specifier-qualifier lists; `auto` type inference, alone or beside another storage class except `typedef`; unnamed definition parameters; ellipsis-only prototypes; empty parameter lists as prototypes; rejected identifier-list declarators; decimal type keywords; compound-literal storage classes | Attribute applicability/meaning, width values, enum type legality and decimal literal support; inferred types and compound-literal storage are analyzed (see "Type inference" and "Compound-literal storage classes") |
-| C2y subset | `_Countof` unary expression or parenthesized type; type-controlling `_Generic`; `if`/`switch` declaration headers with an optional following expression; case ranges; `break`/`continue` label | Array/type/count evaluation, selection conversion, range overlap, and named control-target resolution |
+| C2y subset | `_Countof` unary expression or parenthesized type; type-controlling `_Generic`; `if`/`switch` declaration headers with an optional following expression; case ranges; `break`/`continue` label | Array/type/count evaluation, selection conversion, range overlap, and named control-target resolution (all analyzed) |
 
 The keyword classifier reports reserved keywords, so parser consumers do not
 duplicate keyword-origin diagnostics. Unambiguous grammar-only features report
@@ -1140,8 +1140,38 @@ The C2y octal prefixes and delimited escapes are lexical; see
 `if` and `switch` declaration headers compile on every back end: the
 declaration runs first, and a header without an expression tests its single
 object's value (an array's address), promoted for `switch`; an object whose
-value cannot be the condition is the ordinary condition error. Named `break`
-and `continue` are still refused by lowering.
+value cannot be the condition is the ordinary condition error.
+
+Named `break` and `continue` (N3355) compile on every back end. Semantic
+analysis resolves the name to the enclosing iteration or `switch` statement a
+label names and records an ordinary `break` or `continue` jump to it, so the
+jump releases each variable length array it leaves, a C2y header's included.
+The rules follow each compiler:
+
+- Under GCC's rules (GCC 15's tests `c2y-named-loops-*` and
+  `gnu*-named-loops-*`) every label in a chain names the statement, `case` and
+  `default` labels and attributes included (`l: case 0: m: for`); before C2y
+  the syntax is a `-Wpedantic` extension, in every dialect. A name in a loop's
+  clauses or condition, or in a `switch` condition, is GCC's "refers to a loop
+  outside of its body" with its "loop name defined here" note; in a do-while
+  condition, after the body, the name is out of force. `continue` naming a
+  `switch` is an error with GCC's note, and a name that names nothing gets
+  GCC's suggestion of the closest name in force (`best_match`). A nested
+  function sees only its own names, and a jump that fails does not count as a
+  use for `-Wunused-label`.
+- Under Clang's rules (Clang 23) only the label right before the statement,
+  attributes aside, names it; the syntax before C2y is the error "named
+  'break' is only supported in C2y" in every dialect (Clang ignores
+  `-fnamed-loops`), and the messages are Clang's. Clang marks the label used
+  even when the jump fails.
+- GCC's `-Wimplicit-fallthrough` and its `-Wreturn-type` follow the jump to the
+  named statement. Clang 23's control-flow graph takes a named jump for a plain
+  one of the innermost loop or `switch` (`CFGBuilder::VisitBreakStmt` reads no
+  label) though its code generation jumps to the named statement, so under
+  Clang's rules `-Wreturn-type`, `-Wimplicit-fallthrough` and the
+  uninitialized-variable warnings read it as Clang's graph does.
+- Clang's emission model folds no constant `switch` around a named jump.
+- OpenMP's rules for named loops are not modelled.
 
 ## GNU syntax
 

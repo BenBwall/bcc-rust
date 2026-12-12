@@ -506,7 +506,13 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         if let Some(BlockItem::Statement(first)) = items.clone().next()
             && matches!(
                 first.kind,
-                S::Return(_) | S::Goto(_) | S::ComputedGoto(_) | S::Break | S::Continue
+                S::Return(_)
+                    | S::Goto(_)
+                    | S::ComputedGoto(_)
+                    | S::Break
+                    | S::Continue
+                    | S::NamedBreak(_)
+                    | S::NamedContinue(_)
             )
         {
             l.approximate_start();

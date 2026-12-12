@@ -526,6 +526,11 @@ pub(crate) enum SemanticErrorKind {
     BreakOutsideLoopOrSwitch,
     /// C99: §6.8.6.2p1, p. 138; PDF p. 150.
     ContinueOutsideLoop,
+    /// A C2y named `break` or `continue` whose name names no statement it
+    /// may jump out of or continue; the diagnostic's name holds the
+    /// message in the words of the compiler whose rules apply.
+    /// C2y (N3355): §6.8.7.3p1, §6.8.7.4p1.
+    NamedJump(NamedJumpFault),
     /// C99: §6.8.4.2p3, p. 134; PDF p. 146.
     DuplicateCase,
 
@@ -1627,6 +1632,7 @@ impl SemanticErrorKind {
             | Self::EmptyCaseRange => "empty case range",
             | Self::BreakOutsideLoopOrSwitch => "not in a loop or switch",
             | Self::ContinueOutsideLoop => "not in a loop",
+            | Self::NamedJump(fault) => fault.label(),
             | Self::DuplicateCase => "case value repeated here",
             | Self::InvalidVaList => "not a modifiable va_list",
             | Self::InvalidVaArgType => "not a complete object type",
@@ -2757,6 +2763,7 @@ impl SemanticErrorKind {
                 "continue is outside an iteration statement",
                 "C99 §6.8.6.2p1: a continue statement appears only in or as a loop body",
             ),
+            | Self::NamedJump(fault) => fault.explanation(),
             | Self::DuplicateCase => (
                 "case values overlap after conversion",
                 "C99 §6.8.4.2p3: case constants are converted to the promoted switch type and no \
@@ -4078,6 +4085,7 @@ impl ToDiagnostic for SemanticError {
             SemanticErrorKind::CallAttribute
                 | SemanticErrorKind::CallAttributeWarning
                 | SemanticErrorKind::ClearPaddingOperand
+                | SemanticErrorKind::NamedJump(_)
         ) {
             self.name.map_or(message, |name| {
                 arena.alloc_str(context.string_cache.at(name))
@@ -4304,6 +4312,9 @@ impl ToDiagnostic for SemanticError {
             let label = match self.kind {
                 | SemanticErrorKind::DuplicateLabel | SemanticErrorKind::DuplicateCase =>
                     "previous label is here",
+                | SemanticErrorKind::NamedJump(NamedJumpFault::LoopHeader) =>
+                    "loop name defined here",
+                | SemanticErrorKind::NamedJump(_) => "'switch' name defined here",
                 | SemanticErrorKind::JumpIntoVariableScope
                 | SemanticErrorKind::SwitchIntoVariableScope
                 | SemanticErrorKind::IndirectJumpIntoVariableScope =>
@@ -4644,6 +4655,55 @@ impl MachineEntryFault {
                 "sorry, unimplemented: SSE instructions aren't allowed in a function with the \
                  'no_caller_saved_registers' attribute",
                 ENTRY,
+            ),
+        }
+    }
+}
+
+/// Why a C2y named `break` or `continue` jumps nowhere.
+/// C2y (N3355): §6.8.7.3p1, §6.8.7.4p1,
+/// <https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3355.htm>.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NamedJumpFault {
+    /// No label of an enclosing statement it may jump out of or continue
+    /// has the name.
+    Unnamed,
+    /// `continue` names a `switch`.
+    SwitchContinued,
+    /// The name is a loop's, but the jump is in the loop's clauses or
+    /// condition rather than its body (GCC's words; Clang's are those of
+    /// [`Self::Unnamed`]).
+    LoopHeader,
+    /// The name is a `switch`'s, and the jump is in its condition.
+    SwitchHeader,
+    /// Clang 23 refuses the syntax before C2y, in every dialect.
+    BeforeC2y,
+}
+
+impl NamedJumpFault {
+    /// The short label of the diagnostic.
+    pub(super) const fn label(self) -> &'static str {
+        match self {
+            | Self::Unnamed => "names no enclosing loop or switch",
+            | Self::SwitchContinued => "names a switch",
+            | Self::LoopHeader | Self::SwitchHeader => "outside the body of the named statement",
+            | Self::BeforeC2y => "named jump before C2y",
+        }
+    }
+
+    /// The message and note of the diagnostic.
+    pub(super) const fn explanation(self) -> (&'static str, &'static str) {
+        const NOTE: &str = "C2y (N3355) §6.8.7.3p1, §6.8.7.4p1: a `continue` with an identifier \
+                            appears within the iteration statement a label of that name names, \
+                            and a `break` with one within such an iteration or switch statement";
+        match self {
+            | Self::Unnamed => ("the operand names no enclosing loop or switch", NOTE),
+            | Self::SwitchContinued => ("`continue` names a switch statement", NOTE),
+            | Self::LoopHeader | Self::SwitchHeader =>
+                ("the operand names a statement outside of its body", NOTE),
+            | Self::BeforeC2y => (
+                "named `break` and `continue` are only supported in C2y",
+                "Clang 23 accepts C2y (N3355) named loops only with -std=c2y or -std=gnu2y",
             ),
         }
     }

@@ -256,9 +256,13 @@ fn c2y_syntax_retains_selection_declarations_ranges_and_named_jumps() {
                   switch(int x=2) {case 1 ... 3: n=x; break;} outer: for(;;) {continue outer; \
                   break outer;} return n; }";
     clean(source, CStandard::C2y);
+    // GCC takes named loops before C2y as an extension; Clang 23 refuses
+    // them there, which semantic analysis reports.
     with_parse_configuration(
         source,
-        mode(CStandard::C23, ExtensionPolicy::Warn).with_gnu_extensions(true),
+        mode(CStandard::C23, ExtensionPolicy::Warn)
+            .with_gnu_extensions(true)
+            .with_compiler_identity(crate::configuration::CompilerIdentity::Gcc),
         |p| {
             assert_eq!(parser_errors(p).count(), 0, "{:?}", p.errors);
             for feature in [

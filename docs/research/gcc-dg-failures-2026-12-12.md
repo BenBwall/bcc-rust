@@ -81,7 +81,7 @@ outside the corpus came up while testing a fix and is fixed (see below).
 | 6 | Static initializers calling `_FloatN` math builtins (`acosh`, `cbrt`, ...), which GCC folds (`torture/float{16,32,64,128,32x,64x}-builtin`; Clang rejects them too) | Left: constant folding of math builtins in static initializers belongs to another branch |
 | 4 | C23's empty initializer `{}` for a scalar, refused by lowering (`c23-empty-init-1`, `torture/dfp-default-init-1`, `-2`, `-3`) | **Fixed** |
 | 3 | `typeof ((_Atomic int) x)` and a call of a function returning `_Atomic int` kept `_Atomic`, and a sole `typeof` parameter naming `void` was reported as unnamed (`c11-typeof-2`, `gnu11-typeof-3`, `c23-typeof-1`) | **Fixed** |
-| 2 | C2y named `break` and `continue`, refused by lowering; semantic analysis resolves no target for them either (`c2y-named-loops-4`, `gnu99-named-loops-4`; a GCC 15 feature) | Left: needs label-to-loop resolution and control facts through every flow analysis |
+| 2 | C2y named `break` and `continue`, refused by lowering; semantic analysis resolves no target for them either (`c2y-named-loops-4`, `gnu99-named-loops-4`; a GCC 15 feature) | **Fixed** (`agent/gccdg-gaps-3`) |
 | 2 | Fixed-underlying enumeration types are unmodeled (`c23-tag-alias-3`; `c23-enum-6`, which also redeclares a tag as `enum s1 : char;` in an inner scope) | Left: a new type model |
 | 1 | `__builtin_prefetch` with a constant read/write or locality argument out of range: GCC warns and uses zero (`builtin-prefetch-1`) | **Fixed** |
 | 1 | `<float.h>` had no `FLT16_SNAN` (`torture/float16-nan-floath`) | **Fixed** |

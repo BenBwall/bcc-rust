@@ -552,11 +552,15 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 cfg.add_successor(block, Some(indirect), true);
                 self.cfg_slot(cfg, slot)
             },
-            | S::Break | S::Continue => {
+            // Clang 23's graph takes a C2y named jump for a plain one of the
+            // innermost loop or switch (`CFGBuilder::VisitBreakStmt` and
+            // `VisitContinueStmt` read no label), though code generation
+            // jumps to the named statement.
+            | S::Break | S::Continue | S::NamedBreak(_) | S::NamedContinue(_) => {
                 let block = cfg.create_block(false);
                 cfg.block = Some(block);
                 cfg.terminate(block, Terminator::Other);
-                let target = if matches!(statement.kind, S::Break) {
+                let target = if matches!(statement.kind, S::Break | S::NamedBreak(_)) {
                     cfg.break_target
                 } else {
                     cfg.continue_target
@@ -604,12 +608,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 }
                 last
             },
-            | S::MsAsm(_)
-            | S::Seh(_)
-            | S::SehLeave
-            | S::NamedBreak(_)
-            | S::NamedContinue(_)
-            | S::LocalLabels(_) => {
+            | S::MsAsm(_) | S::Seh(_) | S::SehLeave | S::LocalLabels(_) => {
                 cfg.unsupported = true;
                 None
             },

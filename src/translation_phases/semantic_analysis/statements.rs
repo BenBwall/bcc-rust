@@ -6,6 +6,7 @@
 
 use rustc_hash::FxBuildHasher;
 
+mod named_jumps;
 mod structured_exceptions;
 pub(super) use structured_exceptions::FinallyExit;
 mod switch_warnings;
@@ -150,9 +151,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                         exit,
                     });
                     self.control.targets.push((id, Some(index)));
+                    self.enter_named_body(owner, id, Some(index));
                 }
                 self.work
-                    .push(Work::StatementWork(StatementWork::LeaveLoop));
+                    .push(Work::StatementWork(StatementWork::LeaveLoop(owner)));
                 self.work
                     .push(Work::StatementWork(StatementWork::Substatement(statement)));
             },
@@ -196,12 +198,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 if let Some(id) = self.control.statement_id(owner) {
                     let nearest_loop = self.control.targets.last().and_then(|t| t.1);
                     self.control.targets.push((id, nearest_loop));
+                    self.enter_named_body(owner, id, None);
                 }
                 self.work
                     .push(Work::StatementWork(StatementWork::Substatement(body)));
                 self.prepare_folded_switch(index, owner, slot_expression(slot), body, ty);
             },
             | StatementWork::SwitchFinish(index, previous) => {
+                self.leave_named_body(self.statements.switches[index].statement);
                 self.finish_folded_switch(index);
                 self.finish_switch(index);
                 self.statements.switch = previous;
@@ -237,7 +241,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     }
                 }
             },
-            | StatementWork::LeaveLoop => {
+            | StatementWork::LeaveLoop(owner) => {
+                self.leave_named_body(owner);
                 self.statements.loops = self.statements.loops.saturating_sub(1);
                 _ = self.control.targets.pop();
             },
@@ -1389,7 +1394,7 @@ pub(super) enum StatementWork<'tu> {
         &'tu Statement<'tu>,
     ),
     SwitchFinish(usize, Option<usize>),
-    LeaveLoop,
+    LeaveLoop(&'tu Statement<'tu>),
     LoopBody(&'tu Statement<'tu>, &'tu Statement<'tu>),
     NormalExit(&'tu Statement<'tu>, RegionId),
     FinishStatement(&'tu Statement<'tu>),
@@ -1505,6 +1510,13 @@ pub(super) struct State<'tu, 's> {
     seh_jumps: ArenaMap<'s, usize, ()>,
     /// An `__except` filter is being analyzed.
     seh_filter: bool,
+    /// The labels that name an enclosing iteration or `switch` statement,
+    /// or one whose body has not begun, innermost last (C2y named loops).
+    loop_names: ArenaVec<'s, named_jumps::LoopName>,
+    /// The statement each labeled statement's labels name, by identity.
+    named: ArenaMap<'s, usize, Option<&'tu Statement<'tu>>>,
+    /// The labeled statements a search for a named statement passed.
+    chain: ArenaVec<'s, usize>,
 }
 
 impl<'s> State<'_, 's> {
@@ -1525,6 +1537,9 @@ impl<'s> State<'_, 's> {
             seh_functions: ArenaVec::new_in(scratch),
             seh_jumps: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             seh_filter: false,
+            loop_names: ArenaVec::new_in(scratch),
+            named: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            chain: ArenaVec::new_in(scratch),
         }
     }
 }

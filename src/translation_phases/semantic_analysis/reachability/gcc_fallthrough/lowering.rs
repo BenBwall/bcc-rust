@@ -96,7 +96,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         // which `block_may_fallthru` answers of trees the
                         // lowering only approximates.
                         | BlockItem::Statement(child)
-                            if !falls && matches!(child.kind, S::Break | S::Continue) =>
+                            if !falls
+                                && matches!(
+                                    child.kind,
+                                    S::Break | S::Continue | S::NamedBreak(_) | S::NamedContinue(_)
+                                ) =>
                         {
                             l.approximate();
                             Declared::default()
@@ -285,6 +289,27 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 });
                 l.sequence.push(Gimple::Goto { to, located: true });
             },
+            // GCC's front end makes a named jump a `goto` to the label of
+            // the statement it names (`c_finish_bc_stmt`).
+            | S::NamedBreak(_) | S::NamedContinue(_) => {
+                let owner = self
+                    .named_jump_target(statement)
+                    .map(|target| std::ptr::from_ref(target).addr());
+                let targets = if matches!(statement.kind, S::NamedBreak(_)) {
+                    &mut l.breaks
+                } else {
+                    &mut l.continues
+                };
+                let to = targets
+                    .iter_mut()
+                    .rev()
+                    .find(|target| Some(target.2) == owner)
+                    .map_or(NO_LABEL, |target| {
+                        target.1 = true;
+                        target.0
+                    });
+                l.sequence.push(Gimple::Goto { to, located: true });
+            },
             | S::Null | S::LocalLabels(_) => {},
             // Anything else is one statement that falls through.
             | _ => l.sequence.push(Gimple::Statement {
@@ -304,7 +329,13 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// `c-objc-common.cc`.
     fn gcc_generic_falls(&mut self, l: &mut Lowering<'s>, statement: &'tu Statement<'tu>) -> bool {
         match statement.kind {
-            | S::Goto(_) | S::ComputedGoto(_) | S::Return(_) | S::Break | S::Continue => false,
+            | S::Goto(_)
+            | S::ComputedGoto(_)
+            | S::Return(_)
+            | S::Break
+            | S::Continue
+            | S::NamedBreak(_)
+            | S::NamedContinue(_) => false,
             | S::Compound { items } => {
                 // A block lowered already knows; asking again at each level
                 // of nested blocks would take time quadratic in their depth.
@@ -622,8 +653,13 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         work.push(statement);
         while let Some(statement) = work.pop() {
             match statement.kind {
-                | S::Return(_) | S::Goto(_) | S::ComputedGoto(_) | S::Break | S::Continue =>
-                    return true,
+                | S::Return(_)
+                | S::Goto(_)
+                | S::ComputedGoto(_)
+                | S::Break
+                | S::Continue
+                | S::NamedBreak(_)
+                | S::NamedContinue(_) => return true,
                 | S::Expression(slot) =>
                     if slot_expression(slot).is_some_and(|e| self.gcc_surely_effects(e)) {
                         return true;
@@ -976,8 +1012,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         if !never {
             l.push_label(top, false);
         }
-        l.breaks.push((exit, never && condition_first));
-        l.continues.push((next, false));
+        let owner = std::ptr::from_ref(statement).addr();
+        l.breaks.push((exit, never && condition_first, owner));
+        l.continues.push((next, false, owner));
         // GCC's front end leaves out a body or a step that has no side
         // effect (`append_to_statement_list`).
         if self.gcc_statement_effects(body) {
@@ -1104,7 +1141,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         let at = GccLocation::point(first_token(statement));
         let bind = l.open(at, true);
         let exit = l.label();
-        l.breaks.push((exit, false));
+        l.breaks
+            .push((exit, false, std::ptr::from_ref(statement).addr()));
         l.switches.push(Switch { default: false });
         let start = l.sequence.len();
         self.gcc_lower(l, body);

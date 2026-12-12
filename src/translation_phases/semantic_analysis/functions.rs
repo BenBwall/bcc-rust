@@ -534,6 +534,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 });
                 self.report_uninitialized_uses();
                 self.check_fallthrough(false);
+                self.finish_loop_names();
                 self.functions.current = previous;
                 self.functions.sizeof = sizeof;
                 self.function_name = previous.and_then(|f| f.syntax.declarator.identifier());
@@ -2755,9 +2756,15 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// A nested target's break cannot make an enclosing infinite loop exit.
     /// C99: §6.8.6.3p2, p. 138; PDF p. 150.
     pub(super) fn generated_break(&mut self) {
-        if !self.functions.dead
-            && let Some(&(target, _)) = self.control.targets.last()
-        {
+        if let Some(&(target, _)) = self.control.targets.last() {
+            self.generated_break_to(target);
+        }
+    }
+
+    /// A generated `break` of `target`, which a C2y named `break` names.
+    /// C2y (N3355): §6.8.7.4.
+    pub(super) fn generated_break_to(&mut self, target: StatementId) {
+        if !self.functions.dead {
             self.functions.generated_breaks.push(GeneratedBreak {
                 target,
                 sizeof: self.functions.sizeof,

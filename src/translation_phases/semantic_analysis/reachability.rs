@@ -20,18 +20,22 @@
 //! already passed, so it repeats until nothing new is reached, and `revisits`
 //! keeps each repetition to what the new facts can change.
 //!
+//! Under GCC's rules a C2y named `break` or `continue` reaches the statement
+//! semantic analysis resolved it to ([`Analyzer::named_jump_target`]), as a
+//! `goto` reaches its label: what it reaches stays reached from pass to pass.
+//! Clang 23's graph takes it for a plain `break` or `continue`.
+//!
 //! A warning is reported only if the walk reached its expression, so what the
-//! walk does not read stays silent: named `break` and `continue`, an
-//! unevaluated operand, a type name's bounds in a cast. Clang takes an
-//! expression its graph does not hold for reachable, and under its rules so
-//! does this walk for one in an operand a `_Generic` or
-//! `__builtin_choose_expr` drops, outside any unevaluated operand, unless
-//! the warning is a check of a full expression's conversions that Clang's
-//! walk of that full expression does not reach either ([`completion`]). It
-//! drops the checks of an `asm` operand's conversions, which no full
-//! expression finishes. Under Clang's rules the warnings come in the order
-//! Clang queues them: as it builds each operator, and as it finishes each
-//! full expression. After an error that is no promoted warning, Clang
+//! walk does not read stays silent: an unevaluated operand, a type name's
+//! bounds in a cast. Clang takes an expression its graph does not hold for
+//! reachable, and under its rules so does this walk for one in an operand a
+//! `_Generic` or `__builtin_choose_expr` drops, outside any unevaluated
+//! operand, unless the warning is a check of a full expression's conversions
+//! that Clang's walk of that full expression does not reach either
+//! ([`completion`]). It drops the checks of an `asm` operand's conversions,
+//! which no full expression finishes. Under Clang's rules the warnings come in
+//! the order Clang queues them: as it builds each operator, and as it finishes
+//! each full expression. After an error that is no promoted warning, Clang
 //! reports each of them without asking, which here is each the walk comes
 //! to, reachable or not. Clang's graph has no edge into an
 //! `__except` handler, and does not hold the filter, which it then takes as
@@ -260,6 +264,9 @@ struct Flow<'s> {
     known:         ArenaMap<'s, usize, Option<bool>>,
     /// The loops and switches around the current point, innermost last.
     targets:       ArenaVec<'s, Target>,
+    /// The loops and switches a reachable named `break` or `continue`
+    /// leaves or continues, by identity, and how.
+    named_exits:   ArenaMap<'s, usize, revisits::JumpsOut>,
     /// The switches around the current point, innermost last.
     switches:      ArenaVec<'s, SwitchFlow>,
     /// The local labels in scope, innermost last.
@@ -317,6 +324,7 @@ impl<'s> Flow<'s> {
             repeating:     ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             known:         ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             targets:       ArenaVec::new_in(scratch),
+            named_exits:   ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             switches:      ArenaVec::new_in(scratch),
             local_labels:  ArenaVec::new_in(scratch),
             exits:         Exits::default(),
@@ -334,6 +342,32 @@ impl<'s> Flow<'s> {
             self.changed = true;
             self.revisits.reach_label(label);
         }
+    }
+
+    /// A reachable named jump leaves (`continues` false) or continues the
+    /// loop or switch `target`.
+    fn named_exit(&mut self, target: usize, continues: bool) {
+        let exits = self.named_exits.entry(target).or_default();
+        let reached = if continues {
+            &mut exits.continues
+        } else {
+            &mut exits.breaks
+        };
+        if !*reached {
+            *reached = true;
+            self.changed = true;
+            self.revisits.touch(target);
+        }
+    }
+
+    /// The named jumps that leave or continue `statement`, added to what
+    /// its own `break` and `continue` statements do.
+    fn with_named_exits(&self, statement: &Statement<'_>, mut target: Target) -> Target {
+        if let Some(exits) = self.named_exits.get(&std::ptr::from_ref(statement).addr()) {
+            target.breaks |= exits.breaks;
+            target.continues |= exits.continues;
+        }
+        target
     }
 }
 
@@ -682,7 +716,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             } => {
                 let head = live || Self::repeats(flow, statement);
                 let (yes, no) = self.flow_condition(flow, condition_expression, head);
-                let (end, target) = self.flow_loop_body(flow, body_statement, yes);
+                let (end, target) = self.flow_loop_body(flow, statement, body_statement, yes);
                 if end || target.continues {
                     Self::repeat(flow, statement);
                 }
@@ -694,7 +728,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 body_statement,
             } => {
                 let entry = live || Self::repeats(flow, statement);
-                let (end, target) = self.flow_loop_body(flow, body_statement, entry);
+                let (end, target) = self.flow_loop_body(flow, statement, body_statement, entry);
                 let (yes, no) =
                     self.flow_condition(flow, condition_expression, end || target.continues);
                 if yes {
@@ -714,7 +748,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 let (yes, no) = for_loop
                     .condition_expression
                     .map_or((head, false), |slot| self.flow_condition(flow, slot, head));
-                let (end, target) = self.flow_loop_body(flow, for_loop.body_statement, yes);
+                let (end, target) =
+                    self.flow_loop_body(flow, statement, for_loop.body_statement, yes);
                 let step = end || target.continues;
                 let again = for_loop
                     .iteration_expression
@@ -751,7 +786,29 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 }
                 false
             },
-            | S::NamedBreak(_) | S::NamedContinue(_) => false,
+            // Clang 23's graph takes a named jump for a plain one of the
+            // innermost loop or switch (`CFGBuilder::VisitBreakStmt` and
+            // `VisitContinueStmt` read no label); GCC's goes to the
+            // statement the name names.
+            | S::NamedBreak(_) | S::NamedContinue(_) => {
+                let continues = matches!(statement.kind, S::NamedContinue(_));
+                let named = (self.context.configuration.compiler_identity().rules()
+                    == RuleSet::Gcc)
+                    .then(|| self.named_jump_target(statement))
+                    .flatten();
+                if live {
+                    if let Some(target) = named {
+                        flow.named_exit(std::ptr::from_ref(target).addr(), continues);
+                    } else if continues {
+                        if let Some(target) = flow.targets.iter_mut().rev().find(|t| t.is_loop) {
+                            target.continues = true;
+                        }
+                    } else if let Some(target) = flow.targets.last_mut() {
+                        target.breaks = true;
+                    }
+                }
+                false
+            },
             // An exception may leave the guarded block anywhere, so for `cl`
             // its filter and handler are reached where it begins. Clang's
             // graph adds no exception edges, so nothing reaches them there
@@ -807,6 +864,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     fn flow_loop_body(
         &mut self,
         flow: &mut Flow<'s>,
+        owner: &'tu Statement<'tu>,
         body: &'tu Statement<'tu>,
         live: bool,
     ) -> (bool, Target) {
@@ -817,7 +875,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         });
         let end = self.flow_statement(flow, body, live);
         let target = flow.targets.pop().expect("this loop's target");
-        (end, target)
+        (end, flow.with_named_exits(owner, target))
     }
 
     /// Records how control leaves `statement` other than at its end, for
@@ -887,6 +945,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         });
         let end = self.flow_statement(flow, body, false);
         let target = flow.targets.pop().expect("this switch's target");
+        let target = flow.with_named_exits(statement, target);
         _ = flow.switches.pop();
         Self::note_exits(flow, statement, false, target.breaks);
         end || target.breaks || (entered && !facts.has_default && !facts.covered)

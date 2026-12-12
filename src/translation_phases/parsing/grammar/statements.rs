@@ -415,12 +415,20 @@ impl<'tu> Parser<'_, 'tu, '_> {
     /// C99 §6.8.6p1: `break ;` and `continue ;`, after the keyword. C2y
     /// named loops add `break identifier ;`; without that `;` the identifier
     /// more likely starts the next statement after a `break` missing its own.
+    /// GCC accepts the form in every mode, as an extension before C2y;
+    /// Clang 23 refuses it there, which semantic analysis reports.
+    /// C2y (N3355): §6.8.7p1.
     fn parse_simple_jump(&mut self, s: &mut StatementParts, is_break: bool) -> Built<'tu> {
         if let Some(token) = self.cursor.current()
             && matches!(token.kind, TokenType::Identifier)
             && is_operator(self.cursor.following(), OperatorTokenType::Semicolon)
         {
-            self.extension(Feature::NamedLoops, "named loop control", token);
+            if self.context.configuration.compiler_identity().rules()
+                == crate::configuration::RuleSet::Gcc
+                || self.context.configuration.is_native(Feature::NamedLoops)
+            {
+                self.extension(Feature::NamedLoops, "named loop control", token);
+            }
             self.own_statement_token(s);
             self.close_statement_part(s, OperatorTokenType::Semicolon, "named jump statement");
             let identifier = Identifier::from_token(token);
