@@ -762,7 +762,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// and GCC folds them only with a `-Wpedantic` warning.
     /// C99: §7.20.6.1, p. 319; PDF p. 331; §7.8.2.1, p. 199; PDF p. 211.
     pub(in crate::translation_phases::semantic_analysis) fn fold_absolute_value(
-        &self,
+        &mut self,
         info: &mut ExpressionInfo<'tu>,
         callee: &'tu Expression<'tu>,
         arguments: &[&'tu Expression<'tu>],
@@ -823,12 +823,15 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
 
     /// Folds `__builtin_fabs`, `__builtin_fabsf` or `__builtin_fabsl` of an
     /// arithmetic constant, as GCC and Clang do in a static initializer:
-    /// the operand converted to the parameter type with its sign cleared,
-    /// which is exact in every rounding mode. As for the binary128 forms
-    /// in `floating_builtin`, the call is no integer constant expression.
-    /// C99: §7.12.7.2, p. 228; PDF p. 240.
+    /// the operand converted to the parameter type as a cast converts it
+    /// (`fold_conversion`: narrowed from a wider format, a complex operand's
+    /// real part, a decimal one by libgcc's rules), then its sign cleared,
+    /// which is exact in every rounding mode. As for the binary128 forms in
+    /// `floating_builtin`, the call is no integer constant expression.
+    /// C99: §7.12.7.2, p. 228; PDF p. 240; §6.5.2.2 paragraph 7, p. 72;
+    /// PDF p. 84 (the argument converted as if by assignment).
     fn fold_floating_absolute_value(
-        &self,
+        &mut self,
         info: &mut ExpressionInfo<'tu>,
         arguments: &[&'tu Expression<'tu>],
     ) {
@@ -839,18 +842,17 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if operand.constant != ConstantClass::Arithmetic {
             return;
         }
-        if self.binary128_type(info.ty) {
-            // An x86-64 `long double` is the x87 format; a binary128 one
-            // (as on AArch64) folds in that format.
-            let Some(value) = self.binary128_value(operand) else {
-                return;
-            };
+        let mut converted = Self::expression_result(argument, info.ty);
+        self.fold_conversion(&mut converted, info.ty, operand);
+        if converted.constant != ConstantClass::Arithmetic || converted.unfolded_binary128 {
+            return;
+        }
+        if let Some(value) = converted.binary128() {
             info.set_binary128(Some(Binary128Value::real(value.real.with_sign(false))));
-        } else {
-            let Some(value) = self.converted_floating(operand, info.ty) else {
-                return;
-            };
+        } else if let Some(value) = converted.floating() {
             info.set_floating(Some(Floating::real(value.real.with_sign(false))));
+        } else {
+            return;
         }
         info.ice = false;
         info.constant = ConstantClass::Arithmetic;
