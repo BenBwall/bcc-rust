@@ -5543,8 +5543,10 @@ Known differences that remain: `-Woverflow` and `-Wconstant-conversion` on an
 implicit conversion such as `int x = 2147483648;`; `-Wmultichar` in a `#if`, and
 GCC's and Clang's other words for a constant of more than four characters; GCC's
 `int x = L'ab';`, which bcc refuses as Clang does; `_Decimal64 d = 1.0dd;`, whose
-constant bcc has no type for; Clang's `-Wunused-value` on a comma, which #284
-adds; and its `-Wdeprecated-non-prototype`.
+constant bcc refuses under the Clang identity as Clang does, though before
+C23 it only reports the type, which Clang refuses (under the GCC identity bcc
+compiles it and reports `_Decimal64` before C23 as GCC does; checked
+2026-12-12); Clang's `-Wunused-value` on a comma, which #284 adds; and its `-Wdeprecated-non-prototype`.
 
 ## Math builtins in constant expressions (2026-12-12)
 
