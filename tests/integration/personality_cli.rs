@@ -2418,7 +2418,12 @@ mod tests {
                 succeeds(&output);
                 assert_eq!(stderr(&output), "", "{mode} {standard}");
             }
-            // Before C23 the name is the program's.
+            // Before C23 Clang's header leaves the name to the program. GCC
+            // 13 and 14 predeclare `nullptr_t` in every mode, so that
+            // `int nullptr_t;` is an error there; bcc does not.
+            if mode == "--gcc-mode" {
+                continue;
+            }
             for standard in ["-std=c17", "-std=gnu11"] {
                 let output = directory.bcc(
                     mode,
@@ -2427,6 +2432,21 @@ mod tests {
                 succeeds(&output);
                 assert_eq!(stderr(&output), "", "{mode} {standard}");
             }
+        }
+        // Each header's own guard: GCC's is `_GCC_NULLPTR_T`, so Clang's
+        // `_NULLPTR_T` leaves it alone, and the other way round.
+        for (mode, guard, defined) in [
+            ("--gcc-mode", "_NULLPTR_T", true),
+            ("--gcc-mode", "_GCC_NULLPTR_T", false),
+            ("--clang-mode", "_GCC_NULLPTR_T", true),
+            ("--clang-mode", "_NULLPTR_T", false),
+        ] {
+            directory.write(
+                "g.c",
+                &format!("#define {guard}\n#include <stddef.h>\nnullptr_t p = nullptr;\n"),
+            );
+            let output = directory.bcc(mode, &[target, "-std=c23", "-fsyntax-only", "g.c"]);
+            assert_eq!(output.status.success(), defined, "{mode} {guard}");
         }
         directory.write(
             "n.c",

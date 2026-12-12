@@ -109,17 +109,23 @@ typedef __WINT_TYPE__ wint_t;
 #undef __need_unreachable
 #endif
 /* Clang's header takes a request in any mode (setting its guard) and
-   defines the type only from C23. */
+   defines the type only from C23. Each guard is the header's own: Clang's
+   _NULLPTR_T and GCC's _GCC_NULLPTR_T. */
 #if defined(__need_nullptr_t) && defined(__clang__)
 #define __BCC_NEED_NULLPTR_T
 #undef __need_nullptr_t
 #endif
 #ifdef __BCC_NEED_NULLPTR_T
+#ifdef __clang__
 #ifndef _NULLPTR_T
 #define _NULLPTR_T
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ > 201710L
 typedef __typeof__(nullptr) nullptr_t;
 #endif
+#endif
+#elif !defined(_GCC_NULLPTR_T)
+#define _GCC_NULLPTR_T
+typedef __typeof__(nullptr) nullptr_t;
 #endif
 #undef __BCC_NEED_NULLPTR_T
 #endif
