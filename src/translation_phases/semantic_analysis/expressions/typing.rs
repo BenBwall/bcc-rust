@@ -515,14 +515,6 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             }
             self.note_parameter_write(left.binding);
             self.note_nonnull_change(e);
-            // GNU: nor a compound assignment of one, which GCC 14 computes
-            // from the stored pattern (`HardboolFault::Update`).
-            if compound.is_some() && self.types.hardbool(left.ty).is_some() {
-                return self.invalid_expression(
-                    e,
-                    SemanticErrorKind::Hardbool(super::super::errors::HardboolFault::Update),
-                );
-            }
             if let Some(operation) = compound {
                 // This is one bounded delegation, never a traversal of syntax.
                 if matches!(operation, B::Addition | B::Subtraction) {
@@ -558,16 +550,6 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             }
         }
         let op = compound.unwrap_or(op);
-        // GNU: bcc refuses a hardbool subscript, which GCC 14 takes as the
-        // stored pattern (`HardboolFault::Subscript`).
-        if op == B::Subscript
-            && (self.types.hardbool(left.ty).is_some() || self.types.hardbool(right.ty).is_some())
-        {
-            return self.invalid_expression(
-                e,
-                SemanticErrorKind::Hardbool(super::super::errors::HardboolFault::Subscript),
-            );
-        }
         // GCC subscripts a register array without taking its address
         // ("ISO C forbids subscripting 'register' array" under -pedantic);
         // Clang rejects the conversion as anywhere else.

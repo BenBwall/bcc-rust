@@ -241,6 +241,39 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         true
     }
 
+    /// bcc's refusal of the binary operators GCC 14 computes on a hardbool
+    /// operand's stored pattern: a compound assignment of a hardbool object
+    /// and a hardbool subscript; `None` for any other.
+    pub(in crate::translation_phases::semantic_analysis) fn hardbool_operation(
+        &mut self,
+        e: &'tu Expression<'tu>,
+        op: BinaryOperator,
+        left: ExpressionInfo<'tu>,
+        right: ExpressionInfo<'tu>,
+    ) -> Option<ExpressionInfo<'tu>> {
+        use BinaryOperator as B;
+        let fault = match op {
+            | B::Subscript
+                if self.types.hardbool(left.ty).is_some()
+                    || self.types.hardbool(right.ty).is_some() =>
+                HardboolFault::Subscript,
+            | B::MultiplicationAssignment
+            | B::DivisionAssignment
+            | B::ModuloAssignment
+            | B::AdditionAssignment
+            | B::SubtractionAssignment
+            | B::LeftShiftAssignment
+            | B::RightShiftAssignment
+            | B::BitwiseAndAssignment
+            | B::BitwiseXorAssignment
+            | B::BitwiseOrAssignment
+                if self.types.hardbool(left.ty).is_some() =>
+                HardboolFault::Update,
+            | _ => return None,
+        };
+        Some(self.invalid_expression(e, SemanticErrorKind::Hardbool(fault)))
+    }
+
     /// Whether a conversion to `ty` takes the truth of its operand: `ty` is
     /// `_Bool` or a hardbool type, atomic or not. A folded value of a
     /// hardbool type is that truth, 0 or 1; the pattern standing for it
@@ -429,7 +462,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             let value = info
                 .integer
                 .filter(|_| info.ice && self.integer_type(info.ty).is_some())
-                .and_then(|integer| integer.to_i128());
+                .and_then(super::super::Integer::to_i128);
             let Some(value) = value else {
                 self.hardbool_error(HardboolFault::Argument, expression.source_vectors);
                 return None;

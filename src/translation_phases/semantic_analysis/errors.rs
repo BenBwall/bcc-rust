@@ -988,7 +988,7 @@ pub(crate) enum SemanticErrorKind {
     InvalidVectorAttribute,
     /// [`Self::InvalidVectorAttribute`] for an element type GCC's vectors
     /// do not take, which GCC words apart ("invalid vector type for
-    /// attribute 'vector_size'").
+    /// attribute `vector_size`").
     InvalidVectorElement,
     InvalidAlignmentAttribute,
     InvalidStandardAlignment,
