@@ -328,6 +328,11 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
             self.parse_sizeof(e, token.source_vectors)?;
             return Some(false);
         }
+        // The test and the refusal stay out of line: this frame recurs at
+        // every nesting level.
+        if matches!(token.kind, TokenType::Identifier) && self.refused_has_attribute(e, token) {
+            return Some(false);
+        }
         if let Some((operator, child_mode)) = prefix_operator(token.kind) {
             if operator == UnaryOperator::Extension {
                 self.set_pedantic_suppression(self.pedantic_suppression + 1);
@@ -699,6 +704,58 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
             Some(token),
         );
         Some(true)
+    }
+
+    /// Refuses GCC's `__builtin_has_attribute (type-or-expression,
+    /// attribute)` by name when the identifier `name` calls it under GCC's
+    /// identity, skipping its balanced operands, whose attribute is no
+    /// expression, as one error operand; returns whether it did. The Clang
+    /// identities leave the name an identifier, which semantic analysis
+    /// reports as Clang reports an unknown builtin.
+    /// GNU extension: GCC manual, "Other Builtins".
+    /// <https://gcc.gnu.org/onlinedocs/gcc/Other-Builtins.html>
+    #[inline(never)]
+    fn refused_has_attribute(&mut self, e: &mut ExpressionParts<'tu, 'p>, name: Token) -> bool {
+        if self.context.configuration.compiler_identity()
+            != crate::configuration::CompilerIdentity::Gcc
+            || !is_operator(
+                self.cursor.following(),
+                OperatorTokenType::OpeningParenthesis,
+            )
+            || self.context.string_cache.at(name.contents) != "__builtin_has_attribute"
+        {
+            return false;
+        }
+        self.refuse_has_attribute(e, name);
+        true
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn refuse_has_attribute(&mut self, e: &mut ExpressionParts<'tu, 'p>, name: Token) {
+        self.report(ParserErrorType::UnsupportedHasAttribute, Some(name));
+        self.consume_token();
+        let mut source = name.source_vectors;
+        let mut depth = 0_u32;
+        while let Some(token) = self.cursor.current() {
+            match token.kind {
+                | TokenType::Operator(OperatorTokenType::OpeningParenthesis) => depth += 1,
+                | TokenType::Operator(OperatorTokenType::ClosingParenthesis) => depth -= 1,
+                // An unbalanced operand list ends where a statement would.
+                | TokenType::Operator(
+                    OperatorTokenType::Semicolon
+                    | OperatorTokenType::OpeningCurlyBrace
+                    | OperatorTokenType::ClosingCurlyBrace,
+                ) => break,
+                | _ => {},
+            }
+            source = self.context.merge_vectors(source, token.source_vectors);
+            self.consume_token();
+            if depth == 0 {
+                break;
+            }
+        }
+        self.push_error_operand_with_source(e, source, None);
     }
 
     /// Discards `remaining` already-diagnosed tokens before the closer that

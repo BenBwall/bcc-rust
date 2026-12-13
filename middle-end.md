@@ -2553,8 +2553,19 @@ GCC's manual warns, the C library's wide functions still take the target's
 `wchar_t`. `-fstack-protector`, `-fstack-protector-strong` and
 `-fstack-protector-all` and `-fstack-protector-explicit` guard frames on
 the LLVM and native back ends, by GCC's rules for which functions and in
-which order (see "Stack protector" below); the native back end refuses
-`-fcf-protection` by name.
+which order (see "Stack protector" below); `-fstack-clash-protection` and
+`-fcf-protection` take effect with the LLVM back end on Linux. Where an
+option would have no effect, the command line refuses it by name with the
+target and the back end (`Cli::report_unprotected_code`): every
+`-fstack-protector*`, `-fstack-clash-protection` and `-fcf-protection`
+other than `=none` on the Windows and WebAssembly targets, and the last two
+with the native back end, which writes no page probes, `endbr64` or
+shadow-stack note: "'-fcf-protection' has no effect for target
+'x86_64-unknown-linux-gnu' with the native back end: bcc emits control-flow
+protection only on Linux targets, with the LLVM back end, so the program
+would not be protected". A later `-fno-` option or `-fcf-protection=none`
+withdraws the request. The interpreter, `--emit=ir` and the inspection
+views write no machine code and take the options on any target.
 
 ## Testing
 
@@ -4650,19 +4661,26 @@ Clang do.
   through `%r11` (no argument is passed in it, psABI §3.2.3); each
   epilogue, before the frame is released, compares it with `xorq %fs:40,
   %r11` and calls `__stack_chk_fail@PLT` when they differ.
-  `-fcf-protection` is refused by name here ("not yet supported by the
-  native back end: -fcf-protection"), since this back end writes no
-  `endbr64` and no shadow-stack note; the LLVM back end implements it.
+  `-fcf-protection` and `-fstack-clash-protection` are refused by name
+  here, since this back end writes no `endbr64`, no shadow-stack note and
+  no page probes; the LLVM back end implements them.
 - *Interpreter.* An overflow is undefined behaviour it stops by itself.
-- *Other targets* (a known gap, unchanged from before the stack protector
-  existed): bcc guards frames on its Linux targets only. On Windows the
-  GCC and Clang personalities ignore every `-fstack-protector*` option,
-  `-fstack-clash-protection` and `-fcf-protection` with a warning that
-  says so ("bcc emits stack protectors only on Linux"), and GCC's identity
-  ignores `stack_protect` with its attribute-ignored warning; bcc's own
-  command line drops the options for those targets without one
-  (`Cli::hardening`). MinGW's GCC guards them through libssp and Clang's
-  windows-msvc target with `/GS` cookies, neither of which bcc implements.
+- *Other targets* (a known gap): bcc guards frames on its Linux targets
+  only. bcc's own command line refuses every `-fstack-protector*` option,
+  `-fstack-clash-protection` and `-fcf-protection` for the Windows and
+  WebAssembly targets by name, with the target and the back end, when it
+  writes code (`Cli::report_unprotected_code`). On Windows the GCC and
+  Clang personalities still ignore them with a warning that says the
+  program is not protected ("'-fstack-protector-strong' is ignored: bcc
+  emits stack protectors only on Linux; the program is NOT protected"),
+  since build systems pass them by default, and GCC's identity ignores
+  `stack_protect` with its attribute-ignored warning. MinGW's GCC 14
+  guards frames through libssp's `__stack_chk_guard`, and Clang 23 for
+  both Windows targets accepts `-fstack-protector*` (`__security_cookie`
+  on windows-msvc, `__stack_chk_guard` on MinGW) and `-fcf-protection`, and
+  warns that `-fstack-clash-protection` is unused, since Windows code
+  probes large frames through `__chkstk` anyway; bcc implements none of
+  these schemes.
 
 GCC's `ssp-1`, `ssp-2` and `stackprotectexplicit1` pass on both back ends.
 A write one past a local `char` array ends with `SIGABRT` from

@@ -1785,15 +1785,20 @@ fn clang_feature(configuration: CompilerConfiguration, name: &str, extension: bo
     }
 }
 
-/// GNU builtins can be overridden with a warning, like GCC and Clang. ISO
-/// predefined macros and standard query operators retain their protection.
+/// GNU builtins, and Clang's `__FLT_EVAL_METHOD__`, can be overridden with
+/// a warning, like GCC and Clang. ISO predefined macros and standard query
+/// operators retain their protection.
 /// GNU extension: GCC preprocessor manual, "Common Predefined Macros".
 /// <https://gcc.gnu.org/onlinedocs/cpp/Common-Predefined-Macros.html>
 /// C99: §6.10.8 paragraph 4, p. 161; PDF p. 173.
 pub(super) fn overridable_gnu_builtin(name: &str) -> bool {
     matches!(
         name,
-        "__BASE_FILE__" | "__FILE_NAME__" | "__INCLUDE_LEVEL__" | "__TIMESTAMP__"
+        "__BASE_FILE__"
+            | "__FILE_NAME__"
+            | "__INCLUDE_LEVEL__"
+            | "__TIMESTAMP__"
+            | "__FLT_EVAL_METHOD__"
     ) || LANGUAGE_BUILTINS.iter().any(|(spelling, feature)| {
         *spelling == name && matches!(feature.origin(), FeatureOrigin::Gnu)
     })

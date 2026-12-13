@@ -375,7 +375,11 @@ the module's own stack, so its default nesting limit is
 `explorer::WASM_MAX_NESTING_DEPTH` (500) instead of the command line's 2^18;
 it fits the default 1 MiB stack, and input past it is a diagnostic. Overflowing
 the stack or a region instead traps, after which the instance must be
-replaced.
+replaced. The smoke test needs the optimized (`--release`) build, on which
+its time limits and stack budget are measured, and refuses an unoptimized
+one. A dev build's frames are two to five times larger: with 1 MiB of stack
+it traps ("memory access out of bounds") after 222 nested calls, so the
+smoke module's `build.rs` links its dev build with an 8 MiB stack.
 
 ### Native C, static linking, and cross-language LTO
 

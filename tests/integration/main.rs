@@ -67,6 +67,7 @@ mod personality_cli;
 mod pointer_diagnostics;
 mod powi;
 mod preprocessing_cli;
+mod protection_options;
 mod reachable_functions;
 mod record_layout_sweep;
 mod runtime_names;

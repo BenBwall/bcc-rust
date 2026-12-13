@@ -148,6 +148,19 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
                     spacing: TokenSpacing::NONE,
                 })
             },
+            // Clang's built-in `__FLT_EVAL_METHOD__`: 0, as `<float.h>`'s
+            // `FLT_EVAL_METHOD`, since bcc evaluates each floating operation
+            // in its type's own format on every target, and refuses the
+            // options (`-ffp-eval-method=double`, `-mno-sse`) that would
+            // change it. C99: §5.2.4.2.2 paragraph 7, p. 24; PDF p. 36.
+            // Clang extension: Clang Language Extensions, "Extensions to
+            // specify floating-point flags".
+            | "__FLT_EVAL_METHOD__" => Some(PreprocessorToken {
+                spacing:        TokenSpacing::NONE,
+                kind:           PreprocessorTokenType::Number,
+                contents:       self.context.string_cache.intern("0\0"),
+                source_vectors: token.source_vectors,
+            }),
             | name @ ("__STDC__"
             | "__STDC_VERSION__"
             | "__STRICT_ANSI__"

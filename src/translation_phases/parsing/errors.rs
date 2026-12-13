@@ -857,6 +857,11 @@ pub(crate) enum ParserErrorType<'tu> {
     /// only the informative Annex G describes; bcc-rust does not implement
     /// them.
     UnsupportedImaginaryTypeSpecifier,
+    /// A call of GCC's `__builtin_has_attribute`, which bcc refuses under
+    /// GCC's identity rather than answer 0 for an attribute it does not
+    /// keep: the answer is an integer constant expression a program
+    /// branches on. GNU extension: GCC manual, "Other Builtins".
+    UnsupportedHasAttribute,
     /// More than two `long` keywords occurred in one type.
     /// C99: the permitted specifier sets are §6.7.2 paragraph 2,
     /// pp. 99-100; PDF pp. 111-112.
@@ -1239,6 +1244,7 @@ impl ParserErrorType<'_> {
             | Self::UnexpectedEndOfVariadicFunctionDeclaratorParameterList
             | Self::ExpectedClosingSquareBracketAfterPointerInArrayDirectDeclarator(..)
             | Self::UnsupportedImaginaryTypeSpecifier
+            | Self::UnsupportedHasAttribute
             | Self::DeclarationSpecifierNotAllowedHere(..) => ParserDiagnosticCode::Syntax,
         }
     }
@@ -1364,6 +1370,7 @@ impl ParserErrorType<'_> {
             | Self::ConflictingTypeSpecifiers { .. }
             | Self::TypeSpecifierSpecifiedTwice(..)
             | Self::UnsupportedImaginaryTypeSpecifier
+            | Self::UnsupportedHasAttribute
             | Self::LongSpecifiedThrice
             | Self::LongLongDoubleSpecified
             | Self::IncompleteComplexTypeSpecifier
@@ -1539,6 +1546,12 @@ impl ParserErrorType<'_> {
                 .note(
                     "C99 §6.4.1p2 reserves `_Imaginary`; imaginary types are only defined by the \
                      optional Annex G (footnote 59)",
+                ),
+            | Self::UnsupportedHasAttribute => new("`__builtin_has_attribute` is not supported")
+                .label("GCC's attribute query")
+                .note(
+                    "bcc does not keep every attribute GCC would find on the operand, so it \
+                     refuses the query rather than answer 0",
                 ),
             | Self::NestedFunctionDefinition(message) => new(message)
                 .label("a function defined in a block")

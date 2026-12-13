@@ -153,7 +153,11 @@ pub const WASM_MAX_SOURCE_BYTES: usize = 64 * 1024;
 /// The deepest shapes (parenthesized operands, nested calls, braced
 /// initializers) take under a kilobyte of shadow stack per level in a
 /// release build and exhaust it near 1100 levels, so 500 leaves a margin
-/// of two, which a debug build's larger frames may use up. Overflowing
-/// either stack traps, and the instance must not be used again; pass a
-/// lower `max_nesting_depth` rather than relying on a larger stack.
+/// of two. A debug build's frames are larger (about 4.6 KiB per nested
+/// call, and 2.5 KiB per nested macro argument, which no nesting limit
+/// counts): with 1 MiB it traps after 222 nested calls and 400 nested
+/// macro arguments, so the smoke module links its dev build with an 8 MiB
+/// stack (`scripts/wasm_explorer_smoke/build.rs`). Overflowing either
+/// stack traps, and the instance must not be used again; pass a lower
+/// `max_nesting_depth` rather than relying on a larger stack.
 pub const WASM_MAX_NESTING_DEPTH: u32 = 500;
