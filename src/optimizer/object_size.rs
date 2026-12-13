@@ -1242,7 +1242,7 @@ fn emit_runtime(
     };
     let whole = plan.size.map(|size| {
         let size = match size {
-            | Size::Bytes(bytes) => at.constant(draft, i128::from(bytes)),
+            | Size::Bytes(bytes) => placement::Placement::constant(draft, i128::from(bytes)),
             | Size::Runtime(size) => size,
         };
         let offset = at.offset(draft, plan.constant, &plan.terms);
@@ -1252,7 +1252,7 @@ fn emit_runtime(
         .subobject
         .filter(|_| query.subobject())
         .map(|(size, before, count)| {
-            let size = at.constant(draft, i128::from(size));
+            let size = placement::Placement::constant(draft, i128::from(size));
             let offset = at.offset(draft, before, &plan.terms[..count]);
             (size, offset)
         });
@@ -1275,14 +1275,9 @@ impl Emitter<'_, '_> {
             .expect("arithmetic has a result")
     }
 
-    /// An `i64` constant, queued for the entry block.
-    fn constant(&mut self, draft: &mut Draft<'_, '_>, bits: i128) -> Value {
-        placement::Placement::constant(draft, bits)
-    }
-
     /// `constant` plus every term.
     fn offset(&mut self, draft: &mut Draft<'_, '_>, constant: i128, terms: &[Value]) -> Value {
-        let mut offset = self.constant(draft, constant);
+        let mut offset = placement::Placement::constant(draft, constant);
         for &term in terms {
             offset = self.emit(
                 draft,
@@ -1334,13 +1329,13 @@ impl Emitter<'_, '_> {
         whole: Option<(Value, Value)>,
         sub: Option<(Value, Value)>,
     ) -> Value {
-        let zero = self.constant(draft, 0);
+        let zero = placement::Placement::constant(draft, 0);
         let outside = if query.minimum() {
             zero
         } else {
             // Before the start (a negative offset): unknown; past the end:
             // none.
-            let unknown = self.constant(draft, i128::from(u64::MAX));
+            let unknown = placement::Placement::constant(draft, i128::from(u64::MAX));
             match whole {
                 | Some((_, offset)) => {
                     let before = self.compare(draft, IntCC::Slt, offset, zero);
@@ -1365,7 +1360,7 @@ impl Emitter<'_, '_> {
             };
         }
         // For the most, outside the subobject the object answers.
-        let unknown = self.constant(draft, i128::from(u64::MAX));
+        let unknown = placement::Placement::constant(draft, i128::from(u64::MAX));
         let fallback = whole.unwrap_or(unknown);
         let rest = self.emit(
             draft,
