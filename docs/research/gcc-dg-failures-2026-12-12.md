@@ -867,6 +867,14 @@ with queries against as many without (1.43 times as long in a debug build).
 of `tests/fixtures/programs` and every fourth torture test, both
 identities) is byte-identical to `main`.
 
+The survey's runner (GCC identity, all three fidelity flags, arms A0, B0,
+A1 and B1, 2,117 sources; `build/scratch.objsize2/run-dg.sh`) gives the
+same class for every source and arm on `main` at `1b84b93fc` and on this
+branch: 1,993, 1,995, 1,991 and 1,994 pass. The object-size checks fixed
+here sit in tests that still fail there on the parameter checks, and the
+runner applies no `-O` option. A1 and B1 crash on `20001108-1`,
+`fastmath-1` and `ifelse-2` in both, the `gvn` bug #514 fixes.
+
 ## Sibling calls (`agent/sibling-calls`, 2026-12-13)
 
 The seven tests the triage filed under `-foptimize-sibling-calls`
