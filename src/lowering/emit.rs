@@ -107,7 +107,7 @@ pub(super) fn emit<'s>(
     let narrow_pointers = module.pointer_bytes() == 4;
     let mut builder = FunctionBuilder::new(module, func);
     for &slot in &draft.slots {
-        _ = builder.create_stack_slot(slot.size, slot.align);
+        _ = builder.create_guarded_stack_slot(slot);
     }
     let mut blocks = ArenaVec::with_capacity_in(draft.blocks.len(), scratch);
     blocks.resize(draft.blocks.len(), None);

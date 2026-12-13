@@ -105,6 +105,7 @@ mod recursive;
 mod runtime_calls;
 mod sanitizer;
 mod saturation;
+mod stack_protection;
 mod statements;
 mod storage_order;
 mod target_features;

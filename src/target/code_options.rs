@@ -82,6 +82,9 @@ pub(crate) enum StackProtector {
     Basic,
     Strong,
     All,
+    /// GCC's `-fstack-protector-explicit`: only functions with
+    /// `stack_protect`.
+    Explicit,
 }
 
 /// Run-time checks and frame shapes a build asks for, on Linux. None changes

@@ -164,7 +164,7 @@ impl<'a> Rewriter<'a, '_, '_, '_> {
             _ = self.builder.reserve_value();
         }
         for &data in slots {
-            let slot = self.builder.create_stack_slot(data.size, data.align);
+            let slot = self.builder.create_guarded_stack_slot(data);
             let scope = old.slot_scope(slot);
             if scope != SlotScope::TEMPORARY {
                 self.builder.set_slot_scope(slot, scope);

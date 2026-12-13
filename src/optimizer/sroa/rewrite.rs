@@ -305,6 +305,7 @@ impl<'s> Fields<'s> {
                 let field = draft.add_stack_slot(StackSlotData {
                     size: ty.bytes(),
                     align,
+                    guard: crate::ir::SlotGuard::NONE,
                 });
                 self.addresses
                     .push((stack_addr(draft, placement, field), align));

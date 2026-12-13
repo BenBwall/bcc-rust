@@ -2292,8 +2292,10 @@ Windows targets and the predefined `__WCHAR_*__` macros GCC 14 and Clang 23
 give it under the option; `-fno-short-wchar` keeps the target's own. As
 GCC's manual warns, the C library's wide functions still take the target's
 `wchar_t`. `-fstack-protector`, `-fstack-protector-strong` and
-`-fstack-protector-all` guard frames on the LLVM and native back ends (see
-"Stack protector" below); `-fstack-protector-explicit` is not implemented.
+`-fstack-protector-all` and `-fstack-protector-explicit` guard frames on
+the LLVM and native back ends, by GCC's rules for which functions and in
+which order (see "Stack protector" below); the native back end refuses
+`-fcf-protection` by name.
 
 ## Testing
 
@@ -4328,39 +4330,80 @@ function), `local-bounds`, `implicit-conversion` and the other checks outside
 `undefined`; a `_BitInt` of a non-standard width, a GNU complex integer, a
 vector, a 16-bit floating type, and a floating conversion to a 128-bit integer.
 
-## Stack protector (2026-12-12)
+## Stack protector (2026-12-12, revised 2026-12-13)
 
-`-fstack-protector`, `-fstack-protector-strong` and `-fstack-protector-all`
-(`Hardening::stack_protector`, Linux targets only, as the command line
-reads them; `-fno-stack-protector` turns them off) guard a function's frame
-with a copy of the C library's canary, which glibc and musl keep at
-`%fs:40` in the thread's control block, checked before each return; a
-changed copy calls `__stack_chk_fail`, which does not return (GCC manual,
-"Instrumentation Options"). GNU `no_stack_protector` exempts a function.
+`-fstack-protector`, `-fstack-protector-strong`, `-fstack-protector-all`
+and GCC's `-fstack-protector-explicit` (`Hardening::stack_protector`, Linux
+targets only, as the command line reads them; `-fno-stack-protector` turns
+them off) guard a function's frame with a copy of the C library's canary,
+which glibc and musl keep at `%fs:40` in the thread's control block,
+checked before each return; a changed copy calls `__stack_chk_fail`, which
+does not return (GCC manual, "Instrumentation Options").
 
-- *LLVM.* Clang's function attributes `ssp`, `sspstrong` and `sspreq`;
-  LLVM places the guard and the check.
-- *Native* (`frame::stack_protected`). Which functions: under `-all` every
-  function with the C entry; under `-strong` one with an IR stack slot (each
-  local whose address is taken and each aggregate) or a dynamic
-  allocation; under `-fstack-protector` one with a dynamic allocation or a
-  slot of at least 8 bytes. The slots carry no type, so this guards every
-  8-byte object where GCC guards character arrays, as LLVM's `ssp` does
-  with the `[N x i8]` allocas bcc gives it. The guard is an 8-byte slot
-  right below the callee-saved pushes, above every stack slot, so a write
-  past the end of one reaches it before the saved registers and the return
-  address; the frame keeps 16-byte alignment and leaves the red zone, since
-  the check may call. The prologue copies the canary through `%r11` (no
-  argument is passed in it, psABI §3.2.3); each epilogue, before the frame
-  is released, compares it with `xorq %fs:40, %r11` and calls
-  `__stack_chk_fail@PLT` when they differ. A handler, a naked function and a
-  function that preserves every register keep no guard. `-fcf-protection`
-  still reaches only the LLVM back end.
+**Which functions** (`ir::stack_protection`), as GCC's `expand_used_vars`
+picks them, on both back ends alike:
+
+- `-fstack-protector-all`: every function;
+- `-fstack-protector-strong`: one with GCC's `stack_protect`, a dynamic
+  allocation (`alloca`, a variable length array), or a local that holds an
+  array or whose address the program takes;
+- `-fstack-protector`: one with `stack_protect`, a dynamic allocation, or a
+  character array of 8 bytes or more (`--param ssp-buffer-size`), also
+  inside a structure or union;
+- `-fstack-protector-explicit`: one with `stack_protect`;
+- never one with `no_stack_protector`, and, bcc's own rule, never a
+  handler, a naked function or one that preserves every register (GCC and
+  Clang guard a handler under `-all`).
+
+Lowering gives each stack slot of a declared local GCC's classification of
+its type (`lowering/stack_protection.rs`, after GCC's
+`stack_protect_classify_type`): a large or small character array (of
+`char`, `signed char`, `unsigned char`), any array, a structure or union,
+each through a record's members but not an array's elements, and whether
+its address is taken; the IR text writes it as `, guard N` after the
+slot's alignment (`ir::SlotGuard`). Lowering's own temporaries and slots
+the optimizer makes have none. Over a generated set of 29 functions at the
+four levels, the native and LLVM back ends guard exactly the functions GCC
+13 and GCC 14 guard (116 of 116; Clang 18 differs on a union holding a
+character array and does not know `stack_protect`). Under the Clang
+identity `stack_protect` is an unknown attribute, with Clang's warning.
+
+**Frame order.** A guarded frame puts, from the guard down, the character
+arrays (under `-fstack-protector`, those of 8 bytes or more), then under
+the other levels the other objects holding an array (GCC's
+`stack_protect_decl_phase`), then other objects whose address is taken,
+then the rest; spill slots and outgoing arguments stay below. The object
+nearest the guard ends where the guard begins, so a write one past it
+reaches the guard. `char buffer[8]; long scalar;` puts `buffer` right below
+the guard and `scalar` below it in either declaration order, as GCC and
+Clang do.
+
+- *LLVM.* A guarded function is `sspreq`, and LLVM places the guard and the
+  checks. LLVM's stack protector places the allocas it reads as arrays right
+  below its guard and reads every byte array as a character array, so in a
+  guarded function a slot below the arrays' rank is a packed structure of
+  `i64` and `i8` members of the same size (up to 512 bytes; a larger one
+  stays bytes and may be placed among the arrays).
+- *Native.* The guard is an 8-byte slot right below the callee-saved
+  pushes, the slots below it by rank (`frame.rs`; slots share an offset
+  only within one rank). The frame keeps 16-byte alignment and leaves the
+  red zone, since the check may call. The prologue copies the canary
+  through `%r11` (no argument is passed in it, psABI §3.2.3); each
+  epilogue, before the frame is released, compares it with `xorq %fs:40,
+  %r11` and calls `__stack_chk_fail@PLT` when they differ.
+  `-fcf-protection` is refused by name here ("not yet supported by the
+  native back end: -fcf-protection"), since this back end writes no
+  `endbr64` and no shadow-stack note; the LLVM back end implements it.
 - *Interpreter.* An overflow is undefined behaviour it stops by itself.
 
-GCC's `ssp-1` and `ssp-2` pass on both back ends; `-fstack-protector-explicit`
-and the `stack_protect` attribute are not implemented (bcc's command line
-refuses the option).
+GCC's `ssp-1`, `ssp-2` and `stackprotectexplicit1` pass on both back ends.
+A write one past a local `char` array ends with `SIGABRT` from
+`__stack_chk_fail` at each level that guards the function and not at one
+that does not, as with GCC 13 (`gcc_dg_regressions`,
+`a_write_past_an_array_reaches_the_guard`). Not modeled: GCC's guard for a
+call whose aggregate result is returned in memory under `-strong` (bcc's
+slot for it is a temporary; the 29-function set agrees because its result
+is a declared local), and `--param ssp-buffer-size` other than 8.
 
 ## x86 `target` attributes (2026-11-08)
 

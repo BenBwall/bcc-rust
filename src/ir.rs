@@ -125,10 +125,12 @@ pub(crate) use entities::{
 };
 pub(crate) use function::{
     Body,
+    SlotGuard,
     SlotScope,
     StackSlotData,
     ValueData,
     ValueDef,
+    stack_protection,
 };
 pub(crate) use inline_asm::{
     AsmClobbers,
@@ -311,6 +313,10 @@ pub(crate) struct Function<'ir> {
     pub(crate) inlining:           InlineControl,
     /// GNU `no_stack_protector`: no stack protector, whatever the options ask.
     pub(crate) no_stack_protector: bool,
+    /// GNU `stack_protect`: a guard under `-fstack-protector` and its
+    /// relatives whatever the function's objects, and the only guarded
+    /// functions under `-fstack-protector-explicit`.
+    pub(crate) stack_protect:      bool,
     /// GNU `no_instrument_function`: `-pg` leaves this function alone.
     pub(crate) no_instrument:      bool,
     /// GNU `no_sanitize`: the sanitizers that leave this function alone.

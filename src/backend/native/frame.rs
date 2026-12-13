@@ -11,7 +11,10 @@
 //!                             when the frame address is taken; on Win64 the frame
 //!                             address is 0(%rsp) instead)
 //!  stack protector's guard    8 bytes, under `-fstack-protector` and its
-//!                             relatives ([`stack_protected`])
+//!                             relatives ([`crate::ir::stack_protection`]);
+//!                             below it the slots by rank: character
+//!                             arrays, other arrays, other objects whose
+//!                             address is taken, the rest
 //!  stack slots                each at its alignment (at most 16); slots
 //!                             never in use at once share one
 //!                             (`sharing.rs`)
@@ -94,7 +97,6 @@ use super::{
 };
 use crate::{
     ir::EntryConvention,
-    target::StackProtector,
     util::bump::{
         ArenaVec,
         Bump,
@@ -250,15 +252,35 @@ impl<'a> Frame<'a> {
             end += u64::from(REGISTER_SAVE_BYTES);
         }
         let mut slots = ArenaVec::with_capacity_in(func.slots.len(), arena);
-        for (index, slot) in func.slots.iter().enumerate() {
+        slots.resize(func.slots.len(), 0);
+        // A guarded frame places its slots by rank, lowest first, so the
+        // arrays lie right below the guard and the scalars below them;
+        // back-end temporaries rank lowest.
+        let mut order = ArenaVec::with_capacity_in(func.slots.len(), arena);
+        order.extend(0..func.slots.len());
+        order.sort_by_key(|&index| func.slot_ranks.get(index).copied().unwrap_or(0));
+        let top = order
+            .iter()
+            .rev()
+            .copied()
+            .find(|&index| home(func, index) == index);
+        for index in order {
             if home(func, index) != index {
-                slots.push(0);
                 continue;
             }
+            let slot = func.slots[index];
             let align = slot.align.max(1);
             aligned |= align >= 16;
             end = end.next_multiple_of(u64::from(align));
-            slots.push(end);
+            // The object nearest a guard ends where the guard begins, so a
+            // write one past it reaches the guard rather than padding.
+            if func.stack_protector && Some(index) == top {
+                let flush = (end + u64::from(slot.size)).next_multiple_of(8) - u64::from(slot.size);
+                if flush.is_multiple_of(u64::from(align)) {
+                    end = flush;
+                }
+            }
+            slots[index] = end;
             end += u64::from(slot.size);
         }
         for index in 0..slots.len() {
@@ -428,37 +450,6 @@ impl<'a> Frame<'a> {
         let (_, offset) = self.address(FrameObject::Slot(slot));
         let base = if self.rbp_based { self.rbp_offset() } else { 0 };
         offset + i64::from(base) - i64::from(self.cfa_offset())
-    }
-}
-
-/// Whether `-fstack-protector` (`level`) guards `func`: a function with the
-/// C entry, without GNU `no_stack_protector` (`exempt`), and under
-/// `-fstack-protector-all` any such function; under
-/// `-fstack-protector-strong` one with an IR stack slot, which is every
-/// local whose address is taken and every aggregate, or a dynamic
-/// allocation; under `-fstack-protector` one with a dynamic allocation or
-/// a slot of at least 8 bytes. bcc's slots carry no type, so the last
-/// protects every 8-byte object where GCC protects character arrays:
-/// LLVM's `ssp` does the same with the `[N x i8]` allocas bcc gives it.
-/// A handler, a naked function and one that preserves every register keep
-/// no guard: the check needs a scratch register they do not have.
-/// GNU extension: GCC manual, "Instrumentation Options",
-/// `-fstack-protector`.
-pub(crate) fn stack_protected(
-    level: StackProtector,
-    exempt: bool,
-    slots: impl IntoIterator<Item = u32>,
-    func: &MFunction<'_>,
-) -> bool {
-    if exempt || func.entry != EntryConvention::C {
-        return false;
-    }
-    let mut sizes = slots.into_iter();
-    match level {
-        | StackProtector::Off => false,
-        | StackProtector::All => true,
-        | StackProtector::Strong => func.dynamic || sizes.next().is_some(),
-        | StackProtector::Basic => func.dynamic || sizes.any(|size| size >= 8),
     }
 }
 

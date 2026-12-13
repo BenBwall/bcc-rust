@@ -1295,6 +1295,8 @@ pub(super) fn with_identity_macros<'a>(
             _ = writeln!(out, "#define __SSP_STRONG__ {}", if gcc { 3 } else { 2 }),
         | crate::target::StackProtector::All =>
             _ = writeln!(out, "#define __SSP_ALL__ {}", if gcc { 2 } else { 3 }),
+        // GCC's own option; Clang has none.
+        | crate::target::StackProtector::Explicit => out.push_str("#define __SSP_EXPLICIT__ 4\n"),
     }
     if hardening.sanitize_address {
         out.push_str("#define __SANITIZE_ADDRESS__ 1\n");

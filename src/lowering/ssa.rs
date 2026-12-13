@@ -566,9 +566,14 @@ impl<'s> Draft<'s> {
         self.slots[slot.index()].align
     }
 
-    pub(super) fn create_slot(&mut self, size: u32, align: crate::ir::Align) -> StackSlot {
+    pub(super) fn create_slot(
+        &mut self,
+        size: u32,
+        align: crate::ir::Align,
+        guard: crate::ir::SlotGuard,
+    ) -> StackSlot {
         let slot = StackSlot::new(self.slots.len());
-        self.slots.push(StackSlotData { size, align });
+        self.slots.push(StackSlotData { size, align, guard });
         slot
     }
 

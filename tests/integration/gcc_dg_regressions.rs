@@ -1635,6 +1635,186 @@ mod tests {
         assert!(!clang.status.success());
     }
 
+    /// A write one past a local `char` array through a volatile index ends
+    /// the program with `SIGABRT` from `__stack_chk_fail` at every level
+    /// that guards the function, on both back ends, without and with bcc's
+    /// optimizer, and not at a level that does not guard it, as GCC 13's
+    /// code does for the same source. The guarded frame puts the array right
+    /// below the guard and the scalars below the array, whatever order they
+    /// are declared in, as GCC and Clang do.
+    #[test]
+    fn a_write_past_an_array_reaches_the_guard() {
+        let source = "void use (void *, void *);\nvoid array_first (void) { char buffer[8]; long \
+                      scalar = 0; use (buffer, &scalar); }\nvoid scalar_first (void) { long \
+                      scalar = 0; char buffer[8]; use (buffer, &scalar); }\n";
+        for backend in ["--backend=native", "--backend=llvm"] {
+            let output = bcc(&[
+                "--compiler-identity=gcc",
+                "--target=x86_64-unknown-linux-gnu",
+                "-fstack-protector-all",
+                backend,
+                "-S",
+                "-o",
+                "-",
+                "--input",
+                source,
+            ]);
+            assert!(output.status.success(), "{}", text(&output.stderr));
+            let listing = text(&output.stdout);
+            let (array, scalar) = if backend == "--backend=native" {
+                ("leaq\t8(%rsp), %rdi", "leaq\t0(%rsp), %rsi")
+            } else {
+                ("leaq\t-16(%rbp), %rdi", "leaq\t-24(%rbp), %rsi")
+            };
+            assert_eq!(listing.matches(array).count(), 2, "{backend}\n{listing}");
+            assert_eq!(listing.matches(scalar).count(), 2, "{backend}\n{listing}");
+        }
+        if !cfg!(all(target_arch = "x86_64", target_os = "linux")) {
+            return;
+        }
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/programs/gcc_dg_stack_smash.c");
+        for (level, guarded) in [
+            ("-fno-stack-protector", false),
+            ("-fstack-protector", true),
+            ("-fstack-protector-strong", true),
+            ("-fstack-protector-all", true),
+            ("-fstack-protector-explicit", false),
+        ] {
+            for backend in ["--backend=llvm", "--backend=native"] {
+                for optimizer in ["--opt=none", "--opt=bcc"] {
+                    let executable = temporary("smash.exe");
+                    let built = bcc(&[
+                        "--compiler-identity=gcc",
+                        level,
+                        backend,
+                        optimizer,
+                        fixture.to_str().unwrap(),
+                        "-o",
+                        executable.to_str().unwrap(),
+                    ]);
+                    assert!(built.status.success(), "{}", text(&built.stderr));
+                    let run = run_native(&mut Command::new(&executable)).unwrap();
+                    std::fs::remove_file(&executable).unwrap();
+                    let signal = {
+                        #[cfg(unix)]
+                        {
+                            std::os::unix::process::ExitStatusExt::signal(&run.status)
+                        }
+                        #[cfg(not(unix))]
+                        {
+                            None::<i32>
+                        }
+                    };
+                    if guarded {
+                        assert_eq!(signal, Some(6), "{level} {backend} {optimizer}");
+                    } else {
+                        // Unguarded, the write lands wherever the frame
+                        // has it, and the program goes on.
+                        assert_eq!(run.status.code(), Some(0), "{level} {backend} {optimizer}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// Which functions each stack protector level guards follows GCC's
+    /// rules on both back ends (`ssp-1`, `ssp-2`), checked against GCC 13
+    /// and 14 on 29 functions at each level: `-fstack-protector` guards a
+    /// character array of 8 bytes or more (also inside a structure or
+    /// union), a dynamic allocation and `stack_protect`; `-strong` any
+    /// array and any local whose address is taken; `-all` every function;
+    /// `-explicit` `stack_protect` alone; none `no_stack_protector`.
+    #[test]
+    fn each_level_guards_the_functions_gcc_guards() {
+        let source = "void use (void *);\nint c8 (void) { char a[8]; use (a); return 0; }\nint c7 \
+                      (void) { char a[7]; use (a); return 0; }\nint i2 (void) { int a[2]; use \
+                      (a); return 0; }\nint addr (void) { long x; use (&x); return 0; }\nint ints \
+                      (void) { struct { int a, b; } s; use (&s); return 0; }\nint rc8 (void) { \
+                      struct { char b[8]; int x; } s; use (&s); return 0; }\nint dyn (int n) { \
+                      char a[n]; use (a); return 0; }\nint none (int n) { return n + 1; \
+                      }\n__attribute__ ((stack_protect)) int attr (int n) { return n + 1; \
+                      }\n__attribute__ ((no_stack_protector)) int exempt (void) { char a[64]; use \
+                      (a); return 0; }\n";
+        let functions = [
+            "c8", "c7", "i2", "addr", "ints", "rc8", "dyn", "none", "attr", "exempt",
+        ];
+        for (level, expected) in [
+            ("-fstack-protector", &["c8", "rc8", "dyn", "attr"][..]),
+            (
+                "-fstack-protector-strong",
+                &["c8", "c7", "i2", "addr", "ints", "rc8", "dyn", "attr"],
+            ),
+            (
+                "-fstack-protector-all",
+                &[
+                    "c8", "c7", "i2", "addr", "ints", "rc8", "dyn", "none", "attr",
+                ],
+            ),
+            ("-fstack-protector-explicit", &["attr"]),
+        ] {
+            for backend in [&["--backend=native", "-S", "-o", "-"][..], &["--emit=asm"]] {
+                let output = bcc(&[
+                    &[
+                        "--compiler-identity=gcc",
+                        "--target=x86_64-unknown-linux-gnu",
+                        level,
+                        "--input",
+                        source,
+                    ][..],
+                    backend,
+                ]
+                .concat());
+                assert!(output.status.success(), "{}", text(&output.stderr));
+                let listing = text(&output.stdout);
+                let guarded: Vec<&str> = functions
+                    .iter()
+                    .copied()
+                    .filter(|function| {
+                        listing
+                            .split(&format!("\n{function}:"))
+                            .nth(1)
+                            .and_then(|rest| rest.split(".cfi_endproc").next())
+                            .is_some_and(|body| body.contains("%fs:40"))
+                    })
+                    .collect();
+                assert_eq!(guarded, expected, "{level} {backend:?}");
+            }
+        }
+        // Clang does not know `stack_protect`, and warns.
+        let clang = bcc(&[
+            "--compiler-identity=clang",
+            "-fstack-protector",
+            "--emit=ir",
+            "--input",
+            "__attribute__ ((stack_protect)) int f (void) { return 7; }\n",
+        ]);
+        assert!(clang.status.success());
+        assert!(
+            text(&clang.stderr).contains("unknown attribute ignored: `stack_protect`"),
+            "{}",
+            text(&clang.stderr)
+        );
+        // The native back end refuses `-fcf-protection` by name.
+        let refused = bcc(&[
+            "--compiler-identity=gcc",
+            "--target=x86_64-unknown-linux-gnu",
+            "-fcf-protection",
+            "--backend=native",
+            "-S",
+            "-o",
+            "-",
+            "--input",
+            "int f (void) { return 7; }\n",
+        ]);
+        assert!(!refused.status.success());
+        assert!(
+            text(&refused.stderr).contains("-fcf-protection"),
+            "{}",
+            text(&refused.stderr)
+        );
+    }
+
     /// Runs the program `fixture` with `options` under the GCC identity on
     /// every back end, expecting exit status 0 and `expected` on stdout.
     fn run_everywhere(fixture: &str, options: &[&str], expected: &str) {

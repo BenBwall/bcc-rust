@@ -607,6 +607,8 @@ impl Cli {
                 | "-fstack-protector" => hardening.stack_protector = StackProtector::Basic,
                 | "-fstack-protector-strong" => hardening.stack_protector = StackProtector::Strong,
                 | "-fstack-protector-all" => hardening.stack_protector = StackProtector::All,
+                | "-fstack-protector-explicit" =>
+                    hardening.stack_protector = StackProtector::Explicit,
                 | "-fno-stack-protector" => hardening.stack_protector = StackProtector::Off,
                 | "-fcf-protection" | "-fcf-protection=full" => {
                     hardening.branch_protection = true;
@@ -899,6 +901,7 @@ pub(super) fn is_hardening_option(text: &str) -> bool {
         "-fstack-protector"
             | "-fstack-protector-strong"
             | "-fstack-protector-all"
+            | "-fstack-protector-explicit"
             | "-fno-stack-protector"
             | "-fcf-protection"
             | "-fcf-protection=full"

@@ -1776,23 +1776,25 @@ impl<'id> Session<'id> {
     /// Adds the string attribute `key`=`value` to the function `function`.
     /// The run-time checks the options ask of a defined function, in Clang's
     /// attributes.
+    /// The `-fstack-protector` level, which picks the guarded functions.
+    pub(super) const fn stack_protector(&self) -> StackProtector {
+        self.code.hardening.stack_protector
+    }
+
+    /// A function the stack protector guards (`guarded`,
+    /// [`crate::ir::stack_protection`]) is `sspreq`: bcc picks the guarded
+    /// functions by GCC's rules on both back ends, where LLVM's `ssp` and
+    /// `sspstrong` would read bcc's byte-array allocas as character arrays.
     pub(super) fn hardening(
         &self,
         function: Val<'id>,
-        no_stack_protector: bool,
+        guarded: bool,
         no_sanitize: crate::ir::NoSanitize,
         no_instrument: bool,
     ) {
         let hardening = self.code.hardening;
-        let protector = match hardening.stack_protector {
-            | StackProtector::Off => None,
-            | _ if no_stack_protector => None,
-            | StackProtector::Basic => Some("ssp"),
-            | StackProtector::Strong => Some("sspstrong"),
-            | StackProtector::All => Some("sspreq"),
-        };
-        if let Some(protector) = protector {
-            self.attribute(function, u32::MAX, protector, 0, None, false);
+        if guarded {
+            self.attribute(function, u32::MAX, "sspreq", 0, None, false);
         }
         if hardening.sanitize_address && !no_sanitize.address {
             self.attribute(function, u32::MAX, "sanitize_address", 0, None, false);

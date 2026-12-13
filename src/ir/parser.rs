@@ -164,6 +164,7 @@ fn declare_items<'t>(
                 module.function_mut(func).unprototyped = header.unprototyped;
                 module.function_mut(func).inlining = header.inlining;
                 module.function_mut(func).no_stack_protector = header.no_stack_protector;
+                module.function_mut(func).stack_protect = header.stack_protect;
                 module.function_mut(func).no_instrument = header.no_instrument;
                 module.function_mut(func).no_sanitize = header.no_sanitize;
                 module.function_mut(func).entry = header.entry;
@@ -606,6 +607,7 @@ fn parse_function_header<'t, 's>(
         })
         .unwrap_or_default();
     let no_stack_protector = cursor.eat(TokenKind::Ident("no_stack_protector"));
+    let stack_protect = cursor.eat(TokenKind::Ident("stack_protect"));
     let no_instrument = cursor.eat(TokenKind::Ident("no_instrument"));
     let no_sanitize = super::NoSanitize {
         address: cursor.eat(TokenKind::Ident("no_sanitize_address")),
@@ -643,6 +645,7 @@ fn parse_function_header<'t, 's>(
         unprototyped,
         inlining,
         no_stack_protector,
+        stack_protect,
         no_instrument,
         no_sanitize,
         inline_copy_of,
@@ -682,6 +685,7 @@ struct FunctionHeader<'t, 's> {
     unprototyped:       bool,
     inlining:           InlineControl,
     no_stack_protector: bool,
+    stack_protect:      bool,
     no_instrument:      bool,
     no_sanitize:        super::NoSanitize,
     inline_copy_of:     Option<Token<'t>>,
@@ -1369,10 +1373,20 @@ impl<'t, 's> BodyParser<'_, '_, 't, '_, '_, 's> {
         let (size_token, size) = self.cursor.unsigned()?;
         self.cursor.expect(TokenKind::Comma, "`,`")?;
         let align = self.cursor.align()?;
+        let guard = if self.cursor.eat(TokenKind::Comma) {
+            self.cursor.expect(TokenKind::Ident("guard"), "`guard`")?;
+            let (bits_token, bits) = self.cursor.unsigned()?;
+            crate::ir::SlotGuard::from_bits(
+                u8::try_from(bits).map_err(|_| bits_token.error(ParseErrorKind::NumberTooLarge))?,
+            )
+        } else {
+            crate::ir::SlotGuard::NONE
+        };
         self.builder.body.stack_slots[StackSlot::new(number as usize)] = StackSlotData {
             size: u32::try_from(size)
                 .map_err(|_| size_token.error(ParseErrorKind::NumberTooLarge))?,
             align,
+            guard,
         };
         Ok(())
     }

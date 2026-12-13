@@ -260,8 +260,14 @@ fn large_array_variables_get_the_psabi_alignment() {
             format!("align {large}"),
         ];
         for expected in &expected {
+            // A slot's stack protector classes follow its alignment.
             assert!(
-                slots.iter().any(|line| line.ends_with(expected.as_str())),
+                slots.iter().any(|line| {
+                    line.split(", guard")
+                        .next()
+                        .unwrap()
+                        .ends_with(expected.as_str())
+                }),
                 "{expected} for {target:?}: {slots:?}\n{text}"
             );
         }

@@ -245,6 +245,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 | Rule::NoInline => self.inline_attribute(subject, attribute, Inlining::Never),
                 | Rule::AlwaysInline => self.inline_attribute(subject, attribute, Inlining::Always),
                 | Rule::NoStackProtector => self.no_stack_protector(subject, attribute),
+                | Rule::StackProtect => self.stack_protect(subject, attribute),
                 | Rule::NoInstrument => self.no_instrument(subject, attribute),
                 | Rule::NoSanitize => self.no_sanitize(subject, attribute),
                 | Rule::ReturnsNonnull => self.returns_nonnull(subject, attribute),
@@ -647,6 +648,35 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         };
         let entity = self.entity_of(binding);
         self.attributes.entity(entity).no_stack_protector = true;
+    }
+
+    /// GCC's `stack_protect` on a function: a guard under
+    /// `-fstack-protector`, `-strong` and `-explicit` whatever its objects
+    /// (`crate::ir::stack_protection`). Clang does not know the attribute
+    /// and ignores it with its unknown-attribute warning, as bcc does under
+    /// the other identities.
+    /// GNU extension: GCC manual, "Common Function Attributes",
+    /// `stack_protect`.
+    fn stack_protect(&mut self, subject: Subject, attribute: WrittenAttribute<'_>) {
+        if !self.gcc_identity() {
+            let name = self.context.string_cache.intern(attribute.name);
+            self.error(
+                SemanticErrorKind::UnknownAttribute,
+                attribute.source,
+                Some(name),
+                None,
+            );
+            return;
+        }
+        if !self.no_arguments(attribute) {
+            return;
+        }
+        let Subject::Function { binding, .. } = subject else {
+            self.ignored(attribute);
+            return;
+        };
+        let entity = self.entity_of(binding);
+        self.attributes.entity(entity).stack_protect = true;
     }
 
     /// `no_sanitize_address`, `no_sanitize_thread` and `no_sanitize("name", …)`

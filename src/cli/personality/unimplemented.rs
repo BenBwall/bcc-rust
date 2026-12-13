@@ -639,7 +639,10 @@ const IGNORED: &[&str] = &[
 /// Hardening and instrumentation a correct program does not depend on:
 /// ignored with a warning that bcc's output lacks them.
 const WARNED: &[(&str, &str)] = &[
-    ("-fstack-protector*", "bcc does not emit stack protectors"),
+    (
+        "-fstack-protector*",
+        "bcc emits stack protectors only on Linux",
+    ),
     (
         "-pg",
         "bcc instruments programs for profiling only on Linux",
