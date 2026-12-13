@@ -133,3 +133,48 @@ block0(v0: ptr, v1: i32):
     let jump = f.find("jmpq\t*%r11").expect(f);
     assert!(check < jump && !f.contains("retq"), "{f}");
 }
+
+#[test]
+fn the_callers_own_structure_and_variable_arguments_keep_the_call() {
+    // The structure's copy is in the incoming area the callee's stack
+    // arguments would overwrite.
+    let structure = "\
+abi lowered
+function @g(i64, i64, i64, i64, i64, i64, i64, i64, i64, ptr) -> i64 external
+
+function @f(ptr byval(size 32, align 8)) -> i64 external {
+block0(v0: ptr):
+    v1 = iconst.i64 9
+    v2 = tail call @g(v1, v1, v1, v1, v1, v1, v1, v1, v1, v0)
+    return v2
+}
+";
+    let text = assembly(structure, Target::LinuxGnu);
+    assert!(function_text(&text, "f").contains("callq\tg@PLT"), "{text}");
+    assert!(
+        refusal(
+            &structure.replace("tail call", "musttail call"),
+            Target::LinuxGnu
+        )
+        .contains("an argument addresses the calling function's frame"),
+    );
+    // A `va_list` may address the variable arguments the frame holds.
+    let variadic = "\
+abi lowered
+function @vg(ptr, ptr) -> i32 external
+
+function @f(ptr, ...) -> i32 external {
+    slot0 = stack_slot 8, align 8
+block0(v0: ptr):
+    v1 = stack_addr slot0
+    va_start v1
+    v2 = load.ptr v1, align 8
+    v3 = tail call @vg(v0, v2)
+    return v3
+}
+";
+    for target in [Target::WindowsMsvc, Target::WindowsGnu] {
+        let text = assembly(variadic, target);
+        assert!(function_text(&text, "f").contains("callq\tvg"), "{text}");
+    }
+}

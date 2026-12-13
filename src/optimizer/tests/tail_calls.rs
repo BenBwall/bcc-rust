@@ -142,3 +142,34 @@ block0:
     ));
     assert_eq!(count, 0, "{text}");
 }
+
+#[test]
+fn a_structure_parameter_or_variable_arguments_keep_the_calls_ordinary() {
+    // The structure's copy is in the caller's incoming argument area; its
+    // address passed on, or stored, would reach memory the callee reuses.
+    for (case, body) in [
+        (
+            "the address passed on",
+            "function @f(ptr aggregate(size 32, align 8)) -> i32 external {\nblock0(v0: \
+             ptr):\n    call @use(v0)\n    v1 = iconst.i32 0\n    v2 = call @g(v1)\n    \
+             return v2\n}\n",
+        ),
+        (
+            "the address stored",
+            "function @f(ptr aggregate(size 32, align 8)) -> i32 external {\nblock0(v0: \
+             ptr):\n    v3 = global_addr @p\n    store.ptr v0, v3, align 8\n    v1 = \
+             iconst.i32 0\n    v2 = call @g(v1)\n    return v2\n}\n",
+        ),
+        (
+            "va_start",
+            "function @f(i32, ...) -> i32 external {\n    slot0 = stack_slot 24, align \
+             8\nblock0(v0: i32):\n    v1 = stack_addr slot0\n    va_start v1\n    va_end \
+             v1\n    v2 = call @g(v0)\n    return v2\n}\n",
+        ),
+    ] {
+        let (text, count) = marked(&format!(
+            "global @p external size 8, align 8 = zero\n{DECLARATIONS}\n{body}"
+        ));
+        assert_eq!(count, 0, "{case}: {text}");
+    }
+}

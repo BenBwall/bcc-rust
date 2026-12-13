@@ -80,6 +80,9 @@ pub(crate) enum SiblingRefusal {
     Alignment,
     /// An argument addresses the function's own frame.
     FrameAddress,
+    /// The function runs `va_start`: a `va_list` may address the variable
+    /// arguments it received, which the callee's frame takes over.
+    VariableArguments,
     /// The result does not come back as the function's own.
     Result,
     /// An indirect call with a static chain, or a guard with no register
@@ -98,6 +101,9 @@ impl SiblingRefusal {
             | Self::Alignment => "a stack argument is aligned above 16 bytes",
             | Self::FrameAddress =>
                 "an argument addresses the calling function's frame, which the call releases",
+            | Self::VariableArguments =>
+                "the calling function's variable arguments, which a va_list may address, go with \
+                 its frame",
             | Self::Result => "the result does not come back as the calling function's own",
             | Self::Registers =>
                 "the call needs more of %r10, %r11 and %rax than a sibling call leaves",
@@ -159,6 +165,9 @@ impl Selector<'_, '_, '_> {
     fn sibling_refusal(&self, inst: Inst, data: InstData) -> Option<SiblingRefusal> {
         if self.function.entry != EntryConvention::C {
             return Some(SiblingRefusal::Entry);
+        }
+        if self.va_start != super::calls::VaStart::None {
+            return Some(SiblingRefusal::VariableArguments);
         }
         let body = self.body;
         let (signature, args, indirect) = match data {
@@ -281,12 +290,23 @@ impl Selector<'_, '_, '_> {
     }
 
     /// Whether `value` may address this function's frame: a stack slot's
-    /// or a dynamic allocation's address, or a pointer computed from one.
+    /// or a dynamic allocation's address, a structure the function received
+    /// by value (in its incoming argument area, which the callee's stack
+    /// arguments overwrite) or in a YMM register (copied into the frame), or
+    /// a pointer computed from one.
     fn addresses_frame(&self, mut value: Value) -> bool {
         let body = self.body;
         for _ in 0..64 {
-            let ValueDef::Result(inst) = body.value_def(value) else {
-                return false;
+            let inst = match body.value_def(value) {
+                | ValueDef::Result(inst) => inst,
+                | ValueDef::Param(block, index) => {
+                    let entry = body.entry_block() == Some(block);
+                    return entry
+                        && matches!(
+                            self.signature.param_abi(index as usize),
+                            Some(ParamAbi::ByVal(_) | ParamAbi::VectorRegister(_))
+                        );
+                },
             };
             match *body.inst(inst) {
                 | InstData::StackAddr { .. }

@@ -6,15 +6,22 @@
 //! call where it does not. Nothing else changes, so a `tail` marker is
 //! never wrong to ignore.
 //!
-//! A function's calls are all left alone when:
+//! LLVM's `tail` marker states the rule: the callee accesses no stack
+//! object of the caller, none of its variable arguments and none of the
+//! structures it received by value (LLVM Language Reference, "call"
+//! instruction). All three are the caller's frame memory, which the callee
+//! reuses. A function's calls are all left alone when:
 //!
-//! - a stack object's address may escape: a `stack_addr` result, or a pointer
-//!   computed from one by `ptr_add`, `subobject`, `select` or a block
-//!   parameter, is used other than as the address of a load, store, copy, fill,
-//!   atomic access or `va_*` operation, an operand of a comparison, or a
-//!   structure argument a call copies (whose copy the callee owns). The callee
-//!   runs after the caller's frame is gone, so it must not reach one of its
-//!   objects (LLVM's `tail` promises the same of `alloca`s);
+//! - an address into that memory may escape: a `stack_addr` result, a structure
+//!   parameter received by value (its copy lives in the incoming argument area,
+//!   which the callee's stack arguments overwrite, or in the frame), or a
+//!   pointer computed from either by `ptr_add`, `subobject`, `select` or a
+//!   block parameter, is used other than as the address of a load, store, copy,
+//!   fill, atomic access or `va_*` operation, an operand of a comparison, or a
+//!   structure argument a call copies (whose copy the callee owns);
+//! - it runs `va_start`, whose `va_list` points into the variable arguments it
+//!   received (System V's register save area and overflow area, Win64's home
+//!   area), wherever the list is kept or copied to; GCC keeps such calls too;
 //! - it allocates dynamically (`dyn_alloca`: a variable length array or
 //!   `alloca`), saves or restores the stack pointer, takes its frame address,
 //!   or makes an untyped call (`apply`, `apply_args`): its frame is not a fixed
@@ -25,6 +32,12 @@
 //! - it is naked, an interrupt handler, or preserves every register
 //!   (`no_caller_saved_registers`), whose epilogues are not the ordinary one a
 //!   sibling call shares.
+//!
+//! Other caller-owned memory needs no rule of its own: a nested function's
+//! static chain record and a structure result's temporary object are stack
+//! slots, the red zone holds only stack slots, no IR value addresses an
+//! earlier call's outgoing arguments, and an argument pack
+//! (`__builtin_va_arg_pack`) is expanded into the values it forwards.
 //!
 //! A call is left alone when its result carries another narrow-integer
 //! extension than the caller's (an `unsigned char` result returned as a
@@ -74,7 +87,7 @@ pub(crate) fn mark_tail_calls(module: &mut Module<'_>, scratch: &Bump) -> usize 
         let own = module.signature(function.signature);
         let sites = candidates(module, body, own, indirect_returns_twice, scratch);
         if !sites.is_empty()
-            && frame_stays_private(module, body, &sites, indirect_returns_twice, scratch)
+            && frame_stays_private(module, body, own, &sites, indirect_returns_twice, scratch)
         {
             marked += sites.len();
             let body = module
@@ -149,6 +162,7 @@ fn candidates<'s>(
 fn frame_stays_private(
     module: &Module<'_>,
     body: &Body<'_>,
+    own: Signature<'_>,
     sites: &[Inst],
     indirect_returns_twice: bool,
     scratch: &Bump,
@@ -157,6 +171,17 @@ fn frame_stays_private(
     let mut frame = ArenaVec::with_capacity_in(body.value_count(), scratch);
     frame.resize(body.value_count(), false);
     let mut any = false;
+    // A structure the function receives by value is its own copy, which
+    // the back ends keep in its incoming argument area or its frame: the
+    // callee's stack arguments overwrite the first, and the second goes.
+    if let Some(entry) = body.entry_block() {
+        for (index, &param) in body.block_params(entry).iter().enumerate() {
+            if matches!(aggregate(own, index), Some(true)) {
+                frame[param.index()] = true;
+                any = true;
+            }
+        }
+    }
     for block in body.blocks() {
         for &inst in body.block_insts(block) {
             match *body.inst(inst) {
@@ -165,7 +190,16 @@ fn frame_stays_private(
                         frame[result.index()] = true;
                         any = true;
                     },
-                | InstData::DynAlloca { .. } | InstData::Apply { .. } => return false,
+                // A frame of no fixed size; and a `va_list`, which points
+                // into the variable arguments the function received (System
+                // V's register save area, Win64's home area), which its
+                // callee's frame takes over: GCC keeps such calls too.
+                | InstData::DynAlloca { .. }
+                | InstData::Apply { .. }
+                | InstData::Unary {
+                    opcode: Opcode::VaStart,
+                    ..
+                } => return false,
                 | InstData::Nullary { opcode, .. } | InstData::Unary { opcode, .. }
                     if matches!(
                         opcode,
