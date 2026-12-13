@@ -839,12 +839,13 @@ mod tests {
     /// unknown through a parameter, the remaining size once the object is
     /// known (a local, an allocation), so that mode 1 never exceeds mode 0
     /// and a fortified copy into it does not trap. Mode 3 keeps its declared
-    /// size, as in Clang (GCC 13 answers 0); so do an array that is no
-    /// trailing one and the array of a declared object. Clang also takes a
-    /// trailing structure member's trailing array, and the last element of
-    /// each dimension of a trailing array of structures, as unbounded;
-    /// GCC 13 at `-O2` bounds both by their declared size (at `-O0` it
-    /// answers every query through a pointer unknown).
+    /// size under Clang's identity, as in Clang, and is 0 under GCC's, as
+    /// in GCC 13 and 14; an array that is no trailing one and the array of
+    /// a declared object keep theirs. Clang also takes a trailing structure
+    /// member's trailing array, and the last element of each dimension of a
+    /// trailing array of structures, as unbounded; GCC at `-O2` bounds both
+    /// by their declared size, and at `-O0` answers every query through a
+    /// pointer unknown, as bcc does under GCC's identity.
     #[test]
     fn trailing_arrays_through_pointers_have_no_subobject_bound() {
         let source = b"#include <stdio.h>\n\
@@ -891,12 +892,69 @@ mod tests {
             &[],
             "-1 16 -1 16 -1 -1 16 -1\n-1 -1 4\n-1 4 4\n4 4 14 12\n0123456789\n",
         );
-        prints_on_every_back_end(
+        // GCC's own answers: without optimization nothing reached through
+        // a pointer (GCC 13 and 14 at -O0), and with it mode 3 of a
+        // trailing array through a pointer is 0 and `(*p).c` and `p[0].c`
+        // are flexible as `p->c` is (GCC 13 and 14 at -O2).
+        prints_by_optimization(
             IDENTITIES[1],
             source,
-            &[],
-            "-1 16 -1 16 16 -1 16 -1\n-1 4 4\n4 4 4\n4 4 14 12\n0123456789\n",
+            "-1 0 -1 -1 -1 -1 16 -1\n-1 -1 -1\n-1 -1 -1\n-1 -1 -1 -1\n0123456789\n",
+            "-1 0 -1 16 16 -1 16 -1\n-1 4 4\n4 4 4\n4 4 14 12\n0123456789\n",
         );
+    }
+
+    /// [`prints_on_every_back_end`] for a program whose output differs
+    /// with optimization: `unoptimized` without bcc's optimizer
+    /// (`--opt=none`, `-O0`, the native back end's default) and
+    /// `optimized` with it (`--opt=bcc`, `-O2`).
+    fn prints_by_optimization(identity: &str, source: &[u8], unoptimized: &str, optimized: &str) {
+        if !cfg!(all(
+            target_os = "linux",
+            target_arch = "x86_64",
+            target_env = "gnu"
+        )) {
+            eprintln!("skipping: the programs run on an x86-64 GNU/Linux host only");
+            return;
+        }
+        let input = temporary("program.c");
+        std::fs::write(&input, source).unwrap();
+        let path = input.to_str().unwrap();
+        for (mode, expected) in [
+            (&["--interpret", "--opt=none"][..], unoptimized),
+            (&["--interpret", "--opt=bcc"], optimized),
+        ] {
+            let output = bcc(&[&[identity, path][..], mode].concat());
+            assert_eq!(
+                output.status.code(),
+                Some(0),
+                "{identity} {mode:?}: {}",
+                text(&output.stderr)
+            );
+            assert_eq!(text(&output.stdout), expected, "{identity} {mode:?}");
+        }
+        for (mode, expected) in [
+            (&["-O0"][..], unoptimized),
+            (&["-O2"], optimized),
+            (&["--backend=native"], unoptimized),
+        ] {
+            let executable = temporary("program.exe");
+            let built = bcc(&[
+                &[identity, path, "-o", executable.to_str().unwrap()][..],
+                mode,
+            ]
+            .concat());
+            assert!(
+                built.status.success(),
+                "{identity} {mode:?}: {}",
+                text(&built.stderr)
+            );
+            let run = run_native(&mut Command::new(&executable)).unwrap();
+            assert_eq!(run.status.code(), Some(0), "{identity} {mode:?}");
+            assert_eq!(text(&run.stdout), expected, "{identity} {mode:?}");
+            std::fs::remove_file(executable).unwrap();
+        }
+        std::fs::remove_file(input).unwrap();
     }
 
     /// Conversions between floating types and a `_BitInt` wider than 128

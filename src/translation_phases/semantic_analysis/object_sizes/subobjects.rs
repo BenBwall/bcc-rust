@@ -748,6 +748,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                         | _ => return false,
                     }
                 },
+                // `(*p).m` reaches the pointed-to object as `p->m` does.
+                | ExpressionType::Unary {
+                    operator: UnaryOperator::Indirection,
+                    ..
+                } => return true,
                 | _ => return false,
             }
         }
@@ -841,10 +846,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 | Up::Declared => return Reached::Short,
             };
         }
-        // Only a member access is a step GCC takes; any other lvalue (an
+        // Only a member access is a step GCC takes; a dereference (`*p`,
+        // `p[0]`) is the pointed-to object, and any other lvalue (an
         // element, a declared object) ends the walk short of the pointer.
         match node {
             | None => Reached::Pointer,
+            | Some(object) if self.dereferenced(object).is_some() && !self.narrows(object) =>
+                Reached::Pointer,
             | Some(member)
                 if matches!(
                     member.kind,
