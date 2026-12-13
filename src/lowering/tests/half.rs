@@ -71,6 +71,22 @@ fn truth_tests_read_the_excess_for_gcc() {
     assert_eq!(clang.matches("fptrunc.f16").count(), 3, "{clang}");
 }
 
+/// GCC's comparison macros read a product's excess, as its `<` does, and
+/// Clang's compare the rounded values.
+#[test]
+fn comparison_macros_read_the_excess_for_gcc() {
+    let source = "int f(_Float16 a, _Float16 b) { return __builtin_isless(a * b, b) + \
+                  __builtin_isunordered(a * b, a); }";
+    let gcc = lowered_as(source, CompilerIdentity::Gcc);
+    let clang = lowered_as(source, CompilerIdentity::Clang);
+    assert!(!gcc.contains("fptrunc"), "{gcc}");
+    assert!(
+        gcc.contains("fcmp.f32 olt") && gcc.contains("fcmp.f32 uno"),
+        "{gcc}"
+    );
+    assert_eq!(clang.matches("fptrunc.f16").count(), 2, "{clang}");
+}
+
 /// Both compilers round a statement expression's `_Float16` value.
 #[test]
 fn statement_expressions_round_their_value() {

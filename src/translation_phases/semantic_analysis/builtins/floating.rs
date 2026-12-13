@@ -454,12 +454,21 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     .zip(self.binary128_value(right))
                     .map(|(left, right)| left.real.compare(right.real))
             } else {
-                self.converted_floating(left, operand)
-                    .zip(self.converted_floating(right, operand))
-                    .map(|(left, right)| match left.real.compare(right.real) {
+                // GCC compares half operands' excess, as for `<`
+                // (`half_operand`); Clang their rounded values.
+                let value = |info| {
+                    if self.half_type(operand) && self.half_in_float() {
+                        self.half_operand(info, operand)
+                    } else {
+                        self.converted_floating(info, operand)
+                    }
+                };
+                value(left).zip(value(right)).map(|(left, right)| {
+                    match left.real.compare(right.real) {
                         | 2 => None,
                         | order => Some(order.cmp(&0)),
-                    })
+                    }
+                })
             };
             if let Some(ordering) = ordering {
                 result.integer = Some(Integer::int(i128::from(compare.holds(ordering))));
