@@ -53,6 +53,7 @@ use crate::{
             implements_language_option,
             is_diagnostic_presentation,
             is_hardening_option,
+            is_protection_option,
             is_sanitizer_option,
         },
         driver::{
@@ -2442,6 +2443,11 @@ impl State<'_> {
             } else {
                 if let "-mmmx" | "-mno-mmx" = option.as_str() {
                     machine.mmx = option == "-mmmx";
+                }
+                // Ignored with the warning below, as build systems pass
+                // them by default: bcc's own command line would refuse them.
+                if is_protection_option(&option) {
+                    self.out.retain(|kept| *kept != *option.as_str());
                 }
                 self.treat(&option, target);
             }

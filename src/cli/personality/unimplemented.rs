@@ -636,7 +636,7 @@ const IGNORED: &[&str] = &[
 const WARNED: &[(&str, &str)] = &[
     (
         "-fstack-protector*",
-        "bcc emits stack protectors only on Linux",
+        "bcc emits stack protectors only on Linux; the program is NOT protected",
     ),
     (
         "-pg",
@@ -644,7 +644,8 @@ const WARNED: &[(&str, &str)] = &[
     ),
     (
         "-fstack-clash-protection",
-        "bcc probes large stack allocations only on Linux, with the LLVM back end",
+        "bcc probes large stack allocations only on Linux, with the LLVM back end; the program is \
+         NOT protected",
     ),
     (
         "-fstack-check*",
@@ -653,7 +654,8 @@ const WARNED: &[(&str, &str)] = &[
     ("-fstack-limit*", "bcc does not check the stack limit"),
     (
         "-fcf-protection*",
-        "bcc emits control-flow protection only on Linux, with the LLVM back end",
+        "bcc emits control-flow protection only on Linux, with the LLVM back end; the program is \
+         NOT protected",
     ),
     ("-fhardened", "bcc does not apply GCC's hardening"),
     ("-fharden-*", "bcc does not apply GCC's hardening"),

@@ -11543,11 +11543,13 @@ void f(double d)
                 "--target=x86_64-w64-windows-gnu",
                 &[
                     "gcc: warning: '-fstack-protector-strong' is ignored: bcc emits stack \
-                     protectors only on Linux",
+                     protectors only on Linux; the program is NOT protected",
                     "gcc: warning: '-fstack-clash-protection' is ignored: bcc probes large stack \
-                     allocations only on Linux, with the LLVM back end",
+                     allocations only on Linux, with the LLVM back end; the program is NOT \
+                     protected",
                     "gcc: warning: '-fcf-protection' is ignored: bcc emits control-flow \
-                     protection only on Linux, with the LLVM back end",
+                     protection only on Linux, with the LLVM back end; the program is NOT \
+                     protected",
                 ][..],
             ),
         ] {

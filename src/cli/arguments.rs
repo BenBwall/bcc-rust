@@ -816,6 +816,127 @@ impl Cli {
         failed
     }
 
+    /// Refuses, by name, each protection option whose protection the back
+    /// end that writes the code would not give: bcc guards frames, probes
+    /// large frames and marks control-flow targets only on its Linux
+    /// targets, and its native back end writes neither the page probes of
+    /// `-fstack-clash-protection` nor the `endbr64` and shadow-stack note of
+    /// `-fcf-protection`. The program would otherwise build unprotected
+    /// though the command line asked for the protection. A later
+    /// `-fno-stack-protector`, `-fno-stack-clash-protection` or
+    /// `-fcf-protection=none` takes the request back. Inspection views,
+    /// `--emit=ir` and the interpreter, which stops an out-of-bounds access
+    /// or a jump to a non-function itself, write no machine code and take
+    /// them on any target. GCC manual, "Instrumentation Options" and "Code
+    /// Gen Options". Returns whether it refused any.
+    pub(super) fn report_unprotected_code(&self) -> bool {
+        use super::{
+            code_generation::{
+                BackEnd,
+                Emit,
+            },
+            driver::{
+                Severity,
+                report,
+            },
+        };
+        let generation = &self.code_generation;
+        if !generation.requested()
+            || generation.interpret
+            || matches!(generation.emit, Some(Emit::Ir | Emit::IrAbi))
+        {
+            return false;
+        }
+        let back_end = if self.target.is_wasm() {
+            BackEnd::Wasm
+        } else {
+            generation.backend
+        };
+        let linux = matches!(self.target, Target::LinuxGnu | Target::LinuxMusl);
+        let gcc = CompilerIdentity::from(self.compiler_identity) == CompilerIdentity::Gcc;
+        let mut stack_protector = None;
+        let mut stack_clash = None;
+        let (mut branch, mut shadow_stack) = (None, None);
+        for option in &self.language_option {
+            let option = option.as_str();
+            match option {
+                | "-fstack-protector"
+                | "-fstack-protector-strong"
+                | "-fstack-protector-all"
+                | "-fstack-protector-explicit" => stack_protector = Some(option),
+                | "-fno-stack-protector" => stack_protector = None,
+                | "-fstack-clash-protection" => stack_clash = Some(option),
+                | "-fno-stack-clash-protection" => stack_clash = None,
+                | "-fcf-protection" | "-fcf-protection=full" => {
+                    branch = Some(option);
+                    shadow_stack = Some(option);
+                },
+                // As `hardening` reads them: GCC adds to what earlier
+                // options asked for, and Clang replaces it.
+                | "-fcf-protection=branch" => {
+                    branch = Some(option);
+                    shadow_stack = shadow_stack.filter(|_| gcc);
+                },
+                | "-fcf-protection=return" => {
+                    branch = branch.filter(|_| gcc);
+                    shadow_stack = Some(option);
+                },
+                | "-fcf-protection=none" => (branch, shadow_stack) = (None, None),
+                | _ => {},
+            }
+        }
+        let control_flow = match (branch, shadow_stack) {
+            | (Some(first), Some(second)) => {
+                let last = self
+                    .language_option
+                    .iter()
+                    .rposition(|option| option == first || option == second);
+                last.map(|index| self.language_option[index].as_str())
+            },
+            | (one, other) => one.or(other),
+        };
+        let native = back_end == BackEnd::Native;
+        let refused = [
+            (
+                stack_protector,
+                !linux,
+                "bcc guards stack frames only on Linux targets",
+            ),
+            (
+                stack_clash,
+                !linux || native,
+                "bcc probes large stack allocations only on Linux targets, with the LLVM back end",
+            ),
+            (
+                control_flow,
+                !linux || native,
+                "bcc emits control-flow protection only on Linux targets, with the LLVM back end",
+            ),
+        ];
+        let back_end = match back_end {
+            | BackEnd::Llvm => "LLVM",
+            | BackEnd::Native => "native",
+            | BackEnd::Wasm => "WebAssembly",
+        };
+        let triple = self.target.triple();
+        let mut failed = false;
+        for (option, unprotected, reason) in refused {
+            let Some(option) = option.filter(|_| unprotected) else {
+                continue;
+            };
+            failed = true;
+            report(
+                self,
+                Severity::Error,
+                format_args!(
+                    "'{option}' has no effect for target '{triple}' with the {back_end} back end: \
+                     {reason}, so the program would not be protected"
+                ),
+            );
+        }
+        failed
+    }
+
     /// The library functions code generation may treat as builtins, from
     /// `-fbuiltin`, `-fno-builtin` and `-fno-builtin-NAME` in order, as
     /// GCC reads them. `-ffreestanding` allows none, which lowering applies.
@@ -920,6 +1041,19 @@ pub(super) fn is_hardening_option(text: &str) -> bool {
             | "-fno-stack-clash-protection"
             | "-pg"
     ) || is_sanitizer_option(text)
+}
+
+/// Whether `text` asks for, or withdraws, a stack protector, stack-clash
+/// probes or control-flow protection, which bcc's own command line refuses
+/// where they would have no effect ([`Cli::report_unprotected_code`]).
+pub(super) fn is_protection_option(text: &str) -> bool {
+    text.starts_with("-fstack-protector")
+        || text.starts_with("-fno-stack-protector")
+        || text.starts_with("-fcf-protection")
+        || matches!(
+            text,
+            "-fstack-clash-protection" | "-fno-stack-clash-protection"
+        )
 }
 
 /// Whether `text` is a sanitizer option: `-f[no-]sanitize=`, its recovery
