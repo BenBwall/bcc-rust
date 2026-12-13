@@ -131,6 +131,7 @@ class Generator:
         self.calls = []
         self.globals = []
         self.counter = 0
+        self.link = []
         mode = self.r.choices(["default", "no-trapping", "finite", "fenv", "trapping",
                                "signaling-nans"], [5, 2, 2, 1, 1, 1])[0]
         self.mode = mode
@@ -182,7 +183,8 @@ class Generator:
                      '    __asm__ volatile ("fnstsw %0" : "=m" (status));',
                      '    printf ("flags %x\\n", (mxcsr | status) & 1);', "  }", "#endif"]
         body.append("  return (int) (h % 97);\n}")
-        return Program(self.seed, "\n".join(body) + "\n", self.features, self.options)
+        return Program(self.seed, "\n".join(body) + "\n", self.features,
+                       self.options + self.link)
 
     # ---------------------------------------------------- floating comparisons
     FLOAT_TYPES = {
@@ -470,6 +472,15 @@ class Generator:
             lambda: leaf(),
             lambda: f"({leaf()} + {leaf()})" if not self.finite else leaf(),
         ]
+        # Correctly rounded library functions, which bcc folds for
+        # constant arguments (#506) and calls for others.
+        exact = ["fmax", "fmin", "fdim"]
+        unary = ["sqrt", "floor", "ceil", "trunc", "round"]
+        terms += [
+            lambda: f"__builtin_{self.r.choice(exact)}{suffix} ({leaf()}, {leaf()})",
+            lambda: f"__builtin_{self.r.choice(unary)}{suffix} ({leaf()})",
+        ]
+        self.link = ["-lm"]
         term = lambda: self.r.choice(terms)()
         lines = [f"{self.attribute()} unsigned {name} ({type_} x, {type_} y)", "{",
                  "  unsigned r = 0;"]
@@ -810,10 +821,13 @@ class Runner:
         options = program.gcc_options() + [level, "-w", "-fno-builtin-printf"] + list(extra)
         if gcc14:
             asm = directory / f"{tag}.s"
-            status, _, stderr = run([self.gcc14, str(source), "-S", "-o", str(asm)] + options)
+            compile_options = [o for o in options if o != "-lm"]
+            status, _, stderr = run([self.gcc14, str(source), "-S", "-o", str(asm)]
+                                    + compile_options)
             if status != 0:
                 return status, "", stderr, "compile"
-            status, _, stderr = run([self.gcc, str(asm), "-o", str(exe)])
+            status, _, stderr = run([self.gcc, str(asm), "-o", str(exe)]
+                                    + [o for o in options if o == "-lm"])
             asm.unlink(missing_ok=True)
         else:
             status, _, stderr = run([self.gcc, str(source), "-o", str(exe)] + options)
