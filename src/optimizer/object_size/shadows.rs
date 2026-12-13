@@ -30,7 +30,6 @@ use super::{
 };
 use crate::{
     ir::{
-        Block,
         Inst,
         InstData,
         InstFlags,
