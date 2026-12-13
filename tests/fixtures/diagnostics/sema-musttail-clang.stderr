@@ -73,4 +73,10 @@ sema-musttail-clang.c:13:5: note: target function has type mismatch at 1st param
 sema-musttail-clang.c:32:49: note: tail call required by 'musttail' attribute here
    32 | int knr_prototype(void (*f)()) { __attribute__((musttail)) return g12(f); }
       |                                                 ^
-14 errors generated.
+sema-musttail-clang.c:33:24: error: 'clang::musttail' attribute cannot be applied to a declaration
+   33 | int labeled(int x) { [[clang::musttail]] here: return g1(x); }
+      |                        ^
+sema-musttail-clang.c:34:35: error: 'clang::musttail' attribute only applies to return statements
+   34 | int cased(int x) { switch (x) { [[clang::musttail]] case 1: return g1(x); } return 0; }
+      |                                   ^
+16 errors generated.

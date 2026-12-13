@@ -30,3 +30,5 @@ unsigned result(int x) { [[clang::musttail]] return g1(x); }
 int compound(int x) { [[clang::musttail]] { return g1(x); } }
 int arguments(int x) { [[clang::musttail(1)]] return g1(x); }
 int knr_prototype(void (*f)()) { __attribute__((musttail)) return g12(f); }
+int labeled(int x) { [[clang::musttail]] here: return g1(x); }
+int cased(int x) { switch (x) { [[clang::musttail]] case 1: return g1(x); } return 0; }

@@ -77,10 +77,19 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             statement = inner.statement;
         }
         if !matches!(statement.kind, S::Return(_)) {
-            let text = format_in!(
-                self.scratch,
-                "'{spelling}' attribute only applies to return statements"
-            );
+            // Before an identifier's label the attributes are the label's,
+            // which Clang takes for a declaration.
+            let text = if matches!(statement.kind, S::Label(..)) {
+                format_in!(
+                    self.scratch,
+                    "'{spelling}' attribute cannot be applied to a declaration"
+                )
+            } else {
+                format_in!(
+                    self.scratch,
+                    "'{spelling}' attribute only applies to return statements"
+                )
+            };
             self.musttail_error(form.start, text, &[]);
             return;
         }
