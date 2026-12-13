@@ -111,6 +111,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             );
         }
         self.note_tag_attributes(tag, s.attributes, define);
+        self.tag_availability(tag, s.name, s.attributes, define);
+        self.tag_discard(tag, s.attributes);
         let ty = self.types.intern(TypeKind::Tag(tag));
         self.values.push(ty);
         let fixed_type = fixed || previously_fixed;
@@ -135,7 +137,20 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         self.inapplicable_transparent_union(TagKind::Enum, s.attributes);
         if define && let Some(list) = s.enumeration_list {
             _ = self.defining.insert(tag, ());
+            // Clang reports no use in a marked enumeration's body.
+            let level = self.tag_availability_level(tag);
+            let marked = level != super::attributes::AvailabilityLevel::None;
+            if marked {
+                self.work.push(Work::Availability(
+                    super::attributes::AvailabilityWork::Leave,
+                ));
+            }
             self.work.push(Work::EnumMembers(tag, list, 0, None));
+            if marked {
+                self.work.push(Work::Availability(
+                    super::attributes::AvailabilityWork::Enter(level),
+                ));
+            }
         }
         if define && self.unmodeled_extension(s.attributes) {
             self.types.tags[tag].tainted.set(true);
@@ -299,6 +314,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             return;
         };
         self.check_extension_chain(item.attributes);
+        self.note_gcc_enumerator(item.name);
         self.work.push(Work::EnumeratorDone(
             tag,
             list,
@@ -418,9 +434,14 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             let unused = self.attribute_chain_exempts(item.attributes);
             self.note_enumerator(tag, item.name, retained, unused);
             // Only a binding this enumerator made is retyped at completion.
-            self.lookup(super::scopes::Namespace::Ordinary, item.name.name)
+            let binding = self
+                .lookup(super::scopes::Namespace::Ordinary, item.name.name)
                 .map(|entry| entry.binding)
-                .filter(|&binding| binding >= before)
+                .filter(|&binding| binding >= before);
+            if let Some(binding) = binding {
+                self.enumerator_availability(binding, tag, item.attributes);
+            }
+            binding
         };
         let scratch = self.scratch;
         self.enum_members

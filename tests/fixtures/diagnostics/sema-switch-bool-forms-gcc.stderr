@@ -1,0 +1,28 @@
+sema-switch-bool-forms-gcc.c: In function 'g':
+sema-switch-bool-forms-gcc.c:4:3: warning: switch condition has boolean value [-Wswitch-bool]
+    4 |   switch (((int)!a)) { case 2:; }
+      |   ^~~~~~
+sema-switch-bool-forms-gcc.c:6:3: warning: switch condition has boolean value [-Wswitch-bool]
+    6 |   switch (((long)!a)) { case 2:; }
+      |   ^~~~~~
+sema-switch-bool-forms-gcc.c:7:3: warning: switch condition has boolean value [-Wswitch-bool]
+    7 |   switch (0 && a) { case 2:; }
+      |   ^~~~~~
+sema-switch-bool-forms-gcc.c:8:3: warning: switch condition has boolean value [-Wswitch-bool]
+    8 |   switch (a || 1) { case 2:; }
+      |   ^~~~~~
+sema-switch-bool-forms-gcc.c:10:3: warning: switch condition has boolean value [-Wswitch-bool]
+   10 |   switch ((a, (int)!a)) { case 2:; }
+      |   ^~~~~~
+sema-switch-bool-forms-gcc.c:11:3: warning: switch condition has boolean value [-Wswitch-bool]
+   11 |   switch (_Generic(a, int: !a, default: a)) { case 2:; }
+      |   ^~~~~~
+sema-switch-bool-forms-gcc.c:12:3: warning: switch condition has boolean value [-Wswitch-bool]
+   12 |   switch (__builtin_choose_expr(1, !a, a)) { case 2:; }
+      |   ^~~~~~
+sema-switch-bool-forms-gcc.c:13:3: warning: switch condition has boolean value [-Wswitch-bool]
+   13 |   switch (__extension__ !a) { case 2:; }
+      |   ^~~~~~
+sema-switch-bool-forms-gcc.c:16:3: warning: switch condition has boolean value [-Wswitch-bool]
+   16 |   switch (b) { case 0: case 1: default:; }
+      |   ^~~~~~

@@ -97,3 +97,6 @@ sema-switch-gcc.c:20:18: warning: switch missing default case [-Wswitch-default]
 sema-switch-gcc.c:20:31: warning: case label value exceeds maximum value for type [-Wswitch-outside-range]
    20 | int r(_Bool x) { switch (x) { case 2: return 1; } return 0; }
       |                               ^~~~
+sema-switch-gcc.c:20:18: warning: switch condition has boolean value [-Wswitch-bool]
+   20 | int r(_Bool x) { switch (x) { case 2: return 1; } return 0; }
+      |                  ^~~~~~

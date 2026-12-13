@@ -1,0 +1,43 @@
+sema-nodiscard-select-gcc.c:4:20: warning: 'nodiscard' attribute applied to 'v' with void return type [-Wattributes]
+    4 | [[nodiscard]] void v(void);
+      |                    ^
+sema-nodiscard-select-gcc.c:5:1: warning: 'warn_unused_result' attribute ignored [-Wattributes]
+    5 | __attribute__((warn_unused_result)) void w(void);
+      | ^~~~~~~~~~~~~
+sema-nodiscard-select-gcc.c: In function 'g':
+sema-nodiscard-select-gcc.c:7:20: warning: ignoring return value of 'f', declared with attribute 'nodiscard' [-Wunused-result]
+    7 |   _Generic(n, int: f(), default: 0);
+      |                    ^~~
+sema-nodiscard-select-gcc.c:3:19: note: declared here
+    3 | [[nodiscard]] int f(void);
+      |                   ^
+sema-nodiscard-select-gcc.c:8:28: warning: ignoring return value of 'f', declared with attribute 'nodiscard' [-Wunused-result]
+    8 |   __builtin_choose_expr(1, f(), 0);
+      |   ~~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~
+sema-nodiscard-select-gcc.c:3:19: note: declared here
+    3 | [[nodiscard]] int f(void);
+      |                   ^
+sema-nodiscard-select-gcc.c:9:9: warning: ignoring return value of 'f', declared with attribute 'nodiscard' [-Wunused-result]
+    9 |   0 ? 1 : f();
+      |   ~~~~~~^~~~~
+sema-nodiscard-select-gcc.c:3:19: note: declared here
+    3 | [[nodiscard]] int f(void);
+      |                   ^
+sema-nodiscard-select-gcc.c:10:19: warning: ignoring return value of 'f', declared with attribute 'nodiscard' [-Wunused-result]
+   10 |   (void)(0 && (f(), 0));
+      |                   ^
+sema-nodiscard-select-gcc.c:3:19: note: declared here
+    3 | [[nodiscard]] int f(void);
+      |                   ^
+sema-nodiscard-select-gcc.c:11:42: warning: ignoring return value of 'f', declared with attribute 'nodiscard' [-Wunused-result]
+   11 |   (void)_Generic(0, int: 1, default: (f(), 0));
+      |                                          ^
+sema-nodiscard-select-gcc.c:3:19: note: declared here
+    3 | [[nodiscard]] int f(void);
+      |                   ^
+sema-nodiscard-select-gcc.c:12:20: warning: ignoring return value of 'f', declared with attribute 'nodiscard' [-Wunused-result]
+   12 |   (void)sizeof((f(), 0));
+      |                    ^
+sema-nodiscard-select-gcc.c:3:19: note: declared here
+    3 | [[nodiscard]] int f(void);
+      |                   ^

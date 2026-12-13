@@ -591,6 +591,7 @@ fn semantic_diagnostic_positions_reject_empty_primary_ranges() {
         parameter:          None,
         related:            RelatedNotes::default(),
         fix_it:             None,
+        function_anchor:    SourceVectors::default(),
     };
     _ = crate::translation_phases::GetPosition::position(&error, &context);
 }

@@ -1,0 +1,121 @@
+sema-nodiscard-gcc.c: In function 'k':
+sema-nodiscard-gcc.c:16:3: warning: ignoring return value of 'f', declared with attribute 'nodiscard' [-Wunused-result]
+   16 |   f();
+      |   ^~~
+sema-nodiscard-gcc.c:3:19: note: declared here
+    3 | [[nodiscard]] int f(void);
+      |                   ^
+sema-nodiscard-gcc.c:17:3: warning: ignoring return value of 'g', declared with attribute 'nodiscard': "check it" [-Wunused-result]
+   17 |   g();
+      |   ^~~
+sema-nodiscard-gcc.c:4:31: note: declared here
+    4 | [[nodiscard("check it")]] int g(void);
+      |                               ^
+sema-nodiscard-gcc.c:20:3: warning: ignoring return value of type 'struct R', declared with attribute 'nodiscard' [-Wunused-result]
+   20 |   mk();
+      |   ^~~~
+sema-nodiscard-gcc.c:8:10: note: in call to 'mk', declared here
+    8 | struct R mk(void);
+      |          ^~
+sema-nodiscard-gcc.c:21:3: warning: ignoring return value of type 'enum E', declared with attribute 'nodiscard': "an enum" [-Wunused-result]
+   21 |   me();
+      |   ^~~~
+sema-nodiscard-gcc.c:10:8: note: in call to 'me', declared here
+   10 | enum E me(void);
+      |        ^~
+sema-nodiscard-gcc.c:24:6: warning: ignoring return value of 'f', declared with attribute 'nodiscard' [-Wunused-result]
+   24 |   f(), g();
+      |      ^
+sema-nodiscard-gcc.c:3:19: note: declared here
+    3 | [[nodiscard]] int f(void);
+      |                   ^
+sema-nodiscard-gcc.c:24:8: warning: ignoring return value of 'g', declared with attribute 'nodiscard': "check it" [-Wunused-result]
+   24 |   f(), g();
+      |        ^~~
+sema-nodiscard-gcc.c:4:31: note: declared here
+    4 | [[nodiscard("check it")]] int g(void);
+      |                               ^
+sema-nodiscard-gcc.c:25:4: warning: ignoring return value of 'f', declared with attribute 'nodiscard' [-Wunused-result]
+   25 |   (f());
+      |   ~^~~~
+sema-nodiscard-gcc.c:3:19: note: declared here
+    3 | [[nodiscard]] int f(void);
+      |                   ^
+sema-nodiscard-gcc.c:26:3: warning: ignoring return value of 'f', declared with attribute 'nodiscard' [-Wunused-result]
+   26 |   (*f)();
+      |   ^~~~~~
+sema-nodiscard-gcc.c:3:19: note: declared here
+    3 | [[nodiscard]] int f(void);
+      |                   ^
+sema-nodiscard-gcc.c:27:4: warning: ignoring return value of 'f', declared with attribute 'nodiscard' [-Wunused-result]
+   27 |   (&f)();
+      |   ~^~~~~
+sema-nodiscard-gcc.c:3:19: note: declared here
+    3 | [[nodiscard]] int f(void);
+      |                   ^
+sema-nodiscard-gcc.c:28:3: warning: ignoring return value of 'f', declared with attribute 'nodiscard' [-Wunused-result]
+   28 |   (int)f();
+      |   ^~~~~~~~
+sema-nodiscard-gcc.c:3:19: note: declared here
+    3 | [[nodiscard]] int f(void);
+      |                   ^
+sema-nodiscard-gcc.c:29:3: warning: ignoring return value of type 'struct R', declared with attribute 'nodiscard' [-Wunused-result]
+   29 |   mkp();
+      |   ^~~~~
+sema-nodiscard-gcc.c:30:4: warning: ignoring return value of type 'struct R', declared with attribute 'nodiscard' [-Wunused-result]
+   30 |   (*mkp)();
+      |   ~^~~~~~~
+sema-nodiscard-gcc.c:31:11: warning: ignoring return value of type 'struct R', declared with attribute 'nodiscard' [-Wunused-result]
+   31 |   (c ? mk : *mkp)();
+      |   ~~~~~~~~^~~~~~~~~
+sema-nodiscard-gcc.c:32:4: warning: ignoring return value of 'f', declared with attribute 'nodiscard' [-Wunused-result]
+   32 |   ((int (*)(void))f)();
+      |   ~^~~~~~~~~~~~~~~~~~~
+sema-nodiscard-gcc.c:3:19: note: declared here
+    3 | [[nodiscard]] int f(void);
+      |                   ^
+sema-nodiscard-gcc.c:13:14: warning: ignoring return value of 'f', declared with attribute 'nodiscard' [-Wunused-result]
+   13 | #define CALL f()
+      |              ^~~
+sema-nodiscard-gcc.c:33:3: note: in expansion of macro 'CALL'
+   33 |   CALL;
+      |   ^~~~
+sema-nodiscard-gcc.c:3:19: note: declared here
+    3 | [[nodiscard]] int f(void);
+      |                   ^
+sema-nodiscard-gcc.c:34:8: warning: ignoring return value of 'f', declared with attribute 'nodiscard' [-Wunused-result]
+   34 |   for (f(); c; f()) ;
+      |        ^~~
+sema-nodiscard-gcc.c:3:19: note: declared here
+    3 | [[nodiscard]] int f(void);
+      |                   ^
+sema-nodiscard-gcc.c:34:16: warning: ignoring return value of 'f', declared with attribute 'nodiscard' [-Wunused-result]
+   34 |   for (f(); c; f()) ;
+      |                ^~~
+sema-nodiscard-gcc.c:3:19: note: declared here
+    3 | [[nodiscard]] int f(void);
+      |                   ^
+sema-nodiscard-gcc.c:35:6: warning: ignoring return value of 'f', declared with attribute 'nodiscard' [-Wunused-result]
+   35 |   ({ f(); });
+      |   ~~~^~~~~~~
+sema-nodiscard-gcc.c:3:19: note: declared here
+    3 | [[nodiscard]] int f(void);
+      |                   ^
+sema-nodiscard-gcc.c:37:14: warning: ignoring return value of 'f', declared with attribute 'nodiscard' [-Wunused-result]
+   37 |   int x = ({ f(); 1; });
+      |              ^~~
+sema-nodiscard-gcc.c:3:19: note: declared here
+    3 | [[nodiscard]] int f(void);
+      |                   ^
+sema-nodiscard-gcc.c:38:10: warning: ignoring return value of 'f', declared with attribute 'nodiscard' [-Wunused-result]
+   38 |   if (0) f();
+      |          ^~~
+sema-nodiscard-gcc.c:3:19: note: declared here
+    3 | [[nodiscard]] int f(void);
+      |                   ^
+sema-nodiscard-gcc.c:40:3: warning: ignoring return value of 'f', declared with attribute 'nodiscard' [-Wunused-result]
+   40 |   f();
+      |   ^~~
+sema-nodiscard-gcc.c:3:19: note: declared here
+    3 | [[nodiscard]] int f(void);
+      |                   ^

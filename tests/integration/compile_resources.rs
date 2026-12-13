@@ -537,4 +537,51 @@ void f(int x, unsigned v)                  {{
             );
         }
     }
+
+    /// A discarded value asks whether a call in it was declared
+    /// `nodiscard`, and a deprecated name is asked about at each use: each
+    /// must look at each expression once. A comma chain of 50,000 calls, a
+    /// conditional nest of as many and a nest of as many casts, with the
+    /// called function marked `nodiscard` and `deprecated` and its uses
+    /// warned about, against the same unmarked, in processor time, which
+    /// waiting for a loaded machine does not inflate; the bound is three
+    /// times (the marked unit prints a few thousand warnings), in either of
+    /// two tries.
+    #[test]
+    fn discarded_results_stay_linear() {
+        let count = 50_000;
+        let body = |marked: &str| {
+            let mut source =
+                format!("{marked} int f(void); int g(void); extern int c;\nvoid h(void) {{\n");
+            source.push_str(&"g(), ".repeat(count));
+            source.push_str("f();\n");
+            source.push_str(&"c ? g() : ".repeat(count));
+            source.push_str("f();\n");
+            source.push_str(&"(int)".repeat(count));
+            source.push_str("f();\n}\n");
+            source
+        };
+        let marked = body("[[nodiscard, deprecated]]");
+        let unmarked = body("");
+        let budget = Budget {
+            megabytes: 2500,
+            seconds:   120,
+        };
+        for identity in ["--compiler-identity=gcc", "--compiler-identity=clang"] {
+            let args = [identity, "-std=gnu23", "-fsyntax-only"];
+            let mut times = Vec::new();
+            for _ in 0..2 {
+                let reference = run_within(&unmarked, &args, false, budget);
+                let measured = run_within(&marked, &args, false, budget);
+                if measured < reference * 3 {
+                    break;
+                }
+                times.push((measured, reference));
+            }
+            assert!(
+                times.len() < 2,
+                "{identity}: marked chains and nests against unmarked ones took {times:?}"
+            );
+        }
+    }
 }

@@ -14,6 +14,7 @@ use super::{
     ScopeKind,
     SemanticErrorKind,
     Work,
+    attributes::AvailabilityWork,
     collection::Collection,
     integer::Integer,
     scopes::Namespace,
@@ -189,6 +190,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     .filter(|entry| self.bindings[entry.binding].kind == BindingKind::Typedef);
                 if let Some(entry) = typedef {
                     self.note_typedef_use(entry.binding);
+                    self.note_typedef_availability(entry.binding, name);
                 }
                 let declared = typedef.map(|entry| self.bindings[entry.binding].ty);
                 let builtin = self
@@ -225,6 +227,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     s.source_vectors,
                 );
                 self.note_tag_attributes(tag, s.attributes, define);
+                self.tag_availability(tag, s.identifier, s.attributes, define);
+                self.tag_discard(tag, s.attributes);
                 let ty = self.types.intern(TypeKind::Tag(tag));
                 self.values.push(ty);
                 if define {
@@ -291,7 +295,17 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 if define && let Some(list) = s.struct_declaration_list {
                     _ = self.defining.insert(tag, ());
                     let members = self.scratch.alloc(Collection::new());
+                    // Clang reports no use in a marked record's members.
+                    let level = self.tag_availability_level(tag);
+                    let marked = level != super::attributes::AvailabilityLevel::None;
+                    if marked {
+                        self.work.push(Work::Availability(AvailabilityWork::Leave));
+                    }
                     self.work.push(Work::RecordMembers(tag, list, 0, members));
+                    if marked {
+                        self.work
+                            .push(Work::Availability(AvailabilityWork::Enter(level)));
+                    }
                 }
             },
             | S::Enum(s) => self.enum_specifier(s, force),

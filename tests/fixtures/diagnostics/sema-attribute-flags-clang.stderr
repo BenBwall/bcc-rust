@@ -1,0 +1,7 @@
+sema-attribute-flags-clang.c:10:10: error: 'old' is deprecated [-Werror,-Wdeprecated-declarations]
+   10 |   return old();
+      |          ^
+sema-attribute-flags-clang.c:3:16: note: 'old' has been explicitly marked deprecated here
+    3 | __attribute__((deprecated)) int old(void);
+      |                ^
+1 error generated.

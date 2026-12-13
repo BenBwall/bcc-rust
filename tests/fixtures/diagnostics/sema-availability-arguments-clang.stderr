@@ -1,0 +1,10 @@
+sema-availability-arguments-clang.c:2:41: error: expected string literal as argument of 'deprecated' attribute
+    2 | int bad(void) __attribute__((deprecated(3)));
+      |                                         ^
+sema-availability-arguments-clang.c:4:30: warning: 'tab' is deprecated: tab	café [-Wdeprecated-declarations]
+    4 | int u(void) { return bad() + tab(); }
+      |                              ^
+sema-availability-arguments-clang.c:3:30: note: 'tab' has been explicitly marked deprecated here
+    3 | int tab(void) __attribute__((deprecated("tab\tcafé")));
+      |                              ^
+1 warning and 1 error generated.

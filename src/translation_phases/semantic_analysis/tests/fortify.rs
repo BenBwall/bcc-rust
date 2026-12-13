@@ -92,7 +92,7 @@ fn overload_ambiguity_and_unavailable_address_are_diagnosed() {
         ),
         (
             "int f(int) __attribute__((unavailable(\"blocked\"))); int(*p)(int)=f;",
-            SemanticErrorKind::CallAttribute,
+            SemanticErrorKind::Unavailable,
         ),
         (
             "int f(char *const p __attribute__((pass_object_size(1)))); void *test(void){return \
@@ -281,21 +281,32 @@ void test(void) {
             let errors = context.take_pending_errors();
             assert_eq!(errors.len(), 7, "{errors:?}");
             assert_eq!(sema.errors, 3, "{errors:?}");
+            // An unavailable cleanup function is an error at its name, as
+            // any use of it is, not a call contract.
             let messages: Vec<_> = errors
                 .iter()
                 .map(|error| {
                     let TranslationError::Semantic(error) = error else {
                         panic!("{error:?}")
                     };
-                    assert_eq!(error.kind, SemanticErrorKind::CallAttribute);
-                    assert!(error.previous.is_some());
+                    if error.kind == SemanticErrorKind::CallAttribute {
+                        assert!(error.previous.is_some());
+                    } else {
+                        assert_eq!(error.kind, SemanticErrorKind::Unavailable);
+                    }
                     context.string_cache.at(error.name.unwrap())
                 })
                 .collect();
             assert_eq!(
                 messages,
                 [
-                    "nonnull", "constant", "size", "offset", "blocked", "scoped", "renamed"
+                    "nonnull",
+                    "constant",
+                    "size",
+                    "offset",
+                    "'blocked' is unavailable: blocked",
+                    "'scoped' is unavailable: scoped",
+                    "renamed"
                 ]
             );
         },

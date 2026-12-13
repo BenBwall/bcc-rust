@@ -1,0 +1,73 @@
+sema-unavailable-gcc.c: In function 'use':
+sema-unavailable-gcc.c:14:3: error: 'T' is unavailable
+   14 |   T t = 0;
+      |   ^
+sema-unavailable-gcc.c:15:10: error: 'S' is unavailable
+   15 |   struct S *s;
+      |          ^
+sema-unavailable-gcc.c:8:37: note: declared here
+    8 | struct __attribute__((unavailable)) S { int a; };
+      |                                     ^
+sema-unavailable-gcc.c:16:3: error: 'f' is unavailable
+   16 |   return f() + g() + v + A + t + p->m;
+      |   ^~~~~~
+sema-unavailable-gcc.c:4:5: note: declared here
+    4 | int f(void) __attribute__((unavailable));
+      |     ^
+sema-unavailable-gcc.c:16:3: error: 'g' is unavailable: gone
+   16 |   return f() + g() + v + A + t + p->m;
+      |   ^~~~~~
+sema-unavailable-gcc.c:5:5: note: declared here
+    5 | int g(void) __attribute__((unavailable("gone")));
+      |     ^
+sema-unavailable-gcc.c:16:3: error: 'v' is unavailable
+   16 |   return f() + g() + v + A + t + p->m;
+      |   ^~~~~~
+sema-unavailable-gcc.c:6:34: note: declared here
+    6 | __attribute__((unavailable)) int v;
+      |                                  ^
+sema-unavailable-gcc.c:16:3: error: 'A' is unavailable
+   16 |   return f() + g() + v + A + t + p->m;
+      |   ^~~~~~
+sema-unavailable-gcc.c:10:10: note: declared here
+   10 | enum E { A __attribute__((unavailable)), B };
+      |          ^
+sema-unavailable-gcc.c:16:3: error: 'm' is unavailable
+   16 |   return f() + g() + v + A + t + p->m;
+      |   ^~~~~~
+sema-unavailable-gcc.c:9:16: note: declared here
+    9 | struct P { int m __attribute__((unavailable)); };
+      |                ^
+sema-unavailable-gcc.c: At top level:
+sema-unavailable-gcc.c:18:1: error: 'f' is unavailable
+   18 | int (*fp)(void) = f;
+      | ^~~
+sema-unavailable-gcc.c:4:5: note: declared here
+    4 | int f(void) __attribute__((unavailable));
+      |     ^
+sema-unavailable-gcc.c: In function 'h':
+sema-unavailable-gcc.c:19:1: error: 'v' is unavailable
+   19 | __attribute__((unavailable)) int h(void) { return v + f() + old; }
+      | ^~~~~~~~~~~~~
+sema-unavailable-gcc.c:6:34: note: declared here
+    6 | __attribute__((unavailable)) int v;
+      |                                  ^
+sema-unavailable-gcc.c:19:1: error: 'f' is unavailable
+   19 | __attribute__((unavailable)) int h(void) { return v + f() + old; }
+      | ^~~~~~~~~~~~~
+sema-unavailable-gcc.c:4:5: note: declared here
+    4 | int f(void) __attribute__((unavailable));
+      |     ^
+sema-unavailable-gcc.c:19:1: warning: 'old' is deprecated [-Wdeprecated-declarations]
+   19 | __attribute__((unavailable)) int h(void) { return v + f() + old; }
+      | ^~~~~~~~~~~~~
+sema-unavailable-gcc.c:11:33: note: declared here
+   11 | __attribute__((deprecated)) int old;
+      |                                 ^~~
+sema-unavailable-gcc.c: In function 'b':
+sema-unavailable-gcc.c:22:1: error: 'both' is unavailable: both
+   22 | int b(void) { return both(); }
+      | ^~~
+sema-unavailable-gcc.c:21:5: note: declared here
+   21 | int both(void) __attribute__((deprecated, unavailable("both")));
+      |     ^~~~

@@ -171,6 +171,7 @@ impl CompilerConfiguration {
             | _ => {},
         }
         let implies: &[DiagnosticGroup] = match group {
+            | DiagnosticGroup::Unused if clang => DiagnosticGroup::CLANG_UNUSED,
             | DiagnosticGroup::Unused => DiagnosticGroup::UNUSED,
             | DiagnosticGroup::UnusedVariable if !clang => &[DiagnosticGroup::UnusedConstVariable],
             | _ => &[],
@@ -229,8 +230,18 @@ impl CompilerConfiguration {
             | DiagnosticGroup::UnusedVariable if clang => &[DiagnosticGroup::UnusedConstVariable],
             | DiagnosticGroup::UnusedButSetVariable if clang =>
                 &[DiagnosticGroup::UnusedButSetGlobal],
-            | DiagnosticGroup::UnusedValue if clang => &[DiagnosticGroup::UnusedComparison],
+            | DiagnosticGroup::UnusedValue if clang => &[
+                DiagnosticGroup::UnusedComparison,
+                DiagnosticGroup::UnusedResult,
+            ],
             | DiagnosticGroup::Main => &[DiagnosticGroup::MainExtension],
+            // Clang's `-Wdeprecated` holds the deprecation warnings bcc
+            // gives but `-Wdeprecated-non-prototype`; GCC's holds none of
+            // them.
+            | DiagnosticGroup::Deprecated if clang => &[
+                DiagnosticGroup::DeprecatedDeclarations,
+                DiagnosticGroup::DeprecatedPragma,
+            ],
             // GCC's and Clang's `-Wattributes` hold the attributes they
             // drop, known or not.
             | DiagnosticGroup::GccAttributes => &[
@@ -484,6 +495,11 @@ impl CompilerConfiguration {
             for &group in DiagnosticGroup::UNUSED {
                 self.warning_options[group as usize].apply_all(enabled);
             }
+        }
+        // Clang's `-Wunused-value`, which `-Wunused` holds, holds
+        // `-Wunused-result`; GCC's `-Wall` and `-Wunused` hold neither.
+        if self.identity.rules() == super::RuleSet::Clang {
+            self.warning_options[DiagnosticGroup::UnusedResult as usize].apply_all(enabled);
         }
         // GCC's `-Wunused-variable`, given or refused in either order, outranks
         // it for `-Wunused-const-variable=` as well.
@@ -1572,8 +1588,9 @@ diagnostic_groups! {
     LogicalNotParentheses => Some("logical-not-parentheses"), ClangWarning, false;
     /// `if (a) if (b) c; else d;`.
     DanglingElse => Some("dangling-else"), ClangWarning, false;
-    /// `switch (a == b)`.
-    SwitchBool => Some("switch-bool"), ClangWarning, false;
+    /// `switch (a == b)`: Clang's for any boolean condition, GCC's for one
+    /// with a `case` that is not `0` or `1`. A warning by default in both.
+    SwitchBool => Some("switch-bool"), Warning, false;
     /// `~` on a truth value, and GCC's `++` and `--` of a `_Bool`, which
     /// `-Wall` holds in both compilers.
     BoolOperation => Some("bool-operation"), Ignored, false;
@@ -1641,6 +1658,12 @@ diagnostic_groups! {
     /// Clang: a construct it accepts and GCC refuses, such as `format` on a
     /// function without `...`.
     GccCompat => Some("gcc-compat"), ClangWarning, false;
+    /// `-Wdeprecated`, which reports nothing itself; Clang's holds
+    /// `-Wdeprecated-declarations` and `-Wdeprecated-pragma`.
+    Deprecated => Some("deprecated"), Warning, false;
+    /// A use of a declaration marked `deprecated`, a warning by default in
+    /// both compilers.
+    DeprecatedDeclarations => Some("deprecated-declarations"), Warning, false;
     /// Clang's K&R parameter whose promoted type a preceding prototype does
     /// not give it.
     KnrPromotedParameter => Some("knr-promoted-parameter"), ClangWarning, false;
@@ -1699,6 +1722,10 @@ diagnostic_groups! {
     UnusedValue => Some("unused-value"), ClangWarning, false;
     /// Clang: a discarded comparison, also a warning by default.
     UnusedComparison => Some("unused-comparison"), ClangWarning, false;
+    /// A discarded call to a function declared `nodiscard` or
+    /// `warn_unused_result`, a warning by default in both compilers, which
+    /// Clang's `-Wunused-value` holds.
+    UnusedResult => Some("unused-result"), Warning, false;
     /// The forms of `main` that Clang warns about and GCC's `-Wmain`, which
     /// is off until `-Wall` or `-Wpedantic` enables it and which every form
     /// `-pedantic-errors` makes an error of.
@@ -1770,6 +1797,20 @@ impl DiagnosticGroup {
         Self::BitwiseConditionalParentheses,
         Self::LogicalNotParentheses,
         Self::DanglingElse,
+    ];
+    /// Clang's `-Wunused`, whose `-Wunused-value` holds `-Wunused-result`.
+    const CLANG_UNUSED: &[Self] = &[
+        Self::UnusedFunction,
+        Self::UnusedVariable,
+        Self::UnusedConstVariable,
+        Self::UnusedButSetVariable,
+        Self::UnusedButSetGlobal,
+        Self::UnusedLabel,
+        Self::UnusedValue,
+        Self::UnusedResult,
+        Self::UnusedComparison,
+        Self::UnusedLocalTypedefs,
+        Self::UnusedLocalTypedef,
     ];
     /// The groups bcc models that GCC's `-Wextra` enables by itself.
     const GCC_EXTRA: &[Self] = &[

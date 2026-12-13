@@ -461,8 +461,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 operator: U::LogicalNot,
                 ..
             } => true,
+            // Clang reads through `__extension__` too
+            // (`Expr::isKnownToHaveBooleanValue`).
             | E::Unary {
-                operator: U::Plus,
+                operator: U::Plus | U::Extension,
                 operand_expression,
             } => self.clang_is_boolean(operand_expression),
             | E::Binary {
@@ -479,6 +481,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             },
             | E::Conditional(c) =>
                 self.clang_is_boolean(c.then_expression) && self.clang_is_boolean(c.else_expression),
+            // Clang reads the operand a selection chooses.
+            | E::Generic(_) | E::Builtin(_) => self
+                .expression_info(e)
+                .selected_expression
+                .is_some_and(|selected| self.clang_is_boolean(selected)),
             | _ => false,
         }
     }

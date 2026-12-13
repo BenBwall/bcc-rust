@@ -112,7 +112,13 @@ impl Renderer {
                     None,
                 )
             });
-            self.write_context_lines(&mut out, context, (vector, segment), stack, false);
+            let function = diagnostic.function_anchor.and_then(|anchor| {
+                let anchor_vector = context.get_source_vectors(anchor).first()?;
+                let anchor_segment =
+                    self.segment_of(context, anchor_vector, [Some(anchor), None])?;
+                Some((anchor_segment, anchor_vector.index))
+            });
+            self.write_context_lines(&mut out, context, (vector, segment), stack, false, function);
         }
         let location = gcc_spelling.or(location);
         if let Some(vector) = location
@@ -441,6 +447,11 @@ impl Renderer {
             if let Some(expansion) = &expansion {
                 self.render_expansion_note(&mut out, expansion, diagnostic, context, scratch);
             }
+            // GCC writes a macro's notes between a diagnostic a macro wrote and
+            // its own notes, so they quote their source again.
+            let macro_reading = diagnostic.reading.is_some_and(|reading| {
+                reading.length() != 0 && context.produced_by_macro_expansion(reading)
+            });
             for label in diagnostic
                 .labels
                 .iter()
@@ -454,6 +465,9 @@ impl Renderer {
                     .position(|other| std::ptr::eq(other, label));
                 let edits =
                     Self::place_fix_its(&diagnostic.fix_its, note, format, context, scratch);
+                if macro_reading {
+                    self.last_place.set(None);
+                }
                 self.render_related_note(
                     &mut out,
                     (label, &[], edits),
@@ -519,7 +533,7 @@ impl Renderer {
         let presentation = context.configuration.diagnostic_presentation();
         let segment = self.segment_of(context, vector, [label.source.range(), None]);
         if with_context {
-            self.write_context_lines(out, context, (vector, segment), segment, true);
+            self.write_context_lines(out, context, (vector, segment), segment, true, None);
         }
         let _ = Self::write_compiler_location(
             out,
@@ -534,7 +548,20 @@ impl Renderer {
             self.paint("note:", Style::new().bold()),
             label.message.unwrap_or_default(),
         );
-        if !presentation.caret {
+        // GCC quotes no source for a note at the place of the diagnostic
+        // before it (`diagnostic_context::maybe_show_locus`).
+        let repeated = format == DiagnosticFormat::Gcc
+            && edits.is_empty()
+            && highlights.is_empty()
+            && self.last_place.get()
+                == Some((
+                    vector.source_file_index,
+                    vector.index,
+                    vector.length,
+                    segment,
+                    None,
+                ));
+        if !presentation.caret || repeated {
             Self::write_parseable(out, edits, format, presentation, context, segment, scratch);
             return;
         }

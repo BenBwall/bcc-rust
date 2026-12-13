@@ -1,0 +1,4 @@
+sema-switch-bool-hardbool-gcc.c: In function 'g':
+sema-switch-bool-hardbool-gcc.c:3:15: warning: switch condition has boolean value [-Wswitch-bool]
+    3 | void g(B x) { switch (x) { case 0: case 1: default:; } }
+      |               ^~~~~~

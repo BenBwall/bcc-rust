@@ -75,6 +75,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             };
             self.switch_warning(G::SwitchDefault, keyword, text);
         }
+        if gcc && !erroneous {
+            self.gcc_switch_bool(switch.statement, condition, cases, switch.default.is_some());
+        }
         let ty = self
             .types
             .non_atomic(self.expression_info(condition).ty)
@@ -258,6 +261,169 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         );
     }
 
+    /// GCC's `-Wswitch-bool`, as it finishes the `switch`: a boolean
+    /// condition with a `case` outside `0` and `1`, or with both and a
+    /// `default` (`c_do_switch_warnings`). The condition is boolean when its
+    /// type is `_Bool` or, after its commas, it is a comparison, `!`, `&&` or
+    /// `||` that folding left alone, unless it begins with a cast and has an
+    /// integer type (`c_start_switch`). GCC drops a `case` its condition's
+    /// type cannot hold, which still counts.
+    /// C99: §6.8.4.2p5, p. 134; PDF p. 146.
+    fn gcc_switch_bool(
+        &mut self,
+        statement: &'tu crate::translation_phases::parsing::syntax::Statement<'tu>,
+        condition: &'tu Expression<'tu>,
+        cases: &[Case<'tu>],
+        default: bool,
+    ) {
+        let info = self.expression_info(condition);
+        let ty = self.types.non_atomic(info.ty).unqualified();
+        // A hardbool's type is a `BOOLEAN_TYPE` too.
+        let boolean = self.types.nodes[ty.index] == TypeKind::Scalar(Scalar::Bool)
+            || self.types.hardbool(ty).is_some();
+        if !boolean {
+            if Self::starts_with_cast(condition) {
+                return;
+            }
+            if !self.gcc_truth_value(condition) {
+                return;
+            }
+        }
+        let (low, high) = if boolean {
+            (0, 1)
+        } else {
+            match self.integer_type(ty) {
+                | Some((bits, true)) if bits < 128 =>
+                    (-(1_i128 << (bits - 1)), (1_i128 << (bits - 1)) - 1),
+                | Some((bits, false)) if bits < 128 => (0, (1_i128 << bits) - 1),
+                | _ => return,
+            }
+        };
+        let mut outside = false;
+        let mut min: Option<i128> = None;
+        let mut max: Option<i128> = None;
+        // GCC converts each `case` to the promoted type first
+        // (`check_case_value`), so `4294967296ULL` is a `case 0`.
+        for case in cases {
+            let (Some(lower), Some(upper)) = (case.lower.to_i128(), case.upper.to_i128()) else {
+                return;
+            };
+            if !(low..=high).contains(&lower) || !(low..=high).contains(&upper) {
+                outside = true;
+                continue;
+            }
+            min = Some(min.map_or(lower, |min| min.min(lower)));
+            max = Some(max.map_or(upper, |max| max.max(upper)));
+        }
+        let warn = outside
+            || max.is_some_and(|max| max > 1)
+            || min.is_some_and(|min| min < 0)
+            || (default && max == Some(1) && min == Some(0));
+        if !warn {
+            return;
+        }
+        let keyword = self.first_vector(statement.source_vectors);
+        // GCC asks as it finishes the `switch`, after its body's warnings.
+        let order = super::super::errors::ReportOrder::After(
+            crate::translation_phases::context::Context::last_source_vector(
+                statement.source_vectors,
+            ),
+        );
+        self.with_report_order(order, |analyzer| {
+            analyzer.switch_warning(G::SwitchBool, keyword, "switch condition has boolean value");
+        });
+    }
+
+    /// Whether GCC's tree for the condition `e`, after its commas, is a
+    /// truth value (`truth_value_p`): a comparison, `!`, or `&&` or `||` that
+    /// folding left alone. Parentheses, `__extension__` and a selection's
+    /// chosen operand are no trees of their own, and a cast to an integer
+    /// type keeps a truth value one (`fold_convert`).
+    fn gcc_truth_value(&self, mut e: &'tu Expression<'tu>) -> bool {
+        loop {
+            e = Self::without_parentheses(e);
+            e = match e.kind {
+                | E::Binary {
+                    operator: B::Comma,
+                    right_expression,
+                    ..
+                } => right_expression,
+                | E::Unary {
+                    operator: crate::translation_phases::parsing::syntax::UnaryOperator::Extension,
+                    operand_expression,
+                } => operand_expression,
+                | E::Cast {
+                    operand_expression, ..
+                } if self.integer_type(self.expression_info(e).ty).is_some() => operand_expression,
+                | E::Generic(_) | E::Builtin(_) =>
+                    match self.expression_info(e).selected_expression {
+                        | Some(selected) => selected,
+                        | None => return false,
+                    },
+                | E::Binary {
+                    operator: B::LogicalAnd | B::LogicalOr,
+                    left_expression,
+                    right_expression,
+                } => {
+                    // GCC folds only constant operands: `0 && a` stays.
+                    let constant =
+                        |operand: &'tu Expression<'tu>| self.expression_info(operand).ice;
+                    return !(constant(left_expression) && constant(right_expression));
+                },
+                // GCC folds an integer constant expression (`1 == 1`).
+                | E::Binary { .. } | E::Unary { .. } if self.expression_info(e).ice =>
+                    return false,
+                | E::Binary { operator, .. } =>
+                    return matches!(
+                        operator,
+                        B::Equal
+                            | B::NotEqual
+                            | B::LessThan
+                            | B::GreaterThan
+                            | B::LessThanOrEqual
+                            | B::GreaterThanOrEqual
+                    ),
+                | E::Unary {
+                    operator: crate::translation_phases::parsing::syntax::UnaryOperator::LogicalNot,
+                    ..
+                } => return true,
+                | _ => return false,
+            };
+        }
+    }
+
+    /// Whether `e` begins with a parenthesized type name, as a cast or a
+    /// compound literal does, which tells GCC's parser the condition was
+    /// cast (`c_parser_switch_statement`).
+    fn starts_with_cast(e: &'tu Expression<'tu>) -> bool {
+        let start =
+            crate::translation_phases::context::Context::first_token_vector(e.source_vectors);
+        let mut e = e;
+        loop {
+            e = match e.kind {
+                | E::Cast { .. } | E::CompoundLiteral { .. } =>
+                    return crate::translation_phases::context::Context::first_token_vector(
+                        e.source_vectors,
+                    ) == start,
+                | E::Binary {
+                    left_expression, ..
+                } => left_expression,
+                | E::Conditional(c) => c.condition_expression,
+                | E::Call {
+                    function_expression,
+                    ..
+                } => function_expression,
+                | E::DirectMember {
+                    base_expression, ..
+                }
+                | E::IndirectMember {
+                    base_expression, ..
+                } => base_expression,
+                | _ => return false,
+            };
+        }
+    }
+
     /// Clang's constant condition that no `case` matches, at the condition's
     /// operator unless a promotion converts it.
     fn check_constant_condition(
@@ -344,8 +510,15 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             (0, (1_i128 << bits) - 1)
         };
         for case in cases.iter().filter(|case| !case.range) {
-            let Some((expression, value)) = self.written_case_value(case) else {
+            let Some((expression, written)) = self.written_case_value(case) else {
                 continue;
+            };
+            // GCC asks of the value converted to the promoted type
+            // (`check_case_value` before `check_case_bounds`).
+            let value = if gcc {
+                case.lower.to_i128().unwrap_or(written)
+            } else {
+                written
             };
             if (low..=high).contains(&value) {
                 continue;

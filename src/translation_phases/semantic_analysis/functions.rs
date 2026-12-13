@@ -185,12 +185,23 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             self.attributes.declaration_start = Some(f.declaration_specifiers.source_vectors);
             self.attributes.declaration_static =
                 f.declaration_specifiers.storage_class == Some(StorageClass::Static);
+            self.attributes.availability.specifiers_start = f.declaration_specifiers.source_vectors;
             self.declaration_attributes(
                 subject,
                 f.declaration_specifiers.extensions,
                 Some(f.declarator),
             );
             self.declaration_dll(subject, f.declaration_specifiers, false);
+        }
+        // GCC reports a definition's specifiers whatever it says
+        // (`start_function`); Clang's context holds what the definition says.
+        if self.attributes.availability.marked {
+            self.report_specifier_availability(
+                f.declaration_specifiers.type_specifiers,
+                f.declarator.source_vectors,
+                super::attributes::AvailabilityLevel::None,
+                super::attributes::AvailabilityLevel::None,
+            );
         }
         let ty = binding.map_or_else(|| self.types.unknown(), |i| self.bindings[i].ty);
         let derivation = function_derivation(f.declarator, self.scratch);
@@ -425,6 +436,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                         if self.unused.tracking {
                             self.inherit_unused_exemption(prototype, self.bindings.len() - 1);
                         }
+                        self.inherit_availability(prototype, self.bindings.len() - 1);
                         if let Some(&alignment) = self.binding_alignments.get(&prototype) {
                             _ = self
                                 .binding_alignments
@@ -2595,6 +2607,27 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             outer_elided: self.functions.elided,
             arm,
         }));
+    }
+
+    /// Whether an operand is never evaluated at all (`sizeof`, `typeof`, a
+    /// `_Generic`'s controlling operand), as Clang's `isUnevaluatedContext`
+    /// asks, which does not count an operand only skipped at run time.
+    pub(super) fn in_unevaluated_operand(&self) -> bool {
+        if self.functions.sizeof.is_some() || self.unevaluated_operands > 0 {
+            return true;
+        }
+        let mut next = self.functions.reference_context;
+        while let Some(index) = next {
+            let context = self.functions.reference_contexts[index];
+            if matches!(
+                context.kind,
+                ReferenceContextKind::Typeof(_) | ReferenceContextKind::Unevaluated
+            ) {
+                return true;
+            }
+            next = context.parent;
+        }
+        false
     }
 
     /// Whether the expression being analyzed is an operand the program does

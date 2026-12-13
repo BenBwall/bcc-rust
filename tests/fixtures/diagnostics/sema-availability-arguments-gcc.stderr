@@ -1,0 +1,16 @@
+sema-availability-arguments-gcc.c:2:1: error: deprecated message is not a string
+    2 | int bad(void) __attribute__((deprecated(3)));
+      | ^~~
+sema-availability-arguments-gcc.c: In function 'u':
+sema-availability-arguments-gcc.c:4:1: warning: 'bad' is deprecated [-Wdeprecated-declarations]
+    4 | int u(void) { return bad() + tab(); }
+      | ^~~
+sema-availability-arguments-gcc.c:2:5: note: declared here
+    2 | int bad(void) __attribute__((deprecated(3)));
+      |     ^~~
+sema-availability-arguments-gcc.c:4:1: warning: 'tab' is deprecated: tab\tcafé [-Wdeprecated-declarations]
+    4 | int u(void) { return bad() + tab(); }
+      | ^~~
+sema-availability-arguments-gcc.c:3:5: note: declared here
+    3 | int tab(void) __attribute__((deprecated("tab\tcafé")));
+      |     ^~~

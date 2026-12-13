@@ -604,6 +604,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 parameter: None,
                 related: super::super::RelatedNotes::default(),
                 fix_it: None,
+                function_anchor: crate::translation_phases::SourceVectors::default(),
             }),
         ]);
     }
