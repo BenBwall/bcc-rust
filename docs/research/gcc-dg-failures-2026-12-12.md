@@ -515,3 +515,56 @@ which need the exception kept, pass in A1 and B1 (19 of 19).
   `--specs`, `-Ofast`, `-fexec-charset`, `-fno-inline-atomics`: each needs
   its own subsystem or runtime.
 - `no_callee_saved_registers`: a calling convention lowering does not model.
+
+### Review round (2026-12-13)
+
+A review of `81201a320` found these; each is fixed with a regression test
+in `tests/integration/gcc_dg_regressions.rs`:
+
+- **libatomic linking.** The first round made the LLVM driver add
+  `-latomic` for any `__atomic_` routine a module declares, which neither
+  GCC nor Clang does: it resolved a weak reference that must stay null,
+  added a `DT_NEEDED` entry, ignored `-nostdlib`, and the native driver's
+  multi-source link did not follow it. Lowering's `__atomic_is_lock_free`
+  call is now the program's to link (`-latomic`, forwarded in order on both
+  back ends, or its own definition). The drivers link exactly what they did
+  on `main`: the LLVM driver for its own byte-wise, 128-bit and misaligned
+  operations, the native driver for its own libatomic calls (its scan no
+  longer counts `__atomic_is_lock_free`, which a program can reach only
+  through the builtin or an asm label). GCC's harness adds no `-latomic`
+  for top-level `gcc.dg` tests: `atomic-lockfree` defines the routine in
+  its auxiliary source, and `atomic-store-6` needs
+  `sync_int_128_runtime`, which GCC 15's `target-supports.exp` answers 0
+  for every target, so GCC never runs it. The runner does not evaluate
+  effective targets, so `atomic-store-6` fails in A0 again (it passes in
+  B0 as on `main`); it moves back to the O class. The lib test
+  `atomic_programs_execute_in_all_llvm_arms`, which asked a runtime size
+  and linked no libatomic, now asks only folding sizes.
+- **Stack protector.** The native back end picked guarded functions by
+  slot size and could put a scalar between an array and the guard; the
+  LLVM back end left the choice to LLVM's reading of byte allocas. Both now
+  pick by GCC's rules from each local's classification and order guarded
+  frames as GCC does (`middle-end.md`, "Stack protector"): over 29
+  generated functions at the four levels, both back ends guard exactly the
+  functions GCC 13 and 14 guard (116 of 116). GCC's `stack_protect` and
+  `-fstack-protector-explicit` work on both back ends; the native back end
+  refuses `-fcf-protection` by name. A write one past a local `char` array
+  ends in `SIGABRT` from `__stack_chk_fail` at each level that guards it,
+  as with GCC 13.
+- **`weak` and `weakref` on redeclarations.** `static f alias ("g");
+  extern f weakref;` was accepted. Over the 64 two-declaration
+  combinations of `alias`, `weakref`, `weakref ("g")` and `weak` with
+  either storage class, bcc's GCC identity now errors exactly where GCC 14
+  does in 61; the other three use a `static` function never defined, which
+  bcc refuses and GCC only warns about.
+- **Wide constants under `-fshort-wchar`.** `L'\U0001f600'` was an error;
+  under GCC's rules a wide constant of several `wchar_t` units is GCC's
+  warning and keeps the last unit (`0xde00`), `L'ab'` too. Clang's rules
+  keep Clang's errors.
+
+After the round (`886521b9a`), the all-flags gcc.dg run passes 1,980 in
+A0, 1,982 in B0 and 1,980 in both: `stackprotectexplicit1` now passes in
+both arms and `atomic-store-6` fails in A0 again, as on `main`; no test
+passes in fewer arms than on `main`. The torture `ieee/` run (six arms,
+`--x-file-options`, GCC identity) is unchanged from the first round:
+69 / 69 / 68 / 69 / 68 / 69.
