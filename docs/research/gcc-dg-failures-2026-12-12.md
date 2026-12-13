@@ -385,3 +385,133 @@ runner could take on:
 
 No remaining cause in which bcc rejects valid code or lacks a GCC 14
 feature unblocks more than one test.
+
+## Fourth round (`agent/gccdg-gaps-4`, 2026-12-13)
+
+Run with the tracked runner and all three of its fidelity flags, GCC
+identity, arms A0 and B0, three workers, a 60-second deadline
+(`build/scratch.dg4`, dev-profile binaries):
+
+```sh
+python3 scripts/run_gcc_dg_execute.py --source <gcc-15.2.0> --arms A0,B0 \
+    --bcc-option=--compiler-identity=gcc --target x86_64-unknown-linux-gnu \
+    --output <dir> --output-anywhere --jobs 3 --timeout 60 \
+    --additional-sources --target-selectors --shouldfail
+```
+
+| Binary | A0 pass | B0 pass | Pass in both |
+| --- | ---: | ---: | ---: |
+| `main` at `352890b9b` | 1,967 | 1,969 | 1,967 |
+| `agent/gccdg-gaps-4` at `1363946a4` | 1,980 | 1,981 | 1,980 |
+
+The `main` run agrees test for test with #509's all-flags run
+(`scratch.ogf/dg-all`). Thirteen tests change, each to pass in both arms,
+and none passes in fewer arms than before.
+
+### Triage of the 150 failures on `main`
+
+Each test failing in an arm is counted once, under one cause; the classes
+are the triage's above. Where a row of the 2026-12-12 rerun had another
+cause, the data decided:
+
+- The six `-mgeneral-regs-only` tests (`torture/pr68037-1` to `-3`,
+  `pr68661-1a`, `pr98219-1`, `-2`; five in the rerun's count) and
+  `bf-ms-layout` (`-mms-bitfields`) failed only because the runner dropped
+  options bcc implements; bcc spells the first `--general-regs-only`.
+- `atomic-store-6` (`-mcx16`, A0 only) failed because the LLVM arm did not
+  link libatomic for a program calling `__atomic_store_16` by name.
+- `-fsignaling-nans` is not what `pr61441` and
+  `torture/bfloat16-builtin-issignaling-1` need: the first asserts GCC's
+  fold of `(float) fabs ((double) f)` to `fabsf (f)`, which keeps a
+  signaling NaN that the conversion C asks for quiets (`clang -O0` fails it
+  too); the second fails only in A0, where LLVM 23 at `-O0` promotes a
+  `bf16` argument through `float` and stores it back with `__truncsfbf2`,
+  which quiets the NaN (B0 and the interpreter pass; LLVM at `-O1` and
+  above passes).
+- `pr88598-3` (`-fno-signed-zeros`) asserts GCC's fold of `x * 0` to `+0`;
+  the product it computes is `-0`.
+- `c23-attr-reproducible-5` and `c23-attr-unsequenced-5` test GCC 15's
+  `[[reproducible]]` and `[[unsequenced]]`, which GCC 14.2 refuses ("unknown
+  attribute"), through `__builtin_has_attribute` on composite function
+  types.
+
+| Class | Tests | Cause |
+| --- | ---: | --- |
+| R | 1 | `attr-weakref-1`: a bare `weakref` completed by an `alias` on a redeclaration |
+| R | 1 | `atomic-lockfree`: `__atomic_is_lock_free` answered inline, never calling libatomic |
+| R | 1 | `atomic-store-6`: the LLVM arm does not link libatomic for a direct `__atomic_store_16` call |
+| R | 2 | `__builtin_has_attribute` with GCC 15's `reproducible` and `unsequenced` |
+| R | 1 | `torture/no-callee-saved-run-1a`: the `no_callee_saved_registers` calling convention |
+| R | 9 | The nine single causes of the 2026-12-12 rerun, unchanged |
+| O | 7 | Runner: options bcc implements but the runner dropped (`-mgeneral-regs-only` 6, `-mms-bitfields` 1) |
+| O | 2 | Options bcc implements on one back end only: `-fstack-protector` (`ssp-1`, `-2`; LLVM only, native ignored it) |
+| O | 1 | `-fshort-wchar` (`fshort-wchar`) |
+| O | 34 | GCC's object-size precision, `counted_by`, `-fstrict-flex-arrays` |
+| O | 22 | A GCC optimization or fold the test asserts: the 20 of the rerun, `pr61441`, `pr88598-3` |
+| O | 12 | `_Float128x` |
+| O | 10 | GCC's GIMPLE front end |
+| O | 7 | `-fexceptions` with `unwind.h` |
+| O | 7 | `-fsplit-stack` |
+| O | 7 | `-foptimize-sibling-calls` |
+| O | 3 | `-frounding-math` |
+| O | 1 | `-fstack-protector-explicit` (`stackprotectexplicit1`) |
+| O | 7 | One option each: `-funsigned-bitfields` (`bitfld-9`, which also declares a member with no type specifier), `-fprofile-arcs`, `-Ofast`, `--specs`, `-fexec-charset`, `-fno-inline-atomics` (`atomic-noinline`), and LLVM 23's `-O0` `bf16` legalization (`torture/bfloat16-builtin-issignaling-1`, A0) |
+| O | 4 | `ilp32` or GCC's default flags (`attr-ms_struct-1`, `-2`, `strlenopt-64`, `pragma-align`) |
+| O | 4 | Type-based alias analysis |
+| O | 2 | `-flto` |
+| O | 4 | One each: `-fplan9-extensions`, GCC 15's `nullptr` default, `-fshort-enums`, `[*]` in a compound literal |
+| G | 1 | `pr119151` |
+| | 150 | |
+
+### Fixes
+
+One commit each, each with an original program under
+`tests/fixtures/programs/gcc_dg_*.c` that `tests/integration/gcc_dg_regressions.rs`
+runs in the interpreter, LLVM and native back ends, without and with
+`--opt=bcc`, where the program can run in all of them:
+
+| Cause | Tests (A0/B0 before) | Change |
+| --- | --- | --- |
+| Comparisons beyond an infinity | `ieee/fp-cmp-7` (torture, A1/B1) | `combine` folds `x > +Inf` and `x < -Inf` to false and their negations to true where the comparison may be removed (quiet, or `-fno-trapping-math`/`-ffinite-math-only`), and rewrites `x <= +Inf` to `fcmp ord x, x` keeping the signaling flag (`middle-end.md`, "Signaling floating comparisons") |
+| `weakref` + `alias` on a redeclaration | `attr-weakref-1` (F/F) | Under GCC's rules the alias is found by entity; Clang's rules keep Clang's error |
+| `__atomic_is_lock_free` | `atomic-lockfree` (W/W), `atomic-store-6` (L/P) | On Linux a size not always lock free calls libatomic's `__atomic_is_lock_free`, as GCC and Clang do; the LLVM driver links `-latomic` for any `__atomic_` routine a module declares without defining |
+| Runner options | the six `-mgeneral-regs-only` tests (F/F), `bf-ms-layout` (W/W) | The runners pass `-fsignaling-nans`, `-fexcess-precision=`, `-fno-signed-zeros`, `-mms-bitfields`, and `-mgeneral-regs-only`/`-muintr` in bcc's spelling |
+| Native stack protector | `ssp-1`, `ssp-2` (W/W) | The native back end ignored `-fstack-protector*` silently; it now keeps a guard below the pushes, copied from `%fs:40` and checked before each return, for the functions LLVM's `ssp`, `sspstrong` and `sspreq` guard (`middle-end.md`, "Stack protector") |
+| `-fshort-wchar` | `fshort-wchar` (W/W) | `wchar_t` is `unsigned short` with UTF-16 wide literals and GCC's or Clang's `__WCHAR_*__` macros |
+
+`ieee/fp-cmp-7` is a torture test: the torture runner's `ieee/` run with
+`--x-file-options`, six arms, goes from 69 / 69 / 68 / 68 / 68 / 68 to
+69 / 69 / 68 / 69 / 68 / 69 (interpreter, interpreter with `--opt=bcc`,
+A0, A1, B0, B1) under the GCC identity and under the Clang identity alike,
+with only `fp-cmp-7` changing. A0 and B0 still call `link_error`, as
+`clang -O0` does; GCC folds the comparison in its front end at `-O0`.
+The `torture/inf-compare-*`, `pr52451`, `pr91323` and `pr93133` tests,
+which need the exception kept, pass in A1 and B1 (19 of 19).
+
+### Left, and why
+
+- `__builtin_has_attribute`: the two tests need GCC 15's
+  `[[reproducible]]` and `[[unsequenced]]` recorded on function types and
+  merged into composite types, which GCC 14.2 itself rejects; bcc records
+  neither attribute on types, and its parser has no type-or-expression
+  operand for the builtin. Answering for the attributes bcc does record
+  would not unblock either test.
+- `-foptimize-sibling-calls` (7): the tests check, at `-O2`, that a call in
+  tail position reuses the frame (the stack address seen in each
+  recursion). That needs sibling calls in both back ends at every level the
+  arms run, more than a day's work; not started.
+- `-frounding-math` (3): the tests convert constants under a changed
+  rounding mode (`float f = 1.3;` after `fesetround`), so the conversion
+  must run at execution time; bcc converts constants at translation time
+  even under `#pragma STDC FENV_ACCESS ON` (tried: all three still abort on
+  both back ends). Deferring inexact constant conversions is a new piece of
+  semantic analysis.
+- `-funsigned-bitfields`: bcc does not keep whether a bit-field's type was
+  written plain `int` (through typedefs too), which the option needs.
+- `-fstack-protector-explicit` and the `stack_protect` attribute, which
+  bcc accepts and ignores; `-fcf-protection` still reaches only the LLVM
+  back end.
+- `-fexceptions` with `unwind.h`, `-fsplit-stack`, `-fprofile-arcs`,
+  `--specs`, `-Ofast`, `-fexec-charset`, `-fno-inline-atomics`: each needs
+  its own subsystem or runtime.
+- `no_callee_saved_registers`: a calling convention lowering does not model.

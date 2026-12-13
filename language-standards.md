@@ -194,7 +194,11 @@ value range, and `__CHAR_UNSIGNED__` is defined, with `_CHAR_UNSIGNED` on the
 MSVC target as Clang defines it there. `#if` reads a one-byte narrow
 character constant the same way (§6.10.1p4 lets it), so `#if '\xff' < 0` is
 true exactly where plain `char` is signed, as in GCC and Clang; wide constants
-keep their `wchar_t` value. `-ffloatn-types` adds GCC 7's `_FloatN` keywords,
+keep their `wchar_t` value. `-fshort-wchar` (2026-12-13) makes `wchar_t`
+`unsigned short` on every target through the same layout, with UTF-16 wide
+literals and wide constants of that range, and the `__WCHAR_*__` macros
+GCC 14 and Clang 23 give under the option (§7.17p2 leaves `wchar_t` to the
+implementation); `-fno-short-wchar` keeps the target's. `-ffloatn-types` adds GCC 7's `_FloatN` keywords,
 constants, macros and builtins (see
 [Interchange floating types](#interchange-floating-types-2026-10-26)); it is
 on by default only under the `gcc` compiler identity, below, and off
