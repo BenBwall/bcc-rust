@@ -55,7 +55,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     args.len()
                 )
             };
-            self.static_chain_error(e, &text);
+            self.static_chain_error(e, text);
             return Self::expression_result(e, self.types.unknown());
         };
         let mut inner = call;
@@ -85,7 +85,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 self.scratch,
                 "first argument to {NAME} must not be a builtin call"
             );
-            self.static_chain_error(e, &text);
+            self.static_chain_error(e, text);
             return Self::expression_result(e, self.types.unknown());
         }
         let chain_info = self.expression_info(chain);
@@ -126,7 +126,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 "second argument to {NAME} must be of pointer type"
             ),
         };
-        self.static_chain_error(e, &text);
+        self.static_chain_error(e, text);
         Self::expression_result(e, self.types.unknown())
     }
 

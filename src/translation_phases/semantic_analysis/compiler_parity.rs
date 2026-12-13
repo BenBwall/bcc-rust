@@ -102,7 +102,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             self.scratch,
             "ISO C does not support '++'/'--' on complex integer type '{spelled}'"
         );
-        self.report_pedantic_extension(&text, site);
+        self.report_pedantic_extension(text, site);
     }
 
     /// What GCC's `-pedantic` says of each use of `__FUNCTION__` and
