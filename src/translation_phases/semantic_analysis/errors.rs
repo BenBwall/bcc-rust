@@ -1222,6 +1222,12 @@ pub(crate) enum SemanticErrorKind {
     WeakrefLinkage,
     /// A bare `weakref` with no `alias` to name its target, under Clang.
     WeakrefAlias,
+    /// GCC: a bare `weakref` with no `alias` anywhere, which GCC ignores
+    /// with a warning.
+    WeakrefWithoutAlias,
+    /// GCC: `weak` or a bare `weakref` on a non-`static` redeclaration of
+    /// an entity an earlier `static` declaration gave internal linkage.
+    WeakAfterStatic,
     /// Clang: aliases that name each other in a cycle.
     AliasCycle,
     /// Clang `-Wattribute-alias`: alias and target have different types.
@@ -1311,6 +1317,7 @@ impl SemanticErrorKind {
             | Self::UnknownAttribute => Some(DiagnosticGroup::UnknownAttributes),
             | Self::ExcessiveRegsave(_) => Some(DiagnosticGroup::ExcessiveRegsave),
             | Self::IgnoredAttribute
+            | Self::WeakrefWithoutAlias
             | Self::UselessAlignment
             | Self::AttributeAfterDefinition
             | Self::UnsupportedDeclspec
@@ -1419,6 +1426,8 @@ impl SemanticErrorKind {
             | Self::IfuncResolver => "this resolver returns no pointer",
             | Self::WeakrefLinkage => "this has external linkage",
             | Self::WeakrefAlias => "no target named",
+            | Self::WeakrefWithoutAlias => "no alias names its target",
+            | Self::WeakAfterStatic => "an earlier declaration is static",
             | Self::AliasCycle => "alias is part of a cycle",
             | Self::AliasTypeMismatch => "alias type differs from its target's",
             | Self::SectionMismatch => "different section",
@@ -1726,6 +1735,8 @@ impl SemanticErrorKind {
             | Self::IfuncResolver
             | Self::WeakrefLinkage
             | Self::WeakrefAlias
+            | Self::WeakrefWithoutAlias
+            | Self::WeakAfterStatic
             | Self::AliasCycle
             | Self::AliasTypeMismatch
             | Self::SectionMismatch
@@ -3378,6 +3389,16 @@ impl SemanticErrorKind {
                 "weakref declaration must also have an alias attribute",
                 "Clang: a weakref with no target needs an alias to name one",
             ),
+            | Self::WeakrefWithoutAlias => (
+                "'weakref' attribute should be accompanied with an 'alias' attribute",
+                "GCC Common Function Attributes: a weakref without a target takes it from an \
+                 alias attribute; without one the weakref is ignored",
+            ),
+            | Self::WeakAfterStatic => (
+                "weak declaration being applied to an already existing static definition",
+                "GCC: weak is for symbols with external linkage, and an earlier static \
+                 declaration gave this one internal linkage",
+            ),
             | Self::IfuncResolver => (
                 "ifunc resolver function must return a pointer",
                 "GCC Common Function Attributes: the resolver returns the function a call reaches",
@@ -4569,6 +4590,7 @@ impl GetSeverity for SemanticError {
                 | SemanticErrorKind::InvalidAtomicFailureOrder
                 | SemanticErrorKind::UnknownAttribute
                 | SemanticErrorKind::IgnoredAttribute
+                | SemanticErrorKind::WeakrefWithoutAlias
                 | SemanticErrorKind::CpuFeatureUnknown
                 | SemanticErrorKind::IgnoredConvention
                 | SemanticErrorKind::ExcessiveRegsave(_)

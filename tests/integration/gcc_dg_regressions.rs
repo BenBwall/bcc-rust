@@ -1300,6 +1300,86 @@ mod tests {
         );
     }
 
+    /// GCC's rules for `weak` and `weakref` on redeclarations, which bcc's
+    /// GCC identity follows as GCC 14 accepts or rejects each order: `weak`
+    /// or a bare `weakref` on an `extern` redeclaration of a `static`
+    /// entity is an error unless that entity is a weakref already; a second
+    /// `weakref ("target")` redefines its name; a bare `weakref` without an
+    /// alias is ignored with a warning, also on an `extern` declaration,
+    /// and its linkage counts only once an alias gives it a target.
+    #[test]
+    fn weak_redeclarations_follow_gcc() {
+        let head = "int g (void);\n";
+        let tail = "int main (void) { return f ? f () : 0; }\n";
+        for (declarations, error, warning) in [
+            (
+                "static int f (void) __attribute__ ((alias (\"g\")));\nextern int f (void) \
+                 __attribute__ ((weakref));\n",
+                Some("weak declaration being applied to an already existing static definition"),
+                false,
+            ),
+            (
+                "static int f (void);\nextern int f (void) __attribute__ ((weak));\n",
+                Some("weak declaration being applied to an already existing static definition"),
+                false,
+            ),
+            (
+                "static int f (void) __attribute__ ((alias (\"g\")));\nstatic int f (void) \
+                 __attribute__ ((weakref));\n",
+                None,
+                false,
+            ),
+            (
+                "static int f (void) __attribute__ ((weakref (\"g\")));\nstatic int f (void) \
+                 __attribute__ ((weakref (\"g\")));\n",
+                Some("identifier is defined more than once"),
+                false,
+            ),
+            (
+                "static int f (void) __attribute__ ((weakref (\"g\")));\nextern int f (void) \
+                 __attribute__ ((weak));\n",
+                None,
+                false,
+            ),
+            (
+                "static int f (void) __attribute__ ((weakref (\"g\")));\nstatic int f (void) \
+                 __attribute__ ((weak));\n",
+                Some("weak declaration cannot have internal linkage"),
+                false,
+            ),
+            (
+                "extern int f (void) __attribute__ ((weakref));\nextern int f (void) \
+                 __attribute__ ((weakref));\n",
+                None,
+                true,
+            ),
+            (
+                "extern int f (void) __attribute__ ((weakref));\nextern int f (void) \
+                 __attribute__ ((alias (\"g\")));\n",
+                Some("weakref declaration must have internal linkage"),
+                false,
+            ),
+        ] {
+            let source = format!("{head}{declarations}{tail}");
+            let output = bcc(&["--compiler-identity=gcc", "--emit=ir", "--input", &source]);
+            let stderr = text(&output.stderr);
+            match error {
+                | Some(message) => {
+                    assert!(!output.status.success(), "{declarations}");
+                    assert!(stderr.contains(message), "{declarations}{stderr}");
+                },
+                | None => assert!(output.status.success(), "{declarations}{stderr}"),
+            }
+            assert_eq!(
+                stderr
+                    .matches("should be accompanied with an 'alias' attribute")
+                    .count(),
+                usize::from(warning),
+                "{declarations}{stderr}"
+            );
+        }
+    }
+
     /// Nothing lies beyond an infinity (`ieee/fp-cmp-7`): `x > +Inf` is
     /// false for every `x`, so under `-fno-trapping-math` bcc's optimizer
     /// removes the call it guards, as GCC does. With traps kept, the GCC
