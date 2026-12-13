@@ -33,7 +33,7 @@ class GeneratorTests(unittest.TestCase):
             features |= harness.generate(seed).features
         for feature in ("fcmp", "bool", "hardbool", "fixed-enum", "floatn", "tail", "objsize",
                         "c2y", "integer", "mode-default", "mode-no-trapping", "mode-finite",
-                        "mode-fenv"):
+                        "mode-fenv", "mode-trapping", "mode-signaling-nans"):
             self.assertIn(feature, features)
 
     def test_finite_math_programs_have_no_nan_or_infinity(self):

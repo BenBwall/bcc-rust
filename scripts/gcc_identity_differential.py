@@ -131,11 +131,20 @@ class Generator:
         self.calls = []
         self.globals = []
         self.counter = 0
-        mode = self.r.choices(["default", "no-trapping", "finite", "fenv"], [5, 2, 2, 1])[0]
+        mode = self.r.choices(["default", "no-trapping", "finite", "fenv", "trapping",
+                               "signaling-nans"], [5, 2, 2, 1, 1, 1])[0]
         self.mode = mode
         self.options = {"no-trapping": ["-fno-trapping-math"],
-                        "finite": ["-ffinite-math-only"]}.get(mode, [])
+                        "finite": ["-ffinite-math-only"],
+                        "trapping": ["-ftrapping-math"],
+                        "signaling-nans": ["-fsignaling-nans"]}.get(mode, [])
         self.finite = mode == "finite"
+        # Code generation options every compiler accepts.
+        self.options += self.r.choices(
+            [[], ["-fstack-protector-strong"], ["-fstack-protector-all"]], [6, 2, 1])[0]
+        self.options += self.r.choices(
+            [[], ["-foptimize-sibling-calls"], ["-fno-optimize-sibling-calls"]], [6, 2, 1])[0]
+        self.options += self.r.choices([[], ["-fPIC"]], [9, 1])[0]
 
     def name(self, prefix):
         self.counter += 1
@@ -286,10 +295,21 @@ class Generator:
             self.globals.append(declaration)
         return tag
 
-    def float_statement(self, pairs, type_, tag):
+    def float_statement(self, pairs, type_, tag, depth=0):
         kind = self.r.choice(["value", "branch", "ternary", "logic", "loop", "switch", "repeat",
-                              "select", "bools", "helpers", "invariant"])
+                              "select", "bools", "helpers", "invariant", "nested"])
         k1, k2 = self.r.randint(1, 99), self.r.randint(1, 99)
+        if kind == "nested" and depth < 2:
+            # Comparisons below a dominating one of the same operands.
+            x, y = self.r.choice(pairs)
+            inner = [(x, y)] + pairs
+            then = [s for _ in range(self.r.randint(1, 2))
+                    for s in self.float_statement(inner, type_, tag, depth + 1)]
+            other = self.float_statement(inner, type_, tag, depth + 1)
+            return [f"if ({self.comparison(x, y)}) {{"] + ["  " + s for s in then] + \
+                ["} else {"] + ["  " + s for s in other] + ["}"]
+        if kind == "nested":
+            kind = "value"
         if kind == "select":
             # A minimum or maximum, which LLVM may turn into minss/maxss.
             x, y = self.r.choice(pairs)
@@ -410,6 +430,8 @@ class Generator:
             ]
         if hardbool:
             templates += [
+                lambda: f"{{ hb *px = {self.r.choice(['&x', '&s.x'])}; r += *px ? {k} : 1; "
+                        f"*px = !*px; }}",
                 lambda: f"x = {b()};",
                 lambda: f"s.x = {i()} > {k};",
                 lambda: f"r += x + s.x * 2;",
@@ -483,6 +505,11 @@ class Generator:
                 ["long a", "int b", "double c", "struct S2 s", "struct S5 t", "long d",
                  "int e", "float f", "long g", "long k"], self.r.randint(1, 8))
             signatures[callee] = params
+        # Return types whose extensions differ, so that a `return` of a
+        # call converts its result (no sibling call) or keeps it (one).
+        returns = {callee: self.r.choices(
+            ["long", "int", "short", "unsigned short", "signed char", "unsigned char", "_Bool"],
+            [4, 2, 1, 1, 1, 1, 1])[0] for callee in chain}
         # Define in reverse so each function is declared before its caller.
         for index in reversed(range(len(chain))):
             name = chain[index]
@@ -498,10 +525,11 @@ class Generator:
                     fold.append(f"(long) ({var} * 4)")
                 else:
                     fold.append(var)
-            lines = [f"{self.attribute()} long {name} ({', '.join(params)})", "{",
+            lines = [f"{self.attribute()} {returns[name]} {name} ({', '.join(params)})", "{",
                      f"  long acc = {' * 31 + '.join(fold)};"]
             if index + 1 < len(chain):
-                lines += self.tail_body(chain[index + 1], signatures[chain[index + 1]])
+                callee = chain[index + 1]
+                lines += self.tail_body(callee, signatures[callee], returns[callee])
             else:
                 lines.append(self.r.choice([
                     "  return acc;", "  return trec ((int) (acc & 15), acc);",
@@ -528,13 +556,13 @@ class Generator:
                 args.append(value)
         return ", ".join(args)
 
-    def tail_body(self, callee, params):
+    def tail_body(self, callee, params, result):
         """Work, then a return of a call: direct, through a pointer, after an escape."""
         args = self.tail_arguments(params)
         kind = self.r.choice(["direct", "pointer", "escape", "vla", "variadic", "branch"])
         if kind == "pointer":
             types = ", ".join(" ".join(p.split()[:-1]) for p in params)
-            return [f"  long (*volatile fp) ({types}) = {callee};",
+            return [f"  {result} (*volatile fp) ({types}) = {callee};",
                     f"  return fp ({args});"]
         if kind == "escape":
             return ["  long buf[3] = { acc, acc + 1, acc + 2 };",
@@ -545,7 +573,7 @@ class Generator:
                     "  acc = tp (v, m);", f"  return {callee} ({args});"]
         if kind == "variadic":
             return ["  acc = acc & 0xffffff;",
-                    f"  return tv (2, acc, {callee} ({args}));"]
+                    f"  return tv (2, acc, (long) {callee} ({args}));"]
         if kind == "branch":
             return ["  acc &= 0xffffff;", "  if (acc & 1)",
                     f"    return {callee} ({args});", "  long w = acc;",
