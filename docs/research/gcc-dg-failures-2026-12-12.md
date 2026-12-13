@@ -788,6 +788,85 @@ The program prints the same output.
   (`builtin-object-size-16` with optimization), or because bcc's are more
   precise than GCC's (`pr120780`).
 
+## Object sizes, second round (`agent/object-size-2`, 2026-12-13)
+
+What the first round left (`alloc_size`, parameter sizes, runtime
+`calloc`, dynamic `strndup`), taken on from `main` at `1b84b93fc`; rules and
+why each is sound in `middle-end.md` ("Object sizes"). Tools and results
+are in `build/scratch.objsize2` (the first round's `tools/`, extended).
+
+### Failing checks by cause (B1, GCC identity)
+
+The 47 object-size tests, each check compared with GCC 14.2's answer
+(`tools/measure.py`, `--flex`, arms A0, B0, A1 and B1). Before: `main` at
+`1b84b93fc`; after: this branch.
+
+| Cause | Before | After | |
+| --- | ---: | ---: | --- |
+| `alloc_size` (`test_malloc`, `_long`, `test_calloc`) | 3 | 0 | fixed |
+| `calloc` of runtime counts in dynamic queries | 3 | 0 | fixed |
+| A conditional over a VLA and another object (`condphi4`, `calloc_condphi`): the VLA's name made the operand count as variably modified | 4 | 0 | fixed |
+| Dynamic `strndup` of a runtime count | 2 | 0 | fixed |
+| Members of a structure with a member of variable size (`&s.b`): the structure answered from its start, which also broke modes 2 and 3 | 2 | 0 | fixed |
+| A member of a VLA element past the array's end (`&bin[48].c[4]`, mode 1) | 1 | 0 | fixed |
+| Pointer parameters sized by `access` and VLA bounds (`test_parmsz*`, `test_loop`) | 16 | 16 | not copied: below the object for modes 0 and 1 |
+| A vector element's address (`pr105736`): GCC unknown, bcc the element's object | 1 | 1 | sound; not copied |
+| GCC answers the first round chose not to copy (`builtin-object-size-1`, `-2`, `-6`, `-8`, `-13` and twins) | 81 | 81 | not copied |
+| bcc more precise (`pr120780`, `builtin-dynamic-object-size-3`:263, `-4`:259) | 7 | 7 | sound; not copied |
+| `counted_by` (GCC 15) | 22 | 22 | left |
+| A pointer comparison GCC folds, a loop's trip count (`builtin-object-size-15`:25, `-3`:622) | 2 | 2 | left |
+| Total | 144 | 129 | |
+
+A1 matches B1 (144 → 129); without the optimizer, A0 and B0 go from 169
+to 144, the same 15 checks and ten more of `builtin-object-size-2` and
+`-4` (mode 1 of members of VLA elements, `&vara[5].a[4]`, which the
+deferral now answers). No check that passed fails, in any arm.
+
+Parameter sizes are GCC 14's dynamic answers from `access (mode, ref,
+size)` and from array parameter bounds (`char p[n]`, `char p[static n]`;
+GCC 13 reads only `access`, and neither reads a constant `[static 8]`), in
+every mode. A probe passing a 100-byte buffer with `n = 10` gets 10 in mode
+0 from GCC 14: the size bounds the access (GCC manual: "The actual size of
+the access may be less but it must not be more"), not the object, and C99
+§6.7.5.3p7 makes an array parameter a pointer, so a fortified copy within
+the buffer would abort. The test itself expects 160 for a 168-byte array.
+Only `[static n]` promises something, a lower bound for modes 2 and 3,
+which GCC's tests do not check; bcc leaves parameters unknown.
+
+### Generated differential testing
+
+`tools/gen.py` adds 3,384 cases to the first round's 4,440: `alloc_size`
+allocators of one and two arguments, constant and runtime, through a
+function, a function pointer, a typedef'd pointer and a structure pointer;
+`calloc` of a runtime count; `__builtin_alloca_with_align`; `strndup` of a
+runtime count; and pointer parameters with `access`, a VLA bound, `[static
+10]` and `[static n]`; each access path, offset form, mode 0 to 3, static
+and dynamic.
+
+| bcc | Reference | Same | bcc unknown, reference definite | bcc definite, reference unknown | Both definite, different | bcc unsound | Reference unsound |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| GCC identity, `--opt=bcc` | GCC 14.2 `-O2` | 6,878 | 321 | 166 | 459 | 0 | 505 |
+| GCC identity, `--opt=bcc` | GCC 13.3 `-O2` | 7,062 | 137 | 166 | 459 | 0 | 397 |
+| Clang identity, `--opt=bcc` | Clang 23.1.5 `-O2` | 7,556 | 118 | 144 | 6 | 4 | 16 |
+
+The 184 more unknowns against GCC 14 than GCC 13 are the parameter cases
+GCC 14 sizes, 108 of them below the object. The four unsound
+Clang-identity answers are the first round's (mode 3 of a member of an
+allocation smaller than its structure, Clang's own answer); none is of
+mode 0 or 1.
+
+### `_FORTIFY_SOURCE`, compile time and code
+
+`fortify_overflows.c` gains a custom `alloc_size` allocator copied one byte
+past (stopped at both levels) and runtime one- and two-argument allocators
+(stopped at level 3 only), exactly as GCC 13.3 and 14.2 at `-O2` stop them;
+`fortify_in_bounds.c` copies up to the end of such an object and from one
+past it. `compile_resources.rs` bounds 4,000 blocks of `alloc_size` calls
+with queries against as many without (1.43 times as long in a debug build).
+`--opt=bcc --emit=ir` of programs that ask no object size (the 1,142 runs
+of `tests/fixtures/programs` and every fourth torture test, both
+identities) is byte-identical to `main`.
+
 ## Sibling calls (`agent/sibling-calls`, 2026-12-13)
 
 The seven tests the triage filed under `-foptimize-sibling-calls`

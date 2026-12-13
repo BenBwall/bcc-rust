@@ -22,12 +22,13 @@
 //! every back end and at every optimization level. It walks each query's
 //! pointer back through `ptr_add`, `subobject`, `select` and block
 //! parameters to the objects it may point into, and answers from their
-//! sizes; then it drops the `subobject` hints and folds the code that
-//! tested the answers. A query it cannot answer gets the answer for an
-//! unknown object: `(size_t) -1` for modes 0 and 1, and 0 for modes 2 and
-//! 3. No answer exceeds the bytes the pointer has left in its object (or,
-//! for modes 1 and 3, in its subobject), so a checked call never accepts a
-//! write the object cannot hold.
+//! sizes; an `allocated` hint, which lowering passes the result of a GNU
+//! `alloc_size` function through, names an object of its size. Then it
+//! drops the hints and folds the code that tested the answers. A query it
+//! cannot answer gets the answer for an unknown object: `(size_t) -1` for
+//! modes 0 and 1, and 0 for modes 2 and 3. No answer exceeds the bytes the
+//! pointer has left in its object (or, for modes 1 and 3, in its subobject), so
+//! a checked call never accepts a write the object cannot hold.
 //!
 //! For `char a[4]` and a wrapper `w (char *p)` returning
 //! `__builtin_object_size (p + 1, 1)`, the expanded call is

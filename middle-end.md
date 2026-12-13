@@ -239,6 +239,7 @@ apply fn, args, size_i64       → ptr     (__builtin_apply: an untyped call; it
 apply_return block                       (__builtin_return; then unreachable)
 object_size.i64 [dynamic] ptr, mode → i64 (GCC object size, mode 0-3)
 subobject   ptr, size_i64        → ptr     (ptr, naming a subobject)
+allocated   ptr, size_i64        → ptr     (ptr, an alloc_size allocation)
 ```
 
 **Object sizes.** `object_size` is GCC's `__builtin_object_size (ptr,
@@ -340,6 +341,32 @@ least one byte and, for `strndup`, at most the count plus one and the
 source's bytes left plus one (a source without a terminator in its object,
 a fixed-width field, must hold `count` bytes, and the copy adds one);
 `strdup` of an unknown string has no known upper bound, as in GCC.
+
+`allocated` is its pointer operand, which is null or the start of an
+object of `size` bytes (unsigned): the GNU `alloc_size` attribute of the
+function that returned it says so. Semantic analysis records each call
+whose callee has the attribute, on a function, on a pointer or member that
+points to one, or on a typedef of either, which declarations through the
+typedef inherit, as GCC gives it to the function type
+(`attributes/alloc_size.rs`); in a unit that defers an object-size query
+lowering passes the call's result through the hint, its size the argument
+at the first position converted to `size_t`, or the product with the
+argument at the second, all ones where the product overflows `size_t`.
+The walk reads the hint as an object of that size, in every mode and
+whether or not the unit is hosted (the attribute is the program's own
+promise, as for GCC and Clang). A size above `PTRDIFF_MAX` says nothing:
+a static query answers unknown, and a dynamic one all ones for the most
+bytes and none for the fewest, so an overflowing product (or a negative
+`int` converted) never yields the small number it wraps to. A dynamic
+query of `calloc (count, size)` with runtime operands computes the
+product at run time with the same rule (C99 §7.20.3.1: such a `calloc`
+allocates nothing). `__builtin_alloca_with_align` is a `dyn_alloca`, sized
+as any. A dynamic query of `strndup (source, count)` with a runtime count
+answers at most `count + 1` bytes (all ones for a count of all ones, whose
+sum would wrap to none), and no more than the source's bytes left plus one
+where the walk knows them, as GCC's dynamic pass bounds it; its fewest
+bytes are the terminator's, as GCC answers. The hints go where the
+`subobject`s go.
 
 **Ranges.** A static query in the last round bounds what it cannot compute,
 as GCC 15 does, assuming what C99 §6.5.6p8 requires of a program whose
@@ -468,6 +495,28 @@ pointer has left, modes 2 and 3 at most):
   most bytes: it designates the complete object, whose bytes bound it
   from above, or is unknown; for the fewest it has none of the
   subobject, 0, a lower bound of anything.
+- An `allocated` hint's size is the object's by the program's own
+  attribute; one above `PTRDIFF_MAX` (an overflowing product, a negative
+  size) belongs to no object that can exist, so it bounds nothing. A
+  runtime `calloc` product is the object's when it does not overflow.
+- A runtime `strndup` copy holds at most `count + 1` bytes and at most the
+  source's bytes left plus one (C23 §7.26.2.7), and at least its
+  terminator.
+- A member of a GNU structure with a member of variable size lies at an
+  offset known only at run time: a dynamic query takes the bytes after the
+  member's address (`ObjectSize::Remainder`), a static one is unknown.
+  The structure once answered from offset 0, the most bytes but more than
+  the fewest. A member of variable size has no fewest bytes of its own
+  that semantic analysis knows: its hint is widened from none, so mode 1
+  answers the object's bytes and mode 3 none (GCC answers the object's
+  bytes in mode 3 too, 208 for a 64-byte member).
+- Where a subobject query's object is known only at run time (an element
+  of a variable length array at a runtime index), the subobject's bytes
+  are capped by the object's at run time (`ObjectSize::capped`): the
+  pointer's offset is then exact, and more than one past the end of the
+  object leaves none, as GCC answers. A static range of offsets past the
+  end (the walk's bound over a loop) leaves the most bytes unknown, as
+  before the start: only an offset known exactly answers none there.
 - A path with no hint designates its complete object: lowering hints every
   narrowing (above), so a path to an object without one never narrowed,
   and the object's bytes are the subobject's.
@@ -507,9 +556,28 @@ mode promises or is less precise than the bytes left:
   bcc: the declared array's bytes, which an array of such structures
   allows no more than.
 
+- `alloc_size (1, 2)` of a product that overflows answers the wrapped
+  product (`(2^63 + 1) * 2` answers 2), and a negative `int` size the
+  huge `size_t` it converts to in every mode, mode 2 included. bcc:
+  unknown (`(size_t) -1` for the most bytes, 0 for the fewest).
+- GCC 14's dynamic form takes a pointer parameter's object from its
+  `access` attribute's size (`access (read_write, 1, 2)`) and from a
+  variable length array parameter's bound (`char p[n]`, `char p[static
+  n]`), in every mode. The size bounds the access, not the object (the
+  GCC manual: "The actual size of the access may be less"), and C99
+  §6.7.5.3p7 makes a parameter's array a pointer: GCC answers 10 for a
+  100-byte buffer passed with `n = 10`, below what the object has, and a
+  fortified copy within the buffer aborts. Only `[static n]` promises
+  anything, a lower bound, and only for modes 2 and 3. bcc: unknown for
+  parameters (see the triage record, "Object sizes, second round").
+- Mode 3 of a member of variable size (GNU) answers the bytes of the
+  object after it. bcc: none.
+
 These cost GCC's own tests checks they make of those answers:
 `builtin-object-size-1`, `-2`, `-6`, `-8`, `-13` and their dynamic twins
-(`docs/research/gcc-dg-failures-2026-12-12.md`, "Review round").
+(`docs/research/gcc-dg-failures-2026-12-12.md`, "Review round"), and the
+parameter checks of `builtin-dynamic-object-size-0` ("Object sizes,
+second round").
 
 **Constant queries.** `is_constant v` is GCC's `__builtin_constant_p` asked
 of an integer or floating IR value, for the optimizer to answer after
