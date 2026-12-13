@@ -649,7 +649,7 @@ const WARNED: &[(&str, &str)] = &[
     ),
     (
         "-fstack-clash-protection",
-        "bcc does not probe large stack allocations",
+        "bcc probes large stack allocations only on Linux, with the LLVM back end",
     ),
     (
         "-fstack-check*",
@@ -658,7 +658,7 @@ const WARNED: &[(&str, &str)] = &[
     ("-fstack-limit*", "bcc does not check the stack limit"),
     (
         "-fcf-protection*",
-        "bcc does not emit control-flow protection",
+        "bcc emits control-flow protection only on Linux, with the LLVM back end",
     ),
     ("-fhardened", "bcc does not apply GCC's hardening"),
     ("-fharden-*", "bcc does not apply GCC's hardening"),

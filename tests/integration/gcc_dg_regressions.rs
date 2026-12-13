@@ -1289,9 +1289,21 @@ mod tests {
         let source = "typedef int ftype (void);\nextern ftype absent;\nstatic ftype W \
                       __attribute__ ((weakref));\nextern ftype W __attribute__ ((alias \
                       (\"absent\")));\nftype *p (void) { return &W; }\n";
-        let gcc = bcc(&["--compiler-identity=gcc", "--emit=ir", "--input", source]);
+        let gcc = bcc(&[
+            "--compiler-identity=gcc",
+            "--target=x86_64-unknown-linux-gnu",
+            "--emit=ir",
+            "--input",
+            source,
+        ]);
         assert!(gcc.status.success(), "{}", text(&gcc.stderr));
-        let clang = bcc(&["--compiler-identity=clang", "--emit=ir", "--input", source]);
+        let clang = bcc(&[
+            "--compiler-identity=clang",
+            "--target=x86_64-unknown-linux-gnu",
+            "--emit=ir",
+            "--input",
+            source,
+        ]);
         let stderr = text(&clang.stderr);
         assert!(!clang.status.success(), "{stderr}");
         assert!(
@@ -1361,7 +1373,13 @@ mod tests {
             ),
         ] {
             let source = format!("{head}{declarations}{tail}");
-            let output = bcc(&["--compiler-identity=gcc", "--emit=ir", "--input", &source]);
+            let output = bcc(&[
+                "--compiler-identity=gcc",
+                "--target=x86_64-unknown-linux-gnu",
+                "--emit=ir",
+                "--input",
+                &source,
+            ]);
             let stderr = text(&output.stderr);
             match error {
                 | Some(message) => {
@@ -1418,7 +1436,13 @@ mod tests {
                       return __atomic_is_lock_free (16, 0); }\nint c (unsigned long n, int *p) { \
                       return __atomic_is_lock_free (n, p); }\n";
         for identity in ["--compiler-identity=gcc", "--compiler-identity=clang"] {
-            let output = bcc(&[identity, "--emit=ir", "--input", source]);
+            let output = bcc(&[
+                identity,
+                "--target=x86_64-unknown-linux-gnu",
+                "--emit=ir",
+                "--input",
+                source,
+            ]);
             assert!(output.status.success(), "{}", text(&output.stderr));
             let ir = text(&output.stdout);
             assert_eq!(ir.matches("call @__atomic_is_lock_free").count(), 2, "{ir}");
@@ -1611,6 +1635,7 @@ mod tests {
         let source = "int a = L'ab';\nint b = L'\\U0001f600';\n";
         let gcc = bcc(&[
             "--compiler-identity=gcc",
+            "--target=x86_64-unknown-linux-gnu",
             "-fshort-wchar",
             "--emit=ir",
             "--input",
@@ -1627,6 +1652,7 @@ mod tests {
         );
         let clang = bcc(&[
             "--compiler-identity=clang",
+            "--target=x86_64-unknown-linux-gnu",
             "-fshort-wchar",
             "--emit=ir",
             "--input",
@@ -1784,6 +1810,7 @@ mod tests {
         // Clang does not know `stack_protect`, and warns.
         let clang = bcc(&[
             "--compiler-identity=clang",
+            "--target=x86_64-unknown-linux-gnu",
             "-fstack-protector",
             "--emit=ir",
             "--input",
@@ -1795,6 +1822,22 @@ mod tests {
             "{}",
             text(&clang.stderr)
         );
+        // bcc guards frames on Linux only: elsewhere GCC's identity ignores
+        // `stack_protect` with a warning, as the personalities do the options.
+        let windows = bcc(&[
+            "--compiler-identity=gcc",
+            "--target=x86_64-w64-windows-gnu",
+            "--emit=ir",
+            "--input",
+            "__attribute__ ((stack_protect)) int f (void) { return 7; }\n",
+        ]);
+        assert!(windows.status.success());
+        assert!(
+            text(&windows.stderr).contains("attribute ignored: `stack_protect`"),
+            "{}",
+            text(&windows.stderr)
+        );
+        assert!(!text(&windows.stdout).contains("stack_protect"));
         // The native back end refuses `-fcf-protection` by name.
         let refused = bcc(&[
             "--compiler-identity=gcc",

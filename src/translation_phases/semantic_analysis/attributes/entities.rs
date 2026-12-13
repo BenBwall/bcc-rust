@@ -669,7 +669,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// `-fstack-protector`, `-strong` and `-explicit` whatever its objects
     /// (`crate::ir::stack_protection`). Clang does not know the attribute
     /// and ignores it with its unknown-attribute warning, as bcc does under
-    /// the other identities.
+    /// the other identities. On targets without bcc's stack protector (all
+    /// but Linux) GCC's identity ignores it with a warning.
     /// GNU extension: GCC manual, "Common Function Attributes",
     /// `stack_protect`.
     fn stack_protect(&mut self, subject: Subject, attribute: WrittenAttribute<'_>) {
@@ -686,10 +687,20 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         if !self.no_arguments(attribute) {
             return;
         }
+        // bcc guards frames on its Linux targets only: elsewhere the
+        // attribute is ignored with a warning, as the options are.
+        let linux = matches!(
+            self.context.configuration.target(),
+            crate::target::Target::LinuxGnu | crate::target::Target::LinuxMusl
+        );
         let Subject::Function { binding, .. } = subject else {
             self.ignored(attribute);
             return;
         };
+        if !linux {
+            self.ignored(attribute);
+            return;
+        }
         let entity = self.entity_of(binding);
         self.attributes.entity(entity).stack_protect = true;
     }

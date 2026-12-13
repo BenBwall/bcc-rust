@@ -4395,6 +4395,15 @@ Clang do.
   native back end: -fcf-protection"), since this back end writes no
   `endbr64` and no shadow-stack note; the LLVM back end implements it.
 - *Interpreter.* An overflow is undefined behaviour it stops by itself.
+- *Other targets* (a known gap, unchanged from before the stack protector
+  existed): bcc guards frames on its Linux targets only. On Windows the
+  GCC and Clang personalities ignore every `-fstack-protector*` option,
+  `-fstack-clash-protection` and `-fcf-protection` with a warning that
+  says so ("bcc emits stack protectors only on Linux"), and GCC's identity
+  ignores `stack_protect` with its attribute-ignored warning; bcc's own
+  command line drops the options for those targets without one
+  (`Cli::hardening`). MinGW's GCC guards them through libssp and Clang's
+  windows-msvc target with `/GS` cookies, neither of which bcc implements.
 
 GCC's `ssp-1`, `ssp-2` and `stackprotectexplicit1` pass on both back ends.
 A write one past a local `char` array ends with `SIGABRT` from
