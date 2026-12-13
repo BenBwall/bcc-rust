@@ -19,10 +19,11 @@ fn resolve(text: &str) -> String {
     resolve_for(text, true)
 }
 
-/// Answers the queries of `text`, whose allocation functions have their
-/// library meaning if `library`, and returns the resolved module text.
+/// Answers the queries of `text` under GCC's rules, whose allocation
+/// functions have their library meaning if `library`, and returns the
+/// resolved module text.
 fn resolve_for(text: &str, library: bool) -> String {
-    resolve_with(text, library, false)
+    resolve_with(text, library, true)
 }
 
 /// Answers the queries of `text` under GCC's rules (`gcc`), which bound
@@ -313,8 +314,11 @@ block0:
             let expected = known.unwrap_or(unknown);
             assert_eq!(answer(&text, &[]), expected, "mode {mode}:\n{text}");
         }
-        let looped = resolve(&format!(
-            "\
+        // Under Clang's rules; GCC's bound the loop
+        // ([`gcc_bounds_loops_by_their_direction`]).
+        let looped = resolve_with(
+            &format!(
+                "\
 function @f(i64) -> i64 external {{
     slot0 = stack_slot 8, align 8
 block0(v0: i64):
@@ -332,7 +336,10 @@ block2:
     return v9
 }}
 "
-        ));
+            ),
+            true,
+            false,
+        );
         assert_eq!(answer(&looped, &[3]), unknown, "mode {mode}:\n{looped}");
     }
 }

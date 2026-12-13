@@ -283,9 +283,11 @@ no hint designates its complete object. Lowering emits hints in two ways:
   `subobject ptr, -1`, "not known", so that no hint from further out
   answers across a member access (`char *q = &p->a[1]`) that narrowed the
   subobject. Likewise a mode 1 or 3 query is emitted only in such a
-  wrapper and of such a parameter expression; any other gets the unknown
-  answer at once, as Clang, which emits `llvm.objectsize` without a
-  subobject, never answers more.
+  wrapper and of such a parameter expression; any other asks about the
+  whole object in mode 1 (mode 0's answer, an upper bound of the
+  subobject's) and gets the unknown answer at once in mode 3, as Clang,
+  which emits `llvm.objectsize` without a subobject, answers mode 1 and
+  never answers mode 3 more.
 
 Either way every narrowing on a path to a query carries a hint, which is
 what makes a hint-less path the complete object. The optimizer treats
