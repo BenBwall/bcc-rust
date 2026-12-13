@@ -2843,8 +2843,27 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         let sig = self.unit.module.intern(signature);
         let mut args = ArenaVec::with_capacity_in(count + 1, self.scratch);
         let mut result_object = None;
+        // A `musttail` call hands this function's own result object on,
+        // which the callee fills as this function would.
+        let musttail = self.unit.sema.is_musttail_call(info.expression);
+        let own_result = musttail
+            .then(|| {
+                self.draft
+                    .block_params(super::ssa::Draft::entry())
+                    .first()
+                    .copied()
+            })
+            .flatten();
         if let Some(ParamAbi::Result(layout)) = signature.result_param() {
-            let object = self.fresh_object(layout.size, layout.align, source)?;
+            let object = match own_result {
+                | Some(object) => object,
+                | None => self.fresh_object(layout.size, layout.align, source)?,
+            };
+            args.push(object);
+            result_object = Some(object);
+        } else if let Some(object) =
+            own_result.filter(|_| types::variable_size(&self.unit.sema.types, result))
+        {
             args.push(object);
             result_object = Some(object);
         } else if types::variable_size(&self.unit.sema.types, result) {
@@ -2966,6 +2985,9 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 .push(Op::CallIndirect(sig, pointer, args), result),
             | (None, None) => unreachable!("an indirect callee was popped"),
         };
+        if musttail {
+            self.musttail = Some((self.draft.current(), self.draft.current_len() - 1, value));
+        }
         let operand = match (result_object, value) {
             | (Some(object), _) if matches!(self.repr(info.ty, source)?, Repr::Complex { .. }) =>
                 self.load_complex(object, info.ty, source)?,

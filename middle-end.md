@@ -2383,6 +2383,8 @@ bcc-rust x.c -o x.exe [-c]          emit an object through LLVM-C; link with cla
     [--opt=none|bcc]                the bcc optimizer; none is the default
     [--passes=fold,dce,simplify-cfg] an explicit pass list, run once (implies bcc)
     [--opt-bisect-limit=N]          apply only the first N rewrites (implies bcc)
+    [-f[no-]optimize-sibling-calls] mark calls in tail position as sibling calls
+                                    (default: on with the bcc optimizer)
     [--print-after-all]             each function after every pass, to stderr
     [--time-passes]                 per-pass runs, rewrites and times, to stderr
     [--llvm-opt=none|O0|O1|O2|O3|Os|Oz|Og]   LLVM pipeline and machine level; none means O0
@@ -5460,3 +5462,147 @@ under the Clang identity they fail as Clang's do.
 rule, the instructions per operator and type, and the flags a program reads
 at run time, and that the shapes of GCC's `ieee/compare-fp-3.c` fold under
 both identities while the quieted comparisons raise nothing for a NaN.
+
+## Sibling calls (2026-12-13)
+
+A call that a `return` of its result, or of nothing, follows at once may
+carry a tail-call marker, printed before its opcode as LLVM spells it:
+`v3 = tail call @g(v2)` lets a back end make it a *sibling call*, which
+reuses the caller's frame and returns straight to the caller's caller;
+`musttail` requires one. Either marker promises what LLVM's `tail` does:
+the callee accesses none of the caller's frame memory, which is gone when it
+runs: no stack object, none of its variable arguments (a `va_list` points
+into System V's register save and overflow areas or Win64's home area, which
+the callee's frame takes over), and none of the structures it received by
+value (whose copies are in its incoming argument area, which the callee's
+stack arguments overwrite) (LLVM Language Reference, "call" instruction).
+The verifier
+checks the position: the next instruction is a `return` of the call's
+result or of nothing, and for `musttail` exactly of what the call returns
+(`TailCall`, `ir/instructions.rs`).
+
+**Where markers come from.** Clang's `musttail` attribute
+(`__attribute__((musttail))`, `[[clang::musttail]]`) on `return f (...);`,
+which semantic analysis checks as Clang does (`statements/musttail.rs`;
+`language-standards.md` lists the rules), marks the call `musttail`.
+Lowering hands a structure, complex or wide result's object on (the
+function's own parameter 0 is the call's), releases no variable length
+array (the frame goes with the call, as Clang leaves its `stackrestore`
+behind) and refuses a return that leaves a `cleanup` variable's scope
+("cannot perform a tail call from this return statement", Clang's error).
+GCC 14, whose identity bcc claims, has no `musttail`, so that identity marks
+nothing. The optimizer's `optimizer::mark_tail_calls`
+(`optimizer/tail_calls.rs`) marks `tail` every unmarked call in tail
+position of a function whose frame stays private: no address into its frame
+memory escapes (a `stack_addr`, a structure parameter received by value, or
+a pointer computed from one, is used only as an address, a compared operand
+or a structure argument the call copies), no `va_start` (as GCC, which keeps
+`return vfprintf (stream, format, ap);` a call; Clang makes it a jump on
+System V), no dynamic allocation, saved stack pointer, frame address or
+untyped call, and no call that may return twice; not in a handler, a naked function or one
+that preserves every register; and not when the result carries another
+narrow-integer extension than the caller's. It runs after the always-inline
+expansion and the object-size answers, before ABI lowering, under GCC's and
+Clang's option `-foptimize-sibling-calls`: on by default whenever the bcc
+optimizer runs (`--opt=bcc` or `-O1` and above), as GCC turns it on at `-O2`
+and Clang whenever it optimizes; `-foptimize-sibling-calls` turns it on at
+every level, `-fno-optimize-sibling-calls` off (a `musttail` call stays
+one). Inlining makes a copied call ordinary, since its `return` becomes a
+jump to the call site. A call returning a structure is marked only by
+`musttail`: without it lowering receives the result in a temporary and
+copies it to the caller's result object, so the call is not in tail
+position (GCC at `-O2` makes `return gp (x);` a jump).
+
+**ABI lowering** keeps a marker where the lowered call still ends the
+function: a register result's return area is handed on when the call
+passes the caller's own area for the same registers, and an `sret` pointer
+is the caller's own (both only for `musttail`, as above). A Win64 `__int128` result, which comes back through an
+area the caller reads after the call, and a Win64 `__int128` or structure
+larger than eight bytes, which it passes as the address of a copy in the
+caller's frame, drop a `tail` marker and refuse a `musttail` call ("cannot
+perform the tail call that 'musttail' requires: the target returns this
+call's result through memory the caller must copy after the call", "...:
+the target passes an argument as the address of a copy in the caller's
+frame"). The optimizer leaves a call alone whose variadic structure
+argument `va_arg` would read from the caller's copy.
+
+**Native back end** (`isel/sibling.rs`, `MInst::TailCall`). The
+arguments are placed as for a call, except that the stack arguments go to
+the caller's own incoming argument area, where its caller put the caller's
+(psABI §3.2.3: from `8(%rsp)` at entry; Win64: after the 32-byte home area):
+every operand is in a register before the first store, and each `byval`
+source is copied into the frame before any copy into the area, since it may
+be one of those incoming arguments. The epilogue then runs, the stack
+protector's check first, and ends in a jump: `jmp g@PLT` (or `jmp g` where
+the symbol binds locally, `rex64 jmpq *__imp_g(%rip)` through a COFF import
+stub), or for an indirect callee `jmpq *%r11` on System V and `rex64 jmpq
+*%rax` on Win64, the registers no epilogue restores and no argument uses
+(the guard's check then compares through `%r10` or `%rax`). `%al` is set for
+a variadic System V callee, the static chain stays in `%r10`, and the CFI
+around the epilogue is remembered and restored as around a `ret`. A marked
+call stays an ordinary call (`tail`), or is refused by name (`musttail`,
+"the native back end cannot make the tail call 'musttail' requires: ..."),
+when the function is a handler, naked or preserves every register; the
+function runs `va_start`; the callee may return twice; the callee takes more stack arguments than the
+function received or one aligned above 16 bytes; an argument addresses the
+function's frame (a stack slot or dynamic allocation, a structure the
+function received by value or in a YMM register, other than a `byval`
+source it passes on, and Win64's by-reference `long double`, `__float128`
+and `__int128` among them); the result does not
+come back as the function's own (another return area or `sret` pointer, an
+x87 result the function does not return, another extension); or an
+indirect call passes a static chain.
+
+**LLVM back end** sets the call's tail-call kind (`tail` or `musttail`), as
+Clang emits them; a tail call that hands its register result on returns it
+as it is. A `musttail` call whose callee's lowered signature differs from
+the caller's (types, variadic, chain, structure parameters) is refused by
+name before LLVM's verifier would abort. LLVM's code generator makes the
+`tail` ones sibling calls where it can, at every `--llvm-opt` level.
+
+**Interpreter.** A marked call to a defined function takes the caller's
+frame (`Machine::replace_frame`): the callee's `byval` copies are made from
+the caller's objects, the caller's objects are freed, and the callee
+returns to the caller's caller, so a chain of tail calls runs in constant
+space (a register result's area handed on becomes the caller's
+destination). A callee that reaches a freed object of the caller is stopped
+as reading a freed object. A call with an argument that addresses the
+caller's frame (other than a `byval` source), a caller with variable
+arguments, and frames an untyped call or a signal's `abort` needs back, keep
+an ordinary call for `tail`; a `musttail` call there is refused by name
+("the interpreter stopped the program: ... a 'musttail' call whose argument
+addresses the calling function's frame"), as the native back end refuses
+it at compile time, while the LLVM back end makes the jump, as Clang does
+after its `-Wreturn-stack-address` warning. Its objects are not on a machine stack, so the
+GCC tests that compare stack addresses across a recursion still fail there.
+
+**WebAssembly.** The module's features do not include the tail-call
+proposal (`return_call`): a `tail` call is an ordinary one, and a
+`musttail` call is refused ("the WebAssembly back end does not support a
+'musttail' call: ...").
+
+**Testing.** `scripts/tail_call_differential.py` generates caller/callee
+pairs (0 to 12 arguments of integer, floating, `long double`, `__int128`
+and structure kinds, register and memory structure results, variadic and
+indirect callees, more, fewer or as many stack arguments as the caller
+received, callers with a variable length array, an address-taken local, an
+over-aligned object or a guarded array, and `[[clang::musttail]]` where
+Clang accepts it), builds each without sibling calls and on arms B0, B1
+(also with `-fstack-protector-all`), A0 and A1 with them, and compares the
+output and a canary of `main`'s frame; `--deep` adds a 1,000,000-deep
+mutual `musttail` recursion with stack arguments under `ulimit -s 1024`.
+On 2026-12-13 (dev-profile binary, seeds 1-60 with `--deep` and 1000-1299),
+all 360 programs (92 of them with `musttail`) printed the reference's
+output on all five arms; the native arms made 612 of the callers' calls
+jumps and kept 468 as calls (the optimizer leaves those of a caller whose
+local escapes or that allocates dynamically, and the native back end those
+with more stack arguments than the caller received), and refused no
+`musttail` call; the deep recursion completed on B0, B1, A0, A1 and B0 with
+`-fstack-protector-all`, and crashes on the same stack as ordinary calls.
+The GCC tests
+`sibcall-1`, `-2`, `-3`, `-4`, `-6`, `-9` and `-10` pass on A0, A1, B0 and
+B1 when the runner passes `-foptimize-sibling-calls`; `sibcall-7` passes
+with `-fno-optimize-sibling-calls` everywhere.
+
+GNU extension: GCC manual, "Optimize Options", `-foptimize-sibling-calls`.
+Clang extension: Clang Attributes Reference, `musttail`.

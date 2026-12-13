@@ -37,7 +37,8 @@ class SourceOptionsTests(unittest.TestCase):
         flags = ["-fsignaling-nans", "-fexcess-precision=standard", "-fno-signed-zeros",
                  "-mms-bitfields", "-mno-ms-bitfields", "-fstack-protector",
                  "-fstack-protector-strong", "-fstack-protector-all", "-fno-stack-protector",
-                 "-fshort-wchar", "-fno-short-wchar"]
+                 "-fshort-wchar", "-fno-short-wchar", "-foptimize-sibling-calls",
+                 "-fno-optimize-sibling-calls"]
         self.assertEqual(supported_options(flags), (flags, []))
         self.assertEqual(supported_options(["-fstack-protector-explicit"]),
                          (["-fstack-protector-explicit"], []))

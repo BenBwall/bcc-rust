@@ -35,6 +35,7 @@ use crate::{
     },
     optimizer::{
         OptimizerOptions,
+        mark_tail_calls,
         optimize,
         resolve_constant_queries,
         resolve_inline_copies,
@@ -222,6 +223,15 @@ fn lower_diagnosed<'tu, 'ir>(
         context.configuration.flexible_array_rules() == crate::configuration::RuleSet::Gcc,
         &scratch,
     );
+    if context
+        .configuration
+        .code_options()
+        .sibling_calls
+        .unwrap_or(optimizer.is_some())
+    {
+        scratch.reset();
+        _ = mark_tail_calls(&mut module, &scratch);
+    }
     scratch.reset();
     let retained_diagnostics =
         crate::lowering::retained_call_diagnostics(&module, call_diagnostics, arena, &scratch);

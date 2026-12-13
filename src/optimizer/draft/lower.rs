@@ -275,18 +275,20 @@ impl<'s> Draft<'_, 's> {
                     }
                     data
                 },
-                | InstData::Call { func, args } => {
+                | InstData::Call { func, args, tail } => {
                     let args = self.mapped(self.call_operands(inst, args), &map);
                     InstData::Call {
                         func,
                         args: builder.value_list(&args),
+                        tail,
                     }
                 },
-                | InstData::CallIndirect { sig, args } => {
+                | InstData::CallIndirect { sig, args, tail } => {
                     let args = self.mapped(self.call_operands(inst, args), &map);
                     InstData::CallIndirect {
                         sig,
                         args: builder.value_list(&args),
+                        tail,
                     }
                 },
                 | InstData::InlineAsm { asm, args } => {

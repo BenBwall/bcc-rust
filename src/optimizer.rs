@@ -122,6 +122,7 @@ mod promote;
 mod sccp;
 mod simplify_cfg;
 mod sroa;
+mod tail_calls;
 
 // Tests
 #[cfg(test)]
@@ -150,6 +151,7 @@ pub(crate) use options::{
     parse_pass_list,
 };
 pub(crate) use report::OptimizationReport;
+pub(crate) use tail_calls::mark_tail_calls;
 
 use crate::{
     ir::{

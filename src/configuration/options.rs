@@ -1275,6 +1275,7 @@ impl CompilerConfiguration {
                 function_sections:          false,
                 data_sections:              false,
                 no_jump_tables:             false,
+                sibling_calls:              None,
                 shared_library:             false,
             },
             standard,

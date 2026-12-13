@@ -84,6 +84,7 @@ use crate::{
         Linkage,
         ParamAbi,
         ResultRegisters,
+        Signature,
         Symbol,
         Type,
         Value,
@@ -121,6 +122,17 @@ pub(in crate::backend::native) enum VaStart {
     Win64 {
         slot: u32,
     },
+}
+
+/// What [`Selector::call_arguments`] makes of a call's arguments.
+pub(super) struct CallArguments<'a> {
+    pub(super) passed: ArenaVec<'a, Passed>,
+    /// A register result's return area, which is not passed.
+    pub(super) area:   Option<(Value, ResultRegisters)>,
+    /// A nested function's static chain, which goes into `%r10`.
+    pub(super) chain:  Option<Operand>,
+    /// A Win64 `f80` or `f128` result's area, whose address goes first.
+    pub(super) sret:   Option<Mem>,
 }
 
 /// One argument of a call, after selection.
@@ -170,7 +182,7 @@ pub(in crate::backend::native) enum LibResult {
     Wide(Type, Halves),
 }
 
-impl Selector<'_, '_, '_> {
+impl<'a> Selector<'a, '_, '_> {
     /// Moves the parameters from their registers and stack slots into the
     /// entry block's parameter registers, after saving the argument
     /// registers a variadic function's `va_start` reads.
@@ -312,6 +324,7 @@ impl Selector<'_, '_, '_> {
         }
         // The highest incoming offset a frame operand names: a stack
         // parameter's, or where `va_start` finds the variadic arguments.
+        self.incoming_bytes = assigner.stack_bytes();
         let named = stack.iter().map(|&(_, offset, _)| offset).max();
         let variadic = uses_va_start.then(|| assigner.stack_bytes());
         self.func.incoming = named.max(variadic).unwrap_or(0);
@@ -525,16 +538,21 @@ impl Selector<'_, '_, '_> {
         self.copy_bytes(dst, src, bytes);
     }
 
-    /// A direct or indirect call, its arguments and its result.
+    /// A direct or indirect call, its arguments and its result; a sibling
+    /// call instead where a tail-call marker asks and the convention allows
+    /// it (`sibling.rs`), and none for a `musttail` call it cannot make.
     pub(super) fn call(&mut self, inst: Inst, data: InstData) -> Result<(), Construct> {
         let body = self.body;
+        if data.tail_call().is_marked() && self.sibling_call(inst, data)? {
+            return Ok(());
+        }
         let (callee, signature, args) = match data {
-            | InstData::Call { func, args } => (
+            | InstData::Call { func, args, .. } => (
                 Callee::Symbol(SymbolRef::Ir(Symbol::Function(func))),
                 self.module.function_signature(func),
                 body.value_list(args),
             ),
-            | InstData::CallIndirect { sig, args } => {
+            | InstData::CallIndirect { sig, args, .. } => {
                 let values = body.value_list(args);
                 let (&callee, args) = values.split_first().expect("an indirect call has a callee");
                 (
@@ -545,6 +563,25 @@ impl Selector<'_, '_, '_> {
             },
             | _ => return Err(Construct::Opcode(data.opcode())),
         };
+        let CallArguments {
+            passed,
+            area,
+            chain,
+            sret,
+        } = self.call_arguments(signature, args)?;
+        self.chained_call_sequence(callee, &passed, signature.variadic, chain, false);
+        self.after_call(inst, data, signature, area, sret);
+        Ok(())
+    }
+
+    /// The arguments of a call with `signature`, as the convention passes
+    /// them, with a register result's return area, the static chain and a
+    /// Win64 wide result's area.
+    pub(super) fn call_arguments(
+        &mut self,
+        signature: Signature<'_>,
+        args: &[Value],
+    ) -> Result<CallArguments<'a>, Construct> {
         let mut passed = ArenaVec::with_capacity_in(args.len() + 1, self.arena);
         let mut area = None;
         let mut chain = None;
@@ -584,7 +621,25 @@ impl Selector<'_, '_, '_> {
                 },
             }
         }
-        self.chained_call_sequence(callee, &passed, signature.variadic, chain);
+        Ok(CallArguments {
+            passed,
+            area,
+            chain,
+            sret,
+        })
+    }
+
+    /// The rest of [`Self::call`] after the call itself: the result taken
+    /// from its registers.
+    fn after_call(
+        &mut self,
+        inst: Inst,
+        data: InstData,
+        signature: Signature<'_>,
+        area: Option<(Value, ResultRegisters)>,
+        sret: Option<Mem>,
+    ) {
+        let body = self.body;
         let twice = match data {
             | InstData::Call { func, .. } => self.module.returns_twice(func),
             | _ => self.indirect_returns_twice,
@@ -629,7 +684,7 @@ impl Selector<'_, '_, '_> {
                     });
                 }
                 self.emit(MInst::VZero { all: false });
-                return Ok(());
+                return;
             }
             if matches!(registers.first, Type::I128 | Type::F128) {
                 // Win64's `__int128` or System V's `__float128` result, all
@@ -647,7 +702,7 @@ impl Selector<'_, '_, '_> {
                         mem:  mem.offset(offset),
                     });
                 }
-                return Ok(());
+                return;
             }
             if registers.first == Type::F80 {
                 // `%st(0)`, and `%st(1)` for a complex `long double`.
@@ -662,7 +717,7 @@ impl Selector<'_, '_, '_> {
                         mem:    mem.offset(offset),
                     });
                 }
-                return Ok(());
+                return;
             }
             for (offset, ty, register) in result_registers(registers) {
                 let dst = mem.offset(offset);
@@ -683,7 +738,6 @@ impl Selector<'_, '_, '_> {
                 }
             }
         }
-        Ok(())
     }
 
     /// Places the arguments and emits the call: `byval` copies, stack
@@ -698,19 +752,29 @@ impl Selector<'_, '_, '_> {
         args: &[Passed],
         variadic: bool,
     ) {
-        self.chained_call_sequence(callee, args, variadic, None);
+        self.chained_call_sequence(callee, args, variadic, None, false);
     }
 
     /// [`Self::call_sequence`] with the static chain of a GNU nested
     /// function, which goes into `%r10` last, as GCC passes it: the
     /// register allocator keeps `%r10` for its own scratch use, and
     /// nothing runs between that move and the `call`.
-    fn chained_call_sequence(
+    ///
+    /// A sibling call (`tail`, `sibling.rs`) places the stack arguments in
+    /// this function's own incoming argument area instead of the outgoing
+    /// one, after every `byval` source has been copied to the frame first,
+    /// since a source may be one of those incoming arguments; each stack
+    /// argument is then stored from a register, so no store overwrites what
+    /// a later one reads. It ends in [`MInst::TailCall`], with an indirect
+    /// callee's address moved last into `%r11` (System V) or `%rax`
+    /// (Win64), which the epilogue leaves alone and no argument occupies.
+    pub(super) fn chained_call_sequence(
         &mut self,
         callee: Callee,
         args: &[Passed],
         variadic: bool,
         chain: Option<Operand>,
+        tail: bool,
     ) {
         let mut assigner = self.conv.assigner();
         let mut registers = ArenaVec::new_in(self.arena);
@@ -770,8 +834,10 @@ impl Selector<'_, '_, '_> {
             }
         }
         let home = self.conv.home_area;
-        self.func.calls = true;
-        self.func.outgoing = self.func.outgoing.max(home + assigner.stack_bytes());
+        if !tail {
+            self.func.calls = true;
+            self.func.outgoing = self.func.outgoing.max(home + assigner.stack_bytes());
+        }
         // A copy aligned above 16 bytes needs `%rsp`, where the outgoing
         // arguments start, aligned as it is. The prologue aligns it; a
         // dynamic allocation since may have moved it by 16 bytes, so each
@@ -786,10 +852,33 @@ impl Selector<'_, '_, '_> {
                 src:   Operand::Imm(mask),
             });
         }
-        let outgoing = |offset: u32| Mem::new(Base::Frame(FrameObject::Outgoing(home + offset)), 0);
-        for (offset, src, size) in copies {
-            let src = self.address(src);
-            self.copy_bytes(outgoing(offset), src, u64::from(size));
+        let outgoing = |offset: u32| {
+            let object = if tail {
+                FrameObject::Incoming(offset)
+            } else {
+                FrameObject::Outgoing(home + offset)
+            };
+            Mem::new(Base::Frame(object), 0)
+        };
+        if tail {
+            self.func.incoming = self.func.incoming.max(assigner.stack_bytes());
+            let mut staged = ArenaVec::with_capacity_in(copies.len(), self.arena);
+            for &(offset, src, size) in &copies {
+                let src = self.address(src);
+                let slot = u32::try_from(self.func.slots.len()).expect("frame slots fit u32");
+                self.func.slots.push(FrameSlotData { size, align: 16 });
+                let temp = Mem::new(Base::Frame(FrameObject::Slot(slot)), 0);
+                self.copy_bytes(temp, src, u64::from(size));
+                staged.push((offset, temp, size));
+            }
+            for (offset, temp, size) in staged {
+                self.copy_bytes(outgoing(offset), temp, u64::from(size));
+            }
+        } else {
+            for (offset, src, size) in copies {
+                let src = self.address(src);
+                self.copy_bytes(outgoing(offset), src, u64::from(size));
+            }
         }
         for (offset, operand, class) in stack {
             match (class, operand) {
@@ -891,6 +980,25 @@ impl Selector<'_, '_, '_> {
             });
             uses = uses.with(PReg::Rax);
         }
+        if tail {
+            let callee = match callee {
+                | Callee::Reg(address) => {
+                    let register = match self.conv.kind {
+                        | ConvKind::SystemV => PReg::R11,
+                        | ConvKind::Win64 => PReg::Rax,
+                    };
+                    self.emit(MInst::Mov {
+                        width: Width::B64,
+                        dst:   Reg::Phys(register),
+                        src:   Operand::Reg(address),
+                    });
+                    Callee::Reg(Reg::Phys(register))
+                },
+                | callee => callee,
+            };
+            self.emit(MInst::TailCall { callee, uses });
+            return;
+        }
         self.emit(MInst::Call {
             callee,
             uses,
@@ -903,6 +1011,10 @@ impl Selector<'_, '_, '_> {
     /// signature says), an `sret` pointer into `%rax`, or a register result
     /// loaded from the return area.
     pub(super) fn ret(&mut self, value: Option<Value>) {
+        // A sibling call before it left already.
+        if std::mem::take(&mut self.sibling) {
+            return;
+        }
         let mut uses = PRegSet::EMPTY;
         match self.result {
             | ResultArea::None => {},

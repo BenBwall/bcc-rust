@@ -37,6 +37,7 @@ use super::{
         InstData,
         InstFlags,
         Opcode,
+        TailCall,
     },
     module::{
         DllStorage,
@@ -665,9 +666,29 @@ impl Verifier<'_, '_, '_, '_> {
                 } else if !terminator && index + 1 == insts.len() {
                     self.error(Location::Block(block), VerifierErrorKind::MissingTerminator);
                 }
+                let tail = self.body.inst(inst).tail_call();
+                if tail.is_marked() && !self.in_tail_position(inst, insts.get(index + 1).copied()) {
+                    self.error(Location::Inst(inst), VerifierErrorKind::TailCallPosition);
+                }
             }
         }
         sound
+    }
+
+    /// Whether the call `call`, followed in its block by `next`, may carry
+    /// a tail-call marker: a `return` must follow it at once and give back
+    /// its result or nothing. A `musttail` call's return gives back exactly
+    /// what the call does: its result, or nothing when it has none, as
+    /// LLVM's `musttail` requires.
+    fn in_tail_position(&self, call: Inst, next: Option<Inst>) -> bool {
+        let Some(InstData::Return { value }) = next.map(|next| *self.body.inst(next)) else {
+            return false;
+        };
+        let result = self.body.inst_result(call);
+        match self.body.inst(call).tail_call() {
+            | TailCall::MustTail => value == result,
+            | _ => value.is_none() || value == result,
+        }
     }
 
     /// Checks that the value table and the definitions agree: a result's
@@ -1020,7 +1041,7 @@ impl Verifier<'_, '_, '_, '_> {
                 | Opcode::Trampoline => checker.operands(&args, &[Type::Ptr; 3]),
                 | _ => checker.require(false, Type::Ptr),
             },
-            | InstData::Call { func, args } => {
+            | InstData::Call { func, args, .. } => {
                 let module = checker.verifier.module;
                 match module
                     .get_function(func)
@@ -1036,7 +1057,7 @@ impl Verifier<'_, '_, '_, '_> {
                     )),
                 }
             },
-            | InstData::CallIndirect { sig, args } =>
+            | InstData::CallIndirect { sig, args, .. } =>
                 match checker.verifier.module.get_signature(sig) {
                     | Some(signature) => {
                         verify_signature(signature, checker.verifier.profile, |kind| {
@@ -1642,6 +1663,8 @@ pub(crate) enum VerifierErrorKind {
     },
     /// A `call_indirect` without a callee operand.
     MissingCallee,
+    /// A `tail` or `musttail` call that no `return` of its result follows.
+    TailCallPosition,
     /// An `asm` instruction breaks the descriptor rule named.
     InlineAsm(&'static str),
     Intrinsic(&'static str),
@@ -1893,6 +1916,9 @@ impl fmt::Display for VerifierErrorKind {
                 found,
             } => write!(f, "call argument {index} is {found}, expected {expected}"),
             | Self::MissingCallee => f.write_str("call_indirect has no callee"),
+            | Self::TailCallPosition => f.write_str(
+                "a tail call must be followed at once by a return of its result or of nothing",
+            ),
             | Self::InlineAsm(rule) => write!(f, "invalid inline assembly: {rule}"),
             | Self::Intrinsic(rule) => write!(f, "invalid intrinsic: {rule}"),
             | Self::ReturnValue { expected, found } => write!(

@@ -84,6 +84,7 @@ use crate::{
         Opcode,
         Profile,
         SigId,
+        TailCall,
     },
     target::Target,
     util::bump::{
@@ -158,6 +159,7 @@ fn lower_abi_with_function_scratch<'ir>(
         })?;
         plans.push(plan);
     }
+    check_musttail_calls(module, target, &plans)?;
     let mut lowered_signatures = ArenaVec::with_capacity_in(count, scratch);
     for (index, plan) in plans.iter().enumerate() {
         let lowered = plan::lowered_signature(
@@ -190,6 +192,54 @@ fn lower_abi_with_function_scratch<'ir>(
         function_scratch.reset();
     }
     module.set_profile(Profile::PostAbi);
+    Ok(())
+}
+
+/// Refuses a `musttail` call whose lowered form would leave work behind it
+/// in its caller ([`rewrite::tail_call_kept`]), before the module changes:
+/// such a call cannot reuse the caller's frame, and `musttail` admits no
+/// ordinary call in its place.
+/// Clang extension: Clang Attributes Reference, `musttail`.
+fn check_musttail_calls<'ir>(
+    module: &Module<'ir>,
+    target: Target,
+    plans: &[plan::SignaturePlan<'_>],
+) -> Result<(), AbiError<'ir>> {
+    for (_, function) in module.functions() {
+        let Some(body) = &function.body else {
+            continue;
+        };
+        let own = plans[function.signature.index()];
+        for block in body.blocks() {
+            for &inst in body.block_insts(block) {
+                let (sig, args) = match *body.inst(inst) {
+                    | InstData::Call {
+                        func,
+                        args,
+                        tail: TailCall::MustTail,
+                    } => (module.function(func).signature, body.value_list(args)),
+                    | InstData::CallIndirect {
+                        sig,
+                        args,
+                        tail: TailCall::MustTail,
+                    } => (sig, &body.value_list(args)[1..]),
+                    | _ => continue,
+                };
+                rewrite::tail_call_kept(
+                    body,
+                    &own,
+                    &plans[sig.index()],
+                    module.signature(sig),
+                    Convention::of(target),
+                    args,
+                )
+                .map_err(|kind| AbiError {
+                    function: function.name,
+                    kind,
+                })?;
+            }
+        }
+    }
     Ok(())
 }
 

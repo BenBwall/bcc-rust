@@ -179,14 +179,18 @@ pub(crate) enum InstData {
     Apply {
         args: [Value; 3],
     },
+    /// A direct call; `tail` says whether it may or must reuse its
+    /// caller's frame ([`TailCall`]).
     Call {
         func: FuncId,
         args: ValueList,
+        tail: TailCall,
     },
     /// The callee is the first value of `args`.
     CallIndirect {
         sig:  SigId,
         args: ValueList,
+        tail: TailCall,
     },
     /// Inline assembly: the module's descriptor `asm` with one value per
     /// descriptor operand. GNU extension: GCC "Extended Asm".
@@ -229,7 +233,55 @@ pub(crate) enum InstData {
     Unreachable,
 }
 
+/// Whether a call may or must be a sibling call, one that reuses its
+/// caller's frame: the caller's frame is released before the callee runs,
+/// and the callee returns straight to the caller's caller. Either marker
+/// promises that the callee reads no stack object of the caller, as LLVM's
+/// `tail` and `musttail` do; only a call that a `return` of its result (or
+/// of nothing) follows at once may carry one.
+/// Clang extension: Clang Attributes Reference, `musttail`; GNU extension:
+/// GCC manual, "Statement Attributes", `musttail` (GCC 15).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[repr(u8)]
+pub(crate) enum TailCall {
+    /// An ordinary call.
+    #[default]
+    None,
+    /// `tail`: the optimizer found the call eligible; a back end may make
+    /// it a sibling call or an ordinary one.
+    Tail,
+    /// `musttail`: the source requires a sibling call (`musttail`
+    /// attribute); a back end that cannot make one refuses the program by
+    /// name instead of making an ordinary call.
+    MustTail,
+}
+
+impl TailCall {
+    /// The marker's textual prefix, as LLVM spells it.
+    pub(crate) const fn name(self) -> Option<&'static str> {
+        match self {
+            | Self::None => None,
+            | Self::Tail => Some("tail"),
+            | Self::MustTail => Some("musttail"),
+        }
+    }
+
+    /// Whether the call is marked at all.
+    pub(crate) const fn is_marked(self) -> bool {
+        !matches!(self, Self::None)
+    }
+}
+
 impl InstData {
+    /// The tail-call marker of a call; [`TailCall::None`] for every other
+    /// instruction.
+    pub(crate) const fn tail_call(&self) -> TailCall {
+        match *self {
+            | Self::Call { tail, .. } | Self::CallIndirect { tail, .. } => tail,
+            | _ => TailCall::None,
+        }
+    }
+
     pub(crate) const fn opcode(&self) -> Opcode {
         match *self {
             | Self::Binary { opcode, .. }

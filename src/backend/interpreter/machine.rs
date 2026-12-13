@@ -232,6 +232,7 @@ impl<'m, 'ir> Machine<'m, 'ir, '_> {
         host: &mut dyn Host,
         signature: Signature<'ir>,
     ) -> Result<Option<Termination>, Fault> {
+        let tail = std::mem::take(&mut self.tail_call);
         self.arguments.clear();
         self.argument_types.clear();
         self.argument_abis.clear();
@@ -279,6 +280,12 @@ impl<'m, 'ir> Machine<'m, 'ir, '_> {
             self.check_argument(actual, index, arg)?;
         }
         if callee.body.is_some() {
+            if tail.is_marked() && self.replace_frame(func)? {
+                return Ok(None);
+            }
+            if tail == crate::ir::TailCall::MustTail {
+                return Err(Fault::Unsupported(Unsupported::MustTail));
+            }
             self.push_frame(func, result, None)?;
             return Ok(None);
         }
@@ -452,6 +459,100 @@ impl<'m, 'ir> Machine<'m, 'ir, '_> {
         if self.frames.len() >= self.limits.stack_depth {
             return Err(Fault::StackDepthLimit);
         }
+        self.push_frame_unchecked(func, caller_value, host_caller)
+    }
+
+    /// A tail call of the defined function `func`, whose arguments are
+    /// ready: its frame takes the executing frame's place, so that it
+    /// returns to the caller's caller and the stack does not grow, which a
+    /// `musttail` call requires (Clang Attributes Reference, `musttail`).
+    /// The caller's stack objects are freed first, as the frame a sibling
+    /// call releases (a callee that reaches one is told so), after the
+    /// callee's `byval` copies are made from them. A register result's
+    /// area that the caller hands on becomes the caller's destination.
+    /// Returns `false`, having changed nothing, for a frame an untyped
+    /// call or a signal's `abort` needs back, or a register result the
+    /// call does not hand on, which then take an ordinary call.
+    pub(super) fn replace_frame(&mut self, func: FuncId) -> Result<bool, Fault> {
+        let caller = *self.frame();
+        // A frame with variable arguments: a `va_list` may address them.
+        if caller.apply_result.is_some()
+            || caller.abort_raised
+            || caller.varargs_len != 0
+            || caller.va_backing.is_some()
+        {
+            return Ok(false);
+        }
+        let signature = self.module.function_signature(func);
+        // An argument that addresses one of the caller's objects, other than
+        // a `byval` source the callee copies, would dangle: a copy the ABI
+        // made for the call (Win64's `__int128` and larger structures) or
+        // the caller's own local. Such a call stays an ordinary one.
+        let fixed = signature.params.len();
+        let objects = &self.slots[caller.slots..];
+        let dynamic = &self.dynamic_slots[caller.dynamic_slots..];
+        let dangles = self.arguments.iter().enumerate().any(|(index, argument)| {
+            let RuntimeValue::Ptr(pointer) = *argument else {
+                return false;
+            };
+            let copied = index < fixed
+                && matches!(
+                    signature.param_abi(index),
+                    Some(ParamAbi::ByVal(_) | ParamAbi::Registers(_))
+                );
+            !copied
+                && pointer.provenance.is_some()
+                && objects
+                    .iter()
+                    .chain(dynamic)
+                    .any(|object| object.provenance == pointer.provenance)
+        });
+        if dangles {
+            return Ok(false);
+        }
+        if let Some(ParamAbi::Registers(_)) = signature.param_abi(0) {
+            match (caller.register_result, self.arguments.first()) {
+                | (Some((destination, area)), Some(&RuntimeValue::Ptr(passed))) if passed == area =>
+                    self.arguments[0] = destination,
+                | _ => return Ok(false),
+            }
+        }
+        self.push_frame_unchecked(func, caller.caller_value, caller.host_caller)?;
+        let below = self.frames.len() - 2;
+        let pushed = self.frames[below + 1];
+        for &slot in &self.slots[caller.slots..pushed.slots] {
+            self.memory
+                .free(slot.provenance.expect("slots have provenance"));
+        }
+        for &pointer in &self.dynamic_slots[caller.dynamic_slots..pushed.dynamic_slots] {
+            self.memory
+                .free(pointer.provenance.expect("stack allocation"));
+        }
+        drop(self.slots.drain(caller.slots..pushed.slots));
+        drop(
+            self.dynamic_slots
+                .drain(caller.dynamic_slots..pushed.dynamic_slots),
+        );
+        drop(self.values.drain(caller.values..pushed.values));
+        drop(self.varargs.drain(caller.varargs..pushed.varargs));
+        _ = self.frames.remove(below);
+        let frame = self.frames.last_mut().expect("the callee's frame");
+        frame.slots = caller.slots;
+        frame.dynamic_slots = caller.dynamic_slots;
+        frame.values = caller.values;
+        frame.varargs = caller.varargs;
+        frame.signal_mask = caller.signal_mask;
+        Ok(true)
+    }
+
+    /// [`Self::push_frame`] without the depth limit, which a frame that
+    /// takes another's place does not deepen.
+    fn push_frame_unchecked(
+        &mut self,
+        func: FuncId,
+        caller_value: Option<Value>,
+        host_caller: Option<HostCaller>,
+    ) -> Result<(), Fault> {
         let body = self.body(func);
         let fixed = self.module.function_signature(func).params.len();
         let values = self.values.len();
@@ -1024,6 +1125,7 @@ impl<'m, 'ir, 'a> Machine<'m, 'ir, 'a> {
             arguments: ArenaVec::new_in(arena),
             argument_types: ArenaVec::new_in(arena),
             pending_chain: None,
+            tail_call: crate::ir::TailCall::None,
             host_varargs: ArenaVec::new_in(arena),
             indirect: {
                 let mut indirect = ArenaVec::with_capacity_in(functions.len(), arena);

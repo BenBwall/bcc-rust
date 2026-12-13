@@ -339,7 +339,7 @@ fn copied_string(
     inst: Inst,
 ) -> Option<(crate::ir::FuncId, Value)> {
     let strlen = objects.strlen?;
-    let InstData::Call { func, args } = *draft.inst(inst) else {
+    let InstData::Call { func, args, .. } = *draft.inst(inst) else {
         return None;
     };
     let function = objects.module.function(func);
@@ -370,6 +370,7 @@ fn string_size(
         InstData::Call {
             func: strlen,
             args: crate::ir::ValueList::EMPTY,
+            tail: crate::ir::TailCall::None,
         },
     );
     let call = Placement::definition(draft, length);

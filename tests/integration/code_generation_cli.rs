@@ -2405,8 +2405,14 @@ int main(void) {
             "--target=x86_64-unknown-linux-gnu",
             "--target=x86_64-pc-windows-msvc",
         ] {
+            // A sibling call would give `f` the return address of its
+            // caller's caller, as GCC's `sibcall-6` checks
+            // (`sibling_calls.rs`): these are ordinary calls.
             for opt in ["--opt=none", "--opt=bcc"] {
-                let output = bcc(SOURCE, &[target, opt, "--interpret"]);
+                let output = bcc(
+                    SOURCE,
+                    &[target, opt, "-fno-optimize-sibling-calls", "--interpret"],
+                );
                 assert_eq!(
                     output.status.code(),
                     Some(0),

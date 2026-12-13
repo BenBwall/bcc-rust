@@ -1193,3 +1193,63 @@ fn selectany_definitions_are_weak_odr_comdats() {
         }
     }
 }
+
+#[test]
+fn tail_markers_become_llvm_tail_call_kinds() {
+    let text = "\
+abi lowered
+function @g(i32) -> i32 external
+function @r(ptr registers(i64, i64, align 8)) external
+
+function @f(i32) -> i32 external {
+block0(v0: i32):
+    v1 = tail call @g(v0)
+    return v1
+}
+
+function @m(i32) -> i32 external {
+block0(v0: i32):
+    v1 = musttail call @g(v0)
+    return v1
+}
+
+function @h(ptr registers(i64, i64, align 8)) external {
+block0(v0: ptr):
+    tail call @r(v0)
+    return
+}
+";
+    let ir = emit(text, Profile::PostAbi, Target::LinuxGnu);
+    assert!(ir.contains("= tail call i32 @g("), "{ir}");
+    assert!(ir.contains("= musttail call i32 @g("), "{ir}");
+    // The register result handed on is the function's own, returned as
+    // the call gives it.
+    let h = &ir[ir.find("@h(").expect("@h is defined")..];
+    let call = h.find("tail call { i64, i64 } @r()").expect(h);
+    assert!(h[call..].contains("\n  ret { i64, i64 } %"), "{h}");
+    assert!(!h.contains("store"), "{h}");
+}
+
+#[test]
+fn a_musttail_call_of_another_lowered_signature_is_refused() {
+    let text = "\
+abi lowered
+function @g(i64) -> i32 external
+
+function @m(i32) -> i32 external {
+block0(v0: i32):
+    v1 = sext.i64 v0
+    v2 = musttail call @g(v1)
+    return v2
+}
+";
+    let arena = Bump::new();
+    let module = parse_module(&arena, text).unwrap();
+    let mut out = String::new();
+    let error = emit_module(&module, Target::LinuxGnu, &mut out).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "the LLVM back end cannot make the tail call 'musttail' requires in @m: the callee's \
+         lowered signature differs from the caller's"
+    );
+}

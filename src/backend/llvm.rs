@@ -346,6 +346,16 @@ pub(crate) enum EmitError<'m> {
          or compile with --backend=native"
     )]
     ApplyReturnVoid(&'m str),
+    /// A `musttail` call whose callee's lowered signature differs from the
+    /// caller's: LLVM's `musttail` requires the same parameter and result
+    /// types and the same ABI-impacting attributes (LLVM Language
+    /// Reference, "call" instruction, `musttail`), and its verifier would
+    /// abort.
+    #[error(
+        "the LLVM back end cannot make the tail call 'musttail' requires in @{0}: the callee's \
+         lowered signature differs from the caller's"
+    )]
+    MustTailSignature(&'m str),
     /// Two relocations of a global share bytes; the verifier only checks
     /// that each fits.
     #[error("@{global}: the relocations at offsets {first} and {second} overlap")]

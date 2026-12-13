@@ -70,6 +70,7 @@ use super::{
         Mem,
         Operand,
         PReg,
+        PRegSet,
         Reg,
         ShiftAmount,
         SymbolRef,
@@ -785,26 +786,42 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
         writeln!(self.out, "\tmovq\t%r11, {offset}(%{base})")
     }
 
-    /// The stack protector's check before a return, while the frame is
-    /// still in place: a guard that no longer equals the canary calls
-    /// `__stack_chk_fail`, which does not return. `%r11` is free here: no
-    /// value is returned in it.
-    fn check_guard(&mut self, frame: &Frame<'_>) -> fmt::Result {
+    /// The stack protector's check before a return or a sibling call's
+    /// jump, while the frame is still in place: a guard that no longer
+    /// equals the canary calls `__stack_chk_fail`, which does not return.
+    /// It compares through `%r11`, which no value is returned in, or, where
+    /// a sibling call passes something there, through `%r10` or `%rax`,
+    /// whichever it leaves free (`isel/sibling.rs` makes sure one is).
+    fn check_guard(&mut self, frame: &Frame<'_>, busy: PRegSet) -> fmt::Result {
         let Some((base, offset)) = frame.guard() else {
             return Ok(());
         };
+        let scratch = [PReg::R11, PReg::R10, PReg::Rax]
+            .into_iter()
+            .find(|&register| !busy.contains(register))
+            .expect("a sibling call leaves a guard register free")
+            .name(Width::B64);
         let uid = self.guard_uid;
         self.guard_uid += 1;
         let base = base.name(Width::B64);
-        writeln!(self.out, "\tmovq\t{offset}(%{base}), %r11")?;
-        writeln!(self.out, "\txorq\t%fs:40, %r11")?;
+        writeln!(self.out, "\tmovq\t{offset}(%{base}), %{scratch}")?;
+        writeln!(self.out, "\txorq\t%fs:40, %{scratch}")?;
         writeln!(self.out, "\tje\t.LSSP{uid}")?;
         writeln!(self.out, "\tcallq\t__stack_chk_fail@PLT")?;
         writeln!(self.out, ".LSSP{uid}:")
     }
 
-    fn epilogue(&mut self, frame: &Frame<'_>) -> fmt::Result {
-        self.check_guard(frame)?;
+    /// The epilogue of a `return`, or with `jump` of a sibling call, which
+    /// leaves by a jump to its callee instead of `ret` once the frame is
+    /// gone (`isel/sibling.rs`).
+    fn epilogue(&mut self, frame: &Frame<'_>, jump: Option<(Callee, PRegSet)>) -> fmt::Result {
+        self.check_guard(
+            frame,
+            jump.map_or(PRegSet::EMPTY, |(callee, uses)| match callee {
+                | Callee::Reg(reg) => uses.with(reg.phys()),
+                | _ => uses,
+            }),
+        )?;
         let size = frame.allocation();
         if self.elf {
             writeln!(self.out, "\t.cfi_remember_state")?;
@@ -824,7 +841,7 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
             )?;
         }
         if frame.chain {
-            return self.linked_epilogue(frame);
+            return self.linked_epilogue(frame, jump.map(|(callee, _)| callee));
         }
         if frame.rbp_based {
             writeln!(self.out, "\tleaq\t{size}(%rbp), %rsp")?;
@@ -846,18 +863,53 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
                 writeln!(self.out, "\t.cfi_def_cfa_offset {cfa}")?;
             }
         }
-        writeln!(self.out, "\tretq")?;
+        self.leave(jump.map(|(callee, _)| callee))?;
         if self.elf {
             writeln!(self.out, "\t.cfi_restore_state")?;
         }
         Ok(())
     }
 
+    /// The last instruction of an epilogue: `ret`, or a sibling call's jump
+    /// to `callee`, which takes the place of a `call` and spells its target
+    /// as one would (through the PLT where the symbol may be preempted, the
+    /// import stub on COFF). On Win64 an indirect jump is `rex64 jmpq`, the
+    /// form the unwinder takes for an epilogue's end (Microsoft Learn, "x64
+    /// prolog and epilog"), as LLVM's `TAILJMPr64_REX` is; a direct one is a
+    /// `jmp` to a label, which it also accepts.
+    fn leave(&mut self, jump: Option<Callee>) -> fmt::Result {
+        let Some(callee) = jump else {
+            return writeln!(self.out, "\tretq");
+        };
+        let rex = if self.elf { "" } else { "\trex64\n" };
+        match callee {
+            | Callee::Symbol(SymbolRef::Ir(symbol))
+                if !self.elf
+                    && (imported(self.module, symbol) || weak_declaration(self.module, symbol)) =>
+                writeln!(
+                    self.out,
+                    "\trex64\n\tjmpq\t*{}(%rip)",
+                    Stub::of(self.module, symbol)
+                ),
+            | Callee::Symbol(symbol) => {
+                let name = symbol_name(self.module, symbol);
+                let plt = self.elf && !binds_locally(self.module, symbol, self.pic);
+                writeln!(self.out, "\tjmp\t{name}{}", if plt { "@PLT" } else { "" })
+            },
+            | Callee::Reg(target) => writeln!(
+                self.out,
+                "{rex}\tjmpq\t*%{}",
+                target.phys().name(Width::B64)
+            ),
+            | Callee::TlsGetAddr { .. } => unreachable!("no sibling call reaches __tls_get_addr"),
+        }
+    }
+
     /// The rest of an epilogue whose `%rbp` links the frame: `%rsp` back to
     /// the pushes, from `%rbp` if `%rsp` moved, then the pops. The CFA stays
     /// 16 bytes above `%rbp` until its pop, as in GCC's and Clang's
     /// epilogues.
-    fn linked_epilogue(&mut self, frame: &Frame<'_>) -> fmt::Result {
+    fn linked_epilogue(&mut self, frame: &Frame<'_>, jump: Option<Callee>) -> fmt::Result {
         let others = 8 * (frame.saved.len() - 1);
         if frame.rbp_based {
             writeln!(self.out, "\tleaq\t-{others}(%rbp), %rsp")?;
@@ -868,7 +920,7 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
             writeln!(self.out, "\tpopq\t%{}", register.name(Width::B64))?;
         }
         writeln!(self.out, "\t.cfi_def_cfa %rsp, 8")?;
-        writeln!(self.out, "\tretq")?;
+        self.leave(jump)?;
         writeln!(self.out, "\t.cfi_restore_state")
     }
 
@@ -1355,8 +1407,10 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
                     let error_code = self.module.signature(signature).params.len() == 2;
                     self.handler_epilogue(frame, error_code)
                 },
-                | EntryConvention::C | EntryConvention::PreserveRegisters => self.epilogue(frame),
+                | EntryConvention::C | EntryConvention::PreserveRegisters =>
+                    self.epilogue(frame, None),
             },
+            | MInst::TailCall { callee, uses } => self.epilogue(frame, Some((callee, uses))),
             | MInst::InlineAsm { .. } => unreachable!("inline assembly is written apart"),
             | MInst::Ud2 => writeln!(out, "\tud2"),
             | MInst::Int3 => writeln!(out, "\tint3"),

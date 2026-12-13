@@ -942,7 +942,7 @@ fn allocation(draft: &Draft<'_, '_>, objects: Objects<'_, '_>, inst: Inst, last:
             }
         },
         | InstData::DynAlloca { size, .. } => bytes(size),
-        | InstData::Call { func, args } => {
+        | InstData::Call { func, args, .. } => {
             let function = module.function(func);
             if !objects.library || function.body.is_some() || function.linkage != Linkage::External
             {
@@ -1091,7 +1091,7 @@ fn returned(
     objects: Objects<'_, '_>,
     inst: Inst,
 ) -> Option<(Value, Option<i128>)> {
-    let InstData::Call { func, args } = *draft.inst(inst) else {
+    let InstData::Call { func, args, .. } = *draft.inst(inst) else {
         return None;
     };
     let function = objects.module.function(func);

@@ -171,6 +171,7 @@ pub(super) fn emit<'s>(
             values[draft.resolve(value).index()].ok_or_else(missing)
         };
         let mut call_diagnostic = None;
+        let mut last_call = None;
         builder.set_location(None);
         for (index, (&(op, result), &line)) in data.insts.iter().zip(&data.lines).enumerate() {
             builder.set_line(line);
@@ -204,6 +205,7 @@ pub(super) fn emit<'s>(
                     if let Some(id) = call_diagnostic.take() {
                         builder.set_call_diagnostic(inst, id);
                     }
+                    last_call = Some(inst);
                     builder.inst_result(inst)
                 },
                 | Op::InlineAsm(asm, args) => {
@@ -228,6 +230,7 @@ pub(super) fn emit<'s>(
                     if let Some(id) = call_diagnostic.take() {
                         builder.set_call_diagnostic(inst, id);
                     }
+                    last_call = Some(inst);
                     builder.inst_result(inst)
                 },
             };
@@ -304,6 +307,12 @@ pub(super) fn emit<'s>(
             },
             | Some(Terminator::Return(value)) => {
                 let value = value.map(|value| map(value, &values)).transpose()?;
+                // The call a `musttail` attribute marks is the block's last
+                // instruction (`Draft::end_with_musttail`).
+                if data.musttail {
+                    let call = last_call.ok_or_else(missing)?;
+                    builder.set_tail_call(call, crate::ir::TailCall::MustTail);
+                }
                 builder.ret(value);
             },
             | Some(Terminator::Unreachable) | None => builder.unreachable(),
