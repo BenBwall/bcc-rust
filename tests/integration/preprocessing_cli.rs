@@ -507,28 +507,17 @@ mod tests {
     /// the pinned Clang 23 and GCC 14 give it: an ordinary macro under GCC's
     /// identity, which `-dM` lists with GCC's `__FLT_EVAL_METHOD_TS_18661_3__`;
     /// Clang's built-in, which `-dM` does not list and `#undef` removes with a
-    /// warning, under Clang's, which lacks the TS 18661-3 macro. `<float.h>`'s
-    /// `FLT_EVAL_METHOD` follows from C99, C23 included.
+    /// warning, under Clang's, which lacks the TS 18661-3 macro. No header is
+    /// read, so the host's headers cannot change the text.
     #[test]
     fn the_evaluation_method_is_zero_under_both_identities_on_every_target() {
-        let source = "m=__FLT_EVAL_METHOD__ ts=__FLT_EVAL_METHOD_TS_18661_3__\n#include \
-                      <float.h>\nf=FLT_EVAL_METHOD\n#ifdef __FLT_EVAL_METHOD__\ndefd\n#endif\n#if \
-                      __FLT_EVAL_METHOD__ == 0\nzero\n#endif\nint x = __FLT_EVAL_METHOD__;\n";
-        for target in [
-            "x86_64-unknown-linux-gnu",
-            "x86_64-unknown-linux-musl",
-            "x86_64-w64-windows-gnu",
-            "x86_64-pc-windows-msvc",
-            "wasm32-unknown-unknown",
-            "wasm32-wasip1",
-        ] {
+        let source = "m=__FLT_EVAL_METHOD__ ts=__FLT_EVAL_METHOD_TS_18661_3__\n#ifdef \
+                      __FLT_EVAL_METHOD__\ndefd\n#endif\n#if __FLT_EVAL_METHOD__ == \
+                      0\nzero\n#endif\nint x = __FLT_EVAL_METHOD__;\n";
+        for target in TARGETS {
             for identity in ["clang", "gcc"] {
                 for standard in ["c89", "gnu89", "c99", "gnu17", "c23"] {
-                    let flags = [
-                        format!("--target={target}"),
-                        format!("--compiler-identity={identity}"),
-                        format!("-std={standard}"),
-                    ];
+                    let flags = mode_flags(target, identity, standard);
                     let flags = flags.each_ref().map(String::as_str);
                     let text = preprocessed_with(&flags, &["-E", "-P"], source);
                     let ts = if identity == "gcc" {
@@ -536,14 +525,9 @@ mod tests {
                     } else {
                         "__FLT_EVAL_METHOD_TS_18661_3__"
                     };
-                    let method = if standard.ends_with("89") {
-                        "FLT_EVAL_METHOD"
-                    } else {
-                        "0"
-                    };
                     assert_eq!(
                         text,
-                        format!("m=0 ts={ts}\nf={method}\ndefd\nzero\nint x = 0;\n"),
+                        format!("m=0 ts={ts}\ndefd\nzero\nint x = 0;\n"),
                         "{flags:?}"
                     );
                     let listing = preprocessed_with(&flags, &["-E", "-dM"], "");
@@ -570,6 +554,79 @@ mod tests {
              7\nb=__FLT_EVAL_METHOD__\n",
         );
         assert_eq!(undefined, "a=__FLT_EVAL_METHOD__\nb=7\n");
+    }
+
+    /// `<float.h>`'s `FLT_EVAL_METHOD` is 0 from C99 on, C23 included, and
+    /// undefined before, under both identities on every target, as in Clang
+    /// 23 and GCC 14. `-nostdlibinc` keeps the search to bcc's resource
+    /// headers. MinGW-w64's `<float.h>`, which bcc's reads first on the
+    /// hosted MinGW target, cannot change it: a stand-in that
+    /// defines `FLT_EVAL_METHOD` as 2 gives the same lines, as it does under
+    /// Clang 23 with the same header.
+    #[test]
+    fn float_h_gives_the_evaluation_method_from_c99_on_every_target() {
+        let library = std::env::temp_dir()
+            .join(format!("bcc-float-eval-{}", std::process::id()))
+            .join("include");
+        std::fs::create_dir_all(&library).unwrap();
+        std::fs::write(
+            library.join("float.h"),
+            "#ifndef _FLOAT_H___\n#include_next <float.h>\n#endif\n#undef \
+             FLT_EVAL_METHOD\n#define FLT_EVAL_METHOD 2\nint __windows_float_declaration;\n",
+        )
+        .unwrap();
+        let library = library.to_str().unwrap().to_owned();
+        let source = "#include <float.h>\nf=FLT_EVAL_METHOD\n";
+        for target in TARGETS {
+            for identity in ["clang", "gcc"] {
+                for standard in ["c89", "gnu89", "c99", "gnu17", "c23"] {
+                    let expected = if standard.ends_with("89") {
+                        "f=FLT_EVAL_METHOD"
+                    } else {
+                        "f=0"
+                    };
+                    let flags = mode_flags(target, identity, standard);
+                    let mut flags = flags.each_ref().map(String::as_str).to_vec();
+                    flags.push("-nostdlibinc");
+                    let marked = |text: String| {
+                        text.lines()
+                            .filter(|line| line.starts_with("f="))
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    };
+                    let text = preprocessed_with(&flags, &["-E", "-P"], source);
+                    assert_eq!(marked(text), expected, "{flags:?}");
+                    // MinGW-w64 defines `__MINGW32__`; bcc's own command
+                    // line claims `_MSC_VER` only with `-fms-extensions`.
+                    let windows = target == "x86_64-w64-windows-gnu";
+                    flags.extend(["-idirafter", library.as_str()]);
+                    let text = preprocessed_with(&flags, &["-E", "-P"], source);
+                    assert_eq!(
+                        text.contains("__windows_float_declaration"),
+                        windows,
+                        "{flags:?}: {text}"
+                    );
+                    assert_eq!(marked(text), expected, "{flags:?}");
+                }
+            }
+        }
+    }
+
+    const TARGETS: [&str; 6] = [
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-linux-musl",
+        "x86_64-w64-windows-gnu",
+        "x86_64-pc-windows-msvc",
+        "wasm32-unknown-unknown",
+        "wasm32-wasip1",
+    ];
+
+    fn mode_flags(target: &str, identity: &str, standard: &str) -> [String; 3] {
+        [
+            format!("--target={target}"),
+            format!("--compiler-identity={identity}"),
+            format!("-std={standard}"),
+        ]
     }
 
     /// `-x c -` with `flags` and then `mode`, for `source` on standard input;
