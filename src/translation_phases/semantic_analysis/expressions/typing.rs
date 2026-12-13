@@ -3187,11 +3187,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             let known = crate::builtins::lookup(self.context.string_cache.at(name.name));
             // A builtin only GCC has is unknown to the other identities'
             // compilers, which reject the call ("use of unknown builtin").
+            // GCC's identity refuses `__builtin_has_attribute` as it parses
+            // it, and the others reject it as Clang 23 does.
             if known.is_some_and(|descriptor| {
                 descriptor.availability.feature
                     == Some(crate::configuration::Feature::GccOnlyBuiltins)
                     && !descriptor.accepted(self.context.configuration)
-            }) {
+            }) || self.context.string_cache.at(name.name) == "__builtin_has_attribute"
+            {
                 self.error(
                     SemanticErrorKind::UndeclaredIdentifier,
                     name.source_vectors,

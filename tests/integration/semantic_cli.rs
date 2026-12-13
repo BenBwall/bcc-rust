@@ -74,4 +74,51 @@ mod tests {
             );
         }
     }
+
+    /// GCC's identity refuses `__builtin_has_attribute` by name, once a
+    /// call whatever its operands, and goes on after it; `__has_builtin`
+    /// says it is missing. The Clang identity reports the name as Clang 23
+    /// reports an unknown builtin.
+    #[test]
+    fn has_attribute_is_refused_by_name() {
+        let source = "void f(void) __attribute__((noreturn));\nint a = __builtin_has_attribute(f, \
+                      noreturn);\nint b = __builtin_has_attribute(int, const) + 1;\nint g(void) { \
+                      if (__builtin_has_attribute(f, aligned(8))) return 1; return \
+                      __builtin_has_attribute(f, section(\"x\")); }\n#if \
+                      __has_builtin(__builtin_has_attribute)\n#error advertised\n#endif\nint \
+                      after = undeclared;\n";
+        let run = |identity: &str| {
+            let output = Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
+                .args([
+                    "--target=x86_64-unknown-linux-gnu",
+                    identity,
+                    "-fsyntax-only",
+                    "--input",
+                    source,
+                ])
+                .env("NO_COLOR", "1")
+                .env_remove("CPATH")
+                .env_remove("C_INCLUDE_PATH")
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(1));
+            String::from_utf8_lossy(&output.stderr).into_owned()
+        };
+        let gcc = run("--compiler-identity=gcc");
+        let refusals = gcc
+            .matches("error: `__builtin_has_attribute` is not supported")
+            .count();
+        assert_eq!(refusals, 4, "{gcc}");
+        assert!(!gcc.contains("advertised"), "{gcc}");
+        // The one other error is the undeclared name after the calls.
+        assert_eq!(gcc.matches("error:").count(), 5, "{gcc}");
+        assert!(gcc.contains("`undeclared`"), "{gcc}");
+        let clang = run("--compiler-identity=clang");
+        assert!(
+            clang.contains("identifier has no visible declaration: `__builtin_has_attribute`"),
+            "{clang}"
+        );
+        assert!(!clang.contains("advertised"), "{clang}");
+        assert!(!clang.contains("not supported"), "{clang}");
+    }
 }

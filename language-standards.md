@@ -4956,6 +4956,25 @@ functions (`__builtin_acoshf32`, …) stay unregistered: `floatN-builtin.c`
 needs them folded in static initializers with MPFR's correctly rounded
 results, which bcc has no evaluator for.
 
+GCC's `__builtin_has_attribute (type-or-expression, attribute)` (GCC
+manual, "Other Builtins") is refused by name under GCC's identity
+("`__builtin_has_attribute` is not supported"), as the parser meets it: its
+second operand is an attribute, not an expression, and its answer is an
+integer constant expression a program branches on, so a 0 for an attribute
+bcc does not keep would silently change the program. Answering it needs
+the attributes each declaration and type was written with, which bcc
+reduces to the facts it uses: GCC 14.2 looks first at the declaration's
+own attributes, merged over its declarations, then at its type's (a
+variable of a `packed` structure type answers 1 for `packed`), reads
+`aligned`, `noreturn`, `const` and `pure` from flags rather than the list,
+compares arguments (`aligned (8)`, `section ("x")`, `alloc_size (1)`), and
+answers 0 for `deprecated` on an enumerator. `__has_builtin
+(__builtin_has_attribute)` is 0 under every identity. Under the Clang
+identities the name is an undeclared function, as Clang 23 reports it ("use
+of unknown builtin"). gcc.dg's `c23-attr-reproducible-5` and
+`c23-attr-unsequenced-5` call it with GCC 15's `reproducible` and
+`unsequenced` and stay failing.
+
 ## `__builtin_powi` (2026-11-22)
 
 `__builtin_powi`, `__builtin_powif` and `__builtin_powil` raise a `double`,
