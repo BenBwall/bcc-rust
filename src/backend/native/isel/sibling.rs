@@ -110,13 +110,10 @@ impl Selector<'_, '_, '_> {
     /// allows it and returns whether it did; the `return` after it then
     /// emits nothing. A `musttail` call it cannot make is refused.
     pub(super) fn sibling_call(&mut self, inst: Inst, data: InstData) -> Result<bool, Construct> {
-        let refusal = match self.sibling_refusal(inst, data) {
-            | Some(refusal) => refusal,
-            | None => {
-                self.emit_sibling_call(data)?;
-                self.sibling = true;
-                return Ok(true);
-            },
+        let Some(refusal) = self.sibling_refusal(inst, data) else {
+            self.emit_sibling_call(data)?;
+            self.sibling = true;
+            return Ok(true);
         };
         if data.tail_call() == TailCall::MustTail {
             return Err(Construct::MustTail(refusal));
@@ -292,7 +289,8 @@ impl Selector<'_, '_, '_> {
                 return false;
             };
             match *body.inst(inst) {
-                | InstData::StackAddr { .. } | InstData::DynAlloca { .. } => return true,
+                | InstData::StackAddr { .. }
+                | InstData::DynAlloca { .. }
                 | InstData::Nullary {
                     opcode: Opcode::StackSave | Opcode::FrameAddress | Opcode::ApplyArgs,
                     ..

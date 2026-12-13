@@ -1515,7 +1515,9 @@ impl<'id> Session<'id> {
         };
         // SAFETY: The type system ties the handle to this live session, and
         // the callers pass only call instructions.
-        unsafe { llvm_sys::core::LLVMSetTailCallKind(call.0, kind) };
+        unsafe {
+            llvm_sys::core::LLVMSetTailCallKind(call.0, kind);
+        }
     }
 
     pub(super) fn call(&self, ty: Ty<'id>, function: Val<'id>, args: &[Val<'id>]) -> Val<'id> {

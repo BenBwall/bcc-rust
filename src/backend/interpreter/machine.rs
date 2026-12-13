@@ -484,22 +484,22 @@ impl<'m, 'ir> Machine<'m, 'ir, '_> {
         }
         self.push_frame_unchecked(func, caller.caller_value, caller.host_caller)?;
         let below = self.frames.len() - 2;
-        let callee = self.frames[below + 1];
-        for &slot in &self.slots[caller.slots..callee.slots] {
+        let pushed = self.frames[below + 1];
+        for &slot in &self.slots[caller.slots..pushed.slots] {
             self.memory
                 .free(slot.provenance.expect("slots have provenance"));
         }
-        for &pointer in &self.dynamic_slots[caller.dynamic_slots..callee.dynamic_slots] {
+        for &pointer in &self.dynamic_slots[caller.dynamic_slots..pushed.dynamic_slots] {
             self.memory
                 .free(pointer.provenance.expect("stack allocation"));
         }
-        drop(self.slots.drain(caller.slots..callee.slots));
+        drop(self.slots.drain(caller.slots..pushed.slots));
         drop(
             self.dynamic_slots
-                .drain(caller.dynamic_slots..callee.dynamic_slots),
+                .drain(caller.dynamic_slots..pushed.dynamic_slots),
         );
-        drop(self.values.drain(caller.values..callee.values));
-        drop(self.varargs.drain(caller.varargs..callee.varargs));
+        drop(self.values.drain(caller.values..pushed.values));
+        drop(self.varargs.drain(caller.varargs..pushed.varargs));
         _ = self.frames.remove(below);
         let frame = self.frames.last_mut().expect("the callee's frame");
         frame.slots = caller.slots;

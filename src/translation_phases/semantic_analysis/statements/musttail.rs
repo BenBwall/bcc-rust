@@ -155,12 +155,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             self.musttail_error(source, text, notes);
             return;
         }
-        let caller_type = function
+        let own_type = function
             .binding
             .map(|binding| self.types.nodes[self.bindings[binding].ty.index]);
-        let caller_variadic =
-            matches!(caller_type, Some(TypeKind::Function { variadic: true, .. }));
-        if callee_variadic || caller_variadic {
+        let own_variadic = matches!(own_type, Some(TypeKind::Function { variadic: true, .. }));
+        if callee_variadic || own_variadic {
             let text = format_in!(
                 self.scratch,
                 "'{spelling}' attribute may not be used with variadic functions"
@@ -170,7 +169,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
         // A definition with an identifier list compares the parameters it
         // declares, as Clang does.
-        let caller_parameters = match caller_type {
+        let own_parameters = match own_type {
             | Some(TypeKind::Function {
                 parameters,
                 prototype: true,
@@ -182,7 +181,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         };
         if let Some(mismatch) = self.signature_mismatch(
             function.result,
-            caller_parameters,
+            own_parameters,
             callee_result,
             callee_parameters,
         ) {
@@ -220,30 +219,29 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// the number of parameters, then each parameter in turn.
     fn signature_mismatch(
         &self,
-        caller_result: TypeId,
-        caller_parameters: &[TypeId],
+        own_result: TypeId,
+        own_parameters: &[TypeId],
         callee_result: TypeId,
         callee_parameters: &[TypeId],
     ) -> Option<&'tu str> {
         let arena = self.types.tu;
-        if !self.similar(caller_result, callee_result) {
+        if !self.similar(own_result, callee_result) {
             return Some(format_in!(
                 arena,
                 "target function has different return type ('{}' expected but has '{}')",
-                self.musttail_type(caller_result),
+                self.musttail_type(own_result),
                 self.musttail_type(callee_result)
             ));
         }
-        if caller_parameters.len() != callee_parameters.len() {
+        if own_parameters.len() != callee_parameters.len() {
             return Some(format_in!(
                 arena,
                 "target function has different number of parameters (expected {} but has {})",
-                caller_parameters.len(),
+                own_parameters.len(),
                 callee_parameters.len()
             ));
         }
-        for (index, (&caller, &callee)) in
-            caller_parameters.iter().zip(callee_parameters).enumerate()
+        for (index, (&caller, &callee)) in own_parameters.iter().zip(callee_parameters).enumerate()
         {
             if !self.similar(callee, caller) {
                 return Some(format_in!(

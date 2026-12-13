@@ -72,8 +72,8 @@ pub(crate) fn mark_tail_calls(module: &mut Module<'_>, scratch: &mut Bump) -> us
         let Some(body) = &function.body else {
             continue;
         };
-        let caller = module.signature(function.signature);
-        let sites = candidates(module, body, caller, indirect_returns_twice, scratch);
+        let own = module.signature(function.signature);
+        let sites = candidates(module, body, own, indirect_returns_twice, scratch);
         if !sites.is_empty()
             && frame_stays_private(module, body, &sites, indirect_returns_twice, scratch)
         {
@@ -99,7 +99,7 @@ pub(crate) fn mark_tail_calls(module: &mut Module<'_>, scratch: &mut Bump) -> us
 fn candidates<'s>(
     module: &Module<'_>,
     body: &Body<'_>,
-    caller: Signature<'_>,
+    own: Signature<'_>,
     indirect_returns_twice: bool,
     scratch: &'s Bump,
 ) -> ArenaVec<'s, Inst> {
@@ -111,7 +111,7 @@ fn candidates<'s>(
         let InstData::Return { value } = *body.inst(last) else {
             continue;
         };
-        let callee = match *body.inst(call) {
+        let signature = match *body.inst(call) {
             | InstData::Call {
                 func,
                 tail: TailCall::None,
@@ -136,7 +136,7 @@ fn candidates<'s>(
         };
         let result = body.inst_result(call);
         let returned = value.is_none() || value == result;
-        let extension = value.is_none() || callee.result_extension == caller.result_extension;
+        let extension = value.is_none() || signature.result_extension == own.result_extension;
         if returned && extension {
             sites.push(call);
         }
@@ -273,7 +273,20 @@ fn escapes(module: &Module<'_>, body: &Body<'_>, inst: Inst, frame: &[bool]) -> 
         | InstData::Load { .. }
         | InstData::IntCompare { .. }
         | InstData::ObjectSize { .. }
-        | InstData::VaArgAggregate { .. } => false,
+        | InstData::VaArgAggregate { .. }
+        | InstData::Binary {
+            opcode: Opcode::VaCopy,
+            ..
+        }
+        | InstData::Unary {
+            opcode: Opcode::VaStart | Opcode::VaEnd | Opcode::VaArg,
+            ..
+        }
+        | InstData::Select { .. }
+        // Edges pass pointers on to block parameters, which carry them.
+        | InstData::Jump { .. }
+        | InstData::Switch { .. }
+        | InstData::IndirectBr { .. } => false,
         | InstData::Store {
             args: [value, _], ..
         } => is_frame(value),
@@ -285,15 +298,6 @@ fn escapes(module: &Module<'_>, body: &Body<'_>, inst: Inst, frame: &[bool]) -> 
             args: [_, offset],
             ..
         } => is_frame(offset),
-        | InstData::Binary {
-            opcode: Opcode::VaCopy,
-            ..
-        } => false,
-        | InstData::Unary {
-            opcode: Opcode::VaStart | Opcode::VaEnd | Opcode::VaArg,
-            ..
-        }
-        | InstData::Select { .. } => false,
         // The address first, then the stored and expected values, which a
         // frame pointer must not be (nor a byte buffer, conservatively).
         | InstData::Atomic { args, .. } => body
@@ -310,8 +314,6 @@ fn escapes(module: &Module<'_>, body: &Body<'_>, inst: Inst, frame: &[bool]) -> 
             let values = body.value_list(args);
             is_frame(values[0]) || call_escapes(module.signature(sig), &values[1..], &is_frame)
         },
-        // Edges pass pointers on to block parameters, which carry them.
-        | InstData::Jump { .. } | InstData::Switch { .. } | InstData::IndirectBr { .. } => false,
         | InstData::Brif { cond, .. } => is_frame(cond),
         | _ => {
             let mut escaped = false;

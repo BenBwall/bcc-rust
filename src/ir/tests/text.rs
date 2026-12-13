@@ -602,5 +602,5 @@ block0(v0: i32):
     }
     // Only a call takes a marker.
     let text = "function @f() external {\nblock0:\n    tail return\n}\n";
-    assert!(parse_module(&arena, text).is_err());
+    _ = parse_module(&arena, text).unwrap_err();
 }

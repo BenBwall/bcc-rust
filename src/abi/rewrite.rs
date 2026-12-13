@@ -518,10 +518,6 @@ impl<'a> Rewriter<'a, '_, '_, '_> {
     /// the lowered call still ends the function ([`tail_call_kept`]); a
     /// `musttail` one always does, since [`super::lower_abi`] refused the
     /// others first.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "The call's parts, as the two call instructions hold them."
-    )]
     fn call(
         &mut self,
         sig: SigId,

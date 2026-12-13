@@ -570,7 +570,8 @@ impl<'a> Selector<'a, '_, '_> {
             sret,
         } = self.call_arguments(signature, args)?;
         self.chained_call_sequence(callee, &passed, signature.variadic, chain, false);
-        self.after_call(inst, data, signature, area, sret)
+        self.after_call(inst, data, signature, area, sret);
+        Ok(())
     }
 
     /// The arguments of a call with `signature`, as the convention passes
@@ -637,7 +638,7 @@ impl<'a> Selector<'a, '_, '_> {
         signature: Signature<'_>,
         area: Option<(Value, ResultRegisters)>,
         sret: Option<Mem>,
-    ) -> Result<(), Construct> {
+    ) {
         let body = self.body;
         let twice = match data {
             | InstData::Call { func, .. } => self.module.returns_twice(func),
@@ -683,7 +684,7 @@ impl<'a> Selector<'a, '_, '_> {
                     });
                 }
                 self.emit(MInst::VZero { all: false });
-                return Ok(());
+                return;
             }
             if matches!(registers.first, Type::I128 | Type::F128) {
                 // Win64's `__int128` or System V's `__float128` result, all
@@ -701,7 +702,7 @@ impl<'a> Selector<'a, '_, '_> {
                         mem:  mem.offset(offset),
                     });
                 }
-                return Ok(());
+                return;
             }
             if registers.first == Type::F80 {
                 // `%st(0)`, and `%st(1)` for a complex `long double`.
@@ -716,7 +717,7 @@ impl<'a> Selector<'a, '_, '_> {
                         mem:    mem.offset(offset),
                     });
                 }
-                return Ok(());
+                return;
             }
             for (offset, ty, register) in result_registers(registers) {
                 let dst = mem.offset(offset);
@@ -737,7 +738,6 @@ impl<'a> Selector<'a, '_, '_> {
                 }
             }
         }
-        Ok(())
     }
 
     /// Places the arguments and emits the call: `byval` copies, stack
