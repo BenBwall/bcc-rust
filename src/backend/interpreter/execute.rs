@@ -66,7 +66,7 @@ impl Machine<'_, '_, '_> {
                             .ptr_add(a, b, flags.contains(InstFlags::INBOUNDS)),
                     // A size hint for `object_size`, which this interpreter
                     // answers without it.
-                    | Opcode::Subobject => a,
+                    | Opcode::Subobject | Opcode::Allocated => a,
                     | Opcode::VaCopy => {
                         self.va_copy(a, b)?;
                         return Ok(None);

@@ -660,7 +660,7 @@ impl<'a, 'm, 'ir> Selector<'a, 'm, 'ir> {
             },
             // A size hint for `object_size` is its pointer.
             | InstData::Binary {
-                opcode: Opcode::Subobject,
+                opcode: Opcode::Subobject | Opcode::Allocated,
                 args: [base, _],
                 ..
             } => match self.kind(base) {
@@ -989,7 +989,7 @@ impl<'a, 'm, 'ir> Selector<'a, 'm, 'ir> {
                     | Opcode::Lshr => self.shift(ShiftOp::Shr, ty, dst, args),
                     | Opcode::Ashr => self.shift(ShiftOp::Sar, ty, dst, args),
                     | Opcode::PtrAdd => self.pointer_add(inst, dst, args),
-                    | Opcode::Subobject => {
+                    | Opcode::Subobject | Opcode::Allocated => {
                         let src = self.reg(args[0]);
                         self.copy(dst, src);
                     },

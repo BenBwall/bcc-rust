@@ -345,6 +345,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                             && self.deferrable_operand(args[0]) =>
                     {
                         self.function_extensions.hints_subobjects |= gcc_subobject;
+                        self.function_extensions.defers_object_sizes = true;
                         super::super::ObjectSize::Deferred {
                             mode,
                             dynamic,

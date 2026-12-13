@@ -1283,7 +1283,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         Ok((negative, self.choose(negative, negated, value)))
     }
 
-    fn overflow_inst(&mut self, opcode: Opcode, a: Value, b: Value) -> Value {
+    pub(super) fn overflow_inst(&mut self, opcode: Opcode, a: Value, b: Value) -> Value {
         self.inst(
             InstData::Binary {
                 opcode,

@@ -289,7 +289,14 @@ impl Shadows<'_, '_, '_> {
                     | None => {
                         let size = match allocation(draft, objects, inst, true) {
                             | Object::Bytes(bytes) => Placement::constant(draft, i128::from(bytes)),
-                            | Object::Runtime(size) => size,
+                            | Object::Runtime(size) => {
+                                let placement = &mut *self.placement;
+                                size.value(draft, self.query, &mut |draft, data, ty| {
+                                    placement
+                                        .after(draft, inst, data, Some(ty))
+                                        .expect("arithmetic has a result")
+                                })
+                            },
                             | Object::Range { .. } | Object::Unknown => {
                                 let (strlen, source) = copied_string(draft, objects, inst)
                                     .expect("a traceable pointer reaches a sized object");

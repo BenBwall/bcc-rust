@@ -1201,6 +1201,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         self.x86_immediates(function, arguments);
         self.check_nonnull_arguments(e, function, arguments);
         self.check_format_call(e, function, arguments);
+        self.note_allocation_call(e, function.expression);
         let ty = self.converted(function);
         if self.types.unanalyzed(ty) {
             let ty = self.types.recovery_type(&[ty]);

@@ -221,13 +221,13 @@ fn library_strlen(module: &mut Module<'_>, library: bool) -> Option<FuncId> {
     }
 }
 
-/// Whether `body` has an `object_size` or a `subobject`.
+/// Whether `body` has an `object_size` or a size hint.
 pub(super) fn has_size_facts(body: &Body<'_>) -> bool {
     body.blocks().any(|block| {
         body.block_insts(block).iter().any(|&inst| {
             matches!(
                 body.inst(inst).opcode(),
-                Opcode::ObjectSize | Opcode::Subobject
+                Opcode::ObjectSize | Opcode::Subobject | Opcode::Allocated
             )
         })
     })
@@ -902,9 +902,94 @@ enum Object {
         most:  Option<u64>,
         least: u64,
     },
-    /// An object whose size is this `i64` value, known at run time.
-    Runtime(Value),
+    /// An object whose size is known at run time.
+    Runtime(RuntimeSize),
     Unknown,
+}
+
+/// The size of an object known at run time.
+#[derive(Clone, Copy)]
+enum RuntimeSize {
+    /// This `i64` value.
+    Exact(Value),
+    /// This `i64` value, which says nothing above `PTRDIFF_MAX`: an
+    /// `allocated` hint's, all ones where its product overflowed.
+    Checked(Value),
+    /// The product of these `i64` values, as `calloc` allocates it, which
+    /// says nothing where it overflows.
+    Product(Value, Value),
+}
+
+impl RuntimeSize {
+    /// The size as an `i64` value for `query`, computed by `emit`: an
+    /// overflowing product is all ones, and a size that says nothing is all
+    /// ones for the most bytes and none for the fewest, so that no answer
+    /// exceeds the bytes the object has (C99 §7.20.3.1p2: `calloc` of a
+    /// product that does not fit allocates nothing).
+    fn value(
+        self,
+        draft: &mut Draft<'_, '_>,
+        query: ObjectSizeQuery,
+        emit: &mut dyn FnMut(&mut Draft<'_, '_>, InstData, Type) -> Value,
+    ) -> Value {
+        let checked = match self {
+            | Self::Exact(size) => return size,
+            | Self::Checked(size) => size,
+            | Self::Product(count, size) => {
+                let overflow = emit(
+                    draft,
+                    InstData::Binary {
+                        opcode: Opcode::UmulOverflow,
+                        ty:     Type::I64,
+                        flags:  InstFlags::empty(),
+                        args:   [count, size],
+                    },
+                    Type::I1,
+                );
+                let product = emit(
+                    draft,
+                    InstData::Binary {
+                        opcode: Opcode::Imul,
+                        ty:     Type::I64,
+                        flags:  InstFlags::empty(),
+                        args:   [count, size],
+                    },
+                    Type::I64,
+                );
+                let unknown = placement::Placement::constant(draft, i128::from(u64::MAX));
+                emit(
+                    draft,
+                    InstData::Select {
+                        ty:   Type::I64,
+                        args: [overflow, unknown, product],
+                    },
+                    Type::I64,
+                )
+            },
+        };
+        if !query.minimum() {
+            return checked;
+        }
+        let limit = placement::Placement::constant(draft, i128::from(i64::MAX));
+        let meaningless = emit(
+            draft,
+            InstData::IntCompare {
+                cond: IntCC::Ugt,
+                ty:   Type::I64,
+                args: [checked, limit],
+            },
+            Type::I1,
+        );
+        let zero = placement::Placement::constant(draft, 0);
+        emit(
+            draft,
+            InstData::Select {
+                ty:   Type::I64,
+                args: [meaningless, zero, checked],
+            },
+            Type::I64,
+        )
+    }
 }
 
 /// The object `inst` creates or names: a stack slot, a defined global no
@@ -921,7 +1006,8 @@ fn allocation(draft: &Draft<'_, '_>, objects: Objects<'_, '_>, inst: Inst, last:
     let bytes = |size: Value| match draft.constant(size) {
         | Some(Constant::Int(_, bytes)) =>
             u64::try_from(bytes).map_or(Object::Unknown, Object::Bytes),
-        | None if draft.value_type(size) == Type::I64 => Object::Runtime(draft.resolve(size)),
+        | None if draft.value_type(size) == Type::I64 =>
+            Object::Runtime(RuntimeSize::Exact(draft.resolve(size))),
         | Some(Constant::Poison(_)) | None => Object::Unknown,
     };
     match *draft.inst(inst) {
@@ -942,6 +1028,20 @@ fn allocation(draft: &Draft<'_, '_>, objects: Objects<'_, '_>, inst: Inst, last:
             }
         },
         | InstData::DynAlloca { size, .. } => bytes(size),
+        // GNU `alloc_size`: a size above `PTRDIFF_MAX` says nothing.
+        | InstData::Binary {
+            opcode: Opcode::Allocated,
+            args: [_, size],
+            ..
+        } => match draft.constant(size) {
+            | Some(Constant::Int(_, bytes)) => u64::try_from(bytes)
+                .ok()
+                .filter(|&bytes| bytes <= i64::MAX.cast_unsigned())
+                .map_or(Object::Unknown, Object::Bytes),
+            | None if draft.value_type(size) == Type::I64 =>
+                Object::Runtime(RuntimeSize::Checked(draft.resolve(size))),
+            | Some(Constant::Poison(_)) | None => Object::Unknown,
+        },
         | InstData::Call { func, args, .. } => {
             let function = module.function(func);
             if !objects.library || function.body.is_some() || function.linkage != Linkage::External
@@ -956,7 +1056,16 @@ fn allocation(draft: &Draft<'_, '_>, objects: Objects<'_, '_>, inst: Inst, last:
                     | (Some(Constant::Int(_, count)), Some(Constant::Int(_, size))) => count
                         .checked_mul(size)
                         .and_then(|bytes| u64::try_from(bytes).ok())
+                        .filter(|&bytes| bytes <= i64::MAX.cast_unsigned())
                         .map_or(Object::Unknown, Object::Bytes),
+                    | (Some(Constant::Poison(_)), _) | (_, Some(Constant::Poison(_))) =>
+                        Object::Unknown,
+                    | _ if draft.value_type(count) == Type::I64
+                        && draft.value_type(size) == Type::I64 =>
+                        Object::Runtime(RuntimeSize::Product(
+                            draft.resolve(count),
+                            draft.resolve(size),
+                        )),
                     | _ => Object::Unknown,
                 },
                 | ("strdup", &[source]) if objects.duplicates =>
@@ -1136,7 +1245,7 @@ struct RuntimePlan<'s> {
 #[derive(Clone, Copy)]
 enum Size {
     Bytes(u64),
-    Runtime(Value),
+    Runtime(RuntimeSize),
 }
 
 /// Follows `ptr` back along its only path, as [`walk`] does, collecting
@@ -1243,7 +1352,9 @@ fn emit_runtime(
     let whole = plan.size.map(|size| {
         let size = match size {
             | Size::Bytes(bytes) => placement::Placement::constant(draft, i128::from(bytes)),
-            | Size::Runtime(size) => size,
+            | Size::Runtime(size) => size.value(draft, query, &mut |draft, data, ty| {
+                at.emit(draft, data, ty)
+            }),
         };
         let offset = at.offset(draft, plan.constant, &plan.terms);
         (size, offset)
@@ -1401,17 +1512,19 @@ impl Emitter<'_, '_> {
     }
 }
 
-/// Makes the uses of every `subobject` use its pointer, and removes it.
+/// Makes the uses of every size hint (`subobject`, `allocated`) use its
+/// pointer, and removes it.
 fn remove_subobjects(draft: &mut Draft<'_, '_>) {
     let mut hints = ArenaVec::new_in(draft.scratch);
     for block in draft.alive_blocks() {
         for &inst in &draft.block(block).insts {
             if !draft.is_removed(inst)
                 && let InstData::Binary {
-                    opcode: Opcode::Subobject,
+                    opcode,
                     args: [base, _],
                     ..
                 } = *draft.inst(inst)
+                && opcode.is_size_hint()
             {
                 hints.push((inst, base));
             }

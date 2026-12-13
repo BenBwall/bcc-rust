@@ -2694,6 +2694,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             ));
         }
         self.mark_subobject_arguments(direct.or(packed_callee), arguments, &mut items, source)?;
+        let allocated = self.allocated_size(info.expression, &items, source)?;
         let open_external = direct.is_some_and(|binding| self.unit.unprototyped_external(binding));
         let extension_call = self.unit.sema.function_extensions.call(info.expression);
         let hidden_count = extension_call.map_or(0, |call| call.sizes.len());
@@ -2988,6 +2989,18 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         if musttail {
             self.musttail = Some((self.draft.current(), self.draft.current_len() - 1, value));
         }
+        let value = match (value, allocated) {
+            | (Some(pointer), Some(size)) if !musttail => Some(self.inst(
+                InstData::Binary {
+                    opcode: Opcode::Allocated,
+                    ty:     Type::Ptr,
+                    flags:  InstFlags::empty(),
+                    args:   [pointer, size],
+                },
+                Type::Ptr,
+            )),
+            | _ => value,
+        };
         let operand = match (result_object, value) {
             | (Some(object), _) if matches!(self.repr(info.ty, source)?, Repr::Complex { .. }) =>
                 self.load_complex(object, info.ty, source)?,
@@ -3065,6 +3078,60 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             item.operand = Operand::Value(marked);
         }
         Ok(())
+    }
+
+    /// The bytes of the object the call `call` returns, as the `alloc_size`
+    /// of the function it calls gives them from its arguments `items`
+    /// (`FunctionExtensions::allocation`), for an `allocated` hint on its
+    /// result: each argument converted to `size_t` (C99 §6.3.1.3: a
+    /// negative one becomes a size above `PTRDIFF_MAX`, which says
+    /// nothing), and a product that overflows `size_t` all ones, which says
+    /// nothing either, never the small number it wraps to. `None` for any
+    /// other call, or one whose sizing arguments are not integers of 64
+    /// bits or fewer.
+    /// GNU extension: GCC manual, "Common Function Attributes", `alloc_size`.
+    fn allocated_size(
+        &mut self,
+        call: &'tu Expression<'tu>,
+        items: &[Item],
+        source: SourceVectors,
+    ) -> Result<Option<Value>, LoweringError> {
+        let Some(sizes) = self.unit.sema.function_extensions.allocation(call) else {
+            return Ok(None);
+        };
+        let size_of = |at: &mut Self, position: u32| -> Result<Option<Value>, LoweringError> {
+            let Some(&item) = items.get(position as usize) else {
+                return Ok(None);
+            };
+            let representation = at.repr(item.ty, source)?;
+            let value = at.value(item, source)?;
+            let ty = at.draft.value_type(value);
+            if !ty.is_int() || ty.bits() > 64 {
+                return Ok(None);
+            }
+            Ok(Some(at.extend(value, representation.signed(), Type::I64)))
+        };
+        let Some(size) = size_of(self, sizes.size)? else {
+            return Ok(None);
+        };
+        let Some(count) = sizes.count else {
+            return Ok(Some(size));
+        };
+        let Some(count) = size_of(self, count)? else {
+            return Ok(None);
+        };
+        if let (Some(a), Some(b)) = (self.draft.constant(size), self.draft.constant(count)) {
+            let product = u64::try_from(a & i128::from(u64::MAX))
+                .ok()
+                .zip(u64::try_from(b & i128::from(u64::MAX)).ok())
+                .and_then(|(a, b)| a.checked_mul(b))
+                .unwrap_or(u64::MAX);
+            return Ok(Some(self.iconst(Type::I64, i128::from(product))));
+        }
+        let overflow = self.overflow_inst(Opcode::UmulOverflow, size, count);
+        let product = self.binary_inst(Opcode::Imul, InstFlags::empty(), size, count);
+        let unknown = self.iconst(Type::I64, i128::from(u64::MAX));
+        Ok(Some(self.choose(overflow, unknown, product)))
     }
 
     /// Passes `address`, the pointer `formed` gives (an `&` expression or a

@@ -78,6 +78,14 @@ pub(crate) struct FunctionExtensions<'tu> {
         ArenaMap<'tu, usize, SubobjectExtent>,
     /// Whether the unit defers a query of mode 1 or 3 under GCC's rules.
     pub(in crate::translation_phases::semantic_analysis) hints_subobjects:    bool,
+    /// Whether the unit defers any object-size query to the middle end.
+    pub(in crate::translation_phases::semantic_analysis) defers_object_sizes: bool,
+    /// The calls whose callee GNU `alloc_size` describes, by call
+    /// expression, with the arguments that size the object it returns.
+    /// Lowering marks such a call's result in a unit that defers
+    /// object-size queries ([`Self::defers_object_sizes`]).
+    pub(in crate::translation_phases::semantic_analysis) allocations:
+        ArenaMap<'tu, usize, AllocSize>,
     /// The parameters an assignment, increment or decrement writes, or whose
     /// address `&` takes: their value may no longer be the pointer the
     /// caller passed.
@@ -105,6 +113,8 @@ impl<'tu> FunctionExtensions<'tu> {
             subobject_arguments: ArenaMap::with_hasher_in(FxBuildHasher, arena),
             subobject_extents:   ArenaMap::with_hasher_in(FxBuildHasher, arena),
             hints_subobjects:    false,
+            defers_object_sizes: false,
+            allocations:         ArenaMap::with_hasher_in(FxBuildHasher, arena),
             written_parameters:  ArenaSet::with_hasher_in(FxBuildHasher, arena),
             cleanup_sizes:       ArenaMap::with_hasher_in(FxBuildHasher, arena),
         }
@@ -146,6 +156,16 @@ impl<'tu> FunctionExtensions<'tu> {
         self.hints_subobjects
     }
 
+    /// The `alloc_size` sizes of the object the call `call` returns, in a
+    /// unit whose object-size queries the middle end answers: `None` where
+    /// no query could read them.
+    pub(crate) fn allocation(&self, call: &Expression<'tu>) -> Option<AllocSize> {
+        if !self.defers_object_sizes {
+            return None;
+        }
+        self.allocations.get(&identity(call)).copied()
+    }
+
     /// Whether an assignment, increment or decrement writes the parameter
     /// `binding`.
     pub(crate) fn parameter_written(&self, binding: usize) -> bool {
@@ -155,6 +175,18 @@ impl<'tu> FunctionExtensions<'tu> {
     pub(crate) fn cleanup_size(&self, variable: usize) -> Option<ObjectSize<'tu>> {
         self.cleanup_sizes.get(&variable).copied()
     }
+}
+
+/// GNU `alloc_size (size)` or `alloc_size (size, count)`: the parameters,
+/// from 0, whose argument, or the product of whose arguments, is the size in
+/// bytes of the object the function's result points to. GCC reads it from
+/// the called function's type, so a call through a pointer declared with
+/// it counts too.
+/// GNU extension: GCC manual, "Common Function Attributes", `alloc_size`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct AllocSize {
+    pub(crate) size:  u32,
+    pub(crate) count: Option<u32>,
 }
 
 /// A declaration's extension contract. Compatible redeclarations share the

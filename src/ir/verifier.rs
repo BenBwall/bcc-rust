@@ -812,7 +812,10 @@ impl Verifier<'_, '_, '_, '_> {
                 } else if opcode.is_float_binary() {
                     checker.require(ty.computes(), ty);
                     [ty, ty]
-                } else if matches!(opcode, Opcode::PtrAdd | Opcode::Subobject) {
+                } else if matches!(
+                    opcode,
+                    Opcode::PtrAdd | Opcode::Subobject | Opcode::Allocated
+                ) {
                     checker.require(ty == Type::Ptr, ty);
                     [Type::Ptr, Type::I64]
                 } else {

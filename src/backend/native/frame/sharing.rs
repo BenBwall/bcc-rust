@@ -368,7 +368,7 @@ fn use_of(body: &Body<'_>, user: Inst, value: Value, offset: i64, size: u32) -> 
         } if moved != value =>
             Use::Derive(constant(body, moved).map(|bits| i64::from_ne_bytes(bits.to_ne_bytes()))),
         | InstData::Binary {
-            opcode: Opcode::Subobject,
+            opcode: Opcode::Subobject | Opcode::Allocated,
             args: [_, bytes],
             ..
         } if bytes != value => Use::Derive(Some(0)),

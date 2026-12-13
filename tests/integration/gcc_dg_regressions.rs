@@ -1899,6 +1899,16 @@ mod tests {
         run_everywhere("gcc_dg_object_size_bounds.c", &["-w"], "ok\n");
     }
 
+    /// GNU `alloc_size` sizes the object a call returns, through a
+    /// function, a pointer, a typedef or a member, in every mode and at run
+    /// time; `calloc` of runtime counts is sized at run time; and an
+    /// overflowing product says nothing rather than the number it wraps to.
+    /// GNU extension: GCC manual, "Common Function Attributes", `alloc_size`.
+    #[test]
+    fn alloc_size_sizes_the_object_a_call_returns() {
+        run_optimized("gcc_dg_object_size_alloc_size.c", &["-w"], "ok\n");
+    }
+
     /// `-fstrict-flex-arrays=N` (and the bare option, level 3) and a
     /// member's `strict_flex_array (N)` decide which trailing arrays are
     /// flexible for the object-size builtins, as GCC 14 decides.

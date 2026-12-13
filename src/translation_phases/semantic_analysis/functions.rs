@@ -464,6 +464,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                                 .insert(self.bindings.len() - 1, size);
                         }
                         self.inherit_pointer_format(prototype, self.bindings.len() - 1);
+                        self.inherit_pointer_alloc_size(prototype, self.bindings.len() - 1);
                     }
                     if let Some(minimum) = parameter.array_minimum {
                         _ = self

@@ -42,7 +42,6 @@ pub(super) fn gcc(name: &str, windows: bool) -> Option<(u64, bool, u64)> {
 pub(super) const UNIMPLEMENTED: &[(&str, &str)] = &[
     ("NSObject", "an Objective-C attribute"),
     ("access", "no -Wstringop-overflow diagnostics"),
-    ("alloc_size", "__builtin_object_size does not read it"),
     ("cf_check", "-fcf-protection does not read it"),
     ("designated_init", "no -Wdesignated-init diagnostic"),
     ("fentry_name", "-pg does not read it"),

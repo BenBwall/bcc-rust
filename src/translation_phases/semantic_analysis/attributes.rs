@@ -26,6 +26,7 @@
 //!   declarations;
 //! - `discard.rs` reports discarded calls to `nodiscard` and
 //!   `warn_unused_result` functions;
+//! - `alloc_size.rs` keeps GNU `alloc_size` and records the calls it sizes;
 //! - `nonnull.rs` keeps GNU `nonnull` as GCC and Clang read it, and checks the
 //!   arguments of calls against it;
 //! - `function_target.rs` reads x86 `target` as GCC and Clang do;
@@ -50,6 +51,7 @@
 
 mod abi_names;
 mod abi_types;
+mod alloc_size;
 mod availability;
 mod call_diagnostics;
 mod catalog;

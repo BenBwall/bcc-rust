@@ -107,6 +107,9 @@ pub(in crate::translation_phases::semantic_analysis) enum Rule {
     Format,
     /// GNU `format_arg`: the result is the format string an argument is.
     FormatArg,
+    /// GNU `alloc_size`: the size of the object a call returns, from its
+    /// arguments, which the object-size queries read (`alloc_size.rs`).
+    AllocSize,
     /// GNU error/warning: diagnose emitted direct calls.
     CallDiagnostic,
     /// A calling convention, checked against the target's default.
@@ -393,6 +396,7 @@ fn gnu(name: &str) -> Option<Rule> {
         | "nonnull" => Rule::Nonnull,
         | "format" => Rule::Format,
         | "format_arg" => Rule::FormatArg,
+        | "alloc_size" => Rule::AllocSize,
         | "cpu_dispatch" | "cpu_specific" | "target_version" =>
             Rule::Unsupported(U::Multiversioning),
         | "address_space" => Rule::Unsupported(U::AddressSpace),
@@ -428,7 +432,6 @@ fn gnu(name: &str) -> Option<Rule> {
         | "pass_dynamic_object_size"
         | "access"
         | "alloc_align"
-        | "alloc_size"
         | "annotate"
         | "annotate_type"
         | "artificial"

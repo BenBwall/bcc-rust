@@ -315,7 +315,10 @@ impl Analyzer<'_, '_, '_> {
 
     /// How many comma-separated operands an attribute has, and the tokens
     /// of its first three.
-    fn format_operands<'t>(&self, arguments: Option<&'t [Token]>) -> (usize, [&'t [Token]; 3]) {
+    pub(super) fn format_operands<'t>(
+        &self,
+        arguments: Option<&'t [Token]>,
+    ) -> (usize, [&'t [Token]; 3]) {
         let mut operands: [&'t [Token]; 3] = [&[]; 3];
         let Some(tokens) = arguments.filter(|tokens| !tokens.is_empty()) else {
             return (0, operands);
@@ -437,7 +440,7 @@ impl Analyzer<'_, '_, '_> {
     /// enumeration constants, parentheses and the unary, binary and
     /// conditional operators. `None` for anything else, or a value no
     /// parameter could have.
-    fn attribute_index(&self, tokens: &[Token]) -> Option<u32> {
+    pub(super) fn attribute_index(&self, tokens: &[Token]) -> Option<u32> {
         let mut at = 0;
         let value = self.index_expression(tokens, &mut at, 0)?;
         (at == tokens.len())

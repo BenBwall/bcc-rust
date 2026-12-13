@@ -662,6 +662,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         s.storage_class == Some(StorageClass::Static);
                     self.attributes.availability.specifiers_start = s.source_vectors;
                     self.declaration_attributes(subject, s.extensions, Some(d));
+                    self.inherit_typedef_alloc_size(binding, s);
                     self.declaration_dll(subject, s, initialized);
                 }
                 if self.attributes.availability.marked {
@@ -1561,6 +1562,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     p.declaration_specifiers.extensions,
                     p.declarator,
                 );
+                if let Some(binding) = binding {
+                    self.inherit_typedef_alloc_size(binding, p.declaration_specifiers);
+                }
                 if self.attributes.availability.marked {
                     self.report_specifier_availability(
                         p.declaration_specifiers.type_specifiers,
