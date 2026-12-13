@@ -88,8 +88,10 @@ pub(super) use entities::{
 };
 pub(super) use written::{
     FallthroughForm,
+    MustTailForm,
     fallthrough_form,
     known_names,
+    musttail_form,
 };
 
 use super::{

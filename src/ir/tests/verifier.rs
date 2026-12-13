@@ -353,7 +353,11 @@ fn errors_only_broken_records_can_have() {
         build_and_verify(|builder, param| {
             let sig = builder.intern_signature(&[], Some(Type::I32), false);
             let args = builder.value_list(&[]);
-            let inst = builder.insert(InstData::CallIndirect { sig, args });
+            let inst = builder.insert(InstData::CallIndirect {
+                sig,
+                args,
+                tail: TailCall::None,
+            });
             assert!(builder.inst_result(inst).is_some());
             builder.ret(Some(param));
         }),
@@ -463,6 +467,7 @@ fn foreign_operand_pool_handle_is_rejected() {
     _ = builder.insert(InstData::Call {
         func: donor,
         args: foreign,
+        tail: TailCall::None,
     });
     builder.ret(None);
     builder.finish();
@@ -490,10 +495,12 @@ fn malformed_operand_pool_encodings_are_rejected() {
                     | "call" => InstData::Call {
                         func: FuncId::new(0),
                         args: ValueList(offset),
+                        tail: TailCall::None,
                     },
                     | "indirect" => InstData::CallIndirect {
                         sig,
                         args: ValueList(offset),
+                        tail: TailCall::None,
                     },
                     | "jump" => InstData::Jump {
                         dest: BlockCall(offset),

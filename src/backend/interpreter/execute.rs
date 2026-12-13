@@ -432,7 +432,7 @@ impl Machine<'_, '_, '_> {
                     .expect("verified descriptor");
                 self.va_arg_aggregate(layout, self.value(list))?
             },
-            | InstData::Call { func, args } =>
+            | InstData::Call { func, args, .. } =>
                 return self.call(
                     body,
                     func,
@@ -461,7 +461,7 @@ impl Machine<'_, '_, '_> {
                 | Some(value) => value,
                 | None => return Ok(None),
             },
-            | InstData::CallIndirect { sig, args } => {
+            | InstData::CallIndirect { sig, args, .. } => {
                 let (&callee, args) = body
                     .value_list(args)
                     .split_first()

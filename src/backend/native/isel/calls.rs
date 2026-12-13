@@ -529,12 +529,12 @@ impl Selector<'_, '_, '_> {
     pub(super) fn call(&mut self, inst: Inst, data: InstData) -> Result<(), Construct> {
         let body = self.body;
         let (callee, signature, args) = match data {
-            | InstData::Call { func, args } => (
+            | InstData::Call { func, args, .. } => (
                 Callee::Symbol(SymbolRef::Ir(Symbol::Function(func))),
                 self.module.function_signature(func),
                 body.value_list(args),
             ),
-            | InstData::CallIndirect { sig, args } => {
+            | InstData::CallIndirect { sig, args, .. } => {
                 let values = body.value_list(args);
                 let (&callee, args) = values.split_first().expect("an indirect call has a callee");
                 (

@@ -113,6 +113,11 @@ pub(crate) enum LoweringErrorKind {
         caller:  RuntimeCaller,
         taken:   TakenName,
     },
+    /// A `return` that a `musttail` attribute marks leaves the scope of an
+    /// object with a `cleanup` attribute, whose function would run after
+    /// the call: Clang's `err_musttail_scope`.
+    /// Clang extension: Clang Attributes Reference, `musttail`.
+    MustTailCleanup,
 }
 
 /// What calls a runtime function: a builtin, by its spelling, or an
@@ -465,6 +470,7 @@ impl LoweringErrorKind {
             | Self::BuiltinFeature { .. } =>
                 "a builtin needs a target feature the calling function lacks",
             | Self::RuntimeName { .. } => "a runtime symbol's name is taken",
+            | Self::MustTailCleanup => "cannot perform a tail call from this return statement",
         }
     }
 }
@@ -587,6 +593,9 @@ impl ToDiagnostic for LoweringError {
                     "the builtins read and reload the registers of the function's own call, which \
                      a copy expanded into a caller does not have",
                 ),
+            | LoweringErrorKind::MustTailCleanup => explanation
+                .label("a 'musttail' return leaves a cleanup's scope")
+                .note("the cleanup's function would have to run after the tail call returns"),
             | LoweringErrorKind::InvalidArgumentPack(_) => explanation
                 .label("no call supplies the anonymous arguments here")
                 .note(

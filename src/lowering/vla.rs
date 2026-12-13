@@ -496,6 +496,30 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             })
     }
 
+    /// Whether `transition` leaves the scope of an object whose `cleanup`
+    /// attribute calls a function, rather than only variable length
+    /// arrays' scopes.
+    /// GNU extension: GCC manual, "Common Variable Attributes", `cleanup`.
+    pub(super) fn transition_calls_cleanup(&self, transition: Transition) -> bool {
+        let regions = self.unit.sema.control.regions;
+        let common = regions[transition.left.stop_before.0];
+        let mut cleanup = regions[transition.left.first.0].nearest_cleanup;
+        while let Some(region) = cleanup {
+            let fact = regions[region.0];
+            if fact.preorder <= common.preorder {
+                return false;
+            }
+            if matches!(fact.cleanup, CleanupKind::Call { .. }) {
+                return true;
+            }
+            let Some(parent) = fact.parent else {
+                return false;
+            };
+            cleanup = regions[parent.0].nearest_cleanup;
+        }
+        false
+    }
+
     fn restore_stack(&mut self, save: Value) {
         _ = self.draft.push(
             Op::Inst(InstData::Unary {

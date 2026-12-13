@@ -116,11 +116,11 @@ impl Codegen<'_, '_, '_, '_, '_> {
                 self.atomic(op, ty, align, args, result);
             },
             | InstData::DynAlloca { size, align, .. } => self.dyn_alloca(size, align, result),
-            | InstData::Call { func, args } => {
+            | InstData::Call { func, args, .. } => {
                 let args = self.body.value_list(args);
                 self.direct_call(func, args, result);
             },
-            | InstData::CallIndirect { sig, args } => {
+            | InstData::CallIndirect { sig, args, .. } => {
                 let args = self.body.value_list(args);
                 self.indirect_call(sig, args, result);
             },

@@ -112,6 +112,9 @@ pub(crate) struct SemanticTranslationUnit<'tu> {
     /// The member a cast to a union type initializes, by the cast's
     /// identity; see [`Self::union_cast_member`].
     pub(super) union_cast_members:      ArenaMap<'tu, usize, u32>,
+    /// The calls a `musttail` attribute requires to be tail calls, by the
+    /// call's identity; see [`Self::is_musttail_call`].
+    pub(super) musttail_calls:          ArenaMap<'tu, usize, ()>,
     /// Error-severity diagnostics semantic analysis reported; warnings and
     /// diagnostics suppressed inside recovered syntax are not counted.
     pub(crate) errors:                  usize,
@@ -528,6 +531,14 @@ impl<'tu> SemanticTranslationUnit<'tu> {
         self.union_cast_members
             .get(&std::ptr::from_ref(cast).addr())
             .copied()
+    }
+
+    /// Whether a `musttail` attribute requires the call `call` to reuse its
+    /// caller's frame (`statements/musttail.rs`).
+    /// Clang extension: Clang Attributes Reference, `musttail`.
+    pub(crate) fn is_musttail_call(&self, call: &Expression<'tu>) -> bool {
+        self.musttail_calls
+            .contains_key(&std::ptr::from_ref(call).addr())
     }
 
     /// The conversions applied to expression `index`, in application order:

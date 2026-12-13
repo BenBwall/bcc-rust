@@ -52,6 +52,7 @@ use crate::{
         SigId,
         SlotScope,
         StackSlotData,
+        TailCall,
         Type,
         Value,
         ValueDef,
@@ -100,6 +101,7 @@ pub(super) fn rewrite_body(
         convention: Convention::of(target),
         scratch,
         wide_result: None,
+        own_plan: plan,
     };
     rewriter.run(plan, &slots);
     rewriter.builder.finish();
@@ -125,6 +127,9 @@ struct Rewriter<'a, 'm, 'ir, 's> {
     scratch:            &'a Bump,
     /// A scalar i128 result's post-ABI register return area.
     wide_result:        Option<Value>,
+    /// The plan of the function's own signature, which a tail call's
+    /// result must match.
+    own_plan:           SignaturePlan<'s>,
 }
 
 /// What the entry block does for one parameter before the old code runs.
@@ -387,7 +392,7 @@ impl<'a> Rewriter<'a, '_, '_, '_> {
                     result,
                 );
             },
-            | InstData::Call { func, args } => {
+            | InstData::Call { func, args, tail } => {
                 let sig = self.old_signatures[func.index()];
                 self.call(
                     sig,
@@ -395,9 +400,10 @@ impl<'a> Rewriter<'a, '_, '_, '_> {
                     old.value_list(args),
                     result,
                     old.call_diagnostic(inst),
+                    tail,
                 );
             },
-            | InstData::CallIndirect { sig, args } => {
+            | InstData::CallIndirect { sig, args, tail } => {
                 let values = old.value_list(args);
                 self.call(
                     sig,
@@ -405,6 +411,7 @@ impl<'a> Rewriter<'a, '_, '_, '_> {
                     &values[1..],
                     result,
                     old.call_diagnostic(inst),
+                    tail,
                 );
             },
             | InstData::Unary {
@@ -507,7 +514,14 @@ impl<'a> Rewriter<'a, '_, '_, '_> {
     }
 
     /// Copies a call to a function of the pre-ABI signature `sig`, passing
-    /// its arguments as the plan says.
+    /// its arguments as the plan says. A tail call keeps its marker where
+    /// the lowered call still ends the function ([`tail_call_kept`]); a
+    /// `musttail` one always does, since [`super::lower_abi`] refused the
+    /// others first.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The call's parts, as the two call instructions hold them."
+    )]
     fn call(
         &mut self,
         sig: SigId,
@@ -515,8 +529,18 @@ impl<'a> Rewriter<'a, '_, '_, '_> {
         args: &[Value],
         result: Option<Value>,
         diagnostic: Option<u32>,
+        tail: TailCall,
     ) {
         let plan = self.plans[sig.index()];
+        let tail = if tail.is_marked() && tail_call_kept(self.old, &self.own_plan, &plan, args) {
+            tail
+        } else {
+            debug_assert!(
+                tail != TailCall::MustTail,
+                "lower_abi refused the musttail call"
+            );
+            TailCall::None
+        };
         let mut lowered = ArenaVec::with_capacity_in(args.len() + 2, self.scratch);
         if let Callee::Indirect(pointer) = callee {
             lowered.push(pointer);
@@ -533,7 +557,8 @@ impl<'a> Rewriter<'a, '_, '_, '_> {
             },
             | ResultPlan::Memory(_) => lowered.push(args[0]),
             | ResultPlan::Registers { layout, registers } =>
-                if self.is_slot_address(args[0]) {
+            // A tail call hands the caller's own return area on.
+                if tail.is_marked() || self.is_slot_address(args[0]) {
                     lowered.push(args[0]);
                 } else {
                     let size = layout.size.max(registers.bytes());
@@ -622,10 +647,12 @@ impl<'a> Rewriter<'a, '_, '_, '_> {
             | Callee::Direct(func) => InstData::Call {
                 func,
                 args: self.builder.value_list(&lowered),
+                tail,
             },
             | Callee::Indirect(_) => InstData::CallIndirect {
-                sig:  lowered_sig,
+                sig: lowered_sig,
                 args: self.builder.value_list(&lowered),
+                tail,
             },
         };
         let call = self
@@ -1070,9 +1097,9 @@ fn slot_needs<'s>(
     for block in old.blocks() {
         for &inst in old.block_insts(block) {
             let (sig, args) = match *old.inst(inst) {
-                | InstData::Call { func, args } =>
+                | InstData::Call { func, args, .. } =>
                     (old_signatures[func.index()], old.value_list(args)),
-                | InstData::CallIndirect { sig, args } => (sig, &old.value_list(args)[1..]),
+                | InstData::CallIndirect { sig, args, .. } => (sig, &old.value_list(args)[1..]),
                 | _ => continue,
             };
             let plan = plans[sig.index()];
@@ -1106,6 +1133,34 @@ fn slot_of(body: &Body<'_>, value: Value) -> Option<usize> {
             | _ => None,
         },
         | ValueDef::Param(..) => None,
+    }
+}
+
+/// Whether a tail call through `plan`, with the pre-ABI arguments `args`,
+/// in a function of `body` planned `own`, still ends that function once its
+/// ABI is lowered: a return of the call's result, or of nothing, follows
+/// it at once. An `i128` returned in a vector register comes back through
+/// a return area the call reads after it, and a register result returns
+/// through the caller's own return area only when the call is handed that
+/// very area and fills the same registers; any other leaves a copy behind
+/// the call. psABI §3.2.3, "Returning of Values"; Microsoft Learn, "x64
+/// calling convention", "Return values".
+pub(super) fn tail_call_kept(
+    body: &Body<'_>,
+    own: &SignaturePlan<'_>,
+    plan: &SignaturePlan<'_>,
+    args: &[Value],
+) -> bool {
+    match plan.result {
+        | ResultPlan::Scalar | ResultPlan::Memory(_) | ResultPlan::Ignore(_) => true,
+        | ResultPlan::VectorI128 => false,
+        | ResultPlan::Registers { registers, .. } => {
+            let own_area = body
+                .entry_block()
+                .and_then(|entry| body.block_params(entry).first().copied());
+            matches!(own.result, ResultPlan::Registers { registers: mine, .. } if mine == registers)
+                && args.first().copied() == own_area
+        },
     }
 }
 

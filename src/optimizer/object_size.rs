@@ -473,7 +473,7 @@ fn allocation(draft: &Draft<'_, '_>, objects: Objects<'_, '_>, inst: Inst) -> Ob
             }
         },
         | InstData::DynAlloca { size, .. } => bytes(size),
-        | InstData::Call { func, args } => {
+        | InstData::Call { func, args, .. } => {
             let function = module.function(func);
             if !objects.library || function.body.is_some() || function.linkage != Linkage::External
             {

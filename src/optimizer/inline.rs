@@ -24,6 +24,7 @@ use crate::{
         Module,
         Opcode,
         StackSlot,
+        TailCall,
         Type,
         Value,
         VariablePlace,
@@ -407,6 +408,12 @@ fn remap_inst(mut data: InstData, map: &impl Fn(Value) -> Value, slots: &[StackS
         | InstData::IsConstant { arg } => *arg = map(*arg),
         | InstData::Load { addr, .. } => *addr = map(*addr),
         | InstData::StackAddr { slot } => *slot = slots[slot.index()],
+        // A copied call no longer ends the function its `return` ends, which
+        // becomes a jump to the call site's continuation: it is an ordinary
+        // call, as LLVM's inliner makes the `musttail` calls it copies
+        // into a call site that is not one.
+        | InstData::Call { tail, .. } | InstData::CallIndirect { tail, .. } =>
+            *tail = TailCall::None,
         // Constants and calls get owned pool data in expand; symbol ids are
         // module-wide.
         | _ => {},

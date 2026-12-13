@@ -375,6 +375,10 @@ pub(crate) enum SemanticErrorKind {
     /// are the diagnostic's name.
     /// C23: §6.7.13.6p1, p. 146; PDF p. 159.
     FallthroughPlacement,
+    /// A `musttail` attribute Clang rejects, or a call it cannot make a
+    /// tail call; the words are the diagnostic's name.
+    /// Clang extension: Clang Attributes Reference, `musttail`.
+    MustTail,
     /// The words are the diagnostic's name.
     /// C99: §6.7.8p21, p. 127; PDF p. 139.
     MissingFieldInitializer,
@@ -1645,6 +1649,7 @@ impl SemanticErrorKind {
             | Self::ReturnFlow(_) => "control can reach this point",
             | Self::Fallthrough(crate::configuration::DiagnosticGroup::FallthroughPlacement)
             | Self::FallthroughPlacement => "no case label follows",
+            | Self::MustTail => "this call must reuse the caller's frame",
             | Self::Fallthrough(_) => "control can fall through here",
             | Self::MissingFieldInitializer => "later members are left zero",
             | Self::Format(group, _) => {
@@ -2590,6 +2595,11 @@ impl SemanticErrorKind {
                 "misplaced fallthrough statement",
                 "C23 §6.7.13.6p1: the next block item after a fallthrough declaration shall be \
                  a case label or default label of the enclosing switch statement",
+            ),
+            | Self::MustTail => (
+                "impossible tail call",
+                "Clang: a 'musttail' attribute applies to a return of a call whose callee has the \
+                 caller's signature, so that the call can reuse the caller's frame",
             ),
             | Self::Fallthrough(_) => (
                 "implicit fallthrough",
@@ -3640,6 +3650,7 @@ impl SemanticErrorKind {
             // the statement's, and `handleFallThroughAttr` the attribute's.
             | Self::Fallthrough(_)
             | Self::FallthroughPlacement
+            | Self::MustTail
             | Self::SwitchCases(_)
             | Self::DeprecatedNonPrototype
             // `DoEmitAvailabilityWarning` names the use's place alone, as
@@ -4301,6 +4312,7 @@ impl ToDiagnostic for SemanticError {
                 | SemanticErrorKind::ReturnFlow(_)
                 | SemanticErrorKind::Fallthrough(_)
                 | SemanticErrorKind::FallthroughPlacement
+                | SemanticErrorKind::MustTail
                 | SemanticErrorKind::TargetAttribute(_)
                 | SemanticErrorKind::InvalidTargetAttribute
                 | SemanticErrorKind::Hardbool(HardboolFault::Values | HardboolFault::Incompatible)

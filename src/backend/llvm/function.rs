@@ -961,7 +961,7 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
                 }
                 call
             },
-            | InstData::Call { func, args } => {
+            | InstData::Call { func, args, .. } => {
                 let call = self.call(
                     inst,
                     self.emitter.functions[func.index()],
@@ -976,7 +976,7 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
                 }
                 call
             },
-            | InstData::CallIndirect { sig, args } => {
+            | InstData::CallIndirect { sig, args, .. } => {
                 let (&callee, args) = self
                     .body
                     .value_list(args)

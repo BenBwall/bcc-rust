@@ -543,3 +543,64 @@ fn inline_slot_definition_reports_its_position() {
         "2:9: expected a definition at the start of a line, found `slot0`"
     );
 }
+
+#[test]
+fn tail_call_markers_round_trip_and_require_a_following_return() {
+    let text = "\
+function @g(i32) -> i32 external
+
+function @f(i32) -> i32 external {
+block0(v0: i32):
+    v1 = tail call @g(v0)
+    return v1
+}
+
+function @h(ptr, i32) -> i32 external {
+block0(v0: ptr, v1: i32):
+    v2 = musttail call_indirect v0(v1) : (i32) -> i32
+    return v2
+}
+
+function @v(i32) external {
+block0(v0: i32):
+    v1 = tail call @g(v0)
+    return
+}
+";
+    let arena = Bump::new();
+    let module = parse_module(&arena, text).unwrap();
+    assert_eq!(verify(&module, Profile::PreAbi), Vec::<String>::new());
+    assert_round_trip(&module.to_string());
+    assert!(
+        module
+            .to_string()
+            .contains("v2 = musttail call_indirect v0(v1)")
+    );
+    // A `musttail` call's return gives back exactly its result; a marked
+    // call that anything but a return follows is not in tail position.
+    for (body, function) in [
+        ("    v1 = musttail call @g(v0)\n    return\n", "@v"),
+        (
+            "    v1 = tail call @g(v0)\n    v2 = iconst.i32 0\n    return\n",
+            "@v",
+        ),
+    ] {
+        let text = format!(
+            "function @g(i32) -> i32 external\n\nfunction @v(i32) external {{\nblock0(v0: \
+             i32):\n{body}}}\n"
+        );
+        let module = parse_module(&arena, &text).unwrap();
+        let errors = verify(&module, Profile::PreAbi);
+        assert_eq!(
+            errors,
+            [format!(
+                "{function}, inst0: a tail call must be followed at once by a return of its \
+                 result or of nothing"
+            )],
+            "{text}"
+        );
+    }
+    // Only a call takes a marker.
+    let text = "function @f() external {\nblock0:\n    tail return\n}\n";
+    assert!(parse_module(&arena, text).is_err());
+}

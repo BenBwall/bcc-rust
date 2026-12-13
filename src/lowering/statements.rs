@@ -890,6 +890,9 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         statement: &'tu Statement<'tu>,
     ) -> Result<(), LoweringError> {
         let item = self.pop();
+        if let Some(call) = self.musttail.take() {
+            return self.musttail_return(statement, call);
+        }
         let source = self.record.syntax.source_vectors;
         let value = match self.repr(self.result, source)? {
             | Repr::Void => None,
@@ -943,6 +946,49 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         _ = self.cleanup_jump(statement)?;
         self.draft
             .terminate_and_continue_dead(Terminator::Return(value));
+        Ok(())
+    }
+
+    /// The `return` of a call a `musttail` attribute marks: the call ends
+    /// the function, returning what it returns. Its structure, complex or
+    /// wide result went straight to this function's own result object
+    /// ([`Self::musttail_result_object`]), so nothing is copied, and no
+    /// variable length array's storage is released, since the frame goes
+    /// with the call, as in Clang. A `cleanup` attribute's function would
+    /// have to run after the call, which Clang refuses.
+    /// Clang extension: Clang Attributes Reference, `musttail`.
+    fn musttail_return(
+        &mut self,
+        statement: &'tu Statement<'tu>,
+        (block, call, result): (Block, usize, Option<Value>),
+    ) -> Result<(), LoweringError> {
+        let source = statement.source_vectors;
+        let facts = self
+            .unit
+            .sema
+            .control
+            .statement(statement)
+            .and_then(|s| s.jump)
+            .map(|id| self.unit.sema.control.jumps[id.0])
+            .ok_or_else(|| LoweringError::missing("jump control facts are not retained", source))?;
+        if self.transition_calls_cleanup(facts.transition) {
+            return Err(LoweringError {
+                kind:   super::LoweringErrorKind::MustTailCleanup,
+                source: Some(source),
+            });
+        }
+        if block != self.draft.current() {
+            return Err(LoweringError::missing(
+                "a musttail call is not in the block of its return",
+                source,
+            ));
+        }
+        let value = match self.repr(self.result, source)? {
+            | Repr::Void | Repr::Complex { .. } | Repr::Aggregate => None,
+            | Repr::Int { .. } if types::limb_argument(&self.unit.sema.types, self.result) => None,
+            | _ => result,
+        };
+        self.draft.end_with_musttail(call, value);
         Ok(())
     }
 
@@ -1288,6 +1334,7 @@ impl<'u, 'a, 'tu, 'ir, 's> FunctionLowerer<'u, 'a, 'tu, 'ir, 's> {
             bounds: ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, scratch),
             vla_tokens: ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, scratch),
             indirect: None,
+            musttail: None,
             pack: None,
             chain_in: None,
             chain_record: None,

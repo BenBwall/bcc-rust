@@ -265,12 +265,12 @@ impl Checker<'_, '_> {
             } => Err(Construct::Opcode(opcode)),
             | InstData::Load { ty: Type::I1, .. } | InstData::Store { ty: Type::I1, .. } =>
                 Err(Construct::Type(Type::I1)),
-            | InstData::Call { func, args } => {
+            | InstData::Call { func, args, .. } => {
                 let signature = self.module.function_signature(func);
                 self.signature(signature)?;
                 self.variadic_arguments(body, signature, body.value_list(args))
             },
-            | InstData::CallIndirect { sig, args } => {
+            | InstData::CallIndirect { sig, args, .. } => {
                 let signature = self.module.signature(sig);
                 self.signature(signature)?;
                 let values = body.value_list(args);

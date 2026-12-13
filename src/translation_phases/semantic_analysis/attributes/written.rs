@@ -149,6 +149,67 @@ pub(in crate::translation_phases::semantic_analysis) struct FallthroughForm {
     pub(in crate::translation_phases::semantic_analysis) standard:    bool,
 }
 
+/// How `specifier` writes the `musttail` attribute, if it does, in a
+/// spelling the compiler knows: Clang's GNU `musttail` and
+/// `[[clang::musttail]]`. GCC 14 knows no `musttail` (GCC 15 added it): it
+/// ignores `[[gnu::musttail]]` with a warning and rejects the GNU spelling
+/// before a `return`, so under its identity no spelling requires a tail
+/// call.
+/// Clang extension: Clang Attributes Reference, `musttail`.
+pub(in crate::translation_phases::semantic_analysis) fn musttail_form(
+    specifier: &AttributeSpecifier<'_>,
+    context: &Context<'_>,
+) -> Option<MustTailForm> {
+    let configuration = context.configuration;
+    if configuration.compiler_identity() == crate::configuration::CompilerIdentity::Gcc {
+        return None;
+    }
+    written(specifier, context)
+        .find(|attribute| {
+            attribute.name.trim_matches('_') == "musttail"
+                && super::catalog::rule(
+                    specifier.syntax,
+                    attribute.namespace,
+                    attribute.name,
+                    configuration,
+                )
+                .is_some()
+        })
+        .map(|attribute| MustTailForm {
+            // A scoped name begins at its scope, three tokens back.
+            start:     attribute
+                .namespace
+                .and_then(|_| specifier.tokens.get(attribute.index.checked_sub(3)?))
+                .map_or(attribute.source, |scope| scope.source_vectors),
+            arguments: attribute.arguments.is_some_and(|tokens| !tokens.is_empty()),
+            scoped:    attribute.namespace.is_some(),
+        })
+}
+
+/// The `musttail` attribute as one attribute list writes it.
+#[derive(Clone, Copy)]
+pub(in crate::translation_phases::semantic_analysis) struct MustTailForm {
+    /// Where it begins: its scope, or its name; Clang's diagnostics about
+    /// it point there.
+    pub(in crate::translation_phases::semantic_analysis) start:     SourceVectors,
+    /// It has arguments, which it takes none of.
+    pub(in crate::translation_phases::semantic_analysis) arguments: bool,
+    /// It is `clang::musttail`.
+    pub(in crate::translation_phases::semantic_analysis) scoped:    bool,
+}
+
+impl MustTailForm {
+    /// The attribute as Clang names it in a diagnostic: `clang::musttail`
+    /// or `musttail`, underscores dropped.
+    pub(in crate::translation_phases::semantic_analysis) const fn spelling(self) -> &'static str {
+        if self.scoped {
+            "clang::musttail"
+        } else {
+            "musttail"
+        }
+    }
+}
+
 /// Every attribute of `specifier`, in source order.
 pub(super) fn written<'a>(
     specifier: &'a AttributeSpecifier<'_>,

@@ -394,6 +394,7 @@ pub(crate) fn analyze<'tu>(
         wide_integers: analyzer.wide.into_values(),
         named_constants: analyzer.named_constants,
         union_cast_members: analyzer.union_cast_members,
+        musttail_calls: analyzer.musttail_calls,
         errors: analyzer.error_diagnostics,
     };
     result.entities = EntityFacts::retain(
@@ -2575,6 +2576,9 @@ struct Analyzer<'a, 'tu, 's> {
     /// The member a cast to a union type initializes, by the cast's
     /// identity.
     union_cast_members:       ArenaMap<'tu, usize, u32>,
+    /// The calls a `musttail` attribute requires to be tail calls, by the
+    /// call expression's identity.
+    musttail_calls:           ArenaMap<'tu, usize, ()>,
     /// The `constexpr` declarations and compound literals being analyzed,
     /// inside which GCC rejects declaring a tag.
     underspecified:           u32,
