@@ -1,0 +1,35 @@
+sema-attribute-parents-options-gcc.c: In function 'a':
+sema-attribute-parents-options-gcc.c:6:16: warning: ignoring return value of 'f', declared with attribute 'nodiscard' [-Wunused-result]
+    6 | void a(void) { f(); }
+      |                ^~~
+sema-attribute-parents-options-gcc.c:2:19: note: declared here
+    2 | [[nodiscard]] int f(void);
+      |                   ^
+sema-attribute-parents-options-gcc.c: In function 'b':
+sema-attribute-parents-options-gcc.c:10:16: warning: ignoring return value of 'f', declared with attribute 'nodiscard' [-Wunused-result]
+   10 | void b(void) { f(); }
+      |                ^~~
+sema-attribute-parents-options-gcc.c:2:19: note: declared here
+    2 | [[nodiscard]] int f(void);
+      |                   ^
+sema-attribute-parents-options-gcc.c: In function 'c':
+sema-attribute-parents-options-gcc.c:14:1: warning: 'old' is deprecated [-Wdeprecated-declarations]
+   14 | int c(void) { return old(); }
+      | ^~~
+sema-attribute-parents-options-gcc.c:3:5: note: declared here
+    3 | int old(void) __attribute__((deprecated));
+      |     ^~~
+sema-attribute-parents-options-gcc.c: In function 'd':
+sema-attribute-parents-options-gcc.c:16:16: warning: ignoring return value of 'f', declared with attribute 'nodiscard' [-Wunused-result]
+   16 | void d(void) { f(); }
+      |                ^~~
+sema-attribute-parents-options-gcc.c:2:19: note: declared here
+    2 | [[nodiscard]] int f(void);
+      |                   ^
+sema-attribute-parents-options-gcc.c: In function 'e':
+sema-attribute-parents-options-gcc.c:17:1: warning: 'old' is deprecated [-Wdeprecated-declarations]
+   17 | int e(void) { return old(); }
+      | ^~~
+sema-attribute-parents-options-gcc.c:3:5: note: declared here
+    3 | int old(void) __attribute__((deprecated));
+      |     ^~~

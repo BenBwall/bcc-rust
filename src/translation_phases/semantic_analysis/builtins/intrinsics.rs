@@ -221,6 +221,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                         valid = false;
                         break;
                     }
+                    self.check_offsetof_availability(id, name);
                     // GNU: a member after one of variable size is at a
                     // run-time offset.
                     if self.types.tags[id]

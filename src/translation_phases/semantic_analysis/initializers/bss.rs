@@ -126,6 +126,7 @@ pub(in crate::translation_phases::semantic_analysis) fn check<'tu>(
             parameter: None,
             related: super::super::RelatedNotes::default(),
             fix_it: None,
+            function_anchor: crate::translation_phases::SourceVectors::default(),
         })]);
     }
 }

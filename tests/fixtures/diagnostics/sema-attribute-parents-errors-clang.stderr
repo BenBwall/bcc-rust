@@ -1,0 +1,10 @@
+sema-attribute-parents-errors-clang.c:16:16: warning: ignoring return value of function declared with 'nodiscard' attribute [-Wunused-result]
+   16 | void d(void) { f(); }
+      |                ^~~
+sema-attribute-parents-errors-clang.c:17:22: warning: 'old' is deprecated [-Wdeprecated-declarations]
+   17 | int e(void) { return old(); }
+      |                      ^
+sema-attribute-parents-errors-clang.c:3:30: note: 'old' has been explicitly marked deprecated here
+    3 | int old(void) __attribute__((deprecated));
+      |                              ^
+2 warnings generated.

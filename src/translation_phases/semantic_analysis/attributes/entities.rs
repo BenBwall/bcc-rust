@@ -148,9 +148,24 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             }
             // GCC reads a `target` on a redeclaration after the definition
             // for the whole function.
+            // Clang takes a standard spelling of the use diagnostics'
+            // attributes after the definition (`checkNewAttributesAfterDef`).
+            let marks_use = matches!(
+                attribute.name,
+                "deprecated" | "unavailable" | "nodiscard" | "warn_unused_result"
+            );
+            let late_standard = marks_use
+                && specifier.syntax
+                    == crate::translation_phases::parsing::AttributeSyntax::Standard
+                && !self.gcc_identity();
             let ignored = follows_definition(rule, attribute.name)
                 && !(rule == Rule::Target && self.gcc_identity())
+                && !late_standard
                 && self.ignored_after_definition(linked, attribute.name, attribute.source);
+            // GCC marks the entity anyway; Clang's mark is gone.
+            if ignored && marks_use && !self.gcc_identity() {
+                self.availability_ignored(specifier, attribute.index);
+            }
             // Clang's warning says what it means: it ignored the attribute.
             if self.unused.tracking
                 && (!ignored
@@ -1117,6 +1132,17 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 .cleanup_sizes
                 .insert(binding, value);
         }
+        // Clang asks about the function's use as it resolves it; GCC does
+        // not.
+        if self.context.configuration.compiler_identity().rules() == RuleSet::Clang {
+            self.check_identifier_availability(
+                entry.binding,
+                crate::translation_phases::parsing::syntax::Identifier {
+                    name:           identifier.contents,
+                    source_vectors: identifier.source_vectors,
+                },
+            );
+        }
         if let Some(contract) = self.function_extensions.function(entry.binding) {
             if let Some(message) = contract.unavailable {
                 self.call_attribute_diagnostic(identifier.source_vectors, message, false);
@@ -1866,6 +1892,11 @@ pub(in crate::translation_phases::semantic_analysis) struct AttributeState<'tu, 
     /// nonnull from then on (`RecordModifiableNonNullParam` in
     /// `SemaExpr.cpp`, `FunctionScopeInfo::ModifiedNonNullParams`).
     pub(super) modified_parameters: ArenaSet<'s, usize>,
+    /// The `deprecated` and `unavailable` attributes (`availability.rs`).
+    pub(in crate::translation_phases::semantic_analysis) availability:
+        super::availability::AvailabilityState<'s>,
+    /// The `nodiscard` and `warn_unused_result` attributes (`discard.rs`).
+    pub(super) discard: super::discard::DiscardState<'s>,
 }
 
 /// What holds a function pointer's `format` attribute: a linked object's
@@ -1912,6 +1943,8 @@ impl<'tu, 's> AttributeState<'tu, 's> {
             parameter_nonnull:   None,
             own_nonnull:         ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             modified_parameters: ArenaSet::with_hasher_in(FxBuildHasher, scratch),
+            availability:        super::availability::AvailabilityState::new(scratch),
+            discard:             super::discard::DiscardState::new(scratch),
         }
     }
 

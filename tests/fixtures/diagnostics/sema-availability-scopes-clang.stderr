@@ -1,0 +1,19 @@
+sema-availability-scopes-clang.c:5:46: warning: 'f' is deprecated [-Wdeprecated-declarations]
+    5 |   { int f(void) __attribute__((deprecated)); f(); }
+      |                                              ^
+sema-availability-scopes-clang.c:5:32: note: 'f' has been explicitly marked deprecated here
+    5 |   { int f(void) __attribute__((deprecated)); f(); }
+      |                                ^
+sema-availability-scopes-clang.c:15:22: warning: 'A' is deprecated [-Wdeprecated-declarations]
+   15 | int n(void) { return A + W0; }
+      |                      ^
+sema-availability-scopes-clang.c:13:21: note: 'E' has been explicitly marked deprecated here
+   13 | enum __attribute__((deprecated)) E { A = sizeof(old()), B };
+      |                     ^
+sema-availability-scopes-clang.c:15:26: warning: 'W0' is deprecated: whole [-Wdeprecated-declarations]
+   15 | int n(void) { return A + W0; }
+      |                          ^
+sema-availability-scopes-clang.c:14:21: note: 'W' has been explicitly marked deprecated here
+   14 | enum __attribute__((deprecated("whole"))) W { W0 };
+      |                     ^
+3 warnings generated.

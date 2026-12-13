@@ -82,7 +82,10 @@ pub(super) const UNIMPLEMENTED: &[(&str, &str)] = &[
         "__builtin_object_size does not read it",
     ),
     ("warn_if_not_aligned", "no -Wif-not-aligned diagnostic"),
-    ("warn_unused_result", "no -Wunused-result diagnostic"),
+    (
+        "warn_unused_result",
+        "GCC's middle end reports it when compiling; not modeled",
+    ),
     (
         "zero_call_used_regs",
         "call-used registers are not zeroed on return",
@@ -120,7 +123,7 @@ pub(super) const ACCEPTED: &[(&str, &str)] = &[
     ),
     (
         "deprecated",
-        "standard; its diagnostic is recommended practice",
+        "-Wdeprecated-declarations at each use (`attributes/availability.rs`)",
     ),
     ("externally_visible", "only -fwhole-program and LTO read it"),
     (
@@ -149,7 +152,7 @@ pub(super) const ACCEPTED: &[(&str, &str)] = &[
     ("noclone", "bcc clones no functions"),
     (
         "nodiscard",
-        "standard; its diagnostic is recommended practice",
+        "-Wunused-result for a discarded call (`attributes/discard.rs`)",
     ),
     ("noplt", "a call-sequence hint; the PLT call stays correct"),
     (
@@ -168,7 +171,7 @@ pub(super) const ACCEPTED: &[(&str, &str)] = &[
     ),
     (
         "unavailable",
-        "an error at each use (`attributes/functions.rs`)",
+        "an error at each use (`attributes/availability.rs`)",
     ),
     ("uninitialized", "bcc has no -ftrivial-auto-var-init"),
     ("unused", "silences -Wunused (`unused.rs`)"),

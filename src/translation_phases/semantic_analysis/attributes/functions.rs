@@ -271,6 +271,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 }
             }
         }
+        // Only an overload's is a contract, checked once the call chooses it;
+        // a use of any other unavailable function is an error wherever it
+        // is (`availability.rs`).
+        if !overloadable {
+            unavailable = None;
+        }
         if !overloadable && sizes.is_empty() && predicates.is_empty() && unavailable.is_none() {
             return None;
         }

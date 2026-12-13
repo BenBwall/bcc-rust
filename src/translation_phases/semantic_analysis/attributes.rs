@@ -22,6 +22,10 @@
 //! - `written.rs` splits a specifier into attribute entries;
 //! - `catalog.rs` gives every known name its rule;
 //! - `entities.rs` applies entity attributes and finalizes them;
+//! - `availability.rs` reports uses of `deprecated` and `unavailable`
+//!   declarations;
+//! - `discard.rs` reports discarded calls to `nodiscard` and
+//!   `warn_unused_result` functions;
 //! - `nonnull.rs` keeps GNU `nonnull` as GCC and Clang read it, and checks the
 //!   arguments of calls against it;
 //! - `function_target.rs` reads x86 `target` as GCC and Clang do;
@@ -46,8 +50,10 @@
 
 mod abi_names;
 mod abi_types;
+mod availability;
 mod call_diagnostics;
 mod catalog;
+mod discard;
 mod dll;
 mod entities;
 mod formats;
@@ -67,6 +73,10 @@ mod transparent;
 mod written;
 mod written_types;
 
+pub(super) use availability::{
+    AvailabilityWork,
+    Level as AvailabilityLevel,
+};
 pub(crate) use catalog::{
     clang_attribute_version,
     gcc_attribute_version,
@@ -124,6 +134,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             Target::WindowsGnu | Target::WindowsMsvc
         );
         for attribute in self.written_attributes(specifier) {
+            self.note_marking_attribute(specifier, attribute.name);
             let Some(rule) = catalog::rule(
                 specifier.syntax,
                 attribute.namespace,
@@ -364,6 +375,20 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
         if let (Subject::Function { binding, .. }, Some(declarator)) = (subject, declarator) {
             self.keep_parameter_nonnull(binding, declarator);
+        }
+        let defines = matches!(
+            subject,
+            Subject::Function {
+                definition: true,
+                ..
+            } | Subject::Object {
+                definition: true,
+                ..
+            }
+        );
+        self.subject_availability(subject, specifiers, declarator, defines);
+        if let Subject::Function { binding, .. } = subject {
+            self.function_discard(binding, specifiers, declarator, defines);
         }
     }
 

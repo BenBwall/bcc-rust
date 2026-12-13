@@ -80,6 +80,10 @@ impl Renderer {
     /// note (`note`) gets GCC's include stack but no function line, since
     /// GCC names the function being compiled when the note was given, and
     /// none of Clang's, which a note only resets.
+    ///
+    /// GCC names the function at `function` when it is given: a place in
+    /// the function it was compiling when it reported a diagnostic placed
+    /// before the function's name.
     pub(super) fn write_context_lines(
         &self,
         out: &mut ArenaString<'_>,
@@ -87,6 +91,7 @@ impl Renderer {
         (vector, segment): (&SourceVector, Option<u32>),
         stack: Option<u32>,
         note: bool,
+        function: Option<(u32, u32)>,
     ) {
         let (Some(segment), Some(stack)) = (segment, stack) else {
             return;
@@ -127,7 +132,7 @@ impl Renderer {
                 if !first {
                     out.push_str(":\n");
                 }
-                let function = map.function_at((segment, vector.index));
+                let function = map.function_at(function.unwrap_or((segment, vector.index)));
                 if !note && function != state.function {
                     state.function = function;
                     let name =

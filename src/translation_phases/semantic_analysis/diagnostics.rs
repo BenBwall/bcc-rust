@@ -237,6 +237,7 @@ impl Analyzer<'_, '_, '_> {
                 parameter,
                 related,
                 fix_it: self.conversion_fix_it,
+                function_anchor: self.function_anchor,
             }),
         );
     }
@@ -273,8 +274,10 @@ impl Analyzer<'_, '_, '_> {
         name: Option<StringCacheId>,
         settings_at: SourceVectors,
     ) {
+        // `-Wsystem-headers` asks for them there too.
         if self.context.configuration.compiler_identity()
             != crate::configuration::CompilerIdentity::Gcc
+            || self.context.configuration.system_header_warnings()
             || !self.context.spelled_in_system_header(source_vectors)
         {
             self.group_diagnostic_read_at(group, kind, source_vectors, name, None, settings_at);
@@ -332,6 +335,7 @@ impl Analyzer<'_, '_, '_> {
             parameter: None,
             related: self.related_notes,
             fix_it: None,
+            function_anchor: self.function_anchor,
         };
         self.context
             .classified_error(site, TranslationError::Semantic(error));
@@ -367,6 +371,7 @@ impl Analyzer<'_, '_, '_> {
             parameter: None,
             related: super::RelatedNotes::default(),
             fix_it: None,
+            function_anchor: SourceVectors::default(),
         };
         self.context
             .classified_error(at, TranslationError::Semantic(error));
@@ -403,6 +408,7 @@ impl Analyzer<'_, '_, '_> {
                 parameter: self.argument_parameter_note(kind),
                 related: super::RelatedNotes::default(),
                 fix_it: None,
+                function_anchor: SourceVectors::default(),
             };
             let severity = crate::translation_phases::GetSeverity::severity(&error);
             let hard = usize::from(severity == crate::translation_phases::ErrorSeverity::Error);
@@ -507,6 +513,7 @@ impl Analyzer<'_, '_, '_> {
                         parameter: None,
                         related: super::RelatedNotes::default(),
                         fix_it: None,
+                        function_anchor: SourceVectors::default(),
                     })
                 },
             );

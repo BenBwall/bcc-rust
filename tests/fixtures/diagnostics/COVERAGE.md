@@ -1,5 +1,49 @@
 # Diagnostic golden corpus
 
+Deprecated, unavailable and discarded declarations (2026-12-12):
+`sema-deprecated-gcc` and `-clang` pin `-Wdeprecated-declarations` for
+functions, objects, typedefs, tags, members and enumerators in the GNU, C23
+and `gnu::` spellings, with and without a message: each compiler's place (the
+name in Clang; GCC's `input_location`, the first token of the line its lexer
+read last or a tag's name after it), its note, the uses each leaves out (in a
+deprecated declaration, its initializer and a deprecated function's body for
+Clang, in a declaration whose specifiers or trailing attributes say
+`deprecated` for GCC), `sizeof`, `typeof` and `_Generic`, a declaration that
+adds the attribute later or leaves it out, and the typedefs and tags in
+specifiers, parameters, members and type names, once per declaration in Clang
+and once per declarator in GCC. `sema-unavailable-*` pins the errors, which an
+unavailable declaration also keeps a deprecated use quiet in under Clang's
+rules. `sema-nodiscard-*` pins `nodiscard` and `warn_unused_result` on
+functions and returned tags: Clang's words and places for calls, casts,
+commas, `*`, `&`, a pointer, a macro, `for` clauses, statement expressions
+and code that does not run, and GCC's front-end warning (`nodiscard` alone;
+GCC's `warn_unused_result` warning comes from its middle end and is not
+modeled). `sema-attribute-options-*` pins `#pragma GCC diagnostic` regions
+and a system header's declarations and macros (`system-headers/attribute-macros.h`),
+and `sema-attribute-flags-*` `-Werror=deprecated-declarations` and
+`-Wno-unused-value`, which holds `-Wunused-result` in Clang alone.
+`sema-switch-bool-gcc` and `-clang` pin `-Wswitch-bool`: GCC's for a `case`
+outside `0` and `1` or both with a `default`, after the `switch`'s other
+warnings, Clang's for every boolean condition. The twelve match GCC 14.2 and
+Clang 23.1.5 byte for byte (checked 2026-12-12). `sema-switch-gcc` gains
+GCC's `-Wswitch-bool` on line 20, which GCC reports without quoting the
+source again after its `-Wswitch-default` there; bcc still reports
+`-Wswitch-default` at its place, before the `case`, so it quotes it.
+The review round of 2026-12-13 added `sema-availability-scopes-*` (a block's
+own declaration, a later file-scope declaration, a marked enumeration's
+body and enumerators, a marked record's bit-field width),
+`sema-availability-late-clang` (attributes after the definition, Clang's
+placement warning with its points), `sema-availability-arguments-*` (a
+message that is not a string, a tab and `café` in one),
+`sema-attribute-parents*` (`-Wunused`, `-Wall` and `-Wdeprecated` in pragmas
+and options, `-Werror` and `-Wno-error=` of the parents),
+`sema-nodiscard-select-*` (selections, a constant condition, commas where
+nothing or only something runs, `void` functions) and
+`sema-switch-bool-forms-*` and `sema-switch-bool-hardbool-gcc` (casts,
+`__extension__`, selections, logical operators GCC does not fold, wide `case`
+values under `-Wno-overflow`, hardbool), each matching its compiler byte for
+byte.
+
 `-Wimplicit-fallthrough` (2026-12-07): a `case` or `default` label the code
 before it can fall into, as each compiler finds it. `sema-fallthrough-gcc` and
 `sema-fallthrough-clang` pin the forms of an `if`, a conditional operator,

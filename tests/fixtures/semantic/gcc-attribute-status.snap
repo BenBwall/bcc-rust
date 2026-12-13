@@ -19,7 +19,7 @@ common | 1 | 1 | Common(true)
 const | 1 | 1 | accepted: kept for Clang's purity rules (`attributes/entities.rs`); a promise
 constructor | 1 | 1 | Constructor
 copy | 1 | 0 | Ignored
-deprecated | 202311 | 202311 | accepted: standard; its diagnostic is recommended practice
+deprecated | 202311 | 202311 | accepted: -Wdeprecated-declarations at each use (`attributes/availability.rs`)
 designated_init | 1 | 0 | not implemented: no -Wdesignated-init diagnostic
 destructor | 1 | 1 | Destructor
 error | 1 | 1 | CallDiagnostic
@@ -73,7 +73,7 @@ nocf_check | 1 | 0 | not implemented: -fcf-protection does not read it
 noclone | 1 | 1 | accepted: bcc clones no functions
 nocommon | 1 | 1 | Common(false)
 nodirect_extern_access | 1 | 0 | unknown to bcc
-nodiscard | 202311 | 202311 | accepted: standard; its diagnostic is recommended practice
+nodiscard | 202311 | 202311 | accepted: -Wunused-result for a discarded call (`attributes/discard.rs`)
 noinit | 1 | 0 | unknown to bcc
 noinline | 1 | 1 | NoInline
 noipa | 1 | 1 | NoInline
@@ -120,7 +120,7 @@ transaction_safe_dynamic | 1 | 0 | unknown to bcc
 transaction_unsafe | 1 | 0 | unknown to bcc
 transaction_wrap | 1 | 0 | unknown to bcc
 transparent_union | 1 | 1 | TransparentUnion
-unavailable | 1 | 1 | accepted: an error at each use (`attributes/functions.rs`)
+unavailable | 1 | 1 | accepted: an error at each use (`attributes/availability.rs`)
 uninitialized | 1 | 1 | accepted: bcc has no -ftrivial-auto-var-init
 unused | 1 | 1 | accepted: silences -Wunused (`unused.rs`)
 used | 1 | 1 | Used
@@ -130,7 +130,7 @@ visibility | 1 | 1 | Visibility
 volatile | 1 | 0 | unknown to bcc
 warn_if_not_aligned | 1 | 0 | not implemented: no -Wif-not-aligned diagnostic
 warn_unused | 1 | 1 | accepted: only C++ types differ
-warn_unused_result | 1 | 0 | not implemented: no -Wunused-result diagnostic
+warn_unused_result | 1 | 0 | not implemented: GCC's middle end reports it when compiling; not modeled
 warning | 1 | 1 | CallDiagnostic
 weak | 1 | 1 | Weak
 weakref | 1 | 1 | Weakref
