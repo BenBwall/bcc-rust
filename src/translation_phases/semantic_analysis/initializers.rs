@@ -617,10 +617,29 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                             continue;
                         }
                         // As in GCC and Clang, a designator may name a
-                        // flexible array member, but not an element inside
-                        // it, and only a brace-enclosed list or a string
-                        // literal initializes it there.
-                        if let Some((at, member, at_member)) = flexible_designator
+                        // flexible array member, and only a brace-enclosed
+                        // list or a string literal initializes it there.
+                        // Clang refuses a designator that leads further, into
+                        // an element of the member. GCC accepts one into a
+                        // static object's own member, at the outermost level
+                        // (`{ .b[2] = 'a' }`), which then extends the member
+                        // as an element of its own list would; elsewhere GCC
+                        // refuses it too ("in a nested context", "non-static
+                        // initialization").
+                        // GNU extension: GCC manual, "Arrays of Length Zero".
+                        // <https://gcc.gnu.org/onlinedocs/gcc/Zero-Length.html>
+                        if let Some((at, _, at_member)) = flexible_designator
+                            && designators.len() > at + 1
+                            && static_object
+                            && infer
+                            && at_member.parent.is_none()
+                            && at_member.container.index == ty.index
+                            && self.context.configuration.compiler_identity()
+                                == crate::configuration::CompilerIdentity::Gcc
+                        {
+                            filling = true;
+                            self.enter_flexible_array(true, false, element.source_vectors);
+                        } else if let Some((at, member, at_member)) = flexible_designator
                             && self.flexible_designation(designators, at, member, element)
                         {
                             work.push(next_task(

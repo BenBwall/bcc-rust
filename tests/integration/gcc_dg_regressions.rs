@@ -2175,6 +2175,68 @@ __attribute__((alloc_size(1))) int obj;
         }
     }
 
+    /// GCC lets a designator lead into the flexible array member of a
+    /// static object's own initializer, which extends the member; Clang
+    /// refuses it, as do both compilers for an automatic object or a member
+    /// of a member, and bcc's rules for each identity follow them.
+    #[test]
+    fn designators_reach_into_a_static_flexible_array_member() {
+        run_everywhere(
+            "gcc_dg_flexible_designators.c",
+            &[],
+            "1: 50 98 99 100 0\n2: 0 0 97\n3: 97 98 99\n4: 7 7 7 7\n5: 113 0\n6: 1 9\n7: 0 4\n",
+        );
+        let declaration = "struct T { int a; char b[]; };\n";
+        // The object holds the member's extent, as GCC sizes the symbol.
+        let sized = bcc(&[
+            "--compiler-identity=gcc",
+            "--target=x86_64-unknown-linux-gnu",
+            "-pedantic",
+            "--emit=ir",
+            "--input",
+            &format!("{declaration}struct T t = {{ 1, .b[5] = 1 }};\n"),
+        ]);
+        let stderr = text(&sized.stderr);
+        assert!(sized.status.success(), "{stderr}");
+        assert!(
+            stderr.contains("warning: 'flexible array initialization' is a GNU extension"),
+            "{stderr}"
+        );
+        assert!(
+            text(&sized.stdout).contains("global @t external size 10,"),
+            "{}",
+            text(&sized.stdout)
+        );
+        for (identity, source, message) in [
+            (
+                "--compiler-identity=clang",
+                "struct T t = { 1, .b[2] = 1 };",
+                "designator into flexible array member subobject",
+            ),
+            (
+                "--compiler-identity=gcc",
+                "void f (void) { struct T t = { 1, .b[2] = 1 }; (void) t; }",
+                "designator into flexible array member subobject",
+            ),
+            (
+                "--compiler-identity=gcc",
+                "struct U { int x; struct T t; } u = { 1, .t.b[2] = 1 };",
+                "designator into flexible array member subobject",
+            ),
+        ] {
+            let output = bcc(&[
+                identity,
+                "--target=x86_64-unknown-linux-gnu",
+                "--emit=ir",
+                "--input",
+                &format!("{declaration}{source}\n"),
+            ]);
+            let stderr = text(&output.stderr);
+            assert!(!output.status.success(), "{identity} {source}: {stderr}");
+            assert!(stderr.contains(message), "{identity} {source}: {stderr}");
+        }
+    }
+
     /// [`run_everywhere`] with bcc's optimizer only: the answers the
     /// program checks are those GCC gives when optimizing.
     fn run_optimized(fixture: &str, options: &[&str], expected: &str) {

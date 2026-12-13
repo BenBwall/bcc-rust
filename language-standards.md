@@ -4988,6 +4988,24 @@ level, and Clang and bcc at `-O2` through LLVM, where at `-O0` both call
 the runtime, whose last bit differs. GCC also folds a constant call in a
 static initializer, which Clang and bcc refuse as no constant.
 
+## A designator into a flexible array member (2026-12-13)
+
+GCC lets a designator lead into the flexible array member of a static
+object's own initializer; Clang refuses it. Probed with GCC 14.2 and Clang
+23.1.5, for `struct T { int a; char b[]; };`:
+
+| | GCC 14 | Clang 23 |
+| --- | --- | --- |
+| `struct T t = { .a = 1, .b[2] = 'a' };`, a range (`.b[0 ... 3] = 7`), elements after a string or list for the member (`.b = "abcd", .b[0] = '2'`) | accepted; `-Wpedantic` "initialization of a flexible array member"; the symbol's size covers the last element (`t` is 7 bytes) | "designator into flexible array member subobject" |
+| a string or list for the whole member after elements (`.b[4] = 'x', .b = "q"`) | accepted; it replaces them, extent included (6 bytes) | error |
+| a `static` local | accepted | error |
+| an automatic object | "non-static initialization of a flexible array member" | error |
+| the member of a nested structure (`.t.b[2] = 3`) | "initialization of flexible array member in a nested context" | error |
+
+`sizeof` stays the structure's in both. Under the GCC identity bcc accepts the
+rows GCC accepts, with bcc's `-pedantic` report of a flexible array
+initialization, and sizes the object as GCC does; under the Clang identity it keeps Clang's error.
+
 ## A string for a nested flexible array member (2026-12-07)
 
 GCC accepts a string literal as the initializer of a flexible array member
