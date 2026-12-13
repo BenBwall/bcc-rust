@@ -10,6 +10,11 @@
 // Usage, from this directory:
 //   cargo build --release --target wasm32-unknown-unknown
 //   node run.mjs target/wasm32-unknown-unknown/release/wasm_explorer_smoke.wasm
+//
+// The test needs that optimized build: its time limits and the nesting it
+// expects to fit the default 1 MiB stack are measured on it. An unoptimized
+// build is much slower and its frames are larger (`build.rs`
+// gives it an 8 MiB stack instead), so the test refuses it.
 import { closeSync, mkdtempSync, openSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -43,6 +48,13 @@ async function instantiate() {
   return { compile, outputs, compileWasm, memory };
 }
 const { compile, outputs, compileWasm } = await instantiate();
+
+if (!(await WebAssembly.instantiate(module)).exports.smoke_optimized()) {
+  console.error("run.mjs needs the optimized build of the smoke module " +
+    "(cargo build --release --target wasm32-unknown-unknown): this one is unoptimized, " +
+    "and its speed and frame sizes do not fit the limits the test checks");
+  process.exit(2);
+}
 
 // The explorer's WebAssembly back end, run in the browser's own engine: the
 // module it compiles for WASI runs under Node's WASI, its stdout captured.

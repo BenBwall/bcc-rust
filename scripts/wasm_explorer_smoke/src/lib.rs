@@ -43,6 +43,12 @@ pub unsafe extern "C" fn smoke_compile_wasm(source: *mut u8, length: usize, opti
     framed(&report)
 }
 
+/// Whether this module was built with optimization, which `run.mjs` needs.
+#[unsafe(no_mangle)]
+pub extern "C" fn smoke_optimized() -> u32 {
+    u32::from(!cfg!(debug_assertions))
+}
+
 /// Room for `length` bytes of source, which the host fills before calling
 /// [`smoke_compile`].
 #[unsafe(no_mangle)]
