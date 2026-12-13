@@ -234,12 +234,20 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 return self.invalid_expression(e, SemanticErrorKind::ExpectedModifiableLvalue);
             }
             self.note_parameter_write(operand.binding);
+            let complex = matches!(
+                self.types.nodes[self.types.non_atomic(ty).index],
+                TypeKind::Scalar(s) if s.complex()
+            );
             if !(self.real(ty)
+                || complex
                 || self
                     .pointer_target(ty)
                     .is_some_and(|t| self.pointer_arithmetic_target(t)))
             {
                 return self.invalid_expression(e, SemanticErrorKind::InvalidUnaryOperand);
+            }
+            if complex {
+                self.report_complex_step(e, ty);
             }
             if let Some(target) = self.pointer_target(ty) {
                 self.report_void_arithmetic(e, target);

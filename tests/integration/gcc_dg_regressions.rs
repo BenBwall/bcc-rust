@@ -2337,6 +2337,55 @@ __attribute__((alloc_size(1))) int obj;
         );
     }
 
+    /// `++` and `--` on a complex operand step its real part only, keeping
+    /// the sign of an imaginary zero; before C2y it is GCC's and Clang's
+    /// extension, which `-pedantic` reports in each one's words, and C2y
+    /// takes it.
+    #[test]
+    fn complex_operands_step_their_real_part() {
+        run_everywhere(
+            "gcc_dg_complex_steps.c",
+            &[],
+            "0 1 1 1\n-2 2 -1 2\n2.5 0\n6 0\n-1 4 2 3 16\n",
+        );
+        run_everywhere(
+            "gcc_dg_complex_steps.c",
+            &["-std=c2y"],
+            "0 1 1 1\n-2 2 -1 2\n2.5 0\n6 0\n-1 4 2 3 16\n",
+        );
+        let source = "_Complex float a;\nvoid f (void) { a++; }\n";
+        for (identity, standard, message) in [
+            (
+                "gcc",
+                "-std=c17",
+                Some("ISO C does not support '++' and '--' on complex types"),
+            ),
+            (
+                "clang",
+                "-std=c17",
+                Some("ISO C does not support '++'/'--' on complex integer type '_Complex float'"),
+            ),
+            ("gcc", "-std=c2y", None),
+            ("clang", "-std=c2y", None),
+        ] {
+            let output = bcc(&[
+                &format!("--compiler-identity={identity}"),
+                "--target=x86_64-unknown-linux-gnu",
+                standard,
+                "-pedantic",
+                "--emit=ir",
+                "--input",
+                source,
+            ]);
+            let stderr = text(&output.stderr);
+            assert!(output.status.success(), "{identity} {standard}: {stderr}");
+            match message {
+                | Some(message) => assert!(stderr.contains(message), "{identity}: {stderr}"),
+                | None => assert!(!stderr.contains("warning"), "{identity}: {stderr}"),
+            }
+        }
+    }
+
     /// [`run_everywhere`] with bcc's optimizer only: the answers the
     /// program checks are those GCC gives when optimizing.
     fn run_optimized(fixture: &str, options: &[&str], expected: &str) {

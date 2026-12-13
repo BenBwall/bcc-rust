@@ -81,7 +81,7 @@ feature matrix, is implemented through the batch pipeline. These limits remain:
   - The matrix cells bcc misses for another reason than `__extension__` are
     not checked (`-` in `tests/fixtures/extension_marks/matrix.tsv`): GCC
     refuses a flexible array member in a union or as a structure's only
-    member, where bcc warns; bcc refuses `++` on a complex object, a
+    member, where bcc warns; bcc refuses a
     `static` object in a `for` declaration and an array initialized from a
     compound literal inside an `__extension__` operand; and it lacks GCC's
     "struct has no named members", "dereferencing 'void *' pointer",
@@ -1153,6 +1153,17 @@ The C2y octal prefixes and delimited escapes are lexical; see
 declaration runs first, and a header without an expression tests its single
 object's value (an array's address), promoted for `switch`; an object whose
 value cannot be the condition is the ordinary condition error.
+
+`++` and `--` on a complex operand
+([N3259](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3259.pdf), which
+GCC 15 implements) add or subtract one in the real part and keep the
+imaginary part, the sign of a zero included, on every back end and under
+every identity. Before C2y it is a GNU extension both compilers take, which
+`-pedantic` reports in each one's words (GCC 14: "ISO C does not support
+'++' and '--' on complex types"; Clang: "ISO C does not support '++'/'--' on
+complex integer type '_Complex float'"); in C2y it is silent, as GCC 15 and
+Clang 23 are, under the GCC identity too, as for the other C2y features bcc
+takes there.
 
 Named `break` and `continue` (N3355) compile on every back end. Semantic
 analysis resolves the name to the enclosing iteration or `switch` statement a

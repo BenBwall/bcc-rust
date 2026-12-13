@@ -2467,6 +2467,47 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         if self.vector(item.ty).is_some() {
             return self.vector_step(item, increment, source);
         }
+        // A complex operand steps its real part; the imaginary part, the
+        // sign of a zero included, is kept, as GCC and Clang compute it.
+        // C2y: WG14 N3259; GNU extension: GCC manual, "Complex Numbers".
+        if let Repr::Complex { component } = self.repr(item.ty, source)? {
+            let [real, imaginary] = self.complex_parts(item, source)?;
+            let real = if component.is_float() {
+                let wide = component.half_format().map_or(component, |_| Type::F32);
+                let widened = if wide == component {
+                    real
+                } else {
+                    self.widen_half(real)
+                };
+                let bits = floats::from_integer(1, wide)
+                    .ok_or_else(|| LoweringError::missing("a floating type has no one", source))?;
+                let one = self.fconst(wide, bits);
+                let opcode = if increment {
+                    Opcode::Fadd
+                } else {
+                    Opcode::Fsub
+                };
+                let stepped = self.binary_inst(opcode, InstFlags::empty(), widened, one);
+                if wide == component {
+                    stepped
+                } else {
+                    self.convert(Opcode::Fptrunc, component, stepped)
+                }
+            } else {
+                // A complex integer's parts wrap, as GCC computes them.
+                let one = self.iconst(component, 1);
+                let opcode = if increment {
+                    Opcode::Iadd
+                } else {
+                    Opcode::Isub
+                };
+                self.binary_inst(opcode, InstFlags::empty(), real, one)
+            };
+            return Ok(Item {
+                operand: self.complex_pair([real, imaginary]),
+                ty:      item.ty,
+            });
+        }
         let value = self.value(item, source)?;
         let operand = match self.repr(item.ty, source)? {
             | Repr::Decimal { .. } =>
