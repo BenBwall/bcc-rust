@@ -937,3 +937,47 @@ block0(v0: i64):
         assert_eq!(answer(&text, &[-1]), bound, "mode {mode}:\n{text}");
     }
 }
+
+/// A static query of a pointer a loop moves forward from more than one
+/// past the end of its object: none is left only at an offset known
+/// exactly, so the most bytes of a range there are unknown.
+#[test]
+fn a_range_past_the_end_leaves_the_most_unknown() {
+    let source = |mode: u8| {
+        format!(
+            "\
+function @f(i64) -> i64 external {{
+    slot0 = stack_slot 16, align 8
+block0(v0: i64):
+    v1 = stack_addr slot0
+    v2 = iconst.i64 20
+    v3 = ptr_add inbounds v1, v2
+    v4 = iconst.i64 0
+    jump block1(v3, v4)
+block1(v5: ptr, v6: i64):
+    v7 = icmp.i64 slt v6, v0
+    brif v7, block2, block3
+block2:
+    v8 = iconst.i64 1
+    v9 = ptr_add inbounds v5, v8
+    v10 = iadd.i64 v6, v8
+    jump block1(v9, v10)
+block3:
+    v11 = object_size.i64 v5, {mode}
+    return v11
+}}
+"
+        )
+    };
+    for (mode, expected) in [(0, UNKNOWN), (2, 0)] {
+        let text = resolve(&source(mode));
+        assert_eq!(answer(&text, &[0]), expected, "mode {mode}:\n{text}");
+    }
+    // At an offset known exactly, none is left past the end.
+    let text = resolve(&query(
+        "    v1 = iconst.i64 20\n    v2 = ptr_add inbounds v0, v1\n",
+        "v2",
+        0,
+    ));
+    assert_eq!(answer(&text, &[]), 0, "{text}");
+}

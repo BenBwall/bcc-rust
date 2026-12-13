@@ -744,11 +744,16 @@ fn subobject_left(query: ObjectSizeQuery, path: Path) -> Option<u64> {
 /// and none once it may have moved forward. A pointer known to lie before
 /// the start leaves the most unknown (the analysis may have mis-modeled
 /// the arithmetic that put it there) and the fewest none; one past the end
-/// leaves none.
+/// leaves none, and more than one past it none only at an exactly known
+/// offset (a range there leaves the most unknown, for the same reason).
 fn bounded(query: ObjectSizeQuery, size: u64, offset: i128, drift: Drift) -> Option<u64> {
     Some(match (query.minimum(), drift) {
         | (false, Drift { lost: true, .. }) => return None,
         | (false, Drift { backward: true, .. }) => size,
+        // More than one past the end, the pointer has none of the object
+        // left only at an offset known exactly; a range of offsets may be
+        // the walk's mis-model of the arithmetic, as before the start.
+        | (false, Drift { forward: true, .. }) if offset > i128::from(size) => return None,
         // Moved forward from before the start, the pointer is in the
         // object by now.
         | (false, Drift { forward: true, .. }) => remaining(size, offset.max(0)),
