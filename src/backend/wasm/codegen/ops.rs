@@ -37,6 +37,7 @@ use crate::{
         InstData,
         IntCC,
         Opcode,
+        TailCall,
         Type,
         Value,
     },
@@ -116,6 +117,21 @@ impl Codegen<'_, '_, '_, '_, '_> {
                 self.atomic(op, ty, align, args, result);
             },
             | InstData::DynAlloca { size, align, .. } => self.dyn_alloca(size, align, result),
+            // The module's features are the MVP's and a few later ones, which
+            // do not include the tail-call proposal's `return_call`: a `tail`
+            // call is an ordinary one, and a `musttail` call, which must not
+            // be, is refused.
+            | InstData::Call {
+                tail: TailCall::MustTail,
+                ..
+            }
+            | InstData::CallIndirect {
+                tail: TailCall::MustTail,
+                ..
+            } => self.refuse(
+                "a 'musttail' call: its features do not include the tail-call proposal \
+                 (return_call)",
+            ),
             | InstData::Call { func, args, .. } => {
                 let args = self.body.value_list(args);
                 self.direct_call(func, args, result);
