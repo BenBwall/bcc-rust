@@ -30,6 +30,7 @@ mod select;
 mod simplify_cfg;
 mod sroa;
 mod ssa_pipeline;
+mod tail_calls;
 mod thread;
 
 use super::*;

@@ -63,6 +63,14 @@ pub(crate) struct CodeOptions {
     /// that must not make indirect jumps or read its own tables. GCC manual,
     /// "Code Gen Options"; Clang has the same option.
     pub(crate) no_jump_tables:             bool,
+    /// `-foptimize-sibling-calls` (`Some(true)`) or
+    /// `-fno-optimize-sibling-calls`, the last of them; `None` leaves the
+    /// default, sibling calls whenever the bcc optimizer runs, as GCC makes
+    /// them from `-O2` and Clang whenever it optimizes. The option asks for
+    /// them at every level, the optimizer's or none
+    /// (`optimizer::mark_tail_calls`). GCC manual, "Optimize Options";
+    /// Clang has the same option.
+    pub(crate) sibling_calls:              Option<bool>,
     /// Objects hold debug information. Only the link of an MSVC target reads
     /// this, because its linker drops the information unless asked to keep
     /// it; no code generation does.
