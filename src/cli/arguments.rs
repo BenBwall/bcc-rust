@@ -1069,6 +1069,9 @@ enum LanguageFlag {
     Gnu89Inline(bool),
     /// `-fno-inline` (true) or `-finline` (false).
     NoInline(bool),
+    /// `-fstrict-flex-arrays=N`, `-fstrict-flex-arrays` (3) or
+    /// `-fno-strict-flex-arrays` (0).
+    StrictFlexArrays(u8),
     /// `-fsigned-char` or `-fno-unsigned-char` (true), `-funsigned-char` or
     /// `-fno-signed-char` (false).
     CharSigned(bool),
@@ -1218,6 +1221,8 @@ impl LanguageFlag {
             | "-fno-gnu89-inline" => return Some(Self::Gnu89Inline(false)),
             | "-fno-inline" => return Some(Self::NoInline(true)),
             | "-finline" => return Some(Self::NoInline(false)),
+            | "-fstrict-flex-arrays" => return Some(Self::StrictFlexArrays(3)),
+            | "-fno-strict-flex-arrays" => return Some(Self::StrictFlexArrays(0)),
             | "-fsigned-char" | "-fno-unsigned-char" => return Some(Self::CharSigned(true)),
             | "-funsigned-char" | "-fno-signed-char" => return Some(Self::CharSigned(false)),
             | "-ffloatn-types" => return Some(Self::InterchangeFloatTypes(true)),
@@ -1343,6 +1348,12 @@ impl LanguageFlag {
             .is_some_and(|name| !name.is_empty())
         {
             return Some(Self::Builtins);
+        }
+        if let Some(level) = text.strip_prefix("-fstrict-flex-arrays=") {
+            return match level {
+                | "0" | "1" | "2" | "3" => level.parse().ok().map(Self::StrictFlexArrays),
+                | _ => None,
+            };
         }
         if let Some(value) = text.strip_prefix("-fvisibility=") {
             use crate::configuration::DefaultVisibility as V;
@@ -1530,6 +1541,7 @@ impl LanguageFlag {
             | Self::Hosted(hosted) => configuration.with_hosted(hosted),
             | Self::Gnu89Inline(enabled) => configuration.with_gnu89_inline(enabled),
             | Self::NoInline(enabled) => configuration.with_no_inline(enabled),
+            | Self::StrictFlexArrays(level) => configuration.with_strict_flex_arrays(level),
             | Self::CharSigned(signed) => configuration.with_char_signed(signed),
             | Self::InterchangeFloatTypes(enabled) =>
                 configuration.with_interchange_float_types(enabled),

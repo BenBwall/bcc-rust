@@ -309,12 +309,25 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     .and_then(Integer::to_u64)
                     .and_then(|mode| u8::try_from(mode).ok())
                     .unwrap_or(0);
-                let mode = self.effective_object_size_mode(args[0], mode);
-                let pure = self.effects_pure(args[0], super::super::EffectContext::Value);
-                let size = if pure {
-                    self.infer_object_size(args[0], mode, dynamic)
+                // GCC's rules find the closest subobject of modes 1 and 3 in
+                // the middle end too (`object_sizes/subobjects.rs`).
+                let gcc_rules = self.context.configuration.flexible_array_rules()
+                    == crate::configuration::RuleSet::Gcc;
+                let gcc_rules_optimize = gcc_rules && self.context.configuration.optimization().0;
+                let gcc_subobject = mode & 1 != 0 && mode <= 3 && gcc_rules;
+                let mode = if gcc_subobject {
+                    mode
                 } else {
+                    self.effective_object_size_mode(args[0], mode)
+                };
+                let pure = self.effects_pure(args[0], super::super::EffectContext::Value);
+                let size = if !pure {
                     super::super::ObjectSize::Unknown
+                } else if gcc_subobject {
+                    self.gcc_subobject_size(args[0], mode, dynamic)
+                        .unwrap_or(super::super::ObjectSize::Unknown)
+                } else {
+                    self.infer_object_size(args[0], mode, dynamic)
                 };
                 // In a function the object may be known after inlining, as
                 // for a wrapper's parameter: the query is then no constant
@@ -325,16 +338,27 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 // evaluated, so its answer is the unknown one now (GCC
                 // manual, "Object Size Checking").
                 let size = match size {
+                    // GCC answers nothing it would have to find after
+                    // inlining without optimization, not even a wrapper's
+                    // parameter; Clang leaves `llvm.objectsize` to LLVM.
                     | super::super::ObjectSize::Unknown
                         if pure
                             && self.functions.current.is_some()
                             && mode <= 3
+                            && (gcc_rules_optimize
+                                || !gcc_rules
+                                || self.addresses_declared_object(args[0]))
                             && self.deferrable_operand(args[0]) =>
+                    {
+                        self.function_extensions.hints_subobjects |= gcc_subobject;
                         super::super::ObjectSize::Deferred {
                             mode,
                             dynamic,
                             through: self.pointer_parameter_base(args[0]),
-                        },
+                        }
+                    },
+                    | super::super::ObjectSize::Unknown if pure && gcc_subobject =>
+                        self.gcc_subobject_bound(args[0], mode),
                     | super::super::ObjectSize::Unknown =>
                         super::super::ObjectSize::Constant(if mode >= 2 { 0 } else { u64::MAX }),
                     | size => size,

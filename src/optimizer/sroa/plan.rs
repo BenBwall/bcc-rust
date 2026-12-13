@@ -111,8 +111,9 @@ impl<'s> Uses<'s> {
             // A derived address is judged where it is used; a variable
             // offset makes those uses escape.
             | InstData::StackAddr { slot } => self.addresses.rows.push((slot, inst)),
+            // An object-size hint is a derived address too.
             | InstData::Binary {
-                opcode: Opcode::PtrAdd,
+                opcode: Opcode::PtrAdd | Opcode::Subobject,
                 args: [base, _],
                 ..
             } =>

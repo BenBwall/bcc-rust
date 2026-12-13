@@ -291,9 +291,12 @@ int main(void) {
 fn flexible_array_members_bound_object_sizes_by_their_object_in_all_stages() {
     for target in [Target::LinuxGnu, Target::WindowsGnu, Target::WindowsMsvc] {
         for identity in [CompilerIdentity::Gcc, CompilerIdentity::Clang] {
+            // GCC answers a runtime offset's subobject modes only when
+            // optimizing, which the sizes assume in every stage.
             let configuration = CompilerConfiguration::default()
                 .with_target(target)
-                .with_compiler_identity(identity);
+                .with_compiler_identity(identity)
+                .with_optimization((true, false));
             for (optimize, profile) in STAGES {
                 let actual = with_configured_module(
                     OBJECT_SIZES,
@@ -414,7 +417,7 @@ fn gcc_nested_flexible_array_strings_match_native_execution() {
                 target,
                 arm.bcc,
                 Profile::PostAbi,
-                gcc(target),
+                gcc(target).with_optimization((true, false)),
                 |module, _| {
                     compile_module(
                         module,

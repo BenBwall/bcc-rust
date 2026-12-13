@@ -46,6 +46,7 @@ use crate::{
         InstData,
         InstFlags,
         IntCC,
+        ObjectSizeQuery,
         Opcode,
         ParamAbi,
         Type,
@@ -68,6 +69,7 @@ use crate::{
             ConversionKind,
             ExpressionInfo,
             SubobjectArgument,
+            SubobjectExtent,
             TypeId,
             TypeKind,
             ValueCategory,
@@ -1113,6 +1115,11 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                                 "a decayed operand has no address",
                                 source,
                             )),
+                    };
+                    let address = if conversion.kind == ConversionKind::ArrayDecay {
+                        self.hint_subobject(expression, address)
+                    } else {
+                        address
                     };
                     Item {
                         operand: Operand::Value(address),
@@ -2269,7 +2276,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 // GCC: `&*p`, and a part of a reverse complex scalar, whose
                 // address semantic analysis allows.
                 | Operand::Place(Place::Memory(address) | Place::Reversed(address)) =>
-                    Operand::Value(address),
+                    Operand::Value(self.hint_subobject(info.expression, address)),
                 | Operand::Place(Place::ReversedPart { whole, imaginary }) => Operand::Value(
                     self.reversed_part_address(whole, imaginary, operand.ty, source)?,
                 ),
@@ -2997,7 +3004,11 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         source: SourceVectors,
     ) -> Result<(), LoweringError> {
         let sema = self.unit.sema;
-        if !callee.is_some_and(|binding| self.unit.hints_subobjects(binding)) {
+        // A unit that hints every narrowing address needs no hint at the
+        // call: the argument's own (or none, for its complete object) holds.
+        if !callee.is_some_and(|binding| self.unit.hints_subobjects(binding))
+            || sema.function_extensions.hints_subobjects()
+        {
             return Ok(());
         }
         for (item, argument) in items.iter_mut().zip(arguments) {
@@ -3032,6 +3043,40 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             item.operand = Operand::Value(marked);
         }
         Ok(())
+    }
+
+    /// Passes `address`, the pointer `formed` gives (an `&` expression or a
+    /// decayed array), through a `subobject` hint for the closest
+    /// surrounding subobject it designates, as semantic analysis found it
+    /// under GCC's rules (`FunctionExtensions::subobject_extent`), in a
+    /// unit that defers a query of mode 1 or 3. Every address that narrows
+    /// its object then carries one, so the middle end finds the subobject
+    /// of a pointer held in a variable or passed to an inlined function,
+    /// and a path with none designates its complete object.
+    /// GNU extension: GCC manual, "Object Size Checking".
+    fn hint_subobject(&mut self, formed: &'tu Expression<'tu>, address: Value) -> Value {
+        let extensions = &self.unit.sema.function_extensions;
+        if !extensions.hints_subobjects() {
+            return address;
+        }
+        let Some(extent) = extensions.subobject_extent(formed) else {
+            return address;
+        };
+        let size = match extent {
+            | SubobjectExtent::Bytes(bytes) => bytes,
+            | SubobjectExtent::Whole => ObjectSizeQuery::WHOLE_SUBOBJECT,
+            | SubobjectExtent::Unknown => ObjectSizeQuery::UNKNOWN_SUBOBJECT,
+        };
+        let size = self.iconst(Type::I64, i128::from(size));
+        self.inst(
+            InstData::Binary {
+                opcode: Opcode::Subobject,
+                ty:     Type::Ptr,
+                flags:  InstFlags::empty(),
+                args:   [address, size],
+            },
+            Type::Ptr,
+        )
     }
 
     /// Whether a `subobject` hint the caller passed for `parameter` still

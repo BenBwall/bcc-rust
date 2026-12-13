@@ -1425,7 +1425,10 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 // holds only for a parameter offset by pointer arithmetic
                 // ([`Self::subobject_hints_pass`]); a pointer formed here
                 // by a member access may name a narrower subobject.
-                if query.subobject() && !through.is_some_and(|p| self.subobject_hints_pass(p)) {
+                if query.subobject()
+                    && !self.unit.sema.function_extensions.hints_subobjects()
+                    && !through.is_some_and(|p| self.subobject_hints_pass(p))
+                {
                     let unknown = query.unknown(Type::I64);
                     return Ok(self.iconst(
                         Type::I64,

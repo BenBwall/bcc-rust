@@ -170,6 +170,8 @@ pub(crate) struct CompilerConfiguration {
     /// `-fno-inline`: no function is to be inlined, which defines
     /// `__NO_INLINE__` at every level.
     no_inline: bool,
+    /// `-fstrict-flex-arrays=N` ([`Self::strict_flex_arrays`]).
+    strict_flex_arrays: u8,
     /// What `-g` asks for; `None` without it, or where the back end writes
     /// no debug information.
     debug_info: Option<DebugOptions>,

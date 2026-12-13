@@ -81,7 +81,11 @@ use crate::{
 /// The size a `subobject` hint gives when the closest subobject is not
 /// known: the hints further out, which a member access may have narrowed,
 /// no longer answer for the pointer.
-const UNKNOWN_SUBOBJECT: u64 = u64::MAX;
+const UNKNOWN_SUBOBJECT: u64 = ObjectSizeQuery::UNKNOWN_SUBOBJECT;
+
+/// The size a `subobject` hint gives when the complete object stands in for
+/// the closest subobject (GCC's flexible trailing arrays).
+const WHOLE_SUBOBJECT: u64 = ObjectSizeQuery::WHOLE_SUBOBJECT;
 
 /// How many values one query's walk visits before it gives up and answers
 /// as for an unknown object; loops reach it through their block parameters.
@@ -234,6 +238,10 @@ struct Path {
     value:     Value,
     offset:    i128,
     subobject: Option<(u64, i128)>,
+    /// A runtime offset lies between the hinted subobject and the object:
+    /// `offset` no longer locates the pointer in the object, only in the
+    /// subobject ([`left`]).
+    adrift:    bool,
 }
 
 /// Follows `ptr` back to the objects it may point into, with constant
@@ -255,6 +263,7 @@ fn walk(
         value:     ptr,
         offset:    0,
         subobject: None,
+        adrift:    false,
     });
     // The block parameter paths already followed: one reached again (a
     // loop that passes its pointer on unchanged) adds no object.
@@ -315,6 +324,14 @@ fn walk(
                             offset,
                             ..path
                         }),
+                        // Past the closest subobject's hint a runtime offset
+                        // moves the subobject within its object, not the
+                        // pointer within the subobject.
+                        | None if query.subobject() && hinted(path) => stack.push(Path {
+                            value: base,
+                            adrift: true,
+                            ..path
+                        }),
                         | None => variable = true,
                     }
                     continue;
@@ -349,10 +366,11 @@ fn walk(
         };
         let bytes = match object {
             | Object::Bytes(size) => left(query, size, path),
-            | Object::Runtime(_) => {
+            | Object::Runtime(_) if !path.adrift => {
                 variable = true;
                 continue;
             },
+            | Object::Runtime(_) => left(query, u64::MAX, path),
             | Object::Unknown => subobject_left(query, path),
         };
         match bytes {
@@ -379,24 +397,44 @@ fn walk(
 }
 
 /// The bytes a path that reached an object of `size` bytes has left, or
-/// `None` if the query needs a subobject no hint named.
+/// `None` if the query needs a subobject no hint named. A path that met no
+/// hint, or one for the complete object, designates the complete object:
+/// lowering hints every address that narrows its object, under GCC's rules
+/// in a unit that asks in modes 1 and 3, and under Clang's every pointer
+/// argument of the wrappers that ask (whose own parameters pass their
+/// callers' hints on).
+///
+/// A path `adrift` lies at an unknown position in the object, inside its
+/// hinted subobject: the subobject's bytes are then the most it may have
+/// left (mode 1), and the fewest are not known (mode 3), as the object may
+/// end before the subobject does.
 fn left(query: ObjectSizeQuery, size: u64, path: Path) -> Option<u64> {
-    let whole = remaining(size, path.offset);
-    if query.subobject() {
-        subobject_left(query, path).map(|bytes| bytes.min(whole))
-    } else {
-        Some(whole)
+    if path.adrift {
+        return subobject_left(query, path).filter(|_| !query.minimum());
     }
+    let whole = remaining(size, path.offset);
+    if !query.subobject() || !hinted(path) {
+        return Some(whole);
+    }
+    subobject_left(query, path).map(|bytes| bytes.min(whole))
+}
+
+/// Whether a hint on `path` names its closest subobject (not the complete
+/// object).
+fn hinted(path: Path) -> bool {
+    path.subobject
+        .is_some_and(|(hint, _)| hint != WHOLE_SUBOBJECT)
 }
 
 /// The bytes left in the closest subobject a hint on the path named, for
 /// modes 1 and 3; the hint closest to the query names it, and one that
-/// names none leaves the subobject unknown. A pointer before the subobject
-/// leaves none of it (mode 3); mode 1 then asks about the enclosing object,
-/// which is not known.
+/// names none (or stands for the complete object, which is not known here)
+/// leaves the subobject unknown. A pointer before the subobject leaves none
+/// of it (mode 3); mode 1 then asks about the enclosing object, which is
+/// not known.
 fn subobject_left(query: ObjectSizeQuery, path: Path) -> Option<u64> {
     let (size, offset) = path.subobject.filter(|_| query.subobject())?;
-    if size == UNKNOWN_SUBOBJECT || (offset < 0 && !query.minimum()) {
+    if size == UNKNOWN_SUBOBJECT || size == WHOLE_SUBOBJECT || (offset < 0 && !query.minimum()) {
         return None;
     }
     Some(remaining(size, offset))
@@ -531,6 +569,8 @@ fn runtime_plan<'s>(
         subobject: None,
     };
     let mut value = ptr;
+    // Whether the hint closest to the query was met: only it answers.
+    let mut closest_met = false;
     for _ in 0..WALK_LIMIT {
         value = draft.resolve(value);
         let ValueDef::Result(inst) = draft.value_def(value) else {
@@ -557,12 +597,11 @@ fn runtime_plan<'s>(
                 args: [base, size],
                 ..
             } => {
-                if plan.subobject.is_none()
-                    && let Some(Constant::Int(_, bytes)) = draft.constant(size)
-                {
+                if !closest_met && let Some(Constant::Int(_, bytes)) = draft.constant(size) {
                     plan.subobject =
                         Some((u64::try_from(bytes).ok()?, plan.constant, plan.terms.len()));
                 }
+                closest_met = true;
                 value = base;
             },
             | _ => {
@@ -576,7 +615,15 @@ fn runtime_plan<'s>(
         }
     }
     let i64_range = i128::from(i64::MIN)..=i128::from(i64::MAX);
-    let usable = if query.subobject() {
+    // A hint for the complete object, or none, leaves the whole object's
+    // bytes ([`left`]).
+    if plan
+        .subobject
+        .is_some_and(|(size, ..)| size == WHOLE_SUBOBJECT)
+    {
+        plan.subobject = None;
+    }
+    let usable = if query.subobject() && plan.subobject.is_some() {
         plan.subobject
             .is_some_and(|(size, ..)| size != UNKNOWN_SUBOBJECT)
     } else {

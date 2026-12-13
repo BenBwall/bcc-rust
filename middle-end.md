@@ -257,22 +257,41 @@ or has a variably modified type anywhere (a cast to `char (*)[*n]` reads
 The rest of a deferred operand is dead once the query is answered and
 `dce` removes it. A deferred query is not an integer constant expression,
 as in Clang.
-`subobject` is its pointer operand; lowering passes each pointer argument of
-a call to an `always_inline` function (an argument pack copy is one) through
-it when the argument names a subobject with a constant number of bytes left
-(`__builtin_object_size (arg, 1)` and `(arg, 3)` agree in the caller). The
-IR's addresses do not record subobjects, so this is how a callee's mode 1
-or 3 query of its parameter finds `s.name` once the call is expanded. The
-hint closest to the query decides, and it holds only across pointer
-arithmetic: an argument that is the calling wrapper's own parameter, offset
-by pointer arithmetic and casts alone, never assigned, incremented or
-decremented, and whose address `&` never takes, gets no hint (its
-caller's still names the subobject), and every other argument gets a
-`subobject ptr, -1`, "not known", so that no hint from further out answers
-across a member access (`char *q = &p->a[1]`) that narrowed the subobject.
-Likewise a mode 1 or 3 query is emitted only in such a wrapper and of such a
-parameter expression; any other gets the unknown answer at once. GCC tracks
-the member there and answers more often; bcc never answers more.
+`subobject` is its pointer operand, with the size of the closest
+surrounding subobject from that pointer on: `-1` when it is not known, `-2`
+when the complete object stands in for it (a trailing array that may run
+past its bound, under GCC's rules). The IR's addresses do not record
+subobjects, so these hints are how a mode 1 or 3 query finds `s.name`
+once the pointer has passed through variables, block parameters or an
+inlined call. The hint closest to the query decides, and a path that meets
+no hint designates its complete object. Lowering emits hints in two ways:
+
+- **GCC's rules** (`--compiler-identity=gcc`), in a unit that defers a mode
+  1 or 3 query: every address that narrows its object, `&s.m` and the
+  decay of a member array or of an element of an array of arrays, gets
+  the hint semantic analysis retained for it
+  (`FunctionExtensions::subobject_extent`, see "Subobjects under GCC's
+  rules" below), and the call-site hints below are not needed.
+- **Clang's rules**: each pointer argument of a call to an `always_inline`
+  function (an argument pack copy is one) gets one when it names a
+  subobject with a constant number of bytes left
+  (`__builtin_object_size (arg, 1)` and `(arg, 3)` agree in the caller).
+  An argument that is the calling wrapper's own parameter, offset by
+  pointer arithmetic and casts alone, never assigned, incremented or
+  decremented, and whose address `&` never takes, gets no hint (its
+  caller's still names the subobject), and every other argument gets a
+  `subobject ptr, -1`, "not known", so that no hint from further out
+  answers across a member access (`char *q = &p->a[1]`) that narrowed the
+  subobject. Likewise a mode 1 or 3 query is emitted only in such a
+  wrapper and of such a parameter expression; any other gets the unknown
+  answer at once, as Clang, which emits `llvm.objectsize` without a
+  subobject, never answers more.
+
+Either way every narrowing on a path to a query carries a hint, which is
+what makes a hint-less path the complete object. The optimizer treats
+`subobject` as an address derived from its pointer at offset 0 (`sroa`,
+`gvn` and the memory analyses look through it), so hints do not keep
+slots in memory.
 A flexible array member of a declared object has no size of its own, so a
 pointer into it is bounded by the object in the subobject modes too (under
 Clang's rules mode 3 keeps the member's declared size, none): by the storage
@@ -296,9 +315,14 @@ values) to stack slots, defined non-weak globals, `dyn_alloca` and, in a
 hosted unit (not `-ffreestanding`, where a program may define them as
 anything, as GCC and Clang assume), calls of the library's `malloc`,
 `calloc`, `realloc` and `aligned_alloc`, and takes
-the most or fewest bytes left over the objects reached; modes 1 and 3 also
-need a `subobject` on the path and answer the fewer of its bytes and the
-object's. Offsets must be constant: queries whose offset another query
+the most or fewest bytes left over the objects reached; modes 1 and 3
+answer the fewer of the closest hinted subobject's bytes and the object's,
+or the object's alone where no hint (or a `-2` one) is closest. Past the
+closest hint, a runtime offset (`&q->a[i].c[2]`) moves the subobject
+within the object, not the pointer within the subobject: mode 1 then
+answers the subobject's bytes, and mode 3 does too when the object is not
+known (as GCC trusts the type of what a pointer points to), and is
+unknown otherwise. Offsets must be constant: queries whose offset another query
 decides wait while `fold` makes it constant (`p + ((B(p) + 1) & 1)`).
 A dynamic query on one path computes a runtime answer from a runtime size or
 offset; a dynamic query whose alternatives differ is unknown, since it
@@ -315,16 +339,92 @@ would answer it after LLVM's inlining, but could disagree with the
 interpreter and cannot tell a member from its enclosing object for modes 1
 and 3. Not answered (the unknown answer, as before): pointers loaded from
 memory or passed to functions that are not expanded, offsets that stay
-runtime values in non-dynamic queries, and modes 1 and 3 of a pointer that
-is not a wrapper parameter's arithmetic (`char *p = s.name; strcpy (p,
-...)`, or a member address formed in a wrapper). Heap buffers are the
-common case of the last: a `malloc`ed pointer held in a variable names no
-subobject at the call, so glibc's mode 1 checks (`strcpy`, `snprintf` at
-`_FORTIFY_SOURCE=2`) get no bound for it, though mode 0 ones (`memcpy`,
-`read` in GCC mode) do; Clang-mode wrappers that take `pass_object_size`
-(`read`) are answered by semantic analysis at the call, which sees no
-allocation.
+runtime values in non-dynamic queries, and, under Clang's rules, modes 1 and
+3 of a pointer that is not a wrapper parameter's arithmetic (`char *p =
+s.name; strcpy (p, ...)`, or a member address formed in a wrapper). Heap
+buffers are the common case of the last: a `malloc`ed pointer held in a
+variable names no subobject at the call, so under Clang's rules glibc's
+mode 1 checks (`strcpy`, `snprintf` at `_FORTIFY_SOURCE=2`) get no bound
+for it, though mode 0 ones (`memcpy`, `read` in GCC mode) do; Clang-mode
+wrappers that take `pass_object_size` (`read`) are answered by semantic
+analysis at the call, which sees no allocation. Under GCC's rules the
+hints answer both (the allocation is its own complete object).
 GNU extension: [GCC Object Size Checking](https://gcc.gnu.org/onlinedocs/gcc/Object-Size-Checking.html).
+
+**Subobjects under GCC's rules.** GCC's C front end takes a decayed array
+`x` as `&x`, and its `addr_object_size` steps out of one array element:
+`&a[i]`, a decayed row `a[i]` and a decayed `a` designate the array `a`,
+while `&a[1][2]` designates the row `a[1]` and `&s.m` the member `s.m`.
+Semantic analysis (`semantic_analysis/object_sizes/subobjects.rs`)
+retains, for each `&` of a member and each decay of a member array or of
+an element of an array of arrays (as a value, or as a subscript's base),
+the closest subobject's size, or `-2` when GCC lets the complete object
+stand in for it, or `-1` when the complete object is a declared object of
+unknown size (`extern struct A a[];`, which GCC answers as unknown in
+every mode). The complete object stands in when the subobject is reached
+through a pointer and is, or is an element of, a trailing array that is
+flexible, or is a trailing structure or union that ends in a C99 flexible
+array member, with only union members between it and the pointed-to
+object (GCC's walk over `v` in `addr_object_size`). A trailing array is
+flexible when it is the last member of its structure (any member of a
+union) and of each structure between it and the pointer, no array element
+lies between, and `-fstrict-flex-arrays=N` (or its own
+`strict_flex_array (N)`) admits its bound: at 0 every bound, at 1 `[1]`,
+`[0]` and `[]`, at 2 `[0]` and `[]`, at 3 only `[]`
+(`Configuration::strict_flex_arrays`). A member of incomplete type stands
+for the object too. Lowering emits the hints only in a unit that defers a
+mode 1 or 3 query.
+
+Semantic analysis answers a mode 1 or 3 query itself when the operand forms
+its address from a declared object (`&s.m`, `s.a + 2`): the fewer of the
+subobject's bytes from the pointer and the object's. Otherwise the query is
+deferred, and the walk above answers it after optimization. GCC answers no
+mode 1 or 3 query of pointer arithmetic on an address (`s.a + 2`) without
+optimization (GCC PR 71831), nor anything it would have to find after
+inlining, not even an `always_inline` wrapper's parameter: under GCC's
+rules without `--opt=bcc` (`Configuration::optimization`), a query whose
+operand does not form its address from a declared object is answered as
+unknown, in every mode, and pointer arithmetic leaves modes 1 and 3
+unknown. A deferred query of a declared object is still answered then, as
+GCC folds it once the object's size is known (a tentative `char a[];`
+becomes `char[1]` at the end of the unit).
+
+Why each answer is sound (modes 0 and 1 must be at least the bytes the
+pointer has left, modes 2 and 3 at most):
+
+- A hint's size is the declared size of the closest subobject from the
+  pointer it marks, so `size - offset` (clamped at 0, and unknown in mode 1
+  before the subobject's start) is exactly the bytes left in it; taking
+  the fewer of those and the object's bytes left, where the object is
+  known, never exceeds what either holds, so mode 3 is a lower bound, and
+  mode 1, the same number, is an upper bound of the subobject's bytes.
+  This is what makes `b = malloc (offsetof (struct A, buf) + 212)`
+  answer 212, not 255, for `b->buf` in mode 3 (bcc answered the
+  member's 255 before).
+- A `-2` hint answers as for the complete object: modes 1 and 3 answer as
+  0 and 2, which bound the object's bytes, and the subobject can only be
+  smaller, or larger when it is a flexible trailing array whose bytes are
+  the object's.
+- A path with no hint designates its complete object: lowering hints every
+  narrowing (above), so a path to an object without one never narrowed,
+  and the object's bytes are the subobject's.
+- Where paths join (`select`, block parameters), the walk takes the most
+  bytes in modes 0 and 1 and the fewest in 2 and 3, so the answer bounds
+  every path's.
+- An adrift path (a runtime offset past the closest hint) keeps only the
+  subobject's bytes as its bound: an upper bound in mode 1, and in mode 3
+  only for an object the walk does not know, as GCC answers (trusting that
+  a pointer to `struct A` points to a whole `struct A`).
+- Without optimization, every answer bcc gives that GCC would not is
+  replaced by the unknown answer, which is sound in every mode.
+
+GCC 14 at `-O2` gives answers in mode 3 that exceed what the closest
+subobject holds once pointer arithmetic has applied to its address
+(`s.c + 2` of `struct { char a[10]; int b; char c[10]; } s` answers 10, the
+rest of `s`; `s.c` has 8 left; GCC PR 77293), and in mode 1 it answers the
+bytes before a negative step (`p = s.a; p += 4; p -= 3` answers 10, where 9
+are left). bcc answers 8 and 9: no larger lower bound and no smaller upper
+bound than the bytes left.
 
 **Constant queries.** `is_constant v` is GCC's `__builtin_constant_p` asked
 of an integer or floating IR value, for the optimizer to answer after

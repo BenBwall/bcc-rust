@@ -66,11 +66,12 @@ block0:
 const UNKNOWN: u64 = u64::MAX;
 
 /// The bytes left from an offset into an array, for each mode; a hint-less
-/// pointer has no known subobject, so modes 1 and 3 give the unknown answer.
+/// pointer designates its complete object, so modes 1 and 3 answer from it
+/// too (lowering hints every address that narrows its object).
 #[test]
 fn an_array_answers_the_bytes_after_the_offset() {
     let prefix = "    v1 = iconst.i64 4\n    v2 = ptr_add inbounds v0, v1\n";
-    for (mode, expected) in [(0, 12), (2, 12), (1, UNKNOWN), (3, 0)] {
+    for (mode, expected) in [(0, 12), (2, 12), (1, 12), (3, 12)] {
         let text = resolve(&query(prefix, "v2", mode));
         assert_eq!(answer(&text, &[]), expected, "mode {mode}:\n{text}");
     }
@@ -304,7 +305,7 @@ block0:
 }}
 "
             ));
-            let expected = known.filter(|_| mode & 1 == 0).unwrap_or(unknown);
+            let expected = known.unwrap_or(unknown);
             assert_eq!(answer(&text, &[]), expected, "mode {mode}:\n{text}");
         }
         let looped = resolve(&format!(

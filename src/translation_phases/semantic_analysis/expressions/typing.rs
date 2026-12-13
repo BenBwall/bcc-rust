@@ -93,6 +93,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
         if op == U::AddressOf {
             let operand = self.resolve_function_value(operand, None);
+            self.retain_subobject_extent(
+                e,
+                operand.expression,
+                crate::translation_phases::semantic_analysis::object_sizes::Formation::Address,
+            );
             // Anything may write a parameter through its address.
             self.note_parameter_write(operand.binding);
             self.note_nonnull_change(e);
@@ -627,6 +632,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     self.object_category(target)
                 };
                 let index = Self::subscript_index(pointer, [left, right]);
+                self.retain_subscript_base_extent(pointer.expression);
                 info.reverse_storage = self.subscript_storage_order(e, pointer, index, target);
                 self.char_subscript_warning(e, index);
                 info.static_address = self.address_value(pointer) && Self::folded_offset(index);
@@ -2501,6 +2507,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         // those too. The pointer still types what uses it.
         if matches!(kind, Some(ConversionKind::ArrayDecay)) {
             self.reverse_array_decay(info);
+            self.retain_subobject_extent(
+                info.expression,
+                info.expression,
+                crate::translation_phases::semantic_analysis::object_sizes::Formation::Decay,
+            );
         }
         if matches!(kind, Some(ConversionKind::ArrayDecay))
             && info.register

@@ -67,6 +67,17 @@ pub(crate) struct FunctionExtensions<'tu> {
     /// not record.
     pub(in crate::translation_phases::semantic_analysis) subobject_arguments:
         ArenaMap<'tu, usize, SubobjectArgument>,
+    /// Under GCC's rules, the closest surrounding subobject a pointer that
+    /// `&` or an array's decay forms designates, by the `&` expression or
+    /// the decayed array; only those that narrow the object (a member, an
+    /// element of an array of arrays) have one. Lowering passes the pointer
+    /// through a `subobject` hint for it in a unit with a deferred query of
+    /// mode 1 or 3 ([`Self::hints_subobjects`]), so that the middle end
+    /// finds the subobject of a pointer held in a variable, as GCC does.
+    pub(in crate::translation_phases::semantic_analysis) subobject_extents:
+        ArenaMap<'tu, usize, SubobjectExtent>,
+    /// Whether the unit defers a query of mode 1 or 3 under GCC's rules.
+    pub(in crate::translation_phases::semantic_analysis) hints_subobjects:    bool,
     /// The parameters an assignment, increment or decrement writes, or whose
     /// address `&` takes: their value may no longer be the pointer the
     /// caller passed.
@@ -92,6 +103,8 @@ impl<'tu> FunctionExtensions<'tu> {
             typedef_names:       ArenaMap::with_hasher_in(FxBuildHasher, arena),
             object_sizes:        ArenaMap::with_hasher_in(FxBuildHasher, arena),
             subobject_arguments: ArenaMap::with_hasher_in(FxBuildHasher, arena),
+            subobject_extents:   ArenaMap::with_hasher_in(FxBuildHasher, arena),
+            hints_subobjects:    false,
             written_parameters:  ArenaSet::with_hasher_in(FxBuildHasher, arena),
             cleanup_sizes:       ArenaMap::with_hasher_in(FxBuildHasher, arena),
         }
@@ -119,6 +132,18 @@ impl<'tu> FunctionExtensions<'tu> {
         argument: &Expression<'tu>,
     ) -> Option<SubobjectArgument> {
         self.subobject_arguments.get(&identity(argument)).copied()
+    }
+
+    /// See [`Self::subobject_extents`].
+    pub(crate) fn subobject_extent(&self, formed: &Expression<'tu>) -> Option<SubobjectExtent> {
+        self.subobject_extents.get(&identity(formed)).copied()
+    }
+
+    /// Whether lowering hints every narrowing address with the subobject
+    /// it designates ([`Self::subobject_extents`]): the unit defers a query
+    /// of mode 1 or 3 under GCC's rules.
+    pub(crate) const fn hints_subobjects(&self) -> bool {
+        self.hints_subobjects
     }
 
     /// Whether an assignment, increment or decrement writes the parameter
@@ -244,6 +269,25 @@ pub(crate) enum ObjectSize<'tu> {
         /// arithmetic and casts alone ([`SubobjectArgument::Through`]).
         through: Option<usize>,
     },
+}
+
+/// The closest surrounding subobject of a pointer to the start of a member
+/// or of an element of an array of arrays, under GCC's rules
+/// (`addr_object_size` in GCC's `tree-object-size.cc`).
+/// GNU extension: GCC manual, "Object Size Checking"; C99: §6.2.5 paragraph
+/// 20, p. 35; PDF p. 47 (members and elements are subobjects).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SubobjectExtent {
+    /// A subobject of this many bytes, from the pointer on. The bytes left
+    /// in the complete object, where known, bound it as well.
+    Bytes(u64),
+    /// The complete object stands in for it: a trailing array that may run
+    /// past its declared bound, as a flexible array member does
+    /// (`-fstrict-flex-arrays`), or a member of incomplete type.
+    Whole,
+    /// None is known: the complete object is a declared object whose size
+    /// is unknown, which GCC answers as unknown in every mode.
+    Unknown,
 }
 
 /// What a pointer argument says about the closest surrounding subobject it

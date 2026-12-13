@@ -278,6 +278,24 @@ impl CompilerConfiguration {
         self.no_inline
     }
 
+    /// `-fstrict-flex-arrays=N` (`-fstrict-flex-arrays` is level 3 and
+    /// `-fno-strict-flex-arrays` level 0): the last one decides.
+    pub(crate) const fn with_strict_flex_arrays(mut self, level: u8) -> Self {
+        self.strict_flex_arrays = level;
+        self
+    }
+
+    /// Which trailing arrays of a structure count as flexible array members
+    /// for `__builtin_object_size` and `__builtin_dynamic_object_size`: at
+    /// level 0 (the default) every one, at 1 those declared `[]`, `[0]` or
+    /// `[1]`, at 2 `[]` or `[0]`, and at 3 only C99's `[]`. A member's
+    /// `strict_flex_array (N)` attribute overrides it. GNU extension: GCC
+    /// manual, `-fstrict-flex-arrays` and "Common Variable Attributes";
+    /// C99: §6.7.2.1 paragraph 16, p. 103; PDF p. 115.
+    pub(crate) const fn strict_flex_arrays(self) -> u8 {
+        self.strict_flex_arrays
+    }
+
     pub(crate) const fn with_debug_info(mut self, debug_info: Option<super::DebugOptions>) -> Self {
         self.debug_info = debug_info;
         self
@@ -1254,6 +1272,7 @@ impl CompilerConfiguration {
             hosted: true,
             optimization: (false, false),
             no_inline: false,
+            strict_flex_arrays: 0,
             debug_info: None,
             stack_locals: false,
             flushes_denormals_in_main: false,

@@ -77,10 +77,6 @@ pub(super) const UNIMPLEMENTED: &[(&str, &str)] = &[
     ),
     ("simd", "no vector variants are emitted"),
     ("stack_protect", "-fstack-protector does not read it"),
-    (
-        "strict_flex_array",
-        "__builtin_object_size does not read it",
-    ),
     ("warn_if_not_aligned", "no -Wif-not-aligned diagnostic"),
     (
         "warn_unused_result",
@@ -164,6 +160,10 @@ pub(super) const ACCEPTED: &[(&str, &str)] = &[
     (
         "pure",
         "kept for Clang's purity rules (`attributes/entities.rs`); a promise",
+    ),
+    (
+        "strict_flex_array",
+        "the member's -fstrict-flex-arrays level (`object_sizes/subobjects.rs`)",
     ),
     (
         "tls_model",

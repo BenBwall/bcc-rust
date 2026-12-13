@@ -1278,6 +1278,76 @@ mod tests {
         assert!(output.status.success(), "{}", text(&output.stderr));
     }
 
+    /// GCC's closest-subobject answers of `__builtin_object_size` modes 1
+    /// and 3 follow a pointer held in a variable once optimized, are
+    /// bounded by a smaller allocation (mode 3 never exceeds what the
+    /// object holds), and treat a trailing array reached through a pointer
+    /// as flexible; without optimization they are GCC 14's `-O0` answers.
+    /// GNU extension: GCC manual, "Object Size Checking".
+    #[test]
+    fn object_size_subobjects_follow_gcc() {
+        run_everywhere("gcc_dg_object_size_subobjects.c", &["-w"], "ok\n");
+    }
+
+    /// `-fstrict-flex-arrays=N` (and the bare option, level 3) and a
+    /// member's `strict_flex_array (N)` decide which trailing arrays are
+    /// flexible for the object-size builtins, as GCC 14 decides.
+    #[test]
+    fn strict_flex_array_levels_decide_trailing_arrays() {
+        for (option, level) in [
+            ("-fstrict-flex-arrays=0", "0"),
+            ("-fstrict-flex-arrays=1", "1"),
+            ("-fstrict-flex-arrays=2", "2"),
+            ("-fstrict-flex-arrays=3", "3"),
+            ("-fstrict-flex-arrays", "3"),
+            ("-fno-strict-flex-arrays", "0"),
+        ] {
+            let define = format!("-DLEVEL={level}");
+            run_optimized("gcc_dg_strict_flex_arrays.c", &[option, &define], "ok\n");
+        }
+    }
+
+    /// [`run_everywhere`] with bcc's optimizer only: the answers the
+    /// program checks are those GCC gives when optimizing.
+    fn run_optimized(fixture: &str, options: &[&str], expected: &str) {
+        if !cfg!(all(target_arch = "x86_64", target_os = "linux")) {
+            eprintln!("skipping: the fixture runs on an x86-64 Linux host");
+            return;
+        }
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/programs")
+            .join(fixture);
+        let common = [
+            &[
+                "--compiler-identity=gcc",
+                source.to_str().unwrap(),
+                "--opt=bcc",
+            ][..],
+            options,
+        ]
+        .concat();
+        let output = bcc(&[&common[..], &["--interpret"]].concat());
+        assert_eq!(
+            (output.status.code(), text(&output.stdout).as_str()),
+            (Some(0), expected),
+            "interpreter {options:?}: {}",
+            text(&output.stderr)
+        );
+        for backend in ["--backend=llvm", "--backend=native"] {
+            let executable = temporary("program.exe");
+            let built =
+                bcc(&[&common[..], &[backend, "-o", executable.to_str().unwrap()]].concat());
+            assert!(built.status.success(), "{backend}: {}", text(&built.stderr));
+            let run = run_native(&mut Command::new(&executable)).unwrap();
+            assert_eq!(
+                (run.status.code(), text(&run.stdout).as_str()),
+                (Some(0), expected),
+                "{backend} {options:?}"
+            );
+            std::fs::remove_file(executable).unwrap();
+        }
+    }
+
     /// Runs the program `fixture` with `options` under the GCC identity on
     /// every back end, expecting exit status 0 and `expected` on stdout.
     fn run_everywhere(fixture: &str, options: &[&str], expected: &str) {

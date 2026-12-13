@@ -151,13 +151,19 @@ impl<'s> Addresses<'s> {
         if !self.through_folded && draft.inst_constant(inst).is_some() {
             return None;
         }
-        let InstData::Binary {
-            opcode: Opcode::PtrAdd,
-            args: [base, delta],
-            ..
-        } = *draft.inst(inst)
-        else {
-            return None;
+        let (base, delta) = match *draft.inst(inst) {
+            | InstData::Binary {
+                opcode: Opcode::PtrAdd,
+                args: [base, delta],
+                ..
+            } => (base, delta),
+            // An object-size hint is its pointer: no offset.
+            | InstData::Binary {
+                opcode: Opcode::Subobject,
+                args: [base, _],
+                ..
+            } => return Some((base, Some(Sum::NONE))),
+            | _ => return None,
         };
         let sum = match draft.constant(delta) {
             | Some(Constant::Int(Type::I64, bits)) => u64::try_from(bits)
