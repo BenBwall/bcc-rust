@@ -643,6 +643,29 @@ int main(void) {
 }
 "#;
 
+    /// `combine` decides `x > 10.0` of a constant `x`, whose record stays a
+    /// signaling comparison, and `gvn` then finds `x != x`, decided as the
+    /// same `false`. The merge must not narrow the comparison's flags as it
+    /// does a binary operation's: gcc.dg's `ifelse-2`, `fastmath-1` and
+    /// `20001108-1` panicked there under the GCC identity on every arm with
+    /// bcc's optimizer.
+    #[test]
+    fn a_decided_signaling_comparison_merges_with_an_equal_constant() {
+        const SOURCE: &str = "\
+int main(void) {
+    double x = 5.0;
+    _Bool a = x > 10.0;
+    _Bool b = x != x;
+    return a + b;
+}
+";
+        let text = stdout(
+            &["--compiler-identity=gcc", "--opt=bcc", "--emit=ir"],
+            SOURCE,
+        );
+        assert!(!text.contains("fcmp"), "{text}");
+    }
+
     #[test]
     fn quieted_comparisons_raise_nothing_for_a_nan() {
         if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
