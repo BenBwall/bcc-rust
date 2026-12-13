@@ -1506,6 +1506,18 @@ impl<'id> Session<'id> {
         }
     }
 
+    /// Marks `call` `tail`, or `musttail` with `must`.
+    pub(super) fn tail_call(&self, call: Val<'id>, must: bool) {
+        let kind = if must {
+            llvm_sys::LLVMTailCallKind::LLVMTailCallKindMustTail
+        } else {
+            llvm_sys::LLVMTailCallKind::LLVMTailCallKindTail
+        };
+        // SAFETY: The type system ties the handle to this live session, and
+        // the callers pass only call instructions.
+        unsafe { llvm_sys::core::LLVMSetTailCallKind(call.0, kind) };
+    }
+
     pub(super) fn call(&self, ty: Ty<'id>, function: Val<'id>, args: &[Val<'id>]) -> Val<'id> {
         // SAFETY: The type system ties handles to this live session. The
         // callee's ABI type matches the counted arguments. Val is
