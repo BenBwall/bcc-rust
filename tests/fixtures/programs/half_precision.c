@@ -182,6 +182,11 @@ static void excess_uses(void) {
     printf("statement %g %g %g %g %g\n", (double)(({ X; }) / vc),
            (double)(({ int k = 1; (void)k; X; }) / vc), (double)(_Generic(0, int: X) / vc),
            (double)(__extension__(X) / vc), (double)(__builtin_choose_expr(1, X, vc) / vc));
+    /* GCC's comparison macros read the excess too, folded or not. */
+    int folded = __builtin_isless(0x1p-24f16 * -0x1p-17f16, 0.0f16);
+    printf("macros %d %d %d %d %d\n", __builtin_isless(tiny * -tiny, zero),
+           __builtin_islessequal(zero, tiny * -tiny), __builtin_isgreater(tiny * tiny, zero),
+           __builtin_islessgreater(tiny * tiny, zero), folded);
     H u = 1e-99999f16, v = -1e-99999f16, o = 1e99999f16;
     printf("underflow %04x %04x %04x\n", bits(u), bits(v), bits(o));
 }

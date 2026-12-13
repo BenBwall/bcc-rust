@@ -680,8 +680,20 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         let count = count.min(items.len());
         items[..count].copy_from_slice(&self.operands[start..start + count]);
         self.operands.truncate(start);
-        for item in &mut items[..count] {
-            *item = self.settle(*item);
+        // GCC's comparison macros read the excess of half operands, as its
+        // relational operators do (`floating_builtin`).
+        let keeps_excess = self.half_in_float()
+            && matches!(
+                builtin,
+                CommonBuiltin::Float(crate::builtins::FloatOperation::Compare(_), _)
+            )
+            && items[..count]
+                .iter()
+                .all(|item| self.half(item.ty).is_some());
+        if !keeps_excess {
+            for item in &mut items[..count] {
+                *item = self.settle(*item);
+            }
         }
         let source = e.source_vectors;
         let result = match builtin {
