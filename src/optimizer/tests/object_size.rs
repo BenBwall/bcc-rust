@@ -184,15 +184,24 @@ block0:
     assert_eq!(answer(&resolve_for(text, true), &[]), 16);
 }
 
-/// Positions past the end or before the start leave nothing, before a
-/// hinted subobject's start too, as GCC answers.
+/// Positions past the end leave nothing; before the start the most bytes
+/// are unknown (the walk may have mis-modeled what put the pointer there)
+/// and the fewest none. Before a hinted subobject's start the pointer
+/// designates its complete object for the most bytes (`container_of`),
+/// never none of it, and none of the subobject for the fewest.
 #[test]
-fn positions_outside_the_object_never_overstate() {
+fn positions_outside_the_object_never_understate_the_most() {
     let past = "    v1 = iconst.i64 20\n    v2 = ptr_add v0, v1\n";
     let before = "    v1 = iconst.i64 -4\n    v2 = ptr_add v0, v1\n";
-    for (mode, expected) in [(0, 0), (2, 0)] {
-        assert_eq!(answer(&resolve(&query(past, "v2", mode)), &[]), expected);
-        assert_eq!(answer(&resolve(&query(before, "v2", mode)), &[]), expected);
+    for (mode, past_expected, before_expected) in [(0, 0, UNKNOWN), (2, 0, 0)] {
+        assert_eq!(
+            answer(&resolve(&query(past, "v2", mode)), &[]),
+            past_expected
+        );
+        assert_eq!(
+            answer(&resolve(&query(before, "v2", mode)), &[]),
+            before_expected
+        );
     }
     let hinted = "\
     v1 = iconst.i64 8
@@ -201,7 +210,7 @@ fn positions_outside_the_object_never_overstate() {
     v4 = iconst.i64 -2
     v5 = ptr_add v3, v4
 ";
-    for (mode, expected) in [(0, 10), (1, 0), (3, 0)] {
+    for (mode, expected) in [(0, 10), (1, 10), (3, 0)] {
         let text = resolve(&query(hinted, "v5", mode));
         assert_eq!(answer(&text, &[]), expected, "mode {mode}:\n{text}");
     }
@@ -424,14 +433,16 @@ block0(v0: i64, v1: i64):
 ",
     );
     // The static queries of a runtime size are unknown (-1 and 0); the
-    // dynamic one is the bytes after the offset, and none past the end.
-    for (size, offset, expected) in [(24, 4, 20), (24, 24, 0), (24, 30, 0), (8, -1, 0)] {
+    // dynamic one is the bytes after the offset, none past the end, and
+    // unknown before the start.
+    for (size, offset, expected) in [(24, 4, 20), (24, 24, 0), (24, 30, 0), (8, -1, UNKNOWN)] {
         assert_eq!(answer(&dynamic, &[size, offset]), expected, "{dynamic}");
     }
 }
 
 /// A dynamic query of a hinted subobject at a runtime offset: the bytes
-/// left in the member, never more than in the object.
+/// left in the member, never more than in the object; outside the member
+/// the object's for the most and none for the fewest.
 #[test]
 fn a_dynamic_subobject_query_at_a_runtime_offset() {
     let text = resolve(
@@ -454,7 +465,7 @@ block0(v0: i64):
 }
 ",
     );
-    for (offset, most, least) in [(0, 6, 6), (5, 1, 1), (7, 0, 0), (-1, 0, 0)] {
+    for (offset, most, least) in [(0, 6, 6), (5, 1, 1), (7, 1, 0), (-1, 9, 0)] {
         let bits = answer(&text, &[offset]);
         assert_eq!(bits >> 32, most, "offset {offset}:\n{text}");
         assert_eq!(bits & 0xFFFF_FFFF, least, "offset {offset}:\n{text}");
@@ -743,4 +754,31 @@ block3:
     for (count, expected) in [(0, 56), (3, 44), (14, 0)] {
         assert_eq!(answer(&looped, &[count]), expected, "{count}:\n{looped}");
     }
+}
+
+/// A widened trailing array's hint (`-fstrict-flex-arrays`) answers the
+/// most bytes from the complete object and the fewest from its declared
+/// bound, as the object may hold more structures after it; for an object
+/// the walk does not know, the fewest are none.
+#[test]
+fn a_widened_array_bounds_the_fewest_by_its_declaration() {
+    let widened = 4 | (1_u64 << 62);
+    let prefix = format!("    v1 = iconst.i64 {widened}\n    v2 = subobject v0, v1\n");
+    for (mode, expected) in [(0, 16), (1, 16), (2, 16), (3, 4)] {
+        let text = resolve(&query(&prefix, "v2", mode));
+        assert_eq!(answer(&text, &[]), expected, "mode {mode}:\n{text}");
+    }
+    let unknown = format!(
+        "\
+function @f(ptr) -> i64 external {{
+block0(v0: ptr):
+    v1 = iconst.i64 {widened}
+    v2 = subobject v0, v1
+    v3 = object_size.i64 v2, 3
+    return v3
+}}
+"
+    );
+    let text = resolve(&unknown);
+    assert!(text.contains("iconst.i64 0"), "{text}");
 }

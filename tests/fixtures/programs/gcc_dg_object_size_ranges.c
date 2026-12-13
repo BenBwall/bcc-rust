@@ -79,8 +79,10 @@ main (void)
   free (copy);
   char *unknown = malloc (32);
   strcpy (unknown, "abc");
+  /* At most the source's 32 bytes and a terminator, should none of them
+     be one (GCC 13 and 14 answer 32, one less than such a copy holds). */
   copy = strndup (unknown, 100);
-  CHECK (__builtin_object_size (copy, 0), 32);
+  CHECK (__builtin_object_size (copy, 0), 33);
   CHECK (__builtin_object_size (copy, 2), 1);
   free (copy);
   copy = strdup (unknown);

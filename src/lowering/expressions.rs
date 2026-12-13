@@ -3064,11 +3064,15 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         };
         let size = match extent {
             | SubobjectExtent::Bytes(bytes) => bytes,
+            | SubobjectExtent::Widened(bytes) if bytes < ObjectSizeQuery::WIDENED_SUBOBJECT =>
+                bytes | ObjectSizeQuery::WIDENED_SUBOBJECT,
             | SubobjectExtent::Whole => ObjectSizeQuery::WHOLE_SUBOBJECT,
-            | SubobjectExtent::Unknown => ObjectSizeQuery::UNKNOWN_SUBOBJECT,
+            // An array too large for the bit is answered as unknown.
+            | SubobjectExtent::Widened(_) | SubobjectExtent::Unknown =>
+                ObjectSizeQuery::UNKNOWN_SUBOBJECT,
         };
         let size = self.iconst(Type::I64, i128::from(size));
-        self.inst(
+        let hinted = self.inst(
             InstData::Binary {
                 opcode: Opcode::Subobject,
                 ty:     Type::Ptr,
@@ -3076,7 +3080,12 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 args:   [address, size],
             },
             Type::Ptr,
-        )
+        );
+        // The hint is its address: the alignment it guarantees holds.
+        if let Some(&align) = self.alignments.get(&address) {
+            self.retain_alignment(hinted, align);
+        }
+        hinted
     }
 
     /// Whether a `subobject` hint the caller passed for `parameter` still

@@ -18,12 +18,14 @@
 
 use super::{
     Emitter,
+    Hint,
     Object,
     Objects,
-    UNKNOWN_SUBOBJECT,
     WALK_LIMIT,
-    WHOLE_SUBOBJECT,
     allocation,
+    edge_arg,
+    incoming,
+    placement::Placement,
     returned,
 };
 use crate::{
@@ -72,19 +74,15 @@ pub(super) fn traceable(
         }
         match draft.value_def(value) {
             | ValueDef::Param(block, index) if block != Draft::entry() => {
-                let mut incoming = false;
-                for from in draft.alive_blocks() {
-                    for edge in draft.block(from).term.edges() {
-                        if edge.target == block {
-                            let Some(&arg) = edge.args.get(index as usize) else {
-                                return false;
-                            };
-                            stack.push(arg);
-                            incoming = true;
-                        }
-                    }
+                let mut any = false;
+                for (from, number) in incoming(objects, block) {
+                    let Some(arg) = edge_arg(draft, from, number, index) else {
+                        return false;
+                    };
+                    stack.push(arg);
+                    any = true;
                 }
-                if !incoming {
+                if !any {
                     return false;
                 }
             },
@@ -102,11 +100,12 @@ pub(super) fn traceable(
                     args: [base, size],
                     ..
                 } => {
-                    let unknown = !matches!(
-                        draft.constant(size),
-                        Some(Constant::Int(_, bytes)) if bytes != u128::from(UNKNOWN_SUBOBJECT)
-                    );
-                    if query.subobject() && unknown {
+                    let known = match draft.constant(size) {
+                        | Some(Constant::Int(_, bytes)) => u64::try_from(bytes)
+                            .is_ok_and(|bytes| Hint::of(bytes).bytes(query).is_ok()),
+                        | _ => false,
+                    };
+                    if query.subobject() && !known {
                         return false;
                     }
                     stack.push(base);
@@ -149,25 +148,25 @@ pub(super) fn traceable(
 pub(super) fn emit(
     draft: &mut Draft<'_, '_>,
     objects: Objects<'_, '_>,
-    block: Block,
+    placement: &mut Placement<'_>,
     inst: Inst,
     ptr: Value,
     query: ObjectSizeQuery,
 ) {
     let mut shadows = Shadows {
-        known:     ArenaVec::new_in(draft.scratch),
+        known: ArenaVec::new_in(draft.scratch),
         subobject: query.subobject(),
+        query,
+        placement,
     };
     let [size, offset, sub_size, sub_offset] = shadows.of(draft, objects, ptr);
-    let position = position(draft, block, inst);
-    let mut at = Emitter { block, position };
-    let zero = at.constant(draft, 0);
-    let mut answer = at.left(draft, size, offset, zero);
-    if query.subobject() {
-        let sub = at.left(draft, sub_size, sub_offset, zero);
-        let smaller = at.compare(draft, crate::ir::IntCC::Ult, sub, answer);
-        answer = at.select(draft, smaller, sub, answer);
-    }
+    let mut at = Emitter {
+        anchor:    inst,
+        placement: shadows.placement,
+    };
+    let sub = (query.subobject() && (sub_size, sub_offset) != (size, offset))
+        .then_some((sub_size, sub_offset));
+    let answer = at.answer(draft, query, Some((size, offset)), sub);
     let result = draft.inst_result(inst).expect("a query has a result");
     draft.replace(result, answer);
     draft.remove_inst(inst);
@@ -176,12 +175,14 @@ pub(super) fn emit(
 /// The shadows made so far, by pointer value: the object's size and the
 /// pointer's offset in it, then the closest subobject's (made only for a
 /// subobject query; otherwise the object's again).
-struct Shadows<'s> {
+struct Shadows<'s, 'p, 'q> {
     known:     ArenaVec<'s, (Value, [Value; 4])>,
     subobject: bool,
+    query:     ObjectSizeQuery,
+    placement: &'p mut Placement<'q>,
 }
 
-impl Shadows<'_> {
+impl Shadows<'_, '_, '_> {
     /// The shadow of `value`, made where `value` is defined.
     fn of(
         &mut self,
@@ -206,22 +207,16 @@ impl Shadows<'_> {
                 };
                 // Recorded first, so a loop's back edge finds it.
                 self.known.push((value, shadow));
-                let mut incoming = ArenaVec::new_in(draft.scratch);
-                for from in draft.alive_blocks() {
-                    for (number, edge) in draft.block(from).term.edges().enumerate() {
-                        if edge.target == block {
-                            incoming.push((from, number, edge.args[index as usize]));
-                        }
-                    }
-                }
                 let width = if self.subobject { 4 } else { 2 };
-                for (from, number, arg) in incoming {
+                for (from, number) in incoming(objects, block) {
+                    let arg = edge_arg(draft, from, number, index)
+                        .expect("a traceable parameter receives an argument on every edge");
                     let arg_shadow = self.of(draft, objects, arg);
                     let edge = draft
                         .block_mut(from)
                         .term
                         .edges_mut()
-                        .nth(number)
+                        .nth(number as usize)
                         .expect("the edge is still there");
                     edge.args.extend_from_slice(&arg_shadow[..width]);
                 }
@@ -242,14 +237,20 @@ impl Shadows<'_> {
                     ..
                 } => {
                     let base = self.of(draft, objects, base);
-                    match draft.constant(size) {
-                        | Some(Constant::Int(_, bytes))
-                            if self.subobject && bytes != u128::from(WHOLE_SUBOBJECT) =>
-                        {
-                            let zero = draft.add_constant(Constant::Int(Type::I64, 0));
+                    let declared = match draft.constant(size) {
+                        | Some(Constant::Int(_, bytes)) if self.subobject => u64::try_from(bytes)
+                            .ok()
+                            .and_then(|bytes| Hint::of(bytes).bytes(self.query).ok().flatten()),
+                        | _ => None,
+                    };
+                    match declared {
+                        | Some(bytes) => {
+                            let size = Placement::constant(draft, i128::from(bytes));
+                            let zero = Placement::constant(draft, 0);
                             [base[0], base[1], size, zero]
                         },
-                        | _ => base,
+                        // The object stands in for the subobject.
+                        | None => [base[0], base[1], base[0], base[1]],
                     }
                 },
                 | InstData::Select {
@@ -263,6 +264,7 @@ impl Shadows<'_> {
                     for part in 0..width {
                         shadow[part] = after(
                             draft,
+                            self.placement,
                             inst,
                             InstData::Select {
                                 ty:   Type::I64,
@@ -279,26 +281,23 @@ impl Shadows<'_> {
                 | _ => match returned(draft, objects, inst) {
                     | Some((arg, step)) => {
                         let arg = self.of(draft, objects, arg);
-                        let step = draft.add_constant(Constant::Int(
-                            Type::I64,
-                            step.expect("a traceable call returns a known offset")
-                                .cast_unsigned()
-                                & Type::I64.mask(),
-                        ));
+                        let step = Placement::constant(
+                            draft,
+                            step.expect("a traceable call returns a known offset"),
+                        );
                         self.moved(draft, inst, arg, step)
                     },
                     | None => {
                         let size = match allocation(draft, objects, inst, true) {
-                            | Object::Bytes(bytes) =>
-                                draft.add_constant(Constant::Int(Type::I64, u128::from(bytes))),
+                            | Object::Bytes(bytes) => Placement::constant(draft, i128::from(bytes)),
                             | Object::Runtime(size) => size,
                             | Object::Range { .. } | Object::Unknown => {
                                 let (strlen, source) = copied_string(draft, objects, inst)
                                     .expect("a traceable pointer reaches a sized object");
-                                string_size(draft, inst, strlen, source)
+                                string_size(draft, self.placement, inst, strlen, source)
                             },
                         };
-                        let zero = draft.add_constant(Constant::Int(Type::I64, 0));
+                        let zero = Placement::constant(draft, 0);
                         [size, zero, size, zero]
                     },
                 },
@@ -311,27 +310,21 @@ impl Shadows<'_> {
     /// The shadow of a pointer `delta` bytes past one shadowed by `base`,
     /// made after `inst`.
     fn moved(
-        &self,
+        &mut self,
         draft: &mut Draft<'_, '_>,
         inst: Inst,
         base: [Value; 4],
         delta: Value,
     ) -> [Value; 4] {
-        let add = |draft: &mut Draft<'_, '_>, offset: Value| {
-            after(
-                draft,
-                inst,
-                InstData::Binary {
-                    opcode: Opcode::Iadd,
-                    ty:     Type::I64,
-                    flags:  InstFlags::empty(),
-                    args:   [offset, delta],
-                },
-            )
+        let add = |offset: Value| InstData::Binary {
+            opcode: Opcode::Iadd,
+            ty:     Type::I64,
+            flags:  InstFlags::empty(),
+            args:   [offset, delta],
         };
-        let offset = add(draft, base[1]);
+        let offset = after(draft, self.placement, inst, add(base[1]));
         let sub_offset = if self.subobject && base[3] != base[1] {
-            add(draft, base[3])
+            after(draft, self.placement, inst, add(base[3]))
         } else {
             offset
         };
@@ -366,25 +359,26 @@ fn copied_string(
 /// C23: §7.26.2.6, p. 368 (`strdup`).
 fn string_size(
     draft: &mut Draft<'_, '_>,
+    placement: &mut Placement<'_>,
     inst: Inst,
     strlen: crate::ir::FuncId,
     source: Value,
 ) -> Value {
     let length = after(
         draft,
+        placement,
         inst,
         InstData::Call {
             func: strlen,
             args: crate::ir::ValueList::EMPTY,
         },
     );
-    let ValueDef::Result(call) = draft.value_def(length) else {
-        unreachable!("a call has a result");
-    };
+    let call = Placement::definition(draft, length);
     draft.set_call_args(call, &[source]);
-    let one = draft.add_constant(Constant::Int(Type::I64, 1));
+    let one = Placement::constant(draft, 1);
     after(
         draft,
+        placement,
         call,
         InstData::Binary {
             opcode: Opcode::Iadd,
@@ -395,30 +389,14 @@ fn string_size(
     )
 }
 
-/// Inserts `data`, of type `i64`, right after `inst`, and returns its
-/// result.
-fn after(draft: &mut Draft<'_, '_>, inst: Inst, data: InstData) -> Value {
-    let block = block_of(draft, inst);
-    let position = position(draft, block, inst) + 1;
-    draft
-        .add_inst(block, position, data, Some(Type::I64))
+/// Places `data`, of type `i64`, after `inst`, and returns its result.
+fn after(
+    draft: &mut Draft<'_, '_>,
+    placement: &mut Placement<'_>,
+    inst: Inst,
+    data: InstData,
+) -> Value {
+    placement
+        .after(draft, inst, data, Some(Type::I64))
         .expect("arithmetic has a result")
-}
-
-/// The block holding `inst`.
-fn block_of(draft: &Draft<'_, '_>, inst: Inst) -> Block {
-    draft
-        .alive_blocks()
-        .find(|&block| draft.block(block).insts.contains(&inst))
-        .expect("an instruction on a traced path is in a block")
-}
-
-/// Where `inst` is in `block`.
-fn position(draft: &Draft<'_, '_>, block: Block, inst: Inst) -> usize {
-    draft
-        .block(block)
-        .insts
-        .iter()
-        .position(|&other| other == inst)
-        .expect("the instruction is in its block")
 }

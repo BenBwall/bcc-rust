@@ -90,7 +90,9 @@ mod tests {
 
     /// Copies within bounds pass every check, on every back end, with and
     /// without bcc's optimizer (glibc fortifies only when `__OPTIMIZE__`
-    /// is defined).
+    /// is defined), two of them where GCC 13 and 14 stop them: into the
+    /// `strndup` copy of an unterminated field, and through a pointer moved
+    /// back from a member to its structure.
     #[test]
     fn copies_within_bounds_run_cleanly() {
         if !glibc_host() {
@@ -110,7 +112,7 @@ mod tests {
                 let output = bcc(&[&common[..], &["--interpret"]].concat());
                 assert_eq!(
                     (output.status.code(), text(&output.stdout).as_str()),
-                    (Some(0), "2762233106\n"),
+                    (Some(0), "539142137\n"),
                     "interpreter {optimizer} {level}: {}",
                     text(&output.stderr)
                 );
@@ -123,7 +125,7 @@ mod tests {
                     let run = run_native(&mut Command::new(&executable)).unwrap();
                     assert_eq!(
                         (run.status.code(), text(&run.stdout).as_str()),
-                        (Some(0), "2762233106\n"),
+                        (Some(0), "539142137\n"),
                         "{backend} {optimizer} {level}"
                     );
                     std::fs::remove_file(executable).unwrap();

@@ -123,26 +123,41 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
         let whole = self.infer_object_size(pointer, mode & 2, dynamic);
         let formed = formed?;
+        let declared = match formed.extent {
+            | None => Ok(None),
+            | Some(extent) => extent_bytes(extent, mode),
+        };
+        let Ok(declared) = declared else {
+            return Some(unknown);
+        };
+        let within = |bytes: u64| {
+            formed
+                .offset
+                .map(|offset| (0..=i128::from(bytes)).contains(&offset))
+        };
         let ObjectSize::Constant(whole) = whole else {
             // A variable length array's runtime extent answers the whole
             // object; its members are what the program indexes.
-            return match (formed.extent, whole) {
+            return match (declared, whole) {
                 | (_, ObjectSize::Unknown | ObjectSize::Deferred { .. }) => None,
-                | (None | Some(SubobjectExtent::Whole), whole) => Some(whole),
-                | (Some(SubobjectExtent::Bytes(bytes)), _) => formed
-                    .offset
-                    .filter(|&offset| offset >= 0)
-                    .map(|offset| ObjectSize::Constant(super::remaining(bytes, offset))),
-                | (Some(SubobjectExtent::Unknown), _) => Some(unknown),
+                | (None, whole) => Some(whole),
+                | (Some(bytes), whole) => match (within(bytes)?, formed.offset) {
+                    | (true, Some(offset)) =>
+                        Some(ObjectSize::Constant(super::remaining(bytes, offset))),
+                    // Outside the subobject (`container_of`) the object
+                    // answers the most, and none of it is left.
+                    | _ if mode < 2 => Some(whole),
+                    | _ => Some(ObjectSize::Constant(0)),
+                },
             };
         };
-        Some(match formed.extent {
-            | None | Some(SubobjectExtent::Whole) => ObjectSize::Constant(whole),
-            | Some(SubobjectExtent::Unknown) => unknown,
-            | Some(SubobjectExtent::Bytes(bytes)) => match formed.offset {
-                | Some(offset) if offset < 0 => unknown,
-                | Some(offset) => ObjectSize::Constant(super::remaining(bytes, offset).min(whole)),
-                | None => return None,
+        Some(match declared {
+            | None => ObjectSize::Constant(whole),
+            | Some(bytes) => match (within(bytes)?, formed.offset) {
+                | (true, Some(offset)) =>
+                    ObjectSize::Constant(super::remaining(bytes, offset).min(whole)),
+                | _ if mode < 2 => ObjectSize::Constant(whole),
+                | _ => ObjectSize::Constant(0),
             },
         })
     }
@@ -164,11 +179,15 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
         match self.formed_pointer(pointer) {
             | Some(Formed {
-                extent: Some(SubobjectExtent::Bytes(bytes)),
+                extent: Some(extent),
                 offset: Some(offset),
                 ..
-            }) if offset >= 0 =>
-                super::super::ObjectSize::Constant(super::remaining(bytes, offset)),
+            }) if !matches!(extent, SubobjectExtent::Widened(_)) =>
+                match extent_bytes(extent, mode) {
+                    | Ok(Some(bytes)) if (0..=i128::from(bytes)).contains(&offset) =>
+                        super::super::ObjectSize::Constant(super::remaining(bytes, offset)),
+                    | _ => super::super::ObjectSize::Constant(if mode >= 2 { 0 } else { u64::MAX }),
+                },
             | _ => super::super::ObjectSize::Constant(if mode >= 2 { 0 } else { u64::MAX }),
         }
     }
@@ -523,7 +542,16 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             return Some(SubobjectExtent::Whole);
         };
         if root == Root::Pointer && self.stands_for_whole(var) {
-            return Some(SubobjectExtent::Whole);
+            // A trailing array with a bound may run past it; a structure
+            // that ends in a flexible array member is the rest of the
+            // object.
+            return Some(
+                if matches!(self.types.nodes[ty.index], TypeKind::Array(..)) {
+                    SubobjectExtent::Widened(size)
+                } else {
+                    SubobjectExtent::Whole
+                },
+            );
         }
         Some(SubobjectExtent::Bytes(size))
     }
@@ -848,6 +876,19 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 Reached::Member(member),
             | Some(_) => Reached::Short,
         }
+    }
+}
+
+/// The declared bytes of the subobject `extent` that bound a query of
+/// `mode`: `Ok(None)` when the complete object alone does (the most bytes
+/// of a widened trailing array, a flexible array member's), `Err(())` when
+/// nothing is known.
+const fn extent_bytes(extent: SubobjectExtent, mode: u8) -> Result<Option<u64>, ()> {
+    match extent {
+        | SubobjectExtent::Bytes(bytes) => Ok(Some(bytes)),
+        | SubobjectExtent::Widened(bytes) if mode >= 2 => Ok(Some(bytes)),
+        | SubobjectExtent::Widened(_) | SubobjectExtent::Whole => Ok(None),
+        | SubobjectExtent::Unknown => Err(()),
     }
 }
 

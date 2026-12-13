@@ -281,9 +281,13 @@ pub(crate) enum SubobjectExtent {
     /// A subobject of this many bytes, from the pointer on. The bytes left
     /// in the complete object, where known, bound it as well.
     Bytes(u64),
-    /// The complete object stands in for it: a trailing array that may run
-    /// past its declared bound, as a flexible array member does
-    /// (`-fstrict-flex-arrays`), or a member of incomplete type.
+    /// A trailing array of this many declared bytes that may run past its
+    /// bound, as a flexible array member does (`-fstrict-flex-arrays`): the
+    /// complete object bounds the most bytes, the declared array the fewest
+    /// (the object may hold more structures after it).
+    Widened(u64),
+    /// The complete object stands in for it: a flexible array member, of
+    /// incomplete type, or a structure that ends in one.
     Whole,
     /// None is known: the complete object is a declared object whose size
     /// is unknown, which GCC answers as unknown in every mode.
