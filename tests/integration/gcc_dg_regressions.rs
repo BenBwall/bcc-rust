@@ -1371,7 +1371,9 @@ mod tests {
                 .status
                 .success()
                 .then(|| run_native(&mut Command::new(&executable)).unwrap());
-            _ = std::fs::remove_file(&executable);
+            if executable.exists() {
+                std::fs::remove_file(&executable).unwrap();
+            }
             (built, run)
         };
         for backend in ["--backend=llvm", "--backend=native"] {
