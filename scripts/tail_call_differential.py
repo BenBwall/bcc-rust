@@ -97,7 +97,132 @@ __attribute__((noinline)) void sink(void *p) { sink_count += p != 0; }
 
 
 def generate(seed):
-    """The C text of program `seed` and the facts about it."""
+    """The C text of program `seed` and the facts about it: one of the
+    families below, which a second random stream picks so that the pairs of
+    a seed stay those of earlier runs."""
+    family = random.Random(seed * 7919 + 1).random()
+    if family < 0.12:
+        return generate_escaping_parameter(seed)
+    if family < 0.24:
+        return generate_forwarder(seed)
+    return generate_pair(seed)
+
+
+ESCAPING = """\
+int printf(const char *, ...);
+struct big { long a, b, c, d, e; };
+struct big *volatile seen;
+__attribute__((noinline)) long clobber(long x) {
+    volatile long buffer[64];
+    for (int i = 0; i < 64; i++) buffer[i] = -1;
+    return x + buffer[3] + 1;
+}
+__attribute__((noinline)) long callee(CALLEE_PARAMS) {
+    long h = clobber(0) + 7;
+    const struct big *p = POINTER;
+    h = h * 31 + p->a; h = h * 31 + p->b; h = h * 31 + p->c; h = h * 31 + p->d; h = h * 31 + p->e;
+    return h + EXTRA_SUM;
+}
+__attribute__((noinline)) long caller(CALLER_PARAMS) {
+    STORE
+    return callee(CALL_ARGS);
+}
+int main(void) {
+    volatile long canary[4] = {11, 22, 33, 44};
+    struct big s = {1, 2, 3, 4, 5};
+    long r = caller(MAIN_ARGS);
+    printf("%ld %ld %ld %ld %ld\\n", r, canary[0], canary[1], canary[2], canary[3]);
+    return 0;
+}
+"""
+
+
+def generate_escaping_parameter(seed):
+    """A caller whose structure parameter, passed in memory, has its address
+    passed on to the callee or stored where the callee reads it, with 0 to
+    6 stack arguments for the callee, which may overwrite the caller's
+    incoming area where the structure lives."""
+    rng = random.Random(seed)
+    stored = rng.random() < 0.5
+    leading = rng.randint(0, 3)
+    extras = rng.randint(0, 9)
+    caller_params = ", ".join([f"long l{i}" for i in range(leading)] + ["struct big s"])
+    callee_params = [f"long x{i}" for i in range(extras)]
+    if not stored:
+        callee_params.append("const struct big *q")
+    args = [f"{i + 9}" for i in range(extras)] + ([] if stored else ["&s"])
+    text = (ESCAPING.replace("CALLEE_PARAMS", ", ".join(callee_params) or "void")
+            .replace("POINTER", "seen" if stored else "q")
+            .replace("EXTRA_SUM", " + ".join(f"x{i}" for i in range(extras)) or "0")
+            .replace("CALLER_PARAMS", caller_params)
+            .replace("STORE", "seen = &s;" if stored else "")
+            .replace("CALL_ARGS", ", ".join(args))
+            .replace("MAIN_ARGS", ", ".join([f"{i}" for i in range(leading)] + ["s"])))
+    facts = {"seed": seed, "family": "escaping-parameter", "stored": stored,
+             "arguments": len(args), "caller_arguments": leading + 1, "musttail": False}
+    return text, facts
+
+
+FORWARDER = """\
+#include <stdarg.h>
+int printf(const char *, ...);
+va_list global;
+__attribute__((noinline)) int clobber(int x) {
+    volatile long buffer[64];
+    for (int i = 0; i < 64; i++) buffer[i] = -1;
+    return x + (int) buffer[3] + 1;
+}
+__attribute__((noinline)) int vcallee(int n, VA_PARAM) {
+    int s = 0;
+    for (int i = 0; i < n; i++) {
+        s = clobber(s);
+        s += READ * (i + 1);
+    }
+    END
+    return s;
+}
+__attribute__((noinline)) int caller(int n, ...) {
+    LOCAL
+    START
+    return vcallee(n, ARG);
+}
+int main(void) {
+    volatile long canary[4] = {11, 22, 33, 44};
+    int r = caller(COUNT, VALUES);
+    printf("%d %ld %ld %ld %ld\\n", r, canary[0], canary[1], canary[2], canary[3]);
+    return 0;
+}
+"""
+
+
+def generate_forwarder(seed):
+    """A variadic caller that starts its `va_list` in a local, a global, or
+    a local copied into a global, and returns a `v*`-style callee's result,
+    which reads every argument after calling a helper that uses stack."""
+    rng = random.Random(seed)
+    where = rng.choice(["local", "global", "copy"])
+    count = rng.randint(1, 12)
+    values = ", ".join(str(rng.randint(-50, 50)) for _ in range(count))
+    if where == "local":
+        parts = {"VA_PARAM": "va_list ap", "READ": "va_arg(ap, int)", "END": "",
+                 "LOCAL": "va_list ap;", "START": "va_start(ap, n);", "ARG": "ap"}
+    elif where == "global":
+        parts = {"VA_PARAM": "int unused", "READ": "va_arg(global, int)", "END": "va_end(global);",
+                 "LOCAL": "", "START": "va_start(global, n);", "ARG": "0"}
+    else:
+        parts = {"VA_PARAM": "int unused", "READ": "va_arg(global, int)", "END": "va_end(global);",
+                 "LOCAL": "va_list ap;", "START": "va_start(ap, n); va_copy(global, ap); va_end(ap);",
+                 "ARG": "0"}
+    text = FORWARDER.replace("COUNT", str(count)).replace("VALUES", values)
+    for key, value in parts.items():
+        text = text.replace(key, value)
+    facts = {"seed": seed, "family": "forwarder", "va_list": where, "arguments": count,
+             "caller_arguments": 1, "musttail": False}
+    return text, facts
+
+
+def generate_pair(seed):
+    """A caller/callee pair (see the module documentation)."""
     rng = random.Random(seed)
     count = rng.randint(0, 12)
     kinds = [rng.choice(list(KINDS)) for _ in range(count)]
@@ -183,7 +308,7 @@ def generate(seed):
     lines.append('    printf("%lu %ld %ld %ld %ld\\n", r, canary[0], canary[1], canary[2], canary[3]);')
     lines.append("    return 0;")
     lines.append("}")
-    facts = {"seed": seed, "arguments": count, "caller_arguments": len(caller_kinds),
+    facts = {"seed": seed, "family": "pair", "arguments": count, "caller_arguments": len(caller_kinds),
              "kinds": kinds, "result": result, "variadic": variadic, "indirect": indirect,
              "shape": shape, "vla": vla, "escape": escape, "aligned": aligned, "guarded": guarded,
              "musttail": musttail}
@@ -227,9 +352,30 @@ def sibling_counts(bcc, source, options):
     if code != 0:
         return None
     body = out.split("\ncaller:", 1)[-1].split(".cfi_endproc", 1)[0]
-    jumps = len(re.findall(r"\tjmp\tcallee|\tjmpq\t\*%r11", body))
-    calls = len(re.findall(r"\tcallq\tcallee|\tcallq\t\*", body))
+    jumps = len(re.findall(r"\tjmp\tv?callee|\tjmpq\t\*%r11", body))
+    calls = len(re.findall(r"\tcallq\tv?callee|\tcallq\t\*", body))
     return jumps, calls
+
+
+WINDOWS = ("x86_64-pc-windows-msvc", "x86_64-w64-windows-gnu")
+
+
+def windows_jumps(bcc, source):
+    """For each Windows target, whether `caller` jumps to its callee in the
+    native assembly or marks the call `tail` in the LLVM IR (with
+    `--opt=bcc`): nothing can run Windows programs here, so the escaping
+    and forwarding families check that they keep the call."""
+    found = {}
+    for target in WINDOWS:
+        code, out, err = run([bcc, str(source), f"--target={target}", "--backend=native",
+                              "--opt=bcc", "--emit=asm"])
+        body = out.split("\ncaller:", 1)[-1].split(".seh_endproc", 1)[0]
+        native = code != 0 or bool(re.search(r"jmpq?\t\*?v?callee|jmpq\t\*%rax", body))
+        code, out, err = run([bcc, str(source), f"--target={target}", "--opt=bcc", "--emit=llvm"])
+        caller = out.split("@caller(", 1)[-1].split("\n}", 1)[0]
+        llvm = code != 0 or "tail call" in caller
+        found[target] = {"native": native, "llvm": llvm}
+    return found
 
 
 def one(bcc, directory, seed):
@@ -262,6 +408,8 @@ def one(bcc, directory, seed):
             if counts:
                 entry["jumps"], entry["calls"] = counts
         row["arms"][arm] = entry
+    if facts.get("family") in ("escaping-parameter", "forwarder"):
+        row["windows"] = windows_jumps(bcc, source)
     return row
 
 
@@ -310,8 +458,13 @@ def main():
                 refused[arm] += 1
             emitted += entry.get("jumps", 0)
             declined += entry.get("calls", 0)
+    families = Counter(row.get("family", "pair") for row in rows)
+    windows_wrong = [row["seed"] for row in rows
+                     if any(v["native"] or v["llvm"] for v in row.get("windows", {}).values())]
     summary = {
         "programs": len(rows),
+        "families": dict(families),
+        "windows_jumps_in_kept_shapes": windows_wrong,
         "musttail_programs": sum(row["musttail"] for row in rows),
         "references_failed": sum(not row["reference"][:1].isdigit() for row in rows),
         "statuses": {f"{arm} {status}": n for (arm, status), n in sorted(statuses.items())},
@@ -325,6 +478,7 @@ def main():
     print(json.dumps(summary, indent=2))
     wrong = [row["seed"] for row in rows
              if any(entry["status"] in ("wrong", "compile-error") for entry in row["arms"].values())]
+    wrong += windows_wrong
     if wrong:
         print("programs with a wrong result or an unexpected error:", wrong)
     return 1 if wrong else 0

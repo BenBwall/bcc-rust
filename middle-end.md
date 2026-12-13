@@ -5284,8 +5284,14 @@ A call that a `return` of its result, or of nothing, follows at once may
 carry a tail-call marker, printed before its opcode as LLVM spells it:
 `v3 = tail call @g(v2)` lets a back end make it a *sibling call*, which
 reuses the caller's frame and returns straight to the caller's caller;
-`musttail` requires one. Either marker promises that the callee reads no
-stack object of the caller, whose frame is gone when it runs. The verifier
+`musttail` requires one. Either marker promises what LLVM's `tail` does:
+the callee accesses none of the caller's frame memory, which is gone when it
+runs: no stack object, none of its variable arguments (a `va_list` points
+into System V's register save and overflow areas or Win64's home area, which
+the callee's frame takes over), and none of the structures it received by
+value (whose copies are in its incoming argument area, which the callee's
+stack arguments overwrite) (LLVM Language Reference, "call" instruction).
+The verifier
 checks the position: the next instruction is a `return` of the call's
 result or of nothing, and for `musttail` exactly of what the call returns
 (`TailCall`, `ir/instructions.rs`).
@@ -5302,11 +5308,13 @@ behind) and refuses a return that leaves a `cleanup` variable's scope
 GCC 14, whose identity bcc claims, has no `musttail`, so that identity marks
 nothing. The optimizer's `optimizer::mark_tail_calls`
 (`optimizer/tail_calls.rs`) marks `tail` every unmarked call in tail
-position of a function whose frame stays private: no stack object's address
-escapes (a `stack_addr`, or a pointer computed from one, is used only as an
-address, a compared operand or a structure argument the call copies), no
-dynamic allocation, saved stack pointer, frame address or untyped call, and
-no call that may return twice; not in a handler, a naked function or one
+position of a function whose frame stays private: no address into its frame
+memory escapes (a `stack_addr`, a structure parameter received by value, or
+a pointer computed from one, is used only as an address, a compared operand
+or a structure argument the call copies), no `va_start` (as GCC, which keeps
+`return vfprintf (stream, format, ap);` a call; Clang makes it a jump on
+System V), no dynamic allocation, saved stack pointer, frame address or
+untyped call, and no call that may return twice; not in a handler, a naked function or one
 that preserves every register; and not when the result carries another
 narrow-integer extension than the caller's. It runs after the always-inline
 expansion and the object-size answers, before ABI lowering, under GCC's and
@@ -5315,12 +5323,15 @@ optimizer runs (`--opt=bcc` or `-O1` and above), as GCC turns it on at `-O2`
 and Clang whenever it optimizes; `-foptimize-sibling-calls` turns it on at
 every level, `-fno-optimize-sibling-calls` off (a `musttail` call stays
 one). Inlining makes a copied call ordinary, since its `return` becomes a
-jump to the call site.
+jump to the call site. A call returning a structure is marked only by
+`musttail`: without it lowering receives the result in a temporary and
+copies it to the caller's result object, so the call is not in tail
+position (GCC at `-O2` makes `return gp (x);` a jump).
 
 **ABI lowering** keeps a marker where the lowered call still ends the
 function: a register result's return area is handed on when the call
 passes the caller's own area for the same registers, and an `sret` pointer
-is the caller's own. A Win64 `__int128` result, which comes back through an
+is the caller's own (both only for `musttail`, as above). A Win64 `__int128` result, which comes back through an
 area the caller reads after the call, and a Win64 `__int128` or structure
 larger than eight bytes, which it passes as the address of a copy in the
 caller's frame, drop a `tail` marker and refuse a `musttail` call ("cannot
@@ -5347,10 +5358,12 @@ around the epilogue is remembered and restored as around a `ret`. A marked
 call stays an ordinary call (`tail`), or is refused by name (`musttail`,
 "the native back end cannot make the tail call 'musttail' requires: ..."),
 when the function is a handler, naked or preserves every register; the
-callee may return twice; the callee takes more stack arguments than the
+function runs `va_start`; the callee may return twice; the callee takes more stack arguments than the
 function received or one aligned above 16 bytes; an argument addresses the
-function's frame (other than a `byval` source, and Win64's by-reference
-`long double`, `__float128` and `__int128` among them); the result does not
+function's frame (a stack slot or dynamic allocation, a structure the
+function received by value or in a YMM register, other than a `byval`
+source it passes on, and Win64's by-reference `long double`, `__float128`
+and `__int128` among them); the result does not
 come back as the function's own (another return area or `sret` pointer, an
 x87 result the function does not return, another extension); or an
 indirect call passes a static chain.
@@ -5369,8 +5382,13 @@ returns to the caller's caller, so a chain of tail calls runs in constant
 space (a register result's area handed on becomes the caller's
 destination). A callee that reaches a freed object of the caller is stopped
 as reading a freed object. A call with an argument that addresses the
-caller's frame (other than a `byval` source), and frames an untyped call or
-a signal's `abort` needs back, keep an ordinary call. Its objects are not on a machine stack, so the
+caller's frame (other than a `byval` source), a caller with variable
+arguments, and frames an untyped call or a signal's `abort` needs back, keep
+an ordinary call for `tail`; a `musttail` call there is refused by name
+("the interpreter stopped the program: ... a 'musttail' call whose argument
+addresses the calling function's frame"), as the native back end refuses
+it at compile time, while the LLVM back end makes the jump, as Clang does
+after its `-Wreturn-stack-address` warning. Its objects are not on a machine stack, so the
 GCC tests that compare stack addresses across a recursion still fail there.
 
 **WebAssembly.** The module's features do not include the tail-call

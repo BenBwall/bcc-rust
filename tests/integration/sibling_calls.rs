@@ -195,6 +195,86 @@ mod tests {
         );
     }
 
+    /// A callee that reaches its caller's structure parameter or variable
+    /// arguments, which a sibling call would hand over, gets an ordinary
+    /// call on every arm, the interpreter included.
+    #[test]
+    fn the_callers_frame_memory_keeps_its_calls() {
+        const EXPECTED: &str = "1234 1234\n285 285 285\n";
+        if host() {
+            let source = fixture("sibling_calls_caller_memory.c");
+            for arm in arms() {
+                let output = run(&[&["-foptimize-sibling-calls", &source][..], arm].concat());
+                assert_eq!(output, EXPECTED, "{arm:?}");
+            }
+            for options in [&["--opt=bcc"][..], &["-foptimize-sibling-calls"][..]] {
+                let interpreted = bcc(&[&[source.as_str(), "--interpret"][..], options].concat());
+                assert_eq!(
+                    (
+                        interpreted.status.code(),
+                        text(&interpreted.stdout).as_str()
+                    ),
+                    (Some(0), EXPECTED),
+                    "{options:?}: {}",
+                    text(&interpreted.stderr)
+                );
+            }
+        }
+        // Win64: the va_list addresses the home area the callee owns after a
+        // jump; Clang keeps the call too.
+        let source = fixture("sibling_calls_windows_va.c");
+        for target in [
+            "--target=x86_64-pc-windows-msvc",
+            "--target=x86_64-w64-windows-gnu",
+        ] {
+            let native = compiled(&[
+                target,
+                "--backend=native",
+                "--opt=bcc",
+                "--emit=asm",
+                &source,
+            ]);
+            assert!(!native.contains("jmp\tvfoo"), "{target}:\n{native}");
+            assert!(native.contains("callq\tvfoo"), "{target}:\n{native}");
+            let llvm = compiled(&[target, "--opt=bcc", "--emit=llvm", &source]);
+            assert!(!llvm.contains("tail call"), "{target}:\n{llvm}");
+        }
+    }
+
+    /// A `musttail` call passing the address of the caller's local: the
+    /// LLVM back end jumps, as Clang does; the native back end refuses it
+    /// when compiling and the interpreter when it runs, by name, rather
+    /// than make an ordinary call.
+    #[test]
+    fn musttail_with_a_frame_address_jumps_or_is_refused() {
+        let source = fixture("musttail_frame_argument.c");
+        let native = bcc(&[LINUX, "--backend=native", "--emit=asm", &source]);
+        assert!(!native.status.success());
+        assert!(
+            text(&native.stderr).contains("an argument addresses the calling function's frame"),
+            "{}",
+            text(&native.stderr)
+        );
+        let interpreted = bcc(&[&source, "--interpret"]);
+        assert_eq!(interpreted.status.code(), Some(70));
+        assert!(
+            text(&interpreted.stderr).contains(
+                "a 'musttail' call whose argument addresses the calling function's frame"
+            ),
+            "{}",
+            text(&interpreted.stderr)
+        );
+        if host() {
+            for arm in [&["--llvm-opt=O0"][..], &["--opt=bcc", "--llvm-opt=O2"][..]] {
+                assert_eq!(
+                    run(&[&[source.as_str()][..], arm].concat()),
+                    "7\n",
+                    "{arm:?}"
+                );
+            }
+        }
+    }
+
     /// The arms of `middle-end.md`, "Command line": A0, A1, B0 and B1.
     fn arms() -> [&'static [&'static str]; 4] {
         [
