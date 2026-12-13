@@ -932,12 +932,45 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
             .expect("a constant has a result")
     }
 
+    /// A quiet floating comparison, which raises the invalid exception for
+    /// a signaling NaN only.
     pub(super) fn fcmp(&mut self, cond: FloatCC, a: Value, b: Value) -> Value {
+        self.float_compare(cond, InstFlags::empty(), a, b)
+    }
+
+    /// The floating comparison of a relational or equality operator: `<`,
+    /// `<=`, `>` and `>=` are signaling where the unit makes them so
+    /// (`signaling_compares`), and raise the invalid exception for a quiet
+    /// NaN as well, while `==` and `!=` are always quiet.
+    /// C99: §7.12.14 paragraph 1, p. 240; PDF p. 252; §F.3 paragraph 1,
+    /// p. 446; PDF p. 458; IEEE 754-2008 §5.11, Table 5.3.
+    pub(super) fn operator_fcmp(&mut self, cond: FloatCC, a: Value, b: Value) -> Value {
+        let relational = matches!(
+            cond,
+            FloatCC::Olt | FloatCC::Ole | FloatCC::Ogt | FloatCC::Oge
+        );
+        let flags = if relational && self.unit.signaling_compares {
+            InstFlags::SIGNALING
+        } else {
+            InstFlags::empty()
+        };
+        self.float_compare(cond, flags, a, b)
+    }
+
+    /// A floating comparison with `flags`, signaling or quiet.
+    pub(super) fn float_compare(
+        &mut self,
+        cond: FloatCC,
+        flags: InstFlags,
+        a: Value,
+        b: Value,
+    ) -> Value {
         self.assert_binary_floating(Opcode::Fcmp, &[a, b]);
         let ty = self.draft.value_type(a);
         self.inst(
             InstData::FloatCompare {
                 cond,
+                flags,
                 ty,
                 args: [a, b],
             },

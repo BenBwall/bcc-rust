@@ -1111,10 +1111,15 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
                 at(src, width),
                 reg(dst, width)
             ),
-            | MInst::Ucomi { width, lhs, rhs } => writeln!(
+            | MInst::Ucomi {
+                width,
+                signaling,
+                lhs,
+                rhs,
+            } => writeln!(
                 out,
                 "\t{}\t{}, {}",
-                scalar("ucomis", width),
+                scalar(if signaling { "comis" } else { "ucomis" }, width),
                 reg(rhs, width),
                 reg(lhs, width)
             ),
@@ -1292,7 +1297,11 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
             ),
             | MInst::X87Arith { op } => writeln!(out, "\t{}\t%st(1), %st", op.name()),
             | MInst::X87Pop => writeln!(out, "\tfstp\t%st(0)"),
-            | MInst::X87Compare => writeln!(out, "\tfucomip\t%st(1), %st"),
+            | MInst::X87Compare { signaling } => writeln!(
+                out,
+                "\t{}\t%st(1), %st",
+                if signaling { "fcomip" } else { "fucomip" }
+            ),
             | MInst::X87ControlWord { store, mem } => writeln!(
                 out,
                 "\t{}\t{}",

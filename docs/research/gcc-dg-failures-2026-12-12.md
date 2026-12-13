@@ -44,6 +44,15 @@ and none of GCC's default flags, target selectors, effective targets,
 | `agent/small-fixes-4` (`2c7e6c317`, merged with it) | 1,926 | 1,928 | 1,926 |
 | `agent/gccdg-gaps-3` (`8896f96e7`, before #505) | 1,932 | 1,934 | 1,932 |
 | `agent/gccdg-gaps-3` (`97d48897a`, merged with #505) | 1,934 | 1,936 | 1,934 |
+| `main` at `ff00af16c` (after #505; the same code as `2c7e6c317`, run again) | 1,929 | 1,930 | 1,928 |
+| `agent/signaling-compares` (`2a8a8f252`; `642b2ed89` after review, the same results) | 1,943 | 1,944 | 1,942 |
+
+`agent/signaling-compares` makes the relational operators signaling
+comparisons under the GCC identity (`middle-end.md`, "Signaling floating
+comparisons"): 14 tests pass in both arms that failed in both, and none
+regresses. They are the 11 of the `FE_INVALID` row below and
+`torture/builtin-iseqsig-1`, `-2` and `-3`, whose `iseqsig` now raises
+"invalid" for a NaN.
 
 Between #499 and `main`, four tests began passing in both arms:
 `builtin-tgmath-1`, `-2`, `-3` and `torture/builtin-issignaling-2` (#497).
@@ -101,7 +110,7 @@ outside the corpus came up while testing a fix and is fixed (see below).
 | 24 | Multi-file tests (`dg-additional-sources`) |
 | 20 | A GCC optimization or fold the test asserts: `link_error` calls GCC removes, folds GCC makes at every level (`torture/pr27302`, `torture/builtin-math-7`), an inlined `__builtin_constant_p` (`va-arg-pack-len-1`), undefined behaviour (`fwrapv-2`, `signbit-6`), an undefined `extern` `-O2` removes (`loop-2`) |
 | 12 | `_Float128x`, which x86-64 does not have (GCC skips these by effective target) |
-| 11 | `FE_INVALID` from an ordered compare with a NaN without `FENV_ACCESS` (`torture/inf-compare-*`, `pr52451`, `pr91323`, `pr93133`); `clang -O0` fails them too |
+| 11 | `FE_INVALID` from an ordered compare with a NaN without `FENV_ACCESS` (`torture/inf-compare-*`, `pr52451`, `pr91323`, `pr93133`); `clang -O0` fails them too. **Fixed** (`agent/signaling-compares`) under the GCC identity, as GCC compiles them; the Clang identity still fails them, as Clang does |
 | 10 | GCC's GIMPLE front end |
 | 45 | Options bcc does not implement: `-fexceptions` with `unwind.h` (7), `-fsplit-stack` (7), `-foptimize-sibling-calls` (7), `-fsignaling-nans` (5), `-mgeneral-regs-only` (5), `-fstack-protector` (3), `-frounding-math` (3), and one each of `-funsigned-bitfields`, `-mms-bitfields`, `-fprofile-arcs`, `-fshort-wchar`, `-fno-signed-zeros`, `-Ofast`, `--specs`, `-fexec-charset` |
 | 8 | What the runner does not apply: an option under a target selector or GCC's default flags (`atomic-store-6`, `strlenopt-64`, `pragma-align`), `${srcdir}` (`pr33919`), an `ilp32` effective target (`attr-ms_struct-1`, `-2`), `dg-shouldfail` (`pr82274-1`, `field-merge-6`: the program fails as the test expects, with bcc as with GCC) |
@@ -276,3 +285,103 @@ initializer by name. GCC 15's named-loop tests were checked against their
 `dg-error` and `dg-warning` lines, all of which bcc reports in GCC's words,
 except that bcc words the pre-C2y extension diagnostic in its own words as
 it does every C2y extension; GCC 15 itself was not run.
+
+## Rerun on `main` at `1d5c04dd2` (2026-12-12)
+
+Run with the same runner, lists and options as the rounds above
+(`build/scratch.survey1212/runs.sh`, which also reran the torture survey:
+[2026-12-12 torture record](gcc-torture-execute-linux-2026-12-12.md)), on
+the dev-profile binary of `main` after #506 and #507. Counted by
+`tools/count.py` over the 2,117 applicable sources:
+
+| Binary | A0 pass | B0 pass | Pass in both |
+| --- | ---: | ---: | ---: |
+| `main` at `518120661` (the 2026-12-11 survey) | 1,868 | 1,866 | 1,864 |
+| `main` at `ff00af16c` (after #505), recounted | 1,926 | 1,928 | 1,926 |
+| `agent/signaling-compares` (`642b2ed89`), recounted | 1,940 | 1,942 | 1,940 |
+| `main` at `1d5c04dd2` (after #506 and #507) | 1,948 | 1,950 | 1,948 |
+
+From `642b2ed89`, eight tests changed, each fail → pass in both arms, and
+none passes in fewer arms: #506's `c2y-named-loops-4`,
+`gnu99-named-loops-4` and `torture/float{16,32,64,128,32x,64x}-builtin`.
+From the 2026-12-11 survey, 84 tests changed, all fail → pass in both
+arms: #499 19 (B13-B18 and `typename-vla-3`, `-4`), #497 4, #502 25, #504
+12, #505 2, #507 14 and #506 8. No failing arm fails with another message
+than in #507's run (`scratch.sigcmp/sig-after2`), paths aside.
+
+### 1,926 or 1,929: a counting slip, not flakiness
+
+The table above gives `ff00af16c` 1,929 / 1,930 / 1,928 and
+`agent/signaling-compares` 1,943 / 1,944 / 1,942. Those two rows are the
+runner's own totals over all 2,126 sources it surveys, which include
+three of the nine tests for other architectures that every other row
+leaves out: `torture/arm-fp16-int-convert-alt` and `-ieee` pass in both
+arms, and `torture/pr19683-1` passes in A0 (a wrong result in B0).
+Counted over the 2,117 sources like the other rows, they are 1,926 / 1,928
+/ 1,926 and 1,940 / 1,942 / 1,940, the corrected rows above. The runs of
+`2c7e6c317` (`scratch.sf4/dg-after`) and `ff00af16c`
+(`scratch.sigcmp/sig-base2`) agree test for test in both arms, as two
+builds of the same code should. The "14 tests pass in both arms" that
+#507's section reports is right: 1,940 − 1,926.
+
+No run-to-run variation was found. In no recorded run of this corpus
+(`scratch.M0ECQg`, `dg2`, `dg3`, `sf4`, `sigcmp` and this one) did a test
+time out in either arm, and every pair of runs of the same code
+(`8518664fb` twice; `2c7e6c317` and `ff00af16c`; `2a8a8f252` and
+`642b2ed89`, whose review commit changed no result) agrees test for test.
+With no flaky test to rerun, none was rerun or excluded. The only
+`compiler-crash` in any run is `torture/mips-hilo-2` in B0, one of the
+excluded tests: the runner files the assembler's rejection of the MIPS
+instruction `mflo` under that class.
+
+### Remaining failures
+
+169 tests fail in an arm (230 at the triage's baseline, 253 on
+2026-12-11). Each still falls under the cause the triage above gave it;
+the rows that emptied are gone:
+
+| Class | Tests | Change since the triage |
+| --- | ---: | --- |
+| R, rejects valid code or lacks a GCC 14 feature | 9 | 56 → 9: `hardbool` (12), C23 tags (10), C2y `if`/`switch` declarations (6), `_FloatN` builtins (6), scalar `{}` (4), `typeof` (3), named loops (2), fixed enumerations (2), `__builtin_prefetch` (1) and `FLT16_SNAN` (1) fixed |
+| M, miscompiles | 0 | |
+| I, internal error or panic | 0 | |
+| O, out of scope | 159 | 173 → 159: the 11 `FE_INVALID` tests and `torture/builtin-iseqsig-1`, `-2`, `-3` (#507) |
+| G, fails with GCC 13.3 too | 1 | `pr119151` |
+| Total | 169 | |
+
+The nine R tests, one cause each, unchanged: C2y `++` on a complex operand
+(`c2y-complex-1`), C2y's `1ill` suffix (`c2y-imaginary-constants-11`), a
+designator into a flexible array member (`pr56078`), aliases of assembler
+labels (`alias-7`), an `__int128` operand for the `x` constraint
+(`pr87054`), the `__BC__` complex `__bf16` mode (`torture/bfloat16-complex`),
+`__builtin_call_with_static_chain` (`cwsc1`), an SSE builtin lowering lacks
+(`torture/pr50444`) and GCC 15's `__builtin_counted_by_ref`
+(`builtin-counted-by-ref-1`).
+
+The O tests by cause: GCC's object-size precision, `counted_by` and
+`-fstrict-flex-arrays` 33; multi-file tests 24; a GCC optimization the test
+asserts 20; `_Float128x` 12; the GIMPLE front end 10; options bcc does not
+implement 42 (`-fexceptions` with `unwind.h` 7, `-fsplit-stack` 7,
+`-foptimize-sibling-calls` 7, `-mgeneral-regs-only` 5, `-fstack-protector`
+3, `-frounding-math` 3, `-fsignaling-nans` 2 (`pr61441`,
+`torture/bfloat16-builtin-issignaling-1`), and one each of
+`-funsigned-bitfields`, `-mms-bitfields`, `-fprofile-arcs`,
+`-fshort-wchar`, `-fno-signed-zeros`, `-Ofast`, `--specs`,
+`-fexec-charset`); what the runner does not apply 8; type-based alias
+analysis 4; `-flto` 2; and the four single causes of the table above.
+
+Ranked by the tests each would unblock, the causes left that bcc or its
+runner could take on:
+
+| Tests | Cause | Where |
+| ---: | --- | --- |
+| 24 | Build `dg-additional-sources` with the test | runner |
+| 8 | Options under a target selector, GCC's default flags, `${srcdir}`, `ilp32`, `dg-shouldfail` | runner (`dg-shouldfail`'s two programs already fail as the tests expect) |
+| 7 | `-fexceptions` cleanups through `unwind.h` (`cleanup-5`, `-8` to `-13`) | bcc option |
+| 7 | `-foptimize-sibling-calls`: the tests check that calls are tail calls | bcc option and optimizer |
+| 7 | `-fsplit-stack` | bcc option |
+| 5 | `-mgeneral-regs-only` interrupt handlers | bcc option |
+| 1 each | The nine R tests above | bcc |
+
+No remaining cause in which bcc rejects valid code or lacks a GCC 14
+feature unblocks more than one test.

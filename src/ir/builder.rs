@@ -290,6 +290,7 @@ impl FunctionBuilder<'_, '_> {
         let ty = self.body.values[a].ty;
         self.insert_value(InstData::FloatCompare {
             cond,
+            flags: InstFlags::empty(),
             ty,
             args: [a, b],
         })

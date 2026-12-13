@@ -222,7 +222,7 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
             };
             let value = if let Some(cc) = comparison(operator) {
                 let truth = if matches!(operand.lane, Repr::Float { .. }) {
-                    self.fcmp(float_comparison(cc), x, y)
+                    self.operator_fcmp(float_comparison(cc), x, y)
                 } else {
                     self.icmp(if signed { cc } else { unsigned(cc) }, x, y)
                 };

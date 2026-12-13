@@ -165,11 +165,13 @@ pub(super) fn relation_pair(
         | (
             InstData::FloatCompare {
                 cond: first,
+                flags,
                 ty,
                 args: [x, y],
             },
             InstData::FloatCompare {
                 cond: second,
+                flags: second_flags,
                 ty: second_ty,
                 args: [left, right],
             },
@@ -185,8 +187,11 @@ pub(super) fn relation_pair(
             };
             Some(match Relations(join(first, second)).float_condition() {
                 | Decided::Constant(value) => Rewrite::Constant(u128::from(value)),
+                // Both comparisons ran, so the one that replaces them
+                // signals if either did.
                 | Decided::Condition(cond) => Rewrite::Inst(InstData::FloatCompare {
                     cond,
+                    flags: flags | second_flags,
                     ty,
                     args: [x, y],
                 }),
@@ -518,6 +523,13 @@ const fn interchange_format(ty: Type) -> Option<(u32, u32)> {
         | Type::F128 => Some((15, 112)),
         | _ => None,
     }
+}
+
+/// Whether `value` is a floating constant of an interchange format that is
+/// not a NaN, which no comparison raises an exception for.
+pub(in crate::optimizer) fn is_number(draft: &Draft<'_, '_>, value: Value) -> bool {
+    float_constant(draft, value)
+        .is_some_and(|constant| interchange_format(constant.0).is_some() && !is_nan(constant))
 }
 
 /// Whether the constant is a NaN, quiet or signaling: an all-ones exponent

@@ -144,6 +144,10 @@ pub(super) struct Unit<'a, 'tu, 'ir> {
     /// and set, as at GCC's and Clang's `-O0`. The optimizing levels do not
     /// set it, and neither does `-g`: it must not change the code.
     pub(super) stack_locals: bool,
+    /// The relational operators make signaling comparisons
+    /// ([`crate::ir::InstFlags::SIGNALING`]); see
+    /// `FunctionLowerer::operator_fcmp`.
+    pub(super) signaling_compares: bool,
     /// Work spent associating retained parameter bindings (scaling regression).
     #[cfg(test)]
     pub(super) parameter_alias_visits: usize,
@@ -3295,6 +3299,7 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
             debug_typedef_nodes: ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, tables),
             debug_described_globals: ArenaSet::with_hasher_in(rustc_hash::FxBuildHasher, tables),
             stack_locals: false,
+            signaling_compares: false,
             reachable: ArenaSet::with_hasher_in(rustc_hash::FxBuildHasher, tables),
             #[cfg(test)]
             parameter_alias_visits: 0,

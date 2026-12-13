@@ -13,6 +13,7 @@ use crate::ir::{
     InstData,
     InstFlags,
     Opcode,
+    Value,
 };
 
 /// Forms one select per differing argument of a diamond or triangle.
@@ -46,7 +47,7 @@ pub(super) fn run(draft: &mut Draft<'_, '_>, report: &mut OptimizationReport) ->
                 if edge.target != block
                     && edge.target != Draft::entry()
                     && !draft.is_labeled(edge.target)
-                    && cheap_arm(draft, edge.target) =>
+                    && cheap_arm(draft, edge.target, block, cond) =>
                 Some(next.target),
             | _ => None,
         };
@@ -194,14 +195,21 @@ pub(super) fn run(draft: &mut Draft<'_, '_>, report: &mut OptimizationReport) ->
 }
 
 /// LLVM's two-entry phi folding budget is four cost units per arm.
-fn cheap_arm(draft: &Draft<'_, '_>, block: Block) -> bool {
-    cheap_arm_within(draft, block, 4)
+fn cheap_arm(draft: &Draft<'_, '_>, block: Block, branch: Block, guard: Value) -> bool {
+    cheap_arm_within(draft, block, 4, branch, guard)
 }
 
-/// Whether `block`'s instructions are safe to speculate and cost at most
-/// `budget` units. Constants and addresses cost zero; each permitted
+/// Whether `block`'s instructions are safe to speculate at the end of
+/// `branch`, before its branch on `guard` that leads to them, and cost at
+/// most `budget` units. Constants and addresses cost zero; each permitted
 /// computation costs one.
-pub(super) fn cheap_arm_within(draft: &Draft<'_, '_>, block: Block, budget: u32) -> bool {
+pub(super) fn cheap_arm_within(
+    draft: &Draft<'_, '_>,
+    block: Block,
+    budget: u32,
+    branch: Block,
+    guard: Value,
+) -> bool {
     let mut cost = 0;
     for &inst in &draft.block(block).insts {
         if draft.is_removed(inst) {
@@ -240,8 +248,12 @@ pub(super) fn cheap_arm_within(draft: &Draft<'_, '_>, block: Block, budget: u32)
             // A floating comparison computes without trapping; what it can
             // do on the new path is raise the invalid exception for a NaN,
             // so it stays where it is in a module whose floating
-            // environment is observable.
-            | ref data @ InstData::FloatCompare { .. } if !draft.keeps_floating_environment(data) =>
+            // environment is observable, and a signaling one wherever
+            // traps are kept, unless the guard already raised it.
+            | ref data @ InstData::FloatCompare { args, .. }
+                if !draft.raises_where_moved(data)
+                    || !draft.keeps_floating_environment(data)
+                        && draft.signals_for(guard, branch, args) =>
                 1,
             | InstData::Const { .. }
             | InstData::WideConst { .. }

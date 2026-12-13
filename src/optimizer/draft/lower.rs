@@ -197,10 +197,12 @@ impl<'s> Draft<'_, 's> {
                 },
                 | InstData::FloatCompare {
                     cond,
+                    flags,
                     ty,
                     args: [a, b],
                 } => InstData::FloatCompare {
                     cond,
+                    flags,
                     ty,
                     args: [map(a), map(b)],
                 },

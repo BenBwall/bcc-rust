@@ -300,6 +300,13 @@ fn lower_unit<'tu, 'ir>(
     };
     unit.module
         .set_floating_environment_access(context.fenv_access || trapping_math);
+    // GCC compiles a relational operator to a signaling comparison
+    // (`comisd`, `fcomi`, `__lttf2`) at every level; Clang to a quiet one,
+    // unless exceptions are strict, where it emits LLVM's signaling
+    // `constrained.fcmps`. The other identities keep the quiet form.
+    unit.signaling_compares = context.configuration.compiler_identity()
+        == crate::configuration::CompilerIdentity::Gcc
+        || unit.module.floating_environment_access();
     unit.module.set_preemptible_definitions(
         context
             .configuration

@@ -72,10 +72,12 @@ pub(crate) enum InstData {
         args: [Value; 2],
     },
     /// `fcmp`; the type is the operands' type and the result is `i1`.
+    /// `signaling` is its only flag ([`InstFlags::SIGNALING`]).
     FloatCompare {
-        cond: FloatCC,
-        ty:   Type,
-        args: [Value; 2],
+        cond:  FloatCC,
+        flags: InstFlags,
+        ty:    Type,
+        args:  [Value; 2],
     },
     /// `object_size`: GCC's object-size query of a `ptr`, answered after
     /// inlining ([`ObjectSizeQuery`]). The type is the result's, an integer.
@@ -269,6 +271,7 @@ impl InstData {
         match *self {
             | Self::Atomic { flags, .. }
             | Self::Binary { flags, .. }
+            | Self::FloatCompare { flags, .. }
             | Self::Load { flags, .. }
             | Self::Store { flags, .. }
             | Self::MemoryRange { flags, .. } => flags,
@@ -641,6 +644,9 @@ impl Opcode {
     /// `may_overlap` exists because a structure assignment may copy an object
     /// onto itself exactly.
     /// C99: §6.5.16.1 paragraph 3, p. 92; PDF p. 104.
+    /// `signaling` exists because C's relational operators raise the
+    /// invalid exception for a quiet NaN and its comparison macros do not.
+    /// C99: §7.12.14 paragraph 1, p. 240; PDF p. 252.
     pub(crate) const fn allowed_flags(self) -> InstFlags {
         match self {
             | Self::Iadd | Self::Isub | Self::Imul | Self::Shl =>
@@ -649,6 +655,7 @@ impl Opcode {
             | Self::PtrAdd => InstFlags::INBOUNDS,
             | Self::Atomic | Self::Load | Self::Store | Self::Fill => InstFlags::VOLATILE,
             | Self::Copy => InstFlags::VOLATILE.union(InstFlags::MAY_OVERLAP),
+            | Self::Fcmp => InstFlags::SIGNALING,
             | _ => InstFlags::empty(),
         }
     }
@@ -709,18 +716,29 @@ bitflags! {
         const VOLATILE = 1 << 4;
         /// The source and destination of a `copy` may overlap.
         const MAY_OVERLAP = 1 << 5;
+        /// The floating comparison is signaling: it raises the invalid
+        /// exception for a quiet NaN operand too, as C's relational
+        /// operators may, where a quiet one (`==`, `!=`, `isless` and
+        /// the other comparison macros) raises it only for a signaling
+        /// NaN. The result is the same either way.
+        /// C99: §7.12.14 paragraph 1, p. 240; PDF p. 252; §F.3 paragraph 1,
+        /// p. 446; PDF p. 458 (the relational operators are IEC 60559's
+        /// signaling comparisons, and the macros its quiet ones); IEEE
+        /// 754-2008 §5.11 (comparisons).
+        const SIGNALING = 1 << 6;
     }
 }
 
 impl InstFlags {
     /// Each flag with its textual name, in printing order.
-    pub(crate) const NAMES: [(Self, &'static str); 6] = [
+    pub(crate) const NAMES: [(Self, &'static str); 7] = [
         (Self::NSW, "nsw"),
         (Self::NUW, "nuw"),
         (Self::EXACT, "exact"),
         (Self::INBOUNDS, "inbounds"),
         (Self::VOLATILE, "volatile"),
         (Self::MAY_OVERLAP, "may_overlap"),
+        (Self::SIGNALING, "signaling"),
     ];
 
     /// The flag the textual form spells `name`.
