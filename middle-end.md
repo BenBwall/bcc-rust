@@ -348,10 +348,14 @@ function that returned it says so. Semantic analysis records each call
 whose callee has the attribute, on a function, on a pointer or member that
 points to one, or on a typedef of either, which declarations through the
 typedef inherit, as GCC gives it to the function type
-(`attributes/alloc_size.rs`); in a unit that defers an object-size query
+(`attributes/alloc_size.rs`). It keeps only an attribute GCC and Clang
+would act on, with their diagnostics otherwise: one or two operands, each
+an integer constant naming an integer parameter, on a prototyped function
+that returns a pointer. In a unit that defers an object-size query
 lowering passes the call's result through the hint, its size the argument
 at the first position converted to `size_t`, or the product with the
-argument at the second, all ones where the product overflows `size_t`.
+argument at the second, all ones where the product overflows `size_t`;
+a call whose value is not a pointer gets no hint, whatever was kept.
 The walk reads the hint as an object of that size, in every mode and
 whether or not the unit is hosted (the attribute is the program's own
 promise, as for GCC and Clang). A size above `PTRDIFF_MAX` says nothing:
