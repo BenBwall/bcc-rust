@@ -1325,13 +1325,15 @@ mod tests {
 
     /// `__atomic_is_lock_free` with a size that is not always lock free
     /// calls libatomic's routine of the same name on Linux, as GCC and
-    /// Clang do (`atomic-lockfree` defines its own to see the call), and
-    /// the LLVM back end links `-latomic` for it, as for a program that
-    /// calls `__atomic_store_16` by name (`atomic-store-6`). Sizes always
-    /// lock free fold to 1; other targets keep the inline answer.
+    /// Clang do (`atomic-lockfree` defines its own to see the call). As with
+    /// GCC and Clang, the program links libatomic itself: without
+    /// `-latomic` the link fails, with it the call works on both back ends
+    /// whatever the order of the inputs, and a weak reference to the
+    /// routine stays null. Sizes always lock free fold to 1; other targets
+    /// keep the inline answer.
     #[test]
     fn lock_free_queries_ask_libatomic() {
-        run_everywhere("gcc_dg_lock_free_library.c", &[], "1 1 0 1 0\n");
+        run_everywhere("gcc_dg_lock_free_library.c", &["-latomic"], "1 1 0 1 0\n");
         let source = "int a (void) { return __atomic_is_lock_free (8, 0); }\nint b (void) { \
                       return __atomic_is_lock_free (16, 0); }\nint c (unsigned long n, int *p) { \
                       return __atomic_is_lock_free (n, p); }\n";
@@ -1350,22 +1352,47 @@ mod tests {
             assert!(windows.status.success(), "{}", text(&windows.stderr));
             assert!(!text(&windows.stdout).contains("__atomic_is_lock_free"));
         }
-        if cfg!(all(target_arch = "x86_64", target_os = "linux")) {
-            let source = "int main (void) { static __int128 i;\n__atomic_store_16 (&i, -1, 0); \
-                          return i != -1; }\n";
-            let executable = temporary("store16.exe");
-            let built = bcc(&[
-                "--compiler-identity=gcc",
-                "--backend=llvm",
-                "-o",
-                executable.to_str().unwrap(),
-                "--input",
-                source,
-            ]);
-            assert!(built.status.success(), "{}", text(&built.stderr));
-            let run = run_native(&mut Command::new(&executable)).unwrap();
-            assert_eq!(run.status.code(), Some(0));
-            std::fs::remove_file(executable).unwrap();
+        if !cfg!(all(target_arch = "x86_64", target_os = "linux")) {
+            return;
+        }
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/programs");
+        let query = root.join("gcc_dg_lock_free_library.c");
+        let helper = root.join("gcc_dg_lock_free_helper.c");
+        let weak = root.join("gcc_dg_lock_free_weak.c");
+        let (query, helper, weak) = (query.as_path(), helper.as_path(), weak.as_path());
+        let link = |backend: &str, inputs: &[&Path], extra: &[&str]| {
+            let executable = temporary("lock-free.exe");
+            let mut args = vec!["--compiler-identity=gcc", backend];
+            args.extend(inputs.iter().map(|path| path.to_str().unwrap()));
+            args.extend_from_slice(extra);
+            args.extend_from_slice(&["-o", executable.to_str().unwrap()]);
+            let built = bcc(&args);
+            let run = built
+                .status
+                .success()
+                .then(|| run_native(&mut Command::new(&executable)).unwrap());
+            _ = std::fs::remove_file(&executable);
+            (built, run)
+        };
+        for backend in ["--backend=llvm", "--backend=native"] {
+            let (built, _) = link(backend, &[query], &[]);
+            assert!(!built.status.success(), "{backend} linked without -latomic");
+            assert!(
+                text(&built.stderr).contains("undefined symbol: __atomic_is_lock_free"),
+                "{}",
+                text(&built.stderr)
+            );
+            for (inputs, extra) in [
+                (&[query, helper][..], &["-latomic"][..]),
+                (&[query][..], &["-latomic"][..]),
+            ] {
+                let (built, run) = link(backend, inputs, extra);
+                assert!(built.status.success(), "{backend}: {}", text(&built.stderr));
+                assert_eq!(text(&run.unwrap().stdout), "1 1 0 1 0\n", "{backend}");
+            }
+            let (built, run) = link(backend, &[weak], &[]);
+            assert!(built.status.success(), "{backend}: {}", text(&built.stderr));
+            assert_eq!(text(&run.unwrap().stdout), "0\n", "{backend}");
         }
     }
 

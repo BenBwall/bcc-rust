@@ -268,7 +268,11 @@ fn encode_object(
 /// refuses to infer. The tests' WSL runner, which links with WSL's own
 /// clang, appends the same list.
 pub(super) fn libraries(text: &str) -> &'static [&'static str] {
-    let atomic = text.contains("\tcallq\t__atomic_");
+    // Lowering's `__atomic_is_lock_free` call is the program's to link, as
+    // with GCC and Clang: the program passes `-latomic` or defines it.
+    let atomic = text
+        .match_indices("\tcallq\t__atomic_")
+        .any(|(at, _)| !text[at..].starts_with("\tcallq\t__atomic_is_lock_free"));
     let stack = text.contains(".note.GNU-stack,\"x\"");
     match (atomic, stack) {
         | (true, true) => &["-latomic", EXECUTABLE_STACK],

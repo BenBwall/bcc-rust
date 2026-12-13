@@ -1183,12 +1183,13 @@ require the same runtime at final link. On Linux, an `__atomic_is_lock_free`
 free calls libatomic's `__atomic_is_lock_free (size_t, const volatile void *)`,
 as GCC and Clang do, so the processor's answer is the library's and a
 program may supply the routine itself (GCC's `atomic-lockfree`); its `bool`
-is read unnormalized, as GCC reads it. The LLVM driver links `-latomic` for
-it too, and for any `__atomic_` routine a module declares without defining
-(a program calling `__atomic_store_16` by name), as the native driver does
-for a call it emits. Other targets keep the inline answer (1, 2, 4 and 8
-bytes at an aligned address). The interpreter answers as libatomic does on
-x86-64: an object within one aligned 8-byte word is lock free.
+is read unnormalized, as GCC reads it. As with GCC and Clang, that call is
+the program's to link: it passes `-latomic` (forwarded in order with the
+other inputs on both back ends) or defines the routine; neither driver adds
+the library for it, and a weak reference to it stays null. Other targets
+keep the inline answer (1, 2, 4 and 8 bytes at an aligned address). The
+interpreter answers as libatomic does on x86-64: an object within one
+aligned 8-byte word is lock free.
 Windows native execution of these paths
 requires a compatible libatomic installation; interpreter coverage of the
 Windows data model does not verify that runtime. The interpreter executes each
