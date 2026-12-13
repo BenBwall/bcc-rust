@@ -311,10 +311,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     .unwrap_or(0);
                 // GCC's rules find the closest subobject of modes 1 and 3 in
                 // the middle end too (`object_sizes/subobjects.rs`).
-                let gcc_rules = self.context.configuration.flexible_array_rules()
-                    == crate::configuration::RuleSet::Gcc;
-                let gcc_rules_optimize = gcc_rules && self.context.configuration.optimization().0;
-                let gcc_subobject = mode & 1 != 0 && mode <= 3 && gcc_rules;
+                let gcc_subobject = mode & 1 != 0
+                    && mode <= 3
+                    && self.context.configuration.flexible_array_rules()
+                        == crate::configuration::RuleSet::Gcc;
                 let mode = if gcc_subobject {
                     mode
                 } else {
@@ -338,16 +338,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 // evaluated, so its answer is the unknown one now (GCC
                 // manual, "Object Size Checking").
                 let size = match size {
-                    // GCC answers nothing it would have to find after
-                    // inlining without optimization, not even a wrapper's
-                    // parameter; Clang leaves `llvm.objectsize` to LLVM.
                     | super::super::ObjectSize::Unknown
                         if pure
                             && self.functions.current.is_some()
                             && mode <= 3
-                            && (gcc_rules_optimize
-                                || !gcc_rules
-                                || self.addresses_declared_object(args[0]))
                             && self.deferrable_operand(args[0]) =>
                     {
                         self.function_extensions.hints_subobjects |= gcc_subobject;

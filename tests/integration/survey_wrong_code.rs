@@ -844,8 +844,8 @@ mod tests {
     /// a declared object keep theirs. Clang also takes a trailing structure
     /// member's trailing array, and the last element of each dimension of a
     /// trailing array of structures, as unbounded; GCC at `-O2` bounds both
-    /// by their declared size, and at `-O0` answers every query through a
-    /// pointer unknown, as bcc does under GCC's identity.
+    /// by their declared size (and at `-O0` answers every query through a
+    /// pointer unknown).
     #[test]
     fn trailing_arrays_through_pointers_have_no_subobject_bound() {
         let source = b"#include <stdio.h>\n\
@@ -892,14 +892,16 @@ mod tests {
             &[],
             "-1 16 -1 16 -1 -1 16 -1\n-1 -1 4\n-1 4 4\n4 4 14 12\n0123456789\n",
         );
-        // GCC's own answers: without optimization nothing reached through
-        // a pointer (GCC 13 and 14 at -O0), and with it mode 3 of a
-        // trailing array through a pointer is 0 and `(*p).c` and `p[0].c`
-        // are flexible as `p->c` is (GCC 13 and 14 at -O2).
+        // GCC 13's and 14's answers at -O2: mode 3 of a trailing array
+        // through a pointer is 0, and `(*p).c` and `p[0].c` are flexible as
+        // `p->c` is. Without optimization GCC answers nothing reached
+        // through a pointer; bcc answers those as when optimized, except
+        // that pointer arithmetic on an address (`hp->c + 2`) leaves mode 1
+        // unknown, as in GCC.
         prints_by_optimization(
             IDENTITIES[1],
             source,
-            "-1 0 -1 -1 -1 -1 16 -1\n-1 -1 -1\n-1 -1 -1\n-1 -1 -1 -1\n0123456789\n",
+            "-1 0 -1 16 16 -1 16 -1\n-1 4 4\n4 4 4\n4 4 14 -1\n0123456789\n",
             "-1 0 -1 16 16 -1 16 -1\n-1 4 4\n4 4 4\n4 4 14 12\n0123456789\n",
         );
     }

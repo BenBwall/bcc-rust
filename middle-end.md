@@ -426,14 +426,11 @@ its address from a declared object (`&s.m`, `s.a + 2`): the fewer of the
 subobject's bytes from the pointer and the object's. Otherwise the query is
 deferred, and the walk above answers it after optimization. GCC answers no
 mode 1 or 3 query of pointer arithmetic on an address (`s.a + 2`) without
-optimization (GCC PR 71831), nor anything it would have to find after
-inlining, not even an `always_inline` wrapper's parameter: under GCC's
-rules without `--opt=bcc` (`Configuration::optimization`), a query whose
-operand does not form its address from a declared object is answered as
-unknown, in every mode, and pointer arithmetic leaves modes 1 and 3
-unknown. A deferred query of a declared object is still answered then, as
-GCC folds it once the object's size is known (a tentative `char a[];`
-becomes `char[1]` at the end of the unit).
+optimization (GCC PR 71831, whose `-O0` test checks it), and neither does
+bcc under GCC's rules without `--opt=bcc` (`Configuration::optimization`).
+GCC at `-O0` also answers nothing it would have to find after inlining or
+through a variable; bcc still answers those as when optimizing, as far as
+its unoptimized IR shows them, which is sound and only more precise.
 
 Why each answer is sound (modes 0 and 1 must be at least the bytes the
 pointer has left, modes 2 and 3 at most):
@@ -461,8 +458,8 @@ pointer has left, modes 2 and 3 at most):
   subobject's bytes as its bound: an upper bound in mode 1, and in mode 3
   only for an object the walk does not know, as GCC answers (trusting that
   a pointer to `struct A` points to a whole `struct A`).
-- Without optimization, every answer bcc gives that GCC would not is
-  replaced by the unknown answer, which is sound in every mode.
+- Without optimization, modes 1 and 3 of pointer arithmetic on an address
+  answer unknown, which is sound in every mode.
 
 GCC 14 at `-O2` gives answers in mode 3 that exceed what the closest
 subobject holds once pointer arithmetic has applied to its address

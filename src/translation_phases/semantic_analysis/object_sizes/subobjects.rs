@@ -203,8 +203,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     }
 
     /// The declared object (or string literal) `pointer` is the address of
-    /// or points into, as its syntax shows
-    /// ([`Self::addresses_declared_object`]), through casts when `casts`.
+    /// or points into, as its syntax shows (through casts when `casts`,
+    /// pointer arithmetic, `&`, decay, members and elements of arrays,
+    /// never a pointer's value).
     fn declared_base(
         &self,
         pointer: &'tu Expression<'tu>,
@@ -264,20 +265,6 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             }
         }
         None
-    }
-
-    /// Whether `pointer` is the address of a declared object or a part of
-    /// one, as its syntax shows (through casts, pointer arithmetic, `&`,
-    /// decay, members and elements of arrays, never a pointer's value):
-    /// GCC folds such a query without optimization too, once the object's
-    /// size is known (a tentative `char a[];` is completed at the end of
-    /// the unit), so it is deferred to the middle end even then.
-    /// GNU extension: GCC manual, "Object Size Checking".
-    pub(in crate::translation_phases::semantic_analysis) fn addresses_declared_object(
-        &self,
-        pointer: &'tu Expression<'tu>,
-    ) -> bool {
-        self.declared_base(pointer, true).is_some()
     }
 
     /// How `pointer` forms its address, as far as its syntax shows: from
