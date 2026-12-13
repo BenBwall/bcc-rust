@@ -163,12 +163,24 @@ class Generator:
             self.r.choices(sections, weights)[0]()
         head = ["#pragma STDC FENV_ACCESS ON"] if self.mode == "fenv" else []
         self.features.add("mode-" + self.mode)
+        mode = self.mode
         body = [PRELUDE] + head + self.globals + self.functions
         body.append("int main (void)\n{")
         body += ["  " + c for c in self.calls]
         body.append('  printf ("checksum %llx\\n", h);')
         if "objsize" in self.features:
             body.append('  printf ("objsize %llx %u\\n", hos, unsound);')
+        if mode in ("fenv", "trapping", "signaling-nans"):
+            # The floating environment is observable, so bcc runs every
+            # comparison where and as often as the program does: each
+            # compiled arm raises the same invalid exception. The
+            # interpreter has no flags; only compiled arms define the macro.
+            self.features.add("flags")
+            body += ["#ifdef SWEEP_FLAGS", "  {",
+                     "    unsigned mxcsr; unsigned short status;",
+                     '    __asm__ volatile ("stmxcsr %0" : "=m" (mxcsr));',
+                     '    __asm__ volatile ("fnstsw %0" : "=m" (status));',
+                     '    printf ("flags %x\\n", (mxcsr | status) & 1);', "  }", "#endif"]
         body.append("  return (int) (h % 97);\n}")
         return Program(self.seed, "\n".join(body) + "\n", self.features, self.options)
 
@@ -761,8 +773,12 @@ def crashed(status, stderr):
 
 
 def checksum_lines(stdout, keep_objsize):
-    lines = stdout.splitlines()
+    lines = [l for l in stdout.splitlines() if not l.startswith("flags ")]
     return "\n".join(l for l in lines if keep_objsize or not l.startswith("objsize "))
+
+
+def flags_line(stdout):
+    return next((l for l in stdout.splitlines() if l.startswith("flags ")), None)
 
 
 class Runner:
@@ -789,9 +805,9 @@ class Runner:
         exe.unlink(missing_ok=True)
         return status, stdout, stderr + run_err, "run"
 
-    def gcc_arm(self, directory, tag, source, program, level, gcc14):
+    def gcc_arm(self, directory, tag, source, program, level, gcc14, extra=()):
         exe = directory / f"{tag}.exe"
-        options = program.gcc_options() + [level, "-w", "-fno-builtin-printf"]
+        options = program.gcc_options() + [level, "-w", "-fno-builtin-printf"] + list(extra)
         if gcc14:
             asm = directory / f"{tag}.s"
             status, _, stderr = run([self.gcc14, str(source), "-S", "-o", str(asm)] + options)
@@ -840,11 +856,21 @@ class Runner:
             if self.passes:
                 for index, passes in enumerate(self.passes):
                     arms[f"P{index}"] = ["--interpret", f"--passes={passes}"]
+            raised = {}
             for arm, flags in arms.items():
                 interpret = "--interpret" in flags
-                got = self.compile_and_run(directory, f"{identity}-{arm}", source, base + flags,
-                                           interpret)
+                extra = ["-DSWEEP_FLAGS"] if "flags" in program.features and not interpret else []
+                got = self.compile_and_run(directory, f"{identity}-{arm}", source,
+                                           base + flags + extra, interpret)
                 self.compare(record, identity, arm, ref, got, keep_objsize=True)
+                if extra and got[3] == "run":
+                    raised[arm] = flags_line(got[1])
+            record.setdefault("raised", {})[identity] = raised
+            if len(set(raised.values())) > 1:
+                record["findings"].append({"identity": identity, "arm": "flags",
+                                           "kind": "flags", "status": "",
+                                           "stdout": json.dumps(raised), "expected": "",
+                                           "stderr": ""})
             if self.emit_ir:
                 status, ir, stderr = run([self.bcc, str(source), "--emit=ir", "--opt=bcc"] + base,
                                          timeout=120)
@@ -868,6 +894,23 @@ class Runner:
                     self.compare(record, "gcc", f"{compiler}{level}",
                                  (reference[0], reference[1], "", "run"), got,
                                  keep_objsize=False, external=True)
+            # Unoptimized, GCC runs every comparison as written, as bcc's
+            # GCC identity does: `<` raises invalid for a NaN, `==` does not.
+            # GCC still folds a condition that a NaN constant decides
+            # (`(NaN >= b) && !(NaN != b)` is 0 at -O0, its comparison
+            # gone), where bcc keeps an observable environment's, so only
+            # programs whose NaNs all come from volatile objects compare.
+            native = record.get("raised", {}).get("gcc", {}).get("B0")
+            constant_nan = any("__builtin_nan" in line and "volatile" not in line
+                               for line in program.source.splitlines())
+            if native and not constant_nan and compilers and compilers[0][0] == "gcc13":
+                got = self.gcc_arm(directory, "gcc13-flags", source, program, "-O0", False,
+                                   ["-DSWEEP_FLAGS"])
+                if got[3] == "run" and flags_line(got[1]) != native:
+                    record["findings"].append({"identity": "gcc", "arm": "gcc13-O0-flags",
+                                               "kind": "flags", "status": str(got[0]),
+                                               "stdout": f"{flags_line(got[1])} vs B0 {native}",
+                                               "expected": "", "stderr": ""})
         if not record["findings"]:
             source.unlink()
             directory.rmdir()
