@@ -33,23 +33,27 @@ mod tests {
     use crate::native::run_native;
 
     /// What `fortify_overflows.c` prints when GCC builds it at `-O2`, by
-    /// fortification level: level 3 also stops case 4, whose allocation's
-    /// size is a runtime value only the dynamic builtin knows.
+    /// fortification level: level 3 also stops cases 4, 9 and 10, whose
+    /// allocation's size (from `malloc`, or from a custom allocator's
+    /// `alloc_size`) is a runtime value only the dynamic builtin knows.
     const STOPPED: [(&str, &str); 2] = [
         (
             "2",
-            "0 abort\n1 abort\n2 abort\n3 abort\n4 ran\n5 abort\n6 ran\n7 abort\n",
+            "0 abort\n1 abort\n2 abort\n3 abort\n4 ran\n5 abort\n6 ran\n7 abort\n8 abort\n9 \
+             ran\n10 ran\n",
         ),
         (
             "3",
-            "0 abort\n1 abort\n2 abort\n3 abort\n4 abort\n5 abort\n6 ran\n7 abort\n",
+            "0 abort\n1 abort\n2 abort\n3 abort\n4 abort\n5 abort\n6 ran\n7 abort\n8 abort\n9 \
+             abort\n10 abort\n",
         ),
     ];
 
     /// Each overflow is stopped where GCC stops it, the closest member
     /// included (case 1, `strcpy` into `r.name`, and case 2 through a
     /// pointer that holds it), and only there (case 6 stays within its
-    /// structure, which `memcpy`'s check is about).
+    /// structure, which `memcpy`'s check is about); a custom allocator's
+    /// `alloc_size` bounds its object (cases 8 to 10, one byte past it).
     /// GNU extension: GCC manual, "Object Size Checking"; glibc manual,
     /// "Source Fortification".
     #[test]
@@ -92,7 +96,8 @@ mod tests {
     /// without bcc's optimizer (glibc fortifies only when `__OPTIMIZE__`
     /// is defined), two of them where GCC 13 and 14 stop them: into the
     /// `strndup` copy of an unterminated field, and through a pointer moved
-    /// back from a member to its structure.
+    /// back from a member to its structure. Copies up to the end of a
+    /// custom allocator's `alloc_size` object, and from one past it, pass.
     #[test]
     fn copies_within_bounds_run_cleanly() {
         if !glibc_host() {
@@ -112,7 +117,7 @@ mod tests {
                 let output = bcc(&[&common[..], &["--interpret"]].concat());
                 assert_eq!(
                     (output.status.code(), text(&output.stdout).as_str()),
-                    (Some(0), "539142137\n"),
+                    (Some(0), "3640017827\n"),
                     "interpreter {optimizer} {level}: {}",
                     text(&output.stderr)
                 );
@@ -125,7 +130,7 @@ mod tests {
                     let run = run_native(&mut Command::new(&executable)).unwrap();
                     assert_eq!(
                         (run.status.code(), text(&run.stdout).as_str()),
-                        (Some(0), "539142137\n"),
+                        (Some(0), "3640017827\n"),
                         "{backend} {optimizer} {level}"
                     );
                     std::fs::remove_file(executable).unwrap();

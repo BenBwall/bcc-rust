@@ -646,4 +646,56 @@ void f(int x, unsigned v)                  {{
             "{count} blocks of object-size queries against as many reads took {times:?}"
         );
     }
+
+    /// `alloc_size` calls add an `allocated` hint each, which every query
+    /// reads like any other object: 4,000 blocks that each call such an
+    /// allocator and ask a static and a dynamic query of its result,
+    /// against as many that call it and read the pointer, take less than
+    /// three times as long (bounded as [`object_size_queries_stay_linear`]).
+    #[test]
+    fn alloc_size_queries_stay_linear() {
+        let count = 4_000;
+        let head = "#include <stddef.h>\n__attribute__((alloc_size(1, 2))) void *grab(size_t, \
+                    size_t);\nsize_t sink;\nint main(int argc, char **argv) {\n size_t k = argc;\n";
+        let mut queries = String::from(head);
+        let mut reads = String::from(head);
+        for index in 0..count {
+            let pointer = format!(
+                "(char *) grab(k + {}, {}) + (k & {})",
+                index % 13,
+                index % 5 + 1,
+                index % 3
+            );
+            writeln!(
+                queries,
+                " {{ char *p = {pointer}; sink += __builtin_object_size(p, {}) + \
+                 __builtin_dynamic_object_size(p, {}); }}",
+                index % 4,
+                (index + 1) % 4
+            )
+            .unwrap();
+            writeln!(reads, " {{ char *p = {pointer}; sink += (size_t) p; }}").unwrap();
+        }
+        for source in [&mut queries, &mut reads] {
+            source.push_str(" return 0;\n}\n");
+        }
+        let budget = Budget {
+            megabytes: 1500,
+            seconds:   120,
+        };
+        let args = ["--compiler-identity=gcc", "--opt=bcc", "--emit=ir"];
+        let mut times = Vec::new();
+        for _ in 0..2 {
+            let reference = run_within(&reads, &args, false, budget);
+            let measured = run_within(&queries, &args, false, budget);
+            if measured < reference * 3 {
+                break;
+            }
+            times.push((measured, reference));
+        }
+        assert!(
+            times.len() < 2,
+            "{count} blocks of alloc_size queries against as many reads took {times:?}"
+        );
+    }
 }

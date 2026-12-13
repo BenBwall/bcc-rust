@@ -11,6 +11,13 @@ struct rec { char name[8]; int tag; char tail[8]; };
 static struct rec records[3];
 static volatile size_t eight = 8, four = 4;
 
+/* A custom allocator whose alloc_size is what the checks read. */
+__attribute__ ((noinline, alloc_size (2, 1))) static void *
+grab (size_t size, size_t count)
+{
+  return calloc (count, size);
+}
+
 int
 main (void)
 {
@@ -24,7 +31,13 @@ main (void)
   memset (heap, 'x', eight);
   snprintf (buf, sizeof buf, "%s-%s", r.name, r.tail);
   memcpy (&r.name[four], "xyz", 4);
-  unsigned sum = 0;
+  /* Up to the end of an alloc_size object, and from one past it. */
+  char *grabbed = grab (eight, 2);
+  memcpy (grabbed, "abcdefghijklmnop", 2 * eight);
+  strcpy (grabbed + 8, "1234567");
+  memset (grabbed + 2 * eight, 0, four - 4);
+  unsigned sum = (unsigned char) grabbed[3] + (unsigned char) grabbed[9];
+  free (grabbed);
   char field[2] = { 'p', 'q' };
   char *copy = strndup (field, sizeof field);
   memcpy (copy, "xy", four - 1);
