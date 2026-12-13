@@ -1278,6 +1278,586 @@ mod tests {
         assert!(output.status.success(), "{}", text(&output.stderr));
     }
 
+    /// A bare `weakref` completed by an `alias` on a redeclaration
+    /// (`attr-weakref-1`) refers to its target weakly, so the target need
+    /// not be defined: GCC accepts it, with the alias before or after.
+    /// Clang requires the `alias` on the `weakref`'s own declaration, and so
+    /// do bcc's Clang rules.
+    #[test]
+    fn a_weakref_takes_the_alias_of_a_redeclaration() {
+        run_everywhere("gcc_dg_weakref_alias.c", &[], "1 1 7 1\n");
+        let source = "typedef int ftype (void);\nextern ftype absent;\nstatic ftype W \
+                      __attribute__ ((weakref));\nextern ftype W __attribute__ ((alias \
+                      (\"absent\")));\nftype *p (void) { return &W; }\n";
+        let gcc = bcc(&[
+            "--compiler-identity=gcc",
+            "--target=x86_64-unknown-linux-gnu",
+            "--emit=ir",
+            "--input",
+            source,
+        ]);
+        assert!(gcc.status.success(), "{}", text(&gcc.stderr));
+        let clang = bcc(&[
+            "--compiler-identity=clang",
+            "--target=x86_64-unknown-linux-gnu",
+            "--emit=ir",
+            "--input",
+            source,
+        ]);
+        let stderr = text(&clang.stderr);
+        assert!(!clang.status.success(), "{stderr}");
+        assert!(
+            stderr.contains("weakref declaration must also have an alias attribute: `W`"),
+            "{stderr}"
+        );
+    }
+
+    /// GCC's rules for `weak` and `weakref` on redeclarations, which bcc's
+    /// GCC identity follows as GCC 14 accepts or rejects each order: `weak`
+    /// or a bare `weakref` on an `extern` redeclaration of a `static`
+    /// entity is an error unless that entity is a weakref already; a second
+    /// `weakref ("target")` redefines its name; a bare `weakref` without an
+    /// alias is ignored with a warning, also on an `extern` declaration,
+    /// and its linkage counts only once an alias gives it a target.
+    #[test]
+    fn weak_redeclarations_follow_gcc() {
+        let head = "int g (void);\n";
+        let tail = "int main (void) { return f ? f () : 0; }\n";
+        for (declarations, error, warning) in [
+            (
+                "static int f (void) __attribute__ ((alias (\"g\")));\nextern int f (void) \
+                 __attribute__ ((weakref));\n",
+                Some("weak declaration being applied to an already existing static definition"),
+                false,
+            ),
+            (
+                "static int f (void);\nextern int f (void) __attribute__ ((weak));\n",
+                Some("weak declaration being applied to an already existing static definition"),
+                false,
+            ),
+            (
+                "static int f (void) __attribute__ ((alias (\"g\")));\nstatic int f (void) \
+                 __attribute__ ((weakref));\n",
+                None,
+                false,
+            ),
+            (
+                "static int f (void) __attribute__ ((weakref (\"g\")));\nstatic int f (void) \
+                 __attribute__ ((weakref (\"g\")));\n",
+                Some("identifier is defined more than once"),
+                false,
+            ),
+            (
+                "static int f (void) __attribute__ ((weakref (\"g\")));\nextern int f (void) \
+                 __attribute__ ((weak));\n",
+                None,
+                false,
+            ),
+            (
+                "static int f (void) __attribute__ ((weakref (\"g\")));\nstatic int f (void) \
+                 __attribute__ ((weak));\n",
+                Some("weak declaration cannot have internal linkage"),
+                false,
+            ),
+            (
+                "extern int f (void) __attribute__ ((weakref));\nextern int f (void) \
+                 __attribute__ ((weakref));\n",
+                None,
+                true,
+            ),
+            (
+                "extern int f (void) __attribute__ ((weakref));\nextern int f (void) \
+                 __attribute__ ((alias (\"g\")));\n",
+                Some("weakref declaration must have internal linkage"),
+                false,
+            ),
+        ] {
+            let source = format!("{head}{declarations}{tail}");
+            let output = bcc(&[
+                "--compiler-identity=gcc",
+                "--target=x86_64-unknown-linux-gnu",
+                "--emit=ir",
+                "--input",
+                &source,
+            ]);
+            let stderr = text(&output.stderr);
+            match error {
+                | Some(message) => {
+                    assert!(!output.status.success(), "{declarations}");
+                    assert!(stderr.contains(message), "{declarations}{stderr}");
+                },
+                | None => assert!(output.status.success(), "{declarations}{stderr}"),
+            }
+            assert_eq!(
+                stderr
+                    .matches("should be accompanied with an 'alias' attribute")
+                    .count(),
+                usize::from(warning),
+                "{declarations}{stderr}"
+            );
+        }
+    }
+
+    /// Nothing lies beyond an infinity (`ieee/fp-cmp-7`): `x > +Inf` is
+    /// false for every `x`, so under `-fno-trapping-math` bcc's optimizer
+    /// removes the call it guards, as GCC does. With traps kept, the GCC
+    /// identity's signaling comparison stays, since it raises "invalid" for
+    /// a NaN; the Clang identity's quiet one folds either way.
+    #[test]
+    fn comparisons_beyond_an_infinity_fold() {
+        for options in [&[][..], &["-fno-trapping-math"]] {
+            run_everywhere("gcc_dg_infinity_compares.c", options, "35 35 19 35 12 35\n");
+        }
+        let source = "extern void link_error (void);\nvoid f (double x) { if (x > __builtin_inf \
+                      ()) link_error (); }\nvoid g (float x) { if (-__builtin_inff () > x) \
+                      link_error (); }\n";
+        let calls = |options: &[&str]| {
+            let output = bcc(&[options, &["--opt=bcc", "--emit=ir", "--input", source]].concat());
+            assert!(output.status.success(), "{}", text(&output.stderr));
+            text(&output.stdout).matches("call @link_error").count()
+        };
+        assert_eq!(calls(&["--compiler-identity=gcc", "-fno-trapping-math"]), 0);
+        assert_eq!(calls(&["--compiler-identity=gcc"]), 2);
+        assert_eq!(calls(&["--compiler-identity=clang"]), 0);
+    }
+
+    /// `__atomic_is_lock_free` with a size that is not always lock free
+    /// calls libatomic's routine of the same name on Linux, as GCC and
+    /// Clang do (`atomic-lockfree` defines its own to see the call). As with
+    /// GCC and Clang, the program links libatomic itself: without
+    /// `-latomic` the link fails, with it the call works on both back ends
+    /// whatever the order of the inputs, and a weak reference to the
+    /// routine stays null. Sizes always lock free fold to 1; other targets
+    /// keep the inline answer.
+    #[test]
+    fn lock_free_queries_ask_libatomic() {
+        run_everywhere("gcc_dg_lock_free_library.c", &["-latomic"], "1 1 0 1 0\n");
+        let source = "int a (void) { return __atomic_is_lock_free (8, 0); }\nint b (void) { \
+                      return __atomic_is_lock_free (16, 0); }\nint c (unsigned long n, int *p) { \
+                      return __atomic_is_lock_free (n, p); }\n";
+        for identity in ["--compiler-identity=gcc", "--compiler-identity=clang"] {
+            let output = bcc(&[
+                identity,
+                "--target=x86_64-unknown-linux-gnu",
+                "--emit=ir",
+                "--input",
+                source,
+            ]);
+            assert!(output.status.success(), "{}", text(&output.stderr));
+            let ir = text(&output.stdout);
+            assert_eq!(ir.matches("call @__atomic_is_lock_free").count(), 2, "{ir}");
+            let windows = bcc(&[
+                identity,
+                "--target=x86_64-pc-windows-msvc",
+                "--emit=ir",
+                "--input",
+                source,
+            ]);
+            assert!(windows.status.success(), "{}", text(&windows.stderr));
+            assert!(!text(&windows.stdout).contains("__atomic_is_lock_free"));
+        }
+        if !cfg!(all(target_arch = "x86_64", target_os = "linux")) {
+            return;
+        }
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/programs");
+        let query = root.join("gcc_dg_lock_free_library.c");
+        let helper = root.join("gcc_dg_lock_free_helper.c");
+        let weak = root.join("gcc_dg_lock_free_weak.c");
+        let (query, helper, weak) = (query.as_path(), helper.as_path(), weak.as_path());
+        let link = |backend: &str, inputs: &[&Path], extra: &[&str]| {
+            let executable = temporary("lock-free.exe");
+            let mut args = vec!["--compiler-identity=gcc", backend];
+            args.extend(inputs.iter().map(|path| path.to_str().unwrap()));
+            args.extend_from_slice(extra);
+            args.extend_from_slice(&["-o", executable.to_str().unwrap()]);
+            let built = bcc(&args);
+            let run = built
+                .status
+                .success()
+                .then(|| run_native(&mut Command::new(&executable)).unwrap());
+            if executable.exists() {
+                std::fs::remove_file(&executable).unwrap();
+            }
+            (built, run)
+        };
+        for backend in ["--backend=llvm", "--backend=native"] {
+            let (built, _) = link(backend, &[query], &[]);
+            assert!(!built.status.success(), "{backend} linked without -latomic");
+            assert!(
+                text(&built.stderr).contains("undefined symbol: __atomic_is_lock_free"),
+                "{}",
+                text(&built.stderr)
+            );
+            for (inputs, extra) in [
+                (&[query, helper][..], &["-latomic"][..]),
+                (&[query][..], &["-latomic"][..]),
+            ] {
+                let (built, run) = link(backend, inputs, extra);
+                assert!(built.status.success(), "{backend}: {}", text(&built.stderr));
+                assert_eq!(text(&run.unwrap().stdout), "1 1 0 1 0\n", "{backend}");
+            }
+            let (built, run) = link(backend, &[weak], &[]);
+            assert!(built.status.success(), "{backend}: {}", text(&built.stderr));
+            assert_eq!(text(&run.unwrap().stdout), "0\n", "{backend}");
+        }
+    }
+
+    /// `-fstack-protector`, `-strong` and `-all` guard the frame on the
+    /// native back end as LLVM's `ssp`, `sspstrong` and `sspreq` do
+    /// (`ssp-1`, `ssp-2`): a write past a buffer calls `__stack_chk_fail`
+    /// at the return, and the checks pass through calls, variadic
+    /// arguments, a dynamic allocation and register results. The
+    /// interpreter stops the overflow itself, as undefined behaviour.
+    #[test]
+    fn the_stack_protector_guards_both_back_ends() {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/programs/gcc_dg_stack_protector.c");
+        let source = source.to_str().unwrap();
+        if cfg!(all(target_arch = "x86_64", target_os = "linux")) {
+            for level in [
+                "-fstack-protector",
+                "-fstack-protector-strong",
+                "-fstack-protector-all",
+            ] {
+                for backend in ["--backend=llvm", "--backend=native"] {
+                    for optimizer in ["--opt=none", "--opt=bcc"] {
+                        let executable = temporary("guarded.exe");
+                        let built = bcc(&[
+                            "--compiler-identity=gcc",
+                            level,
+                            backend,
+                            optimizer,
+                            source,
+                            "-o",
+                            executable.to_str().unwrap(),
+                        ]);
+                        assert!(built.status.success(), "{}", text(&built.stderr));
+                        let run = run_native(&mut Command::new(&executable)).unwrap();
+                        assert_eq!(
+                            (run.status.code(), text(&run.stdout).as_str()),
+                            (Some(0), "5 12345 6.5 1\nsmashed\n"),
+                            "{level} {backend} {optimizer}"
+                        );
+                        std::fs::remove_file(executable).unwrap();
+                    }
+                }
+            }
+        }
+        // Which functions each level guards, in the native listing, on
+        // every host.
+        let source = "void use (void *);\nvoid word (void) { int x; use (&x); }\nvoid buffer \
+                      (void) { char b[8]; use (b); }\nint none (int x) { return x + 1; \
+                      }\n__attribute__ ((no_stack_protector)) void exempt (void) { char b[64]; \
+                      use (b); }\n";
+        let guarded = |level: &str| {
+            let output = bcc(&[
+                "--compiler-identity=gcc",
+                "--target=x86_64-unknown-linux-gnu",
+                "--backend=native",
+                level,
+                "-S",
+                "-o",
+                "-",
+                "--input",
+                source,
+            ]);
+            assert!(output.status.success(), "{}", text(&output.stderr));
+            let listing = text(&output.stdout);
+            let mut names = Vec::new();
+            for function in ["word", "buffer", "none", "exempt"] {
+                let body = listing
+                    .split(&format!("\n{function}:\n"))
+                    .nth(1)
+                    .and_then(|rest| rest.split(".cfi_endproc").next())
+                    .unwrap();
+                if body.contains("movq\t%fs:40, %r11") {
+                    assert!(body.contains("callq\t__stack_chk_fail@PLT"), "{body}");
+                    names.push(function);
+                }
+            }
+            names
+        };
+        assert_eq!(guarded("-fno-stack-protector"), [""; 0]);
+        assert_eq!(guarded("-fstack-protector"), ["buffer"]);
+        assert_eq!(guarded("-fstack-protector-strong"), ["word", "buffer"]);
+        assert_eq!(guarded("-fstack-protector-all"), ["word", "buffer", "none"]);
+    }
+
+    /// `-fshort-wchar` makes `wchar_t` `unsigned short`, with UTF-16 wide
+    /// literals and the macros GCC and Clang give it (`fshort-wchar`).
+    #[test]
+    fn short_wchar_makes_wide_characters_16_bits() {
+        run_everywhere(
+            "gcc_dg_short_wchar.c",
+            &["-fshort-wchar"],
+            "2 1 65535 1 5\n0061 00e9 d83d de00 0000 \n",
+        );
+        let probe = "__WCHAR_TYPE__ __WCHAR_MAX__ __WCHAR_MIN__ __SIZEOF_WCHAR_T__ \
+                     __WCHAR_WIDTH__ __WCHAR_UNSIGNED__\n";
+        for (identity, expected) in [
+            (
+                "--compiler-identity=gcc",
+                "short unsigned int 0xffff 0 2 16 __WCHAR_UNSIGNED__",
+            ),
+            (
+                "--compiler-identity=clang",
+                "unsigned short 65535 __WCHAR_MIN__ 2 16 1",
+            ),
+        ] {
+            let output = bcc(&[
+                identity,
+                "--target=x86_64-unknown-linux-gnu",
+                "-fshort-wchar",
+                "-E",
+                "--input",
+                probe,
+            ]);
+            assert!(output.status.success(), "{}", text(&output.stderr));
+            assert_eq!(
+                text(&output.stdout).trim_end().lines().last(),
+                Some(expected)
+            );
+        }
+    }
+
+    /// A wide character constant of several `wchar_t` units, several
+    /// characters or one outside the BMP under `-fshort-wchar`, is GCC's
+    /// warning and its last unit: `L'\U0001f600'` is the low surrogate
+    /// `0xde00` with a 16-bit `wchar_t`. Clang's rules keep Clang's errors.
+    #[test]
+    fn wide_constants_of_several_units_keep_the_last_under_gcc() {
+        run_everywhere(
+            "gcc_dg_wide_constants.c",
+            &["-fshort-wchar"],
+            "de00 62 de00 61 1\n",
+        );
+        run_everywhere("gcc_dg_wide_constants.c", &[], "1f600 62 1f600 61 1\n");
+        let source = "int a = L'ab';\nint b = L'\\U0001f600';\n";
+        let gcc = bcc(&[
+            "--compiler-identity=gcc",
+            "--target=x86_64-unknown-linux-gnu",
+            "-fshort-wchar",
+            "--emit=ir",
+            "--input",
+            source,
+        ]);
+        let stderr = text(&gcc.stderr);
+        assert!(gcc.status.success(), "{stderr}");
+        assert_eq!(
+            stderr
+                .matches("warning: character constant too long for its type")
+                .count(),
+            2,
+            "{stderr}"
+        );
+        let clang = bcc(&[
+            "--compiler-identity=clang",
+            "--target=x86_64-unknown-linux-gnu",
+            "-fshort-wchar",
+            "--emit=ir",
+            "--input",
+            source,
+        ]);
+        assert!(!clang.status.success());
+    }
+
+    /// A write one past a local `char` array through a volatile index ends
+    /// the program with `SIGABRT` from `__stack_chk_fail` at every level
+    /// that guards the function, on both back ends, without and with bcc's
+    /// optimizer, and not at a level that does not guard it, as GCC 13's
+    /// code does for the same source. The guarded frame puts the array right
+    /// below the guard and the scalars below the array, whatever order they
+    /// are declared in, as GCC and Clang do.
+    #[test]
+    fn a_write_past_an_array_reaches_the_guard() {
+        let source = "void use (void *, void *);\nvoid array_first (void) { char buffer[8]; long \
+                      scalar = 0; use (buffer, &scalar); }\nvoid scalar_first (void) { long \
+                      scalar = 0; char buffer[8]; use (buffer, &scalar); }\n";
+        for backend in ["--backend=native", "--backend=llvm"] {
+            let output = bcc(&[
+                "--compiler-identity=gcc",
+                "--target=x86_64-unknown-linux-gnu",
+                "-fstack-protector-all",
+                backend,
+                "-S",
+                "-o",
+                "-",
+                "--input",
+                source,
+            ]);
+            assert!(output.status.success(), "{}", text(&output.stderr));
+            let listing = text(&output.stdout);
+            let (array, scalar) = if backend == "--backend=native" {
+                ("leaq\t8(%rsp), %rdi", "leaq\t0(%rsp), %rsi")
+            } else {
+                ("leaq\t-16(%rbp), %rdi", "leaq\t-24(%rbp), %rsi")
+            };
+            assert_eq!(listing.matches(array).count(), 2, "{backend}\n{listing}");
+            assert_eq!(listing.matches(scalar).count(), 2, "{backend}\n{listing}");
+        }
+        if !cfg!(all(target_arch = "x86_64", target_os = "linux")) {
+            return;
+        }
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/programs/gcc_dg_stack_smash.c");
+        for (level, guarded) in [
+            ("-fno-stack-protector", false),
+            ("-fstack-protector", true),
+            ("-fstack-protector-strong", true),
+            ("-fstack-protector-all", true),
+            ("-fstack-protector-explicit", false),
+        ] {
+            for backend in ["--backend=llvm", "--backend=native"] {
+                for optimizer in ["--opt=none", "--opt=bcc"] {
+                    let executable = temporary("smash.exe");
+                    let built = bcc(&[
+                        "--compiler-identity=gcc",
+                        level,
+                        backend,
+                        optimizer,
+                        fixture.to_str().unwrap(),
+                        "-o",
+                        executable.to_str().unwrap(),
+                    ]);
+                    assert!(built.status.success(), "{}", text(&built.stderr));
+                    let run = run_native(&mut Command::new(&executable)).unwrap();
+                    std::fs::remove_file(&executable).unwrap();
+                    let signal = {
+                        #[cfg(unix)]
+                        {
+                            std::os::unix::process::ExitStatusExt::signal(&run.status)
+                        }
+                        #[cfg(not(unix))]
+                        {
+                            None::<i32>
+                        }
+                    };
+                    if guarded {
+                        assert_eq!(signal, Some(6), "{level} {backend} {optimizer}");
+                    } else {
+                        // Unguarded, the write lands wherever the frame
+                        // has it, and the program goes on.
+                        assert_eq!(run.status.code(), Some(0), "{level} {backend} {optimizer}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// Which functions each stack protector level guards follows GCC's
+    /// rules on both back ends (`ssp-1`, `ssp-2`), checked against GCC 13
+    /// and 14 on 29 functions at each level: `-fstack-protector` guards a
+    /// character array of 8 bytes or more (also inside a structure or
+    /// union), a dynamic allocation and `stack_protect`; `-strong` any
+    /// array and any local whose address is taken; `-all` every function;
+    /// `-explicit` `stack_protect` alone; none `no_stack_protector`.
+    #[test]
+    fn each_level_guards_the_functions_gcc_guards() {
+        let source = "void use (void *);\nint c8 (void) { char a[8]; use (a); return 0; }\nint c7 \
+                      (void) { char a[7]; use (a); return 0; }\nint i2 (void) { int a[2]; use \
+                      (a); return 0; }\nint addr (void) { long x; use (&x); return 0; }\nint ints \
+                      (void) { struct { int a, b; } s; use (&s); return 0; }\nint rc8 (void) { \
+                      struct { char b[8]; int x; } s; use (&s); return 0; }\nint dyn (int n) { \
+                      char a[n]; use (a); return 0; }\nint none (int n) { return n + 1; \
+                      }\n__attribute__ ((stack_protect)) int attr (int n) { return n + 1; \
+                      }\n__attribute__ ((no_stack_protector)) int exempt (void) { char a[64]; use \
+                      (a); return 0; }\n";
+        let functions = [
+            "c8", "c7", "i2", "addr", "ints", "rc8", "dyn", "none", "attr", "exempt",
+        ];
+        for (level, expected) in [
+            ("-fstack-protector", &["c8", "rc8", "dyn", "attr"][..]),
+            (
+                "-fstack-protector-strong",
+                &["c8", "c7", "i2", "addr", "ints", "rc8", "dyn", "attr"],
+            ),
+            (
+                "-fstack-protector-all",
+                &[
+                    "c8", "c7", "i2", "addr", "ints", "rc8", "dyn", "none", "attr",
+                ],
+            ),
+            ("-fstack-protector-explicit", &["attr"]),
+        ] {
+            for backend in [&["--backend=native", "-S", "-o", "-"][..], &["--emit=asm"]] {
+                let output = bcc(&[
+                    &[
+                        "--compiler-identity=gcc",
+                        "--target=x86_64-unknown-linux-gnu",
+                        level,
+                        "--input",
+                        source,
+                    ][..],
+                    backend,
+                ]
+                .concat());
+                assert!(output.status.success(), "{}", text(&output.stderr));
+                let listing = text(&output.stdout);
+                let guarded: Vec<&str> = functions
+                    .iter()
+                    .copied()
+                    .filter(|function| {
+                        listing
+                            .split(&format!("\n{function}:"))
+                            .nth(1)
+                            .and_then(|rest| rest.split(".cfi_endproc").next())
+                            .is_some_and(|body| body.contains("%fs:40"))
+                    })
+                    .collect();
+                assert_eq!(guarded, expected, "{level} {backend:?}");
+            }
+        }
+        // Clang does not know `stack_protect`, and warns.
+        let clang = bcc(&[
+            "--compiler-identity=clang",
+            "--target=x86_64-unknown-linux-gnu",
+            "-fstack-protector",
+            "--emit=ir",
+            "--input",
+            "__attribute__ ((stack_protect)) int f (void) { return 7; }\n",
+        ]);
+        assert!(clang.status.success());
+        assert!(
+            text(&clang.stderr).contains("unknown attribute ignored: `stack_protect`"),
+            "{}",
+            text(&clang.stderr)
+        );
+        // bcc guards frames on Linux only: elsewhere GCC's identity ignores
+        // `stack_protect` with a warning, as the personalities do the options.
+        let windows = bcc(&[
+            "--compiler-identity=gcc",
+            "--target=x86_64-w64-windows-gnu",
+            "--emit=ir",
+            "--input",
+            "__attribute__ ((stack_protect)) int f (void) { return 7; }\n",
+        ]);
+        assert!(windows.status.success());
+        assert!(
+            text(&windows.stderr).contains("attribute ignored: `stack_protect`"),
+            "{}",
+            text(&windows.stderr)
+        );
+        assert!(!text(&windows.stdout).contains("stack_protect"));
+        // The native back end refuses `-fcf-protection` by name.
+        let refused = bcc(&[
+            "--compiler-identity=gcc",
+            "--target=x86_64-unknown-linux-gnu",
+            "-fcf-protection",
+            "--backend=native",
+            "-S",
+            "-o",
+            "-",
+            "--input",
+            "int f (void) { return 7; }\n",
+        ]);
+        assert!(!refused.status.success());
+        assert!(
+            text(&refused.stderr).contains("-fcf-protection"),
+            "{}",
+            text(&refused.stderr)
+        );
+    }
+
     /// Runs the program `fixture` with `options` under the GCC identity on
     /// every back end, expecting exit status 0 and `expected` on stdout.
     fn run_everywhere(fixture: &str, options: &[&str], expected: &str) {

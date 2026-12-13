@@ -189,8 +189,18 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             if ignored {
                 continue;
             }
+            if matches!(rule, Rule::Weak | Rule::Weakref)
+                && self.weak_after_static(subject, attribute)
+            {
+                continue;
+            }
             if attribute.name == "weakref"
                 && let Subject::Function { binding, .. } | Subject::Object { binding, .. } = subject
+                // GCC ignores a bare weakref on an external declaration
+                // unless an alias gives it a target, which then fails.
+                && !(self.gcc_identity()
+                    && attribute.arguments.is_none()
+                    && self.bindings[binding].linkage != Linkage::Internal)
             {
                 let entity = self.entity_of(binding);
                 self.attributes.entity(entity).weak_reference = true;
@@ -250,6 +260,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 | Rule::NoInline => self.inline_attribute(subject, attribute, Inlining::Never),
                 | Rule::AlwaysInline => self.inline_attribute(subject, attribute, Inlining::Always),
                 | Rule::NoStackProtector => self.no_stack_protector(subject, attribute),
+                | Rule::StackProtect => self.stack_protect(subject, attribute),
                 | Rule::NoInstrument => self.no_instrument(subject, attribute),
                 | Rule::NoSanitize => self.no_sanitize(subject, attribute),
                 | Rule::ReturnsNonnull => self.returns_nonnull(subject, attribute),
@@ -439,6 +450,43 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             .is_some_and(|attributes| attributes.weak || attributes.weak_reference)
     }
 
+    /// GCC's rule for `weak` or a bare `weakref` on a redeclaration that
+    /// does not write `static` of an entity an earlier `static`
+    /// declaration gave internal linkage (C99 §6.2.2p4), unless that
+    /// entity is a weakref already: "weak declaration being applied to an
+    /// already existing static definition", in place of the attribute's
+    /// own checks. Whether it applied.
+    /// GNU extension: GCC manual, "Common Function Attributes", `weak`,
+    /// `weakref`.
+    fn weak_after_static(&mut self, subject: Subject, attribute: WrittenAttribute<'_>) -> bool {
+        let (Subject::Function { binding, .. } | Subject::Object { binding, .. }) = subject else {
+            return false;
+        };
+        if !self.gcc_identity()
+            || self.attributes.declaration_static
+            || self.bindings[binding].linkage != Linkage::Internal
+            || attribute.name == "weakref" && attribute.arguments.is_some()
+        {
+            return false;
+        }
+        let entity = self.entity_of(binding);
+        if self
+            .attributes
+            .entities
+            .get(&entity)
+            .is_some_and(|attributes| attributes.weak_reference)
+        {
+            return false;
+        }
+        self.error(
+            SemanticErrorKind::WeakAfterStatic,
+            attribute.source,
+            Some(self.bindings[binding].name.name),
+            None,
+        );
+        true
+    }
+
     /// GCC `weak`: external entities only; Clang rejects internal and
     /// absent linkage. Parameters are ignored silently, as in Clang.
     fn weak_attribute(&mut self, subject: Subject, attribute: WrittenAttribute<'_>) {
@@ -447,9 +495,19 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
         match subject {
             | Subject::Function { binding, .. } | Subject::Object { binding, .. } => {
+                let entity = self.entity_of(binding);
                 if self.bindings[binding].linkage == Linkage::External {
-                    let entity = self.entity_of(binding);
                     self.attributes.entity(entity).weak = true;
+                } else if self.gcc_identity()
+                    && !self.attributes.declaration_static
+                    && self
+                        .attributes
+                        .entities
+                        .get(&entity)
+                        .is_some_and(|attributes| attributes.weak_reference)
+                {
+                    // GCC: a weakref is weak already, and an extern
+                    // redeclaration may say so again.
                 } else {
                     self.error(
                         SemanticErrorKind::WeakInternal,
@@ -607,6 +665,46 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         self.attributes.entity(entity).no_stack_protector = true;
     }
 
+    /// GCC's `stack_protect` on a function: a guard under
+    /// `-fstack-protector`, `-strong` and `-explicit` whatever its objects
+    /// (`crate::ir::stack_protection`). Clang does not know the attribute
+    /// and ignores it with its unknown-attribute warning, as bcc does under
+    /// the other identities. On targets without bcc's stack protector (all
+    /// but Linux) GCC's identity ignores it with a warning.
+    /// GNU extension: GCC manual, "Common Function Attributes",
+    /// `stack_protect`.
+    fn stack_protect(&mut self, subject: Subject, attribute: WrittenAttribute<'_>) {
+        if !self.gcc_identity() {
+            let name = self.context.string_cache.intern(attribute.name);
+            self.error(
+                SemanticErrorKind::UnknownAttribute,
+                attribute.source,
+                Some(name),
+                None,
+            );
+            return;
+        }
+        if !self.no_arguments(attribute) {
+            return;
+        }
+        // bcc guards frames on its Linux targets only: elsewhere the
+        // attribute is ignored with a warning, as the options are.
+        let linux = matches!(
+            self.context.configuration.target(),
+            crate::target::Target::LinuxGnu | crate::target::Target::LinuxMusl
+        );
+        let Subject::Function { binding, .. } = subject else {
+            self.ignored(attribute);
+            return;
+        };
+        if !linux {
+            self.ignored(attribute);
+            return;
+        }
+        let entity = self.entity_of(binding);
+        self.attributes.entity(entity).stack_protect = true;
+    }
+
     /// `no_sanitize_address`, `no_sanitize_thread` and `no_sanitize("name", …)`
     /// on a function. An unknown or other sanitizer's name changes nothing
     /// here, since bcc has only these. GCC reads a comma-separated list in one
@@ -714,7 +812,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             self.ignored(attribute);
             return;
         };
-        if self.bindings[binding].linkage != Linkage::Internal {
+        // GCC checks a bare weakref's linkage only once an alias gives it
+        // a target (`finish_weakrefs`); without one it is ignored.
+        let bare_gcc = attribute.arguments.is_none() && self.gcc_identity();
+        if self.bindings[binding].linkage != Linkage::Internal && !bare_gcc {
             self.error(
                 SemanticErrorKind::WeakrefLinkage,
                 attribute.source,
@@ -724,10 +825,26 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             return;
         }
         let entity = self.entity_of(binding);
-        self.attributes.entity(entity).weak = true;
+        if self.bindings[binding].linkage == Linkage::Internal {
+            self.attributes.entity(entity).weak = true;
+        }
         // With no target, the `alias` beside it names one.
         if attribute.arguments.is_some() {
             let identity = self.function_identity(binding);
+            // A weakref with a target defines its name, as an alias does:
+            // GCC refuses a second one as a redefinition.
+            if let Some(&previous) = self.attributes.alias_names.get(&identity)
+                && previous != binding
+                && self.gcc_identity()
+            {
+                self.error(
+                    SemanticErrorKind::DuplicateDefinition,
+                    self.bindings[binding].name.source_vectors,
+                    Some(self.bindings[binding].name.name),
+                    Some(self.bindings[previous].name.source_vectors),
+                );
+                return;
+            }
             _ = self.attributes.alias_names.insert(identity, binding);
             let Some(target) = self.string_argument(attribute) else {
                 return;
@@ -1459,18 +1576,32 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// Semantic overload identities are deliberately not linker spellings.
     /// Resolves each `weakref`, whose target need not exist: a declaration of
     /// it in this unit makes the uses ordinary ones. A bare `weakref` takes the
-    /// `alias` beside it. Clang requires that `alias`, and without one GCC is
-    /// left with a declaration.
+    /// `alias` beside it, and under GCC's rules also one on a redeclaration
+    /// (`static f __attribute__ ((weakref)); extern f __attribute__ ((alias
+    /// ("g")));`, as GCC's `attr-weakref-1` declares), whose target therefore
+    /// need not be defined either. Clang requires that `alias` on the same
+    /// declaration, and without one GCC is left with a declaration.
     fn finish_weakrefs(&mut self, symbols: &mut SymbolFacts<'tu>) {
         let tu = self.types.tu;
         for index in 0..self.attributes.bare_weakrefs.len() {
             let (binding, source) = self.attributes.bare_weakrefs[index];
-            let alias = self
-                .attributes
-                .aliases
-                .iter()
-                .position(|request| request.binding == binding);
+            let entity = self.entity_of(binding);
+            let gcc = self.gcc_identity();
+            let mut alias = None;
+            for position in 0..self.attributes.aliases.len() {
+                let declared = self.attributes.aliases[position].binding;
+                if declared == binding || gcc && self.entity_of(declared) == entity {
+                    alias = Some(position);
+                    break;
+                }
+            }
             match alias {
+                | Some(_) if self.bindings[binding].linkage != Linkage::Internal => self.error(
+                    SemanticErrorKind::WeakrefLinkage,
+                    source,
+                    Some(self.bindings[binding].name.name),
+                    None,
+                ),
                 | Some(alias) => {
                     let request = self.attributes.aliases.remove(alias);
                     self.attributes.weakrefs.push(WeakrefRequest {
@@ -1484,7 +1615,28 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     Some(self.bindings[binding].name.name),
                     None,
                 ),
-                | None => {},
+                | None => {
+                    // Once per entity, and not where another declaration's
+                    // `weakref ("target")` gives it a target.
+                    let entity = self.entity_of(binding);
+                    let mut named = false;
+                    for request in 0..self.attributes.weakrefs.len() {
+                        let other = self.attributes.weakrefs[request].binding;
+                        named |= self.entity_of(other) == entity;
+                    }
+                    for earlier in 0..index {
+                        let other = self.attributes.bare_weakrefs[earlier].0;
+                        named |= self.entity_of(other) == entity;
+                    }
+                    if !named {
+                        self.error(
+                            SemanticErrorKind::WeakrefWithoutAlias,
+                            source,
+                            Some(self.bindings[binding].name.name),
+                            None,
+                        );
+                    }
+                },
             }
         }
         let mut weakrefs = ArenaVec::new_in(tu);
@@ -1871,6 +2023,9 @@ pub(in crate::translation_phases::semantic_analysis) struct AttributeState<'tu, 
     /// Where the declaration whose attributes apply begins, which GCC
     /// reports a `format` attribute's faults at.
     pub(in crate::translation_phases::semantic_analysis) declaration_start: Option<SourceVectors>,
+    /// Whether the declaration whose attributes apply writes `static`,
+    /// which GCC's `weak` and `weakref` rules read.
+    pub(in crate::translation_phases::semantic_analysis) declaration_static: bool,
     /// The `format` attributes of function pointers and members that
     /// point to functions (`formats.rs`).
     pub(super) pointer_formats: ArenaMap<'s, FormatHolder, FormatAttribute>,
@@ -1938,6 +2093,7 @@ impl<'tu, 's> AttributeState<'tu, 's> {
             targets:             ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             dll:                 ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             declaration_start:   None,
+            declaration_static:  false,
             pointer_formats:     ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             nonnull:             ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             parameter_nonnull:   None,

@@ -85,6 +85,7 @@ pub(crate) fn share_stack_slots<'a>(
     cfg: &ControlFlowGraph<'_>,
     rpo: &[Block],
     indirect_returns_twice: bool,
+    ranks: &[u8],
     arena: &'a Bump,
 ) -> ArenaVec<'a, u32> {
     let count = body.stack_slot_count();
@@ -127,8 +128,12 @@ pub(crate) fn share_stack_slots<'a>(
         } else {
             &[]
         };
+        // A guarded frame orders its slots by rank, so only slots of one
+        // rank share an offset.
+        let rank = ranks.get(slot as usize).copied().unwrap_or(0);
         let group = groups.iter().take(TRIES).position(|group| {
             group.depth == scope.depth
+                && ranks.get(group.home as usize).copied().unwrap_or(0) == rank
                 && !intersect(&group.lives, ranges)
                 && !intersect(&group.scopes, visible)
         });

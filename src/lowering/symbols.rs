@@ -253,6 +253,7 @@ impl Unit<'_, '_, '_> {
             }
             function.inlining = inline_control(attributes.inlining);
             function.no_stack_protector = attributes.no_stack_protector;
+            function.stack_protect = attributes.stack_protect;
             function.no_instrument = attributes.no_instrument;
             function.no_sanitize = crate::ir::NoSanitize {
                 address: attributes.no_sanitize_address,

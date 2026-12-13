@@ -1007,3 +1007,95 @@ block0(v0: f64, v1: f64):
 ";
     assert_passes(&[Pass::Combine, Pass::Dce], input, expected);
 }
+
+/// Nothing lies beyond an infinity: `x > +Inf` and `-Inf > x` are false and
+/// `!(x > +Inf)` true for every `x`, a NaN included, and `x <= +Inf` is
+/// `ord x, x`, `!(x <= +Inf)` `uno x, x`. A quiet comparison folds to its
+/// constant; a signaling one keeps running, and raising "invalid" for a
+/// NaN, unless `-fno-trapping-math` gives up traps, as GCC's
+/// `ieee/fp-cmp-7` asks. The rewrites to a comparison of `x` with itself
+/// keep the flag, since they raise for the same operands.
+#[test]
+fn nothing_lies_beyond_an_infinity() {
+    let input = "\
+function @f(f64, f32) -> i32 external {
+block0(v0: f64, v1: f32):
+    v2 = fconst.f64 0x7FF0000000000000
+    v3 = fconst.f32 0xFF800000
+    v4 = fcmp.f64 FLAG ogt v0, v2
+    v5 = fcmp.f32 FLAG ogt v3, v1
+    v6 = fcmp.f64 FLAG ule v0, v2
+    v7 = fcmp.f64 FLAG ole v0, v2
+    v8 = fcmp.f32 FLAG ult v1, v3
+    v9 = fcmp.f64 FLAG oeq v0, v2
+    v10 = zext.i32 v4
+    v11 = zext.i32 v5
+    v12 = zext.i32 v6
+    v13 = zext.i32 v7
+    v14 = zext.i32 v8
+    v15 = zext.i32 v9
+    v16 = iadd.i32 v10, v11
+    v17 = iadd.i32 v12, v13
+    v18 = iadd.i32 v14, v15
+    v19 = iadd.i32 v16, v17
+    v20 = iadd.i32 v19, v18
+    return v20
+}
+";
+    let folded = "\
+function @f(f64, f32) -> i32 external {
+block0(v0: f64, v1: f32):
+    v2 = fconst.f64 0x7FF0000000000000
+    v3 = fconst.f32 0xFF800000
+    v4 = iconst.i1 0
+    v5 = iconst.i1 0
+    v6 = iconst.i1 1
+    v7 = fcmp.f64 FLAG ord v0, v0
+    v8 = fcmp.f32 FLAG uno v1, v1
+    v9 = fcmp.f64 FLAG oeq v0, v2
+    v10 = zext.i32 v4
+    v11 = zext.i32 v5
+    v12 = zext.i32 v6
+    v13 = zext.i32 v7
+    v14 = zext.i32 v8
+    v15 = zext.i32 v9
+    v16 = iadd.i32 v10, v11
+    v17 = iadd.i32 v12, v13
+    v18 = iadd.i32 v14, v15
+    v19 = iadd.i32 v16, v17
+    v20 = iadd.i32 v19, v18
+    return v20
+}
+";
+    let run = |flag: &str, no_trapping: bool| {
+        let arena = Bump::new();
+        let scratch = Bump::new();
+        let mut module = parse(&arena, &input.replace("FLAG ", flag));
+        module.set_fast_math(crate::configuration::FastMathFlags {
+            no_trapping,
+            ..crate::configuration::FastMathFlags::NONE
+        });
+        _ = optimize(&mut module, &only(&[Pass::Combine]), &scratch);
+        assert_verifies(&module, "the output");
+        module.to_string()
+    };
+    for no_trapping in [false, true] {
+        pretty_assertions::assert_eq!(run("", no_trapping), folded.replace("FLAG ", ""));
+    }
+    pretty_assertions::assert_eq!(
+        run("signaling ", true),
+        folded.replace("FLAG ", "signaling ")
+    );
+    // With traps kept, the signaling comparisons that a constant would
+    // replace stay; the rewrites to `ord` and `uno` still apply.
+    let kept = run("signaling ", false);
+    for line in [
+        "v4 = fcmp.f64 signaling ogt v0, v2",
+        "v5 = fcmp.f32 signaling ogt v3, v1",
+        "v6 = fcmp.f64 signaling ule v0, v2",
+        "v7 = fcmp.f64 signaling ord v0, v0",
+        "v8 = fcmp.f32 signaling uno v1, v1",
+    ] {
+        assert!(kept.contains(line), "{line}\n{kept}");
+    }
+}

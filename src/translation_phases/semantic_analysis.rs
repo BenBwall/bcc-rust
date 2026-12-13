@@ -657,6 +657,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 if let Some(binding) = binding {
                     let subject = self.declaration_subject(binding, d, s, initialized);
                     self.attributes.declaration_start = Some(s.source_vectors);
+                    self.attributes.declaration_static =
+                        s.storage_class == Some(StorageClass::Static);
                     self.attributes.availability.specifiers_start = s.source_vectors;
                     self.declaration_attributes(subject, s.extensions, Some(d));
                     self.declaration_dll(subject, s, initialized);

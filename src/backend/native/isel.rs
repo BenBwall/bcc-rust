@@ -153,12 +153,21 @@ pub(crate) fn select<'a>(
             align: u32::try_from(align).expect("alignments are at most 16 here"),
         });
     }
+    if let Some(every_array) = crate::ir::stack_protection(options.stack_protector, function, body)
+    {
+        selector.func.stack_protector = true;
+        selector.func.slot_ranks.extend(
+            body.stack_slots()
+                .map(|(_, slot)| slot.guard.rank(every_array)),
+        );
+    }
     let homes = frame::share_stack_slots(
         module,
         body,
         &cfg,
         tree.reverse_post_order(),
         options.indirect_returns_twice,
+        &selector.func.slot_ranks,
         arena,
     );
     // A group's offset holds its largest member at the strictest alignment.
@@ -342,6 +351,9 @@ pub(crate) struct SelectOptions {
     /// `-fno-omit-frame-pointer`: every function but a naked one keeps a
     /// frame pointer. GCC manual, "Optimize Options", `-fomit-frame-pointer`.
     pub(crate) keep_frame_pointer:     bool,
+    /// `-fstack-protector` and its relatives, which guard the frames
+    /// [`crate::ir::stack_protection`] picks.
+    pub(crate) stack_protector:        crate::target::StackProtector,
     /// Whether the function's features include AVX, so that its 16-byte
     /// vector instructions take their VEX forms (`isel/vector.rs`).
     pub(crate) avx:                    bool,

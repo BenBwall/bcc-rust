@@ -123,6 +123,9 @@ pub(super) fn signature(name: &str) -> Option<Signature> {
         | "strncat" => fixed(Ptr, &[Ptr, Ptr, Wide64]),
         | "strndup" => fixed(Ptr, &[Ptr, Wide64]),
         | "strnlen" => fixed(Wide64, &[Ptr, Wide64]),
+        // libatomic's query, which lowering calls for a size it cannot
+        // decide (GCC manual, "`__atomic` Builtins").
+        | "__atomic_is_lock_free" => fixed(P::Char, &[Wide64, Ptr]),
         | "strspn" | "strcspn" => fixed(Wide64, &[Ptr, Ptr]),
         | "strdup" => fixed(Ptr, &[Ptr]),
         | "memrchr" => fixed(Ptr, &[Ptr, Int, Wide64]),

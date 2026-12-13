@@ -184,6 +184,8 @@ pub(crate) struct CompilerConfiguration {
     /// Whether plain `char` is signed, overriding the target's choice, as
     /// `-fsigned-char` and `-funsigned-char` do.
     char_signed: Option<bool>,
+    /// `-fshort-wchar`: `wchar_t` is `unsigned short` whatever the target's.
+    short_wchar: bool,
     /// `-ffloatn-types` or `-fno-floatn-types`, over the identity's default.
     interchange_float_types: Option<bool>,
     /// `-ftrigraphs` or `-fno-trigraphs`, over the mode's default.

@@ -607,6 +607,8 @@ impl Cli {
                 | "-fstack-protector" => hardening.stack_protector = StackProtector::Basic,
                 | "-fstack-protector-strong" => hardening.stack_protector = StackProtector::Strong,
                 | "-fstack-protector-all" => hardening.stack_protector = StackProtector::All,
+                | "-fstack-protector-explicit" =>
+                    hardening.stack_protector = StackProtector::Explicit,
                 | "-fno-stack-protector" => hardening.stack_protector = StackProtector::Off,
                 | "-fcf-protection" | "-fcf-protection=full" => {
                     hardening.branch_protection = true;
@@ -899,6 +901,7 @@ pub(super) fn is_hardening_option(text: &str) -> bool {
         "-fstack-protector"
             | "-fstack-protector-strong"
             | "-fstack-protector-all"
+            | "-fstack-protector-explicit"
             | "-fno-stack-protector"
             | "-fcf-protection"
             | "-fcf-protection=full"
@@ -1072,6 +1075,8 @@ enum LanguageFlag {
     /// `-fsigned-char` or `-fno-unsigned-char` (true), `-funsigned-char` or
     /// `-fno-signed-char` (false).
     CharSigned(bool),
+    /// `-fshort-wchar` (true) or `-fno-short-wchar`.
+    ShortWchar(bool),
     /// `-ffloatn-types` or `-fno-floatn-types`, bcc's own switch for the
     /// `_FloatN` keywords a GCC identity provides.
     InterchangeFloatTypes(bool),
@@ -1220,6 +1225,8 @@ impl LanguageFlag {
             | "-finline" => return Some(Self::NoInline(false)),
             | "-fsigned-char" | "-fno-unsigned-char" => return Some(Self::CharSigned(true)),
             | "-funsigned-char" | "-fno-signed-char" => return Some(Self::CharSigned(false)),
+            | "-fshort-wchar" => return Some(Self::ShortWchar(true)),
+            | "-fno-short-wchar" => return Some(Self::ShortWchar(false)),
             | "-ffloatn-types" => return Some(Self::InterchangeFloatTypes(true)),
             | "-fno-signed-zeros" | "-fsigned-zeros" =>
                 return Some(Self::RelaxedFloatingPoint(
@@ -1531,6 +1538,7 @@ impl LanguageFlag {
             | Self::Gnu89Inline(enabled) => configuration.with_gnu89_inline(enabled),
             | Self::NoInline(enabled) => configuration.with_no_inline(enabled),
             | Self::CharSigned(signed) => configuration.with_char_signed(signed),
+            | Self::ShortWchar(enabled) => configuration.with_short_wchar(enabled),
             | Self::InterchangeFloatTypes(enabled) =>
                 configuration.with_interchange_float_types(enabled),
             | Self::RelaxedFloatingPoint(option, relaxed) =>

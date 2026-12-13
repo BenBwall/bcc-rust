@@ -7,7 +7,8 @@ native-unsupported. --arms selects a subset.
 
 No downloads or source rewrites. This is an exploratory single-file survey,
 not DejaGnu: the unconditional dg-options/dg-additional-options bcc implements
-are passed to it as written and in source order; target selectors and
+are passed to it as written and in source order (the GCC machine options of
+GCC_SPELLINGS in bcc's own spelling); target selectors and
 additional-source directives remain recorded.
 Run after `cargo build --release`.
 
@@ -90,7 +91,20 @@ LANGUAGE_FLAGS = {"-fgnu89-inline", "-fno-gnu89-inline", "-w", "--suppress-warni
                   # GCC's default scalar storage order, which only the GCC
                   # identity applies (Clang has no such option).
                   "-fsso-struct=big-endian", "-fsso-struct=little-endian",
-                  "-fsso-struct=native"}
+                  "-fsso-struct=native",
+                  # Floating and layout semantics bcc implements under GCC's
+                  # spelling (middle-end.md, "Command line").
+                  "-fsignaling-nans", "-fno-signaling-nans",
+                  "-fexcess-precision=standard", "-fexcess-precision=fast",
+                  "-fno-signed-zeros", "-fsigned-zeros",
+                  "-mms-bitfields", "-mno-ms-bitfields",
+                  # Guarded frames, on both back ends since 2026-12-12.
+                  "-fstack-protector", "-fstack-protector-strong",
+                  "-fstack-protector-all", "-fstack-protector-explicit", "-fno-stack-protector",
+                  "-fshort-wchar", "-fno-short-wchar"}
+# GCC machine options whose effect bcc's own command line spells otherwise
+# (its GCC personality maps them the same way): passed in bcc's spelling.
+GCC_SPELLINGS = {"-mgeneral-regs-only": "--general-regs-only", "-muintr": "--user-interrupts"}
 MSVC_GROUPS = "extensions declspec int-types calling-conventions type-qualifiers inline seh asm pragma anonymous-structs va-args".split()
 LANGUAGE_FLAGS.update(f"-{prefix}{group}" for prefix in ("fms-", "fno-ms-") for group in MSVC_GROUPS)
 VALUE_FLAGS = {"-D", "-U", "-I", "-include", "-iquote", "-isystem", "-idirafter", "--sysroot",
@@ -243,6 +257,8 @@ def supported_options(tokens):
         index += 1
         if flag in LANGUAGE_FLAGS:
             applied.append(flag)
+        elif flag in GCC_SPELLINGS:
+            applied.append(GCC_SPELLINGS[flag])
         elif flag in {"-std", "--std"} or flag in VALUE_FLAGS:
             if index == len(tokens):
                 unsupported.append(flag)

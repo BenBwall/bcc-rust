@@ -194,7 +194,11 @@ value range, and `__CHAR_UNSIGNED__` is defined, with `_CHAR_UNSIGNED` on the
 MSVC target as Clang defines it there. `#if` reads a one-byte narrow
 character constant the same way (§6.10.1p4 lets it), so `#if '\xff' < 0` is
 true exactly where plain `char` is signed, as in GCC and Clang; wide constants
-keep their `wchar_t` value. `-ffloatn-types` adds GCC 7's `_FloatN` keywords,
+keep their `wchar_t` value. `-fshort-wchar` (2026-12-13) makes `wchar_t`
+`unsigned short` on every target through the same layout, with UTF-16 wide
+literals and wide constants of that range, and the `__WCHAR_*__` macros
+GCC 14 and Clang 23 give under the option (§7.17p2 leaves `wchar_t` to the
+implementation); `-fno-short-wchar` keeps the target's. `-ffloatn-types` adds GCC 7's `_FloatN` keywords,
 constants, macros and builtins (see
 [Interchange floating types](#interchange-floating-types-2026-10-26)); it is
 on by default only under the `gcc` compiler identity, below, and off
@@ -2357,7 +2361,8 @@ orders cannot release, but need not be weaker than the success order in the
 pinned Clang. GNU generic buffers and compare-exchange expected buffers warn
 when their conversions discard qualifiers. Only lock-free queries fold:
 1/2/4/8-byte operations and the zero-size query are lock-free on the four
-default targets; 16-byte `is_lock_free` remains runtime. An `always_lock_free`
+default targets; 16-byte `is_lock_free` remains runtime: on Linux a call
+of libatomic's `__atomic_is_lock_free`, as GCC and Clang emit (2026-12-12). An `always_lock_free`
 query with a constant size can fold false. Pointer type alignment and typed
 null pointers affect GNU lock-free queries, as in Clang.
 

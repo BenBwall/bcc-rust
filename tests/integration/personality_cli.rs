@@ -11533,47 +11533,60 @@ void f(double d)
             assert_eq!(output.status.code(), Some(1), "{mode} {option}");
             assert!(stderr(&output).contains(message), "{}", stderr(&output));
         }
-        // Hardening warns; a distribution's flags otherwise pass.
-        let fedora = directory.bcc(
-            "--gcc-mode",
-            &[
-                "-c",
-                "-O2",
-                "-flto=auto",
-                "-ffat-lto-objects",
-                "-g",
-                "-grecord-gcc-switches",
-                "-pipe",
-                "-Wall",
-                "-Werror=format-security",
-                "-fstack-protector-strong",
-                "-m64",
-                "-march=x86-64",
-                "-mtune=generic",
-                "-fasynchronous-unwind-tables",
-                "-fstack-clash-protection",
-                "-fcf-protection",
-                "-mtls-dialect=gnu2",
-                "-fno-omit-frame-pointer",
-                "-mno-omit-leaf-frame-pointer",
-                "x.c",
-            ],
-        );
-        succeeds(&fedora);
-        let warnings = stderr(&fedora);
-        // Linux has these checks, and bcc doesn't give them to Windows.
-        if cfg!(windows) {
-            for line in [
-                "gcc: warning: '-fstack-protector-strong' is ignored: bcc does not emit stack \
-                 protectors",
-                "gcc: warning: '-fstack-clash-protection' is ignored",
-                "gcc: warning: '-fcf-protection' is ignored",
-            ] {
-                assert!(warnings.contains(line), "{warnings}");
+        // Hardening warns where bcc does not apply it; a distribution's
+        // flags otherwise pass. Linux has these checks, and bcc doesn't give
+        // them to Windows: each target is named, so both paths run on
+        // every host.
+        for (target, expected) in [
+            ("--target=x86_64-unknown-linux-gnu", &[][..]),
+            (
+                "--target=x86_64-w64-windows-gnu",
+                &[
+                    "gcc: warning: '-fstack-protector-strong' is ignored: bcc emits stack \
+                     protectors only on Linux",
+                    "gcc: warning: '-fstack-clash-protection' is ignored: bcc probes large stack \
+                     allocations only on Linux, with the LLVM back end",
+                    "gcc: warning: '-fcf-protection' is ignored: bcc emits control-flow \
+                     protection only on Linux, with the LLVM back end",
+                ][..],
+            ),
+        ] {
+            let fedora = directory.bcc(
+                "--gcc-mode",
+                &[
+                    target,
+                    "-c",
+                    "-O2",
+                    "-flto=auto",
+                    "-ffat-lto-objects",
+                    "-g",
+                    "-grecord-gcc-switches",
+                    "-pipe",
+                    "-Wall",
+                    "-Werror=format-security",
+                    "-fstack-protector-strong",
+                    "-m64",
+                    "-march=x86-64",
+                    "-mtune=generic",
+                    "-fasynchronous-unwind-tables",
+                    "-fstack-clash-protection",
+                    "-fcf-protection",
+                    "-mtls-dialect=gnu2",
+                    "-fno-omit-frame-pointer",
+                    "-mno-omit-leaf-frame-pointer",
+                    "x.c",
+                ],
+            );
+            succeeds(&fedora);
+            let warnings = stderr(&fedora);
+            for line in expected {
+                assert!(warnings.contains(line), "{target}: {warnings}");
             }
-            assert_eq!(warnings.lines().count(), 3, "{warnings}");
-        } else {
-            assert_eq!(warnings, "", "{warnings}");
+            assert_eq!(
+                warnings.lines().count(),
+                expected.len(),
+                "{target}: {warnings}"
+            );
         }
         // TCC ignores the options it does not know, so they change nothing
         // in the program it builds either.

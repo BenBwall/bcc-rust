@@ -132,6 +132,10 @@ pub(super) struct Unit<'a, 'tu, 'ir> {
     pub(super) debug_variables: bool,
     /// Each object's description once made, keyed for shared types.
     pub(super) debug_types: ArenaMap<'a, TypeId, crate::ir::DebugType>,
+    /// Each type's stack protector classes once computed
+    /// (`stack_protection.rs`), which records nested in records reach
+    /// through many paths.
+    pub(super) slot_guards: ArenaMap<'a, TypeId, crate::ir::SlotGuard>,
     /// The typedef each binding's declaration names (`debug_types.rs`).
     pub(super) debug_typedefs: ArenaMap<'a, usize, usize>,
     /// The bindings of each typedef name, innermost last.
@@ -1811,7 +1815,7 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
             | ExpressionType::StringLiteral(StringTokenType::String(id)) =>
                 Ok((self.string_bytes(id), align)),
             | ExpressionType::StringLiteral(StringTokenType::WideString(id)) => {
-                let layout = self.target.layout();
+                let layout = self.context.configuration.layout();
                 let character = layout
                     .scalar(layout.wchar_t)
                     .expect("wchar_t has a scalar layout");
@@ -3294,6 +3298,7 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
             debug_physical: false,
             debug_variables: false,
             debug_types: ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, tables),
+            slot_guards: ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, tables),
             debug_typedefs: ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, tables),
             debug_typedef_names: ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, tables),
             debug_typedef_nodes: ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, tables),

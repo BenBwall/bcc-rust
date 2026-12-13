@@ -480,14 +480,14 @@ void f(void) {
             "{target:?}: {local}"
         );
         assert!(
-            text.contains("stack_slot 8, align 4\n"),
+            text.contains("stack_slot 8, align 4, guard 24\n"),
             "{target:?}: {text}"
         );
         assert!(
             text.contains(if target == Target::WindowsMsvc {
-                "stack_slot 64, align 1\n"
+                "stack_slot 64, align 1, guard 5\n"
             } else {
-                "stack_slot 64, align 16\n"
+                "stack_slot 64, align 16, guard 5\n"
             }),
             "{target:?}: {text}"
         );

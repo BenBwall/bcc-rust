@@ -99,7 +99,6 @@ const REFUSED: &[(&str, &str)] = &[
         "-fshort-enums",
         "bcc gives every enumeration the size of int",
     ),
-    ("-fshort-wchar", "wchar_t has the target's width in bcc"),
     (
         "-fno-inline-atomics",
         "bcc expands the atomic builtins inline instead of calling the __atomic_* routines",
@@ -508,7 +507,6 @@ const IGNORED: &[&str] = &[
     "-ftoplevel-reorder",
     "-funit-at-a-time",
     "-fno-short-enums",
-    "-fno-short-wchar",
     "-fsigned-bitfields",
     "-fno-unsigned-bitfields",
     "-freg-struct-return",
@@ -641,14 +639,17 @@ const IGNORED: &[&str] = &[
 /// Hardening and instrumentation a correct program does not depend on:
 /// ignored with a warning that bcc's output lacks them.
 const WARNED: &[(&str, &str)] = &[
-    ("-fstack-protector*", "bcc does not emit stack protectors"),
+    (
+        "-fstack-protector*",
+        "bcc emits stack protectors only on Linux",
+    ),
     (
         "-pg",
         "bcc instruments programs for profiling only on Linux",
     ),
     (
         "-fstack-clash-protection",
-        "bcc does not probe large stack allocations",
+        "bcc probes large stack allocations only on Linux, with the LLVM back end",
     ),
     (
         "-fstack-check*",
@@ -657,7 +658,7 @@ const WARNED: &[(&str, &str)] = &[
     ("-fstack-limit*", "bcc does not check the stack limit"),
     (
         "-fcf-protection*",
-        "bcc does not emit control-flow protection",
+        "bcc emits control-flow protection only on Linux, with the LLVM back end",
     ),
     ("-fhardened", "bcc does not apply GCC's hardening"),
     ("-fharden-*", "bcc does not apply GCC's hardening"),

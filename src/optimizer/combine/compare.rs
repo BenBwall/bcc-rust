@@ -377,15 +377,23 @@ pub(in crate::optimizer) fn limit(cond: IntCC, ty: Type, constant: u128) -> Opti
 }
 
 /// A floating comparison that an operand's definition decides: a NaN
-/// constant, which is unordered with everything, or the result of `fabs`
-/// compared with zero, which is never less.
+/// constant, which is unordered with everything, an infinity, which nothing
+/// lies beyond, or the result of `fabs` compared with zero, which is never
+/// less.
 pub(super) fn float(
     draft: &Draft<'_, '_>,
     facts: Facts<'_, '_>,
-    cond: FloatCC,
-    a: Value,
-    b: Value,
+    compare: InstData,
 ) -> Option<Rewrite> {
+    let InstData::FloatCompare {
+        cond,
+        flags,
+        ty,
+        args: [a, b],
+    } = compare
+    else {
+        return None;
+    };
     if !facts.floats() {
         return None;
     }
@@ -403,6 +411,9 @@ pub(super) fn float(
     {
         return Some(Rewrite::Constant(u128::from(accepted.0 & relation != 0)));
     }
+    if let Some(rewrite) = beyond_infinity(draft, compare, cond, flags, ty, [a, b]) {
+        return Some(rewrite);
+    }
     // `fabs (x)` against zero of either sign: less is impossible, so the
     // condition decides if it accepts nothing else, or everything else.
     let accepted = if right.is_some_and(is_zero) && is_absolute_value(draft, facts, a) {
@@ -418,6 +429,75 @@ pub(super) fn float(
         | bits if bits == possible => Some(Rewrite::Constant(1)),
         | _ => None,
     }
+}
+
+/// A comparison of `x` with an infinity of its type. No value is greater
+/// than +Inf or less than -Inf, so `x` has three relations with +Inf (less,
+/// equal, unordered) and three with -Inf. A condition that accepts none of
+/// them is false and one that accepts all of them true, for every `x`, a NaN
+/// included: `x > +Inf` and `x < -Inf` are false, `!(x > +Inf)` true. One
+/// that accepts the two ordered ones is `fcmp ord x, x` (`x <= +Inf`,
+/// `x >= -Inf`), and one that accepts only the unordered one `fcmp uno x,
+/// x` (`!(x <= +Inf)`): those keep the comparison's flags, since a
+/// comparison of `x` with itself raises the invalid exception for exactly
+/// the NaNs a comparison of `x` with an infinity raises it for, signaling
+/// or quiet.
+///
+/// A constant removes the comparison and with it the exception a signaling
+/// one raises for a NaN `x`, so it is taken only where the comparison may
+/// be removed from a path (`Draft::raises_where_moved`): a quiet comparison,
+/// or a signaling one under `-fno-trapping-math` or `-ffinite-math-only`.
+/// With traps kept, `x > __builtin_inf ()` stays and raises "invalid" for a
+/// NaN as GCC's `torture/inf-compare-*` tests expect.
+/// C99: §F.3 paragraph 1, p. 446; PDF p. 458 (the relational operators are
+/// IEC 60559's comparisons, which order every number below +Inf and above
+/// -Inf); §7.12.14 paragraph 1, p. 240; PDF p. 252.
+fn beyond_infinity(
+    draft: &Draft<'_, '_>,
+    compare: InstData,
+    cond: FloatCC,
+    flags: crate::ir::InstFlags,
+    ty: Type,
+    [a, b]: [Value; 2],
+) -> Option<Rewrite> {
+    let infinity = |value| float_constant(draft, value).and_then(infinity_sign);
+    let (x, positive, accepted) = if let Some(positive) = infinity(b) {
+        (a, positive, Relations::of_float(cond))
+    } else {
+        (b, infinity(a)?, Relations::of_float(cond).swapped())
+    };
+    let beyond = if positive {
+        Relations::GREATER
+    } else {
+        Relations::LESS
+    };
+    let possible = Relations::ALL_FLOAT & !beyond;
+    let removable = !draft.raises_where_moved(&compare);
+    let itself = |cond| {
+        Some(Rewrite::Inst(InstData::FloatCompare {
+            cond,
+            flags,
+            ty,
+            args: [x, x],
+        }))
+    };
+    match accepted.0 & possible {
+        | 0 if removable => Some(Rewrite::Constant(0)),
+        | bits if bits == possible && removable => Some(Rewrite::Constant(1)),
+        | bits if bits == possible & !Relations::UNORDERED => itself(FloatCC::Ord),
+        | Relations::UNORDERED => itself(FloatCC::Uno),
+        | _ => None,
+    }
+}
+
+/// Whether the constant is +Inf (`true`) or -Inf (`false`), if it is an
+/// infinity: an all-ones exponent with a zero significand.
+fn infinity_sign((ty, bits): (Type, u128)) -> Option<bool> {
+    let (exponent, significand) = interchange_format(ty)?;
+    let exponent_mask = (1_u128 << exponent) - 1;
+    ((bits >> significand) & exponent_mask == exponent_mask
+        && bits & ((1_u128 << significand) - 1) == 0)
+        .then_some(bits >> (exponent + significand) & 1 == 0)
 }
 
 /// The inverse of a floating condition: the one that accepts exactly the

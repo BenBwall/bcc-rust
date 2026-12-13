@@ -95,7 +95,19 @@ impl<'s> FunctionLowerer<'_, '_, '_, '_, 's> {
     /// Fixed storage has one allocation owner; its retained alignment becomes
     /// the guarantee of every address produced for that slot.
     pub(super) fn object_slot(&mut self, size: u32, align: Align) -> StackSlot {
-        self.draft.create_slot(size, align)
+        self.draft
+            .create_slot(size, align, crate::ir::SlotGuard::NONE)
+    }
+
+    /// [`Self::object_slot`] for a declared local, with the stack
+    /// protector's view of it (`stack_protection.rs`).
+    pub(super) fn local_slot(
+        &mut self,
+        size: u32,
+        align: Align,
+        guard: crate::ir::SlotGuard,
+    ) -> StackSlot {
+        self.draft.create_slot(size, align, guard)
     }
 
     /// Lowering owns its stack allocation guarantee. VLA declarations supply

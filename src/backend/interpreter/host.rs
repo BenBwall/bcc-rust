@@ -754,6 +754,22 @@ impl DefaultHost<'_> {
                     pointer
                 }
             },
+            // libatomic's answer on x86-64 (`libat_is_lock_free`): the
+            // object is lock free when it lies within one aligned 8-byte
+            // word, which one `cmpxchg` covers, at its address or at null;
+            // a larger one never is here, as GCC 13's libatomic answers for
+            // 16 bytes on this host's processor too (the interpreter runs
+            // each atomic operation as one step and claims no more).
+            // GNU extension: GCC manual, "`__atomic` Builtins"; libatomic
+            // `glfree.c`.
+            | "__atomic_is_lock_free" => {
+                let size = integer(arg(0))?;
+                let offset = match arg(1) {
+                    | RuntimeValue::Ptr(pointer) => u128::from(pointer.address % 8),
+                    | _ => 0,
+                };
+                RuntimeValue::Int(u128::from(size == 0 || size <= 8 && offset + size <= 8))
+            },
             | "isprint" => {
                 let value = super::arithmetic::sext(Type::I32, integer(arg(0))?);
                 RuntimeValue::Int(u128::from((32..=126).contains(&value)))

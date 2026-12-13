@@ -141,6 +141,8 @@ pub(crate) struct EntityAttributes<'tu> {
     pub(crate) no_instrument:         bool,
     /// GNU `no_stack_protector` on a function.
     pub(crate) no_stack_protector:    bool,
+    /// GCC `stack_protect` on a function.
+    pub(crate) stack_protect:         bool,
     /// GNU `no_sanitize` naming `AddressSanitizer` on a function.
     pub(crate) no_sanitize_address:   bool,
     /// GNU `no_sanitize` naming `ThreadSanitizer` on a function.

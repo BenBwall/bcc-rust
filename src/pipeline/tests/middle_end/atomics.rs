@@ -96,8 +96,9 @@ int main(void) {
     char flag=0; if(__atomic_test_and_set(&flag,2) || !__atomic_test_and_set(&flag,0)) return 13;
     __atomic_clear(&flag,3); if(flag) return 14;
     if(!__atomic_always_lock_free(8,0) || __atomic_always_lock_free(3,0) || !__atomic_always_lock_free(0,0)) return 15;
-    volatile unsigned size=4;
-    if(!__atomic_is_lock_free(size,0) || __atomic_is_lock_free(16,0)) return 16;
+    /* A size not always lock free calls libatomic, which this program does
+       not link; gcc_dg_regressions::lock_free_queries_ask_libatomic links it. */
+    if(!__atomic_is_lock_free(4,0) || !__atomic_is_lock_free(8,(long *)0)) return 16;
     char buffer[16]; int *pointer=(int *)buffer;
     if(__atomic_fetch_add(&pointer,1,5)!=(int *)buffer || (char *)pointer!=buffer+1) return 17;
     if(__sync_fetch_and_add(&pointer,(int *)1)!=(int *)(buffer+1) || (char *)pointer!=buffer+2) return 18;

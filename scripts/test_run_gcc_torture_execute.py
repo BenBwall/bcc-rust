@@ -33,6 +33,18 @@ class SourceOptionsTests(unittest.TestCase):
         self.assertEqual(supported_options(["-fno-builtin-", "-finstrument-functions"]),
                          ([], ["-fno-builtin-", "-finstrument-functions"]))
 
+    def test_implemented_floating_and_machine_options_are_applied(self):
+        flags = ["-fsignaling-nans", "-fexcess-precision=standard", "-fno-signed-zeros",
+                 "-mms-bitfields", "-mno-ms-bitfields", "-fstack-protector",
+                 "-fstack-protector-strong", "-fstack-protector-all", "-fno-stack-protector",
+                 "-fshort-wchar", "-fno-short-wchar"]
+        self.assertEqual(supported_options(flags), (flags, []))
+        self.assertEqual(supported_options(["-fstack-protector-explicit"]),
+                         (["-fstack-protector-explicit"], []))
+        # bcc's own command line spells these two its own way.
+        self.assertEqual(supported_options(["-mgeneral-regs-only", "-muintr", "-mcx16"]),
+                         (["--general-regs-only", "--user-interrupts"], ["-mcx16"]))
+
     def test_contradicting_options_pass_through_in_source_order(self):
         # bcc takes the last of each pair, as GCC does. Dropping the second, or
         # adding -Wno-error=implicit-int for -fpermissive, turned sources that
