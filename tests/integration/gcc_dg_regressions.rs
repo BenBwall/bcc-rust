@@ -1596,6 +1596,45 @@ mod tests {
         }
     }
 
+    /// A wide character constant of several `wchar_t` units, several
+    /// characters or one outside the BMP under `-fshort-wchar`, is GCC's
+    /// warning and its last unit: `L'\U0001f600'` is the low surrogate
+    /// `0xde00` with a 16-bit `wchar_t`. Clang's rules keep Clang's errors.
+    #[test]
+    fn wide_constants_of_several_units_keep_the_last_under_gcc() {
+        run_everywhere(
+            "gcc_dg_wide_constants.c",
+            &["-fshort-wchar"],
+            "de00 62 de00 61 1\n",
+        );
+        run_everywhere("gcc_dg_wide_constants.c", &[], "1f600 62 1f600 61 1\n");
+        let source = "int a = L'ab';\nint b = L'\\U0001f600';\n";
+        let gcc = bcc(&[
+            "--compiler-identity=gcc",
+            "-fshort-wchar",
+            "--emit=ir",
+            "--input",
+            source,
+        ]);
+        let stderr = text(&gcc.stderr);
+        assert!(gcc.status.success(), "{stderr}");
+        assert_eq!(
+            stderr
+                .matches("warning: character constant too long for its type")
+                .count(),
+            2,
+            "{stderr}"
+        );
+        let clang = bcc(&[
+            "--compiler-identity=clang",
+            "-fshort-wchar",
+            "--emit=ir",
+            "--input",
+            source,
+        ]);
+        assert!(!clang.status.success());
+    }
+
     /// Runs the program `fixture` with `options` under the GCC identity on
     /// every back end, expecting exit status 0 and `expected` on stdout.
     fn run_everywhere(fixture: &str, options: &[&str], expected: &str) {
