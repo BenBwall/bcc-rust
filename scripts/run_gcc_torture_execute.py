@@ -100,7 +100,7 @@ LANGUAGE_FLAGS = {"-fgnu89-inline", "-fno-gnu89-inline", "-w", "--suppress-warni
                   "-mms-bitfields", "-mno-ms-bitfields",
                   # Guarded frames, on both back ends since 2026-12-12.
                   "-fstack-protector", "-fstack-protector-strong",
-                  "-fstack-protector-all", "-fno-stack-protector",
+                  "-fstack-protector-all", "-fstack-protector-explicit", "-fno-stack-protector",
                   "-fshort-wchar", "-fno-short-wchar"}
 # GCC machine options whose effect bcc's own command line spells otherwise
 # (its GCC personality maps them the same way): passed in bcc's spelling.

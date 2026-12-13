@@ -40,7 +40,7 @@ class SourceOptionsTests(unittest.TestCase):
                  "-fshort-wchar", "-fno-short-wchar"]
         self.assertEqual(supported_options(flags), (flags, []))
         self.assertEqual(supported_options(["-fstack-protector-explicit"]),
-                         ([], ["-fstack-protector-explicit"]))
+                         (["-fstack-protector-explicit"], []))
         # bcc's own command line spells these two its own way.
         self.assertEqual(supported_options(["-mgeneral-regs-only", "-muintr", "-mcx16"]),
                          (["--general-regs-only", "--user-interrupts"], ["-mcx16"]))
