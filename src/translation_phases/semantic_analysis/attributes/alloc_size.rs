@@ -215,11 +215,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 let binding = self.expression_info(e).binding?;
                 let data = self.bindings[binding];
                 match data.kind {
-                    | BindingKind::Function => Some(FormatHolder::Entity(self.entity_of(binding))),
                     | BindingKind::Object | BindingKind::Parameter
                         if data.linkage == Linkage::None =>
                         Some(FormatHolder::Binding(binding)),
-                    | BindingKind::Object => Some(FormatHolder::Entity(self.entity_of(binding))),
+                    | BindingKind::Function | BindingKind::Object =>
+                        Some(FormatHolder::Entity(self.entity_of(binding))),
                     | _ => None,
                 }
             },
