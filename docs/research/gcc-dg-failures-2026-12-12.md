@@ -454,6 +454,27 @@ bcc's 1 is the bound the mode promises.
 No check that passed on `main` fails now except the seven in the "more
 precise" row, each a sound answer closer to the bytes left than GCC's.
 
+### The survey
+
+The survey's runner (`scripts/run_gcc_dg_execute.py`, GCC identity, arms
+A0 and B0, `--additional-sources --target-selectors --shouldfail`, the
+2,117 applicable sources; `build/scratch.objsize/run-dg.sh`):
+
+| Binary | A0 pass | B0 pass | Pass in both |
+| --- | ---: | ---: | ---: |
+| `main` at `b46490278` | 1,967 | 1,969 | 1,967 |
+| this branch (`631e56bdb`) | 1,981 | 1,983 | 1,981 |
+
+Fourteen tests change, each fail → pass in both arms, and none passes in
+fewer arms: `builtin-object-size-1`, `-6`, `-7`, `-8`, `-13`, `-16`,
+`-pr101832`, `builtin-dynamic-object-size-1`, `-6`, `-7`, `-8`, `-13`,
+`-16` and `strict-flex-array-3`. The runner applies no `-O` option and
+does not pass `-fstrict-flex-arrays` (it lists the option as one bcc
+lacks), so the `pr101836` tests and `strict-flex-array-2` still fail
+there; with the option and `--opt=bcc` (A1, B1) they pass, as the table
+above counts. The runner's own A1 and B1 arms were not run over the whole
+survey.
+
 ### Generated differential testing
 
 `tools/gen.py` writes 3,816 cases (allocation kind: local, global and
