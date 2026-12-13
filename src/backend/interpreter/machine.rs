@@ -280,9 +280,13 @@ impl<'m, 'ir> Machine<'m, 'ir, '_> {
             self.check_argument(actual, index, arg)?;
         }
         if callee.body.is_some() {
-            if !(tail && self.replace_frame(func)?) {
-                self.push_frame(func, result, None)?;
+            if tail.is_marked() && self.replace_frame(func)? {
+                return Ok(None);
             }
+            if tail == crate::ir::TailCall::MustTail {
+                return Err(Fault::Unsupported(Unsupported::MustTail));
+            }
+            self.push_frame(func, result, None)?;
             return Ok(None);
         }
         if let Some(contract) = crate::builtins::external_contract(callee.name) {
@@ -471,7 +475,12 @@ impl<'m, 'ir> Machine<'m, 'ir, '_> {
     /// call does not hand on, which then take an ordinary call.
     pub(super) fn replace_frame(&mut self, func: FuncId) -> Result<bool, Fault> {
         let caller = *self.frame();
-        if caller.apply_result.is_some() || caller.abort_raised {
+        // A frame with variable arguments: a `va_list` may address them.
+        if caller.apply_result.is_some()
+            || caller.abort_raised
+            || caller.varargs_len != 0
+            || caller.va_backing.is_some()
+        {
             return Ok(false);
         }
         let signature = self.module.function_signature(func);
@@ -1116,7 +1125,7 @@ impl<'m, 'ir, 'a> Machine<'m, 'ir, 'a> {
             arguments: ArenaVec::new_in(arena),
             argument_types: ArenaVec::new_in(arena),
             pending_chain: None,
-            tail_call: false,
+            tail_call: crate::ir::TailCall::None,
             host_varargs: ArenaVec::new_in(arena),
             indirect: {
                 let mut indirect = ArenaVec::with_capacity_in(functions.len(), arena);
