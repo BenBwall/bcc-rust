@@ -3345,7 +3345,10 @@ Implemented meanings, with Clang's applicability diagnostics:
   Repeated alias definitions diagnose. Block-scope aliases validate their
   arguments and participate in redefinition checks but neither emit an alias
   nor resolve its target, as in Clang.
-  A target or alias with an assembler label is refused.
+  An alias names its target by the target's symbol, as both compilers
+  resolve it: an assembler label replaces the C name (`int x __asm__ ("y")`
+  is the target `"y"`, and `alias ("x")` names nothing), and an alias with a
+  label of its own is emitted under that label.
   A thread-local alias of a thread-local object is a `thread_local` LLVM
   alias, as Clang emits it; an alias whose storage duration differs from its
   target's, which Clang accepts and emits as an alias of the wrong storage,

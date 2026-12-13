@@ -2278,6 +2278,30 @@ __attribute__((alloc_size(1))) int obj;
         }
     }
 
+    /// An alias names its target by the target's symbol, which an assembler
+    /// label replaces, and an alias with a label is emitted as that label,
+    /// as GCC and Clang resolve them; the C name of a labelled target names
+    /// nothing.
+    #[test]
+    fn aliases_resolve_assembler_labels() {
+        run_everywhere("gcc_dg_label_aliases.c", &[], "5 5 1 12\n");
+        for identity in ["--compiler-identity=gcc", "--compiler-identity=clang"] {
+            let output = bcc(&[
+                identity,
+                "--target=x86_64-unknown-linux-gnu",
+                "--emit=ir",
+                "--input",
+                "int x __asm__ (\"y\") = 2;\nextern int z __attribute__ ((alias (\"x\")));\n",
+            ]);
+            let stderr = text(&output.stderr);
+            assert!(!output.status.success(), "{identity}: {stderr}");
+            assert!(
+                stderr.contains("alias must point to a defined variable or function"),
+                "{identity}: {stderr}"
+            );
+        }
+    }
+
     /// [`run_everywhere`] with bcc's optimizer only: the answers the
     /// program checks are those GCC gives when optimizing.
     fn run_optimized(fixture: &str, options: &[&str], expected: &str) {

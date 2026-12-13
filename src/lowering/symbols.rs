@@ -11,7 +11,6 @@
 //! C99: §6.2.2p2, p. 30; PDF p. 42 (one entity per linked identifier).
 
 use super::{
-    Construct,
     LoweringError,
     module_items::{
         Unit,
@@ -42,7 +41,6 @@ use crate::{
         MachineEntry,
         TypeId,
         TypeKind,
-        UnsupportedAttribute,
         Visibility,
     },
     util::bump::ArenaVec,
@@ -285,16 +283,6 @@ impl Unit<'_, '_, '_> {
         errors: &mut ArenaVec<'_, LoweringError>,
     ) {
         for alias in self.sema.symbols.aliases {
-            if [alias.binding, alias.target]
-                .iter()
-                .any(|&binding| self.symbol_request(binding).is_some())
-            {
-                errors.push(LoweringError::unsupported(
-                    Construct::Attribute(UnsupportedAttribute::AliasAssemblerLabel),
-                    alias.source,
-                ));
-                continue;
-            }
             let symbol = |unit: &mut Self, binding: usize| {
                 if unit.sema.bindings[binding].kind == BindingKind::Function {
                     unit.function(binding).map(Symbol::Function)

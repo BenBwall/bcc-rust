@@ -648,7 +648,15 @@ pub(in crate::translation_phases::semantic_analysis) struct PendingSymbolRequest
     source: SourceVectors,
 }
 
-impl PendingSymbolRequest<'_> {
+impl<'tu> PendingSymbolRequest<'tu> {
+    /// The declarator the request labels and the symbol name it gives, if
+    /// the label is valid.
+    pub(in crate::translation_phases::semantic_analysis) fn label(
+        &self,
+    ) -> Option<(Declarator<'tu>, &'tu str)> {
+        self.name.map(|name| (self.declarator, name))
+    }
+
     /// Whether the request labels a declarator of the identifier `name`.
     pub(in crate::translation_phases::semantic_analysis) fn names(
         &self,
