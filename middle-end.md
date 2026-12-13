@@ -509,7 +509,7 @@ mode promises or is less precise than the bytes left:
 
 These cost GCC's own tests checks they make of those answers:
 `builtin-object-size-1`, `-2`, `-6`, `-8`, `-13` and their dynamic twins
-(`middle-end.md` lists none of them as passing; see the triage record).
+(`docs/research/gcc-dg-failures-2026-12-12.md`, "Review round").
 
 **Constant queries.** `is_constant v` is GCC's `__builtin_constant_p` asked
 of an integer or floating IR value, for the optimizer to answer after

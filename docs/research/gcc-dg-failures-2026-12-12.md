@@ -708,6 +708,73 @@ exactly when GCC 13 and 14 at `-O2` stop them. `main` let one through
 that GCC stops: `strcpy` into a member through a pointer variable
 (`p = r.name; strcpy (p, ...)`) at both levels.
 
+### Review round: bounds over GCC's answers
+
+Review of the branch found answers that break the bound their mode
+promises, which bcc copied from GCC, and a compile time quadratic in the
+number of dynamic queries. The fixes (`27a2e1a4f`; rules in
+`middle-end.md`, "Object sizes") follow the contract over GCC:
+
+- `strndup` of a source with no terminator in its object holds the
+  count plus one (`char f[2] = {'x', 'y'}; strndup (f, 2)`: 3, where
+  GCC 13 and 14 answer 2; was 2).
+- A pointer before its subobject or more than one past its end
+  (`container_of`, `sp->b - offsetof (struct S, b)`) answers mode 1 from
+  the complete object or as unknown, never 0 (was 0); before its
+  object's start mode 0 is unknown.
+- Mode 3 of a bounded trailing array or union member reached through a
+  pointer answers its declared bytes, not the rest of the object
+  (`pu->x` of a union in an array: 4, was 32).
+- Dynamic queries find block parameters' incoming edges in an index
+  built once per round, and the instructions their answers add are
+  placed in one pass per round: 8,000 blocks of queries compile in 8.0 s
+  (60.3 s before; `main` 5.9 s for the same file, whose queries it
+  leaves unanswered). `compile_resources.rs` bounds the CPU time of
+  4,000 blocks of queries against as many plain reads (1.6x now, 7.3x
+  before).
+
+These cost GCC's tests the checks of those answers. The survey at
+`d46127723`, merged with `main` at `579c24a8a` (#511), arms A0 and B0:
+
+| Binary | A0 pass | B0 pass |
+| --- | ---: | ---: |
+| this branch at `631e56bdb` | 1,981 | 1,983 |
+| this branch at `d46127723` | 1,986 | 1,988 |
+
+Thirteen tests pass that #511 fixed, and eight that passed fail:
+`builtin-object-size-1`, `-6`, `-8`, `-13` and their dynamic twins (`-2`
+already failed in A0 and B0). `-1` checks `&t.buf[-4]` as 0 in mode 0
+and `strndup`'s one-short size; `-6`, `-8` and `-13` differ only in mode
+3, where they expect the rest of the object. B1 crashes on three tests
+(`20001108-1`, `fastmath-1`, `ifelse-2`) as `main` at `579c24a8a` does.
+
+The generated test, extended to 4,440 cases with unterminated `strndup`
+sources, pointers moved back from members (`sp->c - 16`, `(char *)
+&sp->b - 12`, with steps and loops) and union members through pointers,
+each static and dynamic in modes 0 to 3:
+
+| bcc | Reference | Same | bcc unknown, reference definite | bcc definite, reference unknown | Both definite, different | bcc unsound | Reference unsound |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| GCC identity, `--opt=bcc` | GCC 14.2 `-O2` | 3,964 | 35 | 80 | 361 | 0 | 310 |
+| Clang identity, `--opt=bcc` | Clang 23.1.5 `-O2` | 4,271 | 118 | 45 | 6 | 4 | 16 |
+
+Of the 361 differences from GCC, 287 are where GCC's answer breaks its
+bound, 57 where bcc's is exact and GCC's a larger maximum, and 17 where
+bcc's maximum is larger (the `strndup` copy's byte, the structure a
+member is moved back to); the 35 unknowns are pointers moved before
+their object or subobject. The four unsound Clang-identity answers are
+still Clang's own mode 3.
+
+`--opt=bcc --emit=ir` of programs that ask no object size
+(`tests/fixtures/programs` and every fourth `gcc.c-torture/execute`
+test, both identities) is byte-identical to `main` at `579c24a8a` in
+1,132 of 1,134 cases. `x86_intrinsics_programs.c` keeps three more
+16-byte stack slots in `main` under both identities: `main` already
+passes `subobject` hints into `always_inline` intrinsics, and the
+branch's address analysis (`addresses.rs`) now reads a hint as its
+pointer at offset 0, so `sroa` judges the hinted slot differently.
+The program prints the same output.
+
 ### What is left
 
 - `alloc_size`, the sizes of pointer parameters GCC takes from `access`
