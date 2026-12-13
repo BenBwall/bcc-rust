@@ -50,6 +50,7 @@ use crate::{
         Module,
         Opcode,
         SigId,
+        Signature,
         SlotScope,
         StackSlotData,
         TailCall,
@@ -528,7 +529,17 @@ impl<'a> Rewriter<'a, '_, '_, '_> {
         tail: TailCall,
     ) {
         let plan = self.plans[sig.index()];
-        let tail = if tail.is_marked() && tail_call_kept(self.old, &self.own_plan, &plan, args) {
+        let kept = tail.is_marked()
+            && tail_call_kept(
+                self.old,
+                &self.own_plan,
+                &plan,
+                self.builder.signature(sig),
+                self.convention,
+                args,
+            )
+            .is_ok();
+        let tail = if kept {
             tail
         } else {
             debug_assert!(
@@ -1132,32 +1143,64 @@ fn slot_of(body: &Body<'_>, value: Value) -> Option<usize> {
     }
 }
 
-/// Whether a tail call through `plan`, with the pre-ABI arguments `args`,
-/// in a function of `body` planned `own`, still ends that function once its
-/// ABI is lowered: a return of the call's result, or of nothing, follows
-/// it at once. An `i128` returned in a vector register comes back through
-/// a return area the call reads after it, and a register result returns
-/// through the caller's own return area only when the call is handed that
-/// very area and fills the same registers; any other leaves a copy behind
-/// the call. psABI §3.2.3, "Returning of Values"; Microsoft Learn, "x64
-/// calling convention", "Return values".
+/// Why a tail call through `plan` (of the pre-ABI `signature`), with the
+/// pre-ABI arguments `args`, in a function of `body` planned `own`, cannot
+/// stay one once its ABI is lowered, or `Ok` when it can: a return of the
+/// call's result, or of nothing, still follows it at once, and no argument
+/// becomes the address of a copy in the caller's frame, which the callee
+/// would read after the frame is gone.
+///
+/// An `i128` returned in a vector register comes back through a return
+/// area the call reads after it, and a register result returns through the
+/// caller's own return area only when the call is handed that very area
+/// and fills the same registers; any other leaves a copy behind the call
+/// (psABI §3.2.3, "Returning of Values"; Microsoft Learn, "x64 calling
+/// convention", "Return values"). Win64 passes an `__int128` and a
+/// structure larger than eight bytes as the address of a copy the caller
+/// makes (Microsoft Learn, "x64 calling convention", "Parameter passing").
 pub(super) fn tail_call_kept(
     body: &Body<'_>,
     own: &SignaturePlan<'_>,
     plan: &SignaturePlan<'_>,
+    signature: Signature<'_>,
+    convention: Convention,
     args: &[Value],
-) -> bool {
+) -> Result<(), AbiErrorKind> {
     match plan.result {
-        | ResultPlan::Scalar | ResultPlan::Memory(_) | ResultPlan::Ignore(_) => true,
-        | ResultPlan::VectorI128 => false,
+        | ResultPlan::Scalar | ResultPlan::Memory(_) | ResultPlan::Ignore(_) => {},
+        | ResultPlan::VectorI128 => return Err(AbiErrorKind::MustTailResult),
         | ResultPlan::Registers { registers, .. } => {
             let own_area = body
                 .entry_block()
                 .and_then(|entry| body.block_params(entry).first().copied());
-            matches!(own.result, ResultPlan::Registers { registers: mine, .. } if mine == registers)
-                && args.first().copied() == own_area
+            if !matches!(own.result, ResultPlan::Registers { registers: mine, .. } if mine == registers)
+                || args.first().copied() != own_area
+            {
+                return Err(AbiErrorKind::MustTailResult);
+            }
         },
     }
+    let first = plan.first_arg();
+    for (index, arg) in plan.args.iter().enumerate() {
+        let by_reference = match arg {
+            | ArgPlan::IndirectI128 => true,
+            | ArgPlan::Keep => matches!(
+                signature.param_abi(first + index),
+                Some(crate::ir::ParamAbi::Aggregate(_))
+            ),
+            | _ => false,
+        };
+        if by_reference {
+            return Err(AbiErrorKind::MustTailArgument);
+        }
+    }
+    let extra = args.get(first + plan.args.len()..).unwrap_or_default();
+    if convention == Convention::Win64
+        && extra.iter().any(|&arg| body.value_type(arg) == Type::I128)
+    {
+        return Err(AbiErrorKind::MustTailArgument);
+    }
+    Ok(())
 }
 
 /// A slot size already checked by read-only ABI planning. Register and

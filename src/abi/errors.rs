@@ -51,6 +51,9 @@ pub(crate) enum AbiErrorKind {
     /// caller must copy after the call (a Win64 `__int128`, or a register
     /// result the caller does not hand on as its own).
     MustTailResult,
+    /// A `musttail` call that would pass an argument as the address of a
+    /// copy in the caller's frame (a Win64 `__int128` or larger structure).
+    MustTailArgument,
 }
 
 impl fmt::Display for AbiError<'_> {
@@ -77,6 +80,10 @@ impl fmt::Display for AbiError<'_> {
             | AbiErrorKind::MustTailResult => f.write_str(
                 "cannot perform the tail call that 'musttail' requires: the target returns this \
                  call's result through memory the caller must copy after the call",
+            ),
+            | AbiErrorKind::MustTailArgument => f.write_str(
+                "cannot perform the tail call that 'musttail' requires: the target passes an \
+                 argument as the address of a copy in the caller's frame",
             ),
             | AbiErrorKind::TooManyParameters =>
                 f.write_str("the signature exceeds ABI lowering's limit of 4294967295 parameters"),

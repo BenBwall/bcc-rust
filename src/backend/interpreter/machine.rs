@@ -475,6 +475,32 @@ impl<'m, 'ir> Machine<'m, 'ir, '_> {
             return Ok(false);
         }
         let signature = self.module.function_signature(func);
+        // An argument that addresses one of the caller's objects, other than
+        // a `byval` source the callee copies, would dangle: a copy the ABI
+        // made for the call (Win64's `__int128` and larger structures) or
+        // the caller's own local. Such a call stays an ordinary one.
+        let fixed = signature.params.len();
+        let objects = &self.slots[caller.slots..];
+        let dynamic = &self.dynamic_slots[caller.dynamic_slots..];
+        let dangles = self.arguments.iter().enumerate().any(|(index, argument)| {
+            let RuntimeValue::Ptr(pointer) = *argument else {
+                return false;
+            };
+            let copied = index < fixed
+                && matches!(
+                    signature.param_abi(index),
+                    Some(ParamAbi::ByVal(_) | ParamAbi::Registers(_))
+                );
+            !copied
+                && pointer.provenance.is_some()
+                && objects
+                    .iter()
+                    .chain(dynamic)
+                    .any(|object| object.provenance == pointer.provenance)
+        });
+        if dangles {
+            return Ok(false);
+        }
         if let Some(ParamAbi::Registers(_)) = signature.param_abi(0) {
             match (caller.register_result, self.arguments.first()) {
                 | (Some((destination, area)), Some(&RuntimeValue::Ptr(passed))) if passed == area =>

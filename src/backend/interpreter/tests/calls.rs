@@ -510,8 +510,35 @@ fn tail_calls_take_their_callers_frame() {
 #[test]
 fn a_tail_callee_cannot_reach_its_callers_objects() {
     // The caller's frame is gone when the callee runs, as a sibling call
-    // releases it: its object is freed.
+    // releases it: an object of it that the callee finds is freed.
     let text = "\
+global @p external size 8, align 8 = zero
+
+function @read() -> i32 external {
+block0:
+    v0 = global_addr @p
+    v1 = load.ptr v0, align 8
+    v2 = load.i32 v1, align 4
+    return v2
+}
+
+function @f() -> i32 external {
+    slot0 = stack_slot 4, align 4
+block0:
+    v0 = stack_addr slot0
+    v1 = iconst.i32 7
+    store.i32 v1, v0, align 4
+    v2 = global_addr @p
+    store.ptr v0, v2, align 8
+    v3 = tail call @read()
+    return v3
+}
+";
+    assert_eq!(undefined(text, "f"), UbKind::DanglingPointer);
+    assert_eq!(returned(&text.replace("tail ", ""), "f"), int(7));
+    // An argument that addresses the caller's frame keeps the call an
+    // ordinary one, as the native back end does.
+    let argument = "\
 function @read(ptr) -> i32 external {
 block0(v0: ptr):
     v1 = load.i32 v0, align 4
@@ -528,6 +555,5 @@ block0:
     return v2
 }
 ";
-    assert_eq!(undefined(text, "f"), UbKind::DanglingPointer);
-    assert_eq!(returned(&text.replace("tail ", ""), "f"), int(7));
+    assert_eq!(returned(argument, "f"), int(7));
 }

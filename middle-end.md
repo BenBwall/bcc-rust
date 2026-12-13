@@ -5321,10 +5321,14 @@ jump to the call site.
 function: a register result's return area is handed on when the call
 passes the caller's own area for the same registers, and an `sret` pointer
 is the caller's own. A Win64 `__int128` result, which comes back through an
-area the caller reads after the call, drops a `tail` marker and refuses a
-`musttail` call ("cannot perform the tail call that 'musttail' requires:
-the target returns this call's result through memory the caller must copy
-after the call").
+area the caller reads after the call, and a Win64 `__int128` or structure
+larger than eight bytes, which it passes as the address of a copy in the
+caller's frame, drop a `tail` marker and refuse a `musttail` call ("cannot
+perform the tail call that 'musttail' requires: the target returns this
+call's result through memory the caller must copy after the call", "...:
+the target passes an argument as the address of a copy in the caller's
+frame"). The optimizer leaves a call alone whose variadic structure
+argument `va_arg` would read from the caller's copy.
 
 **Native back end** (`isel/sibling.rs`, `MInst::TailCall`). The
 arguments are placed as for a call, except that the stack arguments go to
@@ -5363,9 +5367,10 @@ frame (`Machine::replace_frame`): the callee's `byval` copies are made from
 the caller's objects, the caller's objects are freed, and the callee
 returns to the caller's caller, so a chain of tail calls runs in constant
 space (a register result's area handed on becomes the caller's
-destination). A callee that reads a freed object of the caller is stopped as
-reading a freed object. Frames an untyped call or a signal's `abort` needs
-back keep an ordinary call. Its objects are not on a machine stack, so the
+destination). A callee that reaches a freed object of the caller is stopped
+as reading a freed object. A call with an argument that addresses the
+caller's frame (other than a `byval` source), and frames an untyped call or
+a signal's `abort` needs back, keep an ordinary call. Its objects are not on a machine stack, so the
 GCC tests that compare stack addresses across a recursion still fail there.
 
 **WebAssembly.** The module's features do not include the tail-call

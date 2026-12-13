@@ -159,7 +159,7 @@ fn lower_abi_with_function_scratch<'ir>(
         })?;
         plans.push(plan);
     }
-    check_musttail_calls(module, &plans)?;
+    check_musttail_calls(module, target, &plans)?;
     let mut lowered_signatures = ArenaVec::with_capacity_in(count, scratch);
     for (index, plan) in plans.iter().enumerate() {
         let lowered = plan::lowered_signature(
@@ -202,6 +202,7 @@ fn lower_abi_with_function_scratch<'ir>(
 /// Clang extension: Clang Attributes Reference, `musttail`.
 fn check_musttail_calls<'ir>(
     module: &Module<'ir>,
+    target: Target,
     plans: &[plan::SignaturePlan<'_>],
 ) -> Result<(), AbiError<'ir>> {
     for (_, function) in module.functions() {
@@ -224,12 +225,18 @@ fn check_musttail_calls<'ir>(
                     } => (sig, &body.value_list(args)[1..]),
                     | _ => continue,
                 };
-                if !rewrite::tail_call_kept(body, &own, &plans[sig.index()], args) {
-                    return Err(AbiError {
-                        function: function.name,
-                        kind:     AbiErrorKind::MustTailResult,
-                    });
-                }
+                rewrite::tail_call_kept(
+                    body,
+                    &own,
+                    &plans[sig.index()],
+                    module.signature(sig),
+                    Convention::of(target),
+                    args,
+                )
+                .map_err(|kind| AbiError {
+                    function: function.name,
+                    kind,
+                })?;
             }
         }
     }

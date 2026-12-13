@@ -110,6 +110,22 @@ mod tests {
             "{}",
             text(&refused.stderr)
         );
+        // Win64 passes a larger structure as the address of a copy in the
+        // caller's frame.
+        let copied = "struct big { long long a, b, c; }; int g (struct big); int f (struct big s) \
+                      { [[clang::musttail]] return g (s); }";
+        let refused = bcc(&[
+            "--target=x86_64-w64-windows-gnu",
+            "--emit=ir-abi",
+            "--input",
+            copied,
+        ]);
+        assert!(!refused.status.success());
+        assert!(
+            text(&refused.stderr).contains("passes an argument as the address of a copy"),
+            "{}",
+            text(&refused.stderr)
+        );
         // GCC 14 has no `musttail`: an ordinary call.
         let gcc = compiled(&[
             LINUX,

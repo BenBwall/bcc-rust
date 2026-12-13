@@ -247,13 +247,14 @@ fn frame_stays_private(
     })
 }
 
-/// Whether parameter `index` of `signature` is a structure argument the
-/// call copies (`Some(true)`) or the object a structure result goes to
-/// (`Some(false)`); `None` for any other.
+/// Whether fixed parameter `index` of `signature` is a structure argument
+/// the call copies (`Some(true)`) or the object a structure result goes to
+/// (`Some(false)`); `None` for any other. A variadic structure is read
+/// through `va_arg`, which may find the caller's copy, so it is none.
 fn aggregate(signature: Signature<'_>, index: usize) -> Option<bool> {
     match signature
         .param_abi(index)
-        .filter(|_| index < signature.params.len())
+        .filter(|_| index < signature.fixed_count())
     {
         | Some(ParamAbi::Aggregate(_)) => Some(true),
         | Some(ParamAbi::Result(_)) => Some(false),
