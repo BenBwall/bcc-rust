@@ -56,8 +56,9 @@ in variadic calls and with bit-fields, packed and over-aligned layouts and
 designated initializers; complex, `_BitInt`, `__int128`, decimal floating,
 GNU vector and atomic values; `setjmp`, computed `goto`, case ranges,
 deep, mutual (`musttail`) and nested-function recursion, statement
-expressions, `_Generic` and variable length arrays; and exact conversions
-between the integer and floating types. Those programs run under the
+expressions, `_Generic` and variable length arrays; exact conversions
+between the integer and floating types; and structures taken apart and
+put together and loop nests for the optimizer. Those programs run under the
 default (Clang) identity first, compare the two identities' references
 with each other and with Clang (`--clang`) besides GCC; `--matrix-every`
 adds each LLVM level with and without `--opt=bcc`, and `--wasm` the
@@ -1067,8 +1068,9 @@ class ShapeGenerator(Generator):
     """The second round's program shapes, in the same program frame."""
 
     SECTIONS = ["aggregate", "union", "bitfield", "initializer", "complex", "wideint", "decimal",
-                "vector", "atomic", "setjmp", "goto_switch", "recursion", "misc", "conversion"]
-    WEIGHTS = [4, 3, 3, 3, 3, 4, 1, 3, 2, 2, 3, 2, 3, 3]
+                "vector", "atomic", "setjmp", "goto_switch", "recursion", "misc", "conversion",
+                "memory", "loops"]
+    WEIGHTS = [4, 3, 3, 3, 3, 4, 1, 3, 2, 2, 3, 2, 3, 3, 4, 4]
 
     def __init__(self, seed, only=None):
         super().__init__(seed)
@@ -2266,6 +2268,106 @@ class ShapeGenerator(Generator):
                  "  mix (k);", "}"]
         self.functions.append("\n".join(lines))
         self.calls.append(f"{name} ({self.r.randint(0, 1000)}u);")
+
+    # ------------------------------------------- memory: sroa, gvn, partial copies
+    def memory_section(self):
+        """Structures taken apart and put together: member and partial copies, selects,
+        arrays of structures updated in loops, addresses of members, memcpy and memmove
+        within and between members."""
+        self.need("memory")
+        name = self.name("mm")
+        self.add_global(f"struct MA{name} {{ int a; short b[3]; unsigned char c; long long d; "
+                        f"unsigned e[2]; }};")
+        self.add_global(f"struct MB{name} {{ struct MA{name} in; int tail[3]; }};")
+        self.add_global("void *memmove (void *, const void *, size_t);")
+        fields = ["a", "b[0]", "b[1]", "b[2]", "c", "d", "e[0]", "e[1]"]
+        lines = [f"{self.attribute()} void {name} (int k, int n)", "{",
+                 f"  struct MA{name} x, y, arr[4];",
+                 f"  struct MB{name} big;",
+                 "  memset (&x, 0, sizeof x); memset (&y, 0, sizeof y); memset (arr, 0, sizeof arr);",
+                 "  memset (&big, 0, sizeof big);",
+                 "  x.a = k; x.b[0] = (short) (k * 3); x.b[2] = -7; x.c = (unsigned char) k; "
+                 "x.d = (long long) k * 1000003; x.e[1] = 0xdeadbeefu;",
+                 "  y.a = -k; y.b[1] = 11; y.c = 200; y.d = -1; y.e[0] = (unsigned) n;"]
+
+        def member():
+            return self.r.choice(fields)
+
+        for _ in range(self.r.randint(5, 12)):
+            a, b = member(), member()
+            lines.append("  " + self.r.choice([
+                f"x.{a} = (__typeof__ (x.{a})) ((unsigned long long) y.{b} + {self.r.randint(0, 5)});",
+                f"y = (k & {self.r.randint(1, 7)}) ? x : y;",
+                f"arr[{self.r.randrange(4)}] = x;",
+                f"{{ struct MA{name} t = arr[n & 3]; t.{a} = (__typeof__ (t.{a})) {self.r.randint(0, 99)}; arr[(n + 1) & 3] = t; }}",
+                f"for (int i = 0; i < 4; i++) {{ arr[i].{a} = (__typeof__ (arr[i].{a})) ((unsigned long long) arr[i].{a} + (unsigned) i); "
+                f"arr[i].b[i % 3] = (short) (arr[i].b[i % 3] ^ i); }}",
+                f"for (int i = 0; i < n % 9; i++) {{ x.e[i & 1] += (unsigned) i; y.d = (long long) ((unsigned long long) y.d + (unsigned long long) x.a); }}",
+                "memcpy (x.b, y.b + 1, 2 * sizeof (short));",
+                "memcpy (&x.d, &y.d, 4);",
+                "memmove (x.b, x.b + 1, 2 * sizeof (short));",
+                "memmove (x.e + 1, x.e, sizeof (unsigned));",
+                "memcpy (&big.in, &y, sizeof y);",
+                f"big.tail[{self.r.randrange(3)}] = big.in.{a};",
+                f"{{ int *p = &x.a; *p = (int) ((unsigned) *p + y.c); short *q = &y.b[{self.r.randrange(3)}]; *q = (short) (*q * 3); }}",
+                f"{{ unsigned char w[sizeof (long long)]; memcpy (w, &x.d, sizeof w); w[{self.r.randrange(8)}] ^= 0x5a; memcpy (&x.d, w, sizeof w); }}",
+                f"{{ struct MA{name} *p = n & 1 ? &x : &y; p->c += 3; p->e[0] ^= p->e[1]; }}",
+                f"{{ struct MB{name} t = big; t.in.a = x.a; big = t; }}",
+                "x = y; y.a += 1;",
+            ]))
+        mixes = [f"mix ((unsigned long long) s.{f});" for f in fields]
+        self.add_global(f"static void mixma_{name} (struct MA{name} s)\n{{\n  " + " ".join(mixes)
+                        + "\n}")
+        lines += [f"  mixma_{name} (x); mixma_{name} (y); mixma_{name} (big.in);",
+                  f"  for (int i = 0; i < 4; i++) mixma_{name} (arr[i]);",
+                  "  for (int i = 0; i < 3; i++) mix ((unsigned) big.tail[i]);", "}"]
+        self.functions.append("\n".join(lines))
+        self.calls.append(f"{name} ({self.r.randint(-40, 40)}, {self.r.randint(0, 40)});")
+
+    # --------------------------------------------------------------- loop nests
+    def loops_section(self):
+        """Nested loops with invariants, early exits, strided and wrapping counters."""
+        self.need("loops")
+        name = self.name("lp")
+        self.add_global(f"static unsigned la{name}[16] = {{{', '.join(str(self.r.getrandbits(16)) for _ in range(16))}}};")
+        lines = [f"{self.attribute()} unsigned {name} (unsigned n, unsigned m)", "{",
+                 "  unsigned acc = m, t = m ^ 0x9e37u, local[16];",
+                 f"  for (unsigned i = 0; i < 16; i++) local[i] = la{name}[i] ^ i;"]
+        depth = 0
+
+        def statement():
+            return self.r.choice([
+                "acc += local[(i + j) & 15] * inv;", "acc ^= j << (i & 7);",
+                "if (acc & 0x100) continue;", "if (j == 37) break;", "t = t * 31 + j;",
+                "local[j & 15] += acc >> 3;", "acc = (acc >> 1) | (acc << 31);",
+                "if (t > 100000u) t -= acc & 0xff;", "acc += (unsigned) (j < m) * 5;",
+                f"acc -= la{name}[i & 15];", "inv += 1;",
+            ])
+
+        for _ in range(self.r.randint(1, 3)):
+            bound = self.r.choice(["n", "n + 3", "(m & 31)", "16"])
+            step = self.r.choice(["1", "2", "1 + (m & 3)"])
+            start = self.r.choice(["0", "i", "i / 2"])
+            body = [statement() for _ in range(self.r.randint(1, 5))]
+            lines += [f"  for (unsigned i = 0; i < {bound}; i++) {{",
+                      "    unsigned inv = m * 7 + 3;",
+                      f"    for (unsigned j = {start}; j < {bound}; j += {step}) {{"]
+            lines += ["      " + b for b in body]
+            lines += ["    }", self.r.choice([
+                "    while (t > 1000u) t /= 3;",
+                "    do { acc ^= t; t >>= 1; } while (t & 1);",
+                "    for (unsigned w = i; w != 0; w >>= 1) acc += w;",
+                "    local[i & 15] = acc + inv;"]), "  }"]
+        lines += [self.r.choice([
+            "  for (unsigned c = n; c-- > 0;) acc += c;",
+            "  for (unsigned char c = 250; c != 4; c++) acc += c;",
+            "  for (int c = 10; c >= 0; c -= 3) acc += (unsigned) c;",
+            "  unsigned c = 0; while (c < 64 && local[c & 15] != acc) c += 5; acc += c;"])]
+        lines += ["  for (unsigned i = 0; i < 16; i++) acc = acc * 3 + local[i];",
+                  "  return acc + t;", "}"]
+        self.functions.append("\n".join(lines))
+        for _ in range(self.r.randint(1, 3)):
+            self.calls.append(f"mix ({name} ({self.r.randint(0, 40)}u, {self.r.getrandbits(32)}u));")
 
     # ------------------------------------- statement expressions, _Generic, VLAs
     GENERIC_EXPRESSIONS = ["(char) 0", "'a'", "(short) 1 + (short) 2", "(unsigned char) 1 + 1u",

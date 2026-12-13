@@ -107,7 +107,7 @@ class RoundTwoTests(unittest.TestCase):
             features |= harness.generate(seed, "r2").features
         for feature in ("aggregate", "union", "bitfield", "initializer", "complex", "bitint",
                         "int128", "decimal", "vector", "atomic", "setjmp", "goto", "recursion",
-                        "misc", "x87", "c23"):
+                        "misc", "x87", "c23", "memory", "loops"):
             self.assertIn(feature, features)
 
     def test_only_restricts_the_sections(self):
