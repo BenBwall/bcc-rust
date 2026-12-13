@@ -584,4 +584,66 @@ void f(int x, unsigned v)                  {{
             );
         }
     }
+
+    /// Each object-size query's walk looked for a join's incoming edges in
+    /// every block, and each run-time answer was inserted into its block's
+    /// list one instruction at a time, so a function of `n` queries cost
+    /// `n` squared: 8,000 took 60 s against 6 s for the same code reading
+    /// its pointers instead. The check is relative, as for the switch
+    /// lookup: the processor time of 4,000 blocks that each ask a static
+    /// and a dynamic query of a pointer chosen between two members, against
+    /// as many that read the pointers. In a debug build that took 7.3 times
+    /// as long with the quadratic insertion (16.6 s against 2.3 s) and 1.6
+    /// times as long now (3.75 s against 2.28 s); the bound is three times,
+    /// in either of two tries.
+    #[test]
+    fn object_size_queries_stay_linear() {
+        let count = 4_000;
+        let head = "#include <stddef.h>\nstruct S { char a[4]; char b[12]; int n; };\nstruct S \
+                    arr[64];\nsize_t sink;\nint main(int argc, char **argv) {\n int k = argc;\n";
+        let mut queries = String::from(head);
+        let mut reads = String::from(head);
+        for index in 0..count {
+            let pointer = format!(
+                "(k & {}) ? arr[{}].b + {} : arr[k].a",
+                index % 7,
+                index % 64,
+                index % 11
+            );
+            writeln!(
+                queries,
+                " {{ char *p = {pointer}; sink += __builtin_object_size(p, {}) + \
+                 __builtin_dynamic_object_size(p + k, {}); }}",
+                index % 4,
+                (index + 1) % 4
+            )
+            .unwrap();
+            writeln!(
+                reads,
+                " {{ char *p = {pointer}; sink += (size_t) p + (size_t) (p + k); }}"
+            )
+            .unwrap();
+        }
+        for source in [&mut queries, &mut reads] {
+            source.push_str(" return 0;\n}\n");
+        }
+        let budget = Budget {
+            megabytes: 1500,
+            seconds:   120,
+        };
+        let args = ["--compiler-identity=gcc", "--opt=bcc", "--emit=ir"];
+        let mut times = Vec::new();
+        for _ in 0..2 {
+            let reference = run_within(&reads, &args, false, budget);
+            let measured = run_within(&queries, &args, false, budget);
+            if measured < reference * 3 {
+                break;
+            }
+            times.push((measured, reference));
+        }
+        assert!(
+            times.len() < 2,
+            "{count} blocks of object-size queries against as many reads took {times:?}"
+        );
+    }
 }

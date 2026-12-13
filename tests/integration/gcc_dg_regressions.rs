@@ -1888,6 +1888,17 @@ mod tests {
         run_optimized("gcc_dg_object_size_dynamic.c", &["-w"], "ok\n");
     }
 
+    /// Object sizes stay bounds where GCC's do not: a `strndup` copy of
+    /// an unterminated source holds the count plus one, a pointer moved
+    /// back from a member to its structure (`container_of`) is not empty
+    /// in mode 1, and a union member reached through a pointer has at
+    /// least its own bytes, not the rest of the object, in mode 3.
+    /// GNU extension: GCC manual, "Object Size Checking".
+    #[test]
+    fn object_sizes_bound_what_the_pointer_reaches() {
+        run_everywhere("gcc_dg_object_size_bounds.c", &["-w"], "ok\n");
+    }
+
     /// `-fstrict-flex-arrays=N` (and the bare option, level 3) and a
     /// member's `strict_flex_array (N)` decide which trailing arrays are
     /// flexible for the object-size builtins, as GCC 14 decides.
