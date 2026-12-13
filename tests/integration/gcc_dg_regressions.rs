@@ -1910,6 +1910,16 @@ mod tests {
         run_optimized("gcc_dg_object_size_alloc_size.c", &["-w"], "ok\n");
     }
 
+    /// Members of GNU structures with members of variable size lie at
+    /// offsets known at run time, a member of variable size has no known
+    /// fewest bytes, and a conditional over a variable length array answers
+    /// for the object chosen.
+    /// GNU extension: GCC manual, "Object Size Checking", "Variable Length".
+    #[test]
+    fn variable_sizes_bound_what_is_left() {
+        run_optimized("gcc_dg_object_size_variable.c", &["-w"], "ok\n");
+    }
+
     /// `-fstrict-flex-arrays=N` (and the bare option, level 3) and a
     /// member's `strict_flex_array (N)` decide which trailing arrays are
     /// flexible for the object-size builtins, as GCC 14 decides.

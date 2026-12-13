@@ -1241,6 +1241,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 ObjectSize::Dynamic {
                     ty:     variable.ty,
                     offset: 0,
+                    cap:    None,
                 }
             } else {
                 ObjectSize::Constant(if size.mode >= 2 { 0 } else { u64::MAX })

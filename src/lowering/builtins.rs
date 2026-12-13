@@ -1371,10 +1371,16 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         source: crate::translation_phases::SourceVectors,
     ) -> Result<Value, LoweringError> {
         use crate::translation_phases::semantic_analysis::ObjectSize;
-        let (size, offset) = match size {
+        let (size, offset, cap) = match size {
             | ObjectSize::Constant(value) => return Ok(self.iconst(Type::I64, i128::from(value))),
-            | ObjectSize::Dynamic { ty, offset, .. } => (self.runtime_size(ty, source)?, offset),
-            | ObjectSize::Remainder { base, ty, extended } => {
+            | ObjectSize::Dynamic { ty, offset, cap } =>
+                (self.runtime_size(ty, source)?, offset, cap),
+            | ObjectSize::Remainder {
+                base,
+                ty,
+                extended,
+                cap,
+            } => {
                 let info = *self.info(base)?;
                 let item = if matches!(base.kind, ExpressionType::StringLiteral(_)) {
                     let global = self.unit.string(base)?;
@@ -1405,13 +1411,15 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 let remainder = self.binary_inst(Opcode::Isub, InstFlags::empty(), size, offset);
                 let within = self.icmp(IntCC::Ule, offset, size);
                 let zero = self.iconst(Type::I64, 0);
-                return Ok(self.choose(within, remainder, zero));
+                let left = self.choose(within, remainder, zero);
+                return Ok(self.capped(left, cap));
             },
             | ObjectSize::Incoming { binding, offset } => (
                 *self.incoming_sizes.get(&binding).ok_or_else(|| {
                     LoweringError::missing("incoming object size is not retained", source)
                 })?,
                 offset,
+                None,
             ),
             | ObjectSize::Unknown => return Ok(self.iconst(Type::I64, i128::from(u64::MAX))),
             | ObjectSize::Deferred {
@@ -1461,13 +1469,24 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             },
         };
         if offset == 0 {
-            return Ok(size);
+            return Ok(self.capped(size, cap));
         }
         let offset = self.iconst(Type::I64, i128::from(offset));
         let remainder = self.binary_inst(Opcode::Isub, InstFlags::empty(), size, offset);
         let within = self.icmp(IntCC::Ule, offset, size);
         let zero = self.iconst(Type::I64, 0);
-        Ok(self.choose(within, remainder, zero))
+        let left = self.choose(within, remainder, zero);
+        Ok(self.capped(left, cap))
+    }
+
+    /// `left`, or the fewer of it and `cap` (`ObjectSize::capped`).
+    fn capped(&mut self, left: Value, cap: Option<u64>) -> Value {
+        let Some(cap) = cap else {
+            return left;
+        };
+        let cap = self.iconst(Type::I64, i128::from(cap));
+        let fewer = self.icmp(IntCC::Ult, left, cap);
+        self.choose(fewer, left, cap)
     }
 }
 

@@ -277,6 +277,9 @@ pub(crate) enum ObjectSize<'tu> {
     Dynamic {
         ty:     TypeId,
         offset: u64,
+        /// The bytes left in the closest subobject, which bound the answer
+        /// of a subobject query too ([`Self::capped`]).
+        cap:    Option<u64>,
     },
     Remainder {
         base:     &'tu Expression<'tu>,
@@ -284,6 +287,8 @@ pub(crate) enum ObjectSize<'tu> {
         /// The bytes of `base` when its storage extends past `ty` through
         /// the flexible array member of its own structure (GNU).
         extended: Option<u64>,
+        /// As for [`Self::Dynamic`].
+        cap:      Option<u64>,
     },
     Incoming {
         binding: usize,
@@ -301,6 +306,31 @@ pub(crate) enum ObjectSize<'tu> {
         /// arithmetic and casts alone ([`SubobjectArgument::Through`]).
         through: Option<usize>,
     },
+}
+
+impl ObjectSize<'_> {
+    /// A run-time answer for the complete object bounded by `cap`, the
+    /// bytes left in the closest subobject (modes 1 and 3): the fewer of
+    /// the two, which is none once the pointer, at an offset known at run
+    /// time, lies past the end of its object.
+    pub(crate) const fn capped(self, cap: u64) -> Option<Self> {
+        match self {
+            | Self::Dynamic { ty, offset, .. } => Some(Self::Dynamic {
+                ty,
+                offset,
+                cap: Some(cap),
+            }),
+            | Self::Remainder {
+                base, ty, extended, ..
+            } => Some(Self::Remainder {
+                base,
+                ty,
+                extended,
+                cap: Some(cap),
+            }),
+            | _ => None,
+        }
+    }
 }
 
 /// The closest surrounding subobject of a pointer to the start of a member

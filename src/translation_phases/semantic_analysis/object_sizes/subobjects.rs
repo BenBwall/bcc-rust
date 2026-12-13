@@ -142,8 +142,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 | (_, ObjectSize::Unknown | ObjectSize::Deferred { .. }) => None,
                 | (None, whole) => Some(whole),
                 | (Some(bytes), whole) => match (within(bytes)?, formed.offset) {
-                    | (true, Some(offset)) =>
-                        Some(ObjectSize::Constant(super::remaining(bytes, offset))),
+                    // The fewer of the subobject's bytes and the object's,
+                    // at run time.
+                    | (true, Some(offset)) => Some(
+                        whole
+                            .capped(super::remaining(bytes, offset))
+                            .unwrap_or(ObjectSize::Constant(super::remaining(bytes, offset))),
+                    ),
                     // Outside the subobject (`container_of`) the object
                     // answers the most, and none of it is left.
                     | _ if mode < 2 => Some(whole),
@@ -539,6 +544,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             return Some(SubobjectExtent::Unknown);
         }
         let Some(size) = self.types.layout(ty).map(|layout| layout.size) else {
+            // GNU: a member of variable size has a size known only at run
+            // time. GCC lets the complete object stand in for it, which
+            // bounds its most bytes; its fewest are not known here, as a
+            // trailing array widened from no declared bytes.
+            if self.variably_modified(ty) {
+                return Some(SubobjectExtent::Widened(0));
+            }
             return Some(SubobjectExtent::Whole);
         };
         if root == Root::Pointer && self.stands_for_whole(var) {

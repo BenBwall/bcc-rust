@@ -215,6 +215,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                             extended: size.filter(|&size| {
                                 self.types.layout(info.ty).is_some_and(|l| l.size != size)
                             }),
+                            cap:      None,
                         };
                     }
                     if let Some(size) = size {
@@ -273,10 +274,20 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     let Some(field) = self.types.tags[id].fields.get().get(index) else {
                         return ObjectSize::Unknown;
                     };
-                    let Some(next) = offset.checked_add(i128::from(field.offset)) else {
-                        return ObjectSize::Unknown;
-                    };
-                    offset = next;
+                    // GNU: a member of a structure with a member of variable
+                    // size lies at an offset known at run time, which a
+                    // dynamic query takes from the member's address.
+                    if self.types.tags[id].variable.get().is_some() {
+                        if !dynamic {
+                            return ObjectSize::Unknown;
+                        }
+                        runtime_offset = true;
+                    } else {
+                        let Some(next) = offset.checked_add(i128::from(field.offset)) else {
+                            return ObjectSize::Unknown;
+                        };
+                        offset = next;
+                    }
                     node = base_expression;
                     lvalue = !indirect;
                 },
@@ -697,7 +708,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             let info = self.expression_info(node);
             // A variably modified type evaluates its bounds where it is
             // written: a cast to `char (*)[*n]` reads `*n` (C99 §6.7.5.2p5).
-            if self.variably_modified(info.ty) {
+            // A variable length array's name, or its address, writes no
+            // type: its size was computed at its declaration.
+            if self.variably_modified(info.ty) && !names_object(node) {
                 return false;
             }
             if info.ice && usage == Use::Value {
@@ -850,7 +863,11 @@ fn remaining(size: u64, offset: i128) -> u64 {
 /// A runtime-sized object's remainder at a constant `offset`.
 fn dynamic_remainder(ty: super::TypeId, offset: i128) -> ObjectSize<'static> {
     match u64::try_from(offset) {
-        | Ok(offset) => ObjectSize::Dynamic { ty, offset },
+        | Ok(offset) => ObjectSize::Dynamic {
+            ty,
+            offset,
+            cap: None,
+        },
         | Err(_) if offset < 0 => ObjectSize::Constant(0),
         | Err(_) => ObjectSize::Unknown,
     }
@@ -860,4 +877,26 @@ fn dynamic_remainder(ty: super::TypeId, offset: i128) -> ObjectSize<'static> {
 /// answers mode 3 with 0 and mode 1 from the complete object (`None`).
 fn outside_subobject(mode: u8, offset: i128) -> Option<ObjectSize<'static>> {
     (offset < 0 && mode == 3).then_some(ObjectSize::Constant(0))
+}
+
+/// Whether `node` is an identifier, or `&` of one, through parentheses:
+/// an expression that designates a declared object without writing a
+/// type.
+fn names_object(node: &Expression<'_>) -> bool {
+    let mut node = node;
+    let mut address = false;
+    loop {
+        match node.kind {
+            | ExpressionType::Identifier(_) => return true,
+            | ExpressionType::Parenthesized { expression } => node = expression,
+            | ExpressionType::Unary {
+                operator: UnaryOperator::AddressOf,
+                operand_expression,
+            } if !address => {
+                address = true;
+                node = operand_expression;
+            },
+            | _ => return false,
+        }
+    }
 }
