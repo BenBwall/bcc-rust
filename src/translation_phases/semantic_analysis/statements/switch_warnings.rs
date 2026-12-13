@@ -278,39 +278,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     ) {
         let info = self.expression_info(condition);
         let ty = self.types.non_atomic(info.ty).unqualified();
-        let boolean = self.types.nodes[ty.index] == TypeKind::Scalar(Scalar::Bool);
+        // A hardbool's type is a `BOOLEAN_TYPE` too.
+        let boolean = self.types.nodes[ty.index] == TypeKind::Scalar(Scalar::Bool)
+            || self.types.hardbool(ty).is_some();
         if !boolean {
-            if info.integer.is_some() || Self::starts_with_cast(condition) {
+            if Self::starts_with_cast(condition) {
                 return;
             }
-            let mut value = Self::without_parentheses(condition);
-            while let E::Binary {
-                operator: B::Comma,
-                right_expression,
-                ..
-            } = value.kind
-            {
-                value = Self::without_parentheses(right_expression);
-            }
-            let truth = match value.kind {
-                | E::Binary { operator, .. } => matches!(
-                    operator,
-                    B::Equal
-                        | B::NotEqual
-                        | B::LessThan
-                        | B::GreaterThan
-                        | B::LessThanOrEqual
-                        | B::GreaterThanOrEqual
-                        | B::LogicalAnd
-                        | B::LogicalOr
-                ),
-                | E::Unary {
-                    operator: crate::translation_phases::parsing::syntax::UnaryOperator::LogicalNot,
-                    ..
-                } => true,
-                | _ => false,
-            };
-            if !truth {
+            if !self.gcc_truth_value(condition) {
                 return;
             }
         }
@@ -327,16 +302,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let mut outside = false;
         let mut min: Option<i128> = None;
         let mut max: Option<i128> = None;
+        // GCC converts each `case` to the promoted type first
+        // (`check_case_value`), so `4294967296ULL` is a `case 0`.
         for case in cases {
             let (Some(lower), Some(upper)) = (case.lower.to_i128(), case.upper.to_i128()) else {
                 return;
             };
-            let written = if case.range {
-                None
-            } else {
-                self.written_case_value(case).map(|(_, value)| value)
-            };
-            if written.is_some_and(|value| !(low..=high).contains(&value)) {
+            if !(low..=high).contains(&lower) || !(low..=high).contains(&upper) {
                 outside = true;
                 continue;
             }
@@ -360,6 +332,64 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         self.with_report_order(order, |analyzer| {
             analyzer.switch_warning(G::SwitchBool, keyword, "switch condition has boolean value");
         });
+    }
+
+    /// Whether GCC's tree for the condition `e`, after its commas, is a
+    /// truth value (`truth_value_p`): a comparison, `!`, or `&&` or `||` that
+    /// folding left alone. Parentheses, `__extension__` and a selection's
+    /// chosen operand are no trees of their own, and a cast to an integer
+    /// type keeps a truth value one (`fold_convert`).
+    fn gcc_truth_value(&self, mut e: &'tu Expression<'tu>) -> bool {
+        loop {
+            e = Self::without_parentheses(e);
+            e = match e.kind {
+                | E::Binary {
+                    operator: B::Comma,
+                    right_expression,
+                    ..
+                } => right_expression,
+                | E::Unary {
+                    operator: crate::translation_phases::parsing::syntax::UnaryOperator::Extension,
+                    operand_expression,
+                } => operand_expression,
+                | E::Cast {
+                    operand_expression, ..
+                } if self.integer_type(self.expression_info(e).ty).is_some() => operand_expression,
+                | E::Generic(_) | E::Builtin(_) =>
+                    match self.expression_info(e).selected_expression {
+                        | Some(selected) => selected,
+                        | None => return false,
+                    },
+                | E::Binary {
+                    operator: B::LogicalAnd | B::LogicalOr,
+                    left_expression,
+                    right_expression,
+                } => {
+                    // GCC folds only constant operands: `0 && a` stays.
+                    let constant =
+                        |operand: &'tu Expression<'tu>| self.expression_info(operand).ice;
+                    return !(constant(left_expression) && constant(right_expression));
+                },
+                // GCC folds an integer constant expression (`1 == 1`).
+                | E::Binary { .. } | E::Unary { .. } if self.expression_info(e).ice =>
+                    return false,
+                | E::Binary { operator, .. } =>
+                    return matches!(
+                        operator,
+                        B::Equal
+                            | B::NotEqual
+                            | B::LessThan
+                            | B::GreaterThan
+                            | B::LessThanOrEqual
+                            | B::GreaterThanOrEqual
+                    ),
+                | E::Unary {
+                    operator: crate::translation_phases::parsing::syntax::UnaryOperator::LogicalNot,
+                    ..
+                } => return true,
+                | _ => return false,
+            };
+        }
     }
 
     /// Whether `e` begins with a parenthesized type name, as a cast or a
@@ -480,8 +510,15 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             (0, (1_i128 << bits) - 1)
         };
         for case in cases.iter().filter(|case| !case.range) {
-            let Some((expression, value)) = self.written_case_value(case) else {
+            let Some((expression, written)) = self.written_case_value(case) else {
                 continue;
+            };
+            // GCC asks of the value converted to the promoted type
+            // (`check_case_value` before `check_case_bounds`).
+            let value = if gcc {
+                case.lower.to_i128().unwrap_or(written)
+            } else {
+                written
             };
             if (low..=high).contains(&value) {
                 continue;

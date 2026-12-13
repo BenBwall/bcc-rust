@@ -1,0 +1,46 @@
+sema-switch-bool-forms-clang.c:7:3: warning: switch condition has boolean value [-Wswitch-bool]
+    7 |   switch (0 && a) { case 2:; }
+      |   ^       ~~~~~~
+sema-switch-bool-forms-clang.c:7:13: warning: no case matching constant switch condition '0'
+    7 |   switch (0 && a) { case 2:; }
+      |           ~~^~~~
+sema-switch-bool-forms-clang.c:8:3: warning: switch condition has boolean value [-Wswitch-bool]
+    8 |   switch (a || 1) { case 2:; }
+      |   ^       ~~~~~~
+sema-switch-bool-forms-clang.c:8:13: warning: no case matching constant switch condition '1'
+    8 |   switch (a || 1) { case 2:; }
+      |           ~~^~~~
+sema-switch-bool-forms-clang.c:9:3: warning: switch condition has boolean value [-Wswitch-bool]
+    9 |   switch (1 == 1) { case 2:; }
+      |   ^       ~~~~~~
+sema-switch-bool-forms-clang.c:9:13: warning: no case matching constant switch condition '1'
+    9 |   switch (1 == 1) { case 2:; }
+      |           ~~^~~~
+sema-switch-bool-forms-clang.c:11:3: warning: switch condition has boolean value [-Wswitch-bool]
+   11 |   switch (_Generic(a, int: !a, default: a)) { case 2:; }
+      |   ^       ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+sema-switch-bool-forms-clang.c:12:3: warning: switch condition has boolean value [-Wswitch-bool]
+   12 |   switch (__builtin_choose_expr(1, !a, a)) { case 2:; }
+      |   ^       ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+sema-switch-bool-forms-clang.c:13:3: warning: switch condition has boolean value [-Wswitch-bool]
+   13 |   switch (__extension__ !a) { case 2:; }
+      |   ^       ~~~~~~~~~~~~~~~~
+sema-switch-bool-forms-clang.c:14:3: warning: switch condition has boolean value [-Wswitch-bool]
+   14 |   switch (b) { case 4294967296ULL:; }
+      |   ^       ~
+sema-switch-bool-forms-clang.c:14:21: warning: overflow converting case value to switch condition type (4294967296 to 0) [-Wswitch]
+   14 |   switch (b) { case 4294967296ULL:; }
+      |                     ^
+sema-switch-bool-forms-clang.c:15:3: warning: switch condition has boolean value [-Wswitch-bool]
+   15 |   switch (b) { case 4294967297ULL:; }
+      |   ^       ~
+sema-switch-bool-forms-clang.c:15:21: warning: overflow converting case value to switch condition type (4294967297 to 1) [-Wswitch]
+   15 |   switch (b) { case 4294967297ULL:; }
+      |                     ^
+sema-switch-bool-forms-clang.c:16:3: warning: switch condition has boolean value [-Wswitch-bool]
+   16 |   switch (b) { case 0: case 1: default:; }
+      |   ^       ~
+sema-switch-bool-forms-clang.c:10:12: warning: left operand of comma operator has no effect [-Wunused-value]
+   10 |   switch ((a, (int)!a)) { case 2:; }
+      |            ^
+15 warnings generated.
