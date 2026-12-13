@@ -432,7 +432,8 @@ impl Machine<'_, '_, '_> {
                     .expect("verified descriptor");
                 self.va_arg_aggregate(layout, self.value(list))?
             },
-            | InstData::Call { func, args, .. } =>
+            | InstData::Call { func, args, tail } => {
+                self.tail_call = tail.is_marked();
                 return self.call(
                     body,
                     func,
@@ -440,7 +441,8 @@ impl Machine<'_, '_, '_> {
                     result,
                     host,
                     self.module.function_signature(func),
-                ),
+                );
+            },
             // The machine code of inline assembly is outside the IR's
             // semantics; skipping it could silently change the program.
             // An empty template with no outputs runs no instruction: it is
@@ -461,7 +463,8 @@ impl Machine<'_, '_, '_> {
                 | Some(value) => value,
                 | None => return Ok(None),
             },
-            | InstData::CallIndirect { sig, args, .. } => {
+            | InstData::CallIndirect { sig, args, tail } => {
+                self.tail_call = tail.is_marked();
                 let (&callee, args) = body
                     .value_list(args)
                     .split_first()

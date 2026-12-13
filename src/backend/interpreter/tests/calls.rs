@@ -447,3 +447,87 @@ fn return_sites_past_the_address_space_are_refused() {
         16
     );
 }
+
+/// Mutual recursion by `musttail` calls, 1 when `n` is even.
+const EVEN: &str = "\
+function @even(i64) -> i32 external {
+block0(v0: i64):
+    v1 = iconst.i64 0
+    v2 = icmp.i64 eq v0, v1
+    brif v2, block1, block2
+block1:
+    v3 = iconst.i32 1
+    return v3
+block2:
+    v4 = iconst.i64 1
+    v5 = isub.i64 v0, v4
+    v6 = musttail call @odd(v5)
+    return v6
+}
+
+function @odd(i64) -> i32 external {
+block0(v0: i64):
+    v1 = iconst.i64 0
+    v2 = icmp.i64 eq v0, v1
+    brif v2, block1, block2
+block1:
+    v3 = iconst.i32 0
+    return v3
+block2:
+    v4 = iconst.i64 1
+    v5 = isub.i64 v0, v4
+    v7 = func_addr @even
+    v6 = musttail call_indirect v7(v5) : (i64) -> i32
+    return v6
+}
+";
+
+#[test]
+fn tail_calls_take_their_callers_frame() {
+    // `odd` calls `even` through its address, so that the marker on an
+    // indirect call is exercised too.
+    let text = EVEN;
+    let limits = Limits {
+        stack_depth: 4,
+        steps: 0,
+        ..Limits::default()
+    };
+    let run = run_text_with(text, "even", &[int(100_001)], limits);
+    assert_eq!(
+        run.result.unwrap().termination,
+        Termination::Returned(Some(int(0)))
+    );
+    // Ordinary calls need a frame each.
+    let plain = text.replace("musttail ", "");
+    let run = run_text_with(&plain, "even", &[int(100)], limits);
+    assert!(
+        matches!(run.result, Err(Trap::StackDepthLimit(_))),
+        "{:?}",
+        run.result
+    );
+}
+
+#[test]
+fn a_tail_callee_cannot_reach_its_callers_objects() {
+    // The caller's frame is gone when the callee runs, as a sibling call
+    // releases it: its object is freed.
+    let text = "\
+function @read(ptr) -> i32 external {
+block0(v0: ptr):
+    v1 = load.i32 v0, align 4
+    return v1
+}
+
+function @f() -> i32 external {
+    slot0 = stack_slot 4, align 4
+block0:
+    v0 = stack_addr slot0
+    v1 = iconst.i32 7
+    store.i32 v1, v0, align 4
+    v2 = tail call @read(v0)
+    return v2
+}
+";
+    assert_eq!(undefined(text, "f"), UbKind::DanglingPointer);
+    assert_eq!(returned(&text.replace("tail ", ""), "f"), int(7));
+}
