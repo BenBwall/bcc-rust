@@ -101,7 +101,10 @@ LANGUAGE_FLAGS = {"-fgnu89-inline", "-fno-gnu89-inline", "-w", "--suppress-warni
                   # Guarded frames, on both back ends since 2026-12-12.
                   "-fstack-protector", "-fstack-protector-strong",
                   "-fstack-protector-all", "-fstack-protector-explicit", "-fno-stack-protector",
-                  "-fshort-wchar", "-fno-short-wchar"}
+                  "-fshort-wchar", "-fno-short-wchar",
+                  # Sibling calls, on both back ends since 2026-12-13, at every
+                  # optimization level the option is given.
+                  "-foptimize-sibling-calls", "-fno-optimize-sibling-calls"}
 # GCC machine options whose effect bcc's own command line spells otherwise
 # (its GCC personality maps them the same way): passed in bcc's spelling.
 GCC_SPELLINGS = {"-mgeneral-regs-only": "--general-regs-only", "-muintr": "--user-interrupts"}

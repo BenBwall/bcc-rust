@@ -1,0 +1,334 @@
+#!/usr/bin/env python3
+"""Differential test of sibling calls on generated caller/callee pairs.
+
+Each seed makes one C program: a callee that folds every argument it
+receives into a checksum and returns it (an integer, a `double`, a `long
+double`, an `__int128`, a structure returned in registers or in memory, or
+nothing), and a caller that returns the callee's result from a `return`
+of the call, which is where a sibling call may replace the call. The
+generator mixes what the arms must get right: 0 to 12 arguments of the
+integer, floating, `long double`, `__int128` and structure kinds (small
+structures in registers, large ones in memory), variadic callees, calls
+through a function pointer, callees taking more, fewer or as many stack
+arguments as the caller received, callers with a variable length array, an
+address-taken local, an object aligned above 16 bytes, an array the stack
+protector guards, and `[[clang::musttail]]` wherever Clang accepts it (the
+callee's prototype is the caller's). `main` calls the caller with fixed
+values and prints the result and a canary of its own frame, which a wrong
+sibling call that writes outside the caller's frame would change.
+
+Every program is built without sibling calls (`-fno-optimize-sibling-calls`,
+native back end, no optimizer) as the reference, and with them on the
+native and LLVM back ends, with and without `--opt=bcc`, and with
+`-fstack-protector-all`; each build's output must equal the reference's.
+For each native build the script reads the assembly and counts the marked
+calls that became jumps (sibling calls emitted), the ones that stayed calls
+(declined) and the programs a back end refused by name (`musttail`).
+
+A `--deep` run adds mutually recursive `musttail` pairs with stack
+arguments that recurse 1,000,000 times under `ulimit -s 1024` (1 MiB of
+stack), which an ordinary call could not.
+
+    python3 scripts/tail_call_differential.py --bcc <bcc-rust> --output <dir> \\
+        --count 300 --seed 1 --deep
+
+Linux x86-64 only: the programs run on the host.
+"""
+
+import argparse
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+import json
+from pathlib import Path
+import random
+import re
+import subprocess
+import sys
+
+TARGET = "x86_64-unknown-linux-gnu"
+REFERENCE = ["--backend=native", "-fno-optimize-sibling-calls"]
+ARMS = {
+    "B0": ["--backend=native", "-foptimize-sibling-calls"],
+    "B1": ["--backend=native", "--opt=bcc"],
+    "B1-ssp": ["--backend=native", "--opt=bcc", "-fstack-protector-all"],
+    "A0": ["--llvm-opt=O0", "-foptimize-sibling-calls"],
+    "A1": ["--opt=bcc", "--llvm-opt=O2", "--llvm-codegen-only"],
+}
+NATIVE = ("B0", "B1", "B1-ssp")
+MUSTTAIL_REFUSAL = "cannot make the tail call 'musttail' requires"
+
+# Argument kinds: C type, a literal for argument `i`, and how the callee
+# folds a parameter `p` into the checksum `h`.
+KINDS = {
+    "int": ("int", lambda i: f"{i * 7 - 20}", "h = h * 31 + (unsigned long) {p};"),
+    "long": ("long", lambda i: f"{i * 1000003}L", "h = h * 31 + (unsigned long) {p};"),
+    "char": ("signed char", lambda i: f"{i * 5 - 9}", "h = h * 31 + (unsigned long) {p};"),
+    "double": ("double", lambda i: f"{i}.25", "h = h * 31 + (unsigned long) ({p} * 8);"),
+    "float": ("float", lambda i: f"{i}.5f", "h = h * 31 + (unsigned long) ({p} * 4);"),
+    "ldouble": ("long double", lambda i: f"{i}.125L", "h = h * 31 + (unsigned long) ({p} * 16);"),
+    "i128": ("__int128", lambda i: f"((__int128) {i} << 70 | {i + 3})",
+             "h = h * 31 + (unsigned long) ({p} >> 64) + (unsigned long) {p};"),
+    "pair": ("struct pair", lambda i: f"(struct pair) {{{i}, {i + 1}}}",
+             "h = h * 31 + (unsigned long) ({p}.a * 3 + {p}.b);"),
+    "mixed": ("struct mixed", lambda i: f"(struct mixed) {{{i}, {i}.5}}",
+              "h = h * 31 + (unsigned long) ({p}.a + {p}.d * 2);"),
+    "big": ("struct big", lambda i: f"(struct big) {{{i}, {i + 1}, {i + 2}, {i + 3}, {i + 4}}}",
+            "h = h * 31 + (unsigned long) ({p}.a + {p}.b * 2 + {p}.c * 3 + {p}.d * 5 + {p}.e * 7);"),
+}
+RESULTS = {
+    "void": ("void", None),
+    "int": ("int", "return (int) h;"),
+    "long": ("long", "return (long) h;"),
+    "double": ("double", "return (double) (h % 100000);"),
+    "ldouble": ("long double", "return (long double) (h % 100000);"),
+    "i128": ("__int128", "return (__int128) h << 40 | 5;"),
+    "pair": ("struct pair", "return (struct pair) {(long) h, (long) (h >> 3)};"),
+    "big": ("struct big", "return (struct big) {(long) h, 1, 2, 3, (long) (h >> 5)};"),
+}
+PRELUDE = """\
+#include <stdarg.h>
+int printf(const char *, ...);
+struct pair { long a, b; };
+struct mixed { int a; double d; };
+struct big { long a, b, c, d, e; };
+unsigned long sink_count;
+__attribute__((noinline)) void sink(void *p) { sink_count += p != 0; }
+"""
+
+
+def generate(seed):
+    """The C text of program `seed` and the facts about it."""
+    rng = random.Random(seed)
+    count = rng.randint(0, 12)
+    kinds = [rng.choice(list(KINDS)) for _ in range(count)]
+    result = rng.choice(list(RESULTS))
+    variadic = rng.random() < 0.15 and count > 0
+    indirect = rng.random() < 0.25
+    shape = rng.choice(["same", "fewer", "more", "same"])
+    caller_kinds = list(kinds)
+    if shape == "fewer" and kinds:
+        caller_kinds = kinds + [rng.choice(["long", "double", "big"]) for _ in range(rng.randint(1, 4))]
+    elif shape == "more" and kinds:
+        caller_kinds = kinds[: rng.randint(0, len(kinds) - 1)]
+    vla = rng.random() < 0.15
+    escape = rng.random() < 0.15
+    aligned = rng.random() < 0.15
+    guarded = rng.random() < 0.2
+    # Clang's musttail: the callee's prototype is the caller's, neither is
+    # variadic. An escaped local would be undefined, so not with one.
+    musttail = (caller_kinds == kinds and not variadic and not escape and rng.random() < 0.6)
+    rtype, rreturn = RESULTS[result]
+    lines = [PRELUDE]
+    params = ", ".join(f"{KINDS[k][0]} p{i}" for i, k in enumerate(kinds)) or "void"
+    if variadic:
+        fixed = params
+        lines.append(f"__attribute__((noinline)) {rtype} callee({fixed}, ...) {{")
+    else:
+        lines.append(f"__attribute__((noinline)) {rtype} callee({params}) {{")
+    lines.append("    unsigned long h = 17;")
+    for i, k in enumerate(kinds):
+        lines.append("    " + KINDS[k][2].format(p=f"p{i}"))
+    if variadic:
+        lines.append(f"    va_list ap; va_start(ap, p{count - 1});")
+        lines.append("    h = h * 31 + (unsigned long) va_arg(ap, int);")
+        lines.append("    h = h * 31 + (unsigned long) (va_arg(ap, double) * 2);")
+        lines.append("    va_end(ap);")
+    if rreturn:
+        lines.append(f"    {rreturn}")
+    else:
+        lines.append("    sink_count += h;")
+    lines.append("}")
+    cparams = ", ".join(f"{KINDS[k][0]} q{i}" for i, k in enumerate(caller_kinds)) or "void"
+    pointer = f"{rtype} (*volatile target)({params}{', ...' if variadic else ''}) = callee;"
+    if indirect:
+        lines.append(pointer)
+    lines.append(f"__attribute__((noinline)) {rtype} caller({cparams}) {{")
+    if vla:
+        lines.append("    int n = 3 + (int) (sink_count % 2); int v[n]; v[0] = n; v[n - 1] = 2;")
+        lines.append("    sink_count += v[0] + v[n - 1];")
+    if escape:
+        lines.append("    long local = 41; sink(&local);")
+    if aligned:
+        lines.append("    _Alignas(32) char wide[32]; wide[0] = 3; sink_count += wide[0];")
+    if guarded:
+        lines.append("    char buffer[40]; buffer[sink_count % 40] = 1; sink_count += buffer[sink_count % 40];")
+    # The callee's arguments: the caller's parameters where they line up,
+    # literals for the rest.
+    args = []
+    for i, k in enumerate(kinds):
+        if i < len(caller_kinds) and caller_kinds[i] == k:
+            args.append(f"q{i}")
+        else:
+            args.append(KINDS[k][1](i + 50))
+    if variadic:
+        args += ["7", "2.5"]
+    call = f"{'target' if indirect else 'callee'}({', '.join(args)})"
+    attribute = "[[clang::musttail]] " if musttail else ""
+    lines.append(f"    {attribute}return {call};")
+    lines.append("}")
+    margs = ", ".join(KINDS[k][1](i) for i, k in enumerate(caller_kinds))
+    lines.append("int main(void) {")
+    lines.append("    volatile long canary[4] = {11, 22, 33, 44};")
+    if result == "void":
+        lines.append(f"    caller({margs});")
+        lines.append("    unsigned long r = sink_count;")
+    elif result in ("pair", "big"):
+        lines.append(f"    {rtype} s = caller({margs});")
+        lines.append("    unsigned long r = (unsigned long) s.a * 3 + (unsigned long) s.b;")
+    elif result == "i128":
+        lines.append(f"    __int128 v = caller({margs});")
+        lines.append("    unsigned long r = (unsigned long) (v >> 64) ^ (unsigned long) v;")
+    else:
+        lines.append(f"    unsigned long r = (unsigned long) caller({margs});")
+    lines.append('    printf("%lu %ld %ld %ld %ld\\n", r, canary[0], canary[1], canary[2], canary[3]);')
+    lines.append("    return 0;")
+    lines.append("}")
+    facts = {"seed": seed, "arguments": count, "caller_arguments": len(caller_kinds),
+             "kinds": kinds, "result": result, "variadic": variadic, "indirect": indirect,
+             "shape": shape, "vla": vla, "escape": escape, "aligned": aligned, "guarded": guarded,
+             "musttail": musttail}
+    return "\n".join(lines) + "\n", facts
+
+
+DEEP = """\
+int printf(const char *, ...);
+long ping(long n, long a, long b, long c, long d, long e, long f, long g, long h);
+long pong(long n, long a, long b, long c, long d, long e, long f, long g, long h) {
+    if (n == 0) return a + b + c + d + e + f + g + h;
+    [[clang::musttail]] return ping(n - 1, b, c, d, e, f, g, h, a + 1);
+}
+long ping(long n, long a, long b, long c, long d, long e, long f, long g, long h) {
+    if (n == 0) return a - b + c - d + e - f + g - h;
+    [[clang::musttail]] return pong(n - 1, h, a, b, c, d, e, f, g);
+}
+int main(void) {
+    printf("%ld\\n", ping(1000000, 1, 2, 3, 4, 5, 6, 7, 8));
+    return 0;
+}
+"""
+
+
+def run(command, timeout=60, shell=False):
+    try:
+        done = subprocess.run(command, capture_output=True, text=True, timeout=timeout, shell=shell)
+        return done.returncode, done.stdout, done.stderr
+    except subprocess.TimeoutExpired:
+        return "timeout", "", ""
+
+
+def build(bcc, source, options, output):
+    return run([bcc, str(source), f"--target={TARGET}", *options, "-o", str(output)])
+
+
+def sibling_counts(bcc, source, options):
+    """(jumps, calls) of `caller` to the callee in the native assembly, or
+    None when the build fails."""
+    code, out, _ = run([bcc, str(source), f"--target={TARGET}", *options, "--emit=asm"])
+    if code != 0:
+        return None
+    body = out.split("\ncaller:", 1)[-1].split(".cfi_endproc", 1)[0]
+    jumps = len(re.findall(r"\tjmp\tcallee|\tjmpq\t\*%r11", body))
+    calls = len(re.findall(r"\tcallq\tcallee|\tcallq\t\*", body))
+    return jumps, calls
+
+
+def one(bcc, directory, seed):
+    text, facts = generate(seed)
+    work = directory / f"seed-{seed}"
+    work.mkdir(parents=True, exist_ok=True)
+    source = work / "pair.c"
+    source.write_text(text)
+    row = dict(facts, arms={})
+    code, _, err = build(bcc, source, REFERENCE, work / "reference.exe")
+    if code != 0:
+        row["reference"] = "compile-error: " + err.strip().splitlines()[-1] if err.strip() else "compile-error"
+        return row
+    code, expected, _ = run([str(work / "reference.exe")])
+    row["reference"] = expected.strip() if code == 0 else f"exit {code}"
+    for arm, options in ARMS.items():
+        code, _, err = build(bcc, source, options, work / f"{arm}.exe")
+        if code != 0:
+            refused = MUSTTAIL_REFUSAL in err
+            row["arms"][arm] = {"status": "refused" if refused else "compile-error",
+                                "detail": err.strip().splitlines()[-1] if err.strip() else ""}
+            continue
+        code, out, _ = run([str(work / f"{arm}.exe")])
+        status = "pass" if code == 0 and out.strip() == row["reference"] else "wrong"
+        entry = {"status": status}
+        if status != "pass":
+            entry["detail"] = f"exit {code}: {out.strip()}"
+        if arm in NATIVE:
+            counts = sibling_counts(bcc, source, options)
+            if counts:
+                entry["jumps"], entry["calls"] = counts
+        row["arms"][arm] = entry
+    return row
+
+
+def deep(bcc, directory):
+    """The 1,000,000-deep musttail recursion under a 1 MiB stack, per arm."""
+    source = directory / "deep.c"
+    source.write_text(DEEP)
+    results = {}
+    for arm, options in {"B0": ["--backend=native"], "B1": ["--backend=native", "--opt=bcc"],
+                         "A0": ["--llvm-opt=O0"], "A1": ARMS["A1"],
+                         "B0-ssp": ["--backend=native", "-fstack-protector-all"]}.items():
+        output = directory / f"deep-{arm}.exe"
+        code, _, err = build(bcc, source, options, output)
+        if code != 0:
+            results[arm] = "compile-error: " + (err.strip().splitlines() or [""])[-1]
+            continue
+        code, out, _ = run(f"ulimit -s 1024 && {output}", timeout=120, shell=True)
+        results[arm] = out.strip() if code == 0 else f"exit {code}"
+    return results
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--bcc", required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--count", type=int, default=200)
+    parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument("--jobs", type=int, default=2)
+    parser.add_argument("--deep", action="store_true")
+    args = parser.parse_args()
+    args.output.mkdir(parents=True, exist_ok=True)
+    seeds = range(args.seed, args.seed + args.count)
+    with ThreadPoolExecutor(args.jobs) as pool:
+        rows = list(pool.map(lambda seed: one(args.bcc, args.output, seed), seeds))
+    with open(args.output / "results.jsonl", "w") as out:
+        for row in rows:
+            out.write(json.dumps(row) + "\n")
+    statuses = Counter()
+    emitted = declined = 0
+    refused = Counter()
+    for row in rows:
+        for arm, entry in row["arms"].items():
+            statuses[(arm, entry["status"])] += 1
+            if entry["status"] == "refused":
+                refused[arm] += 1
+            emitted += entry.get("jumps", 0)
+            declined += entry.get("calls", 0)
+    summary = {
+        "programs": len(rows),
+        "musttail_programs": sum(row["musttail"] for row in rows),
+        "references_failed": sum(not row["reference"][:1].isdigit() for row in rows),
+        "statuses": {f"{arm} {status}": n for (arm, status), n in sorted(statuses.items())},
+        "native_sibling_calls_emitted": emitted,
+        "native_calls_kept": declined,
+        "refused_by_name": dict(refused),
+    }
+    if args.deep:
+        summary["deep"] = deep(args.bcc, args.output)
+    (args.output / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+    print(json.dumps(summary, indent=2))
+    wrong = [row["seed"] for row in rows
+             if any(entry["status"] in ("wrong", "compile-error") for entry in row["arms"].values())]
+    if wrong:
+        print("programs with a wrong result or an unexpected error:", wrong)
+    return 1 if wrong else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

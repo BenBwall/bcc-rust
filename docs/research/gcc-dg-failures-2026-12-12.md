@@ -568,3 +568,35 @@ both arms and `atomic-store-6` fails in A0 again, as on `main`; no test
 passes in fewer arms than on `main`. The torture `ieee/` run (six arms,
 `--x-file-options`, GCC identity) is unchanged from the first round:
 69 / 69 / 68 / 69 / 68 / 69.
+
+## Sibling calls (`agent/sibling-calls`, 2026-12-13)
+
+The seven tests the triage filed under `-foptimize-sibling-calls`
+(`sibcall-1`, `-2`, `-3`, `-4`, `-6`, `-9` and `-10`) check at `-O2` that a
+call in tail position reuses its caller's frame: a self- or mutually
+recursive `void` function's leaf call finds its local at the same address
+at depth 0 and 7 (or 8), and an indirect call's callee sees its caller's
+caller's return address. `sibcall-7` checks the opposite under
+`-fno-optimize-sibling-calls`, and `sibcall-8` passes either way.
+
+bcc now makes sibling calls (`middle-end.md`, "Sibling calls"): the
+optimizer marks calls in tail position whose callee cannot reach the
+caller's frame, on by default whenever the bcc optimizer runs (GCC turns
+the option on at `-O2`), and the option turns the marking on or off at every
+level; the native back end jumps after its epilogue, LLVM gets `tail`, the
+interpreter replaces the frame. The runner drops `-O2`, so arms A0 and B0
+run without the optimizer; it now passes `-foptimize-sibling-calls` and
+`-fno-optimize-sibling-calls` through (`LANGUAGE_FLAGS`), which is what
+these tests state, and LLVM makes the `tail` calls sibling calls at `-O0`
+too. GCC itself does nothing for the option at `-O0`; the tests ask for
+`-O2`, which the runner leaves out.
+
+Run with the tracked runner, all three fidelity flags, GCC identity, arms
+A0 and B0, two workers, a 60-second deadline (`build/scratch.tail/dg-after`,
+dev-profile binary `8557b2e80`), against this round's `886521b9a` run
+above: A0 passes 1,980 → 1,987 and B0 1,982 → 1,989; the seven tests pass in
+both arms and no test changes otherwise. All seven also pass in A1 and B1
+(with `--opt=bcc`, by default), and `sibcall-7` passes with
+`-fno-optimize-sibling-calls` in all four arms. The interpreter makes the
+calls but cannot pass the tests that compare stack addresses, since its
+objects are not on a machine stack (`sibcall-6` passes there).
