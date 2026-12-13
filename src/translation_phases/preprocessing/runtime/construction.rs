@@ -260,8 +260,10 @@ impl<'tu, 'pp> Preprocessor<'tu, 'pp> {
 /// C99: §6.10.8 paragraph 1, p. 160; PDF p. 172. None of the conditionally
 /// defined names of §6.10.8 paragraph 2, p. 161; PDF p. 173, is defined.
 /// `_Pragma` is an operator (§6.10.9, p. 161; PDF p. 173), not a macro; it
-/// is registered here so that rescanning recognizes it.
-const PREDEFINED_MACRO_NAMES: [&str; 14] = [
+/// is registered here so that rescanning recognizes it. Clang's
+/// `__FLT_EVAL_METHOD__` is one of these built-ins too, which its `-dM`
+/// listing leaves out.
+const PREDEFINED_MACRO_NAMES: [&str; 15] = [
     "__LINE__",
     "__FILE__",
     "__BASE_FILE__",
@@ -276,6 +278,7 @@ const PREDEFINED_MACRO_NAMES: [&str; 14] = [
     "__STRICT_ANSI__",
     "__STDC_HOSTED__",
     "__STDC_MB_MIGHT_NEQ_WC__",
+    "__FLT_EVAL_METHOD__",
 ];
 
 /// Whether the compiler being mimicked has predefined `name`. GCC and Clang
@@ -288,7 +291,11 @@ const PREDEFINED_MACRO_NAMES: [&str; 14] = [
 /// `__STDC__` only under `/Za` or `/Zc:__STDC__`, for which its
 /// personality defines it, and the Universal C Runtime's headers declare
 /// POSIX names such as `O_RDONLY` and `open` only where it is undefined.
-/// Microsoft Learn: "/Zc:__STDC__ (Enable __STDC__ macro)".
+/// Microsoft Learn: "/Zc:__STDC__ (Enable __STDC__ macro)". Clang and
+/// clang-cl define `__FLT_EVAL_METHOD__` as a built-in, whose value
+/// follows `#pragma clang fp eval_method` (Clang's `PPMacroExpansion.cpp`);
+/// GCC's identity defines it as an ordinary macro instead
+/// (`write_gcc_environment_macros`).
 fn identity_defines(identity: CompilerIdentity, name: &str) -> bool {
     match name {
         | "__STDC__" => identity != CompilerIdentity::Msvc,
@@ -298,6 +305,10 @@ fn identity_defines(identity: CompilerIdentity, name: &str) -> bool {
             !matches!(identity, CompilerIdentity::Msvc | CompilerIdentity::Tcc),
         | "__TIMESTAMP__" | "__STDC_MB_MIGHT_NEQ_WC__" =>
             !matches!(identity, CompilerIdentity::Tcc),
+        | "__FLT_EVAL_METHOD__" => matches!(
+            identity,
+            CompilerIdentity::Clang | CompilerIdentity::ClangCl
+        ),
         | _ => true,
     }
 }

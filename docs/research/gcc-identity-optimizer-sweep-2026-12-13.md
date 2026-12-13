@@ -214,6 +214,7 @@ trailing array member can include the structure's tail padding.
   "identifier has no visible declaration"); Clang 23 expands it to 0,
   though `clang -dM -E` does not list it, and the GCC identity defines it.
   Seen while reducing; a preprocessor matter outside this sweep.
+  Since fixed: the Clang identities define it as Clang's built-in, 0.
 
 ## What the generator does not cover
 

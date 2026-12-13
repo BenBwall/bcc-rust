@@ -502,6 +502,105 @@ mod tests {
         }
     }
 
+    /// `__FLT_EVAL_METHOD__` is 0 under both identities on every target, as
+    /// the pinned Clang 23 and GCC 14 give it: an ordinary macro under GCC's
+    /// identity, which `-dM` lists with GCC's `__FLT_EVAL_METHOD_TS_18661_3__`;
+    /// Clang's built-in, which `-dM` does not list and `#undef` removes with a
+    /// warning, under Clang's, which lacks the TS 18661-3 macro. `<float.h>`'s
+    /// `FLT_EVAL_METHOD` follows from C99, C23 included.
+    #[test]
+    fn the_evaluation_method_is_zero_under_both_identities_on_every_target() {
+        let source = "m=__FLT_EVAL_METHOD__ ts=__FLT_EVAL_METHOD_TS_18661_3__\n#include \
+                      <float.h>\nf=FLT_EVAL_METHOD\n#ifdef __FLT_EVAL_METHOD__\ndefd\n#endif\n#if \
+                      __FLT_EVAL_METHOD__ == 0\nzero\n#endif\nint x = __FLT_EVAL_METHOD__;\n";
+        for target in [
+            "x86_64-unknown-linux-gnu",
+            "x86_64-unknown-linux-musl",
+            "x86_64-w64-windows-gnu",
+            "x86_64-pc-windows-msvc",
+            "wasm32-unknown-unknown",
+            "wasm32-wasip1",
+        ] {
+            for identity in ["clang", "gcc"] {
+                for standard in ["c89", "gnu89", "c99", "gnu17", "c23"] {
+                    let flags = [
+                        format!("--target={target}"),
+                        format!("--compiler-identity={identity}"),
+                        format!("-std={standard}"),
+                    ];
+                    let flags = flags.each_ref().map(String::as_str);
+                    let text = preprocessed_with(&flags, &["-E", "-P"], source);
+                    let ts = if identity == "gcc" {
+                        "0"
+                    } else {
+                        "__FLT_EVAL_METHOD_TS_18661_3__"
+                    };
+                    let method = if standard.ends_with("89") {
+                        "FLT_EVAL_METHOD"
+                    } else {
+                        "0"
+                    };
+                    assert_eq!(
+                        text,
+                        format!("m=0 ts={ts}\nf={method}\ndefd\nzero\nint x = 0;\n"),
+                        "{flags:?}"
+                    );
+                    let listing = preprocessed_with(&flags, &["-E", "-dM"], "");
+                    let listed = listing
+                        .lines()
+                        .filter(|line| line.contains("__FLT_EVAL_METHOD"))
+                        .collect::<Vec<_>>();
+                    let expected: &[&str] = if identity == "gcc" {
+                        &[
+                            "#define __FLT_EVAL_METHOD_TS_18661_3__ 0",
+                            "#define __FLT_EVAL_METHOD__ 0",
+                        ]
+                    } else {
+                        &[]
+                    };
+                    assert_eq!(listed, expected, "{flags:?}");
+                }
+            }
+        }
+        let undefined = preprocessed_with(
+            &["--compiler-identity=clang"],
+            &["-E", "-P"],
+            "#undef __FLT_EVAL_METHOD__\na=__FLT_EVAL_METHOD__\n#define __FLT_EVAL_METHOD__ \
+             7\nb=__FLT_EVAL_METHOD__\n",
+        );
+        assert_eq!(undefined, "a=__FLT_EVAL_METHOD__\nb=7\n");
+    }
+
+    /// `-x c -` with `flags` and then `mode`, for `source` on standard input;
+    /// its standard output once the run has succeeded with at most warnings.
+    fn preprocessed_with(flags: &[&str], mode: &[&str], source: &str) -> String {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
+            .args(flags)
+            .args(mode)
+            .args(["-x", "c", "-"])
+            .env("NO_COLOR", "1")
+            .env_remove("CPATH")
+            .env_remove("C_INCLUDE_PATH")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(source.as_bytes())
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(
+            output.status.success() && !text(&output).contains("error:"),
+            "{flags:?}: {}",
+            text(&output)
+        );
+        String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n")
+    }
+
     /// Checks `source`, read from standard input, under `personality`.
     fn syntax_check(personality: &str, source: &str) -> Output {
         let mut child = Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
