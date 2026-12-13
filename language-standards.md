@@ -5068,8 +5068,11 @@ Neighbouring behaviours follow GCC 13.3 and 14.2 under every identity, for
   and a member's `strict_flex_array (N)` decide, and a smaller allocation
   bounds a member. Without optimization, as GCC `-O0`, pointer
   arithmetic on an address leaves modes 1 and 3 unknown; bcc answers what
-  GCC `-O0` leaves unknown through variables and inlined calls. bcc does not copy two GCC 14 answers that exceed the bytes a
-  subobject has left (`middle-end.md`, "Subobjects under GCC's rules").
+  GCC `-O0` leaves unknown through variables and inlined calls. bcc does not copy GCC answers that break the bound their mode
+  promises: mode 3 of a member past its declared bytes, mode 1 of 0 for
+  a pointer moved out of its subobject (`container_of`), and `strndup`'s
+  size one byte short for an unterminated source (`middle-end.md`,
+  "Subobjects under GCC's rules").
   Under Clang's identity the option sets the same levels, which only
   `__builtin_object_size`'s trailing-array rule reads.
 - **Static object-size bounds (GCC's identity).** With optimization, a
