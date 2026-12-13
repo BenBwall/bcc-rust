@@ -259,8 +259,10 @@ The rest of a deferred operand is dead once the query is answered and
 as in Clang.
 `subobject` is its pointer operand, with the size of the closest
 surrounding subobject from that pointer on: `-1` when it is not known, `-2`
-when the complete object stands in for it (a trailing array that may run
-past its bound, under GCC's rules). The IR's addresses do not record
+when the complete object stands in for it (a flexible array member), and
+the declared size with bit 62 set for a trailing array that may run past
+its bound (`-fstrict-flex-arrays`), whose most bytes are the object's and
+whose fewest are its declared ones, under GCC's rules. The IR's addresses do not record
 subobjects, so these hints are how a mode 1 or 3 query finds `s.name`
 once the pointer has passed through variables, block parameters or an
 inlined call. The hint closest to the query decides, and a path that meets
@@ -335,8 +337,9 @@ and glibc's `_chk` forms of them return it (C99 §7.21.2-§7.21.3,
 are allocations: of the string's length and terminator for a constant
 string (at most the count plus one for `strndup`), and otherwise of at
 least one byte and, for `strndup`, at most the count plus one and the
-bytes its source has left (GCC's `strdup_object_size`); `strdup` of an
-unknown string has no known upper bound, as in GCC.
+source's bytes left plus one (a source without a terminator in its object,
+a fixed-width field, must hold `count` bytes, and the copy adds one);
+`strdup` of an unknown string has no known upper bound, as in GCC.
 
 **Ranges.** A static query in the last round bounds what it cannot compute,
 as GCC 15 does, assuming what C99 §6.5.6p8 requires of a program whose
@@ -375,9 +378,15 @@ declares the library's `strlen` for it when the unit does not). A path it
 cannot follow (a pointer loaded from memory, a function's parameter, an
 unknown subobject) leaves the query to the rules below; any other query left gets the answer for an unknown object,
 `(size_t) -1` for modes 0 and 1 and 0 for modes 2 and 3. Positions past the
-end leave 0 bytes, before the start 0 (mode 1 before its subobject: unknown),
-so no answer exceeds the bytes the pointer has left, and a checked call
-never accepts a write the object cannot hold. The `subobject`s are then
+end leave 0 bytes. Before the start the most bytes are unknown and the
+fewest none: a type 0 or 1 answer is never small because the walk found
+the pointer outside its object, as the walk may have mis-modeled the
+arithmetic that put it there. Outside its subobject (before its start, or
+more than one past its end, as `container_of` computes the structure from
+a member) a pointer designates its complete object for the most bytes,
+and has none of the subobject for the fewest. So no answer exceeds the
+bytes the pointer has left, and a checked call never accepts a write the
+object cannot hold. The `subobject`s are then
 removed and `fold`, `simplify-cfg` and `dce` clean up the tests of the
 answers. Back ends that meet an unanswered query in hand-written IR give
 the unknown answer (and `subobject` is its pointer): LLVM's `llvm.objectsize`
@@ -404,14 +413,16 @@ while `&a[1][2]` designates the row `a[1]` and `&s.m` the member `s.m`.
 Semantic analysis (`semantic_analysis/object_sizes/subobjects.rs`)
 retains, for each `&` of a member and each decay of a member array or of
 an element of an array of arrays (as a value, or as a subscript's base),
-the closest subobject's size, or `-2` when GCC lets the complete object
-stand in for it, or `-1` when the complete object is a declared object of
-unknown size (`extern struct A a[];`, which GCC answers as unknown in
-every mode). The complete object stands in when the subobject is reached
-through a pointer and is, or is an element of, a trailing array that is
-flexible, or is a trailing structure or union that ends in a C99 flexible
-array member, with only union members between it and the pointed-to
-object (GCC's walk over `v` in `addr_object_size`). A trailing array is
+the closest subobject's size; or, when GCC lets the complete object stand
+in for it, `-2` for a member of incomplete type or a trailing structure or
+union that ends in a C99 flexible array member, and the widened declared
+size for a trailing array with a bound; or `-1` when the complete object
+is a declared object of unknown size (`extern struct A a[];`, which GCC
+answers as unknown in every mode). The complete object stands in when the
+subobject is reached through a pointer and is, or is an element of, a
+trailing array that is flexible, or is a trailing structure or union that
+ends in a C99 flexible array member, with only union members between it
+and the pointed-to object (GCC's walk over `v` in `addr_object_size`). A trailing array is
 flexible when it is the last member of its structure (any member of a
 union) and of each structure between it and the pointer, no array element
 lies between, and `-fstrict-flex-arrays=N` (or its own
@@ -444,10 +455,19 @@ pointer has left, modes 2 and 3 at most):
   This is what makes `b = malloc (offsetof (struct A, buf) + 212)`
   answer 212, not 255, for `b->buf` in mode 3 (bcc answered the
   member's 255 before).
-- A `-2` hint answers as for the complete object: modes 1 and 3 answer as
-  0 and 2, which bound the object's bytes, and the subobject can only be
-  smaller, or larger when it is a flexible trailing array whose bytes are
-  the object's.
+- A `-2` hint (a flexible array member, or a structure ending in one)
+  answers as for the complete object: such a member has exactly the bytes
+  the object has after it. A widened trailing array (`[1]`, `[n]`, a union
+  member at `-fstrict-flex-arrays=0`) may have the object's bytes after it
+  or only its declared ones (the object may be an array of such
+  structures): mode 1 answers the object's, the larger, and mode 3 the
+  fewer of the declared array's and the object's, the smaller (none for
+  an object the walk does not know, which may be shorter than the
+  structure). The doubtful case decides each bound.
+- A pointer outside its hinted subobject gives no subobject bound for the
+  most bytes: it designates the complete object, whose bytes bound it
+  from above, or is unknown; for the fewest it has none of the
+  subobject, 0, a lower bound of anything.
 - A path with no hint designates its complete object: lowering hints every
   narrowing (above), so a path to an object without one never narrowed,
   and the object's bytes are the subobject's.
@@ -461,13 +481,35 @@ pointer has left, modes 2 and 3 at most):
 - Without optimization, modes 1 and 3 of pointer arithmetic on an address
   answer unknown, which is sound in every mode.
 
-GCC 14 at `-O2` gives answers in mode 3 that exceed what the closest
-subobject holds once pointer arithmetic has applied to its address
-(`s.c + 2` of `struct { char a[10]; int b; char c[10]; } s` answers 10, the
-rest of `s`; `s.c` has 8 left; GCC PR 77293), and in mode 1 it answers the
-bytes before a negative step (`p = s.a; p += 4; p -= 3` answers 10, where 9
-are left). bcc answers 8 and 9: no larger lower bound and no smaller upper
-bound than the bytes left.
+GCC answers bcc deliberately does not copy, as each breaks the bound its
+mode promises or is less precise than the bytes left:
+
+- Mode 3 after pointer arithmetic on a member's address answers the rest
+  of the object (`s.c + 2` of `struct { char a[10]; int b; char c[10]; }
+  s` answers 10; `s.c` has 8 left; GCC PR 77293). bcc: 8.
+- Mode 1 after a negative step answers the bytes before it (`p = s.a; p +=
+  4; p -= 3` answers 10, where 9 are left). bcc: 9, also an upper bound.
+- `strndup (src, n)` of a source with no terminator in its object answers
+  one byte fewer than the copy holds (`char f[2] = {'x', 'y'};
+  strndup (f, 2)` allocates 3; GCC 13 and 14 answer 2, and a fortified
+  3-byte copy into it aborts). bcc: 3.
+- Mode 1 of a pointer moved back from a member to its structure
+  (`sp->b - offsetof (struct S, b)`) answers 12 statically and 0 in the
+  dynamic form (a fortified `strcpy` into the structure aborts), and a
+  pointer before a member or more than one past its end answers 0 in mode
+  1 (`&t.buf2[-4]`, `&t.buf[11]`). bcc: the structure's bytes, or unknown.
+- A pointer before its object's start answers 0 in mode 0 (`&t.buf[-4]`).
+  bcc: unknown.
+- Mode 3 of a bounded trailing array or union member reached through a
+  pointer answers the rest of the allocation (`b->a2` of a union with
+  `char a2[3]` in a 212-byte allocation answers 212), and the dynamic form
+  answers the rest of an array of unions for a member of one of them.
+  bcc: the declared array's bytes, which an array of such structures
+  allows no more than.
+
+These cost GCC's own tests checks they make of those answers:
+`builtin-object-size-1`, `-2`, `-6`, `-8`, `-13` and their dynamic twins
+(`middle-end.md` lists none of them as passing; see the triage record).
 
 **Constant queries.** `is_constant v` is GCC's `__builtin_constant_p` asked
 of an integer or floating IR value, for the optimizer to answer after
