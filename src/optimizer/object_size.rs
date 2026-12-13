@@ -102,7 +102,12 @@ const WALK_LIMIT: usize = 64;
 /// the next round (a wrapper may offset its pointer by another query's
 /// answer). The queries left are answered with runtime arithmetic when
 /// dynamic, else as for an unknown object.
-pub(crate) fn resolve_object_sizes(module: &mut Module<'_>, library: bool, scratch: &Bump) {
+pub(crate) fn resolve_object_sizes(
+    module: &mut Module<'_>,
+    library: bool,
+    gcc: bool,
+    scratch: &Bump,
+) {
     if !module
         .functions()
         .any(|(_, function)| function.body.as_ref().is_some_and(has_size_facts))
@@ -118,7 +123,7 @@ pub(crate) fn resolve_object_sizes(module: &mut Module<'_>, library: bool, scrat
     );
     let mut function_scratch = Bump::new();
     for &func in &*functions {
-        resolve_function(module, func, library, &function_scratch);
+        resolve_function(module, func, library, gcc, &function_scratch);
         function_scratch.reset();
     }
 }
@@ -147,7 +152,13 @@ pub(super) fn has_queries(body: &Body<'_>) -> bool {
 /// Answers the queries of one function, drops its hints, and folds what
 /// the answers decide. These rewrites are not counted against
 /// `--opt-bisect-limit`, as the answers are part of the program's meaning.
-fn resolve_function(module: &mut Module<'_>, func: FuncId, library: bool, scratch: &Bump) {
+fn resolve_function(
+    module: &mut Module<'_>,
+    func: FuncId,
+    library: bool,
+    gcc: bool,
+    scratch: &Bump,
+) {
     let Some(body) = module.function_mut(func).body.take() else {
         return;
     };
@@ -155,7 +166,12 @@ fn resolve_function(module: &mut Module<'_>, func: FuncId, library: bool, scratc
     let mut draft = Draft::lift(&body, scratch);
     draft.adopt_floating_rules(module);
     let mut report = OptimizationReport::new(None);
-    let objects = Objects { module, library };
+    let objects = Objects {
+        module,
+        library,
+        duplicates: true,
+        gcc,
+    };
     for _ in 0..MAX_ROUNDS {
         if !answer_queries(&mut draft, objects, false)
             || !fold::run(&mut draft, signature, &mut report)
@@ -193,7 +209,7 @@ fn answer_queries(draft: &mut Draft<'_, '_>, objects: Objects<'_, '_>, last: boo
     }
     let mut answered = false;
     for (block, inst, ty, query, ptr) in queries {
-        let answer = match walk(draft, objects, ptr, query) {
+        let answer = match walk(draft, objects, ptr, query, last) {
             | Walk::Known(bytes) => u128::from(bytes),
             | _ if !last => continue,
             | Walk::Variable { branched: false } if query.dynamic() && ty == Type::I64 => {
@@ -242,6 +258,24 @@ struct Path {
     /// `offset` no longer locates the pointer in the object, only in the
     /// subobject ([`left`]).
     adrift:    bool,
+    /// The runtime offsets a static query met on the way, on top of
+    /// `offset` ([`Drift`]).
+    drift:     Drift,
+}
+
+/// Runtime offsets a static query's walk passed, which it bounds instead of
+/// computing: `forward` when one may be positive (a pointer only moved
+/// forward has no more bytes left than at `offset`), `backward` when a
+/// loop steps it back (a pointer still in its object has no more bytes
+/// left than the whole object), `lost` when an offset of unknown sign
+/// moves it, which GCC answers as unknown in modes 0 and 1. C99 §6.5.6p8:
+/// pointer arithmetic stays within the array object (or one past it), so
+/// no bound is exceeded by a program whose behavior is defined.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+struct Drift {
+    forward:  bool,
+    backward: bool,
+    lost:     bool,
 }
 
 /// Follows `ptr` back to the objects it may point into, with constant
@@ -252,22 +286,34 @@ struct Path {
 /// single constant is right for every one.
 /// An explicit stack replaces recursion through `select` operands and the
 /// arguments block parameters receive.
+///
+/// In the `last` round a static query bounds the runtime offsets and loops
+/// it meets ([`Drift`]); earlier rounds wait, as `fold` may yet make an
+/// offset constant.
 fn walk(
     draft: &Draft<'_, '_>,
     objects: Objects<'_, '_>,
     ptr: Value,
     query: ObjectSizeQuery,
+    last: bool,
 ) -> Walk {
+    let bounds = last && !query.dynamic() && objects.gcc;
     let mut stack = ArenaVec::new_in(draft.scratch);
     stack.push(Path {
         value:     ptr,
         offset:    0,
         subobject: None,
         adrift:    false,
+        drift:     Drift::default(),
     });
-    // The block parameter paths already followed: one reached again (a
-    // loop that passes its pointer on unchanged) adds no object.
-    let mut visited = ArenaVec::new_in(draft.scratch);
+    // The block parameter paths already followed, with the offset first
+    // seen: one reached again at the same offset (a loop that passes its
+    // pointer on unchanged) adds no object, and at another (a loop that
+    // steps it) moves every pointer the loop reaches forward or back.
+    let mut visited: ArenaVec<'_, (Path, i128)> = ArenaVec::new_in(draft.scratch);
+    let mut looped = Drift::default();
+    // The objects reached, answered once every loop is known.
+    let mut reached = ArenaVec::new_in(draft.scratch);
     let mut combined: Option<u64> = None;
     // A dynamic query answers for the object the pointer points into at run
     // time; the most or fewest of different objects' bytes would overstate
@@ -287,10 +333,28 @@ fn walk(
             | ValueDef::Param(block, index) if block != Draft::entry() => {
                 branched = true;
                 let path = Path { value, ..path };
-                if visited.contains(&path) {
+                // Paths that differ only in their offset take the same
+                // edges; a loop steps the offset each time round.
+                let key = Path {
+                    offset: 0,
+                    subobject: path.subobject.map(|(size, _)| (size, 0)),
+                    drift: Drift::default(),
+                    ..path
+                };
+                if let Some(&(_, first)) = visited.iter().find(|(seen, _)| *seen == key) {
+                    let step = path.offset - first;
+                    if step != 0 || path.drift != Drift::default() {
+                        if bounds {
+                            looped.forward |= step > 0 || path.drift.forward;
+                            looped.backward |= step < 0 || path.drift.backward;
+                            looped.lost |= path.drift.lost;
+                        } else {
+                            variable = true;
+                        }
+                    }
                     continue;
                 }
-                visited.push(path);
+                visited.push((key, path.offset));
                 let before = stack.len();
                 for from in draft.alive_blocks() {
                     for edge in draft.block(from).term.edges() {
@@ -332,6 +396,16 @@ fn walk(
                             adrift: true,
                             ..path
                         }),
+                        // A static query bounds a runtime offset.
+                        | None if bounds => stack.push(Path {
+                            value: base,
+                            drift: Drift {
+                                forward: true,
+                                lost: path.drift.lost || !non_negative(draft, delta),
+                                ..path.drift
+                            },
+                            ..path
+                        }),
                         | None => variable = true,
                     }
                     continue;
@@ -361,17 +435,60 @@ fn walk(
                     stack.push(Path { value: no, ..path });
                     continue;
                 },
-                | _ => allocation(draft, objects, inst),
+                | InstData::Call { .. } if let Some((arg, step)) = returned(draft, objects, inst) =>
+                {
+                    match step.and_then(|step| path.offset.checked_add(step)) {
+                        | Some(offset) => stack.push(Path {
+                            value: arg,
+                            offset,
+                            ..path
+                        }),
+                        // An unknown count of bytes past the destination.
+                        | None if bounds => stack.push(Path {
+                            value: arg,
+                            drift: Drift {
+                                forward: true,
+                                ..path.drift
+                            },
+                            ..path
+                        }),
+                        | None => variable = true,
+                    }
+                    continue;
+                },
+                | _ => allocation(draft, objects, inst, last),
             },
+        };
+        if matches!(object, Object::Runtime(_)) && !path.adrift {
+            // A static subobject query answers from the hinted subobject,
+            // as for an object it does not know (an element of a variable
+            // length array exists if the program indexes it).
+            if bounds && query.subobject() && hinted(path) {
+                reached.push((Object::Unknown, path));
+            } else {
+                variable = true;
+            }
+            continue;
+        }
+        reached.push((object, path));
+    }
+    for &(object, path) in &reached {
+        let path = Path {
+            drift: Drift {
+                forward:  path.drift.forward || looped.forward,
+                backward: path.drift.backward || looped.backward,
+                lost:     path.drift.lost || looped.lost,
+            },
+            ..path
         };
         let bytes = match object {
             | Object::Bytes(size) => left(query, size, path),
-            | Object::Runtime(_) if !path.adrift => {
-                variable = true;
-                continue;
-            },
             | Object::Runtime(_) => left(query, u64::MAX, path),
-            | Object::Unknown => subobject_left(query, path),
+            | Object::Range { least, .. } if query.minimum() => left(query, least, path),
+            | Object::Range {
+                most: Some(most), ..
+            } => left(query, most, path),
+            | Object::Range { most: None, .. } | Object::Unknown => subobject_left(query, path),
         };
         match bytes {
             | Some(bytes) => {
@@ -412,7 +529,7 @@ fn left(query: ObjectSizeQuery, size: u64, path: Path) -> Option<u64> {
     if path.adrift {
         return subobject_left(query, path).filter(|_| !query.minimum());
     }
-    let whole = remaining(size, path.offset);
+    let whole = bounded(query, size, path.offset, path.drift)?;
     if !query.subobject() || !hinted(path) {
         return Some(whole);
     }
@@ -430,14 +547,95 @@ fn hinted(path: Path) -> bool {
 /// modes 1 and 3; the hint closest to the query names it, and one that
 /// names none (or stands for the complete object, which is not known here)
 /// leaves the subobject unknown. A pointer before the subobject leaves none
-/// of it (mode 3); mode 1 then asks about the enclosing object, which is
-/// not known.
+/// of it in either mode, as GCC answers (forming it is undefined, C99
+/// §6.5.6p8, p. 83; PDF p. 95).
 fn subobject_left(query: ObjectSizeQuery, path: Path) -> Option<u64> {
     let (size, offset) = path.subobject.filter(|_| query.subobject())?;
-    if size == UNKNOWN_SUBOBJECT || size == WHOLE_SUBOBJECT || (offset < 0 && !query.minimum()) {
+    if size == UNKNOWN_SUBOBJECT || size == WHOLE_SUBOBJECT {
         return None;
     }
-    Some(remaining(size, offset))
+    bounded(query, size, offset, path.drift)
+}
+
+/// The bytes left from `offset` in `size` bytes, bounded over the runtime
+/// offsets `drift` adds: the most at `offset` when the pointer only moved
+/// forward, the whole `size` when a loop may have moved it back (it stays
+/// in the object, C99 §6.5.6p8, p. 83; PDF p. 95), and none known after an
+/// offset of unknown sign; the fewest at `offset` when it only moved back,
+/// and none once it may have moved forward.
+fn bounded(query: ObjectSizeQuery, size: u64, offset: i128, drift: Drift) -> Option<u64> {
+    Some(match (query.minimum(), drift) {
+        | (false, Drift { lost: true, .. }) => return None,
+        | (false, Drift { backward: true, .. }) => size,
+        // Moved forward from before the start, the pointer is in the
+        // object by now.
+        | (false, Drift { forward: true, .. }) => remaining(size, offset.max(0)),
+        // Moved forward by an unknown count, the pointer may be at the end.
+        | (true, Drift { forward: true, .. }) => 0,
+        // Moved only back, it has at least the bytes it had.
+        | _ => remaining(size, offset),
+    })
+}
+
+/// Whether the `i64` offset `value` is never negative: a constant that is
+/// not, a zero extension, or arithmetic on such values that cannot wrap
+/// (`nsw` or `nuw`) or that keeps them small (`and` with a non-negative
+/// mask, a logical shift right, an unsigned remainder by a small divisor).
+fn non_negative(draft: &Draft<'_, '_>, value: Value) -> bool {
+    let mut work = [value; 8];
+    let mut pending = 1;
+    let mut steps = 0;
+    while pending > 0 {
+        pending -= 1;
+        steps += 1;
+        if steps > 16 {
+            return false;
+        }
+        let value = draft.resolve(work[pending]);
+        if let Some(constant) = draft.constant(value) {
+            if signed(constant).is_none_or(|bits| bits < 0) {
+                return false;
+            }
+            continue;
+        }
+        let ValueDef::Result(inst) = draft.value_def(value) else {
+            return false;
+        };
+        let small = |operand: Value| {
+            draft
+                .constant(operand)
+                .and_then(signed)
+                .is_some_and(|bits| bits > 0)
+        };
+        match *draft.inst(inst) {
+            | InstData::Unary {
+                opcode: Opcode::Zext,
+                ..
+            } => {},
+            | InstData::Binary {
+                opcode: Opcode::And | Opcode::Urem,
+                args: [_, mask],
+                ..
+            } if small(mask) => {},
+            | InstData::Binary {
+                opcode: Opcode::Lshr,
+                args: [_, shift],
+                ..
+            } if small(shift) => {},
+            | InstData::Binary {
+                opcode: Opcode::Iadd | Opcode::Imul | Opcode::Shl,
+                flags,
+                args: [a, b],
+                ..
+            } if flags.intersects(InstFlags::NSW | InstFlags::NUW) && pending + 2 <= work.len() => {
+                work[pending] = a;
+                work[pending + 1] = b;
+                pending += 2;
+            },
+            | _ => return false,
+        }
+    }
+    true
 }
 
 /// The bytes from a signed `offset` to the end of a `size`-byte object; a
@@ -463,14 +661,28 @@ fn signed(constant: Constant) -> Option<i128> {
 /// one may define `malloc` as anything (C99 §5.1.2.1p1, p. 11; PDF p. 23).
 #[derive(Clone, Copy)]
 struct Objects<'m, 'ir> {
-    module:  &'m Module<'ir>,
-    library: bool,
+    module:     &'m Module<'ir>,
+    library:    bool,
+    /// Whether `strdup` and `strndup` results are sized ([`duplicate`]);
+    /// not within the walk of one's source.
+    duplicates: bool,
+    /// Whether GCC's rules hold: static queries bound runtime offsets and
+    /// loops ([`Drift`]) and a copy of an unknown string has at least its
+    /// terminator, where Clang (LLVM's `llvm.objectsize`) answers unknown.
+    gcc:        bool,
 }
 
 /// What a pointer that is not derived from another one points to.
+#[derive(Clone, Copy)]
 enum Object {
     /// An object of this many bytes.
     Bytes(u64),
+    /// An object of at least `least` bytes and at most `most` (when known):
+    /// a copy of a string whose length is not known.
+    Range {
+        most:  Option<u64>,
+        least: u64,
+    },
     /// An object whose size is this `i64` value, known at run time.
     Runtime(Value),
     Unknown,
@@ -485,7 +697,7 @@ enum Object {
 /// C99: §7.20.3, pp. 313-314; PDF pp. 325-326 (`malloc`, `calloc`,
 /// `realloc`); §7.1.3p1, p. 166; PDF p. 178 (reserved identifiers).
 /// C11: §7.22.3.1, p. 347; PDF p. 365 (`aligned_alloc`).
-fn allocation(draft: &Draft<'_, '_>, objects: Objects<'_, '_>, inst: Inst) -> Object {
+fn allocation(draft: &Draft<'_, '_>, objects: Objects<'_, '_>, inst: Inst, last: bool) -> Object {
     let module = objects.module;
     let bytes = |size: Value| match draft.constant(size) {
         | Some(Constant::Int(_, bytes)) =>
@@ -528,10 +740,160 @@ fn allocation(draft: &Draft<'_, '_>, objects: Objects<'_, '_>, inst: Inst) -> Ob
                         .map_or(Object::Unknown, Object::Bytes),
                     | _ => Object::Unknown,
                 },
+                | ("strdup", &[source]) if objects.duplicates =>
+                    duplicate(draft, objects, source, None, last),
+                | ("strndup", &[source, count]) if objects.duplicates =>
+                    duplicate(draft, objects, source, Some(count), last),
                 | _ => Object::Unknown,
             }
         },
         | _ => Object::Unknown,
+    }
+}
+
+/// The object `strdup (source)` or `strndup (source, count)` allocates:
+/// the string's length plus its terminator when `source` is a constant
+/// string (at most `count` of its bytes), and otherwise at least the
+/// terminator and at most `count + 1` bytes or the bytes `source` has left
+/// in its object, whichever is fewer (GCC's `strdup_object_size`).
+/// C23: §7.26.2.6-7, pp. 368-369 (`strdup`, `strndup`).
+fn duplicate(
+    draft: &Draft<'_, '_>,
+    objects: Objects<'_, '_>,
+    source: Value,
+    count: Option<Value>,
+    last: bool,
+) -> Object {
+    let count = match count.map(|count| draft.constant(count)) {
+        | None => None,
+        | Some(Some(Constant::Int(_, count))) => Some(u64::try_from(count).unwrap_or(u64::MAX)),
+        | Some(_) if objects.gcc =>
+            return Object::Range {
+                most:  None,
+                least: 1,
+            },
+        | Some(_) => return Object::Unknown,
+    };
+    let limit = |bytes: u64| count.map_or(bytes, |count| bytes.min(count.saturating_add(1)));
+    if let Some(length) = string_length(draft, objects.module, source) {
+        return Object::Bytes(limit(length.saturating_add(1)));
+    }
+    if !objects.gcc {
+        return Object::Unknown;
+    }
+    // The source's own bytes bound the string's, terminator included;
+    // `strdup` of an unknown string has no bound, as in GCC.
+    let most = count.map(|count| {
+        let query = ObjectSizeQuery::new(0, false).expect("mode 0 is a query");
+        match walk_source(draft, objects, source, query, last) {
+            | Some(bytes) => limit(bytes),
+            | None => count.saturating_add(1),
+        }
+    });
+    Object::Range { most, least: 1 }
+}
+
+/// The bytes `source` has left, for [`duplicate`]: a walk that does not
+/// follow another duplication, so walks never nest deeper than one.
+fn walk_source(
+    draft: &Draft<'_, '_>,
+    objects: Objects<'_, '_>,
+    source: Value,
+    query: ObjectSizeQuery,
+    last: bool,
+) -> Option<u64> {
+    let nested = Objects {
+        duplicates: false,
+        ..objects
+    };
+    match walk(draft, nested, source, query, last) {
+        | Walk::Known(bytes) => Some(bytes),
+        | _ => None,
+    }
+}
+
+/// The length of the constant string `ptr` points to: a constant global
+/// no other unit can replace, at a constant offset, with a terminator.
+fn string_length(draft: &Draft<'_, '_>, module: &Module<'_>, ptr: Value) -> Option<u64> {
+    let mut value = ptr;
+    let mut offset = 0_i128;
+    for _ in 0..WALK_LIMIT {
+        value = draft.resolve(value);
+        let ValueDef::Result(inst) = draft.value_def(value) else {
+            return None;
+        };
+        match *draft.inst(inst) {
+            | InstData::Binary {
+                opcode: Opcode::PtrAdd | Opcode::Subobject,
+                args: [base, delta],
+                ..
+            } => {
+                if draft.inst(inst).opcode() == Opcode::PtrAdd {
+                    offset = offset.checked_add(draft.constant(delta).and_then(signed)?)?;
+                }
+                value = base;
+            },
+            | InstData::GlobalAddr { global } => {
+                let data = module.definitive_initializer(global)?;
+                if !data.constant {
+                    return None;
+                }
+                let crate::ir::GlobalInit::Bytes { bytes, .. } = data.init? else {
+                    return None;
+                };
+                let start = usize::try_from(offset).ok()?;
+                let tail = bytes.get(start..)?;
+                let length = tail.iter().position(|&byte| byte == 0)?;
+                return u64::try_from(length).ok();
+            },
+            | _ => return None,
+        }
+    }
+    None
+}
+
+/// The argument a call of a C library function returns, and how far past
+/// it (`None`: an unknown count of bytes, never negative): the destination
+/// of `memcpy`, `memmove`, `memset`, `strcpy`, `strcat`, `strncpy` and
+/// `strncat` and of their glibc `_chk` forms, which return it, and of
+/// `mempcpy` and `stpcpy`, which return a pointer that many bytes past it.
+/// Only a hosted unit's library functions (declared, external) have their
+/// library meaning, as for [`allocation`].
+/// C99: §7.21.2.1-§7.21.3.4, pp. 325-328; PDF pp. 337-340; §7.21.6.1,
+/// p. 333; PDF p. 345 (`memset`). GNU extension: glibc manual, "Copying
+/// Strings and Arrays" (`mempcpy`, `stpcpy`), "Source Fortification".
+fn returned(
+    draft: &Draft<'_, '_>,
+    objects: Objects<'_, '_>,
+    inst: Inst,
+) -> Option<(Value, Option<i128>)> {
+    let InstData::Call { func, args } = *draft.inst(inst) else {
+        return None;
+    };
+    let function = objects.module.function(func);
+    if !objects.library || function.body.is_some() || function.linkage != Linkage::External {
+        return None;
+    }
+    let args = draft.call_operands(inst, args);
+    let &destination = args.first().filter(|_| args.len() >= 2)?;
+    let name = function.name;
+    let base = name
+        .strip_prefix("__")
+        .and_then(|name| name.strip_suffix("_chk"))
+        .unwrap_or(name);
+    match base {
+        | "memcpy" | "memmove" | "memset" | "strcpy" | "strcat" | "strncpy" | "strncat" =>
+            Some((destination, Some(0))),
+        | "mempcpy" => {
+            let step = args
+                .get(2)
+                .and_then(|&count| draft.constant(count))
+                .and_then(signed)
+                .filter(|&step| step >= 0);
+            Some((destination, step))
+        },
+        | "stpcpy" | "stpncpy" => Some((destination, None)),
+        | _ => None,
     }
 }
 
@@ -605,10 +967,15 @@ fn runtime_plan<'s>(
                 value = base;
             },
             | _ => {
-                plan.size = match allocation(draft, objects, inst) {
+                if let Some((arg, step)) = returned(draft, objects, inst) {
+                    plan.constant = plan.constant.checked_add(step?)?;
+                    value = arg;
+                    continue;
+                }
+                plan.size = match allocation(draft, objects, inst, true) {
                     | Object::Bytes(bytes) => Some(Size::Bytes(bytes)),
                     | Object::Runtime(size) => Some(Size::Runtime(size)),
-                    | Object::Unknown => None,
+                    | Object::Range { .. } | Object::Unknown => None,
                 };
                 break;
             },
@@ -634,9 +1001,8 @@ fn runtime_plan<'s>(
 
 /// Replaces the query `inst` in `block` by the arithmetic `plan` describes:
 /// the bytes from the offset to the end of the object, none if the offset
-/// lies past its end or (for the whole object, or mode 3) before its start,
-/// and the unknown answer for a mode 1 offset before the subobject's start,
-/// as [`left`] answers constant offsets.
+/// lies past its end or before its start, as [`left`] answers constant
+/// offsets.
 fn emit_runtime(
     draft: &mut Draft<'_, '_>,
     block: Block,
@@ -665,21 +1031,12 @@ fn emit_runtime(
             let size = at.constant(draft, i128::from(size));
             let offset = at.offset(draft, before, &plan.terms[..count]);
             let sub = at.left(draft, size, offset, zero);
-            let least = match whole {
+            match whole {
                 | Some(whole) => {
                     let smaller = at.compare(draft, IntCC::Ult, sub, whole);
                     at.select(draft, smaller, sub, whole)
                 },
                 | None => sub,
-            };
-            if query.minimum() {
-                least
-            } else {
-                // Before the subobject's start the enclosing object is
-                // asked about, which is not known.
-                let unknown = at.constant(draft, i128::from(u64::MAX));
-                let before = at.compare(draft, IntCC::Slt, offset, zero);
-                at.select(draft, before, unknown, least)
             }
         },
         | None => whole.expect("a whole-object plan has a size"),

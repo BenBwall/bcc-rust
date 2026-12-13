@@ -62,7 +62,8 @@ struct Formed {
 /// ([`Analyzer::designated_root`]).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Root {
-    /// One a pointer points to, which GCC sizes from the pointer.
+    /// One a pointer points to, which GCC sizes from the pointer, or a
+    /// variable length array, sized at run time.
     Pointer,
     /// A declared object (or string literal, compound literal), of this
     /// size when known.
@@ -162,20 +163,46 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
     }
 
-    /// Whether `pointer` is the address of a declared object or a part of
-    /// one, as its syntax shows (through casts, pointer arithmetic, `&`,
-    /// decay, members and elements of arrays, never a pointer's value):
-    /// GCC folds such a query without optimization too, once the object's
-    /// size is known (a tentative `char a[];` is completed at the end of
-    /// the unit), so it is deferred to the middle end even then.
-    /// GNU extension: GCC manual, "Object Size Checking".
-    pub(in crate::translation_phases::semantic_analysis) fn addresses_declared_object(
+    /// The pointer operand the lvalue `node` dereferences: `p` of `p->m`,
+    /// `*p` or `p[i]`.
+    fn dereferenced(&self, node: &'tu Expression<'tu>) -> Option<&'tu Expression<'tu>> {
+        match node.kind {
+            | ExpressionType::IndirectMember {
+                base_expression, ..
+            }
+            | ExpressionType::Unary {
+                operator: UnaryOperator::Indirection,
+                operand_expression: base_expression,
+            } => Some(base_expression),
+            | ExpressionType::Binary {
+                operator: BinaryOperator::Subscript,
+                left_expression,
+                right_expression,
+            } => {
+                let left = self.expression_info(left_expression);
+                Some(
+                    if matches!(self.types.nodes[left.ty.index], TypeKind::Pointer(_)) {
+                        left_expression
+                    } else {
+                        right_expression
+                    },
+                )
+            },
+            | _ => None,
+        }
+    }
+
+    /// The declared object (or string literal) `pointer` is the address of
+    /// or points into, as its syntax shows
+    /// ([`Self::addresses_declared_object`]), through casts when `casts`.
+    fn declared_base(
         &self,
         pointer: &'tu Expression<'tu>,
-    ) -> bool {
+        casts: bool,
+    ) -> Option<&'tu Expression<'tu>> {
         let mut node = pointer;
         let mut lvalue = false;
-        loop {
+        for _ in 0..4096 {
             node = self.selected_designator(node);
             let info = self.expression_info(node);
             if !lvalue && matches!(self.types.nodes[info.ty.index], TypeKind::Array(..)) {
@@ -183,22 +210,24 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 continue;
             }
             if lvalue {
-                return match self.up(node) {
+                match self.up(node) {
                     | Up::Within(outer) => {
                         node = outer;
                         continue;
                     },
-                    | Up::Pointer => false,
-                    | Up::Declared => matches!(
-                        node.kind,
-                        ExpressionType::Identifier(_) | ExpressionType::StringLiteral(_)
-                    ),
-                };
+                    | Up::Pointer => return None,
+                    | Up::Declared =>
+                        return matches!(
+                            node.kind,
+                            ExpressionType::Identifier(_) | ExpressionType::StringLiteral(_)
+                        )
+                        .then_some(node),
+                }
             }
             match node.kind {
                 | ExpressionType::Cast {
                     operand_expression, ..
-                } => node = operand_expression,
+                } if casts => node = operand_expression,
                 | ExpressionType::Unary {
                     operator: UnaryOperator::AddressOf,
                     operand_expression,
@@ -221,9 +250,24 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                         right_expression
                     };
                 },
-                | _ => return false,
+                | _ => return None,
             }
         }
+        None
+    }
+
+    /// Whether `pointer` is the address of a declared object or a part of
+    /// one, as its syntax shows (through casts, pointer arithmetic, `&`,
+    /// decay, members and elements of arrays, never a pointer's value):
+    /// GCC folds such a query without optimization too, once the object's
+    /// size is known (a tentative `char a[];` is completed at the end of
+    /// the unit), so it is deferred to the middle end even then.
+    /// GNU extension: GCC manual, "Object Size Checking".
+    pub(in crate::translation_phases::semantic_analysis) fn addresses_declared_object(
+        &self,
+        pointer: &'tu Expression<'tu>,
+    ) -> bool {
+        self.declared_base(pointer, true).is_some()
     }
 
     /// How `pointer` forms its address, as far as its syntax shows: from
@@ -257,7 +301,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     let lvalue = self.selected_designator(operand_expression);
                     match lvalue.kind {
                         | ExpressionType::DirectMember { .. }
-                        | ExpressionType::IndirectMember { .. } =>
+                        | ExpressionType::IndirectMember { .. }
+                        | ExpressionType::Unary {
+                            operator: UnaryOperator::Real | UnaryOperator::Imag,
+                            ..
+                        } =>
                             return Some(Formed {
                                 extent: self.subobject_extent(lvalue),
                                 offset,
@@ -399,7 +447,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             | Formation::Address
                 if !matches!(
                     designated.kind,
-                    ExpressionType::DirectMember { .. } | ExpressionType::IndirectMember { .. }
+                    ExpressionType::DirectMember { .. }
+                        | ExpressionType::IndirectMember { .. }
+                        | ExpressionType::Unary {
+                            operator: UnaryOperator::Real | UnaryOperator::Imag,
+                            ..
+                        }
                 ) =>
                 return,
             | Formation::Address | Formation::SubscriptBase => designated,
@@ -483,7 +536,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// dereferencing a pointer).
     fn narrows(&self, var: &'tu Expression<'tu>) -> bool {
         match var.kind {
-            | ExpressionType::DirectMember { .. } | ExpressionType::IndirectMember { .. } => true,
+            | ExpressionType::DirectMember { .. }
+            | ExpressionType::IndirectMember { .. }
+            | ExpressionType::Unary {
+                operator: UnaryOperator::Real | UnaryOperator::Imag,
+                ..
+            } => true,
             | ExpressionType::Binary {
                 operator: BinaryOperator::Subscript,
                 ..
@@ -492,15 +550,35 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
     }
 
-    /// The complete object `var` is part of.
+    /// The complete object `var` is part of. GCC folds a dereference of a
+    /// declared object's address (`extc->a` of an array `extc`, `(&s)->m`)
+    /// to that object, unless a cast reinterprets it
+    /// (`((struct S *) buf)->m`).
     fn designated_root(&self, var: &'tu Expression<'tu>) -> Root {
         let mut node = var;
         loop {
             match self.up(node) {
                 | Up::Within(outer) => node = self.selected_designator(outer),
-                | Up::Pointer => return Root::Pointer,
+                | Up::Pointer => {
+                    return match self
+                        .dereferenced(node)
+                        .and_then(|p| self.declared_base(p, false))
+                    {
+                        | Some(object) => {
+                            let ty = self.expression_info(object).ty;
+                            Root::Declared(self.types.layout(ty).map(|layout| layout.size))
+                        },
+                        | None => Root::Pointer,
+                    };
+                },
                 | Up::Declared => {
                     let ty = self.expression_info(node).ty;
+                    // A variable length array's size is a runtime value,
+                    // not an unknown one: its elements are what the
+                    // program indexes.
+                    if self.variably_modified(ty) {
+                        return Root::Pointer;
+                    }
                     return Root::Declared(self.types.layout(ty).map(|layout| layout.size));
                 },
             }
@@ -512,6 +590,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         match node.kind {
             | ExpressionType::DirectMember {
                 base_expression, ..
+            }
+            // GNU: a part of a complex lvalue is half of it.
+            | ExpressionType::Unary {
+                operator: UnaryOperator::Real | UnaryOperator::Imag,
+                operand_expression: base_expression,
             } => Up::Within(base_expression),
             | ExpressionType::IndirectMember { .. }
             | ExpressionType::Unary {

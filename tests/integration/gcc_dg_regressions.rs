@@ -1289,6 +1289,16 @@ mod tests {
         run_everywhere("gcc_dg_object_size_subobjects.c", &["-w"], "ok\n");
     }
 
+    /// GCC's static object sizes bound runtime offsets and loops (a
+    /// pointer stays within its object), follow the C library calls that
+    /// return their destination, and size `strdup` and `strndup` copies;
+    /// parts of complex objects are subobjects.
+    /// GNU extension: GCC manual, "Object Size Checking".
+    #[test]
+    fn object_size_ranges_follow_gcc() {
+        run_optimized("gcc_dg_object_size_ranges.c", &["-w"], "ok\n");
+    }
+
     /// `-fstrict-flex-arrays=N` (and the bare option, level 3) and a
     /// member's `strict_flex_array (N)` decide which trailing arrays are
     /// flexible for the object-size builtins, as GCC 14 decides.

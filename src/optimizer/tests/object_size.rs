@@ -22,11 +22,17 @@ fn resolve(text: &str) -> String {
 /// Answers the queries of `text`, whose allocation functions have their
 /// library meaning if `library`, and returns the resolved module text.
 fn resolve_for(text: &str, library: bool) -> String {
+    resolve_with(text, library, false)
+}
+
+/// Answers the queries of `text` under GCC's rules (`gcc`), which bound
+/// runtime offsets and loops, or Clang's.
+fn resolve_with(text: &str, library: bool, gcc: bool) -> String {
     let arena = Bump::new();
     let scratch = Bump::new();
     let mut module = parse(&arena, text);
     assert_verifies(&module, "the input");
-    resolve_object_sizes(&mut module, library, &scratch);
+    resolve_object_sizes(&mut module, library, gcc, &scratch);
     assert_verifies(&module, "the output");
     let text = module.to_string();
     assert!(!text.contains("object_size"), "a query is left:\n{text}");
@@ -177,9 +183,8 @@ block0:
     assert_eq!(answer(&resolve_for(text, true), &[]), 16);
 }
 
-/// Positions past the end or before the start leave nothing; before a
-/// hinted subobject's start, mode 1 asks about an enclosing object that is
-/// not known, and mode 3 gets nothing.
+/// Positions past the end or before the start leave nothing, before a
+/// hinted subobject's start too, as GCC answers.
 #[test]
 fn positions_outside_the_object_never_overstate() {
     let past = "    v1 = iconst.i64 20\n    v2 = ptr_add v0, v1\n";
@@ -195,7 +200,7 @@ fn positions_outside_the_object_never_overstate() {
     v4 = iconst.i64 -2
     v5 = ptr_add v3, v4
 ";
-    for (mode, expected) in [(0, 10), (1, UNKNOWN), (3, 0)] {
+    for (mode, expected) in [(0, 10), (1, 0), (3, 0)] {
         let text = resolve(&query(hinted, "v5", mode));
         assert_eq!(answer(&text, &[]), expected, "mode {mode}:\n{text}");
     }
@@ -442,7 +447,7 @@ block0(v0: i64):
 }
 ",
     );
-    for (offset, most, least) in [(0, 6, 6), (5, 1, 1), (7, 0, 0), (-1, 0xFFFF_FFFF, 0)] {
+    for (offset, most, least) in [(0, 6, 6), (5, 1, 1), (7, 0, 0), (-1, 0, 0)] {
         let bits = answer(&text, &[offset]);
         assert_eq!(bits >> 32, most, "offset {offset}:\n{text}");
         assert_eq!(bits & 0xFFFF_FFFF, least, "offset {offset}:\n{text}");
@@ -536,4 +541,143 @@ block0:
     assert_verifies(&module, "the text");
     pretty_assertions::assert_eq!(module.to_string(), text);
     assert_eq!(answer(text, &[]), UNKNOWN);
+}
+
+/// Under GCC's rules a static query bounds a loop: one that steps the
+/// pointer forward keeps the bytes at its entry as the most and leaves
+/// none known as the fewest; one that steps it back keeps the entry's as
+/// the fewest and the whole object's as the most. Clang's rules leave both
+/// unknown.
+#[test]
+fn gcc_bounds_loops_by_their_direction() {
+    let looped = |step: i64, mode: u8| {
+        format!(
+            "\
+function @f(i64) -> i64 external {{
+    slot0 = stack_slot 16, align 8
+block0(v0: i64):
+    v1 = stack_addr slot0
+    v2 = iconst.i64 8
+    v3 = ptr_add inbounds v1, v2
+    v4 = iconst.i64 {step}
+    v5 = iconst.i64 1
+    jump block1(v3, v0)
+block1(v6: ptr, v7: i64):
+    v8 = ptr_add inbounds v6, v4
+    v9 = isub.i64 v7, v5
+    v10 = iconst.i64 0
+    v11 = icmp.i64 sgt v9, v10
+    brif v11, block1(v8, v9), block2
+block2:
+    v12 = object_size.i64 v6, {mode}
+    return v12
+}}
+"
+        )
+    };
+    for (step, mode, gcc) in [
+        (1, 0, 8),
+        (1, 1, 8),
+        (1, 2, 0),
+        (1, 3, 0),
+        (-1, 0, 16),
+        (-1, 2, 8),
+    ] {
+        let text = resolve_with(&looped(step, mode), true, true);
+        assert_eq!(answer(&text, &[3]), gcc, "step {step} mode {mode}:\n{text}");
+        let clang = resolve_with(&looped(step, mode), true, false);
+        let unknown = if mode >= 2 { 0 } else { UNKNOWN };
+        assert_eq!(
+            answer(&clang, &[3]),
+            unknown,
+            "step {step} mode {mode}:\n{clang}"
+        );
+    }
+}
+
+/// Under GCC's rules a static query bounds a runtime offset: one that is
+/// never negative (a zero extension) leaves at most the bytes at the
+/// constant offset, one of unknown sign leaves the most unknown; the
+/// fewest are unknown either way.
+#[test]
+fn gcc_bounds_runtime_offsets_by_their_sign() {
+    let offset = |extend: &str, mode: u8| {
+        format!(
+            "\
+function @f(i32) -> i64 external {{
+    slot0 = stack_slot 16, align 8
+block0(v0: i32):
+    v1 = stack_addr slot0
+    v2 = iconst.i64 4
+    v3 = ptr_add inbounds v1, v2
+    v4 = {extend}.i64 v0
+    v5 = ptr_add inbounds v3, v4
+    v6 = object_size.i64 v5, {mode}
+    return v6
+}}
+"
+        )
+    };
+    for (extend, mode, expected) in [
+        ("zext", 0, 12),
+        ("zext", 2, 0),
+        ("sext", 0, UNKNOWN),
+        ("sext", 2, 0),
+    ] {
+        let text = resolve_with(&offset(extend, mode), true, true);
+        assert_eq!(
+            answer(&text, &[1]),
+            expected,
+            "{extend} mode {mode}:\n{text}"
+        );
+    }
+}
+
+/// The C library calls that return their destination pass its object on,
+/// and `strdup` of a constant string allocates its length and terminator.
+#[test]
+fn library_calls_pass_their_destination_on() {
+    let text = resolve(
+        "\
+global @.str internal constant size 4, align 1 = bytes \"61626300\"
+
+function @memcpy(ptr, ptr, i64) -> ptr external
+
+function @strdup(ptr) -> ptr external
+
+function @f() -> i64 external {
+    slot0 = stack_slot 16, align 8
+block0:
+    v0 = stack_addr slot0
+    v1 = iconst.i64 4
+    v2 = ptr_add inbounds v0, v1
+    v3 = global_addr @.str
+    v4 = call @memcpy(v2, v3, v1)
+    v5 = object_size.i64 v4, 0
+    v6 = call @strdup(v3)
+    v7 = object_size.i64 v6, 2
+    v8 = iconst.i64 8
+    v9 = shl.i64 v5, v8
+    v10 = or.i64 v9, v7
+    return v10
+}
+",
+    );
+    assert_eq!(answer(&text, &[]), (12 << 8) | 4, "{text}");
+}
+
+/// A `-2` hint stands for the complete object: modes 1 and 3 answer as 0
+/// and 2, and no hint further out answers.
+#[test]
+fn a_whole_object_hint_answers_from_the_object() {
+    let prefix = "\
+    v1 = iconst.i64 4
+    v2 = subobject v0, v1
+    v3 = iconst.i64 -2
+    v4 = subobject v2, v3
+";
+    for mode in 0..4 {
+        let text = resolve(&query(prefix, "v4", mode));
+        assert_eq!(answer(&text, &[]), 16, "mode {mode}:\n{text}");
+    }
 }

@@ -322,8 +322,40 @@ closest hint, a runtime offset (`&q->a[i].c[2]`) moves the subobject
 within the object, not the pointer within the subobject: mode 1 then
 answers the subobject's bytes, and mode 3 does too when the object is not
 known (as GCC trusts the type of what a pointer points to), and is
-unknown otherwise. Offsets must be constant: queries whose offset another query
-decides wait while `fold` makes it constant (`p + ((B(p) + 1) & 1)`).
+unknown otherwise. Queries whose offset another query decides wait while
+`fold` makes it constant (`p + ((B(p) + 1) & 1)`); a static query still
+facing a runtime offset or a loop then bounds it (below). The walk follows
+the C library calls that return their destination, in a hosted unit:
+`memcpy`, `memmove`, `memset`, `strcpy`, `strcat`, `strncpy`, `strncat`
+and glibc's `_chk` forms of them return it (C99 §7.21.2-§7.21.3,
+§7.21.6.1), `mempcpy` a constant count past it, and `stpcpy` and
+`stpncpy` an unknown count past it, never before. `strdup` and `strndup`
+are allocations: of the string's length and terminator for a constant
+string (at most the count plus one for `strndup`), and otherwise of at
+least one byte and, for `strndup`, at most the count plus one and the
+bytes its source has left (GCC's `strdup_object_size`); `strdup` of an
+unknown string has no known upper bound, as in GCC.
+
+**Ranges.** A static query in the last round bounds what it cannot compute,
+as GCC 15 does, assuming what C99 §6.5.6p8 requires of a program whose
+behavior is defined: pointer arithmetic keeps the pointer within its array
+object, or one past it.
+
+| Met on a path | Modes 0, 1 (most) | Modes 2, 3 (fewest) |
+| --- | --- | --- |
+| a runtime offset that is never negative (`zext`, `and` with a mask, an `nsw`/`nuw` sum or product of such) | the bytes at the constant part of the offset (clamped at the object's start) | 0 |
+| a runtime offset of unknown sign | unknown, as GCC | 0 |
+| a loop that steps the pointer forward | the bytes at the loop's entry | 0 |
+| a loop that steps it back | the whole object's (or subobject's) size | the bytes at the loop's entry |
+
+Each bound holds for every value the runtime part may take: moving
+forward only removes bytes (so the entry is the most and nothing more is
+known about the fewest), moving back only adds them (so the entry is the
+fewest, and the pointer, still in its object, has at most the object's
+size), and loops are detected as a block parameter reached again with
+another offset. A runtime offset past the closest hint of a subobject
+query leaves the pointer's place in the subobject known (`adrift`, above).
+A dynamic query does not use these bounds: it computes its answer.
 A dynamic query on one path computes a runtime answer from a runtime size or
 offset; a dynamic query whose alternatives differ is unknown, since it
 answers for the object reached at run time (GCC selects among them at run

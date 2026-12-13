@@ -5067,6 +5067,13 @@ Neighbouring behaviours follow GCC 13.3 and 14.2 under every identity, for
   subobject has left (`middle-end.md`, "Subobjects under GCC's rules").
   Under Clang's identity the option sets the same levels, which only
   `__builtin_object_size`'s trailing-array rule reads.
+- **Static object-size bounds (GCC's identity).** With optimization, a
+  static `__builtin_object_size` of a pointer moved by a runtime offset or
+  by a loop is bounded as GCC 15 bounds it (`middle-end.md`, "Ranges"),
+  and the copies `strdup` and `strndup` make of a string that is not
+  constant have at least one byte; Clang's identity leaves these unknown,
+  as Clang does. Both identities follow `memcpy`-like calls to the
+  destination they return and size copies of constant strings.
 - **Object sizes of a flexible array member.** A pointer into the member of a
   declared object is bounded by the object in every mode of
   `__builtin_object_size` and `__builtin_dynamic_object_size`: by the storage
