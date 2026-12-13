@@ -592,11 +592,19 @@ too. GCC itself does nothing for the option at `-O0`; the tests ask for
 `-O2`, which the runner leaves out.
 
 Run with the tracked runner, all three fidelity flags, GCC identity, arms
-A0 and B0, two workers, a 60-second deadline (`build/scratch.tail/dg-after`,
-dev-profile binary `8557b2e80`), against this round's `886521b9a` run
+A0 and B0, three workers, a 60-second deadline (`build/scratch.tail/dg-final`,
+dev-profile binary `cef71ed9d`), against this round's `886521b9a` run
 above: A0 passes 1,980 → 1,987 and B0 1,982 → 1,989; the seven tests pass in
 both arms and no test changes otherwise. All seven also pass in A1 and B1
 (with `--opt=bcc`, by default), and `sibcall-7` passes with
 `-fno-optimize-sibling-calls` in all four arms. The interpreter makes the
 calls but cannot pass the tests that compare stack addresses, since its
 objects are not on a machine stack (`sibcall-6` passes there).
+
+The GCC torture `execute` survey on arms A1 and B1 (`--opt=bcc`, where the
+optimizer marks sibling calls in every program), both identities, top level
+and recursive (`build/scratch.tail/execute-final-*`), against the
+2026-12-12 baseline: no source passes in fewer arms; Clang identity top
+level 1,581 / 1,582 and GCC 1,666 / 1,668 as before, recursive one more in
+each (`ieee/fp-cmp-7`, and `ieee/compare-fp-3` under GCC's), which #509
+fixed after the baseline.
