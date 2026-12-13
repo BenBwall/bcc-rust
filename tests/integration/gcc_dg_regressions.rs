@@ -2302,6 +2302,41 @@ __attribute__((alloc_size(1))) int obj;
         }
     }
 
+    /// An imaginary integer constant's `i` or `j` may stand anywhere among
+    /// its suffix letters, as GCC and Clang read it, but not between the two
+    /// `l`s of `ll`.
+    #[test]
+    fn imaginary_integer_suffixes_stand_anywhere() {
+        let output = bcc(&[
+            "--compiler-identity=gcc",
+            "--interpret",
+            "--input",
+            "int printf (const char *, ...);\nint main (void) {\n  _Complex long double i = 1ill, \
+             j = 4JLL, k = 2uil;\n  _Complex long long l = 3liu;\n  printf (\"%Lg %Lg %Lg %lld \
+             %d\\n\", __real__ (i * i), __imag__ j, __imag__ k, __imag__ l, (int) sizeof l);\n  \
+             return 0;\n}\n",
+        ]);
+        assert_eq!(
+            (output.status.code(), text(&output.stdout).as_str()),
+            (Some(0), "-1 4 2 3 16\n"),
+            "{}",
+            text(&output.stderr)
+        );
+        let output = bcc(&[
+            "--compiler-identity=gcc",
+            "--target=x86_64-unknown-linux-gnu",
+            "--emit=ir",
+            "--input",
+            "_Complex long long a = 1lil;\n",
+        ]);
+        let stderr = text(&output.stderr);
+        assert!(!output.status.success(), "{stderr}");
+        assert!(
+            stderr.contains("invalid integer constant `1lil`"),
+            "{stderr}"
+        );
+    }
+
     /// [`run_everywhere`] with bcc's optimizer only: the answers the
     /// program checks are those GCC gives when optimizing.
     fn run_optimized(fixture: &str, options: &[&str], expected: &str) {

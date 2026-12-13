@@ -543,6 +543,9 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
         let contents = self.context.string_cache.at(token.contents);
         let spelling = contents.trim_end_matches('\0');
         let imaginary = match spelling.as_bytes() {
+            // An integer's imaginary letter may stand anywhere among its
+            // suffix letters (`1ill`, `1uil`, `2LLj`).
+            | _ if let Some(index) = integer_imaginary(spelling) => index,
             | [.., b'i' | b'I' | b'j' | b'J'] => Some(spelling.len() - 1),
             // Joined to a hexadecimal integer, an `f` suffix would read as a
             // digit; an integer takes no `f` suffix (C99 §6.4.4.1p1).
@@ -2183,6 +2186,43 @@ fn microsoft_suffix(tail: &str) -> Option<(bool, bool)> {
         | "8" | "16" | "32" => Some((unsigned, false)),
         | _ => None,
     }
+}
+
+/// Where the imaginary letter of an integer constant's suffix stands, if
+/// `spelling` is an integer constant whose suffix letters (`u`, `l` and the
+/// imaginary `i` or `j`, in either case) hold one: `Some(None)` when taking
+/// it out would join two `l`s into one suffix (`1lil`), which GCC and Clang
+/// refuse, so that the constant is then read, and refused, as written.
+/// GNU extension: GCC manual, "Complex Numbers" (imaginary integer
+/// constants); the integer suffixes are C99 §6.4.4.1p1, p. 54; PDF p. 66.
+fn integer_imaginary(spelling: &str) -> Option<Option<usize>> {
+    let bytes = spelling.as_bytes();
+    let hexadecimal = bytes.len() > 1 && bytes[0] == b'0' && matches!(bytes[1], b'x' | b'X');
+    let exponent: &[char] = if hexadecimal {
+        &['p', 'P']
+    } else {
+        &['e', 'E']
+    };
+    if spelling.contains('.') || spelling.contains(exponent) {
+        return None;
+    }
+    let suffix = bytes
+        .iter()
+        .rev()
+        .take_while(|&&byte| matches!(byte, b'u' | b'U' | b'l' | b'L' | b'i' | b'I' | b'j' | b'J'))
+        .count();
+    let start = bytes.len() - suffix;
+    let mut letters =
+        (start..bytes.len()).filter(|&i| matches!(bytes[i], b'i' | b'I' | b'j' | b'J'));
+    let index = letters.next()?;
+    if letters.next().is_some() {
+        return Some(None);
+    }
+    let joins = index > start
+        && index + 1 < bytes.len()
+        && matches!(bytes[index - 1], b'l' | b'L')
+        && matches!(bytes[index + 1], b'l' | b'L');
+    Some((!joins).then_some(index))
 }
 
 /// The format and length of a floating constant's `f16` or `F16` suffix,

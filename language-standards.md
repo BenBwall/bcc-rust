@@ -1577,7 +1577,9 @@ does not support literal 'wb' suffixes before C23 [-Wpedantic]`).
 Suffix recognition follows the mode gates for pasted tokens too. GNU binary
 constants before C23 report the C23 origin. GNU imaginary `i`/`j` suffixes keep
 the real component's precision and signedness, in either order with ordinary
-floating suffixes; an integer takes no `f` suffix. Dollar identifiers, including
+floating suffixes; an integer takes no `f` suffix, and its `i` or `j` may stand
+anywhere among its `u` and `l` suffix letters (`1ill`, `1uil`, `2LLj`), but not
+between the two letters of `ll` (`1lil`), as GCC and Clang read them. Dollar identifiers, including
 continuations, report GNU policy diagnostics, except inside a written
 `#include <...>` name; `-fno-dollars-in-identifiers` makes `$` an ordinary
 character outside identifiers, as GCC, Clang and TCC do, and
