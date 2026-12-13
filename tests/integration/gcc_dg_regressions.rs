@@ -1450,6 +1450,43 @@ mod tests {
         assert_eq!(guarded("-fstack-protector-all"), ["word", "buffer", "none"]);
     }
 
+    /// `-fshort-wchar` makes `wchar_t` `unsigned short`, with UTF-16 wide
+    /// literals and the macros GCC and Clang give it (`fshort-wchar`).
+    #[test]
+    fn short_wchar_makes_wide_characters_16_bits() {
+        run_everywhere(
+            "gcc_dg_short_wchar.c",
+            &["-fshort-wchar"],
+            "2 1 65535 1 5\n0061 00e9 d83d de00 0000 \n",
+        );
+        let probe = "__WCHAR_TYPE__ __WCHAR_MAX__ __WCHAR_MIN__ __SIZEOF_WCHAR_T__ \
+                     __WCHAR_WIDTH__ __WCHAR_UNSIGNED__\n";
+        for (identity, expected) in [
+            (
+                "--compiler-identity=gcc",
+                "short unsigned int 0xffff 0 2 16 __WCHAR_UNSIGNED__",
+            ),
+            (
+                "--compiler-identity=clang",
+                "unsigned short 65535 __WCHAR_MIN__ 2 16 1",
+            ),
+        ] {
+            let output = bcc(&[
+                identity,
+                "--target=x86_64-unknown-linux-gnu",
+                "-fshort-wchar",
+                "-E",
+                "--input",
+                probe,
+            ]);
+            assert!(output.status.success(), "{}", text(&output.stderr));
+            assert_eq!(
+                text(&output.stdout).trim_end().lines().last(),
+                Some(expected)
+            );
+        }
+    }
+
     /// Runs the program `fixture` with `options` under the GCC identity on
     /// every back end, expecting exit status 0 and `expected` on stdout.
     fn run_everywhere(fixture: &str, options: &[&str], expected: &str) {

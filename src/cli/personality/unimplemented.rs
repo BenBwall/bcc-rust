@@ -99,7 +99,6 @@ const REFUSED: &[(&str, &str)] = &[
         "-fshort-enums",
         "bcc gives every enumeration the size of int",
     ),
-    ("-fshort-wchar", "wchar_t has the target's width in bcc"),
     (
         "-fno-inline-atomics",
         "bcc expands the atomic builtins inline instead of calling the __atomic_* routines",
@@ -508,7 +507,6 @@ const IGNORED: &[&str] = &[
     "-ftoplevel-reorder",
     "-funit-at-a-time",
     "-fno-short-enums",
-    "-fno-short-wchar",
     "-fsigned-bitfields",
     "-fno-unsigned-bitfields",
     "-freg-struct-return",

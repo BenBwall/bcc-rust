@@ -1200,6 +1200,35 @@ pub(super) fn with_identity_macros<'a>(
             out.push_str(atomics);
         }
     }
+    // `-fshort-wchar` describes its `unsigned short` `wchar_t` as each
+    // compiler does with the option (GCC 14 and Clang 23 `-dM -E`), over
+    // the target's macros; `<stdint.h>` and `<wchar.h>` read them for
+    // `WCHAR_MIN` and `WCHAR_MAX`.
+    if configuration.short_wchar() {
+        out.push_str(concat!(
+            "#undef __WCHAR_TYPE__
+#undef __WCHAR_MAX__
+#undef __WCHAR_MIN__
+",
+            "#undef __WCHAR_WIDTH__
+#undef __SIZEOF_WCHAR_T__
+",
+            "#define __WCHAR_WIDTH__ 16
+#define __SIZEOF_WCHAR_T__ 2
+",
+        ));
+        out.push_str(if identity == CompilerIdentity::Gcc {
+            "#define __WCHAR_TYPE__ short unsigned int
+#define __WCHAR_MAX__ 0xffff
+             #define __WCHAR_MIN__ 0
+"
+        } else {
+            "#define __WCHAR_TYPE__ unsigned short
+#define __WCHAR_MAX__ 65535
+             #define __WCHAR_UNSIGNED__ 1
+"
+        });
+    }
     // GCC and Clang mark an unsigned plain `char`, which `<limits.h>` reads
     // for `CHAR_MIN` and `CHAR_MAX` (C99 §5.2.4.2.1p2, p. 23; PDF p. 35).
     // On the MSVC target Clang also defines `_CHAR_UNSIGNED`, the macro

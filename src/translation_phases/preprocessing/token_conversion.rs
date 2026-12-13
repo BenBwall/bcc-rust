@@ -845,7 +845,7 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
         // literal's element type: C99 §6.4.4.4p9, p. 61; PDF p. 73, with
         // C11's 16-bit `u` literals.
         let max_escape = if (string.starts_with('u') && !string.starts_with("u8"))
-            || (string.starts_with('L') && context.configuration.target().layout().wide_utf16())
+            || (string.starts_with('L') && context.configuration.layout().wide_utf16())
         {
             65535
         } else if wide {
@@ -1873,7 +1873,7 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
                 | LiteralUnit::Character(c) => u32::from(c),
                 | LiteralUnit::Numeric(code) => code,
             });
-            if context.configuration.target().layout().wide_utf16() && value > 65535 {
+            if context.configuration.layout().wide_utf16() && value > 65535 {
                 context.preprocessor_error(PreprocessorError {
                     error_type:     PreprocessorErrorType::WideCharacterOutOfRange,
                     source_vectors: token.source_vectors,

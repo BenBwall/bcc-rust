@@ -1811,7 +1811,7 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
             | ExpressionType::StringLiteral(StringTokenType::String(id)) =>
                 Ok((self.string_bytes(id), align)),
             | ExpressionType::StringLiteral(StringTokenType::WideString(id)) => {
-                let layout = self.target.layout();
+                let layout = self.context.configuration.layout();
                 let character = layout
                     .scalar(layout.wchar_t)
                     .expect("wchar_t has a scalar layout");

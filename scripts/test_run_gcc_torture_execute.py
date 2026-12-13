@@ -36,7 +36,8 @@ class SourceOptionsTests(unittest.TestCase):
     def test_implemented_floating_and_machine_options_are_applied(self):
         flags = ["-fsignaling-nans", "-fexcess-precision=standard", "-fno-signed-zeros",
                  "-mms-bitfields", "-mno-ms-bitfields", "-fstack-protector",
-                 "-fstack-protector-strong", "-fstack-protector-all", "-fno-stack-protector"]
+                 "-fstack-protector-strong", "-fstack-protector-all", "-fno-stack-protector",
+                 "-fshort-wchar", "-fno-short-wchar"]
         self.assertEqual(supported_options(flags), (flags, []))
         self.assertEqual(supported_options(["-fstack-protector-explicit"]),
                          ([], ["-fstack-protector-explicit"]))

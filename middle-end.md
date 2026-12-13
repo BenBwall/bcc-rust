@@ -2285,6 +2285,15 @@ rejects the position-independent ones, as Clang does. As with Clang,
 `-shared` does not imply `-fPIC`: linking executable code into a shared
 library is left to the linker to reject.
 
+`-fshort-wchar` makes `wchar_t` `unsigned short` (`Configuration::layout`,
+which every phase reads `wchar_t` from), with UTF-16 wide literals as on the
+Windows targets and the predefined `__WCHAR_*__` macros GCC 14 and Clang 23
+give it under the option; `-fno-short-wchar` keeps the target's own. As
+GCC's manual warns, the C library's wide functions still take the target's
+`wchar_t`. `-fstack-protector`, `-fstack-protector-strong` and
+`-fstack-protector-all` guard frames on the LLVM and native back ends (see
+"Stack protector" below); `-fstack-protector-explicit` is not implemented.
+
 ## Testing
 
 - IR golden tests: C source → IR text, and IR text → pass → IR text.

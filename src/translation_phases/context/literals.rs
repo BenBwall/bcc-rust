@@ -55,7 +55,7 @@ impl Context<'_> {
     /// Original source units remain available for diagnostics and inspection.
     /// C99: implementation-defined encoding §6.4.5p5, pp. 62-63; PDF pp. 74-75.
     pub(crate) fn wide_literal_units(&self, id: LiteralId) -> impl Iterator<Item = u32> + '_ {
-        let encoding = if self.configuration.target().layout().wide_utf16() {
+        let encoding = if self.configuration.layout().wide_utf16() {
             LiteralEncoding::Utf16
         } else {
             LiteralEncoding::Utf32
