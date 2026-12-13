@@ -78,20 +78,157 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if found.is_none() && self.attributes.discard.functions.is_empty() {
             return;
         }
+        // A function that returns nothing has nothing to discard: both
+        // compilers ignore the attribute with a warning.
+        if found.is_some()
+            && let TypeKind::Function { result, .. } =
+                self.types.nodes[self.bindings[binding].ty.index]
+            && self.types.nodes[result.index] == TypeKind::Scalar(super::super::types::Scalar::Void)
+        {
+            self.void_discard(binding, specifiers, declarator);
+            return;
+        }
         let declared = self.bindings[binding].name.source_vectors;
         let entity = self.entity_of(binding).0;
+        // Clang's marks are each declaration's, as `availability.rs` keeps
+        // them: a block's own declaration marks nothing outside it.
+        if self.context.configuration.compiler_identity()
+            != crate::configuration::CompilerIdentity::Gcc
+        {
+            let scope = self.bindings[binding].scope;
+            let state = &mut self.attributes.discard;
+            let inherited = match state.latest.get(&entity) {
+                | Some(&(latest_scope, marks)) if latest_scope == scope => Some(marks),
+                | _ => state.file_scope.get(&entity).copied(),
+            };
+            let mut marks = match (inherited, found) {
+                | (None, None) => return,
+                | (inherited, _) => inherited.unwrap_or_default(),
+            };
+            match found {
+                | Some(found) => marks.merge(found, declared, defines),
+                | None => marks.redeclare(declared, defines),
+            }
+            _ = state.functions.insert(entity, marks);
+            _ = state.declarations.insert(binding, marks);
+            _ = state.latest.insert(entity, (scope, marks));
+            if scope == 0 {
+                _ = state.file_scope.insert(entity, marks);
+            }
+            return;
+        }
         match found {
-            | Some(found) => self
-                .attributes
-                .discard
-                .functions
-                .entry(entity)
-                .or_default()
-                .merge(found, declared, defines),
+            | Some(found) => {
+                // GCC keeps an earlier definition's place (`merge_decls`).
+                let earlier = if self.attributes.discard.functions.contains_key(&entity) {
+                    None
+                } else {
+                    self.earlier_definition(binding)
+                };
+                let marks = self.attributes.discard.functions.entry(entity).or_default();
+                if let Some(definition) = earlier {
+                    marks.redeclare(definition, true);
+                }
+                marks.merge(found, declared, defines);
+            },
             | None =>
                 if let Some(marks) = self.attributes.discard.functions.get_mut(&entity) {
                     marks.redeclare(declared, defines);
                 },
+        }
+    }
+
+    /// Reports each `nodiscard` and `warn_unused_result` on function
+    /// `binding`, which returns `void`: Clang's at the attribute
+    /// (`-Wignored-attributes`), GCC's at the name for `nodiscard`
+    /// (`handle_nodiscard_attribute`) and at its `input_location` for
+    /// `warn_unused_result` (`-Wattributes`).
+    fn void_discard(
+        &mut self,
+        binding: usize,
+        specifiers: Option<&'tu SpecifierExtension<'tu>>,
+        declarator: Option<Declarator<'tu>>,
+    ) {
+        let gcc = self.context.configuration.compiler_identity()
+            == crate::configuration::CompilerIdentity::Gcc;
+        let name = self.bindings[binding].name;
+        for list in self.entity_attribute_lists(specifiers, declarator) {
+            for attribute in self.written_attributes(list) {
+                if !matches!(attribute.name, "nodiscard" | "warn_unused_result")
+                    || list.recovered
+                    || super::catalog::rule(
+                        list.syntax,
+                        attribute.namespace,
+                        attribute.name,
+                        self.context.configuration,
+                    )
+                    .is_none()
+                {
+                    continue;
+                }
+                let (group, site, text) = if gcc {
+                    if attribute.name == "nodiscard" {
+                        let spelled = self.context.string_cache.at(name.name);
+                        (
+                            DiagnosticGroup::GccAttributes,
+                            name.source_vectors,
+                            crate::diagnostics::format_in!(
+                                self.scratch,
+                                "'nodiscard' attribute applied to '{spelled}' with void return \
+                                 type"
+                            ),
+                        )
+                    } else {
+                        (
+                            DiagnosticGroup::GccAttributes,
+                            self.context.first_token_on_line(attribute.source),
+                            "'warn_unused_result' attribute ignored",
+                        )
+                    }
+                } else {
+                    let scoped = attribute
+                        .namespace
+                        .filter(|_| list.syntax == AttributeSyntax::Standard);
+                    let site = scoped
+                        .and_then(|_| {
+                            list.tokens[..attribute.index.min(list.tokens.len())]
+                                .iter()
+                                .rev()
+                                .find(|token| {
+                                    !matches!(
+                                        self.context.string_cache.at(token.contents),
+                                        ":" | "::"
+                                    )
+                                })
+                        })
+                        .map_or(attribute.source, |token| token.source_vectors);
+                    let spelling = match scoped {
+                        | Some(namespace) => crate::diagnostics::format_in!(
+                            self.scratch,
+                            "{namespace}::{}",
+                            attribute.name
+                        ),
+                        | None => attribute.name,
+                    };
+                    (
+                        DiagnosticGroup::IgnoredAttributes,
+                        site,
+                        crate::diagnostics::format_in!(
+                            self.scratch,
+                            "attribute '{spelling}' cannot be applied to functions without return \
+                             value"
+                        ),
+                    )
+                };
+                let text = self.context.string_cache.intern(text);
+                self.group_diagnostic(
+                    group,
+                    SemanticErrorKind::IgnoredDiscard(group),
+                    site,
+                    Some(text),
+                    None,
+                );
+            }
         }
     }
 
@@ -107,6 +244,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             let marks = self.attributes.discard.tags.entry(tag).or_default();
             marks.merge(found, SourceVectors::default(), false);
         }
+    }
+
+    /// Whether any function or tag is marked yet: until one is, no discarded
+    /// value has anything to say.
+    pub(in crate::translation_phases::semantic_analysis) fn discard_marks(&self) -> bool {
+        !(self.attributes.discard.functions.is_empty() && self.attributes.discard.tags.is_empty())
     }
 
     /// Whether Clang warns about discarding the call `e`, whatever else
@@ -379,6 +522,33 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     extent = None;
                     e = right_expression;
                 },
+                // The operand a `_Generic` selects keeps its place; the one
+                // `__builtin_choose_expr` chooses takes the builtin's range.
+                | E::Generic(_) => {
+                    e = self.expression_info(inner).selected_expression?;
+                    locus = None;
+                    extent = None;
+                },
+                | E::Builtin(builtin)
+                    if builtin.keyword
+                        == crate::translation_phases::preprocessing::KeywordTokenType::BuiltinChooseExpr =>
+                {
+                    e = self.expression_info(inner).selected_expression?;
+                    locus = None;
+                    extent = Some(inner.source_vectors);
+                },
+                // Folding keeps the arm a constant condition selects, at the
+                // conditional's place (`c_fully_fold`).
+                | E::Conditional(conditional) => {
+                    let condition = self.expression_info(conditional.condition_expression);
+                    let value = condition.integer.filter(|_| condition.ice)?;
+                    locus = locus.or_else(|| self.gcc_location(inner));
+                    e = if value.is_zero() {
+                        conditional.else_expression
+                    } else {
+                        conditional.then_expression
+                    };
+                },
                 | E::StatementExpression(block) => {
                     let StatementType::Compound { items } = block.kind else {
                         return None;
@@ -516,20 +686,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         };
         if let Some(binding) = declared
             && self.bindings[binding].kind == super::super::BindingKind::Function
-        {
-            let entity = self
-                .correspondence
-                .known_entity(binding, self.bindings[binding])
-                .0;
-            if let Some(mark) = self
+            && let Some(mark) = self
                 .attributes
                 .discard
-                .functions
-                .get(&entity)
+                .declarations
+                .get(&binding)
                 .and_then(|marks| marks.clang)
-            {
-                return Some((mark, None));
-            }
+        {
+            return Some((mark, None));
         }
         let ty = self
             .types
@@ -549,7 +713,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         specifiers: Option<&'tu SpecifierExtension<'tu>>,
         declarator: Option<Declarator<'tu>>,
     ) -> Option<Marks> {
-        if specifiers.is_none() && declarator.is_none_or(|d| !super::written_on(None, d)) {
+        if (specifiers.is_none() && declarator.is_none_or(|d| !super::written_on(None, d)))
+            || !self.mentions_attribute(
+                specifiers,
+                declarator,
+                &["nodiscard", "warn_unused_result"],
+            )
+        {
             return None;
         }
         let mut marks = Marks::default();
@@ -558,6 +728,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             for attribute in self.written_attributes(list) {
                 if !matches!(attribute.name, "nodiscard" | "warn_unused_result")
                     || list.recovered
+                    || self.attribute_ignored(list, attribute.index)
                     || super::catalog::rule(
                         list.syntax,
                         attribute.namespace,
@@ -680,15 +851,22 @@ struct ClangMark {
 /// The attributes recorded so far.
 pub(in crate::translation_phases::semantic_analysis) struct DiscardState<'s> {
     /// By entity ([`super::super::facts::EntityId`]).
-    functions: ArenaMap<'s, usize, Marks>,
-    tags:      ArenaMap<'s, usize, Marks>,
+    functions:    ArenaMap<'s, usize, Marks>,
+    /// Clang's, by declaration, as `availability.rs` keeps them.
+    declarations: ArenaMap<'s, usize, Marks>,
+    latest:       ArenaMap<'s, usize, (usize, Marks)>,
+    file_scope:   ArenaMap<'s, usize, Marks>,
+    tags:         ArenaMap<'s, usize, Marks>,
 }
 
 impl<'s> DiscardState<'s> {
     pub(in crate::translation_phases::semantic_analysis) fn new(scratch: &'s Bump) -> Self {
         Self {
-            functions: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            tags:      ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            functions:    ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            declarations: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            latest:       ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            file_scope:   ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            tags:         ArenaMap::with_hasher_in(FxBuildHasher, scratch),
         }
     }
 }

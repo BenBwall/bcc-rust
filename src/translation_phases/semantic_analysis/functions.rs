@@ -193,12 +193,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
         // GCC reports a definition's specifiers whatever it says
         // (`start_function`); Clang's context holds what the definition says.
-        self.report_specifier_availability(
-            f.declaration_specifiers.type_specifiers,
-            f.declarator.source_vectors,
-            super::attributes::AvailabilityLevel::None,
-            super::attributes::AvailabilityLevel::None,
-        );
+        if self.attributes.availability.marked {
+            self.report_specifier_availability(
+                f.declaration_specifiers.type_specifiers,
+                f.declarator.source_vectors,
+                super::attributes::AvailabilityLevel::None,
+                super::attributes::AvailabilityLevel::None,
+            );
+        }
         let ty = binding.map_or_else(|| self.types.unknown(), |i| self.bindings[i].ty);
         let derivation = function_derivation(f.declarator, self.scratch);
         if derivation.is_none()
@@ -2603,6 +2605,27 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             outer_elided: self.functions.elided,
             arm,
         }));
+    }
+
+    /// Whether an operand is never evaluated at all (`sizeof`, `typeof`, a
+    /// `_Generic`'s controlling operand), as Clang's `isUnevaluatedContext`
+    /// asks, which does not count an operand only skipped at run time.
+    pub(super) fn in_unevaluated_operand(&self) -> bool {
+        if self.functions.sizeof.is_some() || self.unevaluated_operands > 0 {
+            return true;
+        }
+        let mut next = self.functions.reference_context;
+        while let Some(index) = next {
+            let context = self.functions.reference_contexts[index];
+            if matches!(
+                context.kind,
+                ReferenceContextKind::Typeof(_) | ReferenceContextKind::Unevaluated
+            ) {
+                return true;
+            }
+            next = context.parent;
+        }
+        false
     }
 
     /// Whether the expression being analyzed is an operand the program does

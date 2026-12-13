@@ -1025,6 +1025,9 @@ pub(crate) enum SemanticErrorKind {
     /// analysis puts together (`attributes/discard.rs`).
     /// C23: §6.7.13.3p4, p. 144; PDF p. 157.
     DiscardedResult(crate::configuration::DiagnosticGroup),
+    /// A `nodiscard` or `warn_unused_result` on a function that returns
+    /// nothing, ignored, in the group and words of the compiler.
+    IgnoredDiscard(crate::configuration::DiagnosticGroup),
     /// Clang extension: overload candidates require viable conversions and
     /// satisfied `enable_if` predicates.
     /// <https://clang.llvm.org/docs/AttributeReference.html#overloadable>
@@ -1342,7 +1345,9 @@ impl SemanticErrorKind {
             | Self::ImmediateOutOfRange { .. } => Some(DiagnosticGroup::ArgumentOutsideRange),
             | Self::ConstantConversion(_) => Some(DiagnosticGroup::ConstantConversion),
             | Self::FloatOverflow(_) => Some(DiagnosticGroup::Overflow),
-            | Self::ExceptionalConstant(group, _) | Self::DiscardedResult(group) => Some(group),
+            | Self::ExceptionalConstant(group, _)
+            | Self::DiscardedResult(group)
+            | Self::IgnoredDiscard(group) => Some(group),
             | Self::PedanticOverflow => Some(DiagnosticGroup::PedanticOverflow),
             | Self::LiteralConversion(_) => Some(DiagnosticGroup::LiteralConversion),
             | Self::ExcessString | Self::ExcessElements(_) =>
@@ -1424,7 +1429,8 @@ impl SemanticErrorKind {
             | Self::NoViableOverload => "no viable overload",
             | Self::AmbiguousOverload => "ambiguous overload",
             | Self::UnknownAttribute => "unknown attribute",
-            | Self::IgnoredAttribute | Self::TargetAttribute(_) => "attribute ignored here",
+            | Self::IgnoredAttribute | Self::TargetAttribute(_) | Self::IgnoredDiscard(_) =>
+                "attribute ignored here",
             | Self::IgnoredConvention => "convention ignored on this target",
             | Self::AttributeArguments => "invalid attribute arguments",
             | Self::AttributeRequiresConstant => "priority is not an integer constant",
@@ -1730,6 +1736,7 @@ impl SemanticErrorKind {
             | Self::Deprecated
             | Self::Unavailable
             | Self::DiscardedResult(_)
+            | Self::IgnoredDiscard(_)
             | Self::NoViableOverload
             | Self::AmbiguousOverload
             | Self::UnknownAttribute
@@ -1913,6 +1920,7 @@ impl SemanticErrorKind {
                     | crate::configuration::DiagnosticGroup::SwitchBool
                     | crate::configuration::DiagnosticGroup::KnrPromotedParameter
                     | crate::configuration::DiagnosticGroup::DeprecatedNonPrototype
+                    | crate::configuration::DiagnosticGroup::Deprecated
                     | crate::configuration::DiagnosticGroup::DeprecatedDeclarations
                     | crate::configuration::DiagnosticGroup::UnusedResult
                     | crate::configuration::DiagnosticGroup::CallArgumentCount
@@ -3332,6 +3340,10 @@ impl SemanticErrorKind {
                 "C23 §6.7.13.3p4: an implementation should diagnose a discarded call to a \
                  nodiscard function or type",
             ),
+            | Self::IgnoredDiscard(_) => (
+                "nodiscard on a function returning void",
+                "a function that returns nothing has no result to discard",
+            ),
             | Self::NoViableOverload => (
                 "no matching function for call",
                 "Clang overloadable/enable_if: a candidate needs viable argument conversions and \
@@ -3609,9 +3621,13 @@ impl SemanticErrorKind {
             | Self::FallthroughPlacement
             | Self::SwitchCases(_)
             | Self::DeprecatedNonPrototype
-            // `DoEmitAvailabilityWarning` names the use's place alone.
+            // `DoEmitAvailabilityWarning` names the use's place alone, as
+            // the attribute handlers name the attribute's.
             | Self::Deprecated
             | Self::Unavailable
+            | Self::IgnoredDiscard(_)
+            // `checkNewAttributesAfterDef` names the attribute's place.
+            | Self::AttributeAfterDefinition
             | Self::JumpIntoSehBlock
             | Self::SwitchIntoSehBlock
             | Self::IndirectJumpSehBlock
@@ -4200,6 +4216,7 @@ impl ToDiagnostic for SemanticError {
                 | SemanticErrorKind::Deprecated
                 | SemanticErrorKind::Unavailable
                 | SemanticErrorKind::DiscardedResult(_)
+                | SemanticErrorKind::IgnoredDiscard(_)
                 | SemanticErrorKind::ClearPaddingOperand
                 | SemanticErrorKind::NamedJump(_)
         ) {
@@ -4490,6 +4507,7 @@ impl ToDiagnostic for SemanticError {
             SemanticErrorKind::Deprecated
                 | SemanticErrorKind::Unavailable
                 | SemanticErrorKind::DiscardedResult(_)
+                | SemanticErrorKind::AttributeAfterDefinition
                 | SemanticErrorKind::JumpIntoSehBlock
                 | SemanticErrorKind::SwitchIntoSehBlock
                 | SemanticErrorKind::IndirectJumpSehBlock

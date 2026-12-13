@@ -274,8 +274,10 @@ impl Analyzer<'_, '_, '_> {
         name: Option<StringCacheId>,
         settings_at: SourceVectors,
     ) {
+        // `-Wsystem-headers` asks for them there too.
         if self.context.configuration.compiler_identity()
             != crate::configuration::CompilerIdentity::Gcc
+            || self.context.configuration.system_header_warnings()
             || !self.context.spelled_in_system_header(source_vectors)
         {
             self.group_diagnostic_read_at(group, kind, source_vectors, name, None, settings_at);

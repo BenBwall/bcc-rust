@@ -485,15 +485,20 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 // Clang reads the uses in the specifiers against the first
                 // declarator's declaration, and each declarator's own
                 // against its own.
-                let level = self.declaration_availability_level(
-                    d.declaration_specifiers.extensions,
-                    d.init_declarators.first().map(|init| init.declarator),
-                );
-                self.work
-                    .push(Work::Availability(attributes::AvailabilityWork::Leave));
+                let marked = self.declaration_availability_context(d);
+                if marked {
+                    self.work
+                        .push(Work::Availability(attributes::AvailabilityWork::Leave));
+                }
                 self.work
                     .push(Work::DeclarationBase(d, self.types.runtime_bounds.len()));
-                self.availability_work(attributes::AvailabilityWork::Enter(level));
+                if marked {
+                    let level = self.declaration_availability_level(
+                        d.declaration_specifiers.extensions,
+                        d.init_declarators.first().map(|init| init.declarator),
+                    );
+                    self.availability_work(attributes::AvailabilityWork::Enter(level));
+                }
                 if d.init_declarators.is_empty() {
                     self.bare_enum_declaration(d.declaration_specifiers);
                 }
@@ -556,14 +561,16 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         base,
                         init.initializer.is_some(),
                     ));
-                    let level = self.declaration_availability_level(
-                        d.declaration_specifiers.extensions,
-                        Some(init.declarator),
-                    );
-                    self.work
-                        .push(Work::Availability(attributes::AvailabilityWork::Replace(
-                            level,
-                        )));
+                    if self.availability_entered(d) {
+                        let level = self.declaration_availability_level(
+                            d.declaration_specifiers.extensions,
+                            Some(init.declarator),
+                        );
+                        self.work
+                            .push(Work::Availability(attributes::AvailabilityWork::Replace(
+                                level,
+                            )));
+                    }
                 }
             },
             | Work::DeclarationDeclarator(d, spec, base, initialized) => {
@@ -654,7 +661,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     self.declaration_attributes(subject, s.extensions, Some(d));
                     self.declaration_dll(subject, s, initialized);
                 }
-                self.declarator_specifier_availability(s, d);
+                if self.attributes.availability.marked {
+                    self.declarator_specifier_availability(s, d);
+                }
             },
             | Work::DeclarationEnd(declarator) => self.open_cleanup(declarator),
             | Work::Availability(work) => self.availability_work(work),
@@ -677,11 +686,16 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     f.declaration_specifiers.extensions,
                     Some(f.declarator),
                 );
-                self.work
-                    .push(Work::Availability(attributes::AvailabilityWork::Leave));
+                let marked = level != attributes::AvailabilityLevel::None;
+                if marked {
+                    self.work
+                        .push(Work::Availability(attributes::AvailabilityWork::Leave));
+                }
                 self.work
                     .push(Work::FunctionBase(f, self.types.runtime_bounds.len()));
-                self.availability_work(attributes::AvailabilityWork::Enter(level));
+                if marked {
+                    self.availability_work(attributes::AvailabilityWork::Enter(level));
+                }
                 _ = self.misplaced_inference(
                     f.declaration_specifiers.type_specifiers,
                     inference::InferenceFault::FunctionDeclarator,
@@ -757,8 +771,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             | Work::Unevaluated(enter) =>
                 if enter {
                     self.inhibited_evaluations += 1;
+                    self.unevaluated_operands += 1;
                 } else {
                     self.inhibited_evaluations -= 1;
+                    self.unevaluated_operands -= 1;
                 },
             | Work::TranslationNans(enter) =>
                 if enter {
@@ -1122,12 +1138,14 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 }
             },
             | Work::TypeNameDone(name, bound_start, member_start) => {
-                self.report_specifier_availability(
-                    name.declaration_specifiers.type_specifiers,
-                    name.source_vectors,
-                    attributes::AvailabilityLevel::None,
-                    attributes::AvailabilityLevel::None,
-                );
+                if self.attributes.availability.marked {
+                    self.report_specifier_availability(
+                        name.declaration_specifiers.type_specifiers,
+                        name.source_vectors,
+                        attributes::AvailabilityLevel::None,
+                        attributes::AvailabilityLevel::None,
+                    );
+                }
                 if let Some(&ty) = self.values.last() {
                     if self.context.configuration.target() == crate::target::Target::WindowsMsvc {
                         let written = self
@@ -1540,12 +1558,14 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     p.declaration_specifiers.extensions,
                     p.declarator,
                 );
-                self.report_specifier_availability(
-                    p.declaration_specifiers.type_specifiers,
-                    p.source_vectors,
-                    attributes::AvailabilityLevel::None,
-                    attributes::AvailabilityLevel::None,
-                );
+                if self.attributes.availability.marked {
+                    self.report_specifier_availability(
+                        p.declaration_specifiers.type_specifiers,
+                        p.source_vectors,
+                        attributes::AvailabilityLevel::None,
+                        attributes::AvailabilityLevel::None,
+                    );
+                }
                 // An unnamed parameter's type is known only here.
                 let nonnull = self
                     .attributes
@@ -1743,15 +1763,17 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 // A member's own specifiers mark it too.
                 self.attributes.availability.specifiers_start = member.source_vectors;
                 self.member_specifier_availability(named, member.extensions);
-                let own = self
-                    .written_level(member.extensions, d.declarator, false)
-                    .max(self.written_level(d.attributes, None, false));
-                self.report_specifier_availability(
-                    member.type_specifiers,
-                    d.source_vectors,
-                    own,
-                    attributes::AvailabilityLevel::None,
-                );
+                if self.attributes.availability.marked {
+                    let own = self
+                        .written_level(member.extensions, d.declarator, false)
+                        .max(self.written_level(d.attributes, None, false));
+                    self.report_specifier_availability(
+                        member.type_specifiers,
+                        d.source_vectors,
+                        own,
+                        attributes::AvailabilityLevel::None,
+                    );
+                }
                 let explicit_alignment = if self.semantic_errors == errors_before {
                     self.explicit_member_alignment(member.extensions, d.attributes, d.declarator)
                 } else {
@@ -2371,6 +2393,9 @@ struct Analyzer<'a, 'tu, 's> {
     /// C99: §6.5.3.4 paragraph 2, p. 80; PDF p. 92; §6.5.13-§6.5.15,
     /// pp. 89-91; PDF pp. 101-103.
     inhibited_evaluations:    u32,
+    /// How many enclosing operands are never evaluated at all, which
+    /// [`Self::inhibited_evaluations`] counts with those skipped at run time.
+    unevaluated_operands:     u32,
     /// How many enclosing `__extension__` operators silence `-pedantic`, as
     /// GCC's `disable_extension_diagnostics` and Clang's
     /// `ExtensionRAIIObject` do for the operand.

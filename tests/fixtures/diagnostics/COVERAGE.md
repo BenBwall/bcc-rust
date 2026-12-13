@@ -29,6 +29,20 @@ Clang 23.1.5 byte for byte (checked 2026-12-12). `sema-switch-gcc` gains
 GCC's `-Wswitch-bool` on line 20, which GCC reports without quoting the
 source again after its `-Wswitch-default` there; bcc still reports
 `-Wswitch-default` at its place, before the `case`, so it quotes it.
+The review round of 2026-12-13 added `sema-availability-scopes-*` (a block's
+own declaration, a later file-scope declaration, a marked enumeration's
+body and enumerators, a marked record's bit-field width),
+`sema-availability-late-clang` (attributes after the definition, Clang's
+placement warning with its points), `sema-availability-arguments-*` (a
+message that is not a string, a tab and `café` in one),
+`sema-attribute-parents*` (`-Wunused`, `-Wall` and `-Wdeprecated` in pragmas
+and options, `-Werror` and `-Wno-error=` of the parents),
+`sema-nodiscard-select-*` (selections, a constant condition, commas where
+nothing or only something runs, `void` functions) and
+`sema-switch-bool-forms-*` and `sema-switch-bool-hardbool-gcc` (casts,
+`__extension__`, selections, logical operators GCC does not fold, wide `case`
+values under `-Wno-overflow`, hardbool), each matching its compiler byte for
+byte.
 
 `-Wimplicit-fallthrough` (2026-12-07): a `case` or `default` label the code
 before it can fall into, as each compiler finds it. `sema-fallthrough-gcc` and

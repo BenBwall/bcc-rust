@@ -195,28 +195,6 @@ impl<'tu> CorrespondenceBuilder<'tu> {
         }
     }
 
-    /// [`Self::entity`] without recording one: a linked name no declaration
-    /// has made an entity of yet is its own.
-    pub(in crate::translation_phases::semantic_analysis) fn known_entity(
-        &self,
-        index: usize,
-        binding: Binding,
-    ) -> EntityId {
-        if binding.linkage == Linkage::None {
-            return EntityId(index);
-        }
-        self.entities
-            .get(
-                &self
-                    .identities
-                    .get(&index)
-                    .copied()
-                    .unwrap_or(binding.name.name),
-            )
-            .copied()
-            .unwrap_or(EntityId(index))
-    }
-
     pub(in crate::translation_phases::semantic_analysis) fn declaration(
         &mut self,
         mut syntax: Declarator<'tu>,

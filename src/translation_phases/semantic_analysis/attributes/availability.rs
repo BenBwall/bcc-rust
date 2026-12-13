@@ -92,7 +92,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         name: crate::translation_phases::parsing::syntax::Identifier,
     ) {
         // A name no declaration marked costs one lookup of the name.
-        if !self.attributes.availability.names.contains(&name.name) {
+        if self.attributes.availability.names.is_empty()
+            || !self.attributes.availability.names.contains(&name.name)
+        {
             return;
         }
         // Clang's overloads report an unavailable candidate once chosen.
@@ -103,10 +105,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         {
             return;
         }
-        let entity = self.entity_of(binding).0;
-        let Some(&marks) = self.attributes.availability.entities.get(&entity) else {
+        let Some(marks) = self.binding_marks(binding) else {
             return;
         };
+        if self.availability_silenced(marks, name.source_vectors) {
+            return;
+        }
         let site = if self.gcc_rules() {
             // The lexer has read the token after the name, which the parser
             // looks at to tell a call (`c_parser_postfix_expression`).
@@ -145,11 +149,48 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         else {
             return;
         };
+        if self.availability_silenced(marks, member.source_vectors) {
+            return;
+        }
         let site = if self.gcc_rules() {
             self.gcc_use_location(member.source_vectors)
         } else {
             member.source_vectors
         };
+        self.report_availability(
+            marks,
+            member.name,
+            site,
+            None,
+            member.source_vectors,
+            member.source_vectors,
+        );
+    }
+
+    /// GCC's report of a member `__builtin_offsetof` names, at its
+    /// `input_location` (the type's tag name, when it has one); Clang
+    /// reports none.
+    /// GNU extension: GCC manual, "Offsetof".
+    pub(in crate::translation_phases::semantic_analysis) fn check_offsetof_availability(
+        &mut self,
+        tag: usize,
+        member: crate::translation_phases::parsing::syntax::Identifier,
+    ) {
+        if !self.gcc_rules() {
+            return;
+        }
+        let Some(&marks) = self
+            .attributes
+            .availability
+            .members
+            .get(&(tag, member.name))
+        else {
+            return;
+        };
+        if self.availability_silenced(marks, member.source_vectors) {
+            return;
+        }
+        let site = self.gcc_use_location(member.source_vectors);
         self.report_availability(
             marks,
             member.name,
@@ -168,11 +209,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         binding: usize,
         name: crate::translation_phases::parsing::syntax::Identifier,
     ) {
-        if !self.attributes.availability.names.contains(&name.name) {
+        if self.attributes.availability.names.is_empty()
+            || !self.attributes.availability.names.contains(&name.name)
+        {
             return;
         }
-        let entity = self.entity_of(binding).0;
-        if let Some(&marks) = self.attributes.availability.entities.get(&entity) {
+        if let Some(marks) = self.binding_marks(binding) {
             _ = self.attributes.availability.specifiers.insert(
                 name.source_vectors,
                 SpecifierUse {
@@ -203,6 +245,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         if let Some(found) =
             self.tag_written(|analyzer| analyzer.written_availability(attributes, None))
         {
+            self.attributes.availability.marked = true;
             let marks = self.attributes.availability.tags.entry(tag).or_default();
             marks.merge(found, name.source_vectors, define);
             marks.tag = true;
@@ -242,15 +285,32 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     return;
                 }
                 let entity = self.entity_of(binding).0;
+                if !self.gcc_rules() {
+                    self.clang_declaration_marks(binding, entity, found, defines);
+                    return;
+                }
                 match found {
                     | Some(found) => {
                         _ = self.attributes.availability.names.insert(name.name);
-                        self.attributes
+                        self.attributes.availability.marked = true;
+                        // GCC keeps an earlier definition's place
+                        // (`merge_decls`).
+                        let earlier = if self.attributes.availability.entities.contains_key(&entity)
+                        {
+                            None
+                        } else {
+                            self.earlier_definition(binding)
+                        };
+                        let marks = self
+                            .attributes
                             .availability
                             .entities
                             .entry(entity)
-                            .or_default()
-                            .merge(found, name.source_vectors, defines);
+                            .or_default();
+                        if let Some(definition) = earlier {
+                            marks.redeclare(definition, true);
+                        }
+                        marks.merge(found, name.source_vectors, defines);
                     },
                     | None =>
                         if let Some(marks) = self.attributes.availability.entities.get_mut(&entity)
@@ -261,6 +321,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             },
             | super::Subject::Member(Some((tag, name, _))) =>
                 if let Some(found) = found {
+                    self.attributes.availability.marked = true;
                     self.attributes
                         .availability
                         .members
@@ -285,6 +346,13 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 .attributes
                 .availability
                 .entities
+                .insert(parameter, marks);
+        }
+        if let Some(&marks) = self.attributes.availability.declarations.get(&prototype) {
+            _ = self
+                .attributes
+                .availability
+                .declarations
                 .insert(parameter, marks);
         }
     }
@@ -321,20 +389,132 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     pub(in crate::translation_phases::semantic_analysis) fn enumerator_availability(
         &mut self,
         binding: usize,
+        tag: usize,
         attributes: Option<&'tu SpecifierExtension<'tu>>,
     ) {
-        if let Some(found) =
-            self.tag_written(|analyzer| analyzer.written_availability(attributes, None))
-        {
-            let name = self.bindings[binding].name;
-            _ = self.attributes.availability.names.insert(name.name);
+        let name = self.bindings[binding].name;
+        let found = self.tag_written(|analyzer| analyzer.written_availability(attributes, None));
+        let marks = match found {
+            | Some(found) => {
+                let mut marks = Marks::default();
+                marks.merge(found, name.source_vectors, true);
+                marks
+            },
+            // Clang's enumerator takes its enumeration's attributes, and its
+            // note names the enumeration (`getAvailability` of the
+            // `EnumConstantDecl` asks its context).
+            | None if !self.gcc_rules() => {
+                let Some(&enumeration) = self.attributes.availability.tags.get(&tag) else {
+                    return;
+                };
+                let mut marks = enumeration;
+                marks.owner = self.types.tags[tag].name;
+                marks.tag = false;
+                marks
+            },
+            | None => return,
+        };
+        _ = self.attributes.availability.names.insert(name.name);
+        self.attributes.availability.marked = true;
+        _ = self.attributes.availability.entities.insert(binding, marks);
+        _ = self
+            .attributes
+            .availability
+            .declarations
+            .insert(binding, marks);
+    }
+
+    /// A declaration's marks under Clang's rules: those it writes over
+    /// those of the declaration it redeclares, which is the latest of the
+    /// entity in the same scope, or else the latest at file scope; a
+    /// block's own declaration marks nothing outside it.
+    fn clang_declaration_marks(
+        &mut self,
+        binding: usize,
+        entity: usize,
+        found: Option<Marks>,
+        defines: bool,
+    ) {
+        let scope = self.bindings[binding].scope;
+        let state = &mut self.attributes.availability;
+        let inherited = match state.latest.get(&entity) {
+            | Some(&(latest_scope, marks)) if latest_scope == scope => Some(marks),
+            | _ => state.file_scope.get(&entity).copied(),
+        };
+        let declared = self.bindings[binding].name;
+        let marks = match (inherited, found) {
+            | (None, None) => return,
+            | (inherited, found) => {
+                let mut marks = inherited.unwrap_or_default();
+                match found {
+                    | Some(found) => {
+                        _ = state.names.insert(declared.name);
+                        state.marked = true;
+                        marks.merge(found, declared.source_vectors, defines);
+                    },
+                    | None => marks.redeclare(declared.source_vectors, defines),
+                }
+                marks
+            },
+        };
+        _ = state.declarations.insert(binding, marks);
+        _ = state.latest.insert(entity, (scope, marks));
+        if scope == 0 {
+            _ = state.file_scope.insert(entity, marks);
+        }
+    }
+
+    /// The marks of the declaration `binding` names: the declaration's own
+    /// under Clang's rules, and its entity's under GCC's, which merges every
+    /// declaration (`merge_decls`).
+    fn binding_marks(&mut self, binding: usize) -> Option<Marks> {
+        if self.gcc_rules() {
+            let entity = self.entity_of(binding).0;
+            self.attributes.availability.entities.get(&entity).copied()
+        } else {
             self.attributes
                 .availability
-                .entities
-                .entry(binding)
-                .or_default()
-                .merge(found, name.source_vectors, true);
+                .declarations
+                .get(&binding)
+                .copied()
         }
+    }
+
+    /// Whether a use of what `marks` mark would say nothing at `site`: only
+    /// a deprecation, with its warning off there.
+    fn availability_silenced(&self, marks: Marks, site: SourceVectors) -> bool {
+        marks.unavailable.is_none()
+            && self
+                .context
+                .group_severity(DiagnosticGroup::DeprecatedDeclarations, site)
+                .is_none()
+    }
+
+    /// Records that Clang ignored the attribute at `index` of `specifier`.
+    pub(super) fn availability_ignored(
+        &mut self,
+        specifier: &crate::translation_phases::parsing::AttributeSpecifier<'_>,
+        index: usize,
+    ) {
+        _ = self
+            .attributes
+            .availability
+            .ignored
+            .insert((std::ptr::from_ref(specifier).addr(), index));
+    }
+
+    /// Whether Clang ignored the attribute at `index` of `specifier`.
+    pub(super) fn attribute_ignored(
+        &self,
+        specifier: &crate::translation_phases::parsing::AttributeSpecifier<'_>,
+        index: usize,
+    ) -> bool {
+        !self.attributes.availability.ignored.is_empty()
+            && self
+                .attributes
+                .availability
+                .ignored
+                .contains(&(std::ptr::from_ref(specifier).addr(), index))
     }
 
     /// Reports the typedef or tag that `specifiers` name, if marked, for a
@@ -466,7 +646,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         declarator: Option<Declarator<'tu>>,
         gcc: bool,
     ) -> Level {
-        if specifiers.is_none() && declarator.is_none_or(|d| !super::written_on(None, d)) {
+        if (specifiers.is_none() && declarator.is_none_or(|d| !super::written_on(None, d)))
+            || !self.mentions_attribute(specifiers, declarator, &["deprecated", "unavailable"])
+        {
             return Level::None;
         }
         let lists = if gcc {
@@ -514,6 +696,96 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         let result = read(self);
         self.attributes.availability.specifiers_start = start;
         result
+    }
+
+    /// Whether a declaration's attribute lists name any attribute in
+    /// `names` at all: a scan of their tokens without allocating, which
+    /// spares every other declaration the work of reading them.
+    pub(super) fn mentions_attribute(
+        &self,
+        specifiers: Option<&'tu SpecifierExtension<'tu>>,
+        declarator: Option<Declarator<'tu>>,
+        names: &[&str],
+    ) -> bool {
+        let state = &self.attributes.availability;
+        let names_any = |list: &crate::translation_phases::parsing::AttributeSpecifier<'_>| {
+            let key = std::ptr::from_ref(list).addr();
+            // The name pass saw the list and noted whether it names one.
+            if self.attributes.checked.contains_key(&key) {
+                return state.marking_lists.get(&key).is_some_and(|written| {
+                    names.iter().any(|name| written.iter().any(|w| w == name))
+                });
+            }
+            list.tokens.iter().any(|token| {
+                names.contains(
+                    &self
+                        .context
+                        .string_cache
+                        .at(token.contents)
+                        .trim_matches('_'),
+                )
+            })
+        };
+        let chain_any = |mut chain: Option<&SpecifierExtension<'_>>| {
+            while let Some(item) = chain {
+                if let crate::translation_phases::parsing::SpecifierExtensionKind::Attributes(list) =
+                    item.kind
+                    && names_any(list)
+                {
+                    return true;
+                }
+                chain = item.next;
+            }
+            false
+        };
+        if chain_any(specifiers) {
+            return true;
+        }
+        let Some(declarator) = declarator else {
+            return false;
+        };
+        let mut pending = ArenaVec::new_in(self.scratch);
+        pending.push(declarator);
+        while let Some(declarator) = pending.pop() {
+            for level in declarator.pointer.levels {
+                if chain_any(level.attributes) {
+                    return true;
+                }
+            }
+            for direct in declarator.kind {
+                match *direct {
+                    | DirectDeclarator::Attributes(list) if names_any(list) => return true,
+                    | DirectDeclarator::Parenthesized(group) => pending.push(group.declarator),
+                    | _ => {},
+                }
+            }
+        }
+        false
+    }
+
+    /// Notes that the list `specifier`, as the name pass reads it, writes
+    /// `name`, when it is one of the attributes that mark declarations.
+    pub(super) fn note_marking_attribute(
+        &mut self,
+        specifier: &crate::translation_phases::parsing::AttributeSpecifier<'_>,
+        name: &str,
+    ) {
+        let name = match name {
+            | "deprecated" => "deprecated",
+            | "unavailable" => "unavailable",
+            | "nodiscard" => "nodiscard",
+            | "warn_unused_result" => "warn_unused_result",
+            | _ => return,
+        };
+        let written = self
+            .attributes
+            .availability
+            .marking_lists
+            .entry(std::ptr::from_ref(specifier).addr())
+            .or_default();
+        if !written.contains(&name) {
+            written.push(name);
+        }
     }
 
     /// The attribute lists of a declaration that appertain to what it
@@ -574,7 +846,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         specifiers: Option<&'tu SpecifierExtension<'tu>>,
         declarator: Option<Declarator<'tu>>,
     ) -> Option<Marks> {
-        if specifiers.is_none() && declarator.is_none_or(|d| !super::written_on(None, d)) {
+        if (specifiers.is_none() && declarator.is_none_or(|d| !super::written_on(None, d)))
+            || !self.mentions_attribute(specifiers, declarator, &["deprecated", "unavailable"])
+        {
             return None;
         }
         let mut marks = Marks::default();
@@ -587,6 +861,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     | _ => continue,
                 };
                 if list.recovered
+                    || self.attribute_ignored(list, attribute.index)
                     || super::catalog::rule(
                         list.syntax,
                         attribute.namespace,
@@ -609,8 +884,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                             })
                     })
                     .map_or(attribute.source, |token| token.source_vectors);
+                let Ok(message) = self.availability_argument(list, attribute) else {
+                    continue;
+                };
                 let mark = Mark {
-                    message:   self.availability_message(attribute.arguments),
+                    message,
                     attribute: attribute_site,
                 };
                 if unavailable {
@@ -624,23 +902,53 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         any.then_some(marks)
     }
 
-    /// The message an attribute's string argument gives, or none for an
-    /// argument that is not one ordinary string literal or a concatenation
-    /// of them, whose fault the attribute pass reports.
-    fn availability_message(
+    /// The message an attribute's argument gives (`Ok(None)` for none), or
+    /// `Err` when Clang drops the attribute for its argument: anything
+    /// but string literals, which GCC reports and keeps the mark for, or a
+    /// numeric escape, which an unevaluated string may not hold.
+    fn availability_argument(
         &mut self,
-        arguments: Option<&[crate::translation_phases::preprocessing::Token]>,
-    ) -> Option<StringCacheId> {
-        let arguments = arguments?;
-        if arguments.is_empty() {
-            return None;
-        }
+        list: &'tu crate::translation_phases::parsing::AttributeSpecifier<'tu>,
+        attribute: super::written::WrittenAttribute<'_>,
+    ) -> Result<Option<StringCacheId>, DroppedAttribute> {
+        let gcc = self.gcc_rules();
+        let Some(arguments) = attribute
+            .arguments
+            .filter(|arguments| !arguments.is_empty())
+        else {
+            return Ok(None);
+        };
         let mut text: Option<&str> = None;
         for token in arguments {
             let TokenType::String(StringTokenType::String(id)) = token.kind else {
-                return None;
+                let key = (std::ptr::from_ref(list).addr(), attribute.index);
+                if self.attributes.availability.argument_errors.insert(key) {
+                    if gcc {
+                        let site = self.context.first_token_on_line(attribute.source);
+                        let words = crate::diagnostics::format_in!(
+                            self.scratch,
+                            "{} message is not a string",
+                            attribute.name
+                        );
+                        self.compiler_refusal(words, site);
+                    } else {
+                        let words = crate::diagnostics::format_in!(
+                            self.scratch,
+                            "expected string literal as argument of '{}' attribute",
+                            attribute.name
+                        );
+                        self.compiler_refusal(words, token.source_vectors);
+                    }
+                }
+                return if gcc { Ok(None) } else { Err(DroppedAttribute) };
             };
-            let part = self.context.literal_text_in(self.scratch, id, false)?;
+            if !gcc && numeric_escape(self.context.string_cache.at(token.contents)) {
+                return Err(DroppedAttribute);
+            }
+            let part = self
+                .context
+                .literal_text_in(self.scratch, id, false)
+                .ok_or(DroppedAttribute)?;
             text = Some(match text {
                 | None => part,
                 | Some(previous) =>
@@ -648,8 +956,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             });
         }
         // Neither compiler writes an empty message.
-        text.filter(|text| !text.is_empty())
-            .map(|text| self.context.string_cache.intern(text))
+        Ok(text
+            .filter(|text| !text.is_empty())
+            .map(|text| self.context.string_cache.intern(text)))
     }
 
     /// Reports a use of what `marks` mark, named `name`, at `site`, inside
@@ -715,7 +1024,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 place,
                 crate::diagnostics::format_in!(
                     self.scratch,
-                    "'{spelled}' has been explicitly marked {state} here"
+                    "'{}' has been explicitly marked {state} here",
+                    marks
+                        .owner
+                        .map_or(spelled, |owner| self.context.string_cache.at(owner))
                 ),
             ))
         };
@@ -795,13 +1107,59 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             && self.attributes.availability.names.contains(&name.name)
             && let Some(entry) = self.lookup(Namespace::Ordinary, name.name)
             && entry.scope == self.scope
+            && let Some(marks) = self
+                .attributes
+                .availability
+                .declarations
+                .get(&entry.binding)
         {
-            let entity = self.entity_of(entry.binding).0;
-            if let Some(marks) = self.attributes.availability.entities.get(&entity) {
-                level = level.max(marks.level());
-            }
+            level = level.max(marks.level());
         }
         level
+    }
+
+    /// Whether declaration `d` opens one of Clang's contexts: one of its
+    /// declarators is marked, by its own attributes or the declaration it
+    /// redeclares. Only such a declaration pushes context work, which its
+    /// declarators then replace ([`Self::availability_entered`]).
+    pub(in crate::translation_phases::semantic_analysis) fn declaration_availability_context(
+        &mut self,
+        d: &'tu crate::translation_phases::parsing::declaration_syntax::Declaration<'tu>,
+    ) -> bool {
+        if self.context.configuration.compiler_identity().rules() != RuleSet::Clang {
+            return false;
+        }
+        let specifiers = d.declaration_specifiers.extensions;
+        let marked = if d.init_declarators.is_empty() {
+            self.declaration_availability_level(specifiers, None) != Level::None
+        } else {
+            d.init_declarators.iter().any(|init| {
+                self.declaration_availability_level(specifiers, Some(init.declarator))
+                    != Level::None
+            })
+        };
+        if marked {
+            _ = self
+                .attributes
+                .availability
+                .entered
+                .insert(std::ptr::from_ref(d).addr());
+        }
+        marked
+    }
+
+    /// Whether [`Self::declaration_availability_context`] opened a context
+    /// for `d`.
+    pub(in crate::translation_phases::semantic_analysis) fn availability_entered(
+        &self,
+        d: &'tu crate::translation_phases::parsing::declaration_syntax::Declaration<'tu>,
+    ) -> bool {
+        !self.attributes.availability.entered.is_empty()
+            && self
+                .attributes
+                .availability
+                .entered
+                .contains(&std::ptr::from_ref(d).addr())
     }
 
     /// Enters, replaces or leaves a context of Clang's.
@@ -846,30 +1204,70 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     }
 }
 
-/// `text` as GCC's `escaped_string::escape` writes it: each byte that is not
-/// printable ASCII as `\a`, `\b`, `\f`, `\n`, `\r`, `\t`, `\v` or `\?`.
+/// Whether the spelling of a string literal holds a numeric escape (`\x`,
+/// an octal digit), which an unevaluated string may not.
+fn numeric_escape(spelling: &str) -> bool {
+    let bytes = spelling.as_bytes();
+    let mut index = 0;
+    while index + 1 < bytes.len() {
+        if bytes[index] == b'\\' {
+            if matches!(bytes[index + 1], b'x' | b'0'..=b'7') {
+                return true;
+            }
+            index += 2;
+        } else {
+            index += 1;
+        }
+    }
+    false
+}
+
+/// `text` as GCC's `escaped_string::escape` writes it: each ASCII control
+/// character as `\a`, `\b`, `\f`, `\n`, `\r`, `\t`, `\v` or `\?`; every
+/// other character as it is.
 fn gcc_escaped<'a>(text: &'a str, arena: &'a Bump) -> &'a str {
-    if text
-        .bytes()
-        .all(|byte| byte.is_ascii_graphic() || byte == b' ')
-    {
+    if !text.chars().any(|character| character.is_ascii_control()) {
         return text;
     }
     let mut out = crate::util::bump::ArenaString::new_in(arena);
-    for byte in text.bytes() {
-        match byte {
-            | b' ' | b'!'..=b'~' => out.push(char::from(byte)),
-            | 0x07 => out.push_str("\\a"),
-            | 0x08 => out.push_str("\\b"),
-            | 0x0C => out.push_str("\\f"),
-            | b'\n' => out.push_str("\\n"),
-            | b'\r' => out.push_str("\\r"),
-            | b'\t' => out.push_str("\\t"),
-            | 0x0B => out.push_str("\\v"),
-            | _ => out.push_str("\\?"),
+    for character in text.chars() {
+        match character {
+            | '\x07' => out.push_str("\\a"),
+            | '\x08' => out.push_str("\\b"),
+            | '\x0c' => out.push_str("\\f"),
+            | '\n' => out.push_str("\\n"),
+            | '\r' => out.push_str("\\r"),
+            | '\t' => out.push_str("\\t"),
+            | '\x0b' => out.push_str("\\v"),
+            | character if character.is_ascii_control() => out.push_str("\\?"),
+            | character => out.push(character),
         }
     }
     out.into_str()
+}
+
+/// The marking attributes one list writes: at most the four names.
+#[derive(Clone, Copy, Debug, Default)]
+struct MarkingNames {
+    names: [&'static str; 4],
+    count: usize,
+}
+
+impl MarkingNames {
+    fn iter(&self) -> impl Iterator<Item = &&'static str> {
+        self.names[..self.count].iter()
+    }
+
+    fn contains(&self, name: &&'static str) -> bool {
+        self.iter().any(|written| written == name)
+    }
+
+    fn push(&mut self, name: &'static str) {
+        if self.count < self.names.len() {
+            self.names[self.count] = name;
+            self.count += 1;
+        }
+    }
 }
 
 /// What enters or leaves one of Clang's contexts.
@@ -905,6 +1303,9 @@ struct Marks {
     defined:     bool,
     /// Whether these are a tag's, whose declaration GCC notes.
     tag:         bool,
+    /// The enumeration whose marks an enumerator took, which Clang's note
+    /// names.
+    owner:       Option<StringCacheId>,
 }
 
 impl Marks {
@@ -959,8 +1360,27 @@ pub(in crate::translation_phases::semantic_analysis) struct AvailabilityState<'s
     /// By entity ([`super::super::facts::EntityId`]), or by binding for an
     /// enumerator.
     entities: ArenaMap<'s, usize, Marks>,
+    /// Clang's marks, by declaration: each takes the attributes of the one
+    /// it redeclares, the latest in its own scope or else at file scope.
+    declarations: ArenaMap<'s, usize, Marks>,
+    /// The latest declaration's marks of each entity, and its scope.
+    latest: ArenaMap<'s, usize, (usize, Marks)>,
+    /// The latest file-scope declaration's marks of each entity.
+    file_scope: ArenaMap<'s, usize, Marks>,
+    /// The attributes Clang ignored after a definition, by list and name.
+    ignored: ArenaSet<'s, (usize, usize)>,
+    /// The attributes whose faulty argument has been reported.
+    argument_errors: ArenaSet<'s, (usize, usize)>,
+    /// The declarations that opened a context of Clang's, by address.
+    entered: ArenaSet<'s, usize>,
+    /// The marking attributes each list the name pass read writes, by
+    /// list.
+    marking_lists: ArenaMap<'s, usize, MarkingNames>,
     /// The names of the marked entities, which a use asks first.
     names: ArenaSet<'s, StringCacheId>,
+    /// Whether anything is marked yet: until something is, every use
+    /// skips the checks on this one flag.
+    pub(in crate::translation_phases::semantic_analysis) marked: bool,
     tags: ArenaMap<'s, usize, Marks>,
     members: ArenaMap<'s, (usize, StringCacheId), Marks>,
     /// Marked typedefs and tags named by type specifiers, by the name.
@@ -979,7 +1399,15 @@ impl<'s> AvailabilityState<'s> {
     pub(in crate::translation_phases::semantic_analysis) fn new(scratch: &'s Bump) -> Self {
         Self {
             entities:         ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            declarations:     ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            latest:           ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            file_scope:       ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            ignored:          ArenaSet::with_hasher_in(FxBuildHasher, scratch),
+            argument_errors:  ArenaSet::with_hasher_in(FxBuildHasher, scratch),
+            entered:          ArenaSet::with_hasher_in(FxBuildHasher, scratch),
+            marking_lists:    ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             names:            ArenaSet::with_hasher_in(FxBuildHasher, scratch),
+            marked:           false,
             tags:             ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             members:          ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             specifiers:       ArenaMap::with_hasher_in(FxBuildHasher, scratch),
@@ -993,3 +1421,6 @@ impl<'s> AvailabilityState<'s> {
         self.contexts.last().copied().unwrap_or_default()
     }
 }
+
+/// An attribute Clang drops for its argument.
+struct DroppedAttribute;

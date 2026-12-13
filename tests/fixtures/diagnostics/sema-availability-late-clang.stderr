@@ -1,0 +1,19 @@
+sema-availability-late-clang.c:4:31: warning: attribute declaration must precede definition [-Wignored-attributes]
+    4 | int late(void) __attribute__((deprecated));
+      |                               ^
+sema-availability-late-clang.c:3:5: note: previous definition is here
+    3 | int late(void) { return 0; }
+      |     ^
+sema-availability-late-clang.c:8:31: warning: attribute declaration must precede definition [-Wignored-attributes]
+    8 | int gone(void) __attribute__((unavailable));
+      |                               ^
+sema-availability-late-clang.c:7:5: note: previous definition is here
+    7 | int gone(void) { return 0; }
+      |     ^
+sema-availability-late-clang.c:9:31: warning: 'late2' is deprecated [-Wdeprecated-declarations]
+    9 | int m(void) { return late() + late2() + gone(); }
+      |                               ^
+sema-availability-late-clang.c:6:3: note: 'late2' has been explicitly marked deprecated here
+    6 | [[deprecated]] int late2(void);
+      |   ^
+3 warnings generated.

@@ -156,6 +156,9 @@ pub(super) struct UnusedState<'s> {
     /// Whether a warning about discarded values is on, as Clang's is by
     /// default.
     pub(super) values: bool,
+    /// Whether `-Wunused-result` is, which asks only about calls to marked
+    /// functions and so costs nothing more until one is marked.
+    pub(super) results: bool,
     /// Whether a warning about a comparison the types decide may be on.
     pub(super) type_limits: bool,
     /// Whether `-Wbool-operation` may be on.
@@ -303,12 +306,14 @@ impl<'s> UnusedState<'s> {
             G::UnusedParameter,
             G::UnusedButSetVariable,
         ]);
-        let values = on(&[G::UnusedValue, G::UnusedComparison, G::UnusedResult]);
+        let values = on(&[G::UnusedValue, G::UnusedComparison]);
+        let results = on(&[G::UnusedResult]);
         Self {
             tracking,
             cl,
             cl_once: 0,
             values,
+            results,
             type_limits: on(&[
                 G::TypeLimits,
                 G::TautologicalConstantCompare,
@@ -1791,7 +1796,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// which discards nothing wherever the statement expression is.
     /// GNU extension: GCC manual, "Statement Exprs".
     pub(super) fn note_statement_expression_value(&mut self, statement: &'tu Statement<'tu>) {
-        if self.unused.tracking || self.unused.values {
+        if self.unused.tracking || self.unused.values || self.unused.results {
             _ = self
                 .unused
                 .statement_expression_values
@@ -1823,7 +1828,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if self.unused.tracking {
             self.note_discarded(expression);
         }
-        if self.unused.values {
+        // A declaration marks what a call names before the call, so until
+        // one is marked a discarded value has nothing to say about results.
+        if self.unused.values || (self.unused.results && self.discard_marks()) {
             self.work.push(super::Work::StatementWork(
                 super::statements::StatementWork::DiscardedValue(
                     expression,
@@ -1840,6 +1847,27 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// does not evaluate, which Clang can tell.
     /// C99: §6.8.3p2, p. 132; PDF p. 144.
     pub(super) fn check_discarded_value(&mut self, e: &'tu Expression<'tu>, inhibited: bool) {
+        // With the value warnings off, only a marked call is asked about,
+        // which costs nothing until a function or tag is marked.
+        if !self.unused.values {
+            if !self.discard_marks() {
+                return;
+            }
+            if self.context.configuration.compiler_identity().rules() == RuleSet::Clang {
+                if !inhibited
+                    && let Some((UnusedRule::ClangNodiscard, site, call)) =
+                        self.clang_unused_result(e)
+                    && !self.clang_macro_statement_expression(e, site)
+                {
+                    self.report_clang_discard(call, site);
+                }
+            } else if self.context.configuration.compiler_identity() == CompilerIdentity::Gcc
+                && !self.is_void_or_unknown(e)
+            {
+                self.gcc_discard(e, None);
+            }
+            return;
+        }
         if self.context.configuration.compiler_identity().rules() == RuleSet::Clang {
             self.clang_discarded_value(e, inhibited);
         } else {
@@ -2314,6 +2342,16 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     e,
                 )
             }),
+            // Clang looks into the operand a selection chooses
+            // (`GenericSelectionExpr`, `ChooseExpr`); bcc does so only for a
+            // marked call.
+            | E::Generic(_) | E::Builtin(_) => {
+                let selected = self.expression_info(e).selected_expression?;
+                match self.clang_unused_result(selected)? {
+                    | found @ (UnusedRule::ClangNodiscard, ..) => Some(found),
+                    | _ => None,
+                }
+            },
             | E::Cast { .. } => {
                 // Clang words a cast of a marked call for the call, at the
                 // cast's `(`.
@@ -2363,7 +2401,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         &mut self,
         mut argument: &'tu Expression<'tu>,
     ) {
-        if self.unused.values {
+        if self.unused.values || self.unused.results {
             while let E::Binary {
                 operator: B::Comma,
                 left_expression,
@@ -2386,7 +2424,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         left: &'tu Expression<'tu>,
         comma: &'tu Expression<'tu>,
     ) {
-        if self.functions.sizeof.is_some()
+        if (!self.unused.values && !self.discard_marks())
             || self
                 .unused
                 .separators
@@ -2394,14 +2432,25 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         {
             return;
         }
+        // GCC's `build_compound_expr` asks about `nodiscard` in every
+        // operand, `sizeof` and `typeof` included.
+        if self.context.configuration.compiler_identity() == CompilerIdentity::Gcc {
+            self.gcc_discard(left, Some(GccLocation::point(Self::operator_site(comma))));
+        }
+        if self.functions.sizeof.is_some() {
+            return;
+        }
         if self.context.configuration.compiler_identity().rules() == RuleSet::Clang {
-            if !self.evaluation_inhibited()
+            // Clang asks about `nodiscard` in an operand that is skipped at
+            // run time too.
+            if !self.in_unevaluated_operand()
                 && let Some((UnusedRule::ClangNodiscard, site, call)) =
                     self.clang_unused_result(left)
             {
                 if !self.clang_macro_statement_expression(left, site) {
                     self.report_clang_discard(call, site);
                 }
+            } else if !self.unused.values {
             } else if !self.evaluation_inhibited()
                 && let Some((_, site, anchor)) = self.clang_unused_result(left)
                 && !self
@@ -2418,10 +2467,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     None,
                 );
             }
-        } else if self.is_void_or_unknown(left) {
+        } else if !self.unused.values || self.is_void_or_unknown(left) {
         } else if !self.computes_more(left, true) {
             self.unused_rule(UnusedRule::GccCommaLeft, Self::operator_site(comma), None);
-            self.gcc_discard(left, Some(GccLocation::point(Self::operator_site(comma))));
         } else {
             // GCC's `build_compound_expr` reports it at the comma unless the
             // operand has a place of its own.
@@ -2429,8 +2477,6 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 .gcc_location(left)
                 .unwrap_or_else(|| GccLocation::point(Self::operator_site(comma)));
             self.gcc_unused_effectful_value(left, locus);
-            // `build_compound_expr` asks about `nodiscard` after the value.
-            self.gcc_discard(left, Some(GccLocation::point(Self::operator_site(comma))));
         }
     }
 

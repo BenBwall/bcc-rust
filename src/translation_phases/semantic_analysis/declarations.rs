@@ -297,10 +297,15 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     let members = self.scratch.alloc(Collection::new());
                     // Clang reports no use in a marked record's members.
                     let level = self.tag_availability_level(tag);
-                    self.work.push(Work::Availability(AvailabilityWork::Leave));
+                    let marked = level != super::attributes::AvailabilityLevel::None;
+                    if marked {
+                        self.work.push(Work::Availability(AvailabilityWork::Leave));
+                    }
                     self.work.push(Work::RecordMembers(tag, list, 0, members));
-                    self.work
-                        .push(Work::Availability(AvailabilityWork::Enter(level)));
+                    if marked {
+                        self.work
+                            .push(Work::Availability(AvailabilityWork::Enter(level)));
+                    }
                 }
             },
             | S::Enum(s) => self.enum_specifier(s, force),

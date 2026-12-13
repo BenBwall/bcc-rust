@@ -3914,6 +3914,27 @@ in the unit is marked; a redeclaration keeps the marks and moves GCC's note.
 An `unavailable` function that is an overload keeps its call contract
 (`attributes/overloads.rs`), which reports the candidate a call chooses.
 
+The compilers keep the marks differently. GCC merges every declaration of an
+entity into one (`merge_decls`), so a block's `extern` declaration marks the
+function for the rest of the unit and an attribute after the definition still
+marks it. Clang marks each declaration, which takes the attributes of the one
+it redeclares (the latest of the entity in its own scope, or else at file
+scope): a block's own declaration marks nothing outside the block. Clang
+ignores a GNU `deprecated`, `unavailable` or `warn_unused_result` written
+after the definition (`attribute declaration must precede definition`) and
+takes a standard one. Clang's enumerator takes its enumeration's marks, its
+note naming the enumeration, and Clang reports nothing in a marked
+enumeration's body. A message that is not a string is an error in both
+compilers; Clang then drops the attribute, and drops one whose string holds a
+numeric escape, which it rejects in an unevaluated string. GCC escapes the
+control characters of a message and writes other characters as they are.
+
+Clang's `-Wdeprecated` holds `-Wdeprecated-declarations` and
+`-Wdeprecated-pragma`, and its `-Wunused` (and so `-Wall`) holds
+`-Wunused-value`, which holds `-Wunused-result`; GCC's options hold neither.
+A use whose warning is off costs a lookup of the name and nothing more, and a
+unit in which nothing is marked costs one flag test per use and declaration.
+
 The places follow each compiler. Clang reports at the name. GCC reports at
 its `input_location`: the first token of the line its lexer has read last (one
 token past a name it looks up, none past a member's name, the token after a
@@ -3937,7 +3958,15 @@ function's parameters appertains to the type, which neither compiler marks.
 
 `attributes/discard.rs` gives `nodiscard` and `warn_unused_result` their
 warning for a call whose value a statement, a comma's left operand, a `for`
-clause or a statement expression's statement discards. Clang
+clause or a statement expression's statement discards. The check runs only
+once a function or tag is marked, apart from the value warnings
+(`-Wunused-value`), so it adds nothing to a unit without the attributes; it
+looks at each expression once, through commas, casts and selections. Both
+compilers look into the operand a `_Generic` or `__builtin_choose_expr`
+selects; Clang also into a comma's left operand that runs only conditionally,
+GCC into a comma's left operand inside `sizeof` and `typeof` and into the arm
+of a conditional with a constant condition (`c_fully_fold`). Both warn of
+either attribute on a function returning `void` and ignore it. Clang
 (`DiagnoseNoDiscard`) reports at once, a macro's body included, at the
 callee, a cast around the call at its `(`, under `-Wunused-result` for a
 function (`ignoring return value of function declared with 'nodiscard'
@@ -3958,13 +3987,24 @@ GCC's `-Wswitch-bool` (`statements/switch_warnings.rs`) asks as it finishes a
 `switch` whose condition is a `_Bool` or, after its commas, a comparison,
 `!`, `&&` or `||` that did not fold, and was not cast to an integer type at
 its start: it warns at the keyword when a `case` lies outside `0` and `1`,
-or when `0`, `1` and `default` are all there (`c_do_switch_warnings`).
+or when `0`, `1` and `default` are all there (`c_do_switch_warnings`). A
+hardbool is a boolean condition; a cast to an integer type keeps a truth
+value one, as do `__extension__` and a selection's chosen operand, and only
+an integer constant expression folds. Each `case` is converted to the
+promoted type before it is compared, so `case 4294967296ULL:` of a `_Bool`
+is a `case 0`. With `-Wsystem-headers` GCC reports what a system macro
+writes too.
 Clang's warns of every boolean condition, as before.
 
-Known differences: GCC quotes no source for a note at the place of the
-diagnostic before it (`union __attribute__((deprecated)) U {...} u;`), and
-underlines a parameter's whole declaration in its note; bcc quotes the
-source and points at the name. A use whose lookahead token comes from a
+Known differences: GCC underlines a parameter's whole declaration in its
+note; bcc points at the name. GCC reports `-Wswitch-bool` after a duplicate
+`case` error and for a conditional with truth-valued arms, which bcc leaves
+out, and bcc's GCC identity still says `attribute declaration must precede
+definition`, which GCC never does. Clang's error for a standard attribute
+written where it would mark a type, and its `const`-call warning, are not
+given; nor is GCC's middle-end `warn_unused_result`. A use whose lookahead token comes from a
 macro takes the invocation's line. The fixtures `sema-deprecated-*`,
 `sema-unavailable-*`, `sema-nodiscard-*`, `sema-attribute-options-*` and
-`sema-switch-bool-*` match GCC 14.2 and Clang 23.1.5 byte for byte.
+`sema-switch-bool-*`, `sema-availability-*`, `sema-attribute-parents*`
+and `sema-nodiscard-select-*` match GCC 14.2 and Clang 23.1.5 byte for
+byte.

@@ -1,0 +1,33 @@
+sema-availability-scopes-gcc.c: In function 'g':
+sema-availability-scopes-gcc.c:5:3: warning: 'f' is deprecated [-Wdeprecated-declarations]
+    5 |   { int f(void) __attribute__((deprecated)); f(); }
+      |   ^
+sema-availability-scopes-gcc.c:5:9: note: declared here
+    5 |   { int f(void) __attribute__((deprecated)); f(); }
+      |         ^
+sema-availability-scopes-gcc.c:6:3: warning: 'f' is deprecated [-Wdeprecated-declarations]
+    6 |   f();
+      |   ^
+sema-availability-scopes-gcc.c:5:9: note: declared here
+    5 |   { int f(void) __attribute__((deprecated)); f(); }
+      |         ^
+sema-availability-scopes-gcc.c: In function 'k':
+sema-availability-scopes-gcc.c:10:1: warning: 'h' is deprecated: in a block [-Wdeprecated-declarations]
+   10 | int k(void) { return h(); }
+      | ^~~
+sema-availability-scopes-gcc.c:9:5: note: declared here
+    9 | int h(void);
+      |     ^
+sema-availability-scopes-gcc.c: At top level:
+sema-availability-scopes-gcc.c:13:38: warning: 'old' is deprecated [-Wdeprecated-declarations]
+   13 | enum __attribute__((deprecated)) E { A = sizeof(old()), B };
+      |                                      ^
+sema-availability-scopes-gcc.c:12:5: note: declared here
+   12 | int old(void) __attribute__((deprecated));
+      |     ^~~
+sema-availability-scopes-gcc.c:16:36: warning: 'old' is deprecated [-Wdeprecated-declarations]
+   16 | struct __attribute__((deprecated)) R { int m : sizeof(old()); };
+      |                                    ^
+sema-availability-scopes-gcc.c:12:5: note: declared here
+   12 | int old(void) __attribute__((deprecated));
+      |     ^~~

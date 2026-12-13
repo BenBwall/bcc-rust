@@ -137,7 +137,20 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         self.inapplicable_transparent_union(TagKind::Enum, s.attributes);
         if define && let Some(list) = s.enumeration_list {
             _ = self.defining.insert(tag, ());
+            // Clang reports no use in a marked enumeration's body.
+            let level = self.tag_availability_level(tag);
+            let marked = level != super::attributes::AvailabilityLevel::None;
+            if marked {
+                self.work.push(Work::Availability(
+                    super::attributes::AvailabilityWork::Leave,
+                ));
+            }
             self.work.push(Work::EnumMembers(tag, list, 0, None));
+            if marked {
+                self.work.push(Work::Availability(
+                    super::attributes::AvailabilityWork::Enter(level),
+                ));
+            }
         }
         if define && self.unmodeled_extension(s.attributes) {
             self.types.tags[tag].tainted.set(true);
@@ -426,7 +439,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 .map(|entry| entry.binding)
                 .filter(|&binding| binding >= before);
             if let Some(binding) = binding {
-                self.enumerator_availability(binding, item.attributes);
+                self.enumerator_availability(binding, tag, item.attributes);
             }
             binding
         };

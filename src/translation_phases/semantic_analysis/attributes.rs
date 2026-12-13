@@ -134,6 +134,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             Target::WindowsGnu | Target::WindowsMsvc
         );
         for attribute in self.written_attributes(specifier) {
+            self.note_marking_attribute(specifier, attribute.name);
             let Some(rule) = catalog::rule(
                 specifier.syntax,
                 attribute.namespace,

@@ -120,7 +120,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                             .and_then(NonZeroU8::new);
                     }
                     info.binding = Some(index);
-                    self.check_identifier_availability(index, name);
+                    if self.attributes.availability.marked {
+                        self.check_identifier_availability(index, name);
+                    }
                     if self.unused.tracking {
                         self.note_identifier_use(index, e);
                     }
@@ -398,7 +400,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 left_expression,
                 right_expression,
             } => {
-                if self.unused.values && operator == BinaryOperator::Comma {
+                if operator == BinaryOperator::Comma
+                    && (self.unused.values || (self.unused.results && self.discard_marks()))
+                {
                     self.check_comma_left(left_expression, e);
                 }
                 let left = self.expression_info(left_expression);

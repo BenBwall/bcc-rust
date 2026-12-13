@@ -148,9 +148,24 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             }
             // GCC reads a `target` on a redeclaration after the definition
             // for the whole function.
+            // Clang takes a standard spelling of the use diagnostics'
+            // attributes after the definition (`checkNewAttributesAfterDef`).
+            let marks_use = matches!(
+                attribute.name,
+                "deprecated" | "unavailable" | "nodiscard" | "warn_unused_result"
+            );
+            let late_standard = marks_use
+                && specifier.syntax
+                    == crate::translation_phases::parsing::AttributeSyntax::Standard
+                && !self.gcc_identity();
             let ignored = follows_definition(rule, attribute.name)
                 && !(rule == Rule::Target && self.gcc_identity())
+                && !late_standard
                 && self.ignored_after_definition(linked, attribute.name, attribute.source);
+            // GCC marks the entity anyway; Clang's mark is gone.
+            if ignored && marks_use && !self.gcc_identity() {
+                self.availability_ignored(specifier, attribute.index);
+            }
             // Clang's warning says what it means: it ignored the attribute.
             if self.unused.tracking
                 && (!ignored
