@@ -45,6 +45,12 @@
 //! 9. **Byte swaps.** `bswap (bswap x)` is `x`: lowering reads and writes a
 //!    scalar in GCC's reverse storage order through a `bswap`, so a value
 //!    forwarded from such a store to a load of it has been swapped twice.
+//! 10. **A product divided by its factor.** `sdiv (imul nsw x, c), c` and `udiv
+//!     (imul nuw x, c), c` are `x` for a constant `c` other than 0: a product
+//!     that does not overflow is exact, and one that does is poison, which `x`
+//!     refines (GCC folds `(2 * x) / 2` to `x` likewise where signed overflow
+//!     is undefined). A wrapping product, or one in the other signedness,
+//!     stays: `(2 * x) / 2` with `x = INT_MAX` under `-fwrapv` is -1.
 //!
 //! **Poison.** Each rewrite is poison exactly where the original is, or less:
 //! a comparison or extension is poison exactly when its operand is, and the
@@ -52,7 +58,8 @@
 //! the `select`'s masking of its unchosen arm never hides a poison the other
 //! comparison would not also have. Reassociation drops `nsw` and `nuw`: a
 //! wrapping sum is defined wherever the original pair was. A byte swap is
-//! poison exactly when its operand is.
+//! poison exactly when its operand is. A divided product is poison wherever
+//! its flag makes the product so, and `x` otherwise.
 //!
 //! The floating rules (6 and 8, and the negation of an `fcmp`) do not apply
 //! in a module that keeps the floating exceptions (`-fsignaling-nans`),
@@ -290,6 +297,12 @@ fn combine(draft: &Draft<'_, '_>, facts: Facts<'_, '_>, data: InstData) -> Optio
             args: [a, b],
             ..
         } if ty.is_int() => reassociate(draft, opcode, ty, a, b),
+        | InstData::Binary {
+            opcode: opcode @ (Opcode::Sdiv | Opcode::Udiv),
+            ty,
+            args: [a, b],
+            ..
+        } if ty.is_int() => divided_product(draft, opcode, ty, a, b),
         | InstData::Unary {
             opcode: Opcode::Bswap,
             ty,
@@ -594,6 +607,43 @@ fn reassociate(
         value: draft.resolve(inner),
         bits:  inner_addend.wrapping_add(outer) & mask,
     })
+}
+
+/// Rule 10: `sdiv (imul nsw x, c), c` or `udiv (imul nuw x, c), c` is `x`,
+/// for a constant `c` other than 0, with the constant on either side of the
+/// product.
+fn divided_product(
+    draft: &Draft<'_, '_>,
+    opcode: Opcode,
+    ty: Type,
+    a: Value,
+    b: Value,
+) -> Option<Rewrite> {
+    let Some(Constant::Int(_, divisor)) = draft.constant(b) else {
+        return None;
+    };
+    if divisor == 0 {
+        return None;
+    }
+    let Some(InstData::Binary {
+        opcode: Opcode::Imul,
+        ty: product_ty,
+        flags,
+        args: [x, y],
+    }) = definition(draft, a)
+    else {
+        return None;
+    };
+    let exact = if opcode == Opcode::Sdiv {
+        InstFlags::NSW
+    } else {
+        InstFlags::NUW
+    };
+    if product_ty != ty || !flags.contains(exact) {
+        return None;
+    }
+    let (factor, bits) = constant_operand(draft, x, y)?;
+    (bits == divisor).then_some(Rewrite::Value(factor))
 }
 
 /// Rewrites `brif (xor c, true), a, b` as `brif c, b, a`. Returns whether it

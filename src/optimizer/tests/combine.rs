@@ -276,3 +276,51 @@ block0(v0: i32, v1: i16):
 ";
     assert_combine(input, expected);
 }
+
+/// Rule 10: a product that cannot overflow, divided by its constant factor,
+/// is the other factor; a wrapping product, a factor that differs, or a
+/// division of the other signedness stays.
+#[test]
+fn a_product_divided_by_its_factor_is_the_other_factor() {
+    let input = "\
+function @f(i32, i32) -> i32 external {
+block0(v0: i32, v1: i32):
+    v2 = iconst.i32 2
+    v3 = iconst.i32 3
+    v4 = imul.i32 nsw v0, v2
+    v5 = sdiv.i32 v4, v2
+    v6 = imul.i32 nuw v3, v1
+    v7 = udiv.i32 v6, v3
+    v8 = imul.i32 v0, v2
+    v9 = sdiv.i32 v8, v2
+    v10 = imul.i32 nuw v0, v2
+    v11 = sdiv.i32 v10, v2
+    v12 = imul.i32 nsw v1, v2
+    v13 = sdiv.i32 v12, v3
+    v14 = iadd.i32 v5, v7
+    v15 = iadd.i32 v14, v9
+    v16 = iadd.i32 v15, v11
+    v17 = iadd.i32 v16, v13
+    return v17
+}
+";
+    let expected = "\
+function @f(i32, i32) -> i32 external {
+block0(v0: i32, v1: i32):
+    v2 = iconst.i32 2
+    v3 = iconst.i32 3
+    v4 = imul.i32 v0, v2
+    v5 = sdiv.i32 v4, v2
+    v6 = imul.i32 nuw v0, v2
+    v7 = sdiv.i32 v6, v2
+    v8 = imul.i32 nsw v1, v2
+    v9 = sdiv.i32 v8, v3
+    v10 = iadd.i32 v0, v1
+    v11 = iadd.i32 v10, v5
+    v12 = iadd.i32 v11, v7
+    v13 = iadd.i32 v12, v9
+    return v13
+}
+";
+    assert_combine(input, expected);
+}

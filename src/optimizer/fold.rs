@@ -348,15 +348,23 @@ fn fold_compare(
 ) -> Option<Outcome> {
     use crate::ir::IntCC;
 
-    if !ty.is_int() {
-        return None;
-    }
     let boolean = |value: bool| {
         Some(Outcome::Constant(Constant::Int(
             Type::I1,
             u128::from(value),
         )))
     };
+    // A pointer equals itself, whatever it points to: `p == p` and `p <= p`
+    // hold, `p != p` and `p < p` do not (C99 §6.5.8p5-6, §6.5.9p6).
+    if ty == Type::Ptr && draft.resolve(a) == draft.resolve(b) {
+        return boolean(matches!(
+            cond,
+            IntCC::Eq | IntCC::Sle | IntCC::Sge | IntCC::Ule | IntCC::Uge
+        ));
+    }
+    if !ty.is_int() {
+        return None;
+    }
     match (draft.constant(a), draft.constant(b)) {
         | (Some(Constant::Int(_, x)), Some(Constant::Int(_, y))) =>
             boolean(eval::compare(cond, ty, x, y)),

@@ -403,3 +403,48 @@ fn each_sccp_rewrite_counts_for_bisecting() {
     }
     assert_eq!(previous, full_text);
 }
+
+/// A pointer that reaches a comparison with itself along every edge is
+/// equal to itself, whichever pointer it is.
+#[test]
+fn a_pointer_compared_with_itself_is_decided() {
+    let input = "\
+function @f(ptr, ptr, i1) -> i32 external {
+block0(v0: ptr, v1: ptr, v2: i1):
+    brif v2, block1, block2
+block1:
+    jump block3(v0)
+block2:
+    jump block3(v1)
+block3(v3: ptr):
+    v4 = icmp.ptr ne v3, v3
+    brif v4, block4, block5
+block4:
+    v5 = iconst.i32 1
+    return v5
+block5:
+    v6 = iconst.i32 0
+    return v6
+}
+";
+    let expected = "\
+function @f(ptr, ptr, i1) -> i32 external {
+block0(v0: ptr, v1: ptr, v2: i1):
+    brif v2, block1, block2
+block1:
+    jump block3(v0)
+block2:
+    jump block3(v1)
+block3(v3: ptr):
+    v4 = iconst.i1 0
+    jump block5
+block4:
+    v5 = iconst.i32 1
+    return v5
+block5:
+    v6 = iconst.i32 0
+    return v6
+}
+";
+    assert_sccp(input, expected);
+}

@@ -421,6 +421,15 @@ impl<'s> Solver<'_, '_, 's> {
                 ty,
                 args: [a, b],
             } if ty.is_int() => self.compare(cond, ty, a, b),
+            // A pointer compared with itself, as `fold` decides it.
+            | InstData::IntCompare {
+                cond,
+                ty: Type::Ptr,
+                args: [a, b],
+            } if self.same(a, b) => Lattice::Int(u128::from(matches!(
+                cond,
+                IntCC::Eq | IntCC::Sle | IntCC::Sge | IntCC::Ule | IntCC::Uge
+            ))),
             | InstData::Select {
                 args: [cond, a, b], ..
             } => match self.state(cond) {

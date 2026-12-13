@@ -893,3 +893,38 @@ block0(v0: i32, v1: f64):
 ";
     assert_passes(&[Pass::Fold, Pass::Dce], input, expected);
 }
+
+#[test]
+fn a_pointer_compared_with_itself_folds() {
+    let input = "\
+function @f(ptr, ptr) -> i1 external {
+block0(v0: ptr, v1: ptr):
+    v2 = icmp.ptr eq v0, v0
+    v3 = icmp.ptr ne v0, v0
+    v4 = icmp.ptr ule v0, v0
+    v5 = icmp.ptr slt v0, v0
+    v6 = icmp.ptr eq v0, v1
+    v7 = and.i1 v2, v4
+    v8 = or.i1 v3, v5
+    v9 = xor.i1 v7, v8
+    v10 = xor.i1 v9, v6
+    return v10
+}
+";
+    let expected = "\
+function @f(ptr, ptr) -> i1 external {
+block0(v0: ptr, v1: ptr):
+    v2 = iconst.i1 1
+    v3 = iconst.i1 0
+    v4 = iconst.i1 1
+    v5 = iconst.i1 0
+    v6 = icmp.ptr eq v0, v1
+    v7 = iconst.i1 1
+    v8 = iconst.i1 0
+    v9 = iconst.i1 1
+    v10 = xor.i1 v9, v6
+    return v10
+}
+";
+    assert_pass(Pass::Fold, input, expected);
+}
