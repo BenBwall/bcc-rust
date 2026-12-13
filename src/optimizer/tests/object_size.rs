@@ -894,3 +894,46 @@ block0(v0: i64, v1: i64):
         assert_eq!(answer(&text, &[7, 3]), unknown, "mode {mode}:\n{text}");
     }
 }
+
+/// A dynamic query of a `strndup` copy of a runtime count of bytes of a
+/// string that is not constant answers at most `count + 1` bytes, no more
+/// than the source holds plus the terminator, and all ones for a count of
+/// all ones; its fewest bytes are the terminator's, as GCC answers.
+#[test]
+fn a_runtime_strndup_count_bounds_the_copy() {
+    let source = |mode: u8| {
+        format!(
+            "\
+function @strndup(ptr, i64) -> ptr external
+
+function @f(i64) -> i64 external {{
+    slot0 = stack_slot 16, align 8
+block0(v0: i64):
+    v1 = stack_addr slot0
+    v4 = iconst.i8 97
+    v5 = iconst.i64 15
+    fill v1, v4, v5, align 1
+    v6 = iconst.i8 0
+    v7 = ptr_add inbounds v1, v5
+    store.i8 v6, v7, align 1
+    v2 = call @strndup(v1, v0)
+    v3 = object_size.i64 dynamic v2, {mode}
+    return v3
+}}
+"
+        )
+    };
+    for (mode, small, large, all) in [
+        (0, 5, 17, UNKNOWN),
+        (1, 5, 17, UNKNOWN),
+        (2, 1, 1, 1),
+        (3, 1, 1, 1),
+    ] {
+        let text = resolve(&source(mode));
+        assert_eq!(answer(&text, &[4]), small, "mode {mode}:\n{text}");
+        assert_eq!(answer(&text, &[100]), large, "mode {mode}:\n{text}");
+        // The source bounds the copy, but the count does not wrap.
+        let bound = if mode < 2 { 17 } else { all };
+        assert_eq!(answer(&text, &[-1]), bound, "mode {mode}:\n{text}");
+    }
+}

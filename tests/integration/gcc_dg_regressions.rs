@@ -1881,7 +1881,8 @@ mod tests {
 
     /// `__builtin_dynamic_object_size` answers for the object a pointer
     /// reaches at run time through conditionals, joins and loops, for a
-    /// member too, and sizes a `strdup` copy with `strlen`.
+    /// member too, sizes a `strdup` copy with `strlen`, and bounds a
+    /// `strndup` copy by its runtime count.
     /// GNU extension: GCC manual, "Object Size Checking".
     #[test]
     fn dynamic_object_sizes_follow_the_pointer_at_run_time() {

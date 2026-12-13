@@ -594,7 +594,7 @@ fn walk(
                     }
                     continue;
                 },
-                | _ => allocation(draft, objects, inst, last),
+                | _ => allocation(draft, objects, inst, last).for_query(query),
             },
         };
         // A copy of an unknown string is sized at run time
@@ -918,6 +918,11 @@ enum RuntimeSize {
     /// The product of these `i64` values, as `calloc` allocates it, which
     /// says nothing where it overflows.
     Product(Value, Value),
+    /// A `strndup` copy of at most `count` bytes of a string, with its
+    /// terminator, and of at most `most` bytes when the source bounds it:
+    /// the most bytes it may have, as GCC's dynamic pass answers (its
+    /// fewest are its terminator, [`Object::for_query`]).
+    Copy { count: Value, most: Option<u64> },
 }
 
 impl RuntimeSize {
@@ -934,6 +939,63 @@ impl RuntimeSize {
     ) -> Value {
         let checked = match self {
             | Self::Exact(size) => return size,
+            | Self::Copy { count, most } => {
+                let one = placement::Placement::constant(draft, 1);
+                if query.minimum() {
+                    return one;
+                }
+                // `count + 1`, but all ones for a count of all ones, whose
+                // sum would wrap to none.
+                let all = placement::Placement::constant(draft, i128::from(u64::MAX));
+                let unbounded = emit(
+                    draft,
+                    InstData::IntCompare {
+                        cond: IntCC::Eq,
+                        ty:   Type::I64,
+                        args: [count, all],
+                    },
+                    Type::I1,
+                );
+                let next = emit(
+                    draft,
+                    InstData::Binary {
+                        opcode: Opcode::Iadd,
+                        ty:     Type::I64,
+                        flags:  InstFlags::empty(),
+                        args:   [count, one],
+                    },
+                    Type::I64,
+                );
+                let bytes = emit(
+                    draft,
+                    InstData::Select {
+                        ty:   Type::I64,
+                        args: [unbounded, all, next],
+                    },
+                    Type::I64,
+                );
+                let Some(most) = most else {
+                    return bytes;
+                };
+                let most = placement::Placement::constant(draft, i128::from(most));
+                let fewer = emit(
+                    draft,
+                    InstData::IntCompare {
+                        cond: IntCC::Ult,
+                        ty:   Type::I64,
+                        args: [bytes, most],
+                    },
+                    Type::I1,
+                );
+                return emit(
+                    draft,
+                    InstData::Select {
+                        ty:   Type::I64,
+                        args: [fewer, bytes, most],
+                    },
+                    Type::I64,
+                );
+            },
             | Self::Checked(size) => size,
             | Self::Product(count, size) => {
                 let overflow = emit(
@@ -989,6 +1051,21 @@ impl RuntimeSize {
             },
             Type::I64,
         )
+    }
+}
+
+impl Object {
+    /// The object as `query` reads it: a `strndup` copy of a runtime count
+    /// of bytes is sized at run time only for the most bytes of a dynamic
+    /// query; otherwise it has at least its terminator and at most what its
+    /// source bounds.
+    fn for_query(self, query: ObjectSizeQuery) -> Self {
+        match self {
+            | Self::Runtime(RuntimeSize::Copy { most, .. })
+                if !query.dynamic() || query.minimum() =>
+                Self::Range { most, least: 1 },
+            | object => object,
+        }
     }
 }
 
@@ -1092,9 +1169,21 @@ fn duplicate(
     count: Option<Value>,
     last: bool,
 ) -> Object {
-    let count = match count.map(|count| draft.constant(count)) {
+    let count = match count.map(|count| (count, draft.constant(count))) {
         | None => None,
-        | Some(Some(Constant::Int(_, count))) => Some(u64::try_from(count).unwrap_or(u64::MAX)),
+        | Some((_, Some(Constant::Int(_, count)))) =>
+            Some(u64::try_from(count).unwrap_or(u64::MAX)),
+        // A runtime count: at most `count + 1` bytes, and no more than the
+        // source's bytes left plus one, as below.
+        | Some((count, None)) if objects.gcc && draft.value_type(count) == Type::I64 => {
+            let query = ObjectSizeQuery::new(0, false).expect("mode 0 is a query");
+            let most = walk_source(draft, objects, source, query, last)
+                .map(|bytes| bytes.saturating_add(1));
+            return Object::Runtime(RuntimeSize::Copy {
+                count: draft.resolve(count),
+                most,
+            });
+        },
         | Some(_) if objects.gcc =>
             return Object::Range {
                 most:  None,
@@ -1305,7 +1394,7 @@ fn runtime_plan<'s>(
                     value = arg;
                     continue;
                 }
-                plan.size = match allocation(draft, objects, inst, true) {
+                plan.size = match allocation(draft, objects, inst, true).for_query(query) {
                     | Object::Bytes(bytes) => Some(Size::Bytes(bytes)),
                     | Object::Runtime(size) => Some(Size::Runtime(size)),
                     | Object::Range { .. } | Object::Unknown => None,
