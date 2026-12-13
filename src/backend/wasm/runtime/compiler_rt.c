@@ -1,8 +1,8 @@
 /* The compiler-rt routines the WebAssembly back end calls: 128-bit integer
    multiplication, division and shifts, conversions between __int128 and
    the floating types, binary128 arithmetic, the powers __builtin_powi
-   computes, and the __fp16 conversions,
-   written on 64-bit halves so that none of them calls itself. Their names
+   computes, the __fp16 conversions, and complex multiplication and
+   division, written on 64-bit halves so that none of them calls itself. Their names
    and signatures are compiler-rt's, as Clang calls them on wasm32 (an
    __int128 result is returned through a pointer passed first). */
 #include <stdint.h>
@@ -861,3 +861,235 @@ long double __extendhftf2(hf_bits h) {
     h_parts(h, &exponent, &fraction);
     return q_value(make(sign | (uint64_t)(exponent + Q_BIAS) << 48 | (uint64_t)fraction << 38, 0));
 }
+
+/* Complex multiplication and division, compiler-rt's __mulXc3 and __divXc3
+   for float, double and binary128 long double: the textbook formulas, and
+   where both parts of the result are NaN, the recovery of an infinite or
+   zero result that the infinity properties ask for (C99 §G.5.1p4), as
+   compiler-rt's code and the standard's EXAMPLEs (§G.5.1p6-p9) make it.
+   Division first scales the divisor by a power of two, as compiler-rt does
+   with logb and scalbn. Only arithmetic and the parts' bits are used, so
+   no routine here calls the C library. */
+
+#define C_ISNAN(x) ((x) != (x))
+#define C_ISFINITE(x) (((x) - (x)) == ((x) - (x)))
+#define C_ISINF(x) (!C_ISNAN(x) && !C_ISFINITE(x))
+
+static float f_copysign(float x, float y) {
+    union {
+        float f;
+        uint32_t u;
+    } a, b;
+    a.f = x;
+    b.f = y;
+    a.u = (a.u & 0x7FFFFFFFu) | (b.u & 0x80000000u);
+    return a.f;
+}
+
+static double d_copysign(double x, double y) {
+    union {
+        double f;
+        uint64_t u;
+    } a, b;
+    a.f = x;
+    b.f = y;
+    a.u = (a.u & ~(1ull << 63)) | (b.u & 1ull << 63);
+    return a.f;
+}
+
+static long double q_copysign(long double x, long double y) {
+    return q_value((q_bits(x) & ~q_sign_bit()) | (q_bits(y) & q_sign_bit()));
+}
+
+/* The unbiased exponent of a finite, nonzero value: logb's result. */
+static int d_exponent(double x) {
+    union {
+        double f;
+        uint64_t u;
+    } v;
+    v.f = x;
+    int e = (int)(v.u >> 52 & 0x7FF);
+    if (e == 0) {
+        v.f = x * 0x1p64;
+        return (int)(v.u >> 52 & 0x7FF) - 0x3FF - 64;
+    }
+    return e - 0x3FF;
+}
+
+static int f_exponent(float x) { return d_exponent(x); }
+
+static int q_exponent(long double x) {
+    int e = (int)(high_of(q_bits(x)) >> 48 & Q_EXPONENT_MAX);
+    if (e == 0)
+        return (int)(high_of(q_bits(x * 0x1p120L)) >> 48 & Q_EXPONENT_MAX) - Q_BIAS - 120;
+    return e - Q_BIAS;
+}
+
+/* x * 2^n, rounded once, as musl's scalbn, scalbnf and scalbnl. */
+static double d_scale(double x, int n) {
+    union {
+        double f;
+        uint64_t u;
+    } v;
+    if (n > 1023) {
+        x *= 0x1p1023;
+        n -= 1023;
+        if (n > 1023) {
+            x *= 0x1p1023;
+            n -= 1023;
+            if (n > 1023)
+                n = 1023;
+        }
+    } else if (n < -1022) {
+        x *= 0x1p-1022 * 0x1p53;
+        n += 1022 - 53;
+        if (n < -1022) {
+            x *= 0x1p-1022 * 0x1p53;
+            n += 1022 - 53;
+            if (n < -1022)
+                n = -1022;
+        }
+    }
+    v.u = (uint64_t)(0x3FF + n) << 52;
+    return x * v.f;
+}
+
+static float f_scale(float x, int n) {
+    union {
+        float f;
+        uint32_t u;
+    } v;
+    if (n > 127) {
+        x *= 0x1p127f;
+        n -= 127;
+        if (n > 127) {
+            x *= 0x1p127f;
+            n -= 127;
+            if (n > 127)
+                n = 127;
+        }
+    } else if (n < -126) {
+        x *= 0x1p-126f * 0x1p24f;
+        n += 126 - 24;
+        if (n < -126) {
+            x *= 0x1p-126f * 0x1p24f;
+            n += 126 - 24;
+            if (n < -126)
+                n = -126;
+        }
+    }
+    v.u = (uint32_t)(0x7F + n) << 23;
+    return x * v.f;
+}
+
+static long double q_scale(long double x, int n) {
+    if (n > 16383) {
+        x *= 0x1p16383L;
+        n -= 16383;
+        if (n > 16383) {
+            x *= 0x1p16383L;
+            n -= 16383;
+            if (n > 16383)
+                n = 16383;
+        }
+    } else if (n < -16382) {
+        x *= 0x1p-16382L * 0x1p113L;
+        n += 16382 - 113;
+        if (n < -16382) {
+            x *= 0x1p-16382L * 0x1p113L;
+            n += 16382 - 113;
+            if (n < -16382)
+                n = -16382;
+        }
+    }
+    return x * q_value(make((uint64_t)(Q_BIAS + n) << 48, 0));
+}
+
+/* A part that is infinite becomes 1 and a finite one 0, keeping its sign;
+   with `nan_to_zero`, a NaN part becomes a signed zero instead. */
+#define C_BOX(x, COPYSIGN) ((x) = COPYSIGN(C_ISINF(x) ? 1 : 0, (x)))
+#define C_ZERO_NAN(x, COPYSIGN) \
+    do { \
+        if (C_ISNAN(x)) \
+            (x) = COPYSIGN(0, (x)); \
+    } while (0)
+
+#define COMPLEX_MUL(NAME, T, COPYSIGN, INFINITY_) \
+    T _Complex NAME(T a, T b, T c, T d) { \
+        T ac = a * c, bd = b * d, ad = a * d, bc = b * c; \
+        T re = ac - bd, im = ad + bc; \
+        if (C_ISNAN(re) && C_ISNAN(im)) { \
+            int recalc = 0; \
+            if (C_ISINF(a) || C_ISINF(b)) { \
+                C_BOX(a, COPYSIGN); \
+                C_BOX(b, COPYSIGN); \
+                C_ZERO_NAN(c, COPYSIGN); \
+                C_ZERO_NAN(d, COPYSIGN); \
+                recalc = 1; \
+            } \
+            if (C_ISINF(c) || C_ISINF(d)) { \
+                C_BOX(c, COPYSIGN); \
+                C_BOX(d, COPYSIGN); \
+                C_ZERO_NAN(a, COPYSIGN); \
+                C_ZERO_NAN(b, COPYSIGN); \
+                recalc = 1; \
+            } \
+            if (!recalc && (C_ISINF(ac) || C_ISINF(bd) || C_ISINF(ad) || C_ISINF(bc))) { \
+                C_ZERO_NAN(a, COPYSIGN); \
+                C_ZERO_NAN(b, COPYSIGN); \
+                C_ZERO_NAN(c, COPYSIGN); \
+                C_ZERO_NAN(d, COPYSIGN); \
+                recalc = 1; \
+            } \
+            if (recalc) { \
+                re = (INFINITY_) * (a * c - b * d); \
+                im = (INFINITY_) * (a * d + b * c); \
+            } \
+        } \
+        T _Complex z; \
+        __real__ z = re; \
+        __imag__ z = im; \
+        return z; \
+    }
+
+#define COMPLEX_DIV(NAME, T, COPYSIGN, INFINITY_, EXPONENT, SCALE) \
+    T _Complex NAME(T a, T b, T c, T d) { \
+        T abs_c = c < 0 ? -c : c, abs_d = d < 0 ? -d : d; \
+        T w = C_ISNAN(abs_c) ? abs_d : C_ISNAN(abs_d) ? abs_c : abs_c > abs_d ? abs_c : abs_d; \
+        int ilogbw = 0; \
+        if (C_ISFINITE(w) && w != 0) { \
+            ilogbw = EXPONENT(w); \
+            c = SCALE(c, -ilogbw); \
+            d = SCALE(d, -ilogbw); \
+        } \
+        T denom = c * c + d * d; \
+        T re = SCALE((a * c + b * d) / denom, -ilogbw); \
+        T im = SCALE((b * c - a * d) / denom, -ilogbw); \
+        if (C_ISNAN(re) && C_ISNAN(im)) { \
+            if (denom == 0 && (!C_ISNAN(a) || !C_ISNAN(b))) { \
+                re = COPYSIGN(INFINITY_, c) * a; \
+                im = COPYSIGN(INFINITY_, c) * b; \
+            } else if ((C_ISINF(a) || C_ISINF(b)) && C_ISFINITE(c) && C_ISFINITE(d)) { \
+                C_BOX(a, COPYSIGN); \
+                C_BOX(b, COPYSIGN); \
+                re = (INFINITY_) * (a * c + b * d); \
+                im = (INFINITY_) * (b * c - a * d); \
+            } else if (C_ISINF(w) && w > 0 && C_ISFINITE(a) && C_ISFINITE(b)) { \
+                C_BOX(c, COPYSIGN); \
+                C_BOX(d, COPYSIGN); \
+                re = 0 * (a * c + b * d); \
+                im = 0 * (b * c - a * d); \
+            } \
+        } \
+        T _Complex z; \
+        __real__ z = re; \
+        __imag__ z = im; \
+        return z; \
+    }
+
+COMPLEX_MUL(__mulsc3, float, f_copysign, __builtin_inff())
+COMPLEX_MUL(__muldc3, double, d_copysign, __builtin_inf())
+COMPLEX_MUL(__multc3, long double, q_copysign, q_value(q_infinity()))
+COMPLEX_DIV(__divsc3, float, f_copysign, __builtin_inff(), f_exponent, f_scale)
+COMPLEX_DIV(__divdc3, double, d_copysign, __builtin_inf(), d_exponent, d_scale)
+COMPLEX_DIV(__divtc3, long double, q_copysign, q_value(q_infinity()), q_exponent, q_scale)

@@ -6,8 +6,8 @@
 //! trigonometric argument reduction, NaN payloads and nextafter, and
 //! `__fp16` conversions against Clang), then correctly rounded `strtod`,
 //! `strtof` and `strtold`, numeric scanf fields of any length, C23's binary
-//! prefixes and binary128 printf, each compiled for `wasm32-wasip1` at
-//! `-O0` and `-O2` and run under Node.
+//! prefixes, binary128 printf and complex multiplication and division,
+//! each compiled for `wasm32-wasip1` at `-O0` and `-O2` and run under Node.
 //! Expected outputs are glibc's, except where the 32-bit data model or
 //! binary128 `long double` decides otherwise (marked).
 
@@ -419,6 +419,57 @@ int main(void) {
     ];
     for output in outputs("convert-review", source).into_iter().flatten() {
         assert_eq!(output, expected.join("\n") + "\n");
+    }
+}
+
+/// Complex multiplication and division call compiler-rt's `__mulsc3`,
+/// `__muldc3`, `__multc3`, `__divsc3`, `__divdc3` and `__divtc3`, which the
+/// runtime lacked, so any such program failed to link: exact products and
+/// quotients, a quotient the divisor's scaling keeps in range, and the
+/// recovery of an infinite or zero result where both parts are NaN (C99
+/// §G.5.1p4).
+#[test]
+fn complex_multiplication_and_division_follow_compiler_rt() {
+    let source = r#"#include <stdio.h>
+static volatile double one = 1.0, zero = 0.0, inf = __builtin_inf(), nan = __builtin_nan("");
+static void show(double re, double im) {
+    if (re != re) printf("nan "); else printf("%g ", re);
+    if (im != im) printf("nan\n"); else printf("%g\n", im);
+}
+#define SHOW(z) show((double)__real__(z), (double)__imag__(z))
+#define CASES(T) do { \
+    T _Complex a = __builtin_complex((T)1.5, (T)-2), b = __builtin_complex((T)0.5, (T)4); \
+    T _Complex p = a * b; SHOW(p); SHOW(p / b); \
+    SHOW(__builtin_complex((T)0x1p60, (T)-0x1p61) / b); \
+    SHOW(__builtin_complex((T)inf, (T)nan) * __builtin_complex((T)one, (T)one)); \
+    SHOW(__builtin_complex((T)nan, (T)inf) * __builtin_complex((T)2, (T)-1)); \
+    SHOW(__builtin_complex((T)0x1p100, (T)0x1p100) * __builtin_complex((T)nan, (T)1)); \
+    SHOW(__builtin_complex((T)one, (T)one) / __builtin_complex((T)zero, (T)zero)); \
+    SHOW(__builtin_complex((T)inf, (T)inf) / __builtin_complex((T)one, (T)2)); \
+    SHOW(__builtin_complex((T)one, (T)one) / __builtin_complex((T)inf, (T)nan)); \
+} while (0)
+int main(void) {
+    CASES(float);
+    CASES(double);
+    CASES(long double);
+    return 0;
+}
+"#;
+    // glibc and libgcc on x86-64 print the same for each type.
+    let each = [
+        "8.75 5",
+        "1.5 -2",
+        "-5.32118e+17 -3.54745e+17",
+        "inf inf",
+        "inf inf",
+        "nan nan",
+        "inf inf",
+        "inf nan",
+        "0 0",
+    ];
+    let expected = each.join("\n") + "\n";
+    for output in outputs("complex-runtime", source).into_iter().flatten() {
+        assert_eq!(output, expected.repeat(3));
     }
 }
 
