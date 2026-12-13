@@ -136,6 +136,39 @@ block0(v0: i32, v1: i32, v2: ptr, v3: i64):
     assert_pass(Pass::Gvn, input, expected);
 }
 
+/// A signaling comparison `combine` decided keys as its constant, and a later
+/// `false` merges with it. Its record keeps the `signaling` flag, which
+/// the merge leaves alone: only a binary operation's flags are not in its
+/// key (gcc.dg's `ifelse-2.c` panicked here under the GCC identity).
+#[test]
+fn a_decided_signaling_comparison_merges_as_its_constant() {
+    let input = "\
+function @f() -> i32 external {
+block0:
+    v0 = fconst.f64 0x4014000000000000
+    v1 = fconst.f64 0x4024000000000000
+    v2 = fcmp.f64 signaling ogt v0, v1
+    v3 = iconst.i1 0
+    v4 = zext.i32 v2
+    v5 = zext.i32 v3
+    v6 = iadd.i32 v4, v5
+    return v6
+}
+";
+    let expected = "\
+function @f() -> i32 external {
+block0:
+    v0 = fconst.f64 0x4014000000000000
+    v1 = fconst.f64 0x4024000000000000
+    v2 = iconst.i1 0
+    v3 = zext.i32 v2
+    v4 = iadd.i32 v3, v3
+    return v4
+}
+";
+    assert_passes(&[Pass::Combine, Pass::Gvn], input, expected);
+}
+
 #[test]
 fn constants_and_addresses_merge_by_value() {
     let input = "\

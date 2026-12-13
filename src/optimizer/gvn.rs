@@ -54,8 +54,10 @@
 //! the conservative reading.
 //!
 //! The poison-generating flags (`nsw`, `nuw`, `exact`, `inbounds`) are not
-//! part of the key. When an instruction is replaced by a dominating twin, the
-//! twin keeps only the flags both had, as LLVM's GVN does with
+//! part of a binary operation's key; a comparison's `signaling` flag is part
+//! of its key, and a folded instruction keys as its constant whatever flags
+//! its record has. When a binary operation is replaced by a dominating twin,
+//! the twin keeps only the flags both had, as LLVM's GVN does with
 //! `andIRFlags`: `add nsw x, y` followed by `add x, y` leaves one `add x, y`.
 //! The surviving result is then poison in no case where either original was
 //! not, so both sets of uses see a refinement of what they saw before.
@@ -251,10 +253,15 @@ fn number_block(
         if !report.allow() {
             continue;
         }
-        let twin_flags = draft.inst(twin).flags();
-        let common = twin_flags & draft.inst(inst).flags();
-        if common != twin_flags {
-            draft.set_flags(twin, common);
+        // Only a binary key leaves flags out. A folded instruction keys as
+        // its constant, and its record, say a signaling `fcmp`, keeps the
+        // flags it had.
+        if matches!(key, Key::Binary { .. }) {
+            let twin_flags = draft.inst(twin).flags();
+            let common = twin_flags & draft.inst(inst).flags();
+            if common != twin_flags {
+                draft.set_flags(twin, common);
+            }
         }
         let result = draft
             .inst_result(inst)

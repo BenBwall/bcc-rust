@@ -42,6 +42,20 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
         operand: TypeId,
         source: SourceVectors,
     ) -> Result<Operand, LoweringError> {
+        // A half operand compares as the relational operators compare it
+        // (`half_binary`): its excess `float` for GCC, which evaluates a
+        // `_Float16` or `__bf16` operation in `float` (the caller keeps the
+        // excess), and its rounded value for Clang.
+        // C99: §5.2.4.2.2 paragraph 7, p. 24; PDF p. 36.
+        if let FloatOperation::Compare(compare) = operation
+            && items.iter().all(|item| self.half(item.ty).is_some())
+        {
+            let left = self.excess(items[0], source)?;
+            let right = self.excess(items[1], source)?;
+            return Ok(Operand::Value(
+                self.floating_compare(compare, left, right, source)?,
+            ));
+        }
         let value = self.value(items[operation.operand_index()], source)?;
         let ty = self.draft.value_type(value);
         if let FloatOperation::Compare(compare) = operation
