@@ -26,6 +26,7 @@
 //!   declarations;
 //! - `discard.rs` reports discarded calls to `nodiscard` and
 //!   `warn_unused_result` functions;
+//! - `alloc_size.rs` keeps GNU `alloc_size` and records the calls it sizes;
 //! - `nonnull.rs` keeps GNU `nonnull` as GCC and Clang read it, and checks the
 //!   arguments of calls against it;
 //! - `function_target.rs` reads x86 `target` as GCC and Clang do;
@@ -50,6 +51,7 @@
 
 mod abi_names;
 mod abi_types;
+mod alloc_size;
 mod availability;
 mod call_diagnostics;
 mod catalog;
@@ -467,6 +469,43 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             | super::BindingKind::Parameter => Subject::Parameter(Some(binding)),
             | super::BindingKind::Typedef | super::BindingKind::Enumerator =>
                 Subject::Typedef(Some(binding)),
+        }
+    }
+}
+
+impl<'tu> Analyzer<'_, 'tu, '_> {
+    /// Applies GNU `alloc_size` written in a member declaration's
+    /// specifiers to the member `named`, as GCC gives the attribute to the
+    /// member's function type (`struct S { __attribute__ ((alloc_size (1)))
+    /// void *(*get) (size_t); }`); other specifier attributes describe the
+    /// member's type, which type construction reads.
+    /// GNU extension: GCC manual, "Common Function Attributes", `alloc_size`.
+    pub(super) fn member_specifier_alloc_size(
+        &mut self,
+        named: Option<(
+            usize,
+            crate::translation_phases::parsing::syntax::Identifier,
+            super::TypeId,
+        )>,
+        specifiers: Option<&'tu SpecifierExtension<'tu>>,
+    ) {
+        let lists = self.declaration_attribute_lists(specifiers, None);
+        for &specifier in &lists {
+            if specifier.recovered {
+                continue;
+            }
+            for attribute in self.written_attributes(specifier) {
+                if catalog::rule(
+                    specifier.syntax,
+                    attribute.namespace,
+                    attribute.name,
+                    self.context.configuration,
+                ) != Some(catalog::Rule::AllocSize)
+                {
+                    continue;
+                }
+                self.alloc_size_attribute(Subject::Member(named), attribute);
+            }
         }
     }
 }

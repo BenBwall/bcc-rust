@@ -782,3 +782,202 @@ block0(v0: ptr):
     let text = resolve(&unknown);
     assert!(text.contains("iconst.i64 0"), "{text}");
 }
+
+/// `@f(a, b)` asking `mode` (dynamic if `dynamic`) of the pointer an
+/// external `@alloc(a, b)` returns, through an `allocated` hint of `size`
+/// (an expression over `v0` and `v1`, defining `v3`).
+fn allocated(size: &str, mode: u8, dynamic: bool) -> String {
+    let dynamic = if dynamic { "dynamic " } else { "" };
+    format!(
+        "\
+function @malloc(i64) -> ptr external
+
+function @alloc(i64, i64) -> ptr external {{
+block0(v0: i64, v1: i64):
+    v2 = iconst.i64 64
+    v3 = call @malloc(v2)
+    return v3
+}}
+
+function @f(i64, i64) -> i64 external {{
+block0(v0: i64, v1: i64):
+    v2 = call @alloc(v0, v1)
+{size}
+    v4 = allocated v2, v3
+    v5 = iconst.i64 2
+    v6 = ptr_add inbounds v4, v5
+    v7 = object_size.i64 {dynamic}v6, {mode}
+    return v7
+}}
+"
+    )
+}
+
+/// An `allocated` hint (GNU `alloc_size`) names an object of its size in
+/// every mode, even without the C library's meaning (here the allocator
+/// returns more, which the attribute's size hides), at a constant size or,
+/// for a dynamic query, at run time; a size above `PTRDIFF_MAX` (an
+/// overflowing product) says nothing: unknown for the most bytes, none for
+/// the fewest, never the small size a product wraps to.
+#[test]
+fn an_allocated_hint_names_its_object() {
+    let constant = "    v3 = iconst.i64 10";
+    for mode in 0..4 {
+        let text = resolve_for(&allocated(constant, mode, false), false);
+        assert_eq!(answer(&text, &[0, 0]), 8, "mode {mode}:\n{text}");
+        assert!(!text.contains("allocated"), "a hint is left:\n{text}");
+    }
+    let huge = "    v3 = iconst.i64 -3";
+    for (mode, expected) in [(0, UNKNOWN), (1, UNKNOWN), (2, 0), (3, 0)] {
+        let text = resolve(&allocated(huge, mode, false));
+        assert_eq!(answer(&text, &[0, 0]), expected, "mode {mode}:\n{text}");
+    }
+    let runtime = "    v3 = iadd.i64 v0, v1";
+    for mode in 0..4 {
+        let text = resolve(&allocated(runtime, mode, true));
+        assert_eq!(answer(&text, &[30, 2]), 30, "mode {mode}:\n{text}");
+        // Static queries of a runtime size know nothing.
+        let text = resolve(&allocated(runtime, mode, false));
+        let unknown = if mode < 2 { UNKNOWN } else { 0 };
+        assert_eq!(answer(&text, &[30, 2]), unknown, "mode {mode}:\n{text}");
+    }
+    // All ones, as lowering passes an overflowing product, or another size
+    // above `PTRDIFF_MAX`: no small number for the most bytes, none for the
+    // fewest.
+    for mode in 0..4 {
+        let text = resolve(&allocated(runtime, mode, true));
+        for args in [[-1, 0], [i64::MAX, 1]] {
+            let got = answer(&text, &args);
+            if mode < 2 {
+                assert!(
+                    got > i64::MAX.cast_unsigned() - 2,
+                    "mode {mode}: {got}\n{text}"
+                );
+            } else {
+                assert_eq!(got, 0, "mode {mode}:\n{text}");
+            }
+        }
+    }
+}
+
+/// A dynamic query of `calloc (count, size)` with runtime operands computes
+/// the product, and an overflowing one says nothing (C99 §7.20.3.1:
+/// `calloc` of a product that does not fit allocates nothing).
+#[test]
+fn a_runtime_calloc_multiplies_its_operands() {
+    let source = |mode: u8| {
+        format!(
+            "\
+function @calloc(i64, i64) -> ptr external
+
+function @f(i64, i64) -> i64 external {{
+block0(v0: i64, v1: i64):
+    v2 = call @calloc(v0, v1)
+    v3 = object_size.i64 dynamic v2, {mode}
+    return v3
+}}
+"
+        )
+    };
+    let large = 1_i64 << 62;
+    for (mode, overflowed) in [(0, UNKNOWN), (1, UNKNOWN), (2, 0), (3, 0)] {
+        let text = resolve(&source(mode));
+        assert_eq!(answer(&text, &[7, 3]), 21, "mode {mode}:\n{text}");
+        assert_eq!(
+            answer(&text, &[large, 8]),
+            overflowed,
+            "mode {mode}:\n{text}"
+        );
+        // Without the C library's meaning, `calloc` is unknown.
+        let text = resolve_for(&source(mode), false);
+        let unknown = if mode < 2 { UNKNOWN } else { 0 };
+        assert_eq!(answer(&text, &[7, 3]), unknown, "mode {mode}:\n{text}");
+    }
+}
+
+/// A dynamic query of a `strndup` copy of a runtime count of bytes of a
+/// string that is not constant answers at most `count + 1` bytes, no more
+/// than the source holds plus the terminator, and all ones for a count of
+/// all ones; its fewest bytes are the terminator's, as GCC answers.
+#[test]
+fn a_runtime_strndup_count_bounds_the_copy() {
+    let source = |mode: u8| {
+        format!(
+            "\
+function @strndup(ptr, i64) -> ptr external
+
+function @f(i64) -> i64 external {{
+    slot0 = stack_slot 16, align 8
+block0(v0: i64):
+    v1 = stack_addr slot0
+    v4 = iconst.i8 97
+    v5 = iconst.i64 15
+    fill v1, v4, v5, align 1
+    v6 = iconst.i8 0
+    v7 = ptr_add inbounds v1, v5
+    store.i8 v6, v7, align 1
+    v2 = call @strndup(v1, v0)
+    v3 = object_size.i64 dynamic v2, {mode}
+    return v3
+}}
+"
+        )
+    };
+    for (mode, small, large, all) in [
+        (0, 5, 17, UNKNOWN),
+        (1, 5, 17, UNKNOWN),
+        (2, 1, 1, 1),
+        (3, 1, 1, 1),
+    ] {
+        let text = resolve(&source(mode));
+        assert_eq!(answer(&text, &[4]), small, "mode {mode}:\n{text}");
+        assert_eq!(answer(&text, &[100]), large, "mode {mode}:\n{text}");
+        // The source bounds the copy, but the count does not wrap.
+        let bound = if mode < 2 { 17 } else { all };
+        assert_eq!(answer(&text, &[-1]), bound, "mode {mode}:\n{text}");
+    }
+}
+
+/// A static query of a pointer a loop moves forward from more than one
+/// past the end of its object: none is left only at an offset known
+/// exactly, so the most bytes of a range there are unknown.
+#[test]
+fn a_range_past_the_end_leaves_the_most_unknown() {
+    let source = |mode: u8| {
+        format!(
+            "\
+function @f(i64) -> i64 external {{
+    slot0 = stack_slot 16, align 8
+block0(v0: i64):
+    v1 = stack_addr slot0
+    v2 = iconst.i64 20
+    v3 = ptr_add inbounds v1, v2
+    v4 = iconst.i64 0
+    jump block1(v3, v4)
+block1(v5: ptr, v6: i64):
+    v7 = icmp.i64 slt v6, v0
+    brif v7, block2, block3
+block2:
+    v8 = iconst.i64 1
+    v9 = ptr_add inbounds v5, v8
+    v10 = iadd.i64 v6, v8
+    jump block1(v9, v10)
+block3:
+    v11 = object_size.i64 v5, {mode}
+    return v11
+}}
+"
+        )
+    };
+    for (mode, expected) in [(0, UNKNOWN), (2, 0)] {
+        let text = resolve(&source(mode));
+        assert_eq!(answer(&text, &[0]), expected, "mode {mode}:\n{text}");
+    }
+    // At an offset known exactly, none is left past the end.
+    let text = resolve(&query(
+        "    v1 = iconst.i64 20\n    v2 = ptr_add inbounds v0, v1\n",
+        "v2",
+        0,
+    ));
+    assert_eq!(answer(&text, &[]), 0, "{text}");
+}

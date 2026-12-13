@@ -923,7 +923,10 @@ impl<'t, 's> BodyParser<'_, '_, 't, '_, '_, 's> {
             | _ if opcode.is_int_binary()
                 || opcode.is_overflow()
                 || opcode.is_float_binary()
-                || matches!(opcode, Opcode::PtrAdd | Opcode::Subobject) =>
+                || matches!(
+                    opcode,
+                    Opcode::PtrAdd | Opcode::Subobject | Opcode::Allocated
+                ) =>
             {
                 let flags = self.cursor.flags();
                 InstData::Binary {

@@ -240,7 +240,7 @@ impl Codegen<'_, '_, '_, '_, '_> {
                 self.push_wrapped(b);
                 self.num(op::I32_ADD);
             },
-            | Opcode::Subobject => self.push(a),
+            | Opcode::Subobject | Opcode::Allocated => self.push(a),
             | Opcode::VaCopy => {
                 self.push(a);
                 self.push(b);

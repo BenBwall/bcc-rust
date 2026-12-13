@@ -1881,7 +1881,8 @@ mod tests {
 
     /// `__builtin_dynamic_object_size` answers for the object a pointer
     /// reaches at run time through conditionals, joins and loops, for a
-    /// member too, and sizes a `strdup` copy with `strlen`.
+    /// member too, sizes a `strdup` copy with `strlen`, and bounds a
+    /// `strndup` copy by its runtime count.
     /// GNU extension: GCC manual, "Object Size Checking".
     #[test]
     fn dynamic_object_sizes_follow_the_pointer_at_run_time() {
@@ -1897,6 +1898,263 @@ mod tests {
     #[test]
     fn object_sizes_bound_what_the_pointer_reaches() {
         run_everywhere("gcc_dg_object_size_bounds.c", &["-w"], "ok\n");
+    }
+
+    /// GNU `alloc_size` sizes the object a call returns, through a
+    /// function, a pointer, a typedef or a member, in every mode and at run
+    /// time; `calloc` of runtime counts is sized at run time; and an
+    /// overflowing product says nothing rather than the number it wraps to.
+    /// GNU extension: GCC manual, "Common Function Attributes", `alloc_size`.
+    #[test]
+    fn alloc_size_sizes_the_object_a_call_returns() {
+        run_optimized("gcc_dg_object_size_alloc_size.c", &["-w"], "ok\n");
+    }
+
+    /// GNU `alloc_size` wherever it may be written (a function before or
+    /// after its declarator, a pointer, a member, a typedef of the function
+    /// type or of the pointer, a parameter through such a typedef), on a
+    /// function of each return type with parameters of each type, compiles
+    /// to valid IR in a unit that asks object sizes, under both identities
+    /// and with and without the optimizer: a function that does not return
+    /// a pointer, or whose operands name no integer parameter, keeps no
+    /// attribute (GCC and Clang warn), so no call of it is an allocation.
+    /// Compile-only (`--emit=ir`), for any host.
+    /// GNU extension: GCC manual, "Common Function Attributes", `alloc_size`.
+    #[test]
+    fn alloc_size_on_any_declaration_compiles() {
+        let returns = [
+            "void *",
+            "char *",
+            "int",
+            "long",
+            "double",
+            "void",
+            "struct big",
+            "_Complex double",
+            "_Bool",
+            "unsigned __int128",
+        ];
+        let integers = ["unsigned long", "int", "_Bool", "enum e", "_BitInt(70)"];
+        let others = ["double", "char *", "struct big"];
+        let places = [
+            "function",
+            "trailing",
+            "pointer",
+            "member",
+            "typedef",
+            "typedef_pointer",
+            "parameter",
+        ];
+        for identity in ["gcc", "clang"] {
+            // GCC ignores bad operands with a warning, so its unit has them
+            // all; Clang refuses them, and a refused unit is never lowered.
+            let (parameters, forms): (Vec<&str>, &[&str]) = if identity == "gcc" {
+                (
+                    integers.iter().chain(&others).copied().collect(),
+                    &["1", "2, 1", "0", "3", "k"],
+                )
+            } else {
+                (integers.to_vec(), &["1", "2, 1"])
+            };
+            let mut source = String::from(
+                "struct big { char x[64]; };\nenum e { E0, E1 = 40 };\nint k;\nunsigned long \
+                 q(char *p) { return __builtin_object_size(p, 0) + \
+                 __builtin_dynamic_object_size(p, 1); }\n",
+            );
+            let mut index = 0;
+            for result in returns {
+                for parameter in &parameters {
+                    for place in places {
+                        for form in forms {
+                            index += 1;
+                            write_allocator(&mut source, index, result, parameter, place, form);
+                        }
+                    }
+                }
+            }
+            let path = temporary("alloc-size-matrix.c");
+            std::fs::write(&path, &source).unwrap();
+            for optimizer in ["--opt=none", "--opt=bcc"] {
+                let output = bcc(&[
+                    "--target=x86_64-unknown-linux-gnu",
+                    &format!("--compiler-identity={identity}"),
+                    optimizer,
+                    "-w",
+                    "--emit=ir",
+                    path.to_str().unwrap(),
+                ]);
+                assert_eq!(
+                    output.status.code(),
+                    Some(0),
+                    "{identity} {optimizer}: {}",
+                    text(&output.stderr)
+                );
+            }
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+
+    /// One allocator declaration of the matrix above, numbered `index`,
+    /// and a function that calls it and asks the size of its result.
+    fn write_allocator(
+        source: &mut String,
+        index: usize,
+        result: &str,
+        parameter: &str,
+        place: &str,
+        form: &str,
+    ) {
+        let attribute = format!("__attribute__((alloc_size({form})))");
+        let argument = match parameter {
+            | "struct big" => "(struct big){0}".to_owned(),
+            | "char *" => "\"x\"".to_owned(),
+            | _ => format!("({parameter}) 7"),
+        };
+        let (declaration, callee) = match place {
+            | "function" => (
+                format!("{attribute} {result} f{index}({parameter}, {parameter});"),
+                format!("f{index}"),
+            ),
+            | "trailing" => (
+                format!("{result} f{index}({parameter}, {parameter}) {attribute};"),
+                format!("f{index}"),
+            ),
+            | "pointer" => (
+                format!("{attribute} {result} (*f{index})({parameter}, {parameter});"),
+                format!("f{index}"),
+            ),
+            | "member" => (
+                format!(
+                    "struct s{index} {{ {attribute} {result} (*g)({parameter}, {parameter}); }} \
+                     s{index};"
+                ),
+                format!("s{index}.g"),
+            ),
+            | "typedef" => (
+                format!(
+                    "typedef {attribute} {result} (t{index})({parameter}, {parameter}); t{index} \
+                     *f{index};"
+                ),
+                format!("f{index}"),
+            ),
+            | "typedef_pointer" => (
+                format!(
+                    "typedef {attribute} {result} (*t{index})({parameter}, {parameter}); t{index} \
+                     f{index};"
+                ),
+                format!("f{index}"),
+            ),
+            | _ => (
+                format!("typedef {attribute} {result} (t{index})({parameter}, {parameter});"),
+                "h".to_owned(),
+            ),
+        };
+        let call = format!("{callee}({argument}, {argument})");
+        let body = if result == "void" {
+            format!("{call};")
+        } else {
+            format!("{result} r = {call}; q((char *) &r);")
+        };
+        let parameters = if place == "parameter" {
+            format!("t{index} *h")
+        } else {
+            "void".to_owned()
+        };
+        writeln!(
+            source,
+            "{declaration}\nvoid u{index}({parameters}) {{ {body} }}"
+        )
+        .unwrap();
+    }
+
+    /// `alloc_size` faults in each compiler's words: GCC warns and ignores
+    /// the attribute (its operand count is an error), Clang refuses bad
+    /// operands and warns of a function that does not return a pointer.
+    #[test]
+    fn alloc_size_faults_follow_each_compiler() {
+        let source = "\
+typedef unsigned long size_t;
+__attribute__((alloc_size(1))) int f1(size_t n);
+__attribute__((alloc_size(2))) void *f2(size_t n);
+__attribute__((alloc_size(0))) void *f3(size_t n);
+__attribute__((alloc_size(1))) void *f4(double n);
+__attribute__((alloc_size(1,2,3))) void *f5(size_t a, size_t b, size_t c);
+int k;
+__attribute__((alloc_size(k))) void *f6(size_t n);
+__attribute__((alloc_size(2,1))) void *f7(size_t n, double m);
+struct S { __attribute__((alloc_size(1))) long (*m)(size_t); };
+__attribute__((alloc_size(1))) int obj;
+";
+        let path = temporary("alloc-size-faults.c");
+        std::fs::write(&path, source).unwrap();
+        for (identity, expected) in [
+            (
+                "gcc",
+                &[
+                    "warning: 'alloc_size' attribute ignored on a function returning 'int' \
+                     [-Wattributes]",
+                    "warning: 'alloc_size' attribute argument value '2' exceeds the number of \
+                     function parameters 1 [-Wattributes]",
+                    "warning: 'alloc_size' attribute argument value '0' does not refer to a \
+                     function parameter [-Wattributes]",
+                    "warning: 'alloc_size' attribute argument value '1' refers to parameter type \
+                     'double' [-Wattributes]",
+                    "error: wrong number of arguments specified for 'alloc_size' attribute",
+                    "warning: 'alloc_size' attribute argument value 'k' is not an integer \
+                     constant [-Wattributes]",
+                    "warning: 'alloc_size' attribute argument 1 value '2' refers to parameter \
+                     type 'double' [-Wattributes]",
+                    "warning: 'alloc_size' attribute ignored on a function returning 'long int' \
+                     [-Wattributes]",
+                    "warning: 'alloc_size' attribute only applies to function types [-Wattributes]",
+                ][..],
+            ),
+            (
+                "clang",
+                &[
+                    "warning: 'alloc_size' attribute only applies to return values that are \
+                     pointers [-Wignored-attributes]",
+                    "error: 'alloc_size' attribute parameter 1 is out of bounds",
+                    "error: 'alloc_size' attribute parameter 1 is out of bounds",
+                    "error: 'alloc_size' attribute argument may only refer to a function \
+                     parameter of integer type",
+                    "error: 'alloc_size' attribute takes no more than 2 arguments",
+                    "error: 'alloc_size' attribute requires parameter 1 to be an integer constant",
+                    "error: 'alloc_size' attribute argument may only refer to a function \
+                     parameter of integer type",
+                    "warning: 'alloc_size' attribute only applies to return values that are \
+                     pointers [-Wignored-attributes]",
+                    "warning: 'alloc_size' attribute only applies to non-K&R-style functions \
+                     [-Wignored-attributes]",
+                ][..],
+            ),
+        ] {
+            let output = bcc(&[
+                "--target=x86_64-unknown-linux-gnu",
+                &format!("--compiler-identity={identity}"),
+                "-fsyntax-only",
+                path.to_str().unwrap(),
+            ]);
+            let stderr = text(&output.stderr);
+            let found: Vec<&str> = stderr
+                .lines()
+                .filter(|line| line.starts_with("warning: ") || line.starts_with("error: "))
+                .filter(|line| line.contains("alloc_size"))
+                .collect();
+            assert_eq!(found, expected, "{identity}:\n{stderr}");
+            assert_eq!(output.status.code(), Some(1), "{identity}:\n{stderr}");
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+
+    /// Members of GNU structures with members of variable size lie at
+    /// offsets known at run time, a member of variable size has no known
+    /// fewest bytes, and a conditional over a variable length array answers
+    /// for the object chosen.
+    /// GNU extension: GCC manual, "Object Size Checking", "Variable Length".
+    #[test]
+    fn variable_sizes_bound_what_is_left() {
+        run_optimized("gcc_dg_object_size_variable.c", &["-w"], "ok\n");
     }
 
     /// `-fstrict-flex-arrays=N` (and the bare option, level 3) and a

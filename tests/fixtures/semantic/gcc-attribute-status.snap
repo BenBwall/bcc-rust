@@ -5,7 +5,7 @@ access | 1 | 0 | not implemented: no -Wstringop-overflow diagnostics
 alias | 1 | 1 | Alias
 aligned | 1 | 1 | Aligned
 alloc_align | 1 | 1 | accepted: an optimization promise; bcc's optimizer assumes nothing
-alloc_size | 1 | 0 | not implemented: __builtin_object_size does not read it
+alloc_size | 1 | 1 | AllocSize
 always_inline | 1 | 1 | AlwaysInline
 artificial | 1 | 1 | accepted: debugging information only
 assume | 1 | 1 | accepted: an optimization promise; bcc evaluates nothing it holds

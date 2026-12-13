@@ -701,7 +701,7 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
                     },
                     | Opcode::PtrAdd => api.gep(a, b, flags.contains(InstFlags::INBOUNDS)),
                     // A size hint for `object_size`; LLVM has no use for it.
-                    | Opcode::Subobject => a,
+                    | Opcode::Subobject | Opcode::Allocated => a,
                     | Opcode::VaCopy =>
                         self.intrinsic("llvm.va_copy", &[a, b], &[api.ty(Type::Ptr)]),
                     | Opcode::Fadd | Opcode::Fsub | Opcode::Fmul | Opcode::Fdiv | Opcode::Frem

@@ -513,6 +513,15 @@ named! {
         /// subobject, which the IR's addresses do not record.
         /// GNU extension: GCC manual, "Object Size Checking".
         Subobject = "subobject",
+        /// `allocated ptr, size`: `ptr` itself, which is null or the start
+        /// of an object of `size` (`i64`, unsigned) bytes, as the GNU
+        /// `alloc_size` attribute of the function that returned it says. A
+        /// size above `PTRDIFF_MAX` (an overflowing product) says nothing.
+        /// Lowering emits it after such a call in a unit whose object-size
+        /// queries the middle end answers.
+        /// GNU extension: GCC manual, "Common Function Attributes",
+        /// `alloc_size`.
+        Allocated = "allocated",
         /// See [`InstData::ObjectSize`].
         ObjectSize = "object_size",
         /// See [`InstData::IsConstant`].
@@ -604,6 +613,12 @@ impl Opcode {
         )
     }
 
+    /// `subobject` and `allocated`: a pointer that is its first operand,
+    /// with a size the object-size queries read.
+    pub(crate) const fn is_size_hint(self) -> bool {
+        matches!(self, Self::Subobject | Self::Allocated)
+    }
+
     pub(crate) const fn is_overflow(self) -> bool {
         matches!(self, Self::UaddOverflow | Self::UmulOverflow)
     }
@@ -648,6 +663,7 @@ impl Opcode {
                 | Self::BlockAddr
                 | Self::PtrAdd
                 | Self::Subobject
+                | Self::Allocated
                 | Self::IsConstant
                 | Self::Copy
                 | Self::Fill

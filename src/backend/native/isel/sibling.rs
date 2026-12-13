@@ -316,7 +316,7 @@ impl Selector<'_, '_, '_> {
                     ..
                 } => return true,
                 | InstData::Binary {
-                    opcode: Opcode::PtrAdd | Opcode::Subobject,
+                    opcode: Opcode::PtrAdd | Opcode::Subobject | Opcode::Allocated,
                     args: [base, _],
                     ..
                 } => value = base,

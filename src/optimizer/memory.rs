@@ -659,7 +659,7 @@ impl<'s, 'm, 'ir> AliasCheck<'s, 'm, 'ir> {
                 match *draft.inst(inst) {
                     | InstData::Load { .. }
                     | InstData::Binary {
-                        opcode: Opcode::PtrAdd | Opcode::Subobject,
+                        opcode: Opcode::PtrAdd | Opcode::Subobject | Opcode::Allocated,
                         ..
                     } => {},
                     | InstData::Store {

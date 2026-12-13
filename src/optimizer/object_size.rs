@@ -22,12 +22,13 @@
 //! every back end and at every optimization level. It walks each query's
 //! pointer back through `ptr_add`, `subobject`, `select` and block
 //! parameters to the objects it may point into, and answers from their
-//! sizes; then it drops the `subobject` hints and folds the code that
-//! tested the answers. A query it cannot answer gets the answer for an
-//! unknown object: `(size_t) -1` for modes 0 and 1, and 0 for modes 2 and
-//! 3. No answer exceeds the bytes the pointer has left in its object (or,
-//! for modes 1 and 3, in its subobject), so a checked call never accepts a
-//! write the object cannot hold.
+//! sizes; an `allocated` hint, which lowering passes the result of a GNU
+//! `alloc_size` function through, names an object of its size. Then it
+//! drops the hints and folds the code that tested the answers. A query it
+//! cannot answer gets the answer for an unknown object: `(size_t) -1` for
+//! modes 0 and 1, and 0 for modes 2 and 3. No answer exceeds the bytes the
+//! pointer has left in its object (or, for modes 1 and 3, in its subobject), so
+//! a checked call never accepts a write the object cannot hold.
 //!
 //! For `char a[4]` and a wrapper `w (char *p)` returning
 //! `__builtin_object_size (p + 1, 1)`, the expanded call is
@@ -221,13 +222,13 @@ fn library_strlen(module: &mut Module<'_>, library: bool) -> Option<FuncId> {
     }
 }
 
-/// Whether `body` has an `object_size` or a `subobject`.
+/// Whether `body` has an `object_size` or a size hint.
 pub(super) fn has_size_facts(body: &Body<'_>) -> bool {
     body.blocks().any(|block| {
         body.block_insts(block).iter().any(|&inst| {
             matches!(
                 body.inst(inst).opcode(),
-                Opcode::ObjectSize | Opcode::Subobject
+                Opcode::ObjectSize | Opcode::Subobject | Opcode::Allocated
             )
         })
     })
@@ -594,7 +595,7 @@ fn walk(
                     }
                     continue;
                 },
-                | _ => allocation(draft, objects, inst, last),
+                | _ => allocation(draft, objects, inst, last).for_query(query),
             },
         };
         // A copy of an unknown string is sized at run time
@@ -744,11 +745,16 @@ fn subobject_left(query: ObjectSizeQuery, path: Path) -> Option<u64> {
 /// and none once it may have moved forward. A pointer known to lie before
 /// the start leaves the most unknown (the analysis may have mis-modeled
 /// the arithmetic that put it there) and the fewest none; one past the end
-/// leaves none.
+/// leaves none, and more than one past it none only at an exactly known
+/// offset (a range there leaves the most unknown, for the same reason).
 fn bounded(query: ObjectSizeQuery, size: u64, offset: i128, drift: Drift) -> Option<u64> {
     Some(match (query.minimum(), drift) {
         | (false, Drift { lost: true, .. }) => return None,
         | (false, Drift { backward: true, .. }) => size,
+        // More than one past the end, the pointer has none of the object
+        // left only at an offset known exactly; a range of offsets may be
+        // the walk's mis-model of the arithmetic, as before the start.
+        | (false, Drift { forward: true, .. }) if offset > i128::from(size) => return None,
         // Moved forward from before the start, the pointer is in the
         // object by now.
         | (false, Drift { forward: true, .. }) => remaining(size, offset.max(0)),
@@ -902,9 +908,171 @@ enum Object {
         most:  Option<u64>,
         least: u64,
     },
-    /// An object whose size is this `i64` value, known at run time.
-    Runtime(Value),
+    /// An object whose size is known at run time.
+    Runtime(RuntimeSize),
     Unknown,
+}
+
+/// The size of an object known at run time.
+#[derive(Clone, Copy)]
+enum RuntimeSize {
+    /// This `i64` value.
+    Exact(Value),
+    /// This `i64` value, which says nothing above `PTRDIFF_MAX`: an
+    /// `allocated` hint's, all ones where its product overflowed.
+    Checked(Value),
+    /// The product of these `i64` values, as `calloc` allocates it, which
+    /// says nothing where it overflows.
+    Product(Value, Value),
+    /// A `strndup` copy of at most `count` bytes of a string, with its
+    /// terminator, and of at most `most` bytes when the source bounds it:
+    /// the most bytes it may have, as GCC's dynamic pass answers (its
+    /// fewest are its terminator, [`Object::for_query`]).
+    Copy { count: Value, most: Option<u64> },
+}
+
+impl RuntimeSize {
+    /// The size as an `i64` value for `query`, computed by `emit`: an
+    /// overflowing product is all ones, and a size that says nothing is all
+    /// ones for the most bytes and none for the fewest, so that no answer
+    /// exceeds the bytes the object has (C99 §7.20.3.1p2: `calloc` of a
+    /// product that does not fit allocates nothing).
+    fn value(
+        self,
+        draft: &mut Draft<'_, '_>,
+        query: ObjectSizeQuery,
+        emit: &mut dyn FnMut(&mut Draft<'_, '_>, InstData, Type) -> Value,
+    ) -> Value {
+        let checked = match self {
+            | Self::Exact(size) => return size,
+            | Self::Copy { count, most } => {
+                let one = placement::Placement::constant(draft, 1);
+                if query.minimum() {
+                    return one;
+                }
+                // `count + 1`, but all ones for a count of all ones, whose
+                // sum would wrap to none.
+                let all = placement::Placement::constant(draft, i128::from(u64::MAX));
+                let unbounded = emit(
+                    draft,
+                    InstData::IntCompare {
+                        cond: IntCC::Eq,
+                        ty:   Type::I64,
+                        args: [count, all],
+                    },
+                    Type::I1,
+                );
+                let next = emit(
+                    draft,
+                    InstData::Binary {
+                        opcode: Opcode::Iadd,
+                        ty:     Type::I64,
+                        flags:  InstFlags::empty(),
+                        args:   [count, one],
+                    },
+                    Type::I64,
+                );
+                let bytes = emit(
+                    draft,
+                    InstData::Select {
+                        ty:   Type::I64,
+                        args: [unbounded, all, next],
+                    },
+                    Type::I64,
+                );
+                let Some(most) = most else {
+                    return bytes;
+                };
+                let most = placement::Placement::constant(draft, i128::from(most));
+                let fewer = emit(
+                    draft,
+                    InstData::IntCompare {
+                        cond: IntCC::Ult,
+                        ty:   Type::I64,
+                        args: [bytes, most],
+                    },
+                    Type::I1,
+                );
+                return emit(
+                    draft,
+                    InstData::Select {
+                        ty:   Type::I64,
+                        args: [fewer, bytes, most],
+                    },
+                    Type::I64,
+                );
+            },
+            | Self::Checked(size) => size,
+            | Self::Product(count, size) => {
+                let overflow = emit(
+                    draft,
+                    InstData::Binary {
+                        opcode: Opcode::UmulOverflow,
+                        ty:     Type::I64,
+                        flags:  InstFlags::empty(),
+                        args:   [count, size],
+                    },
+                    Type::I1,
+                );
+                let product = emit(
+                    draft,
+                    InstData::Binary {
+                        opcode: Opcode::Imul,
+                        ty:     Type::I64,
+                        flags:  InstFlags::empty(),
+                        args:   [count, size],
+                    },
+                    Type::I64,
+                );
+                let unknown = placement::Placement::constant(draft, i128::from(u64::MAX));
+                emit(
+                    draft,
+                    InstData::Select {
+                        ty:   Type::I64,
+                        args: [overflow, unknown, product],
+                    },
+                    Type::I64,
+                )
+            },
+        };
+        if !query.minimum() {
+            return checked;
+        }
+        let limit = placement::Placement::constant(draft, i128::from(i64::MAX));
+        let meaningless = emit(
+            draft,
+            InstData::IntCompare {
+                cond: IntCC::Ugt,
+                ty:   Type::I64,
+                args: [checked, limit],
+            },
+            Type::I1,
+        );
+        let zero = placement::Placement::constant(draft, 0);
+        emit(
+            draft,
+            InstData::Select {
+                ty:   Type::I64,
+                args: [meaningless, zero, checked],
+            },
+            Type::I64,
+        )
+    }
+}
+
+impl Object {
+    /// The object as `query` reads it: a `strndup` copy of a runtime count
+    /// of bytes is sized at run time only for the most bytes of a dynamic
+    /// query; otherwise it has at least its terminator and at most what its
+    /// source bounds.
+    fn for_query(self, query: ObjectSizeQuery) -> Self {
+        match self {
+            | Self::Runtime(RuntimeSize::Copy { most, .. })
+                if !query.dynamic() || query.minimum() =>
+                Self::Range { most, least: 1 },
+            | object => object,
+        }
+    }
 }
 
 /// The object `inst` creates or names: a stack slot, a defined global no
@@ -921,7 +1089,8 @@ fn allocation(draft: &Draft<'_, '_>, objects: Objects<'_, '_>, inst: Inst, last:
     let bytes = |size: Value| match draft.constant(size) {
         | Some(Constant::Int(_, bytes)) =>
             u64::try_from(bytes).map_or(Object::Unknown, Object::Bytes),
-        | None if draft.value_type(size) == Type::I64 => Object::Runtime(draft.resolve(size)),
+        | None if draft.value_type(size) == Type::I64 =>
+            Object::Runtime(RuntimeSize::Exact(draft.resolve(size))),
         | Some(Constant::Poison(_)) | None => Object::Unknown,
     };
     match *draft.inst(inst) {
@@ -942,6 +1111,20 @@ fn allocation(draft: &Draft<'_, '_>, objects: Objects<'_, '_>, inst: Inst, last:
             }
         },
         | InstData::DynAlloca { size, .. } => bytes(size),
+        // GNU `alloc_size`: a size above `PTRDIFF_MAX` says nothing.
+        | InstData::Binary {
+            opcode: Opcode::Allocated,
+            args: [_, size],
+            ..
+        } => match draft.constant(size) {
+            | Some(Constant::Int(_, bytes)) => u64::try_from(bytes)
+                .ok()
+                .filter(|&bytes| bytes <= i64::MAX.cast_unsigned())
+                .map_or(Object::Unknown, Object::Bytes),
+            | None if draft.value_type(size) == Type::I64 =>
+                Object::Runtime(RuntimeSize::Checked(draft.resolve(size))),
+            | Some(Constant::Poison(_)) | None => Object::Unknown,
+        },
         | InstData::Call { func, args, .. } => {
             let function = module.function(func);
             if !objects.library || function.body.is_some() || function.linkage != Linkage::External
@@ -956,7 +1139,16 @@ fn allocation(draft: &Draft<'_, '_>, objects: Objects<'_, '_>, inst: Inst, last:
                     | (Some(Constant::Int(_, count)), Some(Constant::Int(_, size))) => count
                         .checked_mul(size)
                         .and_then(|bytes| u64::try_from(bytes).ok())
+                        .filter(|&bytes| bytes <= i64::MAX.cast_unsigned())
                         .map_or(Object::Unknown, Object::Bytes),
+                    | (Some(Constant::Poison(_)), _) | (_, Some(Constant::Poison(_))) =>
+                        Object::Unknown,
+                    | _ if draft.value_type(count) == Type::I64
+                        && draft.value_type(size) == Type::I64 =>
+                        Object::Runtime(RuntimeSize::Product(
+                            draft.resolve(count),
+                            draft.resolve(size),
+                        )),
                     | _ => Object::Unknown,
                 },
                 | ("strdup", &[source]) if objects.duplicates =>
@@ -983,9 +1175,21 @@ fn duplicate(
     count: Option<Value>,
     last: bool,
 ) -> Object {
-    let count = match count.map(|count| draft.constant(count)) {
+    let count = match count.map(|count| (count, draft.constant(count))) {
         | None => None,
-        | Some(Some(Constant::Int(_, count))) => Some(u64::try_from(count).unwrap_or(u64::MAX)),
+        | Some((_, Some(Constant::Int(_, count)))) =>
+            Some(u64::try_from(count).unwrap_or(u64::MAX)),
+        // A runtime count: at most `count + 1` bytes, and no more than the
+        // source's bytes left plus one, as below.
+        | Some((count, None)) if objects.gcc && draft.value_type(count) == Type::I64 => {
+            let query = ObjectSizeQuery::new(0, false).expect("mode 0 is a query");
+            let most = walk_source(draft, objects, source, query, last)
+                .map(|bytes| bytes.saturating_add(1));
+            return Object::Runtime(RuntimeSize::Copy {
+                count: draft.resolve(count),
+                most,
+            });
+        },
         | Some(_) if objects.gcc =>
             return Object::Range {
                 most:  None,
@@ -1136,7 +1340,7 @@ struct RuntimePlan<'s> {
 #[derive(Clone, Copy)]
 enum Size {
     Bytes(u64),
-    Runtime(Value),
+    Runtime(RuntimeSize),
 }
 
 /// Follows `ptr` back along its only path, as [`walk`] does, collecting
@@ -1196,7 +1400,7 @@ fn runtime_plan<'s>(
                     value = arg;
                     continue;
                 }
-                plan.size = match allocation(draft, objects, inst, true) {
+                plan.size = match allocation(draft, objects, inst, true).for_query(query) {
                     | Object::Bytes(bytes) => Some(Size::Bytes(bytes)),
                     | Object::Runtime(size) => Some(Size::Runtime(size)),
                     | Object::Range { .. } | Object::Unknown => None,
@@ -1243,7 +1447,9 @@ fn emit_runtime(
     let whole = plan.size.map(|size| {
         let size = match size {
             | Size::Bytes(bytes) => placement::Placement::constant(draft, i128::from(bytes)),
-            | Size::Runtime(size) => size,
+            | Size::Runtime(size) => size.value(draft, query, &mut |draft, data, ty| {
+                at.emit(draft, data, ty)
+            }),
         };
         let offset = at.offset(draft, plan.constant, &plan.terms);
         (size, offset)
@@ -1401,17 +1607,19 @@ impl Emitter<'_, '_> {
     }
 }
 
-/// Makes the uses of every `subobject` use its pointer, and removes it.
+/// Makes the uses of every size hint (`subobject`, `allocated`) use its
+/// pointer, and removes it.
 fn remove_subobjects(draft: &mut Draft<'_, '_>) {
     let mut hints = ArenaVec::new_in(draft.scratch);
     for block in draft.alive_blocks() {
         for &inst in &draft.block(block).insts {
             if !draft.is_removed(inst)
                 && let InstData::Binary {
-                    opcode: Opcode::Subobject,
+                    opcode,
                     args: [base, _],
                     ..
                 } = *draft.inst(inst)
+                && opcode.is_size_hint()
             {
                 hints.push((inst, base));
             }

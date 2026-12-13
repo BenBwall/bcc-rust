@@ -228,7 +228,7 @@ fn frame_stays_private(
             for &inst in body.block_insts(block) {
                 let derived = match *body.inst(inst) {
                     | InstData::Binary {
-                        opcode: Opcode::PtrAdd | Opcode::Subobject,
+                        opcode: Opcode::PtrAdd | Opcode::Subobject | Opcode::Allocated,
                         args: [base, _],
                         ..
                     } => frame[base.index()],
@@ -326,7 +326,7 @@ fn escapes(module: &Module<'_>, body: &Body<'_>, inst: Inst, frame: &[bool]) -> 
             args: [_, _, size], ..
         } => is_frame(size),
         | InstData::Binary {
-            opcode: Opcode::PtrAdd | Opcode::Subobject,
+            opcode: Opcode::PtrAdd | Opcode::Subobject | Opcode::Allocated,
             args: [_, offset],
             ..
         } => is_frame(offset),

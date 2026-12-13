@@ -159,7 +159,7 @@ impl<'s> Addresses<'s> {
             } => (base, delta),
             // An object-size hint is its pointer: no offset.
             | InstData::Binary {
-                opcode: Opcode::Subobject,
+                opcode: Opcode::Subobject | Opcode::Allocated,
                 args: [base, _],
                 ..
             } => return Some((base, Some(Sum::NONE))),

@@ -244,6 +244,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 | Rule::Nonnull => self.nonnull_attribute(subject, specifier, attribute),
                 | Rule::Format => self.format_attribute(subject, attribute),
                 | Rule::FormatArg => self.format_arg_attribute(subject, attribute),
+                | Rule::AllocSize => self.alloc_size_attribute(subject, attribute),
                 // On a typedef it names the type, which type construction
                 // checks; anything else declared is not a union type.
                 | Rule::TransparentUnion if !matches!(subject, Subject::Typedef(_)) => self.error(
@@ -1240,6 +1241,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 ObjectSize::Dynamic {
                     ty:     variable.ty,
                     offset: 0,
+                    cap:    None,
                 }
             } else {
                 ObjectSize::Constant(if size.mode >= 2 { 0 } else { u64::MAX })
@@ -2029,6 +2031,9 @@ pub(in crate::translation_phases::semantic_analysis) struct AttributeState<'tu, 
     /// The `format` attributes of function pointers and members that
     /// point to functions (`formats.rs`).
     pub(super) pointer_formats: ArenaMap<'s, FormatHolder, FormatAttribute>,
+    /// The `alloc_size` attributes of functions, of pointers and members
+    /// that point to them, and of typedefs of either (`alloc_size.rs`).
+    pub(super) alloc_sizes: ArenaMap<'s, FormatHolder, super::super::facts::AllocSize>,
     /// Each function's `nonnull` attributes in the order Clang keeps them
     /// on its latest declaration: those of earlier declarations first, and
     /// each declaration's in source order (`Decl::addAttr` puts inherited
@@ -2054,8 +2059,9 @@ pub(in crate::translation_phases::semantic_analysis) struct AttributeState<'tu, 
     pub(super) discard: super::discard::DiscardState<'s>,
 }
 
-/// What holds a function pointer's `format` attribute: a linked object's
-/// entity, an unlinked object or parameter, or a member of a tag.
+/// What holds a function pointer's `format` or `alloc_size` attribute: a
+/// linked object's (or function's) entity, an unlinked object, parameter or
+/// typedef, or a member of a tag.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(in crate::translation_phases::semantic_analysis) enum FormatHolder {
     Entity(EntityId),
@@ -2095,6 +2101,7 @@ impl<'tu, 's> AttributeState<'tu, 's> {
             declaration_start:   None,
             declaration_static:  false,
             pointer_formats:     ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            alloc_sizes:         ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             nonnull:             ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             parameter_nonnull:   None,
             own_nonnull:         ArenaMap::with_hasher_in(FxBuildHasher, scratch),

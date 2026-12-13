@@ -113,7 +113,7 @@ impl<'s> Uses<'s> {
             | InstData::StackAddr { slot } => self.addresses.rows.push((slot, inst)),
             // An object-size hint is a derived address too.
             | InstData::Binary {
-                opcode: Opcode::PtrAdd | Opcode::Subobject,
+                opcode: Opcode::PtrAdd | Opcode::Subobject | Opcode::Allocated,
                 args: [base, _],
                 ..
             } =>

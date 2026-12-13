@@ -1,12 +1,15 @@
 /* __builtin_dynamic_object_size of a pointer that may point into one of
    several objects, or that a loop steps, answers for the object it points
    into at run time, as GCC 14 -O2 does: in every mode, for a member too;
-   and a strdup copy of a string that is not constant has strlen + 1
-   bytes. Prints "ok". */
+   a strdup copy of a string that is not constant has strlen + 1 bytes, and
+   a strndup copy of a runtime count at most the count plus one, no more
+   than its source holds plus one, and at least its terminator. Prints
+   "ok". */
 typedef __SIZE_TYPE__ size_t;
 extern void *malloc (size_t);
 extern void free (void *);
 extern char *strdup (const char *);
+extern char *strndup (const char *, size_t);
 extern char *strcpy (char *, const char *);
 extern int printf (const char *, ...);
 
@@ -52,6 +55,25 @@ step (int count)
   CHECK (__builtin_dynamic_object_size (q, 2), 4 + (size_t) count);
 }
 
+static volatile size_t all_ones = (size_t) -1;
+
+__attribute__ ((noinline, noclone)) static void
+bounded_copies (const char *text, size_t n)
+{
+  char *copy = strndup (text, n);
+  CHECK (__builtin_dynamic_object_size (copy, 0), n + 1);
+  CHECK (__builtin_dynamic_object_size (copy, 2), 1);
+  free (copy);
+  char local[8] = "abcdefg";
+  copy = strndup (local, n);
+  CHECK (__builtin_dynamic_object_size (copy, 0), n + 1 < 9 ? n + 1 : 9);
+  free (copy);
+  /* A count of all ones bounds nothing: the sum would wrap to 0. */
+  copy = strndup (text, all_ones);
+  CHECK (__builtin_dynamic_object_size (copy, 0), (size_t) -1);
+  free (copy);
+}
+
 int
 main (void)
 {
@@ -65,6 +87,8 @@ main (void)
   CHECK (__builtin_dynamic_object_size (copy, 0), 12);
   CHECK (__builtin_dynamic_object_size (copy, 2), 12);
   free (copy);
+  bounded_copies (text, 4);
+  bounded_copies (text, 20);
   free (text);
   if (failures)
     return 1;
