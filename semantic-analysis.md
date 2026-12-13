@@ -2471,6 +2471,17 @@ closest-subobject size it names or that parameter
 (`FunctionExtensions::subobject_arguments`), and assignments and increments
 record the parameters they write (`written_parameters`), from which lowering
 decides which subobject hints hold.
+Under GCC's rules semantic analysis also retains, for each `&` of a member
+and each decay of a member array or of an element of an array of arrays,
+the closest subobject GCC's `addr_object_size` would find there
+(`FunctionExtensions::subobject_extents`, `object_sizes/subobjects.rs`):
+its size, the complete object for a flexible trailing array, or unknown.
+It answers a mode 1 or 3 query of an address formed from a declared object
+itself, defers the others when optimizing (setting `hints_subobjects`,
+which makes lowering emit those facts as `subobject` hints), and without
+optimization answers them as GCC's `-O0` does (`middle-end.md`,
+"Subobjects under GCC's rules"). Members record their
+`strict_flex_array (N)` level by record and name (`member_flex_levels`).
 See [GCC Object Size Checking](https://gcc.gnu.org/onlinedocs/gcc/Object-Size-Checking.html)
 and C99 6.5.2.2p7 (printed p. 72, PDF p. 84), 6.3.1.3p1-3
 (printed p. 43, PDF p. 55).

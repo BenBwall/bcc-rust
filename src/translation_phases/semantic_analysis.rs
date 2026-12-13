@@ -1782,6 +1782,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 } else {
                     0
                 };
+                if let Some(name) = d.declarator.and_then(Declarator::identifier)
+                    && let Some(level) =
+                        self.written_flex_level(member.extensions, d.attributes, d.declarator)
+                {
+                    _ = self.member_flex_levels.insert((tag, name.name), level);
+                }
                 self.work.push(Work::MemberWidth(
                     tag,
                     d,
@@ -2502,6 +2508,9 @@ struct Analyzer<'a, 'tu, 's> {
     /// Explicit linked-object alignment requests, independently of typedefs.
     object_alignments:        ArenaMap<'s, usize, (u32, bool)>,
     member_alignments:        ArenaMap<'s, (usize, StringCacheId), u32>,
+    /// The `strict_flex_array (N)` level written on a member, by record and
+    /// member name ([`Self::written_flex_level`]).
+    member_flex_levels:       ArenaMap<'s, (usize, StringCacheId), u8>,
     register_bindings:        ArenaMap<'s, usize, bool>,
     /// Function declarations whose result or a parameter is spelled through a
     /// typedef name or another type specifier `cl` writes by name, which

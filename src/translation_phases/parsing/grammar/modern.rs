@@ -668,6 +668,7 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
                     "pass_dynamic_object_size",
                     "diagnose_if",
                     "enable_if",
+                    "strict_flex_array",
                 ],
             ) || (name_is(self, name, &["align"]) && state.syntax == AttributeSyntax::Msvc)
                 || (name_is(self, name, &["hardbool"])

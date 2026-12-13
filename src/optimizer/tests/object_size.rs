@@ -19,14 +19,21 @@ fn resolve(text: &str) -> String {
     resolve_for(text, true)
 }
 
-/// Answers the queries of `text`, whose allocation functions have their
-/// library meaning if `library`, and returns the resolved module text.
+/// Answers the queries of `text` under GCC's rules, whose allocation
+/// functions have their library meaning if `library`, and returns the
+/// resolved module text.
 fn resolve_for(text: &str, library: bool) -> String {
+    resolve_with(text, library, true)
+}
+
+/// Answers the queries of `text` under GCC's rules (`gcc`), which bound
+/// runtime offsets and loops, or Clang's.
+fn resolve_with(text: &str, library: bool, gcc: bool) -> String {
     let arena = Bump::new();
     let scratch = Bump::new();
     let mut module = parse(&arena, text);
     assert_verifies(&module, "the input");
-    resolve_object_sizes(&mut module, library, &scratch);
+    resolve_object_sizes(&mut module, library, gcc, &scratch);
     assert_verifies(&module, "the output");
     let text = module.to_string();
     assert!(!text.contains("object_size"), "a query is left:\n{text}");
@@ -66,11 +73,12 @@ block0:
 const UNKNOWN: u64 = u64::MAX;
 
 /// The bytes left from an offset into an array, for each mode; a hint-less
-/// pointer has no known subobject, so modes 1 and 3 give the unknown answer.
+/// pointer designates its complete object, so modes 1 and 3 answer from it
+/// too (lowering hints every address that narrows its object).
 #[test]
 fn an_array_answers_the_bytes_after_the_offset() {
     let prefix = "    v1 = iconst.i64 4\n    v2 = ptr_add inbounds v0, v1\n";
-    for (mode, expected) in [(0, 12), (2, 12), (1, UNKNOWN), (3, 0)] {
+    for (mode, expected) in [(0, 12), (2, 12), (1, 12), (3, 12)] {
         let text = resolve(&query(prefix, "v2", mode));
         assert_eq!(answer(&text, &[]), expected, "mode {mode}:\n{text}");
     }
@@ -176,16 +184,24 @@ block0:
     assert_eq!(answer(&resolve_for(text, true), &[]), 16);
 }
 
-/// Positions past the end or before the start leave nothing; before a
-/// hinted subobject's start, mode 1 asks about an enclosing object that is
-/// not known, and mode 3 gets nothing.
+/// Positions past the end leave nothing; before the start the most bytes
+/// are unknown (the walk may have mis-modeled what put the pointer there)
+/// and the fewest none. Before a hinted subobject's start the pointer
+/// designates its complete object for the most bytes (`container_of`),
+/// never none of it, and none of the subobject for the fewest.
 #[test]
-fn positions_outside_the_object_never_overstate() {
+fn positions_outside_the_object_never_understate_the_most() {
     let past = "    v1 = iconst.i64 20\n    v2 = ptr_add v0, v1\n";
     let before = "    v1 = iconst.i64 -4\n    v2 = ptr_add v0, v1\n";
-    for (mode, expected) in [(0, 0), (2, 0)] {
-        assert_eq!(answer(&resolve(&query(past, "v2", mode)), &[]), expected);
-        assert_eq!(answer(&resolve(&query(before, "v2", mode)), &[]), expected);
+    for (mode, past_expected, before_expected) in [(0, 0, UNKNOWN), (2, 0, 0)] {
+        assert_eq!(
+            answer(&resolve(&query(past, "v2", mode)), &[]),
+            past_expected
+        );
+        assert_eq!(
+            answer(&resolve(&query(before, "v2", mode)), &[]),
+            before_expected
+        );
     }
     let hinted = "\
     v1 = iconst.i64 8
@@ -194,7 +210,7 @@ fn positions_outside_the_object_never_overstate() {
     v4 = iconst.i64 -2
     v5 = ptr_add v3, v4
 ";
-    for (mode, expected) in [(0, 10), (1, UNKNOWN), (3, 0)] {
+    for (mode, expected) in [(0, 10), (1, 10), (3, 0)] {
         let text = resolve(&query(hinted, "v5", mode));
         assert_eq!(answer(&text, &[]), expected, "mode {mode}:\n{text}");
     }
@@ -232,10 +248,9 @@ block3(v9: ptr):
         ));
         assert_eq!(answer(&text, &[0]), 2 * expected, "mode {mode}:\n{text}");
     }
-    // A dynamic query answers for the object reached at run time, which
-    // neither constant is for every run: unknown, never 16 for a 4-byte
-    // array.
-    for (mode, unknown) in [(0, UNKNOWN), (2, 0)] {
+    // A dynamic query answers for the object reached at run time: 4 for
+    // the 4-byte array, 16 for the other, in every mode.
+    for mode in [0, 2] {
         let text = resolve(&format!(
             "\
 function @f(i64) -> i64 external {{
@@ -252,7 +267,8 @@ block0(v0: i64):
 }}
 "
         ));
-        assert_eq!(answer(&text, &[1]), unknown, "mode {mode}:\n{text}");
+        assert_eq!(answer(&text, &[1]), 4, "mode {mode}:\n{text}");
+        assert_eq!(answer(&text, &[0]), 16, "mode {mode}:\n{text}");
     }
 }
 
@@ -304,11 +320,14 @@ block0:
 }}
 "
             ));
-            let expected = known.filter(|_| mode & 1 == 0).unwrap_or(unknown);
+            let expected = known.unwrap_or(unknown);
             assert_eq!(answer(&text, &[]), expected, "mode {mode}:\n{text}");
         }
-        let looped = resolve(&format!(
-            "\
+        // Under Clang's rules; GCC's bound the loop
+        // ([`gcc_bounds_loops_by_their_direction`]).
+        let looped = resolve_with(
+            &format!(
+                "\
 function @f(i64) -> i64 external {{
     slot0 = stack_slot 8, align 8
 block0(v0: i64):
@@ -326,7 +345,10 @@ block2:
     return v9
 }}
 "
-        ));
+            ),
+            true,
+            false,
+        );
         assert_eq!(answer(&looped, &[3]), unknown, "mode {mode}:\n{looped}");
     }
 }
@@ -411,14 +433,16 @@ block0(v0: i64, v1: i64):
 ",
     );
     // The static queries of a runtime size are unknown (-1 and 0); the
-    // dynamic one is the bytes after the offset, and none past the end.
-    for (size, offset, expected) in [(24, 4, 20), (24, 24, 0), (24, 30, 0), (8, -1, 0)] {
+    // dynamic one is the bytes after the offset, none past the end, and
+    // unknown before the start.
+    for (size, offset, expected) in [(24, 4, 20), (24, 24, 0), (24, 30, 0), (8, -1, UNKNOWN)] {
         assert_eq!(answer(&dynamic, &[size, offset]), expected, "{dynamic}");
     }
 }
 
 /// A dynamic query of a hinted subobject at a runtime offset: the bytes
-/// left in the member, never more than in the object.
+/// left in the member, never more than in the object; outside the member
+/// the object's for the most and none for the fewest.
 #[test]
 fn a_dynamic_subobject_query_at_a_runtime_offset() {
     let text = resolve(
@@ -441,7 +465,7 @@ block0(v0: i64):
 }
 ",
     );
-    for (offset, most, least) in [(0, 6, 6), (5, 1, 1), (7, 0, 0), (-1, 0xFFFF_FFFF, 0)] {
+    for (offset, most, least) in [(0, 6, 6), (5, 1, 1), (7, 1, 0), (-1, 9, 0)] {
         let bits = answer(&text, &[offset]);
         assert_eq!(bits >> 32, most, "offset {offset}:\n{text}");
         assert_eq!(bits & 0xFFFF_FFFF, least, "offset {offset}:\n{text}");
@@ -535,4 +559,226 @@ block0:
     assert_verifies(&module, "the text");
     pretty_assertions::assert_eq!(module.to_string(), text);
     assert_eq!(answer(text, &[]), UNKNOWN);
+}
+
+/// Under GCC's rules a static query bounds a loop: one that steps the
+/// pointer forward keeps the bytes at its entry as the most and leaves
+/// none known as the fewest; one that steps it back keeps the entry's as
+/// the fewest and the whole object's as the most. Clang's rules leave both
+/// unknown.
+#[test]
+fn gcc_bounds_loops_by_their_direction() {
+    let looped = |step: i64, mode: u8| {
+        format!(
+            "\
+function @f(i64) -> i64 external {{
+    slot0 = stack_slot 16, align 8
+block0(v0: i64):
+    v1 = stack_addr slot0
+    v2 = iconst.i64 8
+    v3 = ptr_add inbounds v1, v2
+    v4 = iconst.i64 {step}
+    v5 = iconst.i64 1
+    jump block1(v3, v0)
+block1(v6: ptr, v7: i64):
+    v8 = ptr_add inbounds v6, v4
+    v9 = isub.i64 v7, v5
+    v10 = iconst.i64 0
+    v11 = icmp.i64 sgt v9, v10
+    brif v11, block1(v8, v9), block2
+block2:
+    v12 = object_size.i64 v6, {mode}
+    return v12
+}}
+"
+        )
+    };
+    for (step, mode, gcc) in [
+        (1, 0, 8),
+        (1, 1, 8),
+        (1, 2, 0),
+        (1, 3, 0),
+        (-1, 0, 16),
+        (-1, 2, 8),
+    ] {
+        let text = resolve_with(&looped(step, mode), true, true);
+        assert_eq!(answer(&text, &[3]), gcc, "step {step} mode {mode}:\n{text}");
+        let clang = resolve_with(&looped(step, mode), true, false);
+        let unknown = if mode >= 2 { 0 } else { UNKNOWN };
+        assert_eq!(
+            answer(&clang, &[3]),
+            unknown,
+            "step {step} mode {mode}:\n{clang}"
+        );
+    }
+}
+
+/// Under GCC's rules a static query bounds a runtime offset: one that is
+/// never negative (a zero extension) leaves at most the bytes at the
+/// constant offset, one of unknown sign leaves the most unknown; the
+/// fewest are unknown either way.
+#[test]
+fn gcc_bounds_runtime_offsets_by_their_sign() {
+    let offset = |extend: &str, mode: u8| {
+        format!(
+            "\
+function @f(i32) -> i64 external {{
+    slot0 = stack_slot 16, align 8
+block0(v0: i32):
+    v1 = stack_addr slot0
+    v2 = iconst.i64 4
+    v3 = ptr_add inbounds v1, v2
+    v4 = {extend}.i64 v0
+    v5 = ptr_add inbounds v3, v4
+    v6 = object_size.i64 v5, {mode}
+    return v6
+}}
+"
+        )
+    };
+    for (extend, mode, expected) in [
+        ("zext", 0, 12),
+        ("zext", 2, 0),
+        ("sext", 0, UNKNOWN),
+        ("sext", 2, 0),
+    ] {
+        let text = resolve_with(&offset(extend, mode), true, true);
+        assert_eq!(
+            answer(&text, &[1]),
+            expected,
+            "{extend} mode {mode}:\n{text}"
+        );
+    }
+}
+
+/// The C library calls that return their destination pass its object on,
+/// and `strdup` of a constant string allocates its length and terminator.
+#[test]
+fn library_calls_pass_their_destination_on() {
+    let text = resolve(
+        "\
+global @.str internal constant size 4, align 1 = bytes \"61626300\"
+
+function @memcpy(ptr, ptr, i64) -> ptr external
+
+function @strdup(ptr) -> ptr external
+
+function @f() -> i64 external {
+    slot0 = stack_slot 16, align 8
+block0:
+    v0 = stack_addr slot0
+    v1 = iconst.i64 4
+    v2 = ptr_add inbounds v0, v1
+    v3 = global_addr @.str
+    v4 = call @memcpy(v2, v3, v1)
+    v5 = object_size.i64 v4, 0
+    v6 = call @strdup(v3)
+    v7 = object_size.i64 v6, 2
+    v8 = iconst.i64 8
+    v9 = shl.i64 v5, v8
+    v10 = or.i64 v9, v7
+    return v10
+}
+",
+    );
+    assert_eq!(answer(&text, &[]), (12 << 8) | 4, "{text}");
+}
+
+/// A `-2` hint stands for the complete object: modes 1 and 3 answer as 0
+/// and 2, and no hint further out answers.
+#[test]
+fn a_whole_object_hint_answers_from_the_object() {
+    let prefix = "\
+    v1 = iconst.i64 4
+    v2 = subobject v0, v1
+    v3 = iconst.i64 -2
+    v4 = subobject v2, v3
+";
+    for mode in 0..4 {
+        let text = resolve(&query(prefix, "v4", mode));
+        assert_eq!(answer(&text, &[]), 16, "mode {mode}:\n{text}");
+    }
+}
+
+/// A dynamic query of a pointer into one of two objects, chosen by a
+/// `select`, or stepped by a loop, answers for the one it reaches at run
+/// time.
+#[test]
+fn dynamic_queries_follow_selects_and_loops_at_run_time() {
+    let text = resolve(
+        "\
+function @malloc(i64) -> ptr external
+
+function @f(i64, i64) -> i64 external {
+    slot0 = stack_slot 16, align 8
+block0(v0: i64, v1: i64):
+    v2 = stack_addr slot0
+    v3 = iconst.i64 4
+    v4 = ptr_add inbounds v2, v3
+    v5 = call @malloc(v1)
+    v6 = iconst.i64 0
+    v7 = icmp.i64 ne v0, v6
+    v8 = select.ptr v7, v5, v4
+    v9 = object_size.i64 dynamic v8, 0
+    return v9
+}
+",
+    );
+    assert_eq!(answer(&text, &[1, 33]), 33, "{text}");
+    assert_eq!(answer(&text, &[0, 33]), 12, "{text}");
+    let looped = resolve(
+        "\
+function @f(i64) -> i64 external {
+    slot0 = stack_slot 64, align 8
+block0(v0: i64):
+    v1 = stack_addr slot0
+    v2 = iconst.i64 8
+    v3 = ptr_add inbounds v1, v2
+    v4 = iconst.i64 4
+    v5 = iconst.i64 1
+    v6 = iconst.i64 0
+    jump block1(v3, v0)
+block1(v7: ptr, v8: i64):
+    v9 = icmp.i64 sgt v8, v6
+    brif v9, block2, block3
+block2:
+    v10 = ptr_add inbounds v7, v4
+    v11 = isub.i64 v8, v5
+    jump block1(v10, v11)
+block3:
+    v12 = object_size.i64 dynamic v7, 0
+    return v12
+}
+",
+    );
+    for (count, expected) in [(0, 56), (3, 44), (14, 0)] {
+        assert_eq!(answer(&looped, &[count]), expected, "{count}:\n{looped}");
+    }
+}
+
+/// A widened trailing array's hint (`-fstrict-flex-arrays`) answers the
+/// most bytes from the complete object and the fewest from its declared
+/// bound, as the object may hold more structures after it; for an object
+/// the walk does not know, the fewest are none.
+#[test]
+fn a_widened_array_bounds_the_fewest_by_its_declaration() {
+    let widened = 4 | (1_u64 << 62);
+    let prefix = format!("    v1 = iconst.i64 {widened}\n    v2 = subobject v0, v1\n");
+    for (mode, expected) in [(0, 16), (1, 16), (2, 16), (3, 4)] {
+        let text = resolve(&query(&prefix, "v2", mode));
+        assert_eq!(answer(&text, &[]), expected, "mode {mode}:\n{text}");
+    }
+    let unknown = format!(
+        "\
+function @f(ptr) -> i64 external {{
+block0(v0: ptr):
+    v1 = iconst.i64 {widened}
+    v2 = subobject v0, v1
+    v3 = object_size.i64 v2, 3
+    return v3
+}}
+"
+    );
+    let text = resolve(&unknown);
+    assert!(text.contains("iconst.i64 0"), "{text}");
 }

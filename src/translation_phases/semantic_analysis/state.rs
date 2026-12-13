@@ -139,6 +139,7 @@ impl<'c, 'tu, 's> Analyzer<'c, 'tu, 's> {
             binding_alignments: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             object_alignments: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             member_alignments: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            member_flex_levels: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             register_bindings: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             cl_spelled_by_name: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             cl_written: ArenaMap::with_hasher_in(FxBuildHasher, scratch),

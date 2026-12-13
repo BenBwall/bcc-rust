@@ -102,7 +102,7 @@ simd | 1 | 0 | not implemented: no vector variants are emitted
 sseregparm | 1 | 0 | unknown to bcc
 stack_protect | 1 | 1 | StackProtect
 stdcall | 1 | 1 | Convention(X86)
-strict_flex_array | 1 | 0 | not implemented: __builtin_object_size does not read it
+strict_flex_array | 1 | 1 | accepted: the member's -fstrict-flex-arrays level (`object_sizes/subobjects.rs`)
 strub | 1 | 0 | unknown to bcc
 symver | 1 | 0 | unknown to bcc
 sysv_abi | 1 | 1 | Convention(SystemV)

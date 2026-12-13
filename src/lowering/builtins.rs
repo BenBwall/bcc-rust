@@ -1424,13 +1424,28 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 // Modes 1 and 3 need a call site's `subobject` hint, which
                 // holds only for a parameter offset by pointer arithmetic
                 // ([`Self::subobject_hints_pass`]); a pointer formed here
-                // by a member access may name a narrower subobject.
-                if query.subobject() && !through.is_some_and(|p| self.subobject_hints_pass(p)) {
-                    let unknown = query.unknown(Type::I64);
-                    return Ok(self.iconst(
-                        Type::I64,
-                        i128::try_from(unknown).expect("an i64 answer fits"),
-                    ));
+                // by a member access may name a narrower subobject. Clang
+                // asks `llvm.objectsize`, which knows no subobject, about
+                // the whole object instead: an upper bound in mode 1, which
+                // bcc asks too; mode 3 stays unknown, as the object's
+                // fewest bytes may exceed the subobject's.
+                let mut query = query;
+                if query.subobject()
+                    && !self.unit.sema.function_extensions.hints_subobjects()
+                    && !through.is_some_and(|p| self.subobject_hints_pass(p))
+                {
+                    let clang = self.unit.context.configuration.compiler_identity().rules()
+                        == crate::configuration::RuleSet::Clang;
+                    match crate::ir::ObjectSizeQuery::new(0, query.dynamic()) {
+                        | Some(whole) if clang && !query.minimum() => query = whole,
+                        | _ => {
+                            let unknown = query.unknown(Type::I64);
+                            return Ok(self.iconst(
+                                Type::I64,
+                                i128::try_from(unknown).expect("an i64 answer fits"),
+                            ));
+                        },
+                    }
                 }
                 let ptr = pointer.ok_or_else(|| {
                     LoweringError::missing("an object-size pointer was not evaluated", source)

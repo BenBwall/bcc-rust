@@ -1736,7 +1736,7 @@ know; and these, which bcc accepts without GCC's effect: `retain` (no
 `zero_call_used_regs`, `function_return`, `indirect_branch`,
 `indirect_return`, `cf_check`, `nocf_check`, `stack_protect`,
 `force_align_arg_pointer`, `ms_hook_prologue`, `fentry_name`,
-`alloc_size`, `strict_flex_array`, `no_address_safety_analysis`, Windows
+`alloc_size`, `no_address_safety_analysis`, Windows
 `shared`, the Objective-C `NSObject` and `objc_root_class`, and the
 diagnostic attributes whose warnings bcc does not give (`access`,
 `designated_init`, `nonstring`, `null_terminated_string_arg`, `sentinel`,
@@ -3387,6 +3387,7 @@ Implemented meanings, with Clang's applicability diagnostics:
 | Implemented (call diagnostics) | GNU `error("message")`, `warning("message")`, including `gnu::` spelling; emitted direct calls after bcc and LLVM IR optimization, with `-Wattribute-warning` control |
 | Implemented (call contracts) | `overloadable`, `pass_object_size`, `pass_dynamic_object_size`, `diagnose_if`, `enable_if`, `unavailable` on an overload; unsupported predicate shapes diagnose and unmodeled object-size origins remain unknown |
 | Implemented (use diagnostics) | `deprecated` (`-Wdeprecated-declarations`) and `unavailable` (an error) at each use of a function, object, parameter, typedef, tag, member or enumerator, in every spelling the mode knows; `nodiscard` and `warn_unused_result` (`-Wunused-result`, and Clang's `-Wunused-value` for a type) at a discarded call; see `semantic-analysis.md`, "Deprecated, unavailable and discarded declarations". GCC's `warn_unused_result` warning, which GCC's middle end gives when it compiles, is not modeled |
+| Implemented (object sizes) | `strict_flex_array (N)` on a member: its `-fstrict-flex-arrays` level for `__builtin_object_size` and `__builtin_dynamic_object_size` under GCC's rules (`middle-end.md`, "Subobjects under GCC's rules") |
 | Implemented (representation) | `aligned`, `packed`, scalar `mode`, `vector_size`, `transparent_union`; `gnu_inline`; `ms_struct` and `gcc_struct`, which give the record Microsoft's or System V's bit-field layout whatever the target's (`-mms-bitfields` and `-mno-ms-bitfields` give it to every record that names neither, as in GCC 14 and Clang 23), with each identity's rules where GCC and Clang differ (union bit-field alignment, zero-width fields in packed records, an attribute on an earlier declaration); under Clang's rules a `gcc_struct` record on an MSVC target is an error, as in Clang 23, but at its definition rather than where its layout is first needed |
 | Calling conventions | `cdecl`, `regparm`: the x86-64 C convention. `stdcall`, `fastcall`, `thiscall`: accepted on Windows, warning elsewhere; `pascal`: warning everywhere (as Clang). `ms_abi` on Windows and `sysv_abi` on Linux are the default; the opposite one, `vectorcall` (and the `__vectorcall` keyword), `regcall`, `preserve_*`, `swift*`, `intel_ocl_bicc`, `no_callee_saved_registers` and the other non-x86 conventions are refused |
 | Implemented (x86 code features) | `target("...")` on functions: features (`avx2`, `no-avx`, ...), `arch=` and `tune=`, below |
@@ -5059,6 +5060,29 @@ Neighbouring behaviours follow GCC 13.3 and 14.2 under every identity, for
   object keeps the copied bytes for any member, as Clang does; GCC there
   drops the whole earlier expression once a designator reaches inside it, for
   a structure too, which bcc does not model.
+- **Object sizes of subobjects (GCC's identity).** `__builtin_object_size`
+  and `__builtin_dynamic_object_size` in modes 1 and 3 follow GCC 14: the
+  closest subobject of a pointer held in a variable or passed to an inlined
+  function is found once optimized (`--opt=bcc`), a trailing array reached
+  through a pointer is flexible as `-fstrict-flex-arrays[=N]` (`=0`, the
+  default, to `=3`; the bare option is 3, `-fno-strict-flex-arrays` is 0)
+  and a member's `strict_flex_array (N)` decide, and a smaller allocation
+  bounds a member. Without optimization, as GCC `-O0`, pointer
+  arithmetic on an address leaves modes 1 and 3 unknown; bcc answers what
+  GCC `-O0` leaves unknown through variables and inlined calls. bcc does not copy GCC answers that break the bound their mode
+  promises: mode 3 of a member past its declared bytes, mode 1 of 0 for
+  a pointer moved out of its subobject (`container_of`), and `strndup`'s
+  size one byte short for an unterminated source (`middle-end.md`,
+  "Subobjects under GCC's rules").
+  Under Clang's identity the option sets the same levels, which only
+  `__builtin_object_size`'s trailing-array rule reads.
+- **Static object-size bounds (GCC's identity).** With optimization, a
+  static `__builtin_object_size` of a pointer moved by a runtime offset or
+  by a loop is bounded as GCC 15 bounds it (`middle-end.md`, "Ranges"),
+  and the copies `strdup` and `strndup` make of a string that is not
+  constant have at least one byte; Clang's identity leaves these unknown,
+  as Clang does. Both identities follow `memcpy`-like calls to the
+  destination they return and size copies of constant strings.
 - **Object sizes of a flexible array member.** A pointer into the member of a
   declared object is bounded by the object in every mode of
   `__builtin_object_size` and `__builtin_dynamic_object_size`: by the storage

@@ -19,6 +19,10 @@ use super::{
 };
 use crate::util::bump::ArenaVec;
 
+mod subobjects;
+
+pub(in crate::translation_phases::semantic_analysis) use subobjects::Formation;
+
 impl<'tu> Analyzer<'_, 'tu, '_> {
     pub(super) fn infer_object_size(
         &self,
@@ -512,9 +516,15 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// `-fstrict-flex-arrays`; C99: §6.7.2.1 paragraph 16, p. 103; PDF
     /// p. 115 (the flexible array member it stands for).
     fn trailing_array_through_pointer(&self, member: &'tu Expression<'tu>) -> bool {
-        if !matches!(
-            self.types.nodes[self.expression_info(member).ty.index],
-            TypeKind::Array(..)
+        let TypeKind::Array(_, bound) = self.types.nodes[self.expression_info(member).ty.index]
+        else {
+            return false;
+        };
+        // `-fstrict-flex-arrays=N` admits only some bounds, in both
+        // compilers.
+        if !subobjects::flexible_level_admits(
+            self.context.configuration.strict_flex_arrays(),
+            bound,
         ) {
             return false;
         }

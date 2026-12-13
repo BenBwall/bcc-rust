@@ -139,6 +139,60 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         alignment
     }
 
+    /// The level a member's `strict_flex_array (N)` attribute gives it,
+    /// written in its specifiers, after its declarator or inside it; the
+    /// last valid one (0 to 3) decides. It overrides `-fstrict-flex-arrays`
+    /// for the member (`Configuration::strict_flex_arrays`).
+    /// GNU extension: GCC manual, "Common Variable Attributes",
+    /// `strict_flex_array`.
+    pub(in crate::translation_phases::semantic_analysis) fn written_flex_level(
+        &self,
+        extensions: Option<&'tu SpecifierExtension<'tu>>,
+        attributes: Option<&'tu SpecifierExtension<'tu>>,
+        declarator: Option<Declarator<'tu>>,
+    ) -> Option<u8> {
+        let mut level = None;
+        for mut chain in [extensions, attributes] {
+            while let Some(item) = chain {
+                if let SpecifierExtensionKind::Attributes(a) = item.kind {
+                    level = self.attribute_flex_level(a).or(level);
+                }
+                chain = item.next;
+            }
+        }
+        let mut work = ArenaVec::new_in(self.scratch);
+        work.extend(declarator);
+        while let Some(declarator) = work.pop() {
+            for direct in declarator.kind {
+                match direct {
+                    | DirectDeclarator::Attributes(a) =>
+                        level = self.attribute_flex_level(a).or(level),
+                    | DirectDeclarator::Parenthesized(p) => work.push(p.declarator),
+                    | _ => {},
+                }
+            }
+        }
+        level
+    }
+
+    fn attribute_flex_level(&self, a: &AttributeSpecifier<'tu>) -> Option<u8> {
+        super::known_names(a, self.context)
+            .filter(|(_, name)| *name == "strict_flex_array")
+            .filter_map(|(index, _)| {
+                let argument = a
+                    .arguments
+                    .iter()
+                    .find(|argument| argument.index == index)?;
+                let info = self.expression_info(argument.expression);
+                info.integer
+                    .filter(|_| info.ice)
+                    .and_then(super::super::Integer::to_u64)
+                    .and_then(|level| u8::try_from(level).ok())
+                    .filter(|&level| level <= 3)
+            })
+            .last()
+    }
+
     fn written_alignment(&self, mut chain: Option<&'tu SpecifierExtension<'tu>>) -> u32 {
         let mut alignment = 0;
         while let Some(item) = chain {

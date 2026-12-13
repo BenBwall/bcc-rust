@@ -217,7 +217,12 @@ fn lower_diagnosed<'tu, 'ir>(
     scratch.reset();
     resolve_constant_queries(&mut module, &scratch);
     scratch.reset();
-    resolve_object_sizes(&mut module, context.configuration.hosted(), &scratch);
+    resolve_object_sizes(
+        &mut module,
+        context.configuration.hosted(),
+        context.configuration.flexible_array_rules() == crate::configuration::RuleSet::Gcc,
+        &scratch,
+    );
     if context
         .configuration
         .code_options()

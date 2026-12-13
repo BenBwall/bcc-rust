@@ -829,6 +829,21 @@ pub(crate) struct ObjectSizeQuery {
 }
 
 impl ObjectSizeQuery {
+    /// The size a `subobject` hint gives when the closest subobject is not
+    /// known (`-1`): no hint further from the query answers for it.
+    pub(crate) const UNKNOWN_SUBOBJECT: u64 = u64::MAX;
+    /// The size a `subobject` hint gives when the complete object stands in
+    /// for the closest subobject (`-2`): a trailing array that may run past
+    /// its bound, as a flexible array member does, under GCC's rules. Modes
+    /// 1 and 3 then answer as modes 0 and 2, and no hint further from the
+    /// query answers either.
+    pub(crate) const WHOLE_SUBOBJECT: u64 = u64::MAX - 1;
+    /// The bit a `subobject` hint's size carries for a trailing array that
+    /// may run past its declared bound (`-fstrict-flex-arrays`), as a
+    /// flexible array member does: the most bytes are the complete
+    /// object's, and the fewest the declared array's (the other bits).
+    pub(crate) const WIDENED_SUBOBJECT: u64 = 1 << 62;
+
     /// The query of `mode` (0 through 3), or `None` for another mode.
     pub(crate) const fn new(mode: u8, dynamic: bool) -> Option<Self> {
         if mode <= 3 {

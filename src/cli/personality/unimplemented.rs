@@ -188,10 +188,6 @@ const REFUSED: &[(&str, &str)] = &[
     ),
     ("-fno-merge-constants", "bcc may merge identical constants"),
     (
-        "-fstrict-flex-arrays*",
-        "bcc treats every trailing array as flexible",
-    ),
-    (
         "-fpcc-struct-return",
         "bcc returns small structures in registers",
     ),
@@ -520,7 +516,6 @@ const IGNORED: &[&str] = &[
     "-ftrampoline-impl=",
     "-f[no-]force-enable-int128",
     "-fno-emulated-tls",
-    "-fno-strict-flex-arrays",
     "-fno-pack-derived",
     // Acceptance: the options change only which programs are accepted,
     // and a program bcc refuses is reported, not miscompiled.

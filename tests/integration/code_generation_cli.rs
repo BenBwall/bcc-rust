@@ -698,13 +698,18 @@ int main(int argc, char **argv) { char a[4]; return (argc > 1 ? g(a, \"x\") : f(
 
     /// A pointer an inlined function forms by a member access names a
     /// narrower subobject than its caller's argument (#151 review rounds 1
-    /// and 2, also when written through the parameter's address):
-    /// modes 1 and 3 of it, queried there or in a further wrapper, get the
-    /// unknown answers (GCC finds 3), never the 15 bytes left in the
-    /// structure the caller named. A parameter offset by pointer arithmetic
-    /// alone keeps its caller's subobject and matches GCC. Without the C
-    /// library (`-ffreestanding`), `malloc` names no known object, as in GCC
-    /// and Clang, since the program may define it as anything.
+    /// and 2, also when written through the parameter's address): under
+    /// the default (Clang) identity mode 3 of it gets the unknown answer
+    /// (GCC finds 3), never the 15 bytes left in the structure the caller
+    /// named, and mode 1 the whole object's 15, an upper bound, as Clang 23
+    /// asks `llvm.objectsize` about the object (unknown in a further
+    /// wrapper, where Clang too finds 15); a pointer written through its
+    /// address is known only once optimized. A dynamic query of one of two
+    /// objects answers for the one reached at run time. A parameter offset by
+    /// pointer arithmetic alone keeps its caller's subobject and matches GCC.
+    /// Without the C library (`-ffreestanding`), `malloc` names no known
+    /// object, as in GCC and Clang, since the program may define it as
+    /// anything.
     #[test]
     fn object_size_hints_never_cross_member_accesses() {
         if host() != Some("x86_64-unknown-linux-gnu") {
@@ -732,9 +737,9 @@ INLINE unsigned long f(char *p) { char **q = &p; *q = &((struct S *)p)->a[1]; re
                                __builtin_object_size(p, 3); }
 int main(void) { struct S s; return f((char *)&s) & 255; }
 ";
-        // A dynamic query of one of two objects (round 2): GCC selects 4 at
-        // run time; bcc answers unknown, never the larger 16. The static
-        // query takes the larger, as GCC's does.
+        // A dynamic query of one of two objects (round 2): GCC and bcc
+        // select 4 at run time, never the larger 16. The static query takes
+        // the larger, as GCC's does.
         let dynamic_pick = "\
 volatile int pick = 0;
 INLINE unsigned long f(char *p) { return __builtin_dynamic_object_size(p, 0); }
@@ -745,53 +750,57 @@ INLINE unsigned long g(char *q) { return __builtin_object_size(q + 1, 1); }
 INLINE unsigned long f(char *p) { return g(p + 2); }
 int main(void) { struct S s; return f(s.b) * 10 + g(&s.a[1]); }
 ";
+        // The exit status without and with bcc's optimizer.
         let programs = [
             (
                 member
                     .replace("QUERY", "__builtin_object_size")
                     .replace("MODE", "3"),
-                0,
+                (0, 0),
             ),
             (
                 member
                     .replace("QUERY", "__builtin_object_size")
                     .replace("MODE", "1"),
-                255,
+                (15, 15),
             ),
             (
                 member
                     .replace("QUERY", "__builtin_dynamic_object_size")
                     .replace("MODE", "1"),
-                255,
+                (15, 15),
             ),
-            (forwarded.to_owned(), 255),
-            (written.to_owned(), 255),
-            (through_address.to_owned(), 0),
-            (through_address.replace(", 3)", ", 1)"), 255),
+            (forwarded.to_owned(), (255, 255)),
+            (written.to_owned(), (11, 11)),
+            (through_address.to_owned(), (0, 0)),
+            (through_address.replace(", 3)", ", 1)"), (255, 15)),
             (
                 through_address.replace(
                     "__builtin_object_size(p, 3)",
                     "__builtin_dynamic_object_size(p, 3)",
                 ),
-                0,
+                (0, 0),
             ),
             (
                 through_address.replace(
                     "__builtin_object_size(p, 3)",
                     "__builtin_dynamic_object_size(p, 1)",
                 ),
-                255,
+                (255, 15),
             ),
-            (through_address.replace("char **q = &p; *q =", "*(&p) ="), 0),
-            (dynamic_pick.to_owned(), 255),
+            (
+                through_address.replace("char **q = &p; *q =", "*(&p) ="),
+                (0, 0),
+            ),
+            (dynamic_pick.to_owned(), (4, 4)),
             (
                 dynamic_pick.replace("__builtin_dynamic_object_size", "__builtin_object_size"),
-                16,
+                (16, 16),
             ),
-            (arithmetic.to_owned(), 92),
+            (arithmetic.to_owned(), (92, 92)),
         ];
         let executable = temporary("subobject-hints.exe");
-        for (program, expected) in &programs {
+        for (program, (unoptimized, optimized)) in &programs {
             let source = format!("{prologue}{program}");
             for options in [
                 &["--opt=none"][..],
@@ -809,13 +818,18 @@ int main(void) { struct S s; return f(s.b) * 10 + g(&s.a[1]); }
                     text(&built.stderr)
                 );
                 let output = run_native(&mut Command::new(&executable)).unwrap();
+                let expected = if options.contains(&"--opt=bcc") {
+                    optimized
+                } else {
+                    unoptimized
+                };
                 assert_eq!(
                     output.status.code(),
                     Some(*expected),
                     "{options:?}\n{source}"
                 );
             }
-            for optimizer in ["--opt=none", "--opt=bcc"] {
+            for (optimizer, expected) in [("--opt=none", unoptimized), ("--opt=bcc", optimized)] {
                 let output = bcc(&source, &[optimizer, "--interpret"]);
                 assert_eq!(
                     output.status.code(),

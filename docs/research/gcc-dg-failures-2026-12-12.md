@@ -568,6 +568,225 @@ both arms and `atomic-store-6` fails in A0 again, as on `main`; no test
 passes in fewer arms than on `main`. The torture `ieee/` run (six arms,
 `--x-file-options`, GCC identity) is unchanged from the first round:
 69 / 69 / 68 / 69 / 68 / 69.
+## Object sizes (`agent/object-size`, 2026-12-13)
+
+The largest class the triage above left, GCC's object-size precision,
+`counted_by` and `-fstrict-flex-arrays`, was taken on from `main` at
+`b46490278`. The rules are described, with why each answer is sound, in
+`middle-end.md` ("Object sizes", "Subobjects under GCC's rules",
+"Ranges"); `language-standards.md` has the user-visible summary.
+
+### How it was measured
+
+The class is the 47 `dg-do run` tests named `builtin-object-size-*`,
+`builtin-dynamic-object-size-*`, `strict-flex-array-*`,
+`flex-array-counted-by-*` and `pr101836*` (`build/scratch.objsize`,
+`tools/measure.py`). Each was built with bcc under the GCC identity, with
+its `-D`, `-std` and `-fstrict-flex-arrays` options, in arms A0
+(`--llvm-opt=O0`), B0 (`--backend=native`), A1 (`--opt=bcc --llvm-opt=O2
+--llvm-codegen-only`) and B1 (`--opt=bcc --backend=native`), and with host
+GCC 13.3, GCC 14.2 (`cc1`, linked by GCC 13) and Clang 23.1.5 at the
+test's own options and at `-O0`. `tools/instrument.py` wraps every
+object-size call to print its value, so each check was compared with
+GCC 14's answer rather than only counted.
+
+What the measurement showed first: GCC 14 at `-O2` passes all but six
+of these tests (`builtin-object-size-1`, `-3`, `-4`, whose last checks are
+GCC 15's, the `counted_by` tests `flex-array-counted-by-3`, `-4`, `-5`,
+GCC 15's attribute, and `builtin-dynamic-object-size-pr120780`, a GCC 15
+fix), and at `-O0` fails nearly all of them: the precise answers need the
+optimizer. bcc gave the same answers with and without `--opt=bcc`, as the
+queries it could not answer in semantic analysis (modes 1 and 3 of any
+pointer not an `always_inline` wrapper's parameter) never reached the
+optimized walk. The survey's runner applies no `-O` option (A0 and B0
+are bcc's unoptimized arms), so GCC's `-O2` answers are measured in A1
+and B1, which add `--opt=bcc`.
+
+### Failing checks by cause (B1, GCC identity)
+
+Each test prints a line per failing check. Before: `main` at
+`b46490278`; after: this branch. A check counts under the rule family
+whose commit fixed it; the rows below the line are what is left.
+
+| Cause | Before | After | Fixed by |
+| --- | ---: | ---: | --- |
+| Modes 1 and 3 of a pointer held in a variable or reached through a pointer: the closest subobject, trailing arrays as flexible arrays (`-fstrict-flex-arrays`, `strict_flex_array`), a smaller allocation bounding a member, GCC's `-O0` answers | 154 | 0 | `e40ce767a` |
+| Library calls that return their destination (`memcpy`, `strcpy`, ...), `strdup` and `strndup` sizes, runtime offsets and loops in static queries, parts of complex objects, declared objects of unknown size, members of a VLA's elements | 197 | 0 | `e5d67f58c` |
+| Dynamic queries over several objects, joins and loops; `strdup` sized at run time; VLAs in modes 1 and 3 | 92 | 0 | `7908c5a82` |
+| `builtin-dynamic-object-size-0`: `alloc_size`, parameter sizes from `access` and VLA parameters (`test_parmsz*`, `test_loop`), `calloc` of runtime counts, dynamic `strndup`, a vector element's address (GCC answers unknown, bcc the element's object) | 46 | 32 | left |
+| `counted_by` (GCC 15; GCC 14 fails these too) | 20 | 20 | left |
+| bcc more precise than the test expects: `pr120780` (a member of an allocation smaller than its structure: bcc answers what the allocation holds), `builtin-dynamic-object-size-3`:263 and `-4`:259 (a loop that selects among objects: GCC's dynamic pass falls back to its static 0) | 5 | 7 | sound; not copied |
+| A pointer comparison GCC folds (`builtin-object-size-15`:25, `r != (char *) &a + 4`) | 2 | 1 | left (comparison folding is #511's) |
+| A loop's trip count (`builtin-object-size-3`:622) | 1 | 1 | left |
+| Total | 504 | 61 | |
+
+Tests that compile and run, B1: 10 pass before, 32 after (A1 the same);
+the nine tests that pass `-fstrict-flex-arrays` did not compile before.
+Passing now: `builtin-object-size-1`, `-2`, `-4`, `-6`, `-7`, `-8`,
+`-13`, `-pr101832`, `builtin-dynamic-object-size-1`, `-2`, `-6`, `-7`,
+`-8`, `-13`, `-15`, `strict-flex-array-2`, `-3`, `pr101836`, `_1` to `_5`,
+besides the ten that passed. In A0 and B0, without bcc's optimizer, 30
+pass (12 before), as bcc's unoptimized IR already shows most of what
+these `-O2` tests ask; `builtin-object-size-16` and its dynamic twin,
+GCC's `-O0` test, pass there and fail in A1 and B1 on two
+checks each, where GCC 14 at `-O2` answers mode 3 of `&a2x2[0][0] + 1`
+with 3, the rest of the array, while the row holds 1 (GCC PR 77293);
+bcc's 1 is the bound the mode promises.
+
+No check that passed on `main` fails now except the seven in the "more
+precise" row, each a sound answer closer to the bytes left than GCC's.
+
+### The survey
+
+The survey's runner (`scripts/run_gcc_dg_execute.py`, GCC identity, arms
+A0 and B0, `--additional-sources --target-selectors --shouldfail`, the
+2,117 applicable sources; `build/scratch.objsize/run-dg.sh`):
+
+| Binary | A0 pass | B0 pass | Pass in both |
+| --- | ---: | ---: | ---: |
+| `main` at `b46490278` | 1,967 | 1,969 | 1,967 |
+| this branch (`631e56bdb`) | 1,981 | 1,983 | 1,981 |
+
+Fourteen tests change, each fail → pass in both arms, and none passes in
+fewer arms: `builtin-object-size-1`, `-6`, `-7`, `-8`, `-13`, `-16`,
+`-pr101832`, `builtin-dynamic-object-size-1`, `-6`, `-7`, `-8`, `-13`,
+`-16` and `strict-flex-array-3`. The runner applies no `-O` option and
+does not pass `-fstrict-flex-arrays` (it lists the option as one bcc
+lacks), so the `pr101836` tests and `strict-flex-array-2` still fail
+there; with the option and `--opt=bcc` (A1, B1) they pass, as the table
+above counts. The runner's own A1 and B1 arms were not run over the whole
+survey.
+
+### Generated differential testing
+
+`tools/gen.py` writes 3,816 cases (allocation kind: local, global and
+`static` arrays and structures, `malloc`, `calloc`, `__builtin_alloca`,
+VLAs, `malloc` of a runtime size and of a size smaller than the
+structure, a union, a string literal; access path: the object, members,
+elements, trailing arrays; offset form: direct, through a variable, a
+constant step, a step back, a runtime offset, a conditional, a forward
+and a backward loop, a `memcpy` result; modes 0 to 3; static and
+dynamic) and records the true bytes left in the object and in GCC's
+closest subobject for the run's arguments (both arms of the
+conditional for a static query). `tools/classify.py` checks every answer
+against them (modes 0 and 1 must not be smaller, 2 and 3 not larger)
+and against a reference compiler:
+
+| bcc | Reference | Same | bcc unknown, reference definite | bcc definite, reference unknown | Both definite, different | bcc unsound | Reference unsound |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| GCC identity, `--opt=bcc` | GCC 14.2 `-O2` | 3,532 | 0 | 83 | 177 | 0 | 120 |
+| GCC identity, `--opt=bcc` | GCC 13.3 `-O2` | 3,532 | 0 | 83 | 177 | 0 | 120 |
+| GCC identity, no optimizer | GCC 13.3 `-O0` | 723 | 0 | 3,069 | 0 | 0 | 0 |
+| Clang identity, `--opt=bcc` | Clang 23.1.5 `-O2` | 3,750 | 0 | 42 | 0 | 4 | 4 |
+
+The 177 definite differences from GCC are of two kinds, both sound: 120
+where GCC's own answer breaks the bound its mode promises (mode 3 after
+pointer arithmetic on a member's address answers the rest of the object,
+`s.c + 2` answers 10 where `s.c` has 8 left, and the static mode 3 of
+`x ? s.a : s.a + 1` answers 10 where one arm has 9), and 57 where bcc's
+answer is the exact bytes left and GCC's a larger upper bound (a step
+back after a step forward, `p += 4; p -= 3`, where GCC answers the
+bytes before the step). The 83 where GCC says unknown are loops and
+unsigned runtime offsets bcc bounds as GCC 15 does, and dynamic queries
+of loops. Without optimization GCC answers almost nothing a variable or
+an inlined call holds; bcc answers 3,069 of those (every one sound), as
+GCC's `-O0` test `builtin-object-size-16` checks only that pointer
+arithmetic leaves modes 1 and 3 unknown, which bcc follows. The
+four unsound Clang-identity answers are Clang's own (mode 3 of a member
+of an allocation smaller than its structure, folded from the type in
+Clang's front end), and the 42 are static queries of `x ? p : p + 1`,
+which LLVM sometimes folds to a ranged offset it bounds and sometimes
+answers as unknown.
+
+### `_FORTIFY_SOURCE`
+
+`tests/integration/fortify_glibc.rs` builds two programs with glibc's
+headers at `-D_FORTIFY_SOURCE=2` and `=3`: copies within bounds run
+cleanly on every back end with and without `--opt=bcc`, and eight
+deliberate overflows, each in a child process, are stopped by glibc
+exactly when GCC 13 and 14 at `-O2` stop them. `main` let one through
+that GCC stops: `strcpy` into a member through a pointer variable
+(`p = r.name; strcpy (p, ...)`) at both levels.
+
+### Review round: bounds over GCC's answers
+
+Review of the branch found answers that break the bound their mode
+promises, which bcc copied from GCC, and a compile time quadratic in the
+number of dynamic queries. The fixes (`27a2e1a4f`; rules in
+`middle-end.md`, "Object sizes") follow the contract over GCC:
+
+- `strndup` of a source with no terminator in its object holds the
+  count plus one (`char f[2] = {'x', 'y'}; strndup (f, 2)`: 3, where
+  GCC 13 and 14 answer 2; was 2).
+- A pointer before its subobject or more than one past its end
+  (`container_of`, `sp->b - offsetof (struct S, b)`) answers mode 1 from
+  the complete object or as unknown, never 0 (was 0); before its
+  object's start mode 0 is unknown.
+- Mode 3 of a bounded trailing array or union member reached through a
+  pointer answers its declared bytes, not the rest of the object
+  (`pu->x` of a union in an array: 4, was 32).
+- Dynamic queries find block parameters' incoming edges in an index
+  built once per round, and the instructions their answers add are
+  placed in one pass per round: 8,000 blocks of queries compile in 8.0 s
+  (60.3 s before; `main` 5.9 s for the same file, whose queries it
+  leaves unanswered). `compile_resources.rs` bounds the CPU time of
+  4,000 blocks of queries against as many plain reads (1.6x now, 7.3x
+  before).
+
+These cost GCC's tests the checks of those answers. The survey at
+`d46127723`, merged with `main` at `579c24a8a` (#511), arms A0 and B0:
+
+| Binary | A0 pass | B0 pass |
+| --- | ---: | ---: |
+| this branch at `631e56bdb` | 1,981 | 1,983 |
+| this branch at `d46127723` | 1,986 | 1,988 |
+
+Thirteen tests pass that #511 fixed, and eight that passed fail:
+`builtin-object-size-1`, `-6`, `-8`, `-13` and their dynamic twins (`-2`
+already failed in A0 and B0). `-1` checks `&t.buf[-4]` as 0 in mode 0
+and `strndup`'s one-short size; `-6`, `-8` and `-13` differ only in mode
+3, where they expect the rest of the object. B1 crashes on three tests
+(`20001108-1`, `fastmath-1`, `ifelse-2`) as `main` at `579c24a8a` does.
+
+The generated test, extended to 4,440 cases with unterminated `strndup`
+sources, pointers moved back from members (`sp->c - 16`, `(char *)
+&sp->b - 12`, with steps and loops) and union members through pointers,
+each static and dynamic in modes 0 to 3:
+
+| bcc | Reference | Same | bcc unknown, reference definite | bcc definite, reference unknown | Both definite, different | bcc unsound | Reference unsound |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| GCC identity, `--opt=bcc` | GCC 14.2 `-O2` | 3,964 | 35 | 80 | 361 | 0 | 310 |
+| Clang identity, `--opt=bcc` | Clang 23.1.5 `-O2` | 4,271 | 118 | 45 | 6 | 4 | 16 |
+
+Of the 361 differences from GCC, 287 are where GCC's answer breaks its
+bound, 57 where bcc's is exact and GCC's a larger maximum, and 17 where
+bcc's maximum is larger (the `strndup` copy's byte, the structure a
+member is moved back to); the 35 unknowns are pointers moved before
+their object or subobject. The four unsound Clang-identity answers are
+still Clang's own mode 3.
+
+`--opt=bcc --emit=ir` of programs that ask no object size
+(`tests/fixtures/programs` and every fourth `gcc.c-torture/execute`
+test, both identities) is byte-identical to `main` at `579c24a8a` in
+1,132 of 1,134 cases. `x86_intrinsics_programs.c` keeps three more
+16-byte stack slots in `main` under both identities: `main` already
+passes `subobject` hints into `always_inline` intrinsics, and the
+branch's address analysis (`addresses.rs`) now reads a hint as its
+pointer at offset 0, so `sroa` judges the hinted slot differently.
+The program prints the same output.
+
+### What is left
+
+- `alloc_size`, the sizes of pointer parameters GCC takes from `access`
+  attributes and VLA parameters, `calloc` of runtime counts in dynamic
+  queries, and dynamic `strndup` (`builtin-dynamic-object-size-0`, `-20`).
+- `counted_by`, which is GCC 15's (`flex-array-counted-by-2` to `-5`; GCC
+  14 rejects `__alignof` of `-2`'s flexible member less strictly than bcc,
+  which refuses it as an incomplete type).
+- A loop's trip count, and pointer comparisons GCC folds.
+- Answers bcc does not copy because they exceed the bytes left in mode 3
+  (`builtin-object-size-16` with optimization), or because bcc's are more
+  precise than GCC's (`pr120780`).
 
 ## Sibling calls (`agent/sibling-calls`, 2026-12-13)
 
