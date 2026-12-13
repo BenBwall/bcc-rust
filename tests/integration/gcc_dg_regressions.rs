@@ -2386,6 +2386,90 @@ __attribute__((alloc_size(1))) int obj;
         }
     }
 
+    /// A 16-byte value takes a whole SSE register for `x`, as GCC and
+    /// Clang move `__int128`, `__float128` and vectors there; GCC also a
+    /// structure of 16 bytes, which Clang refuses. The interpreter runs no
+    /// assembly, so the program runs on the two compiled back ends.
+    #[test]
+    fn sixteen_byte_values_take_an_sse_register() {
+        let expected = "10 14 10 14 f f\n11 22 33 44 2 1 64 0\n6 8 10\n";
+        run_compiled("gcc_dg_sse_quadword_asm.c", &[], expected);
+        let source = "struct pair { long lo, hi; };\nvoid f (struct pair *p) { __asm__ (\"\" : \
+                      \"+x\" (*p)); }\n";
+        let gcc = bcc(&[
+            "--compiler-identity=gcc",
+            "--target=x86_64-unknown-linux-gnu",
+            "--emit=ir",
+            "--input",
+            source,
+        ]);
+        assert!(gcc.status.success(), "{}", text(&gcc.stderr));
+        let clang = bcc(&[
+            "--compiler-identity=clang",
+            "--target=x86_64-unknown-linux-gnu",
+            "--emit=ir",
+            "--input",
+            source,
+        ]);
+        let stderr = text(&clang.stderr);
+        assert!(!clang.status.success(), "{stderr}");
+        assert!(!stderr.contains("internal error"), "{stderr}");
+        for value in [
+            "__int128",
+            "__float128",
+            "int __attribute__ ((vector_size (16)))",
+        ] {
+            let output = bcc(&[
+                "--compiler-identity=clang",
+                "--target=x86_64-unknown-linux-gnu",
+                "--emit=ir",
+                "--input",
+                &format!("void f ({value} *p) {{ __asm__ (\"\" : \"+x\" (*p)); }}\n"),
+            ]);
+            assert!(output.status.success(), "{value}: {}", text(&output.stderr));
+        }
+    }
+
+    /// Runs `fixture` under the GCC identity on the LLVM and native back
+    /// ends, each without and with bcc's optimizer, expecting exit status 0
+    /// and `expected` on stdout.
+    fn run_compiled(fixture: &str, options: &[&str], expected: &str) {
+        if !cfg!(all(target_arch = "x86_64", target_os = "linux")) {
+            eprintln!("skipping: the fixture runs on an x86-64 Linux host");
+            return;
+        }
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/programs")
+            .join(fixture);
+        let common = [
+            &["--compiler-identity=gcc", source.to_str().unwrap()][..],
+            options,
+        ]
+        .concat();
+        for optimizer in ["--opt=none", "--opt=bcc"] {
+            for backend in ["--backend=llvm", "--backend=native"] {
+                let executable = temporary("program.exe");
+                let built = bcc(&[
+                    &common[..],
+                    &[backend, optimizer, "-o", executable.to_str().unwrap()],
+                ]
+                .concat());
+                assert!(
+                    built.status.success(),
+                    "{backend} {optimizer}: {}",
+                    text(&built.stderr)
+                );
+                let run = run_native(&mut Command::new(&executable)).unwrap();
+                assert_eq!(
+                    (run.status.code(), text(&run.stdout).as_str()),
+                    (Some(0), expected),
+                    "{backend} {optimizer}"
+                );
+                std::fs::remove_file(executable).unwrap();
+            }
+        }
+    }
+
     /// [`run_everywhere`] with bcc's optimizer only: the answers the
     /// program checks are those GCC gives when optimizing.
     fn run_optimized(fixture: &str, options: &[&str], expected: &str) {

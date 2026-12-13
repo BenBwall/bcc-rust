@@ -733,7 +733,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         let fits = match (input, target) {
             | (Some((bits, float)), Some((target, target_float))) =>
                 float == target_float && (!float || bits == target),
-            | _ => value == self.value_type_of(output_info.ty) && self.arithmetic(value),
+            | _ =>
+                value == self.value_type_of(output_info.ty)
+                    && (self.arithmetic(value) || self.sse_quadword(value)),
         };
         if !fits {
             return Err(AsmFault::TiedType);
@@ -905,7 +907,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         if constraint.general != 0 && self.assembly_register_bits(ty).is_some() {
             return Some(AsmRegisterClass::General(constraint.general));
         }
-        if constraint.sse && self.assembly_register_bits(ty).is_some() {
+        if constraint.sse && (self.assembly_register_bits(ty).is_some() || self.sse_quadword(ty)) {
             return Some(AsmRegisterClass::Sse);
         }
         let arithmetic = self.arithmetic(ty) || self.pointer_target(ty).is_some();
@@ -941,6 +943,32 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             | TypeKind::Scalar(Scalar::Double) => Some((64, true)),
             | _ => None,
         }
+    }
+
+    /// Whether a value of type `ty` fills an SSE register's 16 bytes, which
+    /// GCC and Clang move whole into one (`movdqa`, `movaps`): `__int128`,
+    /// `__float128`, `_Decimal128` and a vector of 16 bytes; for GCC also
+    /// an array, structure or union of 16 bytes (`movdqu`), which Clang
+    /// refuses.
+    /// GNU extension: GCC manual, "Machine Constraints", x86 family (`x`).
+    fn sse_quadword(&self, ty: TypeId) -> bool {
+        let ty = self.value_type_of(ty);
+        let sixteen = self
+            .types
+            .layout(ty)
+            .is_some_and(|layout| layout.size == 16);
+        if !sixteen {
+            return false;
+        }
+        if self.byte_aggregate(ty) {
+            return self.context.configuration.compiler_identity().rules() == RuleSet::Gcc;
+        }
+        self.vector(ty).is_some()
+            || self.integer_type(ty).is_some_and(|(bits, _)| bits == 128)
+            || matches!(
+                self.types.nodes[ty.index],
+                TypeKind::Scalar(Scalar::Float128) | TypeKind::Decimal(_)
+            )
     }
 
     /// Whether `ty` is an array, structure or union, whose object a register

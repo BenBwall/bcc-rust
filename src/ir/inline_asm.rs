@@ -97,8 +97,8 @@ impl InlineAsm<'_> {
                 | C::General(_)
                     if !(ty == Type::Ptr || (ty.is_int() && ty != Type::I1 && ty.bits() <= 64)) =>
                     Some("a general register holds an integer or pointer of at most 64 bits"),
-                | C::Sse if !matches!(ty, Type::F32 | Type::F64) =>
-                    Some("an SSE register holds a f32 or f64"),
+                | C::Sse if !matches!(ty, Type::F32 | Type::F64 | Type::F128 | Type::I128) =>
+                    Some("an SSE register holds a f32, f64, f128 or i128"),
                 | C::X87(class) if class > C::X87_ANY => Some("an x87 class is unknown"),
                 | C::X87(_) if !matches!(ty, Type::F32 | Type::F64 | Type::F80) =>
                     Some("an x87 register holds a f32, f64 or f80"),

@@ -77,6 +77,7 @@ use crate::{
             Reg,
             RegClass,
             SymbolRef,
+            VectorForm,
             Width,
         },
     },
@@ -268,6 +269,9 @@ impl Selector<'_, '_, '_> {
         }
         // Inputs and addresses are materialized before any register is set.
         let mut moves = ArenaVec::with_capacity_in(operands.len(), self.arena);
+        // The 16-byte inputs of SSE registers, each stored to a temporary
+        // from which `movups` loads its register.
+        let mut quadwords = ArenaVec::new_in(self.arena);
         let mut locations = ArenaVec::with_capacity_in(operands.len(), self.arena);
         for (index, (operand, &value)) in operands.iter().zip(values).enumerate() {
             let register = registers[index];
@@ -289,7 +293,11 @@ impl Selector<'_, '_, '_> {
                     AsmLocation::X87(stack_position(index).unwrap_or(0)),
                 | _ => {
                     let register = register.expect("a register operand has a register");
-                    if !operand.output {
+                    if !operand.output && sse_quadword(register, operand.ty) {
+                        let mem = self.wide_temporary();
+                        self.pair_store(operand.ty, value, mem);
+                        quadwords.push((register, mem));
+                    } else if !operand.output {
                         let source = if class_of(operand.ty) == RegClass::Xmm {
                             Operand::Reg(self.reg(value))
                         } else {
@@ -338,9 +346,19 @@ impl Selector<'_, '_, '_> {
             };
             self.emit(inst);
         }
+        for &(register, mem) in &quadwords {
+            self.emit(MInst::VectorMove {
+                form: VectorForm::Sse,
+                load: true,
+                reg: Reg::Phys(register),
+                mem,
+            });
+        }
         let used = moves
             .iter()
-            .fold(PRegSet::EMPTY, |set, &(register, _)| set.with(register));
+            .map(|&(register, _)| register)
+            .chain(quadwords.iter().map(|&(register, _)| register))
+            .fold(PRegSet::EMPTY, PRegSet::with);
         let defined = registers
             .iter()
             .zip(operands)
@@ -365,6 +383,18 @@ impl Selector<'_, '_, '_> {
                     results.push((dst, pointer, operand.ty));
                 },
                 | AsmConstraint::Memory | AsmConstraint::X87(_) => {},
+                // A 16-byte output is stored from its register with `movups`.
+                | _ if let Some(register) = registers[index]
+                    && sse_quadword(register, operand.ty) =>
+                {
+                    let mem = self.address(pointer);
+                    self.emit(MInst::VectorMove {
+                        form: VectorForm::Sse,
+                        load: false,
+                        reg: Reg::Phys(register),
+                        mem,
+                    });
+                },
                 | _ => {
                     let register = registers[index].expect("a register output has a register");
                     let dst = self.vreg_for(operand.ty);
@@ -654,4 +684,12 @@ fn condition_code(condition: u8) -> Cond {
         | "p" | "pe" => Cond::P,
         | _ => Cond::S,
     }
+}
+
+/// Whether an operand of IR type `ty` in `register` is one of the 16-byte
+/// values an SSE register holds whole (`__int128`, `__float128`, a vector),
+/// which a temporary passes in and out, as GCC moves it with `movdqa`.
+/// GNU extension: GCC manual, "Machine Constraints", x86 family (`x`).
+fn sse_quadword(register: PReg, ty: crate::ir::Type) -> bool {
+    register.class() == RegClass::Xmm && matches!(ty, crate::ir::Type::I128 | crate::ir::Type::F128)
 }

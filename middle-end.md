@@ -3131,7 +3131,10 @@ a register. In that column each operand gets one location:
 
 - an output is a modifiable lvalue; it takes a flag, a register when its
   constraint allows one and its type fits (an integer or pointer of at most
-  64 bits, `float` or `double`), else its memory;
+  64 bits, `float` or `double`; for an SSE register `x` or `v` also a value
+  of 16 bytes, `__int128`, `__float128`, `_Decimal128` or a vector, and
+  under GCC's rules any array, structure or union of 16 bytes, which Clang
+  refuses), else its memory;
 - an input takes an immediate for a constant its constraint allows (`g`
   only when the value fits a sign-extended 32-bit field; `i`, `g` and `X`
   also take an address constant, but `g` prefers a register for one), else
@@ -3298,7 +3301,12 @@ of its class, most constrained operand first with backtracking; never `%rsp`, `%
 `%r10`, `%r11`, `%xmm14` and `%xmm15`; a memory operand in a frame object or
 at a defined symbol needs none), copies the inputs in, and emits one
 `MInst::InlineAsm` that reads the input registers and writes the outputs
-and clobbers, so the allocator and frame treat it as they treat a call. The
+and clobbers, so the allocator and frame treat it as they treat a call. A
+16-byte value in an SSE register (an `i128` or `f128` operand, which the
+back end keeps in two general registers) goes in through a temporary that
+`movups` loads, and an output of 16 bytes is stored from its register with
+`movups`, as GCC moves it with `movdqa`; the LLVM back end passes `i128` and
+`fp128` with the `x` constraint. The
 listing writes the substituted template between `#APP` and `#NO_APP`; the
 direct object encoder cannot read it, so such a module is assembled by the
 bundled clang and `--native-object` refuses it. Operand modifiers outside `b h w k q V z a x`
