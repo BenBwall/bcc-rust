@@ -1299,6 +1299,15 @@ mod tests {
         run_optimized("gcc_dg_object_size_ranges.c", &["-w"], "ok\n");
     }
 
+    /// `__builtin_dynamic_object_size` answers for the object a pointer
+    /// reaches at run time through conditionals, joins and loops, for a
+    /// member too, and sizes a `strdup` copy with `strlen`.
+    /// GNU extension: GCC manual, "Object Size Checking".
+    #[test]
+    fn dynamic_object_sizes_follow_the_pointer_at_run_time() {
+        run_optimized("gcc_dg_object_size_dynamic.c", &["-w"], "ok\n");
+    }
+
     /// `-fstrict-flex-arrays=N` (and the bare option, level 3) and a
     /// member's `strict_flex_array (N)` decide which trailing arrays are
     /// flexible for the object-size builtins, as GCC 14 decides.

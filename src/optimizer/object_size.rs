@@ -43,6 +43,8 @@
 //!
 //! GNU extension: GCC manual, "Object Size Checking".
 
+mod shadows;
+
 use super::{
     MAX_ROUNDS,
     OptimizationReport,
@@ -115,6 +117,7 @@ pub(crate) fn resolve_object_sizes(
         return;
     }
     always_inline::expand_object_size_wrappers(module, scratch);
+    let strlen = library_strlen(module, library);
     let functions = scratch.alloc_slice_fill_iter(
         module
             .functions()
@@ -123,8 +126,57 @@ pub(crate) fn resolve_object_sizes(
     );
     let mut function_scratch = Bump::new();
     for &func in &*functions {
-        resolve_function(module, func, library, gcc, &function_scratch);
+        resolve_function(module, func, library, gcc, strlen, &function_scratch);
         function_scratch.reset();
+    }
+}
+
+/// The C library's `strlen`, declared as `size_t strlen (const char *)` if
+/// the unit has no such name, when a hosted unit's function both copies a
+/// string with `strdup` and asks a dynamic query, which may need its
+/// length at run time; `None` otherwise, or when the name is taken by
+/// anything else. Its identifier is reserved with external linkage.
+/// C99: §7.21.6.3, p. 334; PDF p. 346; §7.1.3p1, p. 166; PDF p. 178.
+fn library_strlen(module: &mut Module<'_>, library: bool) -> Option<FuncId> {
+    let copies = module.functions().any(|(_, function)| {
+        function.body.as_ref().is_some_and(|body| {
+            body.blocks().any(|block| {
+                body.block_insts(block)
+                    .iter()
+                    .any(|&inst| match *body.inst(inst) {
+                        | InstData::ObjectSize { query, .. } => query.dynamic(),
+                        | _ => false,
+                    })
+            })
+        })
+    }) && module
+        .functions()
+        .any(|(_, function)| function.name == "strdup" && function.body.is_none());
+    if !library || !copies {
+        return None;
+    }
+    let wanted = module.intern(crate::ir::Signature {
+        params:           &[Type::Ptr],
+        result:           Some(Type::I64),
+        variadic:         false,
+        variadic_fixed:   None,
+        aggregates:       &[],
+        extensions:       &[],
+        result_extension: None,
+        noundef:          &[],
+        result_noundef:   false,
+        variadic_noundef: false,
+        chain:            false,
+    });
+    match module.symbol("strlen") {
+        | None => Some(module.declare_function("strlen", wanted, Linkage::External)),
+        | Some(crate::ir::Symbol::Function(func))
+            if module.function(func).linkage == Linkage::External
+                && module.function(func).body.is_none()
+                && module.function_signature(func).params == [Type::Ptr]
+                && module.function_signature(func).result == Some(Type::I64) =>
+            Some(func),
+        | Some(_) => None,
     }
 }
 
@@ -157,6 +209,7 @@ fn resolve_function(
     func: FuncId,
     library: bool,
     gcc: bool,
+    strlen: Option<FuncId>,
     scratch: &Bump,
 ) {
     let Some(body) = module.function_mut(func).body.take() else {
@@ -171,6 +224,7 @@ fn resolve_function(
         library,
         duplicates: true,
         gcc,
+        strlen,
     };
     for _ in 0..MAX_ROUNDS {
         if !answer_queries(&mut draft, objects, false)
@@ -218,7 +272,24 @@ fn answer_queries(draft: &mut Draft<'_, '_>, objects: Objects<'_, '_>, last: boo
                     answered = true;
                     continue;
                 }
+                if shadows::traceable(draft, objects, ptr, query) {
+                    shadows::emit(draft, objects, block, inst, ptr, query);
+                    answered = true;
+                    continue;
+                }
                 query.unknown(ty)
+            },
+            // A dynamic query of a pointer into one of several objects,
+            // or into one at an offset a loop steps, answers for the one
+            // the pointer reaches at run time.
+            | Walk::Unknown | Walk::Variable { .. }
+                if query.dynamic()
+                    && ty == Type::I64
+                    && shadows::traceable(draft, objects, ptr, query) =>
+            {
+                shadows::emit(draft, objects, block, inst, ptr, query);
+                answered = true;
+                continue;
             },
             | Walk::Unknown | Walk::Variable { .. } => query.unknown(ty),
         };
@@ -282,8 +353,8 @@ struct Drift {
 /// offsets, and combines the bytes left in each: the most for modes 0 and
 /// 1, the fewest for 2 and 3, as GCC combines the arms of a conditional for
 /// `__builtin_object_size`. A dynamic query whose alternatives differ is
-/// unknown: GCC selects among them at run time, which bcc does not, and no
-/// single constant is right for every one.
+/// not answered here: it answers for the object the pointer reaches at run
+/// time ([`shadows`]), and no single constant is right for every one.
 /// An explicit stack replaces recursion through `select` operands and the
 /// arguments block parameters receive.
 ///
@@ -459,6 +530,15 @@ fn walk(
                 | _ => allocation(draft, objects, inst, last),
             },
         };
+        // A copy of an unknown string is sized at run time
+        // ([`shadows::emit`]).
+        if matches!(object, Object::Range { most: None, .. })
+            && query.dynamic()
+            && objects.strlen.is_some()
+        {
+            variable = true;
+            continue;
+        }
         if matches!(object, Object::Runtime(_)) && !path.adrift {
             // A static subobject query answers from the hinted subobject,
             // as for an object it does not know (an element of a variable
@@ -670,6 +750,9 @@ struct Objects<'m, 'ir> {
     /// loops ([`Drift`]) and a copy of an unknown string has at least its
     /// terminator, where Clang (LLVM's `llvm.objectsize`) answers unknown.
     gcc:        bool,
+    /// The C library's `strlen`, with which a dynamic query sizes a
+    /// `strdup` copy of a string that is not constant at run time.
+    strlen:     Option<FuncId>,
 }
 
 /// What a pointer that is not derived from another one points to.

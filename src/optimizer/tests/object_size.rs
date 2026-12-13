@@ -238,10 +238,9 @@ block3(v9: ptr):
         ));
         assert_eq!(answer(&text, &[0]), 2 * expected, "mode {mode}:\n{text}");
     }
-    // A dynamic query answers for the object reached at run time, which
-    // neither constant is for every run: unknown, never 16 for a 4-byte
-    // array.
-    for (mode, unknown) in [(0, UNKNOWN), (2, 0)] {
+    // A dynamic query answers for the object reached at run time: 4 for
+    // the 4-byte array, 16 for the other, in every mode.
+    for mode in [0, 2] {
         let text = resolve(&format!(
             "\
 function @f(i64) -> i64 external {{
@@ -258,7 +257,8 @@ block0(v0: i64):
 }}
 "
         ));
-        assert_eq!(answer(&text, &[1]), unknown, "mode {mode}:\n{text}");
+        assert_eq!(answer(&text, &[1]), 4, "mode {mode}:\n{text}");
+        assert_eq!(answer(&text, &[0]), 16, "mode {mode}:\n{text}");
     }
 }
 
@@ -679,5 +679,61 @@ fn a_whole_object_hint_answers_from_the_object() {
     for mode in 0..4 {
         let text = resolve(&query(prefix, "v4", mode));
         assert_eq!(answer(&text, &[]), 16, "mode {mode}:\n{text}");
+    }
+}
+
+/// A dynamic query of a pointer into one of two objects, chosen by a
+/// `select`, or stepped by a loop, answers for the one it reaches at run
+/// time.
+#[test]
+fn dynamic_queries_follow_selects_and_loops_at_run_time() {
+    let text = resolve(
+        "\
+function @malloc(i64) -> ptr external
+
+function @f(i64, i64) -> i64 external {
+    slot0 = stack_slot 16, align 8
+block0(v0: i64, v1: i64):
+    v2 = stack_addr slot0
+    v3 = iconst.i64 4
+    v4 = ptr_add inbounds v2, v3
+    v5 = call @malloc(v1)
+    v6 = iconst.i64 0
+    v7 = icmp.i64 ne v0, v6
+    v8 = select.ptr v7, v5, v4
+    v9 = object_size.i64 dynamic v8, 0
+    return v9
+}
+",
+    );
+    assert_eq!(answer(&text, &[1, 33]), 33, "{text}");
+    assert_eq!(answer(&text, &[0, 33]), 12, "{text}");
+    let looped = resolve(
+        "\
+function @f(i64) -> i64 external {
+    slot0 = stack_slot 64, align 8
+block0(v0: i64):
+    v1 = stack_addr slot0
+    v2 = iconst.i64 8
+    v3 = ptr_add inbounds v1, v2
+    v4 = iconst.i64 4
+    v5 = iconst.i64 1
+    v6 = iconst.i64 0
+    jump block1(v3, v0)
+block1(v7: ptr, v8: i64):
+    v9 = icmp.i64 sgt v8, v6
+    brif v9, block2, block3
+block2:
+    v10 = ptr_add inbounds v7, v4
+    v11 = isub.i64 v8, v5
+    jump block1(v10, v11)
+block3:
+    v12 = object_size.i64 dynamic v7, 0
+    return v12
+}
+",
+    );
+    for (count, expected) in [(0, 56), (3, 44), (14, 0)] {
+        assert_eq!(answer(&looped, &[count]), expected, "{count}:\n{looped}");
     }
 }

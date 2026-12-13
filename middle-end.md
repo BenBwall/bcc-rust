@@ -357,9 +357,21 @@ another offset. A runtime offset past the closest hint of a subobject
 query leaves the pointer's place in the subobject known (`adrift`, above).
 A dynamic query does not use these bounds: it computes its answer.
 A dynamic query on one path computes a runtime answer from a runtime size or
-offset; a dynamic query whose alternatives differ is unknown, since it
-answers for the object reached at run time (GCC selects among them at run
-time; bcc does not yet); any other query left gets the answer for an unknown object,
+offset. A dynamic query of a pointer that may point into several objects,
+or that a loop steps, answers for the object it reaches at run time
+(`optimizer/object_size/shadows.rs`), as GCC's dynamic pass builds phis:
+each pointer value on the way gets shadow `i64` values, its object's size
+and its offset in it (and, for modes 1 and 3, the closest hinted
+subobject's size and offset), computed where the pointer is defined, a
+`select` selecting them, and a block parameter receiving them as new
+parameters on every incoming edge, so a loop steps the shadow offset with
+the pointer. The answer is then exact: `offset <= size ? size - offset :
+0` (the fewer of the subobject's and the object's for modes 1 and 3). A
+`strdup` copy of a string that is not constant is sized `strlen (source)
++ 1` right after the call, while the string is what it copied (bcc
+declares the library's `strlen` for it when the unit does not). A path it
+cannot follow (a pointer loaded from memory, a function's parameter, an
+unknown subobject) leaves the query to the rules below; any other query left gets the answer for an unknown object,
 `(size_t) -1` for modes 0 and 1 and 0 for modes 2 and 3. Positions past the
 end leave 0 bytes, before the start 0 (mode 1 before its subobject: unknown),
 so no answer exceeds the bytes the pointer has left, and a checked call

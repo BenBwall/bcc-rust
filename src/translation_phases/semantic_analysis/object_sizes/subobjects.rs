@@ -124,7 +124,17 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let whole = self.infer_object_size(pointer, mode & 2, dynamic);
         let formed = formed?;
         let ObjectSize::Constant(whole) = whole else {
-            return None;
+            // A variable length array's runtime extent answers the whole
+            // object; its members are what the program indexes.
+            return match (formed.extent, whole) {
+                | (_, ObjectSize::Unknown | ObjectSize::Deferred { .. }) => None,
+                | (None | Some(SubobjectExtent::Whole), whole) => Some(whole),
+                | (Some(SubobjectExtent::Bytes(bytes)), _) => formed
+                    .offset
+                    .filter(|&offset| offset >= 0)
+                    .map(|offset| ObjectSize::Constant(super::remaining(bytes, offset))),
+                | (Some(SubobjectExtent::Unknown), _) => Some(unknown),
+            };
         };
         Some(match formed.extent {
             | None | Some(SubobjectExtent::Whole) => ObjectSize::Constant(whole),
