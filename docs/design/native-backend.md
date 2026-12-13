@@ -1035,6 +1035,14 @@ frame address the jump restores; at the resume label a Win64 frame
 addressed from `%rbp` derives `%rbp` from the frame address it arrives
 with.
 
+**Sibling calls** (2026-12-13; `isel/sibling.rs`). A call the IR marks
+`tail` or `musttail` becomes `MInst::TailCall`: its stack arguments go to
+the function's own incoming argument area, after every operand is in a
+register and every `byval` source is staged in the frame, and the
+emitter writes the epilogue (the stack protector's check first) ending in
+`jmp` instead of `ret`. middle-end.md, "Sibling calls", has the rules and
+what stays an ordinary call or is refused.
+
 ### Atomic operations
 
 `isel/atomic.rs` selects the IR's `atomic` instructions with the standard

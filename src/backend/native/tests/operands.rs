@@ -571,6 +571,17 @@ fn x86(inst: MInst) -> (Vec<(Reg, Access)>, Flags) {
             }
             Flags::Written
         },
+        // The epilogue, then `jmp` to the callee, which reads the argument
+        // registers and the address register; nothing follows it.
+        | MInst::TailCall { callee, uses } => {
+            if let Callee::Reg(target) = callee {
+                at.reg(target, Read);
+            }
+            for register in uses.iter() {
+                at.phys(register, Read);
+            }
+            Flags::Untouched
+        },
         // The epilogue may or may not adjust %rsp before `ret`; nothing
         // follows it.
         | MInst::Ret { uses } => {
@@ -885,6 +896,9 @@ fn forms() -> Vec<MInst> {
         X87Compare => [false, true].map(|signaling| MInst::X87Compare { signaling }),
         X87ControlWord => [true, false].map(|store| MInst::X87ControlWord { store, mem: mem() }),
         Ret => [MInst::Ret { uses: PRegSet::of(&[PReg::Rax, PReg::Rdx, PReg::Xmm0]) }],
+        TailCall => [Callee::Symbol(SymbolRef::Runtime("memcpy")), Callee::Reg(v())].map(|callee| {
+            MInst::TailCall { callee, uses: PRegSet::of(&[PReg::Rdi, PReg::Rax]) }
+        }),
         Ud2 => [MInst::Ud2],
         Int3 => [MInst::Int3],
         SjljSetjmp => [MInst::SjljSetjmp {

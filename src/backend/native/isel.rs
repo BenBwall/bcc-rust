@@ -51,6 +51,8 @@ mod float;
 mod half;
 mod memory;
 mod quad;
+mod sibling;
+pub(crate) use sibling::SiblingRefusal;
 mod stack;
 pub(in crate::backend::native) mod switch;
 mod vector;
@@ -283,6 +285,7 @@ pub(crate) fn select<'a>(
     for block in body.blocks() {
         if let Some(mblock) = selector.block_map[block.index()] {
             selector.current = mblock;
+            selector.ir_block = block;
             let first = selector.func.blocks.len();
             if block.index() == 0 {
                 if saves_arguments {
@@ -457,6 +460,14 @@ pub(super) struct Selector<'a, 'm, 'ir> {
     /// While a jump table is made, for each machine block its index among
     /// the table's targets, plus one, or zero (`switch.rs`).
     pub(super) table_targets:          ArenaVec<'a, u32>,
+    /// The IR block being selected.
+    pub(super) ir_block:               Block,
+    /// The bytes of stack arguments the function receives, which a sibling
+    /// call's own may not exceed (`sibling.rs`).
+    pub(super) incoming_bytes:         u32,
+    /// The call just selected was a sibling call, which the `return` after
+    /// it ends the block with already.
+    pub(super) sibling:                bool,
 }
 
 impl<'a, 'm, 'ir> Selector<'a, 'm, 'ir> {
@@ -499,6 +510,9 @@ impl<'a, 'm, 'ir> Selector<'a, 'm, 'ir> {
             jump_tables: true,
             switch_edges: ArenaVec::new_in(arena),
             table_targets: ArenaVec::new_in(arena),
+            ir_block: Block::new(0),
+            incoming_bytes: 0,
+            sibling: false,
         }
     }
 

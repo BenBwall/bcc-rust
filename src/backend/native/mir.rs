@@ -1614,6 +1614,14 @@ pub(crate) enum MInst {
     Ret {
         uses: PRegSet,
     },
+    /// A sibling call (`isel/sibling.rs`): the epilogue, then a jump to
+    /// `callee`, which returns to this function's caller. It reads the
+    /// argument registers and, for an indirect callee, the register the
+    /// address is in, which survives the epilogue.
+    TailCall {
+        callee: Callee,
+        uses:   PRegSet,
+    },
     Ud2,
     /// A breakpoint trap (`__debugbreak`).
     Int3,
@@ -1819,6 +1827,14 @@ impl MInst {
                 for register in uses.iter() {
                     phys(register, Role::Use, &mut visit);
                 },
+            | Self::TailCall { callee, uses } => {
+                if let Callee::Reg(reg) = callee {
+                    visit(reg, Role::Use);
+                }
+                for register in uses.iter() {
+                    phys(register, Role::Use, &mut visit);
+                }
+            },
             | Self::InlineAsm { uses, defs, .. } => {
                 for register in uses.iter() {
                     phys(register, Role::Use, &mut visit);
