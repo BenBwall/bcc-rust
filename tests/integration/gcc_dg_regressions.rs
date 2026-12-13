@@ -2237,6 +2237,47 @@ __attribute__((alloc_size(1))) int obj;
         }
     }
 
+    /// GCC's `__builtin_ia32_pand128` and the other SSE and SSE2 bitwise
+    /// builtins work on their operands' bits under the GCC identity; Clang
+    /// has none of them.
+    #[test]
+    fn gcc_sse_bitwise_builtins_work_on_bits() {
+        run_everywhere(
+            "gcc_dg_sse_bitwise.c",
+            &[],
+            concat!(
+                "000f000f000f000f 0000000000001234\n",
+                "00f000f000f000f0 0000000000000000\n",
+                "0fff0fff0fff0fff ffffffffffffffff\n",
+                "0ff00ff00ff00ff0 ffffffffffffedcb\n",
+                "00000000 ffffffff 80000000\n",
+                "3fc00000 c03fffff 00000000\n",
+                "7fc00123 803ffedc 00000000\n",
+                "00000000 c0000000 c0000000\n",
+                "8000000000000000 0000000000000000\n",
+                "4008000000000000 3fe0000000000000\n",
+                "c008000000000000 bfe0000000000000\n",
+                "4008000000000000 bfe0000000000000\n",
+            ),
+        );
+        let source = "int a = __has_builtin (__builtin_ia32_pxor128);\n";
+        for (identity, value) in [("gcc", "1"), ("clang", "0")] {
+            let output = bcc(&[
+                &format!("--compiler-identity={identity}"),
+                "--target=x86_64-unknown-linux-gnu",
+                "-E",
+                "--input",
+                source,
+            ]);
+            assert!(output.status.success(), "{}", text(&output.stderr));
+            assert!(
+                text(&output.stdout).contains(&format!("int a = {value};")),
+                "{identity}: {}",
+                text(&output.stdout)
+            );
+        }
+    }
+
     /// [`run_everywhere`] with bcc's optimizer only: the answers the
     /// program checks are those GCC gives when optimizing.
     fn run_optimized(fixture: &str, options: &[&str], expected: &str) {

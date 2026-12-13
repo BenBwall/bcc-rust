@@ -411,6 +411,10 @@ pub(crate) const fn expands(id: BuiltinId) -> bool {
             | B::X86Aesenclast128
             | B::X86Aesimc128
             | B::X86Aeskeygenassist128
+            | B::X86Andnpd
+            | B::X86Andnps
+            | B::X86Andpd
+            | B::X86Andps
             | B::X86BccSqrtpd
             | B::X86BccSqrtps
             | B::X86BccSqrtsd
@@ -587,6 +591,12 @@ pub(crate) const fn expands(id: BuiltinId) -> bool {
             | B::X86Ptestnzc256
             | B::X86Ptestz256
             | B::X86Rcpps256
+            | B::X86Orpd
+            | B::X86Orps
+            | B::X86Pand128
+            | B::X86Pandn128
+            | B::X86Por128
+            | B::X86Pxor128
             | B::X86Roundpd
             | B::X86Roundpd256
             | B::X86Roundps
@@ -654,6 +664,8 @@ pub(crate) const fn expands(id: BuiltinId) -> bool {
             | B::X86Vzeroall
             | B::X86Vzeroupper
             | B::X86Xgetbv
+            | B::X86Xorpd
+            | B::X86Xorps
     )
 }
 

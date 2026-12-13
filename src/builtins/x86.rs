@@ -491,6 +491,20 @@ pub(super) const BUILTINS: &[BuiltinDescriptor] = &[
     header_x86(Id::X86BccSqrtps, "__bcc_builtin_ia32_sqrtps", V4_FLOAT, &[V4_FLOAT], &[P]),
     header_x86(Id::X86BccSqrtsd, "__bcc_builtin_ia32_sqrtsd", V2_DOUBLE, &[V2_DOUBLE], &[P]),
     header_x86(Id::X86BccSqrtss, "__bcc_builtin_ia32_sqrtss", V4_FLOAT, &[V4_FLOAT], &[P]),
+    // GCC's SSE and SSE2 bitwise operations, which Clang 23 lacks and bcc's
+    // headers do not call (`GCC_ONLY_UNCALLED` in the generator).
+    gcc_x86(Id::X86Andnpd, "__builtin_ia32_andnpd", V2_DOUBLE, &[V2_DOUBLE, V2_DOUBLE], &[P, P]),
+    gcc_x86(Id::X86Andnps, "__builtin_ia32_andnps", V4_FLOAT, &[V4_FLOAT, V4_FLOAT], &[P, P]),
+    gcc_x86(Id::X86Andpd, "__builtin_ia32_andpd", V2_DOUBLE, &[V2_DOUBLE, V2_DOUBLE], &[P, P]),
+    gcc_x86(Id::X86Andps, "__builtin_ia32_andps", V4_FLOAT, &[V4_FLOAT, V4_FLOAT], &[P, P]),
+    gcc_x86(Id::X86Orpd, "__builtin_ia32_orpd", V2_DOUBLE, &[V2_DOUBLE, V2_DOUBLE], &[P, P]),
+    gcc_x86(Id::X86Orps, "__builtin_ia32_orps", V4_FLOAT, &[V4_FLOAT, V4_FLOAT], &[P, P]),
+    gcc_x86(Id::X86Pand128, "__builtin_ia32_pand128", V2_LLONG, &[V2_LLONG, V2_LLONG], &[P, P]),
+    gcc_x86(Id::X86Pandn128, "__builtin_ia32_pandn128", V2_LLONG, &[V2_LLONG, V2_LLONG], &[P, P]),
+    gcc_x86(Id::X86Por128, "__builtin_ia32_por128", V2_LLONG, &[V2_LLONG, V2_LLONG], &[P, P]),
+    gcc_x86(Id::X86Pxor128, "__builtin_ia32_pxor128", V2_LLONG, &[V2_LLONG, V2_LLONG], &[P, P]),
+    gcc_x86(Id::X86Xorpd, "__builtin_ia32_xorpd", V2_DOUBLE, &[V2_DOUBLE, V2_DOUBLE], &[P, P]),
+    gcc_x86(Id::X86Xorps, "__builtin_ia32_xorps", V4_FLOAT, &[V4_FLOAT, V4_FLOAT], &[P, P]),
 ];
 
 /// Header calls owned by the scalar shard, with the Clang signature each

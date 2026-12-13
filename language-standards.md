@@ -2985,7 +2985,13 @@ GCC's `__builtin_ia32_sqrt{ps,pd,ss,sd}` (which Clang 23 lacks: bcc has
 them under the GCC identity on x86 targets, where `__has_builtin` reports
 them as GCC 14's does, and the headers call them under every identity by
 the spelling `__bcc_builtin_ia32_sqrtps` and kin, which `__has_builtin`
-never reports) and the `__builtin_ia32_cvt*2dq` and
+never reports), GCC's SSE and SSE2 bitwise builtins
+`__builtin_ia32_{and,andn,or,xor}{ps,pd}` and
+`__builtin_ia32_p{and,andn,or,xor}128` (GCC identity only, as GCC 14's
+`__has_builtin` reports them; bcc's headers write the vector operators
+instead, as GCC's now do), which lowering expands into the bitwise
+operations on each 64-bit half, so a NaN's payload and a zero's sign pass
+unchanged, and the `__builtin_ia32_cvt*2dq` and
 `cvt*2si` builtins, which every back end but WebAssembly lowers, so a
 negative lane leaves `errno` alone, a conversion rounds by MXCSR's mode,
 gives the integer indefinite value for NaN and out of range and raises

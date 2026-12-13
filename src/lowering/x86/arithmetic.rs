@@ -44,6 +44,38 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
         let b = operands.values.get(1).copied().unwrap_or(a);
         let vector = |object: Result<Value, LoweringError>| object.map(Produced::Vector);
         let produced = match id {
+            // PAND, PANDN, POR, PXOR and ANDPS, ANDNPS, ORPS, XORPS and their
+            // `PD` twins: the bits of each 64-bit half, the first operand
+            // complemented for ANDN; a floating lane's bits pass unchanged,
+            // NaN payloads and signs included. GCC's `__builtin_ia32_pand128`
+            // and kin.
+            | B::X86Pand128
+            | B::X86Pandn128
+            | B::X86Por128
+            | B::X86Pxor128
+            | B::X86Andps
+            | B::X86Andnps
+            | B::X86Orps
+            | B::X86Xorps
+            | B::X86Andpd
+            | B::X86Andnpd
+            | B::X86Orpd
+            | B::X86Xorpd => {
+                let opcode = match id {
+                    | B::X86Por128 | B::X86Orps | B::X86Orpd => Opcode::Or,
+                    | B::X86Pxor128 | B::X86Xorps | B::X86Xorpd => Opcode::Xor,
+                    | _ => Opcode::And,
+                };
+                let complement = matches!(id, B::X86Pandn128 | B::X86Andnps | B::X86Andnpd);
+                vector(self.fill_lanes(Type::I64, 2, source, |this, i| {
+                    let (mut x, y) = (this.lane(a, Type::I64, i), this.lane(b, Type::I64, i));
+                    if complement {
+                        let ones = this.iconst(Type::I64, -1);
+                        x = this.bin(Opcode::Xor, x, ones);
+                    }
+                    this.bin(opcode, x, y)
+                }))?
+            },
             // VADDSUBPS, VADDSUBPD: even lanes subtract, odd lanes add.
             | B::X86Addsubps256 | B::X86Addsubpd256 => {
                 let (ty, count) = if id == B::X86Addsubps256 {
