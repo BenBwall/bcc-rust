@@ -641,7 +641,7 @@ impl<'a> Rewriter<'a, '_, '_, '_> {
                     },
                 );
             }
-            lowered_sig = self.builder.intern(crate::ir::Signature {
+            lowered_sig = self.builder.intern(Signature {
                 params: &params,
                 noundef: &noundef,
                 variadic_fixed: Some(
