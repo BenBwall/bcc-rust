@@ -4968,8 +4968,8 @@ structures; and under the GCC identity `__builtin_creal`, `cimag` and `conj`
 of a constant fold, as GCC folds them and Clang does not.
 
 Still refused, now by name ("not yet supported by lowering:
-`__builtin_stack_save`"): `__builtin_call_with_static_chain`,
-`__builtin_speculation_safe_value` and `__builtin_stack_{save,restore}`,
+`__builtin_stack_save`"): `__builtin_speculation_safe_value` and
+`__builtin_stack_{save,restore}`,
 also as an operand of an operator (`__builtin_stack_save () != 0`);
 any other unregistered `__builtin_` name is "a builtin this compiler does
 not know". `__auto_type` and C23 `auto` inference are implemented since

@@ -236,8 +236,13 @@ impl<'m, 'ir> Machine<'m, 'ir, '_> {
         self.arguments.clear();
         self.argument_types.clear();
         self.argument_abis.clear();
+        let dropped = self.dropped_chain.take();
         for (index, &arg) in args.iter().enumerate() {
-            self.argument_abis.push(signature.param_abi(index));
+            if dropped == Some(index) {
+                continue;
+            }
+            self.argument_abis
+                .push(signature.param_abi(self.arguments.len()));
             let value = self.value(arg);
             self.arguments.push(value);
             self.argument_types.push(body.value_type(arg));
@@ -1125,6 +1130,7 @@ impl<'m, 'ir, 'a> Machine<'m, 'ir, 'a> {
             arguments: ArenaVec::new_in(arena),
             argument_types: ArenaVec::new_in(arena),
             pending_chain: None,
+            dropped_chain: None,
             tail_call: crate::ir::TailCall::None,
             host_varargs: ArenaVec::new_in(arena),
             indirect: {

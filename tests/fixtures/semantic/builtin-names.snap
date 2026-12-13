@@ -142,6 +142,7 @@ __builtin_bswap16 has=1111 intrinsic unsigned short(unsigned short) [InvalidArgu
 __builtin_bswap32 has=1111 intrinsic unsigned int(unsigned int) [InvalidArgumentCount] +0
 __builtin_bswap64 has=1111 intrinsic unsigned long(unsigned long) [InvalidArgumentCount] +0
 __builtin_bzero has=1111 intrinsic void(void*,unsigned long) [InvalidArgumentCount] +0
+__builtin_call_with_static_chain has=1111 intrinsic void(unprototyped) [StaticChainOperand] +0
 __builtin_calloc has=1111 intrinsic void*(unsigned long,unsigned long) [TooFewArguments] +0
 __builtin_cbrt has=1111 intrinsic double(double) [TooFewArguments] +0
 __builtin_cbrtf has=1111 intrinsic float(float) [TooFewArguments] +0

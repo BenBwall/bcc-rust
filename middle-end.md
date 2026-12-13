@@ -3903,6 +3903,32 @@ and native arms; the other two call `__builtin_assoc_barrier` and an
 `__builtin_ia32_*` builtin. The interpreter passes 104: most of the rest
 use inline assembly, which it does not run.
 
+## `__builtin_call_with_static_chain` (2026-12-13)
+
+`__builtin_call_with_static_chain (call, chain)`, which GCC and Clang both
+have, makes the call its first operand writes with the pointer `chain` as
+the static chain and has the call's type and value. Semantic analysis
+(`builtins/static_chain.rs`) types it as the call and refuses other
+operands in each compiler's words ("first argument to
+'__builtin_call_with_static_chain' must be a call expression", "second
+argument ... must be a pointer type"; Clang's "must be a non-member call
+expression", "must be of pointer type", "must not be a builtin call"); GCC
+takes the call in parentheses, which Clang refuses. Lowering evaluates the
+chain, then the call, which it makes through the callee's address with the
+chained signature (`nested.rs`'s `chained`), so the chain goes where a nested
+function takes its own: `%r10` on x86-64, LLVM's `nest`. The interpreter
+lets the callee of such a call take no chain and ignore it, as compiled code
+does. A call to a function using `__builtin_va_arg_pack`, or a `musttail`
+one, is refused by name. GCC 13 and 14 pass no chain on a direct call to a
+function that takes none, where Clang and bcc pass it; C cannot read it
+there either way.
+
+gcc.dg's `cwsc1` reads the chain through an uninitialized local register
+variable (`register void *chain __asm__ ("%r10")`), which GCC reads from the
+register and Clang and bcc do not: a local register variable is the register
+only as an `asm` operand (GCC manual, "Local Register Variables"), so the
+test still fails in bcc, as it does with Clang 23.
+
 ## GNU nested functions (2026-10-30)
 
 Under GCC's identity a function defined in a block is a GNU nested function

@@ -60,6 +60,9 @@ mod bits;
 // Operand-typed memory operations
 mod clear_padding;
 
+// Calls with an explicit static chain
+mod static_chain;
+
 // Type-generic calls
 mod tgmath;
 

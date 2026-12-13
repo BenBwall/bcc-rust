@@ -242,6 +242,9 @@ pub(crate) enum TypeRule {
     /// GCC's `__builtin_tgmath`: pointers to functions, then the arguments
     /// of a call to the one `<tgmath.h>`'s rules select.
     Tgmath,
+    /// GCC's and Clang's `__builtin_call_with_static_chain`: a call
+    /// expression, then a pointer, its static chain; typed as the call.
+    StaticChainCall,
 }
 
 /// Clang's operand-overloaded vector builtins; the operand types select the
@@ -516,6 +519,12 @@ pub(crate) enum BuiltinOperation {
     /// extension: GCC manual, "Other Builtins".
     /// <https://gcc.gnu.org/onlinedocs/gcc/Other-Builtins.html>
     ClearPadding,
+    /// GNU `__builtin_call_with_static_chain (call, chain)`: makes the call
+    /// its first operand writes, passing the pointer `chain` as the static
+    /// chain (`%r10` on x86-64), and gives its result. GNU extension: GCC
+    /// manual, "Other Builtins".
+    /// <https://gcc.gnu.org/onlinedocs/gcc/Other-Builtins.html>
+    StaticChainCall,
     /// GNU `__builtin_va_arg_pack` (`false`) and `__builtin_va_arg_pack_len`
     /// (`true`): the anonymous arguments of the enclosing variadic function,
     /// or their number, at a call that inlines it. Lowering substitutes them

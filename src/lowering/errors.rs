@@ -264,6 +264,9 @@ pub(crate) enum Construct {
     /// that an initializer stores. GNU extension: GCC manual, "Common Type
     /// Attributes", `scalar_storage_order`.
     ReverseStorageOrder,
+    /// `__builtin_call_with_static_chain` of a call lowering makes another
+    /// way: one to a function using `__builtin_va_arg_pack`, or `musttail`.
+    StaticChainCall,
 }
 
 /// The errors of one translation unit, in the `'ir` arena.
@@ -392,6 +395,7 @@ impl Construct {
             | Self::OuterFrameLevel =>
                 "__builtin_frame_address and __builtin_return_address above level 65535",
             | Self::Builtin => "this builtin",
+            | Self::StaticChainCall => "`__builtin_call_with_static_chain` of this call",
             | Self::StaticInitializer => "this static initializer",
             | Self::Initializer => "this initializer",
             | Self::SelectionDeclaration => "declarations in selection statements",

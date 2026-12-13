@@ -488,6 +488,22 @@ impl Machine<'_, '_, '_> {
                     return self.call(body, func, args, result, host, actual);
                 }
                 let func = self.memory.function_at(callee)?;
+                // `__builtin_call_with_static_chain` may call a function that
+                // takes no chain, which ignores it, as on the machine: the
+                // chain arrives in a register nothing else uses (`%r10`).
+                // GNU extension: GCC manual, "Other Builtins".
+                let actual = self.module.function_signature(func);
+                if let Some(index) = expected.chain_param()
+                    && !actual.chain
+                    && expected.params.len() == actual.params.len() + 1
+                    && expected.params[..index] == actual.params[..index]
+                    && expected.params[index + 1..] == actual.params[index..]
+                    && expected.result == actual.result
+                    && expected.variadic == actual.variadic
+                {
+                    self.dropped_chain = Some(index);
+                    return self.call(body, func, args, result, host, actual);
+                }
                 if !self.admits(body, func, expected, args) {
                     return Err(UbKind::SignatureMismatch.into());
                 }

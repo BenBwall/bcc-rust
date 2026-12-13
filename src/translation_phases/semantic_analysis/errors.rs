@@ -583,6 +583,11 @@ pub(crate) enum SemanticErrorKind {
     /// analysis put together with the types.
     /// <https://gcc.gnu.org/onlinedocs/gcc/Other-Builtins.html>
     ClearPaddingOperand,
+    /// GNU extension: an operand of `__builtin_call_with_static_chain` that
+    /// GCC or Clang refuses, a first that is no call or a second that is no
+    /// pointer; the name holds that compiler's words.
+    /// <https://gcc.gnu.org/onlinedocs/gcc/Other-Builtins.html>
+    StaticChainOperand,
     /// GNU extension: the bound of `__builtin_alloca_with_align_and_max`
     /// must be a constant, as GCC 13 requires it ("third argument to
     /// function ... must be a constant integer").
@@ -1514,6 +1519,7 @@ impl SemanticErrorKind {
             | Self::InvalidFrameLevel => "expected an integer constant frame level",
             | Self::InvalidLongjmpValue => "expected the constant 1",
             | Self::ClearPaddingOperand => "not a pointer to an object with defined padding",
+            | Self::StaticChainOperand => "not a call and a pointer",
             | Self::InvalidAllocaMaximum => "expected a constant",
             | Self::ConstantConversion(_) => "the converted value differs",
             | Self::FloatOverflow(_) | Self::LiteralConversion(_) | Self::PedanticOverflow =>
@@ -2104,6 +2110,11 @@ impl SemanticErrorKind {
                 "the value argument must be the integer constant 1",
                 "GNU extension: GCC Nonlocal Gotos requires the second argument of \
                  __builtin_longjmp to be the integer constant 1",
+            ),
+            | Self::StaticChainOperand => (
+                "invalid argument to __builtin_call_with_static_chain",
+                "GNU extension: GCC Other Builtins: the first operand is a call, the second the \
+                 pointer passed as its static chain",
             ),
             | Self::ClearPaddingOperand => (
                 "invalid argument to __builtin_clear_padding",
@@ -4277,6 +4288,7 @@ impl ToDiagnostic for SemanticError {
                 | SemanticErrorKind::DiscardedResult(_)
                 | SemanticErrorKind::IgnoredDiscard(_)
                 | SemanticErrorKind::ClearPaddingOperand
+                | SemanticErrorKind::StaticChainOperand
                 | SemanticErrorKind::NamedJump(_)
         ) {
             self.name.map_or(message, |name| {

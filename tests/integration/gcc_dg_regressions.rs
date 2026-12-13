@@ -2430,6 +2430,55 @@ __attribute__((alloc_size(1))) int obj;
         }
     }
 
+    /// `__builtin_call_with_static_chain` makes its call with the pointer as
+    /// the static chain and has the call's value; a function that takes no
+    /// chain ignores it, also in the interpreter. GCC and Clang refuse other
+    /// operands in their own words, and Clang a call in parentheses.
+    #[test]
+    fn calls_take_an_explicit_static_chain() {
+        run_everywhere("gcc_dg_static_chain_call.c", &[], "5 9 7 -7\n");
+        run_compiled("gcc_dg_static_chain_register.c", &[], "1 1\n");
+        let source = "int f (void); int v;\nvoid g (char *c) {\n  \
+                      __builtin_call_with_static_chain (v, c);\n  \
+                      __builtin_call_with_static_chain (f (), 1);\n  \
+                      __builtin_call_with_static_chain ((f ()), c);\n  \
+                      __builtin_call_with_static_chain (__builtin_abs (1), c);\n}\n";
+        for (identity, expected) in [
+            (
+                "gcc",
+                &[
+                    "first argument to '__builtin_call_with_static_chain' must be a call \
+                     expression",
+                    "second argument to '__builtin_call_with_static_chain' must be a pointer type",
+                ][..],
+            ),
+            (
+                "clang",
+                &[
+                    "first argument to __builtin_call_with_static_chain must be a non-member call \
+                     expression",
+                    "second argument to __builtin_call_with_static_chain must be of pointer type",
+                    "first argument to __builtin_call_with_static_chain must not be a builtin call",
+                ][..],
+            ),
+        ] {
+            let output = bcc(&[
+                &format!("--compiler-identity={identity}"),
+                "--target=x86_64-unknown-linux-gnu",
+                "-fsyntax-only",
+                "--input",
+                source,
+            ]);
+            let stderr = text(&output.stderr);
+            assert!(!output.status.success(), "{identity}: {stderr}");
+            for message in expected {
+                assert!(stderr.contains(message), "{identity}: {stderr}");
+            }
+            let errors = stderr.matches("error: ").count();
+            assert_eq!(errors, if identity == "gcc" { 3 } else { 4 }, "{stderr}");
+        }
+    }
+
     /// Runs `fixture` under the GCC identity on the LLVM and native back
     /// ends, each without and with bcc's optimizer, expecting exit status 0
     /// and `expected` on stdout.

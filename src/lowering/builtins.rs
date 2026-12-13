@@ -595,6 +595,34 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             }
             return Ok(());
         }
+        // The chain is evaluated first, then the call, which takes it.
+        if instance.operation == CommonBuiltin::StaticChainCall {
+            let (Some(call), Some(chain)) = (
+                instance
+                    .operands
+                    .first()
+                    .and_then(|operand| operand.expression),
+                instance
+                    .operands
+                    .get(1)
+                    .and_then(|operand| operand.expression),
+            ) else {
+                return Err(LoweringError::missing(
+                    "a static chain call's operands are not retained",
+                    e.source_vectors,
+                ));
+            };
+            // GCC takes the call in parentheses.
+            let mut made = call;
+            while let ExpressionType::Parenthesized { expression } = made.kind {
+                made = expression;
+            }
+            self.tasks.push(Task::FinishBuiltin(e, instance));
+            self.tasks.push(Task::Evaluate(call));
+            self.tasks.push(Task::StaticChain(made));
+            self.tasks.push(Task::Evaluate(chain));
+            return Ok(());
+        }
         if !(descriptor.arity.0..=descriptor.arity.1).contains(&instance.operands.len()) {
             return Err(LoweringError::missing(
                 "checked builtin operands are not retained",
@@ -648,6 +676,17 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         instance: &'tu BuiltinCallFacts<'tu>,
     ) -> Result<(), LoweringError> {
         let builtin = instance.operation;
+        // The call's result is the builtin's, on the stack.
+        if builtin == CommonBuiltin::StaticChainCall {
+            return if self.static_chain.is_some() {
+                Err(LoweringError::missing(
+                    "a static chain call made no call",
+                    e.source_vectors,
+                ))
+            } else {
+                Ok(())
+            };
+        }
         if matches!(builtin, CommonBuiltin::Varargs(_)) {
             return self.finish_varargs(e, instance);
         }
@@ -699,7 +738,10 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         let result = match builtin {
             | CommonBuiltin::Atomic(atomic) =>
                 self.finish_atomic(e, instance, atomic, &items[..count])?,
-            | CommonBuiltin::Varargs(_) | CommonBuiltin::Library | CommonBuiltin::Offsetof =>
+            | CommonBuiltin::Varargs(_)
+            | CommonBuiltin::Library
+            | CommonBuiltin::Offsetof
+            | CommonBuiltin::StaticChainCall =>
                 return Err(LoweringError::missing(
                     "varargs must use keyword scheduling",
                     source,

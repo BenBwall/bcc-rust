@@ -648,6 +648,12 @@ impl<'u, 'a, 'tu, 'ir, 's> FunctionLowerer<'u, 'a, 'tu, 'ir, 's> {
                 self.ub.site = Some(expression);
                 self.finish_builtin(expression, builtin)
             },
+            | Task::StaticChain(call) => {
+                let item = self.pop();
+                let chain = self.value(item, call.source_vectors)?;
+                self.static_chain = Some((call, chain));
+                Ok(())
+            },
             | Task::FinishVectorBuiltin(expression) => self.finish_vector_builtin(expression),
             | Task::FinishTargetBuiltin(expression) => self.finish_target_builtin(expression),
             | Task::OmittedConditional {
@@ -792,6 +798,12 @@ struct FunctionLowerer<'u, 'a, 'tu, 'ir, 's> {
     chain_in:            Option<crate::ir::Value>,
     /// This function's own chain record, if it defines nested functions.
     chain_record:        Option<crate::ir::Value>,
+    /// The call a `__builtin_call_with_static_chain` around it makes, with
+    /// the chain it passes, until that call is lowered (`builtins.rs`).
+    static_chain: Option<(
+        &'tu crate::translation_phases::parsing::syntax::Expression<'tu>,
+        crate::ir::Value,
+    )>,
     /// The trampoline slot of each nested function whose address this
     /// function takes.
     trampolines:         ArenaMap<'s, FuncId, crate::ir::StackSlot>,

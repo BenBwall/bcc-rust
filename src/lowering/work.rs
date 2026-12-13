@@ -191,6 +191,9 @@ pub(super) enum Task<'tu> {
         &'tu Expression<'tu>,
         &'tu crate::translation_phases::semantic_analysis::BuiltinCallFacts<'tu>,
     ),
+    /// Pop the static chain a `__builtin_call_with_static_chain` passes to
+    /// the call, which is evaluated next (`builtins.rs`).
+    StaticChain(&'tu Expression<'tu>),
     /// Copy the place on top of the stack and convert the copy, as a
     /// compound assignment or increment reads its operand.
     ReadForUpdate(&'tu Expression<'tu>),

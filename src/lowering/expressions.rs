@@ -2978,8 +2978,53 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             .filter(|_| !open_external)
             .or(packed_callee)
             .and_then(|binding| Some((binding, self.unit.pack_function(binding)?)));
+        // A `__builtin_call_with_static_chain` around the call passes its
+        // chain after the fixed arguments, as a nested function takes one
+        // (`nested.rs`), through the function's address with the chained
+        // signature, so whatever the callee is it finds the chain in its
+        // place (`%r10` on x86-64).
+        // GNU extension: GCC manual, "Other Builtins".
+        let explicit_chain = match self.static_chain {
+            | Some((call, chain)) if std::ptr::eq(call, info.expression) => {
+                self.static_chain = None;
+                if packed.is_some() || musttail {
+                    return Err(LoweringError::unsupported(
+                        Construct::StaticChainCall,
+                        source,
+                    ));
+                }
+                Some(chain)
+            },
+            | _ => None,
+        };
         self.save_receiver(source)?;
         let value = match (direct, callee_value) {
+            | (direct, callee_value) if let Some(chain) = explicit_chain => {
+                let address = match (direct, callee_value) {
+                    | (_, Some(pointer)) => pointer,
+                    | (Some(binding), None) => {
+                        let func = self
+                            .unit
+                            .direct_callee(binding)
+                            .map_err(|kind| at(kind, source))?;
+                        self.inst(InstData::FuncAddr { func }, Type::Ptr)
+                    },
+                    | (None, None) =>
+                        return Err(LoweringError::unsupported(
+                            Construct::StaticChainCall,
+                            source,
+                        )),
+                };
+                let chained = self.unit.chained(sig);
+                let fixed = self.unit.module.signature(chained).fixed_count() - 1;
+                let mut with_chain = ArenaVec::with_capacity_in(args.len() + 1, self.scratch);
+                with_chain.extend_from_slice(&args[..fixed]);
+                with_chain.push(chain);
+                with_chain.extend_from_slice(&args[fixed..]);
+                let args = self.scratch.alloc_slice_copy(&with_chain);
+                self.draft
+                    .push(Op::CallIndirect(chained, address, args), result)
+            },
             | _ if let Some((binding, record)) = packed => {
                 let types = self
                     .scratch
