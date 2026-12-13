@@ -225,7 +225,7 @@ fn lower_diagnosed<'tu, 'ir>(
         .unwrap_or(optimizer.is_some())
     {
         scratch.reset();
-        _ = mark_tail_calls(&mut module, &mut scratch);
+        _ = mark_tail_calls(&mut module, &scratch);
     }
     scratch.reset();
     let retained_diagnostics =

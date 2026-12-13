@@ -8,7 +8,7 @@ use super::*;
 fn marked(text: &str) -> (String, usize) {
     let arena = Bump::new();
     let mut module = parse(&arena, text);
-    let count = mark_tail_calls(&mut module, &mut Bump::new());
+    let count = mark_tail_calls(&mut module, &Bump::new());
     assert_verifies(&module, text);
     (module.to_string(), count)
 }

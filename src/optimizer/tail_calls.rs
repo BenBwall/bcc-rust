@@ -56,13 +56,12 @@ use crate::{
 };
 
 /// Marks the eligible calls of every defined function of `module` and
-/// returns how many it marked. `scratch` holds each function's work and is
-/// reset after it.
-pub(crate) fn mark_tail_calls(module: &mut Module<'_>, scratch: &mut Bump) -> usize {
+/// returns how many it marked. `scratch` holds the work, a few bytes per
+/// value of a function with a candidate; the caller resets it.
+pub(crate) fn mark_tail_calls(module: &mut Module<'_>, scratch: &Bump) -> usize {
     let indirect_returns_twice = module.returns_twice_escapes();
     let mut marked = 0;
-    let list = Bump::new();
-    let mut functions = ArenaVec::new_in(&list);
+    let mut functions = ArenaVec::new_in(scratch);
     functions.extend(module.functions().map(|(func, _)| func));
     for func in functions {
         let function = module.function(func);
@@ -87,8 +86,6 @@ pub(crate) fn mark_tail_calls(module: &mut Module<'_>, scratch: &mut Bump) -> us
                 body.set_tail_call(site, TailCall::Tail);
             }
         }
-        drop(sites);
-        scratch.reset();
     }
     marked
 }
