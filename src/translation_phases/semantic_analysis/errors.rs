@@ -1225,6 +1225,17 @@ pub(crate) enum SemanticErrorKind {
     /// diagnostic's name), as GCC refuses a part it does not know.
     /// GNU extension: GCC manual, "x86 Function Attributes", `target`.
     InvalidTargetAttribute,
+    /// A GNU `alloc_size` attribute one compiler ignores, in its words (the
+    /// diagnostic's name), under the group it carries: GCC's `-Wattributes`
+    /// for a function that does not return a pointer or an operand that
+    /// names no integer parameter, Clang's `-Wignored-attributes` for the
+    /// return type.
+    /// GNU extension: GCC manual, "Common Function Attributes", `alloc_size`.
+    AllocSizeAttribute(crate::configuration::DiagnosticGroup),
+    /// A GNU `alloc_size` attribute one compiler refuses, in its words:
+    /// GCC's operand count, Clang's operands out of range, not constant, or
+    /// naming a parameter that is not an integer.
+    InvalidAllocSizeAttribute,
     /// Clang: a weak declaration needs external linkage.
     /// GNU extension: GCC manual, "Common Function Attributes", weak.
     WeakInternal,
@@ -1440,8 +1451,10 @@ impl SemanticErrorKind {
             | Self::NoViableOverload => "no viable overload",
             | Self::AmbiguousOverload => "ambiguous overload",
             | Self::UnknownAttribute => "unknown attribute",
-            | Self::IgnoredAttribute | Self::TargetAttribute(_) | Self::IgnoredDiscard(_) =>
-                "attribute ignored here",
+            | Self::IgnoredAttribute
+            | Self::TargetAttribute(_)
+            | Self::AllocSizeAttribute(_)
+            | Self::IgnoredDiscard(_) => "attribute ignored here",
             | Self::IgnoredConvention => "convention ignored on this target",
             | Self::AttributeArguments => "invalid attribute arguments",
             | Self::AttributeRequiresConstant => "priority is not an integer constant",
@@ -1449,6 +1462,7 @@ impl SemanticErrorKind {
             | Self::ReservedPriority => "reserved priority",
             | Self::AttributeSubject => "not a function or global variable",
             | Self::InvalidTargetAttribute => "invalid target attribute",
+            | Self::InvalidAllocSizeAttribute => "invalid alloc_size attribute",
             | Self::WeakInternal => "weak declaration without external linkage",
             | Self::AliasDefinition => "definition with an alias attribute",
             | Self::AliasTarget => "alias target is not defined here",
@@ -1763,6 +1777,8 @@ impl SemanticErrorKind {
             | Self::AttributeSubject
             | Self::TargetAttribute(_)
             | Self::InvalidTargetAttribute
+            | Self::AllocSizeAttribute(_)
+            | Self::InvalidAllocSizeAttribute
             | Self::WeakInternal
             | Self::AliasDefinition
             | Self::AliasTarget
@@ -3417,6 +3433,16 @@ impl SemanticErrorKind {
                 "Clang Attributes Reference, target: Clang ignores an attribute whose text names \
                  a feature or processor it does not know",
             ),
+            | Self::AllocSizeAttribute(_) => (
+                "alloc_size attribute ignored",
+                "GCC Common Function Attributes, alloc_size: the function returns a pointer and \
+                 each operand names an integer parameter, counted from one",
+            ),
+            | Self::InvalidAllocSizeAttribute => (
+                "invalid alloc_size attribute",
+                "GCC Common Function Attributes, alloc_size: one or two operands, each an integer \
+                 constant naming an integer parameter, counted from one",
+            ),
             | Self::InvalidTargetAttribute => (
                 "invalid target attribute",
                 "GCC x86 Function Attributes, target: the text lists features and options GCC \
@@ -3680,6 +3706,7 @@ impl SemanticErrorKind {
             | Self::ShadowOrBody(group)
             | Self::Parentheses(group)
             | Self::TargetAttribute(group)
+            | Self::AllocSizeAttribute(group)
             | Self::Format(group, _)
             | Self::SwitchCases(group)
             | Self::ReturnFlow(group)
@@ -4315,6 +4342,8 @@ impl ToDiagnostic for SemanticError {
                 | SemanticErrorKind::MustTail
                 | SemanticErrorKind::TargetAttribute(_)
                 | SemanticErrorKind::InvalidTargetAttribute
+                | SemanticErrorKind::AllocSizeAttribute(_)
+                | SemanticErrorKind::InvalidAllocSizeAttribute
                 | SemanticErrorKind::Hardbool(HardboolFault::Values | HardboolFault::Incompatible)
         ) {
             self.name.map_or(message, |name| {

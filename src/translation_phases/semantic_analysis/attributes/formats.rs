@@ -450,7 +450,12 @@ impl Analyzer<'_, '_, '_> {
 
     /// One operand of [`Self::attribute_index`] with its binary operators
     /// that bind at least as tightly as `precedence`, from `*at`.
-    fn index_expression(&self, tokens: &[Token], at: &mut usize, precedence: u8) -> Option<i128> {
+    pub(super) fn index_expression(
+        &self,
+        tokens: &[Token],
+        at: &mut usize,
+        precedence: u8,
+    ) -> Option<i128> {
         use OperatorTokenType as O;
         let mut left = self.index_operand(tokens, at)?;
         loop {

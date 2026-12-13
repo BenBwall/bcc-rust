@@ -18,6 +18,7 @@ use super::{
         ExpressionType,
         Linkage,
         Namespace,
+        SemanticErrorKind,
         TypeKind,
         UnaryOperator,
         facts::AllocSize,
@@ -28,9 +29,19 @@ use super::{
     },
     written::WrittenAttribute,
 };
-use crate::translation_phases::parsing::declaration_syntax::TypeSpecifiers;
+use crate::{
+    configuration::{
+        CompilerIdentity,
+        DiagnosticGroup,
+    },
+    diagnostics::format_in,
+    translation_phases::{
+        SourceVectors,
+        parsing::declaration_syntax::TypeSpecifiers,
+    },
+};
 
-impl<'tu> Analyzer<'_, 'tu, '_> {
+impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// Records the retained fact for the call `e` of `callee`, if the
     /// function it calls has `alloc_size`: a direct callee's own, or that of
     /// the pointer, member or `*` of one it calls through.
@@ -50,51 +61,216 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
     }
 
-    /// Checks and keeps `alloc_size` on `subject`.
+    /// Checks and keeps `alloc_size` on `subject`, as each compiler checks
+    /// it: one or two operands (GCC and Clang refuse others), on a
+    /// prototyped function type that returns a pointer (both ignore it
+    /// with a warning otherwise), each an integer constant naming an
+    /// integer parameter from one (GCC warns and ignores it, Clang refuses
+    /// it; GCC's integers leave out `_Bool`). Only a kept attribute sizes
+    /// anything, so a call through one always returns a pointer.
     pub(super) fn alloc_size_attribute(
         &mut self,
         subject: Subject,
         attribute: WrittenAttribute<'_>,
     ) {
+        let gcc = self.context.configuration.compiler_identity() == CompilerIdentity::Gcc;
+        let site = if gcc {
+            self.attributes
+                .declaration_start
+                .unwrap_or(attribute.source)
+        } else {
+            attribute.source
+        };
+        let (count, operands) = self.format_operands(attribute.arguments);
+        if !(1..=2).contains(&count) {
+            self.alloc_size_refusal(
+                site,
+                match (gcc, count) {
+                    | (true, _) => "wrong number of arguments specified for 'alloc_size' attribute",
+                    | (false, 0) => "'alloc_size' attribute takes at least 1 argument",
+                    | (false, _) => "'alloc_size' attribute takes no more than 2 arguments",
+                },
+            );
+            return;
+        }
         let Some((holder, function)) = self.alloc_size_holder(subject) else {
-            self.ignored(attribute);
+            self.alloc_size_warning(
+                gcc,
+                site,
+                if gcc {
+                    "'alloc_size' attribute only applies to function types"
+                } else {
+                    "'alloc_size' attribute only applies to non-K&R-style functions"
+                },
+            );
             return;
         };
         let TypeKind::Function {
+            result,
             parameters,
-            prototype: true,
+            prototype,
             ..
         } = self.types.nodes[function.index]
         else {
-            self.ignored(attribute);
             return;
         };
-        let (count, operands) = self.format_operands(attribute.arguments);
-        let mut positions = [0_u32; 2];
-        if !(1..=2).contains(&count) {
-            self.ignored(attribute);
+        if self.pointer_target(result).is_none() {
+            let words = if gcc {
+                let ty = self.type_spelling(result, true).unwrap_or_default();
+                format_in!(
+                    self.scratch,
+                    "'alloc_size' attribute ignored on a function returning '{ty}'"
+                )
+            } else {
+                "'alloc_size' attribute only applies to return values that are pointers"
+            };
+            self.alloc_size_warning(gcc, site, words);
             return;
         }
-        for (position, tokens) in positions.iter_mut().zip(operands).take(count) {
-            let parameter = self
-                .attribute_index(tokens)
-                .and_then(|index| index.checked_sub(1))
-                .filter(|&index| {
-                    parameters
-                        .get(index as usize)
-                        .is_some_and(|&ty| self.integer_type(ty).is_some())
-                });
-            let Some(parameter) = parameter else {
-                self.ignored(attribute);
+        // GCC accepts the attribute on a function without a prototype, but
+        // nothing here can check its operands; it sizes nothing.
+        if !prototype {
+            if !gcc {
+                self.alloc_size_warning(
+                    gcc,
+                    site,
+                    "'alloc_size' attribute only applies to non-K&R-style functions",
+                );
+            }
+            return;
+        }
+        let mut positions = [0_u32; 2];
+        for (number, (position, tokens)) in
+            positions.iter_mut().zip(operands).take(count).enumerate()
+        {
+            let number = number + 1;
+            let argument = if count == 1 {
+                "argument"
+            } else {
+                format_in!(self.scratch, "argument {number}")
+            };
+            let mut at = 0;
+            let value = self
+                .index_expression(tokens, &mut at, 0)
+                .filter(|_| at == tokens.len());
+            let Some(value) = value else {
+                let text = self.operand_text(tokens);
+                let words = if gcc {
+                    format_in!(
+                        self.scratch,
+                        "'alloc_size' attribute {argument} value '{text}' is not an integer \
+                         constant"
+                    )
+                } else {
+                    format_in!(
+                        self.scratch,
+                        "'alloc_size' attribute requires parameter {number} to be an integer \
+                         constant"
+                    )
+                };
+                self.alloc_size_fault(gcc, site, words);
                 return;
             };
-            *position = parameter;
+            let in_range = usize::try_from(value)
+                .ok()
+                .filter(|&index| (1..=parameters.len()).contains(&index));
+            let Some(index) = in_range else {
+                let words = if !gcc {
+                    format_in!(
+                        self.scratch,
+                        "'alloc_size' attribute parameter {number} is out of bounds"
+                    )
+                } else if value == 0 {
+                    format_in!(
+                        self.scratch,
+                        "'alloc_size' attribute {argument} value '0' does not refer to a function \
+                         parameter"
+                    )
+                } else {
+                    let count = parameters.len();
+                    format_in!(
+                        self.scratch,
+                        "'alloc_size' attribute {argument} value '{value}' exceeds the number of \
+                         function parameters {count}"
+                    )
+                };
+                self.alloc_size_fault(gcc, site, words);
+                return;
+            };
+            let parameter = parameters[index - 1];
+            let integer = self.integer_type(parameter).is_some()
+                && !(gcc && self.converts_as_bool(self.types.non_atomic(parameter)));
+            if !integer {
+                let words = if gcc {
+                    let ty = self.type_spelling(parameter, true).unwrap_or_default();
+                    format_in!(
+                        self.scratch,
+                        "'alloc_size' attribute {argument} value '{value}' refers to parameter \
+                         type '{ty}'"
+                    )
+                } else {
+                    "'alloc_size' attribute argument may only refer to a function parameter of \
+                     integer type"
+                };
+                self.alloc_size_fault(gcc, site, words);
+                return;
+            }
+            *position = u32::try_from(index - 1).unwrap_or(u32::MAX);
         }
         let sizes = AllocSize {
             size:  positions[0],
             count: (count == 2).then_some(positions[1]),
         };
         _ = self.attributes.alloc_sizes.insert(holder, sizes);
+    }
+
+    /// An operand's tokens as written, for GCC's words.
+    fn operand_text(&self, tokens: &[crate::translation_phases::preprocessing::Token]) -> &'s str {
+        let mut text = crate::util::bump::ArenaString::new_in(self.scratch);
+        for token in tokens {
+            text.push_str(self.context.string_cache.at(token.contents));
+        }
+        text.into_str()
+    }
+
+    /// An operand fault: GCC warns and ignores the attribute, Clang refuses
+    /// it.
+    fn alloc_size_fault(&mut self, gcc: bool, site: SourceVectors, words: &str) {
+        if gcc {
+            self.alloc_size_warning(gcc, site, words);
+        } else {
+            self.alloc_size_refusal(site, words);
+        }
+    }
+
+    /// What one compiler warns of an `alloc_size` attribute it ignores, in
+    /// its words: GCC under `-Wattributes`, Clang under
+    /// `-Wignored-attributes`.
+    fn alloc_size_warning(&mut self, gcc: bool, site: SourceVectors, words: &str) {
+        let group = if gcc {
+            DiagnosticGroup::GccAttributes
+        } else {
+            DiagnosticGroup::IgnoredAttributes
+        };
+        let name = self.context.string_cache.intern(words);
+        self.group_diagnostic(
+            group,
+            SemanticErrorKind::AllocSizeAttribute(group),
+            site,
+            Some(name),
+            None,
+        );
+    }
+
+    /// What one compiler refuses of an `alloc_size` attribute, in its words.
+    fn alloc_size_refusal(&mut self, site: SourceVectors, words: &str) {
+        let name = self.context.string_cache.intern(words);
+        self.error(
+            SemanticErrorKind::InvalidAllocSizeAttribute,
+            site,
+            Some(name),
+            None,
+        );
     }
 
     /// Gives the declaration of `binding` the `alloc_size` of the typedef

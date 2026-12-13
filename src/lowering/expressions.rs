@@ -2989,16 +2989,22 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         if musttail {
             self.musttail = Some((self.draft.current(), self.draft.current_len() - 1, value));
         }
+        // Only a pointer result is an allocation: semantic analysis keeps
+        // `alloc_size` only on functions that return one, and a call whose
+        // value is anything else (through a cast function type, say) gets
+        // no hint.
         let value = match (value, allocated) {
-            | (Some(pointer), Some(size)) if !musttail => Some(self.inst(
-                InstData::Binary {
-                    opcode: Opcode::Allocated,
-                    ty:     Type::Ptr,
-                    flags:  InstFlags::empty(),
-                    args:   [pointer, size],
-                },
-                Type::Ptr,
-            )),
+            | (Some(pointer), Some(size))
+                if !musttail && self.draft.value_type(pointer) == Type::Ptr =>
+                Some(self.inst(
+                    InstData::Binary {
+                        opcode: Opcode::Allocated,
+                        ty:     Type::Ptr,
+                        flags:  InstFlags::empty(),
+                        args:   [pointer, size],
+                    },
+                    Type::Ptr,
+                )),
             | _ => value,
         };
         let operand = match (result_object, value) {

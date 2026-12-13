@@ -1762,11 +1762,14 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     .declarator
                     .and_then(Declarator::identifier)
                     .map(|name| (tag, name, ty));
+                // GCC reports a member's attribute faults at the member.
+                self.attributes.declaration_start = Some(member.source_vectors);
                 self.declaration_attributes(
                     attributes::Subject::Member(named),
                     d.attributes,
                     d.declarator,
                 );
+                self.member_specifier_alloc_size(named, member.extensions);
                 // A member's own specifiers mark it too.
                 self.attributes.availability.specifiers_start = member.source_vectors;
                 self.member_specifier_availability(named, member.extensions);
