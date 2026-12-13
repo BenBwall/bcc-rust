@@ -579,6 +579,12 @@ pub(crate) enum PreprocessorErrorType<'tu> {
     /// reads it (`parse_escape_string` in `tccpp.c`); semantic analysis
     /// reports the others. C99: §6.4.4.4 paragraphs 10-11, p. 61; PDF p. 73.
     TccMulticharacterConstant,
+    /// A wide character constant that takes more than one `wchar_t` unit
+    /// (several characters, or one outside the BMP where `wchar_t` is 16
+    /// bits): GCC warns and keeps the last unit (`cpp_interpret_charconst`
+    /// in libcpp's `charset.cc`). The value is implementation-defined.
+    /// C99: §6.4.4.4 paragraph 11, p. 61; PDF p. 73.
+    GccWideCharacterTooLong,
     /// `#include_next` or `__has_include_next`, named by the payload, in the
     /// primary source file, where there is no entry to continue after; the
     /// lookup searches as `#include` would, as GCC's and Clang's do. The
@@ -1470,6 +1476,8 @@ impl PreprocessorErrorType<'_> {
             .label("TCC would apply it from here on"),
             | Self::TccIntegerOverflow => new("integer constant overflow"),
             | Self::TccMulticharacterConstant => new("multi-character character constant"),
+            | Self::GccWideCharacterTooLong => new("character constant too long for its type")
+                .label("GCC keeps the last wchar_t unit"),
             | Self::TccPragmaLibrary(library) => new(format_in!(
                 arena,
                 "'#pragma comment(lib, \"{library}\")' is ignored: bcc adds no library from a \
@@ -2171,7 +2179,8 @@ impl GetSeverity for PreprocessorError<'_> {
             | PreprocessorErrorType::IncludeNextWithoutSearchEntry(..)
             | PreprocessorErrorType::TccPragmaLibrary(..)
             | PreprocessorErrorType::TccIntegerOverflow
-            | PreprocessorErrorType::TccMulticharacterConstant => ErrorSeverity::Warning,
+            | PreprocessorErrorType::TccMulticharacterConstant
+            | PreprocessorErrorType::GccWideCharacterTooLong => ErrorSeverity::Warning,
         }
     }
 }

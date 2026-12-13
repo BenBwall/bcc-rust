@@ -10,6 +10,11 @@
 //!                             first, at CFA - 16, with a System V frame pointer or
 //!                             when the frame address is taken; on Win64 the frame
 //!                             address is 0(%rsp) instead)
+//!  stack protector's guard    8 bytes, under `-fstack-protector` and its
+//!                             relatives ([`crate::ir::stack_protection`]);
+//!                             below it the slots by rank: character
+//!                             arrays, other arrays, other objects whose
+//!                             address is taken, the rest
 //!  stack slots                each at its alignment (at most 16); slots
 //!                             never in use at once share one
 //!                             (`sharing.rs`)
@@ -137,6 +142,8 @@ pub(crate) struct Frame<'a> {
     pub(crate) entry:     EntryConvention,
     /// A handler's slot for the entry `%rsp`.
     pub(crate) entry_rsp: u32,
+    /// The stack protector's guard slot, above every stack slot.
+    guard:                Option<u32>,
     slots:                ArenaVec<'a, u32>,
     spills:               u32,
     outgoing_end:         u32,
@@ -218,8 +225,13 @@ impl<'a> Frame<'a> {
                 | (false, _) => {},
             }
         }
-        // A dynamic block is 16-byte aligned only if `%rsp` is.
-        let mut aligned = func.calls || !xmm.is_empty() || func.register_save || func.dynamic;
+        // A dynamic block is 16-byte aligned only if `%rsp` is. A guarded
+        // function may call `__stack_chk_fail`.
+        let mut aligned = func.calls
+            || !xmm.is_empty()
+            || func.register_save
+            || func.dynamic
+            || func.stack_protector;
         // Dynamic allocations start right above the outgoing arguments and
         // keep 16-byte alignment.
         // Offsets are summed in 64 bits and narrowed once they are known to
@@ -240,20 +252,48 @@ impl<'a> Frame<'a> {
             end += u64::from(REGISTER_SAVE_BYTES);
         }
         let mut slots = ArenaVec::with_capacity_in(func.slots.len(), arena);
-        for (index, slot) in func.slots.iter().enumerate() {
+        slots.resize(func.slots.len(), 0);
+        // A guarded frame places its slots by rank, lowest first, so the
+        // arrays lie right below the guard and the scalars below them;
+        // back-end temporaries rank lowest.
+        let mut order = ArenaVec::with_capacity_in(func.slots.len(), arena);
+        order.extend(0..func.slots.len());
+        order.sort_by_key(|&index| func.slot_ranks.get(index).copied().unwrap_or(0));
+        let top = order
+            .iter()
+            .rev()
+            .copied()
+            .find(|&index| home(func, index) == index);
+        for index in order {
             if home(func, index) != index {
-                slots.push(0);
                 continue;
             }
+            let slot = func.slots[index];
             let align = slot.align.max(1);
             aligned |= align >= 16;
             end = end.next_multiple_of(u64::from(align));
-            slots.push(end);
+            // The object nearest a guard ends where the guard begins, so a
+            // write one past it reaches the guard rather than padding.
+            if func.stack_protector && Some(index) == top {
+                let flush = (end + u64::from(slot.size)).next_multiple_of(8) - u64::from(slot.size);
+                if flush.is_multiple_of(u64::from(align)) {
+                    end = flush;
+                }
+            }
+            slots[index] = end;
             end += u64::from(slot.size);
         }
         for index in 0..slots.len() {
             slots[index] = slots[home(func, index)];
         }
+        // The guard sits right below the pushes and above every object, so
+        // a write running past the end of one reaches it before the saved
+        // registers and the return address.
+        let guard = func.stack_protector.then(|| {
+            end = end.next_multiple_of(8);
+            end += 8;
+            end - 8
+        });
         let pushes = 8 * u64::try_from(saved.len()).expect("at most 16 registers");
         let mut entry_rsp = 0;
         let mut size = end.next_multiple_of(8);
@@ -285,6 +325,7 @@ impl<'a> Frame<'a> {
             && !func.register_save
             && func.slot_align <= 16
             && saved_xmm.is_empty()
+            && !func.stack_protector
             && leaf(func);
         let narrow = |offset: u64| u32::try_from(offset).expect("bounded by the reach");
         let mut saved_xmm_offsets = ArenaVec::with_capacity_in(saved_xmm.len(), arena);
@@ -306,6 +347,7 @@ impl<'a> Frame<'a> {
             red_zone,
             entry: func.entry,
             entry_rsp: narrow(entry_rsp),
+            guard: guard.map(narrow),
             slots: slot_offsets,
             spills: narrow(spills),
             outgoing_end: narrow(outgoing_end),
@@ -340,6 +382,18 @@ impl<'a> Frame<'a> {
             | FrameObject::FrameAddress if self.win64 => 0,
             | FrameObject::FrameAddress => self.home - 16,
         };
+        self.locate(offset)
+    }
+
+    /// The register and offset that address the stack protector's guard,
+    /// if the function keeps one.
+    pub(crate) fn guard(&self) -> Option<(PReg, i64)> {
+        self.guard.map(|offset| self.locate(offset))
+    }
+
+    /// The register and offset of the fixed frame's `offset`, which counts
+    /// from `%rsp` after the prologue.
+    fn locate(&self, offset: u32) -> (PReg, i64) {
         if self.rbp_based {
             (PReg::Rbp, i64::from(offset) - i64::from(self.rbp_offset()))
         } else {

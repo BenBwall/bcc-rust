@@ -176,7 +176,16 @@ impl FunctionBuilder<'_, '_> {
     }
 
     pub(crate) fn create_stack_slot(&mut self, size: u32, align: Align) -> StackSlot {
-        self.body.stack_slots.push(StackSlotData { size, align })
+        self.create_guarded_stack_slot(StackSlotData {
+            size,
+            align,
+            guard: super::SlotGuard::NONE,
+        })
+    }
+
+    /// A slot with the stack protector's view of its object.
+    pub(crate) fn create_guarded_stack_slot(&mut self, data: StackSlotData) -> StackSlot {
+        self.body.stack_slots.push(data)
     }
 
     /// Names `block` with a new label, so its address can be taken.

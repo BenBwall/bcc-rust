@@ -77,6 +77,9 @@ pub(in crate::translation_phases::semantic_analysis) enum Rule {
     Ifunc,
     /// GNU `no_stack_protector`: no stack protector, whatever the options ask.
     NoStackProtector,
+    /// GCC `stack_protect`: a guard under `-fstack-protector` and its
+    /// relatives whatever the function's objects. Clang does not know it.
+    StackProtect,
     /// GNU `no_instrument_function`: `-pg` leaves the function alone.
     NoInstrument,
     /// GNU `no_sanitize` and its `_address`, `_thread` and `_undefined`
@@ -395,6 +398,7 @@ fn gnu(name: &str) -> Option<Rule> {
         | "address_space" => Rule::Unsupported(U::AddressSpace),
         | "noinline" | "noipa" => Rule::NoInline,
         | "no_stack_protector" => Rule::NoStackProtector,
+        | "stack_protect" => Rule::StackProtect,
         | "no_instrument_function" => Rule::NoInstrument,
         | "no_sanitize"
         | "no_sanitize_address"
@@ -537,7 +541,6 @@ fn gnu(name: &str) -> Option<Rule> {
         | "sized_by"
         | "sized_by_or_null"
         | "speculative_load_hardening"
-        | "stack_protect"
         | "standalone_debug"
         | "strict_flex_array"
         | "tls_model"

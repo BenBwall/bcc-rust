@@ -116,6 +116,7 @@ impl<'a, 'id, 'm> Emitter<'a, 'id, 'm, '_> {
             debug.attach(id, self.functions[id.index()]);
         }
         let mut slots = ArenaVec::new_in(self.arena);
+        let protection = crate::ir::stack_protection(api.stack_protector(), function, body);
         // LLVM 23 lays out a handler's frame 8 bytes off when the processor
         // pushed an error code and the handler realigns its stack, so that an
         // object aligned to 16 bytes or more misses its alignment (Clang 23's
@@ -136,7 +137,7 @@ impl<'a, 'id, 'm> Emitter<'a, 'id, 'm, '_> {
                     &[last, api.bits(Type::I64, u128::from(align.wrapping_neg()))],
                 )
             } else {
-                let value = api.alloca(api.array(api.ty(Type::I8), u64::from(data.size)));
+                let value = api.alloca(slot_type(api, data, protection));
                 api.alignment(value, align);
                 value
             };
@@ -374,6 +375,35 @@ pub(super) fn strict(module: &Module<'_>) -> bool {
                     .all(|index| body.value_type(Value::new(index)) != Type::BF16)
             })
         })
+}
+
+/// The LLVM type of a stack slot's `alloca`: bytes, except in a guarded
+/// function (`protection`, [`crate::ir::stack_protection`]) for an object
+/// the guard need not sit next to. LLVM's stack protector places the
+/// allocas it reads as arrays right below its guard and the others below
+/// them (`StackProtector::requiresStackProtector`), and reads every byte
+/// array as a character array, so such an object up to 512 bytes is a
+/// packed structure of `i64` and `i8` members instead, the same size and
+/// at the same alignment. A larger one stays bytes, which LLVM may place
+/// among the arrays.
+fn slot_type<'id>(
+    api: &Session<'id>,
+    data: crate::ir::StackSlotData,
+    protection: Option<bool>,
+) -> Ty<'id> {
+    let bytes = || api.array(api.ty(Type::I8), u64::from(data.size));
+    let Some(every_array) = protection else {
+        return bytes();
+    };
+    if data.guard.rank(every_array) >= 2 || data.size > 512 {
+        return bytes();
+    }
+    let (words, rest) = ((data.size / 8) as usize, (data.size % 8) as usize);
+    let mut members = [api.ty(Type::I8); 64 + 7];
+    for member in &mut members[..words] {
+        *member = api.ty(Type::I64);
+    }
+    api.structure(&members[..words + rest], true)
 }
 
 /// The bytes to set aside for what LLVM may keep in a naked function's frame:

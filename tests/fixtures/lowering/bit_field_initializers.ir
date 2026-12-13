@@ -14,8 +14,8 @@ global @global external size 4, align 4 = bytes "f37e7801"
 global @named external size 4, align 4 = bytes "09050000"
 
 function @f(i32 noundef) -> i32 external {
-    slot0 = stack_slot 4, align 4
-    slot1 = stack_slot 4, align 4
+    slot0 = stack_slot 4, align 4, guard 8
+    slot1 = stack_slot 4, align 4, guard 8
 block0(v0: i32):
     v1 = stack_addr slot0
     v2 = iconst.i64 1

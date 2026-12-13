@@ -845,7 +845,7 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
         // literal's element type: C99 §6.4.4.4p9, p. 61; PDF p. 73, with
         // C11's 16-bit `u` literals.
         let max_escape = if (string.starts_with('u') && !string.starts_with("u8"))
-            || (string.starts_with('L') && context.configuration.target().layout().wide_utf16())
+            || (string.starts_with('L') && context.configuration.layout().wide_utf16())
         {
             65535
         } else if wide {
@@ -1845,7 +1845,10 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
     /// wide constant with more than one character, also
     /// implementation-defined, is rejected, except under TCC's identity,
     /// which takes the last one and packs a narrow constant's bytes as signed
-    /// `char`s (`parse_escape_string` in `tccpp.c`). An empty constant does
+    /// `char`s (`parse_escape_string` in `tccpp.c`), and GCC's, which
+    /// encodes a wide constant in `wchar_t` units (UTF-16 with a 16-bit
+    /// `wchar_t`) and keeps the last unit with a warning when there are
+    /// several (libcpp's `cpp_interpret_charconst`). An empty constant does
     /// not match `c-char-sequence` (paragraph 1, p. 59; PDF p. 71).
     fn character_value(
         context: &mut Context<'_>,
@@ -1855,6 +1858,40 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
         had_escape_error: bool,
     ) -> CharacterTokenType {
         let tcc = context.configuration.compiler_identity() == CompilerIdentity::Tcc;
+        let gcc = context.configuration.compiler_identity() == CompilerIdentity::Gcc;
+        if wide && gcc && !units.is_empty() {
+            // GCC encodes the characters in `wchar_t` units, UTF-16 where it
+            // is 16 bits, and keeps the last unit, with a warning when there
+            // is more than one (libcpp `cpp_interpret_charconst`).
+            let utf16 = context.configuration.layout().wide_utf16();
+            let mut count = 0_usize;
+            let mut last = 0_u32;
+            for unit in units {
+                match *unit {
+                    | LiteralUnit::Character(c) if utf16 && u32::from(c) > 0xFFFF => {
+                        let mut buffer = [0_u16; 2];
+                        let pair = c.encode_utf16(&mut buffer);
+                        count += 2;
+                        last = u32::from(pair[1]);
+                    },
+                    | LiteralUnit::Character(c) => {
+                        count += 1;
+                        last = u32::from(c);
+                    },
+                    | LiteralUnit::Numeric(code) => {
+                        count += 1;
+                        last = code;
+                    },
+                }
+            }
+            if count > 1 {
+                context.preprocessor_error(PreprocessorError {
+                    error_type:     PreprocessorErrorType::GccWideCharacterTooLong,
+                    source_vectors: token.source_vectors,
+                });
+            }
+            return CharacterTokenType::WideChar(last);
+        }
         if wide {
             // TCC takes a wide constant's last character, with a warning.
             if tcc && units.len() > 1 {
@@ -1873,7 +1910,7 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
                 | LiteralUnit::Character(c) => u32::from(c),
                 | LiteralUnit::Numeric(code) => code,
             });
-            if context.configuration.target().layout().wide_utf16() && value > 65535 {
+            if context.configuration.layout().wide_utf16() && value > 65535 {
                 context.preprocessor_error(PreprocessorError {
                     error_type:     PreprocessorErrorType::WideCharacterOutOfRange,
                     source_vectors: token.source_vectors,

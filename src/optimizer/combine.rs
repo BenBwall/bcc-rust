@@ -260,9 +260,7 @@ fn combine(draft: &Draft<'_, '_>, facts: Facts<'_, '_>, data: InstData) -> Optio
             args: [a, b],
         } => compare_boolean(draft, facts, cond, ty, a, b)
             .or_else(|| compare::integer(draft, facts, cond, ty, a, b)),
-        | InstData::FloatCompare {
-            cond, args: [a, b], ..
-        } => compare::float(draft, facts, cond, a, b),
+        | InstData::FloatCompare { .. } => compare::float(draft, facts, data),
         | InstData::Binary {
             opcode: Opcode::Xor,
             ty: Type::I1,

@@ -70,6 +70,14 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             if let Some(value) = instance.integer {
                 return Ok(Operand::Value(self.iconst(Type::I8, value.value)));
             }
+            if builtin.operation == O::IsLockFree
+                && matches!(
+                    self.unit.target,
+                    crate::target::Target::LinuxGnu | crate::target::Target::LinuxMusl
+                )
+            {
+                return self.library_lock_free(builtin, items, source);
+            }
             let size = self.value(items[0], source)?;
             let ty = self.draft.value_type(size);
             let mut lock_free = self.iconst(Type::I1, 0);
@@ -423,5 +431,68 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         };
         self.atomic_bits_item(value, value_type, source)
             .map(|item| item.operand)
+    }
+}
+
+impl FunctionLowerer<'_, '_, '_, '_, '_> {
+    /// `__atomic_is_lock_free (size, ptr)` or `__c11_atomic_is_lock_free
+    /// (size)` that semantic analysis could not decide: a call of
+    /// libatomic's routine of the same name, `bool (size_t, const volatile
+    /// void *)`, as GCC and Clang emit on Linux. The answer is the
+    /// processor's, which libatomic reads at run time (16 bytes are lock
+    /// free where it finds `cmpxchg16b` and atomic vector loads), and a
+    /// program may define the routine itself (GCC's `atomic-lockfree`
+    /// test does). Its `bool` comes back as GCC reads it: the low byte,
+    /// unnormalized. The C11 form passes a null pointer, as Clang's does.
+    /// Other targets keep the inline answer, since their C runtimes have no
+    /// libatomic. GNU extension: GCC manual, "`__atomic` Builtins".
+    fn library_lock_free(
+        &mut self,
+        builtin: AtomicBuiltin,
+        items: &[Item],
+        source: SourceVectors,
+    ) -> Result<Operand, LoweringError> {
+        let size = self.value(items[0], source)?;
+        let size = self.extend(size, false, Type::I64);
+        let pointer = if items.len() > 1 {
+            let pointer = self.value(items[1], source)?;
+            if self.draft.value_type(pointer) == Type::Ptr {
+                pointer
+            } else {
+                // An integer null pointer constant, which the query contract
+                // takes without recording a pointer conversion.
+                let integer = self.extend(pointer, false, Type::I64);
+                self.convert(Opcode::Inttoptr, Type::Ptr, integer)
+            }
+        } else {
+            self.nullary(Opcode::Null)
+        };
+        let signature = crate::ir::Signature {
+            params:           &[Type::I64, Type::Ptr],
+            aggregates:       &[],
+            noundef:          &[],
+            result:           Some(Type::I8),
+            variadic:         false,
+            variadic_fixed:   None,
+            extensions:       &[],
+            result_extension: None,
+            result_noundef:   false,
+            variadic_noundef: false,
+            chain:            false,
+        };
+        let function = self.unit.runtime_function(
+            "__atomic_is_lock_free",
+            signature,
+            super::super::errors::RuntimeCaller::Builtin(if builtin.family == F::C11 {
+                "__c11_atomic_is_lock_free"
+            } else {
+                "__atomic_is_lock_free"
+            }),
+            source,
+        )?;
+        let result = self
+            .call_runtime(function, &[size, pointer], Some(Type::I8))
+            .expect("the routine returns a value");
+        Ok(Operand::Value(result))
     }
 }

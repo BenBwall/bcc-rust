@@ -22,8 +22,8 @@ global @flag external size 1, align 1 = bytes "01"
 global @s external size 16, align 8 = bytes "0000803f000000000000000000000440"
 
 function @read() -> f64 external {
-    slot0 = stack_slot 16, align 16
-    slot1 = stack_slot 16, align 8
+    slot0 = stack_slot 16, align 16, guard 4
+    slot1 = stack_slot 16, align 8, guard 8
 block0:
     v0 = iconst.i32 1
     v1 = fconst.f64 0x3FF0000000000000

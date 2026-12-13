@@ -76,7 +76,6 @@ pub(super) const UNIMPLEMENTED: &[(&str, &str)] = &[
         "no section shared between processes; Clang's name is CUDA's",
     ),
     ("simd", "no vector variants are emitted"),
-    ("stack_protect", "-fstack-protector does not read it"),
     ("warn_if_not_aligned", "no -Wif-not-aligned diagnostic"),
     (
         "warn_unused_result",

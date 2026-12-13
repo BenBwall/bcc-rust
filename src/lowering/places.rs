@@ -217,8 +217,16 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 let size = u32::try_from(layout.size).map_err(|_| {
                     LoweringError::unsupported(Construct::LargeAutomaticObject, source)
                 })?;
+                let mut guard = super::stack_protection::classify(
+                    &self.unit.sema.types,
+                    &mut self.unit.slot_guards,
+                    ty,
+                );
+                if self.unit.address_taken.contains(&binding) {
+                    guard = guard.union(crate::ir::SlotGuard::ADDRESS_TAKEN);
+                }
                 Local::Slot(
-                    self.object_slot(
+                    self.local_slot(
                         size,
                         super::alignment::variable_alignment(
                             self.unit.sema,
@@ -227,6 +235,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                             ty,
                         )
                         .map_err(|kind| at(kind, source))?,
+                        guard,
                     ),
                 )
             },

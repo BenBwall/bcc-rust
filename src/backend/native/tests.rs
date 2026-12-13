@@ -153,6 +153,7 @@ fn with_selection<R>(
             indirect_returns_twice: module.returns_twice_escapes(),
             track_sources:          false,
             keep_frame_pointer:     false,
+            stack_protector:        crate::target::StackProtector::Off,
             avx:                    false,
             jump_tables:            true,
         },

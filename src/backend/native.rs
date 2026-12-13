@@ -103,8 +103,10 @@ use crate::{
 /// Symbols the back end calls or reads on its own (`_tls_index` is the
 /// Windows image's TLS index); a module may not define them internally,
 /// since those references would bind to its definition.
-pub(crate) const RUNTIME_SYMBOLS: [&str; 68] = [
+pub(crate) const RUNTIME_SYMBOLS: [&str; 69] = [
     "memmove",
+    // The stack protector's failure routine (`frame::stack_protected`).
+    "__stack_chk_fail",
     "__main",
     "___chkstk_ms",
     "__chkstk",
@@ -340,6 +342,16 @@ fn emit<'m>(
     }
     let pic = matches!(target, Target::LinuxGnu | Target::LinuxMusl)
         && matches!(code.relocation(target), Relocation::Pic(_));
+    // `-fcf-protection` asks for `endbr64` at every indirect branch target
+    // and a shadow-stack note, which this back end does not write: refused
+    // by name rather than ignored.
+    if code.hardening.branch_protection || code.hardening.return_protection {
+        return Err(Unsupported {
+            function:  None,
+            construct: Construct::ControlFlowProtection,
+        }
+        .into());
+    }
     let stubs = Bump::new();
     let references = support::GlobalReferences::collect(module, &stubs);
     support::check_module(module, target, &references)?;
@@ -389,6 +401,7 @@ fn emit<'m>(
                     indirect_returns_twice,
                     track_sources,
                     keep_frame_pointer: code.hardening.keep_frame_pointer,
+                    stack_protector: code.hardening.stack_protector,
                     jump_tables: !code.no_jump_tables,
                     avx: function
                         .target

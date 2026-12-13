@@ -100,7 +100,7 @@ sentinel | 1 | 0 | not implemented: no missing-sentinel diagnostic
 signed_bool_precision | 1 | 0 | unknown to bcc
 simd | 1 | 0 | not implemented: no vector variants are emitted
 sseregparm | 1 | 0 | unknown to bcc
-stack_protect | 1 | 0 | not implemented: -fstack-protector does not read it
+stack_protect | 1 | 1 | StackProtect
 stdcall | 1 | 1 | Convention(X86)
 strict_flex_array | 1 | 1 | accepted: the member's -fstrict-flex-arrays level (`object_sizes/subobjects.rs`)
 strub | 1 | 0 | unknown to bcc

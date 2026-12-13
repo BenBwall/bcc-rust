@@ -254,6 +254,9 @@ impl<'ir> Module<'ir> {
             if function.no_stack_protector {
                 f.write_str(" no_stack_protector")?;
             }
+            if function.stack_protect {
+                f.write_str(" stack_protect")?;
+            }
             if function.no_instrument {
                 f.write_str(" no_instrument")?;
             }
@@ -283,12 +286,16 @@ impl<'ir> Module<'ir> {
             };
             f.write_str(" {\n")?;
             for (slot, data) in body.stack_slots() {
-                writeln!(
+                write!(
                     f,
                     "    {slot} = stack_slot {}, align {}",
                     data.size,
                     data.align.bytes()
                 )?;
+                if data.guard != crate::ir::SlotGuard::NONE {
+                    write!(f, ", guard {}", data.guard.bits())?;
+                }
+                f.write_char('\n')?;
             }
             for (label, block) in body.labels() {
                 writeln!(f, "    {label} = block_label {block}")?;

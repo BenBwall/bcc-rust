@@ -137,6 +137,9 @@ pub(crate) struct Emitter<'o, 'm, 'ir> {
     /// The next number a [`MInst::SjljSetjmp`]'s resume labels take, unique
     /// in the listing.
     resume_uid:        u32,
+    /// The next number a stack protector's check label takes, unique in
+    /// the listing.
+    guard_uid:         u32,
     /// What each listing line of a function is for, when asked.
     recorder:          Option<ListingRecorder<'o>>,
     /// The debug information `-g` asks for.
@@ -191,6 +194,7 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
             stubs: ArenaSet::with_hasher_in(rustc_hash::FxBuildHasher, arena),
             asm_uid: 0,
             resume_uid: 0,
+            guard_uid: 0,
             recorder: None,
             debug: None,
         }
@@ -702,6 +706,7 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
         if !self.elf {
             writeln!(self.out, "\t.seh_endprologue")?;
         }
+        self.store_guard(frame)?;
         // The outgoing arguments start at `%rsp`; an over-aligned copy
         // among them needs that address aligned as the copy is.
         if frame.realign > 16 {
@@ -766,7 +771,40 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
         writeln!(self.out, "\t{name}")
     }
 
+    /// The stack protector's prologue: the C library's canary, which glibc
+    /// and musl keep at `%fs:40` in the thread's control block, copied to
+    /// the guard slot through `%r11`, which no argument occupies.
+    /// x86-64 psABI §3.2.3 (`%r11` is a temporary register); glibc
+    /// `sysdeps/x86_64/nptl/tls.h` (`stack_guard` at offset 0x28).
+    fn store_guard(&mut self, frame: &Frame<'_>) -> fmt::Result {
+        let Some((base, offset)) = frame.guard() else {
+            return Ok(());
+        };
+        let base = base.name(Width::B64);
+        writeln!(self.out, "\tmovq\t%fs:40, %r11")?;
+        writeln!(self.out, "\tmovq\t%r11, {offset}(%{base})")
+    }
+
+    /// The stack protector's check before a return, while the frame is
+    /// still in place: a guard that no longer equals the canary calls
+    /// `__stack_chk_fail`, which does not return. `%r11` is free here: no
+    /// value is returned in it.
+    fn check_guard(&mut self, frame: &Frame<'_>) -> fmt::Result {
+        let Some((base, offset)) = frame.guard() else {
+            return Ok(());
+        };
+        let uid = self.guard_uid;
+        self.guard_uid += 1;
+        let base = base.name(Width::B64);
+        writeln!(self.out, "\tmovq\t{offset}(%{base}), %r11")?;
+        writeln!(self.out, "\txorq\t%fs:40, %r11")?;
+        writeln!(self.out, "\tje\t.LSSP{uid}")?;
+        writeln!(self.out, "\tcallq\t__stack_chk_fail@PLT")?;
+        writeln!(self.out, ".LSSP{uid}:")
+    }
+
     fn epilogue(&mut self, frame: &Frame<'_>) -> fmt::Result {
+        self.check_guard(frame)?;
         let size = frame.allocation();
         if self.elf {
             writeln!(self.out, "\t.cfi_remember_state")?;

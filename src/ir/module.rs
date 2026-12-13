@@ -179,6 +179,7 @@ impl<'ir> Module<'ir> {
             unprototyped: false,
             inlining: InlineControl::Default,
             no_stack_protector: false,
+            stack_protect: false,
             no_instrument: false,
             no_sanitize: super::NoSanitize::default(),
             inline_copy_of: None,

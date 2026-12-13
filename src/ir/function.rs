@@ -421,11 +421,140 @@ pub(crate) enum ValueDef {
     Param(Block, u32),
 }
 
-/// A stack slot's size in bytes and its alignment.
+/// A stack slot's size in bytes, its alignment, and what the stack
+/// protector reads of the C object it holds.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) struct StackSlotData {
     pub(crate) size:  u32,
     pub(crate) align: Align,
+    pub(crate) guard: SlotGuard,
+}
+
+/// What GCC's stack protector reads of the C object a stack slot holds
+/// (`stack_protect_classify_type` and `stack_protect_decl_phase` in GCC's
+/// `cfgexpand.cc`): whether its type holds a character array of at least
+/// `--param ssp-buffer-size` (8) bytes, a shorter one, any array or a
+/// structure or union, each through the members of a structure or union
+/// but not through an array's elements, and whether the program takes its
+/// address. A slot lowering made for its own temporaries is address-taken
+/// alone; one optimization created has nothing.
+/// GNU extension: GCC manual, "Instrumentation Options",
+/// `-fstack-protector`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub(crate) struct SlotGuard(u8);
+
+impl SlotGuard {
+    pub(crate) const ADDRESS_TAKEN: Self = Self(16);
+    pub(crate) const AGGREGATE: Self = Self(8);
+    pub(crate) const ARRAY: Self = Self(4);
+    pub(crate) const LARGE_CHAR_ARRAY: Self = Self(1);
+    pub(crate) const NONE: Self = Self(0);
+    pub(crate) const SMALL_CHAR_ARRAY: Self = Self(2);
+
+    /// Where the object goes in a guarded frame, the highest phase right
+    /// below the guard: 2 for a character array (any under `-strong`,
+    /// `-all` and a function with `stack_protect`, one of 8 bytes or more,
+    /// also inside a structure, under `-fstack-protector`), 1 under the
+    /// former for any other object holding an array, 0 for the rest. A
+    /// write past an array then reaches the guard before any scalar.
+    pub(crate) const fn phase(self, every_array: bool) -> u8 {
+        let char_array = Self::LARGE_CHAR_ARRAY.0 | Self::SMALL_CHAR_ARRAY.0;
+        if every_array {
+            if self.0 & char_array != 0 && self.0 & Self::AGGREGATE.0 == 0 {
+                2
+            } else if self.0 & Self::ARRAY.0 != 0 {
+                1
+            } else {
+                0
+            }
+        } else if self.0 & Self::LARGE_CHAR_ARRAY.0 != 0 {
+            2
+        } else {
+            0
+        }
+    }
+
+    pub(crate) const fn contains(self, other: Self) -> bool {
+        self.0 & other.0 == other.0
+    }
+
+    #[must_use]
+    pub(crate) const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    /// The bits, as the IR text writes them.
+    pub(crate) const fn bits(self) -> u8 {
+        self.0
+    }
+
+    /// The classification of `bits`, as the IR text writes it.
+    pub(crate) const fn from_bits(bits: u8) -> Self {
+        Self(bits & 31)
+    }
+
+    /// Where a guarded frame puts the object, higher nearer the guard:
+    /// [`Self::phase`] above 0 first, then the other objects whose address
+    /// the program takes, then the rest.
+    pub(crate) const fn rank(self, every_array: bool) -> u8 {
+        match self.phase(every_array) {
+            | 0 if self.contains(Self::ADDRESS_TAKEN) => 1,
+            | 0 => 0,
+            | phase => phase + 1,
+        }
+    }
+}
+
+/// Whether `-fstack-protector` and its relatives (`level`) guard
+/// `function`, and if so whether every array goes beside the guard
+/// ([`SlotGuard::phase`]), as GCC's `expand_used_vars` decides:
+///
+/// - `-fstack-protector-all`: every function;
+/// - `-fstack-protector-strong`: one with `stack_protect`, a dynamic allocation
+///   (`alloca`, a variable length array), or a local holding an array or whose
+///   address the program takes;
+/// - `-fstack-protector`: one with `stack_protect`, a dynamic allocation or a
+///   character array of 8 bytes or more, also inside a structure;
+/// - `-fstack-protector-explicit`: one with `stack_protect`.
+///
+/// Never one with `no_stack_protector`, and, as bcc's own rule, never a
+/// handler, a naked function or one that preserves every register, on
+/// either back end, since the native back end's check needs a scratch
+/// register. Every array goes beside the guard under `-strong`, `-all`,
+/// and `-explicit` or `-fstack-protector` with `stack_protect` only under
+/// the former two and `-explicit`, as in GCC.
+/// GNU extension: GCC manual, "Instrumentation Options", `-fstack-protector`;
+/// "Common Function Attributes", `stack_protect`, `no_stack_protector`.
+pub(crate) fn stack_protection(
+    level: crate::target::StackProtector,
+    function: &super::Function<'_>,
+    body: &Body<'_>,
+) -> Option<bool> {
+    use crate::target::StackProtector as P;
+    if function.no_stack_protector || function.entry != super::EntryConvention::C {
+        return None;
+    }
+    let dynamic = || {
+        body.blocks().any(|block| {
+            body.block_insts(block)
+                .iter()
+                .any(|&inst| matches!(body.inst(inst), InstData::DynAlloca { .. }))
+        })
+    };
+    let any = |class: SlotGuard| {
+        body.stack_slots()
+            .any(|(_, slot)| slot.guard.0 & class.0 != 0)
+    };
+    let explicit = function.stack_protect;
+    let guarded = match level {
+        | P::Off => false,
+        | P::All => true,
+        | P::Explicit => explicit,
+        | P::Strong =>
+            explicit || dynamic() || any(SlotGuard::ARRAY.union(SlotGuard::ADDRESS_TAKEN)),
+        | P::Basic => explicit || dynamic() || any(SlotGuard::LARGE_CHAR_ARRAY),
+    };
+    guarded.then_some(matches!(level, P::All | P::Strong | P::Explicit))
 }
 
 /// Where in its function the object of a stack slot is in scope, which

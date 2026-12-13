@@ -61,7 +61,7 @@ impl<'s> Draft<'_, 's> {
             numbering
                 .slots
                 .push((!self.is_stack_slot_removed(slot)).then(|| {
-                    let new = builder.create_stack_slot(data.size, data.align);
+                    let new = builder.create_guarded_stack_slot(data);
                     let scope = self.slot_scope(slot);
                     if scope != SlotScope::TEMPORARY {
                         builder.set_slot_scope(new, scope);

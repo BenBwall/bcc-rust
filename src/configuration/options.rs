@@ -359,13 +359,40 @@ impl CompilerConfiguration {
         self
     }
 
+    /// Makes `wchar_t` `unsigned short` (`-fshort-wchar`), whose wide
+    /// literals are UTF-16 as on the Windows targets; `false`
+    /// (`-fno-short-wchar`) keeps the target's own. Code built so does not
+    /// match a C library whose wide functions take the target's `wchar_t`,
+    /// as GCC's manual warns.
+    /// C99: implementation-defined, §7.17 paragraph 2, p. 254; PDF p. 266.
+    /// GCC manual, "Code Gen Options", `-fshort-wchar`.
+    pub(crate) const fn with_short_wchar(mut self, enabled: bool) -> Self {
+        self.short_wchar = enabled;
+        self
+    }
+
+    /// Whether `-fshort-wchar` makes `wchar_t` `unsigned short` on a
+    /// target whose own `wchar_t` is wider, so the predefined macros that
+    /// describe it change too.
+    pub(crate) const fn short_wchar(self) -> bool {
+        self.short_wchar
+            && !matches!(
+                self.target.layout().wchar_t,
+                crate::target::Scalar::UnsignedShort
+            )
+    }
+
     /// The target's scalar layout, with plain `char`'s signedness as
-    /// [`Self::with_char_signed`] chose it. Semantic analysis, constant
-    /// folding and lowering read their types from this layout.
+    /// [`Self::with_char_signed`] chose it and `wchar_t` as
+    /// [`Self::with_short_wchar`] did. Semantic analysis, constant folding,
+    /// wide literals and lowering read their types from this layout.
     pub(crate) const fn layout(self) -> crate::target::TargetLayout {
         let mut layout = self.target.layout();
         if let Some(signed) = self.char_signed {
             layout.char_signed = signed;
+        }
+        if self.short_wchar {
+            layout.wchar_t = crate::target::Scalar::UnsignedShort;
         }
         layout
     }
@@ -1278,6 +1305,7 @@ impl CompilerConfiguration {
             flushes_denormals_in_main: false,
             gnu89_inline: None,
             char_signed: None,
+            short_wchar: false,
             interchange_float_types: None,
             trigraphs: None,
             dollar_identifiers: true,

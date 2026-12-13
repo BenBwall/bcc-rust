@@ -460,6 +460,9 @@ pub(crate) enum Construct {
     NakedFrame,
     /// SSE or x87 code under `-mgeneral-regs-only`.
     FloatingRegisters,
+    /// `-fcf-protection` (other than `=none`): the back end places no
+    /// `endbr64` and marks no object for shadow stacks.
+    ControlFlowProtection,
     /// A structure result returned in registers of this type.
     RegisterResult(Type),
     /// A stack argument or return area aligned above 16 bytes, which the
@@ -518,6 +521,8 @@ impl fmt::Display for Unsupported<'_> {
                 write!(f, "a naked function body that needs a stack frame set up")?,
             | Construct::FloatingRegisters =>
                 write!(f, "SSE or x87 registers under -mgeneral-regs-only")?,
+            | Construct::ControlFlowProtection =>
+                write!(f, "-fcf-protection (endbr64 and shadow-stack marking)")?,
             | Construct::RegisterResult(ty) =>
                 write!(f, "a structure result returned in an {ty} register")?,
             | Construct::SlotAlignment(align) =>

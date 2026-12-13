@@ -319,6 +319,7 @@ fn parsed_module_holds_what_the_text_says() {
         StackSlotData {
             size:  24,
             align: Align::from_bytes(8).unwrap(),
+            guard: SlotGuard::NONE,
         }
     );
     assert_eq!(
