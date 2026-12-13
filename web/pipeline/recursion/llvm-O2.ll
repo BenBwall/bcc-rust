@@ -20,7 +20,7 @@ block2:                                           ; preds = %block0
 
 define i32 @main() {
 block0:
-  %v1 = call i32 @factorial(i32 noundef 4)
+  %v1 = tail call i32 @factorial(i32 noundef 4)
   ret i32 %v1
 }
 

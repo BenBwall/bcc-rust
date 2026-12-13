@@ -1,5 +1,17 @@
 # Diagnostic golden corpus
 
+`musttail` (2026-12-13): `sema-musttail-clang` pins Clang's checks of the
+attribute: a statement that is not a `return`, a value that is not a call
+(a cast, a plain value, `return;`), a variadic caller or callee, a callee
+without a prototype, the number and types of parameters and the result type
+(compared as `hasSimilarType` does: `const int *` against `int *` passes,
+`void (*)()` against `void (*)(void)` does not), a compound statement and
+arguments. It matches Clang 23.1.5 except that the notes about the callee
+point at its name, where Clang's point at the start of its declaration
+(column 1 for a file-scope one). Not checked: `not_tail_called` and calling
+conventions (`ms_abi`), which Clang rejects there and bcc's back ends refuse
+by name instead.
+
 Deprecated, unavailable and discarded declarations (2026-12-12):
 `sema-deprecated-gcc` and `-clang` pin `-Wdeprecated-declarations` for
 functions, objects, typedefs, tags, members and enumerators in the GNU, C23

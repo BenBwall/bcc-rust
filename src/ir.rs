@@ -161,6 +161,7 @@ pub(crate) use instructions::{
     ObjectSizeQuery,
     Opcode,
     TRAMPOLINE_SIZE,
+    TailCall,
     ValueList,
 };
 pub(crate) use intrinsics::{

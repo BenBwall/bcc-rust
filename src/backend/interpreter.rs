@@ -309,6 +309,9 @@ struct Machine<'m, 'ir, 'a> {
     argument_types: ArenaVec<'a, Type>,
     /// The static chain the next call through a trampoline passes.
     pending_chain:  Option<RuntimeValue>,
+    /// The call being made carries a tail-call marker: a defined callee
+    /// takes the executing frame's place ([`Machine::replace_frame`]).
+    tail_call:      crate::ir::TailCall,
     /// The values a host call's pre-ABI `va_list` operand has left.
     host_varargs:   ArenaVec<'a, RuntimeValue>,
     /// The address of each function, by `FuncId`.

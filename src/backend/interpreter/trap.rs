@@ -241,6 +241,11 @@ pub(crate) enum Unsupported {
     /// An `f80` or `f128` library function the host does not compute as
     /// glibc does.
     WideFloat,
+    /// A `musttail` call whose callee could not take the caller's frame:
+    /// an argument addresses one of the caller's objects, which the frame
+    /// would free. It must not become an ordinary call.
+    /// Clang extension: Clang Attributes Reference, `musttail`.
+    MustTail,
     /// An object larger than [`Limits::max_object_size`] or than memory.
     ///
     /// [`Limits::max_object_size`]: super::Limits::max_object_size
@@ -309,6 +314,8 @@ impl fmt::Display for Unsupported {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             | Self::WideFloat => "an f80 or f128 library function",
+            | Self::MustTail =>
+                "a 'musttail' call whose argument addresses the calling function's frame",
             | Self::ObjectSize => "an object larger than the size limit",
             | Self::AddressSpace => "more objects or call sites than the interpreter can address",
             | Self::FormatConversion => "a printf or scanf conversion the host does not implement",

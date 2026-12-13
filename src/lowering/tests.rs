@@ -21,6 +21,7 @@ mod golden;
 mod half;
 mod inline;
 mod layout;
+mod musttail;
 mod numeric_programs;
 pub(crate) mod programs;
 mod ranges;

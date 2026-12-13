@@ -47,6 +47,7 @@ use crate::{
         ParamAbi,
         ResultRegisters,
         Signature,
+        TailCall,
         Type,
         Value,
         VariablePlace,
@@ -259,6 +260,8 @@ impl<'a, 'id, 'm> Emitter<'a, 'id, 'm, '_> {
         let mut builder = BodyBuilder {
             apply_args,
             apply_results,
+            tail_result: std::cell::Cell::new(None),
+            name: function.name,
             emitter: self,
             body,
             signature,
@@ -621,6 +624,11 @@ struct BodyBuilder<'a, 'id, 'm, 'ir> {
     apply_args:    Option<Val<'id>>,
     /// The result block of each `apply`, an entry-block `alloca`.
     apply_results: ArenaVec<'a, (Inst, Val<'id>)>,
+    /// A tail call's register result, which the `return` right after it
+    /// gives back as it is rather than through the return area.
+    tail_result:   std::cell::Cell<Option<Val<'id>>>,
+    /// The function's name, for errors.
+    name:          &'m str,
 }
 
 impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
@@ -961,7 +969,7 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
                 }
                 call
             },
-            | InstData::Call { func, args } => {
+            | InstData::Call { func, args, .. } => {
                 let call = self.call(
                     inst,
                     self.emitter.functions[func.index()],
@@ -976,7 +984,7 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
                 }
                 call
             },
-            | InstData::CallIndirect { sig, args } => {
+            | InstData::CallIndirect { sig, args, .. } => {
                 let (&callee, args) = self
                     .body
                     .value_list(args)
@@ -1047,8 +1055,10 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
                 api.unreachable()
             },
             | InstData::Return { value: Some(value) } => api.ret(self.value(value)?),
-            | InstData::Return { value: None } => {
-                if let Some(ParamAbi::Registers(registers)) = self.signature.result_param() {
+            | InstData::Return { value: None } =>
+                if let Some(result) = self.tail_result.take() {
+                    api.ret(result)
+                } else if let Some(ParamAbi::Registers(registers)) = self.signature.result_param() {
                     let entry = self.body.entry_block().ok_or(std::fmt::Error)?;
                     let area = *self
                         .body
@@ -1060,8 +1070,7 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
                     api.ret(value)
                 } else {
                     api.ret_void()
-                }
-            },
+                },
             | InstData::Nullary {
                 opcode: Opcode::ApplyArgs,
                 ..
@@ -1614,14 +1623,46 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
             }
         }
         api.add_attributes(call, &call_attributes, true);
+        let tail = self.body.inst(inst).tail_call();
+        if tail.is_marked() {
+            if tail == TailCall::MustTail && !self.same_lowered_signature(signature) {
+                return Err(EmitError::MustTailSignature(self.name));
+            }
+            api.tail_call(call, tail == TailCall::MustTail);
+        }
         if let Some(ParamAbi::Registers(registers)) = signature.result_param() {
             api.set_name(call, &return_name(inst, self.emitter.arena));
-            if let Some(&area) = args.first() {
+            // A tail call hands on this function's own return area, so its
+            // registers are this function's result as they stand.
+            let own = self
+                .body
+                .entry_block()
+                .and_then(|entry| self.body.block_params(entry).first().copied());
+            if tail.is_marked() && args.first().copied() == own {
+                self.tail_result.set(Some(call));
+            } else if let Some(&area) = args.first() {
                 let store = api.store(call, self.value(area)?);
                 api.alignment(store, registers.align.bytes());
             }
         }
         Ok(call)
+    }
+
+    /// Whether a callee of `signature` takes the parameters this function
+    /// takes and returns what it returns, as LLVM's `musttail` requires:
+    /// the same types, variadic or not, and the same structure parameters.
+    fn same_lowered_signature(&self, signature: Signature<'_>) -> bool {
+        let own = self.signature;
+        own.params == signature.params
+            && own.result == signature.result
+            && own.variadic == signature.variadic
+            && own.chain == signature.chain
+            && own.aggregates.len() == signature.aggregates.len()
+            && own
+                .aggregates
+                .iter()
+                .zip(signature.aggregates)
+                .all(|(mine, theirs)| mine.index == theirs.index && mine.abi == theirs.abi)
     }
 }
 

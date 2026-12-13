@@ -112,6 +112,10 @@ pub(super) struct DraftBlock<'s> {
     pub(super) terminator_location: Option<DebugLoc>,
     /// Each incoming edge: the block it leaves and its index there.
     pub(super) preds: ArenaVec<'s, (Block, u32)>,
+    /// The block's last instruction is a call that a `musttail` attribute
+    /// requires to be a tail call, and its `return` gives back what the
+    /// call does ([`Draft::end_with_musttail`]).
+    pub(super) musttail: bool,
     sealed: bool,
     /// Parameters added while the block was unsealed, still without their
     /// arguments.
@@ -328,6 +332,7 @@ impl<'s> Draft<'s> {
             terminator_line:     0,
             terminator_location: None,
             preds:               ArenaVec::new_in(self.scratch),
+            musttail:            false,
             sealed:              false,
             incomplete:          ArenaVec::new_in(self.scratch),
         });
@@ -346,6 +351,27 @@ impl<'s> Draft<'s> {
 
     pub(super) fn current(&self) -> Block {
         self.current
+    }
+
+    /// How many instructions the current block holds.
+    pub(super) fn current_len(&self) -> usize {
+        self.blocks[self.current.index()].insts.len()
+    }
+
+    /// Ends the current block with a `return` of `value` right after its
+    /// instruction `call`, a call a `musttail` attribute requires to be a
+    /// tail call: what lowering emitted after the call to receive its
+    /// result into the caller's own result object, which the callee now
+    /// fills, is dropped, and the call is marked when the block is emitted.
+    pub(super) fn end_with_musttail(&mut self, call: usize, value: Option<Value>) {
+        let block = &mut self.blocks[self.current.index()];
+        block.insts.truncate(call + 1);
+        block.lines.truncate(call + 1);
+        if block.locations.len() > call + 1 {
+            block.locations.truncate(call + 1);
+        }
+        block.musttail = true;
+        self.terminate_and_continue_dead(Terminator::Return(value));
     }
 
     pub(super) fn switch_to(&mut self, block: Block) {

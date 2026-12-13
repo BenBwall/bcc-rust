@@ -6,6 +6,7 @@
 
 use rustc_hash::FxBuildHasher;
 
+mod musttail;
 mod named_jumps;
 mod structured_exceptions;
 pub(super) use structured_exceptions::FinallyExit;
@@ -250,6 +251,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 self.case_done(statement, lower, upper, source),
             | StatementWork::ReturnDone(slot, source) => {
                 self.return_done(slot, source);
+                self.finish_musttail(slot, source);
                 self.return_value = None;
                 if !self.bool_negations.is_empty() {
                     self.flush_negations(None, 0);
@@ -1517,6 +1519,9 @@ pub(super) struct State<'tu, 's> {
     named: ArenaMap<'s, usize, Option<&'tu Statement<'tu>>>,
     /// The labeled statements a search for a named statement passed.
     chain: ArenaVec<'s, usize>,
+    /// A `return` under a `musttail` attribute whose operand is being
+    /// analyzed.
+    musttail: Option<musttail::PendingMustTail>,
 }
 
 impl<'s> State<'_, 's> {
@@ -1540,6 +1545,7 @@ impl<'s> State<'_, 's> {
             loop_names: ArenaVec::new_in(scratch),
             named: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             chain: ArenaVec::new_in(scratch),
+            musttail: None,
         }
     }
 }

@@ -70,6 +70,7 @@ mod reachable_functions;
 mod record_layout_sweep;
 mod runtime_names;
 mod semantic_cli;
+mod sibling_calls;
 mod signaling_compares;
 mod static_compound_literals;
 mod static_function_designators;

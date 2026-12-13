@@ -531,8 +531,8 @@ impl Cli {
 
     /// The relocation model of the last `-fpic`-family flag, the TLS model,
     /// and the last of `-f[no-]strict-volatile-bitfields`,
-    /// `-f[no-]function-sections`, `-f[no-]data-sections` and
-    /// `-f[no-]jump-tables`.
+    /// `-f[no-]function-sections`, `-f[no-]data-sections`,
+    /// `-f[no-]jump-tables` and `-f[no-]optimize-sibling-calls`.
     fn code_options(&self) -> CodeOptions {
         // WebAssembly has no such features: `report_x86_options_on_wasm`
         // refuses them.
@@ -570,6 +570,14 @@ impl Cli {
             function_sections: self.last_of("-ffunction-sections", "-fno-function-sections"),
             data_sections: self.last_of("-fdata-sections", "-fno-data-sections"),
             no_jump_tables: self.last_of("-fno-jump-tables", "-fjump-tables"),
+            sibling_calls: self
+                .language_option
+                .iter()
+                .rfind(|option| {
+                    *option == "-foptimize-sibling-calls"
+                        || *option == "-fno-optimize-sibling-calls"
+                })
+                .map(|option| option == "-foptimize-sibling-calls"),
             shared_library: self.code_generation.shared,
         }
     }
@@ -1125,8 +1133,8 @@ enum LanguageFlag {
     /// `-f[no-]wrapv-pointer`, `-f[no-]delete-null-pointer-checks` or
     /// `-f[no-]common`, which [`Cli::code_assumptions`] reads in order, or
     /// `-f[no-]strict-volatile-bitfields`, `-f[no-]function-sections`,
-    /// `-f[no-]data-sections` or `-f[no-]jump-tables`, which
-    /// [`Cli::code_options`] does.
+    /// `-f[no-]data-sections`, `-f[no-]jump-tables` or
+    /// `-f[no-]optimize-sibling-calls`, which [`Cli::code_options`] does.
     Code,
     /// An option [`Cli::diagnostic_presentation`] reads.
     Presentation,
@@ -1326,6 +1334,8 @@ impl LanguageFlag {
             | "-fno-data-sections"
             | "-fjump-tables"
             | "-fno-jump-tables"
+            | "-foptimize-sibling-calls"
+            | "-fno-optimize-sibling-calls"
             | "-masm=intel"
             | "-masm=att"
             | "-fno-omit-frame-pointer"

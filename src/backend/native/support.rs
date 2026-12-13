@@ -265,12 +265,12 @@ impl Checker<'_, '_> {
             } => Err(Construct::Opcode(opcode)),
             | InstData::Load { ty: Type::I1, .. } | InstData::Store { ty: Type::I1, .. } =>
                 Err(Construct::Type(Type::I1)),
-            | InstData::Call { func, args } => {
+            | InstData::Call { func, args, .. } => {
                 let signature = self.module.function_signature(func);
                 self.signature(signature)?;
                 self.variadic_arguments(body, signature, body.value_list(args))
             },
-            | InstData::CallIndirect { sig, args } => {
+            | InstData::CallIndirect { sig, args, .. } => {
                 let signature = self.module.signature(sig);
                 self.signature(signature)?;
                 let values = body.value_list(args);
@@ -499,10 +499,25 @@ pub(crate) enum Construct {
     /// has none (COFF).
     /// GNU extension: GCC manual, "Common Function Attributes", ifunc.
     IndirectFunction,
+    /// A `musttail` call that cannot reuse the caller's frame, which must
+    /// not become an ordinary call (`isel/sibling.rs`).
+    /// Clang extension: Clang Attributes Reference, `musttail`.
+    MustTail(super::isel::SiblingRefusal),
 }
 
 impl fmt::Display for Unsupported<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Construct::MustTail(refusal) = self.construct {
+            write!(
+                f,
+                "the native back end cannot make the tail call 'musttail' requires: {}",
+                refusal.description()
+            )?;
+            if let Some(function) = self.function {
+                write!(f, " (in @{function})")?;
+            }
+            return Ok(());
+        }
         write!(f, "not yet supported by the native back end: ")?;
         match self.construct {
             | Construct::Type(ty) => write!(f, "{ty} values")?,
@@ -551,6 +566,7 @@ impl fmt::Display for Unsupported<'_> {
                 write!(f, "the static chain of a nested function on MSVC targets")?,
             | Construct::IndirectFunction =>
                 write!(f, "an `ifunc` indirect function on a non-ELF target")?,
+            | Construct::MustTail(_) => unreachable!("written above"),
         }
         if let Some(function) = self.function {
             write!(f, " (in @{function})")?;

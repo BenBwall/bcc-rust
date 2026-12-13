@@ -41,6 +41,7 @@ use super::{
         IntCC,
         MemFlags,
         Opcode,
+        TailCall,
         ValueList,
     },
     types::Type,
@@ -134,6 +135,12 @@ impl FunctionBuilder<'_, '_> {
             "diagnostic IDs belong to call instructions"
         );
         _ = self.body.call_diagnostics.insert(inst, diagnostic);
+    }
+
+    /// Marks the call `inst` as one that may or must reuse its caller's
+    /// frame ([`TailCall`]).
+    pub(crate) fn set_tail_call(&mut self, inst: Inst, tail: TailCall) {
+        self.body.set_tail_call(inst, tail);
     }
 
     /// Like [`FunctionBuilder::insert`], returning the result value. Panics
@@ -445,7 +452,11 @@ impl FunctionBuilder<'_, '_> {
     /// A direct call; [`FunctionBuilder::inst_result`] gives its result.
     pub(crate) fn call(&mut self, func: FuncId, args: &[Value]) -> Inst {
         let args = self.value_list(args);
-        self.insert(InstData::Call { func, args })
+        self.insert(InstData::Call {
+            func,
+            args,
+            tail: TailCall::None,
+        })
     }
 
     /// A call through the pointer `callee`.
@@ -457,6 +468,7 @@ impl FunctionBuilder<'_, '_> {
         self.insert(InstData::CallIndirect {
             sig,
             args: ValueList(start),
+            tail: TailCall::None,
         })
     }
 

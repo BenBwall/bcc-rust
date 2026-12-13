@@ -54,6 +54,7 @@ use super::{
         IntCC,
         ObjectSizeQuery,
         Opcode,
+        TailCall,
     },
     intrinsics::{
         FixedRegisters,
@@ -859,12 +860,25 @@ struct BodyParser<'c, 'k, 't, 'm, 'ir, 's> {
 impl<'t, 's> BodyParser<'_, '_, 't, '_, '_, 's> {
     /// One instruction after its optional `vN =`.
     fn instruction(&mut self, result: Option<Value>) -> Result<(), ParseError<'t>> {
-        let token = self.cursor.next();
+        let mut token = self.cursor.next();
+        // A call's tail-call marker precedes its opcode, as in LLVM.
+        let tail = match token.kind {
+            | TokenKind::Ident("tail") => TailCall::Tail,
+            | TokenKind::Ident("musttail") => TailCall::MustTail,
+            | _ => TailCall::None,
+        };
+        let marker = token;
+        if tail.is_marked() {
+            token = self.cursor.next();
+        }
         let TokenKind::Ident(name) = token.kind else {
             return Err(token.expected("an opcode"));
         };
         let opcode = Opcode::from_name(name)
             .ok_or_else(|| token.error(ParseErrorKind::UnknownOpcode(name)))?;
+        if tail.is_marked() && !matches!(opcode, Opcode::Call | Opcode::CallIndirect) {
+            return Err(marker.expected("a call after a tail-call marker"));
+        }
         if self.builder.current_block().is_none() {
             return Err(token.error(ParseErrorKind::OutsideBlock));
         }
@@ -874,7 +888,12 @@ impl<'t, 's> BodyParser<'_, '_, 't, '_, '_, 's> {
         } else {
             Type::Ptr
         };
-        let data = self.operands(opcode, ty)?;
+        let mut data = self.operands(opcode, ty)?;
+        if let InstData::Call { tail: marked, .. } | InstData::CallIndirect { tail: marked, .. } =
+            &mut data
+        {
+            *marked = tail;
+        }
         let location = debug_info::instruction_location(self.cursor, self.builder.module())?;
         self.builder.set_location(location);
         match (result, self.builder.module().result_type(&data)) {
@@ -1141,6 +1160,7 @@ impl<'t, 's> BodyParser<'_, '_, 't, '_, '_, 's> {
                 InstData::Call {
                     func,
                     args: self.builder.value_list(&args),
+                    tail: TailCall::None,
                 }
             },
             | Opcode::CallIndirect => {
@@ -1152,6 +1172,7 @@ impl<'t, 's> BodyParser<'_, '_, 't, '_, '_, 's> {
                 InstData::CallIndirect {
                     sig:  self.builder.intern(signature),
                     args: self.builder.value_list(&args),
+                    tail: TailCall::None,
                 }
             },
             | Opcode::InlineAsm => self.inline_asm()?,

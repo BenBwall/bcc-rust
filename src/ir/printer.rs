@@ -347,6 +347,9 @@ impl<'ir> Module<'ir> {
                 write!(f, "{result} = ")?;
             }
             let opcode = data.opcode();
+            if let Some(marker) = data.tail_call().name() {
+                write!(f, "{marker} ")?;
+            }
             f.write_str(opcode.name())?;
             if opcode.has_type_suffix()
                 && let Some(ty) = data.controlling_type()
@@ -435,13 +438,13 @@ impl<'ir> Module<'ir> {
                     args: [a, b, c],
                     ..
                 } => write!(f, " {a}, {b}, {c}, align {}", align.bytes()),
-                | InstData::Call { func, args } => write!(
+                | InstData::Call { func, args, .. } => write!(
                     f,
                     " {}({})",
                     self.display_func_name(func),
                     display_values(body.value_list(args))
                 ),
-                | InstData::CallIndirect { sig, args } => {
+                | InstData::CallIndirect { sig, args, .. } => {
                     let values = body.value_list(args);
                     let (callee, rest) = values
                         .split_first()

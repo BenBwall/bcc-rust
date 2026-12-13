@@ -1,0 +1,82 @@
+sema-musttail-clang.c:19:40: error: cannot perform a tail call to function 'g2' because its signature is incompatible with the calling function
+   19 | int count(int x) { [[clang::musttail]] return g2(x, x); }
+      |                                        ^
+sema-musttail-clang.c:5:5: note: target function has different number of parameters (expected 1 but has 2)
+    5 | int g2(int, int);
+      |     ^
+sema-musttail-clang.c:19:22: note: tail call required by 'clang::musttail' attribute here
+   19 | int count(int x) { [[clang::musttail]] return g2(x, x); }
+      |                      ^
+sema-musttail-clang.c:20:39: error: 'clang::musttail' attribute requires that the return value is the result of a function call
+   20 | int cast(int x) { [[clang::musttail]] return (int)g3(x); }
+      |                                       ^
+sema-musttail-clang.c:21:50: error: 'clang::musttail' attribute may not be used with variadic functions
+   21 | int variadic_callee(int x) { [[clang::musttail]] return gv(x, 1); }
+      |                                                  ^
+sema-musttail-clang.c:22:55: error: 'clang::musttail' attribute may not be used with variadic functions
+   22 | int variadic_caller(int x, ...) { [[clang::musttail]] return variadic_caller(x); }
+      |                                                       ^
+sema-musttail-clang.c:23:53: error: 'musttail' attribute requires that both caller and callee functions have a prototype
+   23 | int unprototyped(int x) { __attribute__((musttail)) return knr(x); }
+      |                                                     ^
+sema-musttail-clang.c:8:5: note: add 'void' to the parameter list to turn an old-style K&R function declaration into a prototype
+    8 | int knr();
+      |     ^
+sema-musttail-clang.c:24:26: error: 'clang::musttail' attribute only applies to return statements
+   24 | int statement(int x) { [[clang::musttail]] x++; return x; }
+      |                          ^
+sema-musttail-clang.c:25:40: error: 'clang::musttail' attribute requires that the return value is the result of a function call
+   25 | int value(int x) { [[clang::musttail]] return x; }
+      |                                        ^
+sema-musttail-clang.c:26:48: error: 'musttail' attribute requires that the return value is the result of a function call
+   26 | void nothing(void) { __attribute__((musttail)) return; }
+      |                                                ^
+sema-musttail-clang.c:27:44: error: cannot perform a tail call to function 'dbl' because its signature is incompatible with the calling function
+   27 | int parameter(int x) { [[clang::musttail]] return dbl(x); }
+      |                                            ^
+sema-musttail-clang.c:10:5: note: target function has type mismatch at 1st parameter (expected 'double' but has 'int')
+   10 | int dbl(double);
+      |     ^
+sema-musttail-clang.c:27:26: note: tail call required by 'clang::musttail' attribute here
+   27 | int parameter(int x) { [[clang::musttail]] return dbl(x); }
+      |                          ^
+sema-musttail-clang.c:28:48: error: cannot perform a tail call to function 'f' because its signature is incompatible with the calling function
+   28 | int pointer(int x, fp f) { [[clang::musttail]] return f(x); }
+      |                                                ^
+sema-musttail-clang.c:28:23: note: target function has different number of parameters (expected 2 but has 1)
+   28 | int pointer(int x, fp f) { [[clang::musttail]] return f(x); }
+      |                       ^
+sema-musttail-clang.c:28:30: note: tail call required by 'clang::musttail' attribute here
+   28 | int pointer(int x, fp f) { [[clang::musttail]] return f(x); }
+      |                              ^
+sema-musttail-clang.c:29:46: error: cannot perform a tail call to function 'g1' because its signature is incompatible with the calling function
+   29 | unsigned result(int x) { [[clang::musttail]] return g1(x); }
+      |                                              ^
+sema-musttail-clang.c:4:5: note: target function has different return type ('unsigned int' expected but has 'int')
+    4 | int g1(int);
+      |     ^
+sema-musttail-clang.c:29:28: note: tail call required by 'clang::musttail' attribute here
+   29 | unsigned result(int x) { [[clang::musttail]] return g1(x); }
+      |                            ^
+sema-musttail-clang.c:30:25: error: 'clang::musttail' attribute only applies to return statements
+   30 | int compound(int x) { [[clang::musttail]] { return g1(x); } }
+      |                         ^
+sema-musttail-clang.c:31:26: error: 'clang::musttail' attribute takes no arguments
+   31 | int arguments(int x) { [[clang::musttail(1)]] return g1(x); }
+      |                          ^
+sema-musttail-clang.c:32:60: error: cannot perform a tail call to function 'g12' because its signature is incompatible with the calling function
+   32 | int knr_prototype(void (*f)()) { __attribute__((musttail)) return g12(f); }
+      |                                                            ^
+sema-musttail-clang.c:13:5: note: target function has type mismatch at 1st parameter (expected 'void (*)(void)' but has 'void (*)()')
+   13 | int g12(void (*)(void));
+      |     ^
+sema-musttail-clang.c:32:49: note: tail call required by 'musttail' attribute here
+   32 | int knr_prototype(void (*f)()) { __attribute__((musttail)) return g12(f); }
+      |                                                 ^
+sema-musttail-clang.c:33:24: error: 'clang::musttail' attribute cannot be applied to a declaration
+   33 | int labeled(int x) { [[clang::musttail]] here: return g1(x); }
+      |                        ^
+sema-musttail-clang.c:34:35: error: 'clang::musttail' attribute only applies to return statements
+   34 | int cased(int x) { switch (x) { [[clang::musttail]] case 1: return g1(x); } return 0; }
+      |                                   ^
+16 errors generated.

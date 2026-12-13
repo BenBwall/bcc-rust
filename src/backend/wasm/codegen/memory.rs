@@ -85,7 +85,7 @@ impl Codegen<'_, '_, '_, '_, '_> {
                     needs_wide = true;
                 }
                 match *self.body.inst(inst) {
-                    | InstData::Call { func, args } => {
+                    | InstData::Call { func, args, .. } => {
                         let signature = self.module.function_signature(func);
                         buffer = buffer.max(variadic_buffer(
                             self,
@@ -93,7 +93,7 @@ impl Codegen<'_, '_, '_, '_, '_> {
                             self.body.value_list(args),
                         ));
                     },
-                    | InstData::CallIndirect { sig, args } => {
+                    | InstData::CallIndirect { sig, args, .. } => {
                         let signature = self.module.signature(sig);
                         buffer = buffer.max(variadic_buffer(
                             self,

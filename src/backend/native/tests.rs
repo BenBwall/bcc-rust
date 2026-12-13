@@ -13,6 +13,7 @@ pub(crate) mod object_coff;
 mod operands;
 mod programs;
 mod selection;
+mod sibling_calls;
 mod switches;
 
 #[test]

@@ -111,6 +111,14 @@ impl<'ir> Body<'ir> {
         &self.insts[inst]
     }
 
+    /// Sets the tail-call marker of the call `inst`.
+    pub(crate) fn set_tail_call(&mut self, inst: Inst, marker: super::TailCall) {
+        match &mut self.insts[inst] {
+            | InstData::Call { tail, .. } | InstData::CallIndirect { tail, .. } => *tail = marker,
+            | _ => debug_assert!(false, "only calls carry a tail-call marker"),
+        }
+    }
+
     /// Makes every direct call to a function `retarget` maps call the
     /// function it returns instead, which has the same signature.
     pub(crate) fn retarget_calls(&mut self, retarget: impl Fn(FuncId) -> Option<FuncId>) {

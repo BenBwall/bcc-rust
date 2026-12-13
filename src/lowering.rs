@@ -780,6 +780,10 @@ struct FunctionLowerer<'u, 'a, 'tu, 'ir, 's> {
     vla_tokens:          ArenaMap<'s, RegionId, ssa::Var>,
     /// The block computed gotos branch through, once one exists.
     indirect:            Option<Block>,
+    /// The latest call a `musttail` attribute marks, until its `return`:
+    /// its block, its position there and its result
+    /// ([`FunctionLowerer::musttail_return`]).
+    musttail:            Option<(Block, usize, Option<crate::ir::Value>)>,
     /// In a copy made for a call (`argument_pack.rs`), the anonymous
     /// arguments it received.
     pack:                Option<&'s [Item]>,

@@ -175,6 +175,7 @@ impl<'c, 'tu, 's> Analyzer<'c, 'tu, 's> {
             named_objects: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             named_constants: ArenaMap::with_hasher_in(FxBuildHasher, tu),
             union_cast_members: ArenaMap::with_hasher_in(FxBuildHasher, tu),
+            musttail_calls: ArenaMap::with_hasher_in(FxBuildHasher, tu),
             underspecified: 0,
         };
         // C23 (N3220) §6.2.7p1: records declared with the same tag are

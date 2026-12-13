@@ -253,11 +253,15 @@ pub(super) fn parse<'a>(text: &'a str, arena: &'a Bump) -> Result<Object<'a>> {
                 },
                 | name if name.starts_with(".cfi_") => Kind::Cfi(name, args),
                 | name if name.starts_with('.') => return Err(Error("unknown object directive")),
+                // A sibling call's jump names its callee through the PLT,
+                // which a branch to a symbol outside the section reaches
+                // anyway (`R_X86_64_PLT32`, as for a call).
                 | "jmp" => {
-                    symbol_name(args)?;
+                    let target = args.strip_suffix("@PLT").unwrap_or(args);
+                    symbol_name(target)?;
                     Kind::Branch {
                         condition: None,
-                        target:    object.symbol(args),
+                        target:    object.symbol(target),
                         near:      false,
                     }
                 },
