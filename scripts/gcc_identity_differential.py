@@ -1838,7 +1838,10 @@ class ShapeGenerator(Generator):
                 continue
             cur = new
             lines.append("  " + text)
-            lines.append(f"  {mixer} (__real__ c); {mixer} (__imag__ c);")
+            # The sign of a zero part depends on the formula a compiler
+            # uses (GCC's inline division and libgcc's __divdc3 differ),
+            # which C leaves open; adding zero folds -0 into +0.
+            lines.append(f"  {mixer} (__real__ c + 0); {mixer} (__imag__ c + 0);")
         lines += ["  mix ((unsigned) n);", "}"]
         self.functions.append("\n".join(lines))
         self.calls.append(f"{name} ({float(x)}, {float(y)});")
