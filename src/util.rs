@@ -16,6 +16,8 @@
 //! - Scanning: `byte_scan.rs`.
 //! - Source bytes that are not UTF-8: `raw_bytes.rs`.
 //! - Packed values: `packed.rs`.
+//! - The host thread's floating environment during a compilation:
+//!   `host_floating.rs`.
 
 // Storage
 mod collections;
@@ -27,6 +29,10 @@ pub(crate) mod raw_bytes;
 
 // Representation
 pub(crate) mod packed;
+
+// The host's floating environment
+#[cfg(feature = "native")]
+pub(crate) mod host_floating;
 
 #[cfg(test)]
 pub(crate) use collections::shared;

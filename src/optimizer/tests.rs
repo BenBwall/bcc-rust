@@ -14,6 +14,7 @@ mod draft;
 mod equivalence;
 mod fold;
 mod gvn;
+mod host_environment;
 mod inline;
 mod known_bits;
 mod labels;
