@@ -1,0 +1,478 @@
+#!/usr/bin/env python3
+"""Differential test of dynamic rounding modes on generated C.
+
+Each seed makes one C program of `--cases` cases. A case computes one
+operation in one context and, run under each of the four rounding modes
+(`fesetround`), prints the result's bits and `fetestexcept(FE_ALL_EXCEPT)`
+after clearing the flags:
+
+- operations: `+ - * /` and compound assignment on `float`, `double` and
+  x87 `long double`; conversions among the three and from and to the
+  integer types of 8 to 64 bits, signed and unsigned (to an integer only
+  in range, which truncates in every mode); `fma`, `sqrt`, `rint`,
+  `nearbyint`, `lrint`, `llrint`, `round`, `floor`, `ceil` and `trunc` of
+  `float` and `double`; the relational and equality operators and the
+  quiet comparison macros, whose result is printed with the flags;
+- operand classes: exact, inexact, halfway cases, subnormals, values that
+  overflow and underflow, signed zeros, infinities and NaNs (quiet ones;
+  a comparison also takes a NaN to show "invalid");
+- contexts: a constant expression in a function body (`1.0 / 3.0`),
+  variable operands (read from `volatile` objects), one of each, and the
+  initializer of a `static` object, which is evaluated during translation
+  in the default mode and raises nothing.
+
+The environment is made accessible by `#pragma STDC FENV_ACCESS ON` at the
+top of the file (`--access pragma`) or by `-frounding-math` (`--access
+option`). Every bcc arm must print the same:
+
+    I0  --interpret
+    I1  --interpret --opt=bcc
+    A0  --llvm-opt=O0
+    A1  --opt=bcc --llvm-opt=O2 --llvm-codegen-only
+    A2  --llvm-opt=O2
+    A3  --opt=bcc --llvm-opt=O2
+    B0  --backend=native
+    B1  --opt=bcc --backend=native
+
+under both identities (`--identities`). The references are `gcc
+-frounding-math` at `-O0` and `-O2` and `clang -ffp-model=strict` at `-O0`
+and `-O2` (`--references`); GCC ignores the pragma and has known
+`-frounding-math` gaps, so where its two levels disagree with each other it
+is no oracle for that line, and a line where bcc agrees with neither
+reference is a three-way disagreement, reported apart. A disagreement among
+bcc's arms is a finding.
+
+    python3 scripts/rounding_differential.py --bcc <bcc-rust> \\
+        --output <dir> --seed 1 --count 20 --cases 300 --jobs 2
+
+Linux x86-64 only: the programs run on the host.
+"""
+
+import argparse
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+import json
+from pathlib import Path
+import random
+import struct
+import subprocess
+import sys
+
+ARMS = {
+    "I0": ["--interpret"],
+    "I1": ["--interpret", "--opt=bcc"],
+    "A0": ["--llvm-opt=O0"],
+    "A1": ["--opt=bcc", "--llvm-opt=O2", "--llvm-codegen-only"],
+    "A2": ["--llvm-opt=O2"],
+    "A3": ["--opt=bcc", "--llvm-opt=O2"],
+    "B0": ["--backend=native"],
+    "B1": ["--opt=bcc", "--backend=native"],
+}
+REFERENCES = {
+    "gcc-O0": ["gcc", "-O0", "-frounding-math"],
+    "gcc-O2": ["gcc", "-O2", "-frounding-math"],
+    "clang-O0": ["clang", "-O0", "-ffp-model=strict"],
+    "clang-O2": ["clang", "-O2", "-ffp-model=strict"],
+}
+MODES = ("FE_TONEAREST", "FE_UPWARD", "FE_DOWNWARD", "FE_TOWARDZERO")
+FLOATS = ("float", "double", "long double")
+INTEGERS = [(f"{'' if signed else 'u'}int{bits}_t", bits, signed)
+            for bits in (8, 16, 32, 64) for signed in (True, False)]
+CONTEXTS = ("constant", "variable", "mixed", "static")
+FUNCTIONS = ("sqrt", "rint", "nearbyint", "round", "floor", "ceil", "trunc")
+
+
+def double_hex(value):
+    """A C hexadecimal floating constant for the Python float `value`."""
+    if value != value:
+        return "__builtin_nan(\"\")"
+    if value in (float("inf"), float("-inf")):
+        return ("-" if value < 0 else "") + "__builtin_inf()"
+    return value.hex()
+
+
+class Values:
+    """Operand values of every class, as C constant spellings with the
+    Python double each stands for (exactly, for `double`)."""
+
+    def __init__(self, rng):
+        self.rng = rng
+
+    def pick(self, type_, allow_nan=True, allow_inf=True):
+        rng = self.rng
+        classes = ["exact", "inexact", "halfway", "subnormal", "huge", "tiny", "zero"]
+        if allow_inf:
+            classes.append("infinity")
+        if allow_nan:
+            classes.append("nan")
+        kind = rng.choice(classes)
+        sign = -1.0 if rng.random() < 0.3 else 1.0
+        if kind == "exact":
+            value = float(rng.randint(-64, 64)) / (1 << rng.randint(0, 4))
+        elif kind == "inexact":
+            value = rng.choice([0.1, 0.2, 0.3, 1.0 / 3.0, 2.0 / 3.0, 1.1, 1e-3, 3.14159, 1e10 / 7])
+            value *= sign
+        elif kind == "halfway":
+            # A double whose rounding to float is a tie, or 2^53 + 1 as an
+            # integer-valued sum operand.
+            mantissa = rng.randint(1 << 23, (1 << 24) - 1)
+            value = sign * (mantissa * 2 + 1) * 2.0 ** (rng.randint(-30, 30) - 24)
+        elif kind == "subnormal":
+            limit = {"float": -149, "double": -1074, "long double": -1074}[type_]
+            value = sign * 2.0 ** rng.randint(limit, limit + 20) * rng.randint(1, 7)
+        elif kind == "huge":
+            exponent = {"float": 127, "double": 1023, "long double": 1023}[type_]
+            value = sign * 2.0 ** (exponent - rng.randint(0, 2)) * rng.choice([1.0, 1.5, 1.75])
+        elif kind == "tiny":
+            exponent = {"float": -126, "double": -1022, "long double": -1022}[type_]
+            value = sign * 2.0 ** (exponent + rng.randint(0, 3)) * rng.choice([1.0, 1.25, 1.5])
+        elif kind == "zero":
+            value = sign * 0.0
+        elif kind == "infinity":
+            value = sign * float("inf")
+        else:
+            value = float("nan")
+        return self.spell(value, type_)
+
+    def spell(self, value, type_):
+        suffix = {"float": "f", "double": "", "long double": "L"}[type_]
+        if value != value:
+            builtin = {"float": "__builtin_nanf", "double": "__builtin_nan",
+                       "long double": "__builtin_nanl"}[type_]
+            return f'{builtin}("")'
+        if value in (float("inf"), float("-inf")):
+            builtin = {"float": "__builtin_inff", "double": "__builtin_inf",
+                       "long double": "__builtin_infl"}[type_]
+            return ("-" if value < 0 else "") + f"{builtin}()"
+        if type_ == "float":
+            # A float constant: round the double to float first, so that the
+            # constant is exact and its conversion raises nothing.
+            value = struct.unpack("f", struct.pack("f", value))[0] if abs(value) < 3.4e38 else value
+        return f"({value.hex()}{suffix})"
+
+
+class Program:
+    """One generated program: its cases and their source."""
+
+    def __init__(self, seed, cases, access):
+        self.rng = random.Random(seed)
+        self.values = Values(self.rng)
+        self.access = access
+        self.globals = []
+        self.functions = []
+        self.count = cases
+        self.index = 0
+
+    def source(self):
+        for _ in range(self.count):
+            self.case()
+        lines = []
+        if self.access == "pragma":
+            lines.append("#pragma STDC FENV_ACCESS ON")
+        lines += [
+            "#include <fenv.h>",
+            "#include <math.h>",
+            "#include <stdint.h>",
+            "#include <stdio.h>",
+            "#include <string.h>",
+            "static void report(int mode, int id, const void *bytes, int size, int flags) {",
+            "    const unsigned char *b = bytes;",
+            "    printf(\"%d %d \", mode, id);",
+            "    for (int i = size - 1; i >= 0; i--) printf(\"%02x\", b[i]);",
+            "    printf(\" %x\\n\", flags & FE_ALL_EXCEPT);",
+            "}",
+        ]
+        lines += self.globals
+        lines += self.functions
+        lines += [
+            "int main(void) {",
+            f"    static const int modes[] = {{ {', '.join(MODES)} }};",
+            "    for (int m = 0; m < 4; m++) {",
+            "        fesetround(modes[m]);",
+        ]
+        lines += [f"        case{i}(m);" for i in range(self.index)]
+        lines += ["    }", "    fesetround(FE_TONEAREST);", "    return 0;", "}"]
+        return "\n".join(lines) + "\n"
+
+    def operand(self, type_, context, slot, value):
+        """`value` (a constant spelling) as an operand in `context`: the
+        constant itself, or a `volatile` global holding it."""
+        variable = context == "variable" or (context == "mixed" and slot == 0)
+        if not variable:
+            return value
+        name = f"g{self.index}_{slot}"
+        self.globals.append(f"static volatile {type_} {name} = {value};")
+        return name
+
+    def emit(self, type_, context, expression, setup=""):
+        """A case function computing `expression` of type `type_`."""
+        size = {"float": 4, "double": 8, "long double": 10}.get(type_, None)
+        if type_ in ("int", "long"):
+            size = 4 if type_ == "int" else 8
+        if type_.endswith("_t"):
+            size = int(type_.lstrip("u").removeprefix("int").removesuffix("_t")) // 8
+        index = self.index
+        self.index += 1
+        body = [f"static void case{index}(int mode) {{"]
+        if context == "static":
+            body.append(f"    static const {type_} r = {expression};")
+            body.append("    feclearexcept(FE_ALL_EXCEPT);")
+        else:
+            body.append("    feclearexcept(FE_ALL_EXCEPT);")
+            if setup:
+                body.append(f"    {setup}")
+            body.append(f"    {type_} r = {expression};")
+        body.append("    int flags = fetestexcept(FE_ALL_EXCEPT);")
+        body.append(f"    report(mode, {index}, &r, {size}, flags);")
+        body.append("}")
+        self.functions.append("\n".join(body))
+
+    def case(self):
+        rng = self.rng
+        kind = rng.choice(["arith", "arith", "arith", "compound", "convert", "convert",
+                           "to_int", "from_int", "function", "fma", "lrint", "compare"])
+        context = rng.choice(CONTEXTS)
+        getattr(self, kind)(context)
+
+    def arith(self, context):
+        type_ = self.rng.choice(FLOATS)
+        op = self.rng.choice("+-*/")
+        a = self.operand(type_, context, 0, self.values.pick(type_))
+        b = self.operand(type_, context, 1, self.values.pick(type_))
+        self.emit(type_, context, f"{a} {op} {b}")
+
+    def compound(self, context):
+        if context == "static":
+            context = "variable"
+        type_ = self.rng.choice(FLOATS)
+        op = self.rng.choice("+-*/")
+        a = self.operand(type_, context, 0, self.values.pick(type_))
+        b = self.operand(type_, context, 1, self.values.pick(type_))
+        index = self.index
+        self.emit(type_, context, f"{a}", setup=f"{type_} t{index} = {b};")
+        # The compound assignment applies to the case's result itself.
+        self.functions[-1] = self.functions[-1].replace(
+            f"    int flags", f"    r {op}= t{index};\n    int flags")
+
+    def convert(self, context):
+        source, target = self.rng.sample(FLOATS, 2)
+        a = self.operand(source, context, 0, self.values.pick(source))
+        self.emit(target, context, f"({target}) {a}")
+
+    def to_int(self, context):
+        name, bits, signed = self.rng.choice(INTEGERS)
+        source = self.rng.choice(FLOATS)
+        low, high = (-(1 << (bits - 1)), (1 << (bits - 1)) - 1) if signed else (0, (1 << bits) - 1)
+        # In range, so the conversion is defined; float holds 24 bits.
+        integer = self.rng.randint(max(low, -(1 << 23)), min(high, 1 << 23) - 1)
+        fraction = self.rng.choice([0.0, 0.25, 0.5, 0.75])
+        value = integer + (fraction if integer >= 0 else -fraction)
+        if not signed and value < 0:
+            value = -value
+        a = self.operand(source, context, 0, self.values.spell(value, source))
+        self.emit(name, context, f"({name}) {a}")
+
+    def from_int(self, context):
+        name, bits, signed = self.rng.choice(INTEGERS)
+        target = self.rng.choice(FLOATS)
+        low, high = (-(1 << (bits - 1)), (1 << (bits - 1)) - 1) if signed else (0, (1 << bits) - 1)
+        value = self.rng.choice([low, high, self.rng.randint(low, high), (1 << 24) + 1,
+                                 (1 << 53) + 1, high - 1])
+        value = max(low, min(high, value))
+        literal = f"({name}) {value}{'' if signed else 'u'}{'LL' if bits == 64 else ''}"
+        if signed and value == low and bits == 64:
+            literal = f"({name}) ({value + 1}LL - 1)"
+        a = self.operand(name, context, 0, literal)
+        self.emit(target, context, f"({target}) {a}")
+
+    def function(self, context):
+        type_ = self.rng.choice(("float", "double"))
+        name = self.rng.choice(FUNCTIONS) + ("f" if type_ == "float" else "")
+        if context == "static":
+            context = "constant"
+        a = self.operand(type_, context, 0, self.values.pick(type_))
+        self.emit(type_, context, f"{name}({a})")
+
+    def fma(self, context):
+        type_ = self.rng.choice(("float", "double"))
+        name = "fmaf" if type_ == "float" else "fma"
+        if context == "static":
+            context = "constant"
+        operands = [self.operand(type_, context, slot, self.values.pick(type_)) for slot in range(3)]
+        self.emit(type_, context, f"{name}({', '.join(operands)})")
+
+    def lrint(self, context):
+        type_ = self.rng.choice(("float", "double"))
+        name = self.rng.choice(("lrint", "llrint")) + ("f" if type_ == "float" else "")
+        if context == "static":
+            context = "constant"
+        value = self.rng.randint(-1000, 1000) + self.rng.choice([0.0, 0.25, 0.5, 0.75, 0.1])
+        a = self.operand(type_, context, 0, self.values.spell(value, type_))
+        self.emit("long", context, f"{name}({a})")
+
+    def compare(self, context):
+        type_ = self.rng.choice(FLOATS)
+        op = self.rng.choice(["<", "<=", ">", ">=", "==", "!=", "isless", "isgreater",
+                              "islessequal", "isunordered"])
+        # Clang takes no comparison macro in a static initializer.
+        if context == "static" and op.isalpha():
+            op = "<"
+        a = self.operand(type_, context, 0, self.values.pick(type_))
+        b = self.operand(type_, context, 1, self.values.pick(type_))
+        expression = f"{op}({a}, {b})" if op.isalpha() else f"{a} {op} {b}"
+        self.emit("int", context, expression)
+
+
+def run(command, timeout=120, cwd=None):
+    try:
+        result = subprocess.run(command, capture_output=True, timeout=timeout, cwd=cwd)
+    except subprocess.TimeoutExpired:
+        return None, "timeout"
+    return result, None
+
+
+def build_and_run(bcc, source_path, workdir, name, command):
+    """Builds (or interprets) the program with `command`, returning its
+    output lines or an error string."""
+    binary = workdir / f"{source_path.stem}-{name}"
+    interpret = "--interpret" in command
+    if command[0] in ("gcc", "clang"):
+        full = command + [str(source_path), "-o", str(binary), "-lm"]
+    else:
+        full = [str(bcc), str(source_path), *command]
+        if not interpret:
+            full += ["-o", str(binary), "-lm"]
+    result, error = run(full, timeout=600)
+    if error:
+        return None, f"build {error}"
+    if result.returncode != 0 and not interpret:
+        return None, "build: " + result.stderr.decode(errors="replace")[-400:]
+    if interpret:
+        if result.returncode != 0:
+            return None, "interpret: " + result.stderr.decode(errors="replace")[-400:]
+        return result.stdout.decode(errors="replace").splitlines(), None
+    executed, error = run([str(binary)])
+    binary.unlink(missing_ok=True)
+    if error or executed.returncode != 0:
+        return None, f"run: {error or executed.returncode}"
+    return executed.stdout.decode(errors="replace").splitlines(), None
+
+
+def compare_program(args, seed, access, identity):
+    workdir = Path(args.output)
+    program = Program(seed, args.cases, access)
+    source = program.source()
+    path = workdir / f"r{seed}-{access}.c"
+    path.write_text(source)
+    options = [f"--compiler-identity={identity}"]
+    if access == "option":
+        options.append("-frounding-math")
+    outputs = {}
+    errors = {}
+    for arm in args.arms:
+        lines, error = build_and_run(args.bcc, path, workdir, f"{identity}-{arm}",
+                                     options + ARMS[arm])
+        if error:
+            errors[arm] = error
+        else:
+            outputs[arm] = lines
+    reference_outputs = {}
+    for name in args.references:
+        lines, error = build_and_run(args.bcc, path, workdir, f"{identity}-{name}",
+                                     list(REFERENCES[name]))
+        if not error:
+            reference_outputs[name] = lines
+    return program, outputs, errors, reference_outputs
+
+
+def judge(outputs, references):
+    """Counts the lines where bcc's arms agree, the disagreements among
+    them, and the lines where bcc's answer matches no reference."""
+    findings = []
+    if not outputs:
+        return 0, findings, Counter()
+    base_arm = next(iter(outputs))
+    base = outputs[base_arm]
+    agree = 0
+    for arm, lines in outputs.items():
+        if lines != base:
+            for index, (left, right) in enumerate(zip(base, lines)):
+                if left != right:
+                    findings.append(f"{base_arm} vs {arm} line {index}: {left!r} != {right!r}")
+                    break
+            if len(lines) != len(base):
+                findings.append(f"{base_arm} vs {arm}: {len(base)} lines != {len(lines)}")
+    if not findings:
+        agree = len(base)
+    against = Counter()
+    gcc = [references.get("gcc-O0"), references.get("gcc-O2")]
+    clang = [references.get("clang-O0"), references.get("clang-O2")]
+    for index, line in enumerate(base):
+        def at(lines):
+            return lines[index] if lines and index < len(lines) else None
+        gcc_lines = {at(lines) for lines in gcc if lines}
+        clang_lines = {at(lines) for lines in clang if lines}
+        gcc_oracle = len(gcc_lines) == 1
+        matches_gcc = line in gcc_lines and gcc_oracle
+        matches_clang = line in clang_lines
+        if matches_gcc and matches_clang:
+            against["both"] += 1
+        elif matches_clang:
+            against["clang only" if gcc_oracle else "clang (gcc levels differ)"] += 1
+        elif matches_gcc:
+            against["gcc only"] += 1
+        else:
+            against["neither"] += 1
+    return agree, findings, against
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--bcc", required=True, type=Path)
+    parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument("--count", type=int, default=10)
+    parser.add_argument("--cases", type=int, default=300)
+    parser.add_argument("--jobs", type=int, default=2)
+    parser.add_argument("--access", default="pragma,option")
+    parser.add_argument("--identities", default="clang,gcc")
+    parser.add_argument("--arms", default=",".join(ARMS))
+    parser.add_argument("--references", default=",".join(REFERENCES))
+    args = parser.parse_args()
+    args.arms = [arm for arm in args.arms.split(",") if arm]
+    args.references = [name for name in args.references.split(",") if name]
+    args.identities = args.identities.split(",")
+    args.output.mkdir(parents=True, exist_ok=True)
+    jobs = [(seed, access, identity)
+            for seed in range(args.seed, args.seed + args.count)
+            for access in args.access.split(",")
+            for identity in args.identities]
+    totals = Counter()
+    references_total = Counter()
+    report = []
+    with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        for (seed, access, identity), (program, outputs, errors, references) in zip(
+                jobs, pool.map(lambda job: compare_program(args, *job), jobs)):
+            agree, findings, against = judge(outputs, references)
+            totals["lines"] += agree
+            totals["programs"] += 1
+            if errors:
+                totals["arm errors"] += len(errors)
+            if findings:
+                totals["programs with disagreement"] += 1
+            references_total.update(against)
+            entry = {"seed": seed, "access": access, "identity": identity,
+                     "agreeing lines": agree, "errors": errors, "findings": findings,
+                     "against references": dict(against)}
+            report.append(entry)
+            status = "ok" if not findings and not errors else "FINDING"
+            print(f"{seed} {access} {identity}: {status} {agree} lines "
+                  f"{dict(against)} {errors if errors else ''} {findings[:2]}", flush=True)
+    summary = {"totals": dict(totals), "references": dict(references_total), "programs": report}
+    (args.output / "summary.json").write_text(json.dumps(summary, indent=1))
+    print(json.dumps({"totals": dict(totals), "references": dict(references_total)}, indent=1))
+    return 1 if totals["programs with disagreement"] or totals["arm errors"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
