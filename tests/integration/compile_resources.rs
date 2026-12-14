@@ -1,7 +1,11 @@
 //! Peak memory and time of whole compilations on inputs whose cost once
 //! grew faster than the input. Each runs the compiler as a child process,
 //! kills it as soon as it outgrows its memory or time budget, and reports
-//! its exact peak resident set (`ru_maxrss`) once it exits.
+//! its exact peak resident set (`ru_maxrss`) once it exits. Time is checked
+//! as the child's processor time (`wait4`) against that of a reference
+//! input, either a quarter of the size or another of the same size, which
+//! waiting for a loaded machine does not inflate; the wall-clock budget
+//! only stops a run that never ends.
 
 #[cfg(test)]
 #[cfg(target_os = "linux")]
@@ -168,6 +172,40 @@ mod tests {
             + Duration::from_micros(u64::try_from(time.tv_usec).unwrap())
     }
 
+    /// Runs the compiler as [`run_within`] does on `source` at `size` and at
+    /// a quarter of it, and fails unless the larger input costs less than
+    /// eight times the processor time of the smaller in one of two tries:
+    /// four times the input may cost four times as much, where a cost that
+    /// grows with its square costs sixteen. Each run keeps to `budget`,
+    /// whose wall time only stops a run that never ends.
+    fn assert_linear_within(
+        size: usize,
+        source: impl Fn(usize) -> String,
+        args: &[&str],
+        compile: bool,
+        budget: Budget,
+    ) {
+        let (few, many) = (source(size / 4), source(size));
+        let mut times = Vec::new();
+        for _ in 0..2 {
+            let reference = run_within(&few, args, compile, budget);
+            let measured = run_within(&many, args, compile, budget);
+            eprintln!("{args:?}: {measured:?} for {size}, {reference:?} for a quarter");
+            if measured < reference * 8 {
+                return;
+            }
+            times.push((measured, reference));
+        }
+        panic!(
+            "{args:?}: {size} against a quarter took {times:?} of processor time; the bound is \
+             eight times"
+        );
+    }
+
+    /// The wall time of a run [`assert_linear_within`] times, which only
+    /// stops one that never ends, however loaded the machine.
+    const HANG_GUARD: u64 = 300;
+
     /// The child's current resident set, or 0 once it has exited.
     fn resident_bytes(pid: libc::pid_t) -> u64 {
         fs::read_to_string(format!("/proc/{pid}/status"))
@@ -207,7 +245,7 @@ mod tests {
                 &["-w", optimization],
                 Budget {
                     megabytes: 400,
-                    seconds:   60,
+                    seconds:   HANG_GUARD,
                 },
             );
         }
@@ -226,7 +264,7 @@ mod tests {
                 &["--compiler-identity=clang", "-w", backend],
                 Budget {
                     megabytes: 160,
-                    seconds:   60,
+                    seconds:   HANG_GUARD,
                 },
             );
         }
@@ -246,7 +284,7 @@ mod tests {
                 &["-w", optimization],
                 Budget {
                     megabytes: 160,
-                    seconds:   60,
+                    seconds:   HANG_GUARD,
                 },
             );
         }
@@ -258,18 +296,21 @@ mod tests {
     /// 30,000 cases, and no end in sight for 100,000.
     #[test]
     fn annotated_cases_stay_linear() {
-        let count = 100_000;
-        let mut source = String::from("void g(void);\nvoid f(int n) {\n switch (n) {\n");
-        for index in 0..count {
-            writeln!(source, " case {index}: g(); __attribute__((fallthrough));").unwrap();
-        }
-        source.push_str(" default: g();\n }\n}\n");
-        compile_within(
-            &source,
+        assert_linear_within(
+            100_000,
+            |count| {
+                let mut source = String::from("void g(void);\nvoid f(int n) {\n switch (n) {\n");
+                for index in 0..count {
+                    writeln!(source, " case {index}: g(); __attribute__((fallthrough));").unwrap();
+                }
+                source.push_str(" default: g();\n }\n}\n");
+                source
+            },
             &["--compiler-identity=gcc", "-Wextra"],
+            true,
             Budget {
                 megabytes: 1500,
-                seconds:   60,
+                seconds:   HANG_GUARD,
             },
         );
     }
@@ -305,7 +346,7 @@ mod tests {
         }
         let budget = Budget {
             megabytes: 1500,
-            seconds:   60,
+            seconds:   HANG_GUARD,
         };
         for identity in ["--compiler-identity=gcc", "--compiler-identity=clang"] {
             let args = [identity, "-fsyntax-only"];
@@ -348,7 +389,7 @@ mod tests {
         }
         let budget = Budget {
             megabytes: 1000,
-            seconds:   60,
+            seconds:   HANG_GUARD,
         };
         let warned = ["--compiler-identity=clang", "-fsyntax-only"];
         let quiet = ["--compiler-identity=clang", "-fsyntax-only", "-w"];
@@ -376,7 +417,7 @@ mod tests {
     fn a_label_spanning_many_lines_renders_in_linear_time() {
         let budget = Budget {
             megabytes: 1000,
-            seconds:   60,
+            seconds:   HANG_GUARD,
         };
         let render = |lines: usize| {
             let source = format!("int a = 1 2\n{}{}", "x\n".repeat(lines), ";\nint b;\n");
@@ -406,22 +447,26 @@ mod tests {
 
     /// Each comment GCC takes for a `fallthrough` statement looked for the
     /// next token from where it is, so a run of them cost the square of
-    /// its length: 2 s for 40,000 lines of `/* FALLTHRU */`.
+    /// its length: 2 s for 40,000 lines of `/* FALLTHRU */`, so 200 s for
+    /// these 400,000.
     #[test]
     fn fallthrough_comments_stay_linear() {
-        let count = 400_000;
-        let mut source =
-            String::from("void g(void);\nvoid f(int n) {\n switch (n) {\n case 0: g();\n");
-        for _ in 0..count {
-            source.push_str("/* FALLTHRU */\n");
-        }
-        source.push_str(" case 1: g();\n }\n}\n");
-        compile_within(
-            &source,
+        assert_linear_within(
+            400_000,
+            |count| {
+                let mut source =
+                    String::from("void g(void);\nvoid f(int n) {\n switch (n) {\n case 0: g();\n");
+                for _ in 0..count {
+                    source.push_str("/* FALLTHRU */\n");
+                }
+                source.push_str(" case 1: g();\n }\n}\n");
+                source
+            },
             &["--compiler-identity=gcc", "-Wextra"],
+            true,
             Budget {
                 megabytes: 1500,
-                seconds:   60,
+                seconds:   HANG_GUARD,
             },
         );
     }
@@ -443,50 +488,45 @@ mod tests {
     /// keeping the calls took 5 s, and 32,768 take about 8 s now.
     #[test]
     fn always_inline_calls_stay_linear() {
-        let count = 32_768;
-        let mut source = String::from(
-            "static inline __attribute__((always_inline)) int add(int a, int b) { int sum = a + \
-             b; return sum; }\nint f(int a, int b) {\n",
-        );
-        for _ in 0..count {
-            source.push_str(" a = add(a, b);\n");
-        }
-        source.push_str(" return a;\n}\n");
+        let budget = Budget {
+            megabytes: 1200,
+            seconds:   HANG_GUARD,
+        };
+        let calls = |count: usize| {
+            let mut source = String::from(
+                "static inline __attribute__((always_inline)) int add(int a, int b) { int sum = a \
+                 + b; return sum; }\nint f(int a, int b) {\n",
+            );
+            for _ in 0..count {
+                source.push_str(" a = add(a, b);\n");
+            }
+            source.push_str(" return a;\n}\n");
+            source
+        };
         for more in [&[][..], &["-g"], &["--opt=bcc"]] {
             let mut args = vec!["-O0", "--backend=native"];
             args.extend_from_slice(more);
-            compile_within(
-                &source,
-                &args,
-                Budget {
-                    megabytes: 1200,
-                    seconds:   60,
-                },
-            );
+            assert_linear_within(32_768, calls, &args, true, budget);
         }
-        let mut distinct = String::new();
-        for helper in 0..count {
-            writeln!(
-                distinct,
-                "static inline __attribute__((always_inline)) unsigned f{helper}(unsigned x) {{ \
-                 return x + {}u; }}",
-                helper + 1
-            )
-            .unwrap();
-        }
-        distinct.push_str("unsigned f(unsigned x) {\n");
-        for helper in 0..count {
-            writeln!(distinct, " x = f{helper}(x);").unwrap();
-        }
-        distinct.push_str(" return x;\n}\n");
-        compile_within(
-            &distinct,
-            &["-O0", "--backend=native"],
-            Budget {
-                megabytes: 1200,
-                seconds:   60,
-            },
-        );
+        let distinct = |count: usize| {
+            let mut distinct = String::new();
+            for helper in 0..count {
+                writeln!(
+                    distinct,
+                    "static inline __attribute__((always_inline)) unsigned f{helper}(unsigned x) \
+                     {{ return x + {}u; }}",
+                    helper + 1
+                )
+                .unwrap();
+            }
+            distinct.push_str("unsigned f(unsigned x) {\n");
+            for helper in 0..count {
+                writeln!(distinct, " x = f{helper}(x);").unwrap();
+            }
+            distinct.push_str(" return x;\n}\n");
+            distinct
+        };
+        assert_linear_within(32_768, distinct, &["-O0", "--backend=native"], true, budget);
     }
 
     /// Each block asked whether the blocks nested in it may fall through,
@@ -497,15 +537,16 @@ mod tests {
     /// that its scope ends in a `finally`.
     #[test]
     fn nested_blocks_stay_linear() {
-        let depth = 100_000;
         for block in ["{ ", "{ int a[2]; (void)a; "] {
-            let source = format!(
-                "void f(int x) {{ switch (x) {{ case 0: {}return;{} case 1: break; }} }}\n",
-                block.repeat(depth),
-                "}".repeat(depth)
-            );
-            _ = run_within(
-                &source,
+            assert_linear_within(
+                100_000,
+                |depth| {
+                    format!(
+                        "void f(int x) {{ switch (x) {{ case 0: {}return;{} case 1: break; }} }}\n",
+                        block.repeat(depth),
+                        "}".repeat(depth)
+                    )
+                },
                 &[
                     "--compiler-identity=gcc",
                     "-Wextra",
@@ -515,7 +556,7 @@ mod tests {
                 false,
                 Budget {
                     megabytes: 2500,
-                    seconds:   60,
+                    seconds:   HANG_GUARD,
                 },
             );
         }
@@ -528,16 +569,18 @@ mod tests {
     /// expressions nested in an operand are the other long shape.
     #[test]
     fn conditional_operands_stay_linear() {
-        let count = 100_000;
-        let sum = vec!["v"; count].join(" + ");
-        let nested = "c ? g() : ".repeat(count);
-        for body in [
-            format!("(void)(die() ? ({sum}) : ({sum}));"),
-            format!("(void)(c ? ({sum}) : ({sum}));"),
-            format!("{nested}g();"),
-        ] {
-            let source = format!(
-                "_Noreturn int die(void); void g(void); extern int c;
+        for shape in 0..3 {
+            assert_linear_within(
+                100_000,
+                |count| {
+                    let sum = vec!["v"; count].join(" + ");
+                    let body = match shape {
+                        | 0 => format!("(void)(die() ? ({sum}) : ({sum}));"),
+                        | 1 => format!("(void)(c ? ({sum}) : ({sum}));"),
+                        | _ => format!("{}g();", "c ? g() : ".repeat(count)),
+                    };
+                    format!(
+                        "_Noreturn int die(void); void g(void); extern int c;
 void f(int x, unsigned v)                  {{
  switch (x) {{
  case 0: {body}
@@ -546,14 +589,13 @@ void f(int x, unsigned v)                  {{
  }}
 }}
 "
-            );
-            _ = run_within(
-                &source,
+                    )
+                },
                 &["--compiler-identity=gcc", "-Wextra", "--semantic-types"],
                 false,
                 Budget {
                     megabytes: 2500,
-                    seconds:   60,
+                    seconds:   HANG_GUARD,
                 },
             );
         }
@@ -566,23 +608,26 @@ void f(int x, unsigned v)                  {{
     /// which takes more than linear time for such a chain on `main` too.
     #[test]
     fn long_conditions_stay_linear() {
-        let count = 100_000;
-        let mut source = String::from(
-            "#pragma GCC diagnostic ignored \"-Wunused-variable\"\nextern int x;\nvoid f(int y) \
-             {\n switch (y) {\n case 0: if (x",
-        );
-        for _ in 1..count {
-            source.push_str(" && x");
-        }
-        source.push_str(") break;\n case 1: ;\n }\n}\n");
+        let source = |count: usize| {
+            let mut source = String::from(
+                "#pragma GCC diagnostic ignored \"-Wunused-variable\"\nextern int x;\nvoid f(int \
+                 y) {\n switch (y) {\n case 0: if (x",
+            );
+            for _ in 1..count {
+                source.push_str(" && x");
+            }
+            source.push_str(") break;\n case 1: ;\n }\n}\n");
+            source
+        };
         for warning in ["-Wall", "-Wextra"] {
-            _ = run_within(
-                &source,
+            assert_linear_within(
+                100_000,
+                source,
                 &["--compiler-identity=gcc", warning, "--semantic-types"],
                 false,
                 Budget {
                     megabytes: 2500,
-                    seconds:   60,
+                    seconds:   HANG_GUARD,
                 },
             );
         }
