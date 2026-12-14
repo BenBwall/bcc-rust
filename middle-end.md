@@ -3142,7 +3142,11 @@ a register. In that column each operand gets one location:
 
 - an output is a modifiable lvalue; it takes a flag, a register when its
   constraint allows one and its type fits (an integer or pointer of at most
-  64 bits, `float` or `double`), else its memory;
+  64 bits, `float` or `double`; for an SSE register `x` or `v` also a value
+  of 16 bytes, `__int128`, `__float128`, `_Decimal128` or a vector, and
+  under GCC's rules any array, structure or union of 16 bytes, which Clang
+  refuses), else its memory; an input is an rvalue, so an array or function
+  is its address, which `x` holds as 64 bits, as in GCC and Clang;
 - an input takes an immediate for a constant its constraint allows (`g`
   only when the value fits a sign-extended 32-bit field; `i`, `g` and `X`
   also take an address constant, but `g` prefers a register for one), else
@@ -3309,7 +3313,12 @@ of its class, most constrained operand first with backtracking; never `%rsp`, `%
 `%r10`, `%r11`, `%xmm14` and `%xmm15`; a memory operand in a frame object or
 at a defined symbol needs none), copies the inputs in, and emits one
 `MInst::InlineAsm` that reads the input registers and writes the outputs
-and clobbers, so the allocator and frame treat it as they treat a call. The
+and clobbers, so the allocator and frame treat it as they treat a call. A
+16-byte value in an SSE register (an `i128` or `f128` operand, which the
+back end keeps in two general registers) goes in through a temporary that
+`movups` loads, and an output of 16 bytes is stored from its register with
+`movups`, as GCC moves it with `movdqa`; the LLVM back end passes `i128` and
+`fp128` with the `x` constraint. The
 listing writes the substituted template between `#APP` and `#NO_APP`; the
 direct object encoder cannot read it, so such a module is assembled by the
 bundled clang and `--native-object` refuses it. Operand modifiers outside `b h w k q V z a x`
@@ -3905,6 +3914,40 @@ GCC 15.2 at `-O0`) pass 132 of those 134 with bcc's LLVM `-O0` and `-O2`
 and native arms; the other two call `__builtin_assoc_barrier` and an
 `__builtin_ia32_*` builtin. The interpreter passes 104: most of the rest
 use inline assembly, which it does not run.
+
+## `__builtin_call_with_static_chain` (2026-12-13)
+
+`__builtin_call_with_static_chain (call, chain)`, which GCC and Clang both
+have, makes the call its first operand writes with the pointer `chain` as
+the static chain and has the call's type and value. Semantic analysis
+(`builtins/static_chain.rs`) types it as the call and refuses other
+operands in each compiler's words ("first argument to
+'__builtin_call_with_static_chain' must be a call expression", "second
+argument ... must be a pointer type"; Clang's "must be a non-member call
+expression", "must be of pointer type", "must not be a builtin call"); GCC
+takes the call in parentheses, which Clang refuses. Lowering evaluates the
+chain, then the call, which it makes through the callee's address with the
+chained signature (`nested.rs`'s `chained`), so the chain goes where a nested
+function takes its own: `%r10` on x86-64, LLVM's `nest`. Each pending chain
+is kept with the call expression it belongs to, which takes it when it is
+lowered, so the builtins nest in any order (in an argument, the chain, the
+callee, under `?:`, a comma or a statement expression), as in GCC and Clang.
+The interpreter lets the callee of such a call take no chain and ignore it,
+as compiled code does, and a call through a trampoline takes the
+trampoline's chain instead of the explicit one, as GCC's trampolines
+overwrite `%r10`. The WebAssembly back end refuses the call by name: a chain
+is one more parameter there, which the callee's table entry need not have,
+so `call_indirect` would trap (Clang: "WebAssembly hasn't implemented nest
+arguments"). A call to a function using `__builtin_va_arg_pack`, or a
+`musttail` one, is refused by name. GCC 13 and 14 pass no chain on a direct call to a
+function that takes none, where Clang and bcc pass it; C cannot read it
+there either way.
+
+gcc.dg's `cwsc1` reads the chain through an uninitialized local register
+variable (`register void *chain __asm__ ("%r10")`), which GCC reads from the
+register and Clang and bcc do not: a local register variable is the register
+only as an `asm` operand (GCC manual, "Local Register Variables"), so the
+test still fails in bcc, as it does with Clang 23.
 
 ## GNU nested functions (2026-10-30)
 

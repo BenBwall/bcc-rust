@@ -2467,6 +2467,47 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         if self.vector(item.ty).is_some() {
             return self.vector_step(item, increment, source);
         }
+        // A complex operand steps its real part; the imaginary part, the
+        // sign of a zero included, is kept, as GCC and Clang compute it.
+        // C2y: WG14 N3259; GNU extension: GCC manual, "Complex Numbers".
+        if let Repr::Complex { component } = self.repr(item.ty, source)? {
+            let [real, imaginary] = self.complex_parts(item, source)?;
+            let real = if component.is_float() {
+                let wide = component.half_format().map_or(component, |_| Type::F32);
+                let widened = if wide == component {
+                    real
+                } else {
+                    self.widen_half(real)
+                };
+                let bits = floats::from_integer(1, wide)
+                    .ok_or_else(|| LoweringError::missing("a floating type has no one", source))?;
+                let one = self.fconst(wide, bits);
+                let opcode = if increment {
+                    Opcode::Fadd
+                } else {
+                    Opcode::Fsub
+                };
+                let stepped = self.binary_inst(opcode, InstFlags::empty(), widened, one);
+                if wide == component {
+                    stepped
+                } else {
+                    self.convert(Opcode::Fptrunc, component, stepped)
+                }
+            } else {
+                // A complex integer's parts wrap, as GCC computes them.
+                let one = self.iconst(component, 1);
+                let opcode = if increment {
+                    Opcode::Iadd
+                } else {
+                    Opcode::Isub
+                };
+                self.binary_inst(opcode, InstFlags::empty(), real, one)
+            };
+            return Ok(Item {
+                operand: self.complex_pair([real, imaginary]),
+                ty:      item.ty,
+            });
+        }
         let value = self.value(item, source)?;
         let operand = match self.repr(item.ty, source)? {
             | Repr::Decimal { .. } =>
@@ -2937,8 +2978,52 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             .filter(|_| !open_external)
             .or(packed_callee)
             .and_then(|binding| Some((binding, self.unit.pack_function(binding)?)));
+        // A `__builtin_call_with_static_chain` around the call passes its
+        // chain after the fixed arguments, as a nested function takes one
+        // (`nested.rs`), through the function's address with the chained
+        // signature, so whatever the callee is it finds the chain in its
+        // place (`%r10` on x86-64).
+        // GNU extension: GCC manual, "Other Builtins".
+        let explicit_chain = match self.take_static_chain(info.expression) {
+            | Some(chain) => {
+                if packed.is_some() || musttail {
+                    return Err(LoweringError::unsupported(
+                        Construct::StaticChainCall,
+                        source,
+                    ));
+                }
+                Some(chain)
+            },
+            | None => None,
+        };
         self.save_receiver(source)?;
         let value = match (direct, callee_value) {
+            | (direct, callee_value) if let Some(chain) = explicit_chain => {
+                let address = match (direct, callee_value) {
+                    | (_, Some(pointer)) => pointer,
+                    | (Some(binding), None) => {
+                        let func = self
+                            .unit
+                            .direct_callee(binding)
+                            .map_err(|kind| at(kind, source))?;
+                        self.inst(InstData::FuncAddr { func }, Type::Ptr)
+                    },
+                    | (None, None) =>
+                        return Err(LoweringError::unsupported(
+                            Construct::StaticChainCall,
+                            source,
+                        )),
+                };
+                let chained = self.unit.chained(sig);
+                let fixed = self.unit.module.signature(chained).fixed_count() - 1;
+                let mut with_chain = ArenaVec::with_capacity_in(args.len() + 1, self.scratch);
+                with_chain.extend_from_slice(&args[..fixed]);
+                with_chain.push(chain);
+                with_chain.extend_from_slice(&args[fixed..]);
+                let args = self.scratch.alloc_slice_copy(&with_chain);
+                self.draft
+                    .push(Op::CallIndirect(chained, address, args), result)
+            },
             | _ if let Some((binding, record)) = packed => {
                 let types = self
                     .scratch

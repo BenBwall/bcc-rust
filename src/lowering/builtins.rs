@@ -595,6 +595,30 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             }
             return Ok(());
         }
+        // The chain is evaluated first, then the call, which takes it.
+        if instance.operation == CommonBuiltin::StaticChainCall {
+            let (Some(call), Some(chain)) = (
+                instance
+                    .operands
+                    .first()
+                    .and_then(|operand| operand.expression),
+                instance
+                    .operands
+                    .get(1)
+                    .and_then(|operand| operand.expression),
+            ) else {
+                return Err(LoweringError::missing(
+                    "a static chain call's operands are not retained",
+                    e.source_vectors,
+                ));
+            };
+            // GCC takes the call in parentheses.
+            self.tasks.push(Task::FinishBuiltin(e, instance));
+            self.tasks.push(Task::Evaluate(call));
+            self.tasks.push(Task::StaticChain(strip_parentheses(call)));
+            self.tasks.push(Task::Evaluate(chain));
+            return Ok(());
+        }
         if !(descriptor.arity.0..=descriptor.arity.1).contains(&instance.operands.len()) {
             return Err(LoweringError::missing(
                 "checked builtin operands are not retained",
@@ -640,6 +664,16 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         Ok(())
     }
 
+    /// The chain a `__builtin_call_with_static_chain` passes to the call
+    /// `call`, taken from the pending chains, the latest first.
+    pub(super) fn take_static_chain(&mut self, call: &'tu Expression<'tu>) -> Option<Value> {
+        let index = self
+            .static_chains
+            .iter()
+            .rposition(|&(pending, _)| std::ptr::eq(pending, call))?;
+        Some(self.static_chains.remove(index).1)
+    }
+
     /// Completes one intrinsic from its evaluated scalar operands.
     /// GNU extension: GCC manuals linked in this module's documentation.
     pub(super) fn finish_builtin(
@@ -648,6 +682,21 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         instance: &'tu BuiltinCallFacts<'tu>,
     ) -> Result<(), LoweringError> {
         let builtin = instance.operation;
+        // The call's result is the builtin's, on the stack.
+        if builtin == CommonBuiltin::StaticChainCall {
+            let call = instance
+                .operands
+                .first()
+                .and_then(|operand| operand.expression)
+                .map(strip_parentheses);
+            return match call.and_then(|call| self.take_static_chain(call)) {
+                | Some(_) => Err(LoweringError::missing(
+                    "a static chain call made no call",
+                    e.source_vectors,
+                )),
+                | None => Ok(()),
+            };
+        }
         if matches!(builtin, CommonBuiltin::Varargs(_)) {
             return self.finish_varargs(e, instance);
         }
@@ -699,7 +748,10 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         let result = match builtin {
             | CommonBuiltin::Atomic(atomic) =>
                 self.finish_atomic(e, instance, atomic, &items[..count])?,
-            | CommonBuiltin::Varargs(_) | CommonBuiltin::Library | CommonBuiltin::Offsetof =>
+            | CommonBuiltin::Varargs(_)
+            | CommonBuiltin::Library
+            | CommonBuiltin::Offsetof
+            | CommonBuiltin::StaticChainCall =>
                 return Err(LoweringError::missing(
                     "varargs must use keyword scheduling",
                     source,
@@ -1807,4 +1859,12 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
             },
         })
     }
+}
+
+/// `e` without the parentheses around it.
+fn strip_parentheses<'tu>(mut e: &'tu Expression<'tu>) -> &'tu Expression<'tu> {
+    while let ExpressionType::Parenthesized { expression } = e.kind {
+        e = expression;
+    }
+    e
 }

@@ -50,11 +50,15 @@ fn unsupported_constructs_name_themselves() {
     let cases = [
         (
             "double _Complex f(void) { _Atomic(double _Complex) z; return z; }",
-            "atomic complex values",
+            "atomic complex objects",
         ),
         (
             "void f(_Atomic(float _Complex) *z) { *z += 1.0; }",
-            "atomic complex values",
+            "atomic complex objects",
+        ),
+        (
+            "void f(_Atomic(double _Complex) *z) { ++*z; }",
+            "atomic complex objects",
         ),
         (
             "void f(void) { __asm__(\"\" :: \"y\"(1)); }",

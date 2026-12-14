@@ -93,6 +93,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 return Some(self.clear_padding_builtin(e, arguments.as_slice())),
             | crate::builtins::TypeRule::Tgmath =>
                 return Some(self.tgmath_builtin(e, arguments.as_slice())),
+            | crate::builtins::TypeRule::StaticChainCall =>
+                return Some(self.static_chain_call(e, arguments.as_slice())),
             | crate::builtins::TypeRule::GenericBit => {
                 let CommonBuiltin::GenericBit(operation) = builtin else {
                     return None;
@@ -513,6 +515,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             | CommonBuiltin::Apply
             | CommonBuiltin::ApplyReturn
             | CommonBuiltin::ClearPadding
+            | CommonBuiltin::StaticChainCall
             | CommonBuiltin::Bit(..)
             | CommonBuiltin::GenericBit(_)
             | CommonBuiltin::Carry(..)

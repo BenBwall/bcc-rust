@@ -28,6 +28,24 @@ GCC_ONLY = {
     "__builtin_ia32_sqrtsd": ["V2d", "V2d"],
     "__builtin_ia32_sqrtss": ["V4f", "V4f"],
 }
+# GCC's SSE and SSE2 bitwise builtins, which Clang lacks and bcc's headers do
+# not call (they use the vector operators, as GCC's own headers do now), with
+# their GCC 14 signatures: registered for the GCC identity alone, with no
+# `__bcc_` spelling.
+GCC_ONLY_UNCALLED = {
+    "__builtin_ia32_andnpd": ["V2d", "V2d", "V2d"],
+    "__builtin_ia32_andnps": ["V4f", "V4f", "V4f"],
+    "__builtin_ia32_andpd": ["V2d", "V2d", "V2d"],
+    "__builtin_ia32_andps": ["V4f", "V4f", "V4f"],
+    "__builtin_ia32_orpd": ["V2d", "V2d", "V2d"],
+    "__builtin_ia32_orps": ["V4f", "V4f", "V4f"],
+    "__builtin_ia32_pand128": ["V2q", "V2q", "V2q"],
+    "__builtin_ia32_pandn128": ["V2q", "V2q", "V2q"],
+    "__builtin_ia32_por128": ["V2q", "V2q", "V2q"],
+    "__builtin_ia32_pxor128": ["V2q", "V2q", "V2q"],
+    "__builtin_ia32_xorpd": ["V2d", "V2d", "V2d"],
+    "__builtin_ia32_xorps": ["V4f", "V4f", "V4f"],
+}
 SCALARS = {"void":"v", "char":"c", "signed char":"a", "unsigned char":"A", "short":"s", "unsigned short":"S", "int":"i", "unsigned int":"I", "long":"l", "unsigned long":"L", "long long":"q", "unsigned long long":"Q", "float":"f", "double":"d"}
 SIZES = {"c":1,"a":1,"A":1,"s":2,"S":2,"i":4,"I":4,"q":8,"Q":8,"f":4,"d":8}
 
@@ -240,6 +258,11 @@ def emit(specs, ranges):
             ident = id_prefix + identity(name).removeprefix("X86")
             spelling = prefix + name.removeprefix("__") if prefix else name
             rows.append(f'    {constructor}(Id::{ident}, "{spelling}", {names[0]}, &[{", ".join(names[1:])}], &[{", ".join("P" for _ in names[1:])}]),')
+    rows.append("    // GCC's SSE and SSE2 bitwise operations, which Clang 23 lacks and bcc's")
+    rows.append("    // headers do not call (`GCC_ONLY_UNCALLED` in the generator).")
+    for name, codes in GCC_ONLY_UNCALLED.items():
+        names = [rust_type(code)[0] for code in codes]
+        rows.append(f'    gcc_x86(Id::{identity(name)}, "{name}", {names[0]}, &[{", ".join(names[1:])}], &[{", ".join("P" for _ in names[1:])}]),')
     text += "pub(super) const BUILTINS: &[BuiltinDescriptor] = &[\n" + "\n".join(rows) + "\n];\n"
     text += "\n/// Header calls owned by the scalar shard, with the Clang signature each\n"
     text += "/// scalar descriptor must agree with (checked by the registry tests).\n"

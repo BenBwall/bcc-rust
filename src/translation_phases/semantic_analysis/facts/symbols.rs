@@ -327,8 +327,6 @@ pub(crate) enum UnsupportedAttribute {
     InitFunctionParameters,
     /// A section name that cannot be carried to the object file.
     SectionName,
-    /// An alias whose target or alias name carries a GNU assembler label.
-    AliasAssemblerLabel,
     /// An alias whose thread storage duration differs from its target's.
     AliasThreadLocal,
     /// Clang `address_space`: on x86-64, address spaces 256-258 address
@@ -358,7 +356,6 @@ impl UnsupportedAttribute {
             | Self::Multiversioning => "function multiversioning attributes",
             | Self::InitFunctionParameters => "constructors and destructors with parameters",
             | Self::SectionName => "this section name",
-            | Self::AliasAssemblerLabel => "aliases involving assembler labels",
             | Self::AliasThreadLocal => "aliases between thread-local and other objects",
             | Self::AddressSpace => "the `address_space` attribute",
             | Self::SwiftParameter => "Swift parameter attributes such as `swift_async_context`",

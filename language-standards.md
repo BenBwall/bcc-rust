@@ -81,7 +81,7 @@ feature matrix, is implemented through the batch pipeline. These limits remain:
   - The matrix cells bcc misses for another reason than `__extension__` are
     not checked (`-` in `tests/fixtures/extension_marks/matrix.tsv`): GCC
     refuses a flexible array member in a union or as a structure's only
-    member, where bcc warns; bcc refuses `++` on a complex object, a
+    member, where bcc warns; bcc refuses a
     `static` object in a `for` declaration and an array initialized from a
     compound literal inside an `__extension__` operand; and it lacks GCC's
     "struct has no named members", "dereferencing 'void *' pointer",
@@ -1154,6 +1154,22 @@ declaration runs first, and a header without an expression tests its single
 object's value (an array's address), promoted for `switch`; an object whose
 value cannot be the condition is the ordinary condition error.
 
+`++` and `--` on a complex operand
+([N3259](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3259.pdf), which
+GCC 15 implements) add or subtract one in the real part and keep the
+imaginary part, the sign of a zero included, on every back end and under
+every identity. Before C2y it is a GNU extension both compilers take, which
+`-pedantic` reports in each one's words (GCC 14: "ISO C does not support
+'++' and '--' on complex types"; Clang: "ISO C does not support '++'/'--' on
+complex integer type '_Complex float'"); in C2y it is silent, as GCC 15 and
+Clang 23 are, under the GCC identity too, as for the other C2y features bcc
+takes there. An `_Atomic` complex operand passes semantic analysis
+and is refused by lowering by name ("atomic complex objects"), as every
+other use of an atomic complex object is: lowering has no atomic complex
+loads, stores or compare-exchanges, which GCC and Clang make through
+libatomic (GCC 14: `__atomic_load_16` and `__atomic_compare_exchange_16` for a
+`double _Complex`).
+
 Named `break` and `continue` (N3355) compile on every back end. Semantic
 analysis resolves the name to the enclosing iteration or `switch` statement a
 label names and records an ordinary `break` or `continue` jump to it, so the
@@ -1577,7 +1593,9 @@ does not support literal 'wb' suffixes before C23 [-Wpedantic]`).
 Suffix recognition follows the mode gates for pasted tokens too. GNU binary
 constants before C23 report the C23 origin. GNU imaginary `i`/`j` suffixes keep
 the real component's precision and signedness, in either order with ordinary
-floating suffixes; an integer takes no `f` suffix. Dollar identifiers, including
+floating suffixes; an integer takes no `f` suffix, and its `i` or `j` may stand
+anywhere among its `u` and `l` suffix letters (`1ill`, `1uil`, `2LLj`), but not
+between the two letters of `ll` (`1lil`), as GCC and Clang read them. Dollar identifiers, including
 continuations, report GNU policy diagnostics, except inside a written
 `#include <...>` name; `-fno-dollars-in-identifiers` makes `$` an ordinary
 character outside identifiers, as GCC, Clang and TCC do, and
@@ -2985,7 +3003,13 @@ GCC's `__builtin_ia32_sqrt{ps,pd,ss,sd}` (which Clang 23 lacks: bcc has
 them under the GCC identity on x86 targets, where `__has_builtin` reports
 them as GCC 14's does, and the headers call them under every identity by
 the spelling `__bcc_builtin_ia32_sqrtps` and kin, which `__has_builtin`
-never reports) and the `__builtin_ia32_cvt*2dq` and
+never reports), GCC's SSE and SSE2 bitwise builtins
+`__builtin_ia32_{and,andn,or,xor}{ps,pd}` and
+`__builtin_ia32_p{and,andn,or,xor}128` (GCC identity only, as GCC 14's
+`__has_builtin` reports them; bcc's headers write the vector operators
+instead, as GCC's now do), which lowering expands into the bitwise
+operations on each 64-bit half, so a NaN's payload and a zero's sign pass
+unchanged, and the `__builtin_ia32_cvt*2dq` and
 `cvt*2si` builtins, which every back end but WebAssembly lowers, so a
 negative lane leaves `errno` alone, a conversion rounds by MXCSR's mode,
 gives the integer indefinite value for NaN and out of range and raises
@@ -3339,7 +3363,12 @@ Implemented meanings, with Clang's applicability diagnostics:
   Repeated alias definitions diagnose. Block-scope aliases validate their
   arguments and participate in redefinition checks but neither emit an alias
   nor resolve its target, as in Clang.
-  A target or alias with an assembler label is refused.
+  An alias names its target by the target's symbol, as both compilers
+  resolve it: an assembler label replaces the C name (`int x __asm__ ("y")`
+  is the target `"y"`, and `alias ("x")` names nothing), and an alias with a
+  label of its own is emitted under that label. Of the entities that share a
+  symbol (`int f (void) __asm__ ("g")` and `extern int g (void)`), the
+  definition is the target, whichever is declared last.
   A thread-local alias of a thread-local object is a `thread_local` LLVM
   alias, as Clang emits it; an alias whose storage duration differs from its
   target's, which Clang accepts and emits as an alias of the wrong storage,
@@ -4946,8 +4975,8 @@ structures; and under the GCC identity `__builtin_creal`, `cimag` and `conj`
 of a constant fold, as GCC folds them and Clang does not.
 
 Still refused, now by name ("not yet supported by lowering:
-`__builtin_stack_save`"): `__builtin_call_with_static_chain`,
-`__builtin_speculation_safe_value` and `__builtin_stack_{save,restore}`,
+`__builtin_stack_save`"): `__builtin_speculation_safe_value` and
+`__builtin_stack_{save,restore}`,
 also as an operand of an operator (`__builtin_stack_save () != 0`);
 any other unregistered `__builtin_` name is "a builtin this compiler does
 not know". `__auto_type` and C23 `auto` inference are implemented since
@@ -5006,6 +5035,24 @@ GCC folds `__builtin_powi (1.1, 15)` in its own extended precision at every
 level, and Clang and bcc at `-O2` through LLVM, where at `-O0` both call
 the runtime, whose last bit differs. GCC also folds a constant call in a
 static initializer, which Clang and bcc refuse as no constant.
+
+## A designator into a flexible array member (2026-12-13)
+
+GCC lets a designator lead into the flexible array member of a static
+object's own initializer; Clang refuses it. Probed with GCC 14.2 and Clang
+23.1.5, for `struct T { int a; char b[]; };`:
+
+| | GCC 14 | Clang 23 |
+| --- | --- | --- |
+| `struct T t = { .a = 1, .b[2] = 'a' };`, a range (`.b[0 ... 3] = 7`), elements after a string or list for the member (`.b = "abcd", .b[0] = '2'`) | accepted; `-Wpedantic` "initialization of a flexible array member"; the symbol's size covers the last element (`t` is 7 bytes) | "designator into flexible array member subobject" |
+| a string or list for the whole member after elements (`.b[4] = 'x', .b = "q"`) | accepted; it replaces them, extent included (6 bytes) | error |
+| a `static` local | accepted | error |
+| an automatic object | "non-static initialization of a flexible array member" | error |
+| the member of a nested structure (`.t.b[2] = 3`) | "initialization of flexible array member in a nested context" | error |
+
+`sizeof` stays the structure's in both. Under the GCC identity bcc accepts the
+rows GCC accepts, with bcc's `-pedantic` report of a flexible array
+initialization, and sizes the object as GCC does; under the Clang identity it keeps Clang's error.
 
 ## A string for a nested flexible array member (2026-12-07)
 

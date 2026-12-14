@@ -9,6 +9,7 @@
 use super::{
     Analyzer,
     SemanticErrorKind,
+    TypeId,
     expressions::ExpressionInfo,
 };
 use crate::{
@@ -19,6 +20,7 @@ use crate::{
         FeatureOrigin,
         RuleSet,
     },
+    diagnostics::format_in,
     translation_phases::{
         SourceVectors,
         context::Context,
@@ -70,6 +72,37 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 source,
             );
         }
+    }
+
+    /// What `-pedantic` says of `++` or `--` on a complex operand before
+    /// C2y, which adds one to its real part: GCC and Clang have taken it as
+    /// an extension, each in its own words, and C2y takes it (WG14 N3259,
+    /// <https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3259.pdf>), where
+    /// Clang 23 is silent, as bcc's GCC identity is for C2y's other
+    /// features.
+    /// GNU extension: GCC manual, "Complex Numbers"; extends C99 §6.5.2.4
+    /// paragraph 1, p. 75; PDF p. 87 and §6.5.3.1 paragraph 1, p. 78; PDF
+    /// p. 90.
+    pub(super) fn report_complex_step(&mut self, e: &'tu Expression<'tu>, ty: TypeId) {
+        if self.context.configuration.standard() >= CStandard::C2y {
+            return;
+        }
+        let site = e.operator_source_vectors.unwrap_or(e.source_vectors);
+        if self.context.configuration.compiler_identity().rules() == RuleSet::Gcc {
+            self.report_pedantic_extension(
+                "ISO C does not support '++' and '--' on complex types",
+                site,
+            );
+            return;
+        }
+        let spelled = self
+            .type_spelling(ty.unqualified(), false)
+            .unwrap_or("_Complex");
+        let text = format_in!(
+            self.scratch,
+            "ISO C does not support '++'/'--' on complex integer type '{spelled}'"
+        );
+        self.report_pedantic_extension(text, site);
     }
 
     /// What GCC's `-pedantic` says of each use of `__FUNCTION__` and

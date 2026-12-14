@@ -276,3 +276,107 @@ block0(v0: i32, v1: i16):
 ";
     assert_combine(input, expected);
 }
+
+/// Rule 10: a product that cannot overflow, divided by its constant factor,
+/// is the other factor; a wrapping product, a factor that differs, or a
+/// division of the other signedness stays.
+#[test]
+fn a_product_divided_by_its_factor_is_the_other_factor() {
+    let input = "\
+function @f(i32, i32) -> i32 external {
+block0(v0: i32, v1: i32):
+    v2 = iconst.i32 2
+    v3 = iconst.i32 3
+    v4 = imul.i32 nsw v0, v2
+    v5 = sdiv.i32 v4, v2
+    v6 = imul.i32 nuw v3, v1
+    v7 = udiv.i32 v6, v3
+    v8 = imul.i32 v0, v2
+    v9 = sdiv.i32 v8, v2
+    v10 = imul.i32 nuw v0, v2
+    v11 = sdiv.i32 v10, v2
+    v12 = imul.i32 nsw v1, v2
+    v13 = sdiv.i32 v12, v3
+    v14 = iadd.i32 v5, v7
+    v15 = iadd.i32 v14, v9
+    v16 = iadd.i32 v15, v11
+    v17 = iadd.i32 v16, v13
+    return v17
+}
+";
+    let expected = "\
+function @f(i32, i32) -> i32 external {
+block0(v0: i32, v1: i32):
+    v2 = iconst.i32 2
+    v3 = iconst.i32 3
+    v4 = imul.i32 v0, v2
+    v5 = sdiv.i32 v4, v2
+    v6 = imul.i32 nuw v0, v2
+    v7 = sdiv.i32 v6, v2
+    v8 = imul.i32 nsw v1, v2
+    v9 = sdiv.i32 v8, v3
+    v10 = iadd.i32 v0, v1
+    v11 = iadd.i32 v10, v5
+    v12 = iadd.i32 v11, v7
+    v13 = iadd.i32 v12, v9
+    return v13
+}
+";
+    assert_combine(input, expected);
+}
+
+/// Rule 10 at the edges: the factors -1 and the minimum and an `exact`
+/// division fold; a product of a poison factor, which no rule takes (both
+/// factors are constants), stays poison as it was; an unsigned division of
+/// a product that is only `nsw` stays, as does a signed one of a product
+/// that is only `nuw`.
+#[test]
+fn a_divided_product_folds_only_with_its_own_flag() {
+    let input = "\
+function @f(i32) -> i32 external {
+block0(v0: i32):
+    v1 = iconst.i32 -1
+    v2 = iconst.i32 -2147483648
+    v3 = iconst.i32 7
+    v4 = poison.i32
+    v5 = imul.i32 nsw v0, v1
+    v6 = sdiv.i32 v5, v1
+    v7 = imul.i32 nsw v2, v0
+    v8 = sdiv.i32 v7, v2
+    v9 = imul.i32 nsw v0, v3
+    v10 = sdiv.i32 exact v9, v3
+    v11 = imul.i32 nuw v4, v3
+    v12 = udiv.i32 v11, v3
+    v13 = imul.i32 nsw v0, v3
+    v14 = udiv.i32 v13, v3
+    v15 = imul.i32 nuw v0, v3
+    v16 = sdiv.i32 v15, v3
+    v17 = iadd.i32 v6, v8
+    v18 = iadd.i32 v17, v10
+    v19 = iadd.i32 v18, v12
+    v20 = iadd.i32 v19, v14
+    v21 = iadd.i32 v20, v16
+    return v21
+}
+";
+    let expected = "\
+function @f(i32) -> i32 external {
+block0(v0: i32):
+    v1 = iconst.i32 7
+    v2 = poison.i32
+    v3 = imul.i32 nuw v2, v1
+    v4 = udiv.i32 v3, v1
+    v5 = imul.i32 nsw v0, v1
+    v6 = udiv.i32 v5, v1
+    v7 = imul.i32 nuw v0, v1
+    v8 = sdiv.i32 v7, v1
+    v9 = iadd.i32 v0, v0
+    v10 = iadd.i32 v9, v0
+    v11 = iadd.i32 v10, v4
+    v12 = iadd.i32 v11, v6
+    v13 = iadd.i32 v12, v8
+    return v13
+}
+";
+    assert_combine(input, expected);
+}

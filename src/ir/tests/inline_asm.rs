@@ -104,7 +104,7 @@ fn verifier_keeps_the_operand_rules() {
         ),
         (
             "asm \"\" (in \"x\" i32 v0)",
-            "an SSE register holds a f32 or f64",
+            "an SSE register holds a f32, f64, f128 or i128",
         ),
         (
             "asm \"\" (in \"t\" i32 v0)",

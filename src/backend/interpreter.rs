@@ -309,6 +309,10 @@ struct Machine<'m, 'ir, 'a> {
     argument_types: ArenaVec<'a, Type>,
     /// The static chain the next call through a trampoline passes.
     pending_chain:  Option<RuntimeValue>,
+    /// The position of a static chain the next call drops: the function
+    /// `__builtin_call_with_static_chain` calls takes none, and ignores it
+    /// as on the machine.
+    dropped_chain:  Option<usize>,
     /// The call being made carries a tail-call marker: a defined callee
     /// takes the executing frame's place ([`Machine::replace_frame`]).
     tail_call:      crate::ir::TailCall,

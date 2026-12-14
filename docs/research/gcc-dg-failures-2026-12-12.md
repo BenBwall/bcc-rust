@@ -914,3 +914,189 @@ and recursive (`build/scratch.tail/execute-final-*`), against the
 level 1,581 / 1,582 and GCC 1,666 / 1,668 as before, recursive one more in
 each (`ieee/fp-cmp-7`, and `ieee/compare-fp-3` under GCC's), which #509
 fixed after the baseline.
+
+## Fifth round (`agent/gccdg-gaps-5`, 2026-12-13)
+
+The single-cause gaps of the triage, and the folds the tests assert, taken
+on from `main` at `5d611f951`. Run with the tracked runner, all three
+fidelity flags, GCC identity, arms A0, B0, A1 and B1, three workers, a
+60-second deadline (`build/scratch.dg5/run-dg.sh`, dev-profile binaries),
+counted over the 2,117 applicable sources (`tools/count4.py`):
+
+| Binary | A0 pass | B0 pass | A1 pass | B1 pass | Pass in all four |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `main` at `5d611f951` | 1,993 | 1,995 | 1,994 | 1,997 | 1,990 |
+| this branch at `425894a34` | 1,999 | 2,001 | 2,001 | 2,003 | 1,996 |
+
+Seven tests change and none passes in fewer arms: `alias-7`,
+`c2y-complex-1`, `c2y-imaginary-constants-11`, `pr56078`, `pr87054` and
+`torture/pr50444` fail → pass in all four arms; `fwrapv-2` passes in A1 as
+well as B1 (the division rule below); `cwsc1` goes from a refusal to a wrong
+result (below). The later `22b247d33` changes only code structure.
+
+### The 127 failures on `main`
+
+Each test failing in an arm is counted once. Since the fourth round's 150
+(`main` at `352890b9b`), the sibling-call (7), `-mgeneral-regs-only` (6),
+stack-protector, `-fshort-wchar`, `weakref`, `__atomic_is_lock_free` and
+`-mms-bitfields` rows emptied and the object-size row went from 34 to 30;
+no new cause appeared.
+
+| Class | Tests | Cause | Tests by name |
+| --- | ---: | --- | --- |
+| R | 6 | fixed here | `alias-7`, `c2y-complex-1`, `c2y-imaginary-constants-11`, `pr56078`, `pr87054`, `torture/pr50444` |
+| R | 1 | builtin implemented; the test reads the chain through an uninitialized register variable (GCC only) | `cwsc1` |
+| R | 5 | left | `builtin-counted-by-ref-1`, `c23-attr-reproducible-5`, `c23-attr-unsequenced-5`, `torture/bfloat16-complex`, `torture/no-callee-saved-run-1a` |
+| O | 30 | object sizes, counted_by, -fstrict-flex-arrays | `builtin-dynamic-object-size-0`, `builtin-dynamic-object-size-1`, `builtin-dynamic-object-size-13`, `builtin-dynamic-object-size-15`, `builtin-dynamic-object-size-16`, `builtin-dynamic-object-size-2`, `builtin-dynamic-object-size-20`, `builtin-dynamic-object-size-3`, `builtin-dynamic-object-size-4`, `builtin-dynamic-object-size-5`, `builtin-dynamic-object-size-6`, `builtin-dynamic-object-size-8`, `builtin-dynamic-object-size-pr120780`, `builtin-object-size-1`, `builtin-object-size-13`, `builtin-object-size-15`, `builtin-object-size-16`, `builtin-object-size-2`, `builtin-object-size-3`, `builtin-object-size-4`, `builtin-object-size-6`, `builtin-object-size-8`, `flex-array-counted-by-2`, `flex-array-counted-by-3`, `flex-array-counted-by-4`, `flex-array-counted-by-5`, `pr101836`, `pr101836_1`, `pr101836_2`, `pr101836_3` |
+| O | 22 | a GCC fold or optimization the test asserts | `20031102-1`, `addr_equal-1`, `builtin-bswap-12`, `builtins-32`, `fold-cstring`, `fold-cvect`, `fwrapv-2`, `loop-2`, `noreturn-8`, `pr19633-1`, `pr27959-2`, `pr27959`, `pr48837`, `pr61441`, `pr88598-3`, `signbit-6`, `strlenopt-81`, `torture/builtin-math-7`, `torture/pr27302-2`, `torture/pr27302`, `va-arg-pack-len-1`, `vrp-overflow-1` |
+| O | 12 | _Float128x | `torture/float128x-basic`, `torture/float128x-builtin-issignaling-1`, `torture/float128x-builtin`, `torture/float128x-complex`, `torture/float128x-floath`, `torture/float128x-nan-floath`, `torture/float128x-nan`, `torture/float128x-tg-2`, `torture/float128x-tg-3`, `torture/float128x-tg`, `torture/fp-int-convert-float128x-timode`, `torture/fp-int-convert-float128x` |
+| O | 10 | GIMPLE front end | `gimplefe-14`, `pr109732`, `pr119071`, `pr80170`, `pr93820-2`, `pr98211`, `torture/20191011-1`, `torture/pr117363-1`, `torture/pr89595`, `torture/pr93586` |
+| O | 7 | -fexceptions with unwind.h | `cleanup-10`, `cleanup-11`, `cleanup-12`, `cleanup-13`, `cleanup-5`, `cleanup-8`, `cleanup-9` |
+| O | 7 | -fsplit-stack | `pr85388-1`, `pr85388-2`, `pr85388-3`, `split-1`, `split-2`, `split-3`, `split-5` |
+| O | 3 | -frounding-math | `torture/fp-double-convert-float-1`, `torture/fp-uint64-convert-double-1`, `torture/fp-uint64-convert-double-2` |
+| O | 7 | one option each | `atomic-noinline`, `bitfld-9`, `gcov-info-to-gcda`, `sinatan-1`, `spec-options`, `torture/bfloat16-builtin-issignaling-1`, `utf8-1` |
+| O | 4 | ilp32 or GCC's default flags | `attr-ms_struct-1`, `attr-ms_struct-2`, `pragma-align`, `strlenopt-64` |
+| O | 4 | type-based alias analysis | `alias-14`, `gnu23-tag-alias-2`, `gnu23-tag-alias-5`, `gnu23-tag-alias-7` |
+| O | 2 | -flto | `gnu23-tag-alias-3`, `pr114713` |
+| O | 4 | one each (plan9, GCC 15 nullptr default, -fshort-enums, [*] literal) | `anon-struct-12`, `torture/pr119973`, `torture/pr71598-2`, `vla-stexp-2` |
+| O | 2 | effective target or dg-shouldfail the runner does not evaluate | `atomic-store-6`, `field-merge-6` |
+| G | 1 | fails with GCC 13.3 | `pr119151` |
+
+### The R class, one commit each
+
+| Cause | Test | Change |
+| --- | --- | --- |
+| A designator into a flexible array member | `pr56078` | Under the GCC identity a designator may lead into the member of a static object's own initializer (`.b[2] = 'a'`), which extends it as its own list would; the symbol is sized as GCC 14 sizes it (`{ 1, .b[5] = 1 }` is 10 bytes), `sizeof` unchanged. GCC refuses it in an automatic object and in a nested structure, Clang everywhere, and so does bcc (`language-standards.md`, "A designator into a flexible array member") |
+| `__int128` for `x` | `pr87054` | A 16-byte value takes a whole SSE register for `x`: `__int128`, `__float128` and vectors (GCC and Clang), `_Decimal128` and 16-byte arrays, structures and unions (GCC only). LLVM gets `i128`/`fp128` with `x`; the native back end loads the register from a temporary with `movups` and stores outputs from it |
+| An SSE builtin | `torture/pr50444` | GCC's `__builtin_ia32_{and,andn,or,xor}{ps,pd}` and `__builtin_ia32_p{and,andn,or,xor}128` (GCC identity, x86), expanded into bitwise operations on 64-bit halves, so the interpreter runs them too |
+| Aliases of assembler labels | `alias-7` | Alias targets resolve by symbol, an assembler label replacing the C name, as both compilers resolve them; an alias's own label names the emitted alias |
+| `1ill` | `c2y-imaginary-constants-11` | The `i` or `j` of an imaginary integer constant may stand anywhere among its suffix letters, not between the two `l`s of `ll`, as in GCC and Clang. The test's subject, N3298's diagnostic for integer imaginary constants in C2y, is a `-pedantic` warning; bcc reports every imaginary constant as a GNU extension |
+| `++` on a complex operand | `c2y-complex-1` | `++` and `--` step the real part and keep the imaginary part, sign of zero included (C2y's N3259, Ballman; implemented by GCC 15). GCC 14 and Clang take it in every mode with a `-pedantic` warning, each in its own words, which bcc gives before C2y; in C2y it is silent under both identities, the precedent of named loops and `if` declarations |
+| `__builtin_call_with_static_chain` | `cwsc1` | Implemented under both identities (Clang 23 has it too): the call is made through the callee's address with the chained signature, so the chain is in `%r10` (LLVM `nest`) on every back end; the interpreter lets a callee that takes no chain ignore it. Misuse is refused in each compiler's words. The test still fails, as it does with Clang 23: it reads the chain through an uninitialized local register variable, which GCC reads from `%r10` and bcc does not (a local register variable is its register only as an `asm` operand). GCC 13 and 14 pass no chain on a direct call to a function that takes none, where Clang and bcc pass it |
+
+Left:
+
+- `__BC__` (`torture/bfloat16-complex`): complex `_Float16` through
+  `mode (HC)` does not work either: bcc's `mode` attribute knows `SF`, `DF`,
+  `XF`, `TF` and `KF` and their complex forms, not `HF`, `HC`, `BF` or `BC`,
+  though GCC 14 takes all four on x86-64 and Clang 23 takes `HF`/`HC` (as
+  `__fp16`, not `_Float16`). `BC` needs a complex `__bf16` type, which bcc
+  lacks (GCC 14 spells it only through the mode; Clang refuses
+  `_Complex __bf16`): a new scalar type through layout, arithmetic and the
+  ABI.
+- `__builtin_counted_by_ref` (`builtin-counted-by-ref-1`) and
+  `__builtin_has_attribute` with `reproducible`/`unsequenced`
+  (`c23-attr-*-5`): GCC 15's.
+- `no_callee_saved_registers` (`torture/no-callee-saved-run-1a`, GCC 14):
+  LLVM 23 has the function attribute `"no_callee_saved_registers"` (the
+  callee saves nothing; a caller of a declaration carrying it saves `%rbx`,
+  `%rbp` and `%r12`-`%r15` around the call, checked with LLVM 23.1.5), and
+  the native back end could clobber every register at such a call and skip
+  the callee's saves. But GCC makes it a property of the function type, and
+  bcc keeps calling conventions out of its function types: a call through a
+  pointer would not know to save the registers, so taking such a function's
+  address would have to be refused, and GCC 14's callee at `-O2` also uses
+  `%rbp` without saving it, which a caller keeping a frame pointer must then
+  save. Not started; still refused by name ("calling conventions").
+
+### The folds the tests assert
+
+The 22 tests of the fold class, each built with GCC 14.2 (`-S`, linked by
+GCC 13) at `-O0` and at its own level, Clang 23.1.5 at `-O0`, and bcc's
+unoptimized and optimized IR (`build/scratch.dg5/folds/`):
+
+| Test | Fails in | What the test needs | GCC 14 `-O0` | Class |
+| --- | --- | --- | --- | --- |
+| `20031102-1`, `pr27959`, `pr27959-2`, `pr48837` | all | inlining a C99 inline-only definition, whose body bcc's IR does not have | no | optimizer (inline-only bodies), not a fold |
+| `addr_equal-1` | all | distinct objects and functions compare unequal, `p != p` is false, a non-weak alias equals its target, a `__builtin_constant_p` answered after inlining | partly (it still aborts) | GCC-specific overall |
+| `builtin-bswap-12` | all | a 128-bit load forwarded from two 64-bit stores to a union | no | optimizer (store forwarding) |
+| `builtins-32` | all | plainly declared `signbit`, `signbitf`, `signbitl` taken as GCC's library builtins | no | GNU implicit builtin |
+| `fold-cstring`, `fold-cvect` | all | bcc folds every read; the unused internal object that names the undefined symbol remains | no | optimizer (unused internal globals) |
+| `loop-2` | all | none: it passes with gcc.dg's default `-ansi -pedantic-errors`, which the runner does not apply to a test without `dg-options` | — | runner |
+| `noreturn-8` | all | inferring that a function never returns | no | optimizer |
+| `pr19633-1` | all | alias analysis of a by-value structure, a global and a stack slot | no | optimizer |
+| `strlenopt-81` | all | GCC's string-length pass | no | GCC-specific |
+| `torture/builtin-math-7` | all | the complex product `(1+ε)(1-ε)` folded correctly rounded (MPC), real part `-0x1p-104` where bcc folds 0 | yes | GCC-specific rounding |
+| `torture/pr27302` | A0, B0 | `(a < b) != (b > a)` is 0 | yes | already folded by `--opt=bcc` (A1, B1 pass) |
+| `torture/pr27302-2` | all | `a - C < b` ⇔ `a - (C - 1) <= b` and its siblings, under undefined signed overflow | yes | GCC-specific canonicalization |
+| `vrp-overflow-1` | all | ranges from earlier branches, `x <=u x - C` rules | no | value ranges |
+| `fwrapv-2` | A0, B0 (A1 before) | `(2 * x) / 2` is `x` where signed overflow is undefined | yes | optimizer: rule 10 below; A1 now passes |
+| `signbit-6` | all | `(-x) >> 31` as `-(x > 0)`, which assumes no overflow; and `optimize ("O0")` on one function | no | GCC-specific |
+| `va-arg-pack-len-1` | A0, B0, A1 | `__builtin_constant_p` of an argument answered after `always_inline` expansion, which the LLVM arm does before the query is closed | no | pass ordering |
+| `pr61441` | all | `(float) fabs ((double) f)` as `fabsf (f)`, which keeps a signaling NaN the conversion quiets | yes | GCC-specific (not sound for sNaN) |
+| `pr88598-3` | all | `x * 0` as `+0` under `-fno-signed-zeros`, wrong for `-0`, NaN and infinities | no | GCC-specific |
+
+None of them needs a front-end fold of plain C semantics: of the five GCC
+folds at `-O0`, `pr27302` is already folded by the optimizer, `pr27302-2`
+and `fwrapv-2` rely on undefined signed overflow (bcc's front end has no
+such layer; its IR carries the fact as `nsw`), `pr61441` changes the value
+of a signaling NaN, and `builtin-math-7` asks for GCC's correctly rounded
+complex arithmetic. Two general, sound folds came out of the analysis and
+are implemented, each with unit tests:
+
+- `fold` and `sccp` decide a pointer compared with itself as they do an
+  integer (`p == p`, `p <= p`), which `addr_equal-1` asserts among others.
+- `combine` rule 10: `sdiv (imul nsw x, c), c` and `udiv (imul nuw x, c), c`
+  are `x` for a constant `c` other than 0 (`fwrapv-2`); a wrapping product
+  stays, so `-fwrapv` keeps `(2 * INT_MAX) / 2` at -1.
+
+`scripts/gcc_identity_differential.py`, seeds 1 to 2,000, both identities
+(`build/scratch.dg5/diff1`): every bcc arm agrees with the interpreter's
+reference on all 2,000 GCC-identity programs and the 1,103 the Clang identity
+takes. The seven findings are in the reference compilers' arms (six where
+GCC 14 at `-O2` differs, one where GCC 13 at `-O0` raises a flag), the same
+seven with `main`'s binary.
+
+The GCC torture `execute` survey on arms A1 and B1 (`--opt=bcc`), recursive,
+both identities (`build/scratch.dg5/execute-*`), gives the same class for
+every source with `main` at `5d611f951` and with this branch at `425894a34`:
+Clang identity 1,650 / 1,651 of 1,890 (top level 1,581 / 1,582 of 1,677), GCC
+identity 1,734 / 1,736 (top level 1,666 / 1,668), as in the sibling-call
+round.
+
+Left for later, by the analysis above: inline-only bodies for the optimizer
+(four tests), removing unused internal globals (two), answering
+`__builtin_constant_p` after `always_inline` expansion on the LLVM arm (one),
+the runner's default `-ansi -pedantic-errors` (one), store forwarding and
+alias analysis (two), value ranges and noreturn inference (two).
+
+### Review round (2026-12-14)
+
+A review of `bf2f037d3` confirmed the folds (`-fwrapv`, 8 to 128 bits,
+pointers one past the end), the flexible array objects' bytes, sizes and
+`__builtin_object_size`, the twelve SSE builtins and the ordinary imaginary
+suffixes, and found these; each is fixed with a regression test in
+`tests/integration/gcc_dg_regressions.rs`:
+
+- **Nested static chain calls.** Lowering kept one pending chain for the
+  next call, so `__builtin_call_with_static_chain (g
+  (__builtin_call_with_static_chain (f (), &b)), &a)` passed `&b` to `f` and
+  nothing to `g`. Each chain now waits for its own call expression; an
+  argument, the chain, the callee, `?:`, a comma and a statement expression
+  each hold a nested builtin in `gcc_dg_static_chain_nesting.c`, whose
+  output GCC 14 (`-O0`, `-O2`) and Clang 23 print too.
+- **WebAssembly.** A chained `call_indirect` trapped on the callee's table
+  signature; the back end refuses it by name, as Clang 23 does.
+- **Trampolines in the interpreter.** An explicit chain through a pointer to
+  a nested function stopped with "indirect call with the wrong signature";
+  the trampoline's chain now replaces it, as GCC's trampolines overwrite
+  `%r10` (GCC 14 prints the nested function's result).
+- **Aliases of shared symbols.** A declaration of the symbol by its C name
+  after a labelled definition (`int f (void) __asm__ ("g"); ... extern int
+  g (void);`) hid the definition; the definition now wins in any order.
+  Over the reviewer's fifteen alias probes, each bcc identity and back end
+  now accepts exactly what GCC 14 accepts, except `al_cross.c`, which
+  defines `g` twice (a function labelled `g` and an object `g`): GCC's
+  assembly fails ("symbol `g' is already defined") and bcc refuses it by
+  name.
+- **`x` with an array input.** An input is an rvalue, so an array or
+  function is its address, which GCC and Clang hold in an SSE register;
+  lowering had no SSE type for a pointer.
+- **`++` on an `_Atomic` complex operand** reaches lowering, which refuses
+  every atomic complex object; the refusal now says "atomic complex
+  objects". Implementing them (libatomic's 16-byte loads and
+  compare-exchanges, as GCC 14 calls them) is not a small addition to
+  lowering, which refuses the type wherever it appears; left.
+- IR tests pin the folds' edges: factors -1 and the minimum, `exact`
+  divisions, products with the other wrap flag only, a poison factor, and
+  every predicate of a self-compared pointer.

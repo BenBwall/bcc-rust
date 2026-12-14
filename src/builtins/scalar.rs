@@ -1673,6 +1673,21 @@ pub(super) const BUILTINS: &[BuiltinDescriptor] = &[
         &[A::value(C::Parameter(T::Pointer(S::Void, false)))],
         1,
     ),
+    // GCC's and Clang's `__builtin_call_with_static_chain (call, chain)`,
+    // typed as its call.
+    descriptor(
+        Id::CallWithStaticChain,
+        "__builtin_call_with_static_chain",
+        B::StaticChainCall,
+        Signature {
+            result:     T::Scalar(S::Void),
+            parameters: &[],
+            prototype:  false,
+            variadic:   false,
+        },
+        &[A::value(C::Value), A::value(C::Value)],
+        2,
+    ),
     // GCC's `void __builtin_clear_padding(T *)`, typed from its operand.
     descriptor(
         Id::ClearPadding,
@@ -2599,6 +2614,12 @@ const fn descriptor(
             Some(crate::configuration::Feature::GnuBuiltins),
             SyntaxForm::OrdinaryCall,
         ),
+        | B::StaticChainCall => (
+            TypeRule::StaticChainCall,
+            BuiltinEffectClass::Control,
+            Some(crate::configuration::Feature::GnuBuiltins),
+            SyntaxForm::OrdinaryCall,
+        ),
         | B::ClearPadding => (
             TypeRule::ClearPadding,
             BuiltinEffectClass::Write,
@@ -2696,8 +2717,6 @@ const fn descriptor(
 
 /// GCC builtins this compiler knows exist but does not implement: lowering
 /// refuses a call by name rather than as a type it could not analyze.
-/// `__builtin_call_with_static_chain` (which Clang has) calls through a
-/// nested function's chain.
 /// GNU extension: GCC manual, "Other Builtins".
 /// <https://gcc.gnu.org/onlinedocs/gcc/Other-Builtins.html>
 pub(crate) fn unimplemented(name: &str) -> Option<&'static str> {
@@ -2707,7 +2726,6 @@ pub(crate) fn unimplemented(name: &str) -> Option<&'static str> {
 /// The spellings [`unimplemented`] knows. A call of one binds an opaque
 /// intrinsic, so `scripts/generate_clang_builtin_purity.py` reads them too.
 pub(crate) const UNIMPLEMENTED: &[&str] = &[
-    "__builtin_call_with_static_chain",
     "__builtin_speculation_safe_value",
     "__builtin_stack_restore",
     "__builtin_stack_save",

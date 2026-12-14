@@ -136,6 +136,12 @@ impl Codegen<'_, '_, '_, '_, '_> {
                 let args = self.body.value_list(args);
                 self.direct_call(func, args, result);
             },
+            // A static chain is one more parameter here, which the callee's
+            // table entry need not have, so `call_indirect` would trap on the
+            // signature (`__builtin_call_with_static_chain`); Clang refuses
+            // it too ("WebAssembly hasn't implemented nest arguments").
+            | InstData::CallIndirect { sig, .. } if self.module.signature(sig).chain => self
+                .refuse("an indirect call with a static chain (__builtin_call_with_static_chain)"),
             | InstData::CallIndirect { sig, args, .. } => {
                 let args = self.body.value_list(args);
                 self.indirect_call(sig, args, result);

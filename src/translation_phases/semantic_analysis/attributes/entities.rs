@@ -1889,15 +1889,25 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         targets
     }
 
+    /// The symbols aliases may name, by their linker spellings: an
+    /// assembler label replaces the name it labels, as GCC and Clang both
+    /// resolve an alias's target and emit its own name by the symbol, not by
+    /// the C identifier (`int x __asm__ ("y")` is the target `"y"`, and
+    /// `"x"` names nothing).
+    /// GNU extension: GCC manual, "Common Function Attributes", `alias`, and
+    /// "Asm Labels".
     fn alias_symbols(&self) -> AliasSymbols<'s> {
         let mut names = AliasSymbols {
             aliases:     ArenaMap::with_hasher_in(FxBuildHasher, self.scratch),
             definitions: ArenaMap::with_hasher_in(FxBuildHasher, self.scratch),
         };
+        let labels = self.assembler_labels();
         for request in &self.attributes.aliases {
-            if request.emitted {
+            if request.emitted
+                && let Some(name) = self.alias_symbol(request.binding, &labels)
+            {
                 _ = names.aliases.insert(
-                    self.alias_symbol(request.binding),
+                    name,
                     (request.target, request.ifunc.then_some(request.binding)),
                 );
             }
@@ -1905,22 +1915,60 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         for (binding, data) in self.bindings.iter().enumerate() {
             if data.linkage != Linkage::None
                 && let Some((latest, defined)) = self.linked_entity(self.function_identity(binding))
+                && let Some(name) = self.alias_symbol(latest, &labels)
             {
-                _ = names
-                    .definitions
-                    .insert(self.alias_symbol(latest), (latest, defined));
+                // Entities of other C names may share a symbol (`int f
+                // (void) __asm__ ("g")` and `extern int g (void)`): the
+                // definition is the symbol's, whichever is declared last.
+                let entry = names.definitions.entry(name).or_insert((latest, defined));
+                if defined && !entry.1 {
+                    *entry = (latest, defined);
+                }
             }
         }
         names
     }
 
-    fn alias_symbol(&self, binding: usize) -> StringCacheId {
+    /// The assembler label of each linked entity that has one, by its
+    /// identity: the first, as entity facts keep it; `None` for a label no
+    /// alias names, whose text was never interned.
+    fn assembler_labels(&self) -> ArenaMap<'s, StringCacheId, Option<StringCacheId>> {
+        let mut labels = ArenaMap::with_hasher_in(FxBuildHasher, self.scratch);
+        for request in &self.symbol_requests {
+            let Some((declarator, name)) = request.label() else {
+                continue;
+            };
+            let Some(binding) = self.correspondence.binding_of(declarator) else {
+                continue;
+            };
+            if self.bindings[binding].linkage == Linkage::None {
+                continue;
+            }
+            _ = labels
+                .entry(self.function_identity(binding))
+                .or_insert_with(|| self.context.string_cache.get_id_from_string(name));
+        }
+        labels
+    }
+
+    /// The symbol `binding` is emitted as: its assembler label, its ABI
+    /// name or its identifier. `None` for a label no alias can name.
+    fn alias_symbol(
+        &self,
+        binding: usize,
+        labels: &ArenaMap<'s, StringCacheId, Option<StringCacheId>>,
+    ) -> Option<StringCacheId> {
         let identity = self.function_identity(binding);
-        self.function_extensions
-            .abi_names
-            .get(&identity)
-            .copied()
-            .unwrap_or(self.bindings[binding].name.name)
+        if let Some(&label) = labels.get(&identity) {
+            return label;
+        }
+        Some(
+            self.function_extensions
+                .abi_names
+                .get(&identity)
+                .copied()
+                .unwrap_or(self.bindings[binding].name.name),
+        )
     }
 }
 

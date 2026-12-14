@@ -665,7 +665,12 @@ larger of the object's size and the completed member's end, while its type and
 `sizeof` stay the object's. A later list or string for the whole member
 overrides the earlier ones (§6.7.8p19), so the object ends with the last one's
 extent as in Clang; an element brace elision reaches replaces only that
-element. An empty list may initialize any flexible array member, as in Clang;
+element. Under the GCC identity a designator may also lead into the member
+of a static object's own list (`{ .a = 1, .b[2] = 'a' }`, gcc.dg's
+`pr56078`), and the element extends the member as one of the member's own
+list would; Clang refuses such a designator ("designator into flexible array
+member subobject"), as both compilers do in an automatic object or a nested
+structure, and so does bcc there. An empty list may initialize any flexible array member, as in Clang;
 any other initializer of one, in an automatic object, a compound literal or a
 nested structure, is an error, with one exception under the GCC identity: a
 string literal, with or without the braces §6.7.8p14 allows around it, may

@@ -716,8 +716,9 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
     }
 
     /// The IR type of a register operand of C type `ty`: its scalar type, or
-    /// for an array, structure or union of 1, 2, 4 or 8 bytes the integer of
-    /// that size, as which the register moves its bytes, as Clang does.
+    /// for an array, structure, union or vector of 1, 2, 4, 8 or 16 bytes the
+    /// integer of that size, as which the register moves its bytes, as Clang
+    /// does (16 bytes in an SSE register only).
     /// GNU extension: GCC manual, "Extended Asm".
     fn register_type(&self, ty: TypeId, source: SourceVectors) -> Result<Type, LoweringError> {
         match self.aggregate_bytes(ty, source)? {
@@ -726,6 +727,9 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
             | Some(2) => Ok(Type::I16),
             | Some(4) => Ok(Type::I32),
             | Some(8) => Ok(Type::I64),
+            // A vector, or under GCC's rules any object, of 16 bytes fills an
+            // SSE register.
+            | Some(16) => Ok(Type::I128),
             | Some(_) => Err(LoweringError::unsupported(
                 Construct::InlineAssemblyOperand,
                 source,
@@ -790,12 +794,7 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
         source: SourceVectors,
     ) -> Result<Value, LoweringError> {
         let value = self.operand_value(item, source)?;
-        let ty = self.draft.value_type(value);
-        Ok(if ty == register {
-            value
-        } else {
-            self.convert(Opcode::Bitcast, register, value)
-        })
+        Ok(self.reinterpret(value, register, false))
     }
 
     /// A tied input's value in its output's type: an integer narrower than
@@ -958,9 +957,9 @@ fn stack_items(operand: &AsmOperandFacts<'_>) -> usize {
 }
 
 /// The IR constraint and register type of a value of IR type `ty` in a
-/// register of `class`: integers and pointers in general registers, `f32`
-/// and `f64` in SSE registers, and a float or integer of the other kind
-/// reinterpreted at the same width.
+/// register of `class`: integers and pointers in general registers, `f32`,
+/// `f64`, `fp128` and `i128` in SSE registers, and a float, integer or
+/// pointer of the other kind reinterpreted at the same width.
 fn register_class(
     class: AsmRegisterClass,
     ty: Type,
@@ -983,7 +982,12 @@ fn register_class(
         | AsmRegisterClass::Sse => {
             let register = match ty {
                 | Type::I32 | Type::F32 => Type::F32,
-                | Type::I64 | Type::F64 => Type::F64,
+                // A pointer, an array or function input decayed to one
+                // included, is moved as its 64 bits, as GCC and Clang do.
+                | Type::I64 | Type::F64 | Type::Ptr => Type::F64,
+                // 16 bytes fill the register: `__int128`, `__float128`,
+                // `_Decimal128` and a vector, as GCC and Clang move them.
+                | Type::I128 | Type::F128 => ty,
                 | _ => return Err(unsupported()),
             };
             Ok((AsmConstraint::Sse, register))

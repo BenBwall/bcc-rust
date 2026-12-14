@@ -2175,6 +2175,426 @@ __attribute__((alloc_size(1))) int obj;
         }
     }
 
+    /// GCC lets a designator lead into the flexible array member of a
+    /// static object's own initializer, which extends the member; Clang
+    /// refuses it, as do both compilers for an automatic object or a member
+    /// of a member, and bcc's rules for each identity follow them.
+    #[test]
+    fn designators_reach_into_a_static_flexible_array_member() {
+        run_everywhere(
+            "gcc_dg_flexible_designators.c",
+            &[],
+            "1: 50 98 99 100 0\n2: 0 0 97\n3: 97 98 99\n4: 7 7 7 7\n5: 113 0\n6: 1 9\n7: 0 4\n",
+        );
+        let declaration = "struct T { int a; char b[]; };\n";
+        // The object holds the member's extent, as GCC sizes the symbol.
+        let sized = bcc(&[
+            "--compiler-identity=gcc",
+            "--target=x86_64-unknown-linux-gnu",
+            "-pedantic",
+            "--emit=ir",
+            "--input",
+            &format!("{declaration}struct T t = {{ 1, .b[5] = 1 }};\n"),
+        ]);
+        let stderr = text(&sized.stderr);
+        assert!(sized.status.success(), "{stderr}");
+        assert!(
+            stderr.contains("warning: 'flexible array initialization' is a GNU extension"),
+            "{stderr}"
+        );
+        assert!(
+            text(&sized.stdout).contains("global @t external size 10,"),
+            "{}",
+            text(&sized.stdout)
+        );
+        for (identity, source, message) in [
+            (
+                "--compiler-identity=clang",
+                "struct T t = { 1, .b[2] = 1 };",
+                "designator into flexible array member subobject",
+            ),
+            (
+                "--compiler-identity=gcc",
+                "void f (void) { struct T t = { 1, .b[2] = 1 }; (void) t; }",
+                "designator into flexible array member subobject",
+            ),
+            (
+                "--compiler-identity=gcc",
+                "struct U { int x; struct T t; } u = { 1, .t.b[2] = 1 };",
+                "designator into flexible array member subobject",
+            ),
+        ] {
+            let output = bcc(&[
+                identity,
+                "--target=x86_64-unknown-linux-gnu",
+                "--emit=ir",
+                "--input",
+                &format!("{declaration}{source}\n"),
+            ]);
+            let stderr = text(&output.stderr);
+            assert!(!output.status.success(), "{identity} {source}: {stderr}");
+            assert!(stderr.contains(message), "{identity} {source}: {stderr}");
+        }
+    }
+
+    /// GCC's `__builtin_ia32_pand128` and the other SSE and SSE2 bitwise
+    /// builtins work on their operands' bits under the GCC identity; Clang
+    /// has none of them.
+    #[test]
+    fn gcc_sse_bitwise_builtins_work_on_bits() {
+        run_everywhere(
+            "gcc_dg_sse_bitwise.c",
+            &[],
+            concat!(
+                "000f000f000f000f 0000000000001234\n",
+                "00f000f000f000f0 0000000000000000\n",
+                "0fff0fff0fff0fff ffffffffffffffff\n",
+                "0ff00ff00ff00ff0 ffffffffffffedcb\n",
+                "00000000 ffffffff 80000000\n",
+                "3fc00000 c03fffff 00000000\n",
+                "7fc00123 803ffedc 00000000\n",
+                "00000000 c0000000 c0000000\n",
+                "8000000000000000 0000000000000000\n",
+                "4008000000000000 3fe0000000000000\n",
+                "c008000000000000 bfe0000000000000\n",
+                "4008000000000000 bfe0000000000000\n",
+            ),
+        );
+        let source = "int a = __has_builtin (__builtin_ia32_pxor128);\n";
+        for (identity, value) in [("gcc", "1"), ("clang", "0")] {
+            let output = bcc(&[
+                &format!("--compiler-identity={identity}"),
+                "--target=x86_64-unknown-linux-gnu",
+                "-E",
+                "--input",
+                source,
+            ]);
+            assert!(output.status.success(), "{}", text(&output.stderr));
+            assert!(
+                text(&output.stdout).contains(&format!("int a = {value};")),
+                "{identity}: {}",
+                text(&output.stdout)
+            );
+        }
+    }
+
+    /// An alias names its target by the target's symbol, which an assembler
+    /// label replaces, and an alias with a label is emitted as that label,
+    /// as GCC and Clang resolve them; the C name of a labelled target names
+    /// nothing.
+    #[test]
+    fn aliases_resolve_assembler_labels() {
+        run_everywhere("gcc_dg_label_aliases.c", &[], "5 5 1 12\n");
+        for identity in ["--compiler-identity=gcc", "--compiler-identity=clang"] {
+            let output = bcc(&[
+                identity,
+                "--target=x86_64-unknown-linux-gnu",
+                "--emit=ir",
+                "--input",
+                "int x __asm__ (\"y\") = 2;\nextern int z __attribute__ ((alias (\"x\")));\n",
+            ]);
+            let stderr = text(&output.stderr);
+            assert!(!output.status.success(), "{identity}: {stderr}");
+            assert!(
+                stderr.contains("alias must point to a defined variable or function"),
+                "{identity}: {stderr}"
+            );
+        }
+    }
+
+    /// An imaginary integer constant's `i` or `j` may stand anywhere among
+    /// its suffix letters, as GCC and Clang read it, but not between the two
+    /// `l`s of `ll`.
+    #[test]
+    fn imaginary_integer_suffixes_stand_anywhere() {
+        let output = bcc(&[
+            "--compiler-identity=gcc",
+            "--interpret",
+            "--input",
+            "int printf (const char *, ...);\nint main (void) {\n  _Complex long double i = 1ill, \
+             j = 4JLL, k = 2uil;\n  _Complex long long l = 3liu;\n  printf (\"%Lg %Lg %Lg %lld \
+             %d\\n\", __real__ (i * i), __imag__ j, __imag__ k, __imag__ l, (int) sizeof l);\n  \
+             return 0;\n}\n",
+        ]);
+        assert_eq!(
+            (output.status.code(), text(&output.stdout).as_str()),
+            (Some(0), "-1 4 2 3 16\n"),
+            "{}",
+            text(&output.stderr)
+        );
+        let output = bcc(&[
+            "--compiler-identity=gcc",
+            "--target=x86_64-unknown-linux-gnu",
+            "--emit=ir",
+            "--input",
+            "_Complex long long a = 1lil;\n",
+        ]);
+        let stderr = text(&output.stderr);
+        assert!(!output.status.success(), "{stderr}");
+        assert!(
+            stderr.contains("invalid integer constant `1lil`"),
+            "{stderr}"
+        );
+    }
+
+    /// `++` and `--` on a complex operand step its real part only, keeping
+    /// the sign of an imaginary zero; before C2y it is GCC's and Clang's
+    /// extension, which `-pedantic` reports in each one's words, and C2y
+    /// takes it.
+    #[test]
+    fn complex_operands_step_their_real_part() {
+        run_everywhere(
+            "gcc_dg_complex_steps.c",
+            &[],
+            "0 1 1 1\n-2 2 -1 2\n2.5 0\n6 0\n-1 4 2 3 16\n",
+        );
+        run_everywhere(
+            "gcc_dg_complex_steps.c",
+            &["-std=c2y"],
+            "0 1 1 1\n-2 2 -1 2\n2.5 0\n6 0\n-1 4 2 3 16\n",
+        );
+        let source = "_Complex float a;\nvoid f (void) { a++; }\n";
+        for (identity, standard, message) in [
+            (
+                "gcc",
+                "-std=c17",
+                Some("ISO C does not support '++' and '--' on complex types"),
+            ),
+            (
+                "clang",
+                "-std=c17",
+                Some("ISO C does not support '++'/'--' on complex integer type '_Complex float'"),
+            ),
+            ("gcc", "-std=c2y", None),
+            ("clang", "-std=c2y", None),
+        ] {
+            let output = bcc(&[
+                &format!("--compiler-identity={identity}"),
+                "--target=x86_64-unknown-linux-gnu",
+                standard,
+                "-pedantic",
+                "--emit=ir",
+                "--input",
+                source,
+            ]);
+            let stderr = text(&output.stderr);
+            assert!(output.status.success(), "{identity} {standard}: {stderr}");
+            match message {
+                | Some(message) => assert!(stderr.contains(message), "{identity}: {stderr}"),
+                | None => assert!(!stderr.contains("warning"), "{identity}: {stderr}"),
+            }
+        }
+    }
+
+    /// A 16-byte value takes a whole SSE register for `x`, as GCC and
+    /// Clang move `__int128`, `__float128` and vectors there; GCC also a
+    /// structure of 16 bytes, which Clang refuses. The interpreter runs no
+    /// assembly, so the program runs on the two compiled back ends.
+    #[test]
+    fn sixteen_byte_values_take_an_sse_register() {
+        let expected = "10 14 10 14 f f\n11 22 33 44 2 1 64 0\n6 8 10\n";
+        run_compiled("gcc_dg_sse_quadword_asm.c", &[], expected);
+        let source = "struct pair { long lo, hi; };\nvoid f (struct pair *p) { __asm__ (\"\" : \
+                      \"+x\" (*p)); }\n";
+        let gcc = bcc(&[
+            "--compiler-identity=gcc",
+            "--target=x86_64-unknown-linux-gnu",
+            "--emit=ir",
+            "--input",
+            source,
+        ]);
+        assert!(gcc.status.success(), "{}", text(&gcc.stderr));
+        let clang = bcc(&[
+            "--compiler-identity=clang",
+            "--target=x86_64-unknown-linux-gnu",
+            "--emit=ir",
+            "--input",
+            source,
+        ]);
+        let stderr = text(&clang.stderr);
+        assert!(!clang.status.success(), "{stderr}");
+        assert!(!stderr.contains("internal error"), "{stderr}");
+        for value in [
+            "__int128",
+            "__float128",
+            "int __attribute__ ((vector_size (16)))",
+        ] {
+            let output = bcc(&[
+                "--compiler-identity=clang",
+                "--target=x86_64-unknown-linux-gnu",
+                "--emit=ir",
+                "--input",
+                &format!("void f ({value} *p) {{ __asm__ (\"\" : \"+x\" (*p)); }}\n"),
+            ]);
+            assert!(output.status.success(), "{value}: {}", text(&output.stderr));
+        }
+    }
+
+    /// `__builtin_call_with_static_chain` makes its call with the pointer as
+    /// the static chain and has the call's value; a function that takes no
+    /// chain ignores it, also in the interpreter. GCC and Clang refuse other
+    /// operands in their own words, and Clang a call in parentheses.
+    #[test]
+    fn calls_take_an_explicit_static_chain() {
+        run_everywhere("gcc_dg_static_chain_call.c", &[], "5 9 7 -7\n");
+        run_compiled("gcc_dg_static_chain_register.c", &[], "1 1\n");
+        let source = "int f (void); int v;\nvoid g (char *c) {\n  \
+                      __builtin_call_with_static_chain (v, c);\n  \
+                      __builtin_call_with_static_chain (f (), 1);\n  \
+                      __builtin_call_with_static_chain ((f ()), c);\n  \
+                      __builtin_call_with_static_chain (__builtin_abs (1), c);\n}\n";
+        for (identity, expected) in [
+            (
+                "gcc",
+                &[
+                    "first argument to '__builtin_call_with_static_chain' must be a call \
+                     expression",
+                    "second argument to '__builtin_call_with_static_chain' must be a pointer type",
+                ][..],
+            ),
+            (
+                "clang",
+                &[
+                    "first argument to __builtin_call_with_static_chain must be a non-member call \
+                     expression",
+                    "second argument to __builtin_call_with_static_chain must be of pointer type",
+                    "first argument to __builtin_call_with_static_chain must not be a builtin call",
+                ][..],
+            ),
+        ] {
+            let output = bcc(&[
+                &format!("--compiler-identity={identity}"),
+                "--target=x86_64-unknown-linux-gnu",
+                "-fsyntax-only",
+                "--input",
+                source,
+            ]);
+            let stderr = text(&output.stderr);
+            assert!(!output.status.success(), "{identity}: {stderr}");
+            for message in expected {
+                assert!(stderr.contains(message), "{identity}: {stderr}");
+            }
+            let errors = stderr.matches("error: ").count();
+            assert_eq!(errors, if identity == "gcc" { 3 } else { 4 }, "{stderr}");
+        }
+    }
+
+    /// Each `__builtin_call_with_static_chain` passes its chain to its own
+    /// call however the builtins nest, as GCC 14 and Clang 23 do: in an
+    /// argument, the chain, the callee, under `?:`, a comma or a statement
+    /// expression.
+    #[test]
+    fn nested_static_chain_calls_keep_their_chains() {
+        run_compiled("gcc_dg_static_chain_nesting.c", &[], "1 1 1 1 1 1\n");
+    }
+
+    /// The WebAssembly back end refuses a static chain call by name, as
+    /// Clang does, rather than emit a `call_indirect` that traps.
+    #[test]
+    fn webassembly_refuses_static_chain_calls() {
+        let output = bcc(&[
+            "--compiler-identity=gcc",
+            "--target=wasm32-unknown-unknown",
+            "--emit=asm",
+            "--input",
+            "static int marker;\nstatic int callee (int n) { return n + 1; }\nstatic int \
+             (*volatile fp) (int) = callee;\nint main (void) { return \
+             __builtin_call_with_static_chain (fp (6), &marker) != 7; }\n",
+        ]);
+        let stderr = text(&output.stderr);
+        assert!(!output.status.success(), "{stderr}");
+        assert!(
+            stderr.contains("an indirect call with a static chain"),
+            "{stderr}"
+        );
+        assert!(!stderr.contains("internal error"), "{stderr}");
+    }
+
+    /// A call through a pointer to a GNU nested function, made with an
+    /// explicit chain, reaches it with its trampoline's chain, in the
+    /// interpreter as on the machine.
+    #[test]
+    fn a_trampoline_replaces_an_explicit_chain() {
+        run_everywhere("gcc_dg_static_chain_trampoline.c", &[], "7 8\n");
+    }
+
+    /// An alias names the symbol a definition under an assembler label
+    /// takes, whatever declarations of that symbol come before or after.
+    #[test]
+    fn label_aliases_find_the_definition_of_their_symbol() {
+        run_everywhere("gcc_dg_label_alias_collisions.c", &[], "3 3 4 4 5 6\n");
+        for identity in ["--compiler-identity=gcc", "--compiler-identity=clang"] {
+            let output = bcc(&[
+                identity,
+                "--target=x86_64-unknown-linux-gnu",
+                "--emit=ir",
+                "--input",
+                "int f (void) __asm__ (\"g\");\nint f (void) { return 3; }\nextern int g \
+                 (void);\nextern int a (void) __attribute__ ((alias (\"g\")));\n",
+            ]);
+            assert!(
+                output.status.success(),
+                "{identity}: {}",
+                text(&output.stderr)
+            );
+        }
+    }
+
+    /// An array or function given to `x` as an input is its address, as an
+    /// rvalue is, held in an SSE register as 64 bits under both identities.
+    #[test]
+    fn decayed_inputs_take_an_sse_register() {
+        run_compiled("gcc_dg_sse_pointer_asm.c", &[], "1 1 1 1\n");
+        let output = bcc(&[
+            "--compiler-identity=clang",
+            "--target=x86_64-unknown-linux-gnu",
+            "--emit=ir",
+            "--input",
+            "void f (void) { char a[16]; __asm__ (\"\" :: \"x\" (a)); }\n",
+        ]);
+        assert!(output.status.success(), "{}", text(&output.stderr));
+    }
+
+    /// Runs `fixture` under the GCC identity on the LLVM and native back
+    /// ends, each without and with bcc's optimizer, expecting exit status 0
+    /// and `expected` on stdout.
+    fn run_compiled(fixture: &str, options: &[&str], expected: &str) {
+        if !cfg!(all(target_arch = "x86_64", target_os = "linux")) {
+            eprintln!("skipping: the fixture runs on an x86-64 Linux host");
+            return;
+        }
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/programs")
+            .join(fixture);
+        let common = [
+            &["--compiler-identity=gcc", source.to_str().unwrap()][..],
+            options,
+        ]
+        .concat();
+        for optimizer in ["--opt=none", "--opt=bcc"] {
+            for backend in ["--backend=llvm", "--backend=native"] {
+                let executable = temporary("program.exe");
+                let built = bcc(&[
+                    &common[..],
+                    &[backend, optimizer, "-o", executable.to_str().unwrap()],
+                ]
+                .concat());
+                assert!(
+                    built.status.success(),
+                    "{backend} {optimizer}: {}",
+                    text(&built.stderr)
+                );
+                let run = run_native(&mut Command::new(&executable)).unwrap();
+                assert_eq!(
+                    (run.status.code(), text(&run.stdout).as_str()),
+                    (Some(0), expected),
+                    "{backend} {optimizer}"
+                );
+                std::fs::remove_file(executable).unwrap();
+            }
+        }
+    }
+
     /// [`run_everywhere`] with bcc's optimizer only: the answers the
     /// program checks are those GCC gives when optimizing.
     fn run_optimized(fixture: &str, options: &[&str], expected: &str) {
