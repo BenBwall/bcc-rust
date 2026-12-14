@@ -1059,3 +1059,44 @@ Left for later, by the analysis above: inline-only bodies for the optimizer
 `__builtin_constant_p` after `always_inline` expansion on the LLVM arm (one),
 the runner's default `-ansi -pedantic-errors` (one), store forwarding and
 alias analysis (two), value ranges and noreturn inference (two).
+
+### Review round (2026-12-14)
+
+A review of `bf2f037d3` confirmed the folds (`-fwrapv`, 8 to 128 bits,
+pointers one past the end), the flexible array objects' bytes, sizes and
+`__builtin_object_size`, the twelve SSE builtins and the ordinary imaginary
+suffixes, and found these; each is fixed with a regression test in
+`tests/integration/gcc_dg_regressions.rs`:
+
+- **Nested static chain calls.** Lowering kept one pending chain for the
+  next call, so `__builtin_call_with_static_chain (g
+  (__builtin_call_with_static_chain (f (), &b)), &a)` passed `&b` to `f` and
+  nothing to `g`. Each chain now waits for its own call expression; an
+  argument, the chain, the callee, `?:`, a comma and a statement expression
+  each hold a nested builtin in `gcc_dg_static_chain_nesting.c`, whose
+  output GCC 14 (`-O0`, `-O2`) and Clang 23 print too.
+- **WebAssembly.** A chained `call_indirect` trapped on the callee's table
+  signature; the back end refuses it by name, as Clang 23 does.
+- **Trampolines in the interpreter.** An explicit chain through a pointer to
+  a nested function stopped with "indirect call with the wrong signature";
+  the trampoline's chain now replaces it, as GCC's trampolines overwrite
+  `%r10` (GCC 14 prints the nested function's result).
+- **Aliases of shared symbols.** A declaration of the symbol by its C name
+  after a labelled definition (`int f (void) __asm__ ("g"); ... extern int
+  g (void);`) hid the definition; the definition now wins in any order.
+  Over the reviewer's fifteen alias probes, each bcc identity and back end
+  now accepts exactly what GCC 14 accepts, except `al_cross.c`, which
+  defines `g` twice (a function labelled `g` and an object `g`): GCC's
+  assembly fails ("symbol `g' is already defined") and bcc refuses it by
+  name.
+- **`x` with an array input.** An input is an rvalue, so an array or
+  function is its address, which GCC and Clang hold in an SSE register;
+  lowering had no SSE type for a pointer.
+- **`++` on an `_Atomic` complex operand** reaches lowering, which refuses
+  every atomic complex object; the refusal now says "atomic complex
+  objects". Implementing them (libatomic's 16-byte loads and
+  compare-exchanges, as GCC 14 calls them) is not a small addition to
+  lowering, which refuses the type wherever it appears; left.
+- IR tests pin the folds' edges: factors -1 and the minimum, `exact`
+  divisions, products with the other wrap flag only, a poison factor, and
+  every predicate of a self-compared pointer.
