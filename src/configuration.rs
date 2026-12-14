@@ -211,6 +211,9 @@ pub(crate) struct CompilerConfiguration {
     /// GCC's `-fsso-struct=big-endian`: records that name no scalar storage
     /// order are big-endian.
     big_endian_records: bool,
+    /// GCC's `-funsigned-bitfields`: bit-fields of a plain integer type are
+    /// unsigned ([`CompilerConfiguration::unsigned_bit_fields`]).
+    unsigned_bit_fields: bool,
     /// The visibility of definitions that name none (`-fvisibility=`).
     default_visibility: DefaultVisibility,
     /// One bit per [`RelaxedFloatingPoint`] option in effect.

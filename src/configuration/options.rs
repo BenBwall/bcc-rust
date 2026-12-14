@@ -1005,6 +1005,23 @@ impl CompilerConfiguration {
         self.big_endian_records
     }
 
+    /// GCC's `-funsigned-bitfields` (true) or `-fsigned-bitfields`
+    /// (false, the default), and their `-fno-` forms.
+    pub(crate) const fn with_unsigned_bit_fields(mut self, enabled: bool) -> Self {
+        self.unsigned_bit_fields = enabled;
+        self
+    }
+
+    /// Whether a bit-field declared with a plain integer type, one written
+    /// without `signed` or `unsigned`, has that type's unsigned version.
+    /// Only GCC's rules read the option: Clang warns that it does not
+    /// support it and keeps such bit-fields signed.
+    /// Implementation-defined: C99 §6.7.2 paragraph 5, p. 100; PDF p. 112.
+    /// GNU extension: GCC manual, "Options Controlling C Dialect".
+    pub(crate) fn unsigned_bit_fields(self) -> bool {
+        self.unsigned_bit_fields && self.compiler_identity() == super::CompilerIdentity::Gcc
+    }
+
     /// `-Wfatal-errors` or `-Wno-fatal-errors`.
     pub(crate) const fn with_fatal_errors(mut self, enabled: bool) -> Self {
         self.fatal_errors = enabled;
@@ -1317,6 +1334,7 @@ impl CompilerConfiguration {
             pack_structures: false,
             ms_bitfields: None,
             big_endian_records: false,
+            unsigned_bit_fields: false,
             default_visibility: super::DefaultVisibility::Default,
             relaxed_floating_point: 0,
             given_floating_point: 0,

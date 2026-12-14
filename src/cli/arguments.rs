@@ -816,6 +816,85 @@ impl Cli {
         failed
     }
 
+    /// Refuses `-fno-asynchronous-unwind-tables` by name when no later
+    /// `-fasynchronous-unwind-tables` takes it back. GCC and Clang leave a
+    /// C function's `.eh_frame` out under it (Clang marks the functions
+    /// `nounwind` and drops `uwtable`), which builds rely on for size or for
+    /// linker scripts that place no such section, while both of bcc's back
+    /// ends always write call-frame information, so accepting it would not
+    /// do what it asks. GCC manual, "Code Gen Options". Returns whether it
+    /// refused it.
+    pub(super) fn report_omitted_unwind_tables(&self) -> bool {
+        use super::driver::{
+            Severity,
+            report,
+        };
+        let omitted = self.last_of(
+            "-fno-asynchronous-unwind-tables",
+            "-fasynchronous-unwind-tables",
+        );
+        if omitted {
+            report(
+                self,
+                Severity::Error,
+                format_args!(
+                    "'-fno-asynchronous-unwind-tables' is not supported: bcc always writes unwind \
+                     tables (`.eh_frame` on ELF targets), which the option asks to leave out"
+                ),
+            );
+        }
+        omitted
+    }
+
+    /// Reports the bit-field signedness options under any identity but
+    /// GCC's, which alone applies them
+    /// ([`crate::configuration::CompilerConfiguration::unsigned_bit_fields`]),
+    /// as Clang's driver does: Clang warns that it does not support
+    /// `-funsigned-bitfields`, takes `-fsigned-bitfields`, its own
+    /// behaviour, silently, and knows neither `-fno-` form. Under the TCC
+    /// and MSVC identities, whose compilers have no such option, the
+    /// warning says that plain bit-fields stay signed. Returns whether any
+    /// was an error.
+    pub(super) fn report_bit_field_signedness_options(&self) -> bool {
+        use super::driver::{
+            Severity,
+            report,
+        };
+        let clang = match self.compiler_identity {
+            | Identity::Gcc => return false,
+            | Identity::Clang | Identity::ClangCl => true,
+            | Identity::Msvc | Identity::Tcc => false,
+        };
+        let mut failed = false;
+        for option in &self.language_option {
+            match option.as_str() {
+                | "-funsigned-bitfields" if clang => report(
+                    self,
+                    Severity::Warning,
+                    format_args!("the clang compiler does not support '{option}'"),
+                ),
+                | "-funsigned-bitfields" => report(
+                    self,
+                    Severity::Warning,
+                    format_args!(
+                        "'{option}' is ignored: plain bit-fields are signed under this compiler \
+                         identity; only GCC's makes them unsigned"
+                    ),
+                ),
+                | "-fno-signed-bitfields" | "-fno-unsigned-bitfields" => {
+                    failed = true;
+                    report(
+                        self,
+                        Severity::Error,
+                        format_args!("unknown argument: '{option}'"),
+                    );
+                },
+                | _ => {},
+            }
+        }
+        failed
+    }
+
     /// Refuses, by name, each protection option whose protection the back
     /// end that writes the code would not give: bcc guards frames, probes
     /// large frames and marks control-flow targets only on its Linux
@@ -1018,8 +1097,12 @@ impl Cli {
 pub(super) fn implements_language_option(text: &str) -> bool {
     text.starts_with("-ftls-model=")
         || text.starts_with("-fdiagnostics-format=")
-        || LanguageFlag::parse(text)
-            .is_some_and(|flag| !matches!(flag, LanguageFlag::UnknownWarning))
+        || LanguageFlag::parse(text).is_some_and(|flag| {
+            !matches!(
+                flag,
+                LanguageFlag::UnknownWarning | LanguageFlag::NoUnwindTables
+            )
+        })
 }
 
 /// Whether `text` asks for a run-time check [`Cli::code_options`] gives Linux
@@ -1257,6 +1340,9 @@ enum LanguageFlag {
     MsBitfields(bool),
     /// GCC's `-fsso-struct=big-endian` (true), `little-endian` or `native`.
     StorageOrder(bool),
+    /// GCC's `-funsigned-bitfields` or `-fno-signed-bitfields` (true), or
+    /// `-fsigned-bitfields` or `-fno-unsigned-bitfields`.
+    UnsignedBitFields(bool),
     /// `-fvisibility=default|hidden|protected|internal`.
     Visibility(crate::configuration::DefaultVisibility),
     /// `-fpermissive` (true) or `-fno-permissive`: GCC's C type-safety
@@ -1275,6 +1361,19 @@ enum LanguageFlag {
     Code,
     /// An option [`Cli::diagnostic_presentation`] reads.
     Presentation,
+    /// An option whose contract bcc's output meets as it is, so it changes
+    /// nothing: `-f[no-]strict-aliasing` (bcc makes no type-based aliasing
+    /// assumption and its LLVM IR carries no TBAA metadata, so it never uses
+    /// the permission `-fstrict-aliasing` grants), `-fno-ident` (bcc writes
+    /// no `.ident` directive) and `-fasynchronous-unwind-tables` (both
+    /// back ends describe every frame exactly at each instruction).
+    NoEffect,
+    /// `-fno-asynchronous-unwind-tables`, which asks to leave the unwind
+    /// tables out and which bcc's own command line refuses where it is the
+    /// last of the pair ([`Cli::report_omitted_unwind_tables`]). It is not
+    /// an option bcc implements, so the personalities keep their own
+    /// treatment of it.
+    NoUnwindTables,
 }
 
 /// An option that gives up or restores several [`RelaxedFloatingPoint`]
@@ -1481,6 +1580,11 @@ impl LanguageFlag {
             | "-fomit-frame-pointer" => return Some(Self::Code),
             | _ if is_hardening_option(text) => return Some(Self::Code),
             | _ if is_diagnostic_presentation(text) => return Some(Self::Presentation),
+            | "-fstrict-aliasing"
+            | "-fno-strict-aliasing"
+            | "-fno-ident"
+            | "-fasynchronous-unwind-tables" => return Some(Self::NoEffect),
+            | "-fno-asynchronous-unwind-tables" => return Some(Self::NoUnwindTables),
             | _ if crate::target::is_feature_option(text)
                 || text == crate::target::UNKNOWN_VECTOR_ABI
                 || text.starts_with(crate::target::LENT_FEATURES) =>
@@ -1490,6 +1594,10 @@ impl LanguageFlag {
             | "-fno-permissive" => return Some(Self::Permissive(false)),
             | "-fpack-struct" => return Some(Self::PackAll(true)),
             | "-fno-pack-struct" => return Some(Self::PackAll(false)),
+            | "-funsigned-bitfields" | "-fno-signed-bitfields" =>
+                return Some(Self::UnsignedBitFields(true)),
+            | "-fsigned-bitfields" | "-fno-unsigned-bitfields" =>
+                return Some(Self::UnsignedBitFields(false)),
             | "-mms-bitfields" => return Some(Self::MsBitfields(true)),
             | "-mno-ms-bitfields" => return Some(Self::MsBitfields(false)),
             | _ => {},
@@ -1628,6 +1736,8 @@ impl LanguageFlag {
             | Self::Relocation
             | Self::Code
             | Self::Presentation
+            | Self::NoEffect
+            | Self::NoUnwindTables
             | Self::Builtins => configuration,
             // GCC's and Clang's `-Wall` hold `-Wimplicit` and
             // `-Wreturn-mismatch`, each in its own way.
@@ -1716,6 +1826,7 @@ impl LanguageFlag {
                 .with_default_pack(0),
             | Self::MsBitfields(enabled) => configuration.with_ms_bitfields(enabled),
             | Self::StorageOrder(big_endian) => configuration.with_big_endian_records(big_endian),
+            | Self::UnsignedBitFields(enabled) => configuration.with_unsigned_bit_fields(enabled),
             | Self::Visibility(visibility) => configuration.with_default_visibility(visibility),
             | Self::Permissive(enabled) => configuration.with_permissive(enabled),
         }

@@ -104,10 +104,6 @@ const REFUSED: &[(&str, &str)] = &[
         "bcc expands the atomic builtins inline instead of calling the __atomic_* routines",
     ),
     (
-        "-funsigned-bitfields",
-        "plain int bit-fields are signed in bcc",
-    ),
-    (
         "-fsingle-precision-constant",
         "bcc gives floating constants their type in C",
     ),
@@ -503,8 +499,6 @@ const IGNORED: &[&str] = &[
     "-ftoplevel-reorder",
     "-funit-at-a-time",
     "-fno-short-enums",
-    "-fsigned-bitfields",
-    "-fno-unsigned-bitfields",
     "-freg-struct-return",
     "-fno-pcc-struct-return",
     "-fno-merge-all-constants",

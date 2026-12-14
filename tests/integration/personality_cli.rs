@@ -16622,6 +16622,127 @@ warn.c:34: warning: cast between pointer and integer of different size
         }
     }
 
+    /// `-f[no-]strict-aliasing`, `-fno-ident` and
+    /// `-fasynchronous-unwind-tables` ask for what bcc's output already is,
+    /// so bcc's own command line takes them under both identities, on every
+    /// target, and the module is the one it compiles without them: in
+    /// particular, no TBAA metadata under `-fstrict-aliasing`, even with
+    /// LLVM's optimizer. `-fident` asks for a `.ident` directive bcc does
+    /// not write, and `-fno-asynchronous-unwind-tables` for no `.eh_frame`,
+    /// which bcc always writes, so both stay refused, the second by name
+    /// unless a later `-fasynchronous-unwind-tables` takes it back. The
+    /// personalities pass the options on or ignore them, as before.
+    #[test]
+    fn options_bcc_already_obeys_change_nothing() {
+        let directory = Directory::new();
+        directory.write(
+            "a.c",
+            "struct s { int i; float f; };\nint f(int *p, float *q) { *p = 1; *q = 2.0f; return \
+             *p; }\nint g(struct s *s, int *p) { s->i = 3; *p = 4; return s->i; }\n",
+        );
+        let options = [
+            "-fstrict-aliasing",
+            "-fno-strict-aliasing",
+            "-fno-ident",
+            "-fasynchronous-unwind-tables",
+        ];
+        for target in [
+            "x86_64-unknown-linux-gnu",
+            "x86_64-pc-windows-msvc",
+            "x86_64-w64-windows-gnu",
+            "wasm32-unknown-unknown",
+        ] {
+            // The WebAssembly back end writes the module itself.
+            let emits = if target.starts_with("wasm") {
+                ["--emit=wat", "--emit=ir"]
+            } else {
+                ["--emit=llvm", "--emit=ir"]
+            };
+            let target = format!("--target={target}");
+            for identity in ["--compiler-identity=clang", "--compiler-identity=gcc"] {
+                for emit in emits {
+                    let module = |extra: &[&str]| {
+                        let mut args = vec![target.as_str(), identity, emit, "-O2"];
+                        args.extend(extra);
+                        args.push("a.c");
+                        let output = directory.bcc("", &args);
+                        succeeds(&output);
+                        assert_eq!(stderr(&output), "", "{target} {identity} {extra:?}");
+                        stdout(&output)
+                    };
+                    let plain = module(&[]);
+                    assert!(!plain.contains("tbaa"), "{target} {identity}: {plain}");
+                    for option in options {
+                        assert_eq!(
+                            module(&[option]),
+                            plain,
+                            "{target} {identity} {emit} {option}"
+                        );
+                    }
+                    assert_eq!(
+                        module(&[
+                            "-fno-asynchronous-unwind-tables",
+                            "-fasynchronous-unwind-tables"
+                        ]),
+                        plain,
+                        "{target} {identity} {emit}"
+                    );
+                }
+                let output = directory.bcc(
+                    "",
+                    &[
+                        target.as_str(),
+                        identity,
+                        "--emit=ir",
+                        "-fasynchronous-unwind-tables",
+                        "-fno-asynchronous-unwind-tables",
+                        "a.c",
+                    ],
+                );
+                assert!(!output.status.success(), "{target} {identity}");
+                assert!(
+                    stderr(&output).contains(
+                        "error: '-fno-asynchronous-unwind-tables' is not supported: bcc always \
+                         writes unwind tables"
+                    ),
+                    "{target} {identity}: {}",
+                    stderr(&output)
+                );
+            }
+            let output = directory.bcc("", &[target.as_str(), "--emit=ir", "-fident", "a.c"]);
+            assert!(!output.status.success(), "{target}: -fident");
+        }
+        let personalities = [
+            "-fstrict-aliasing",
+            "-fno-strict-aliasing",
+            "-fno-ident",
+            "-fasynchronous-unwind-tables",
+            "-fno-asynchronous-unwind-tables",
+        ];
+        for (mode, options) in [
+            ("--gcc-mode", &personalities[..]),
+            ("--clang-mode", &personalities[..]),
+            (
+                "--tcc-mode",
+                &[
+                    "-fno-strict-aliasing",
+                    "-fasynchronous-unwind-tables",
+                    "-fno-asynchronous-unwind-tables",
+                ][..],
+            ),
+            (
+                "--clang-cl-mode",
+                &["-fstrict-aliasing", "-fno-strict-aliasing"][..],
+            ),
+        ] {
+            for option in options {
+                let output = directory.bcc(mode, &["-c", option, "a.c"]);
+                succeeds(&output);
+                assert_eq!(stderr(&output), "", "{mode} {option}");
+            }
+        }
+    }
+
     /// The memory accesses `function` makes through a pointer, in AT&T syntax,
     /// as `l` or `s` and a width: not those of its own frame.
     fn memory_accesses(assembly: &str, function: &str) -> Vec<String> {

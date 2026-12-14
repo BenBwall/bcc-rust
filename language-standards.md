@@ -203,7 +203,23 @@ the other absent. Before C99 (including C95), GNU89 inline is the default;
 from C99 on, C99 inline is the default. `-fgnu89-inline` and
 `-fno-gnu89-inline` override this choice independently of `-std`, with the
 last inline flag winning. bcc permits explicitly selecting C99 inline even
-in a pre-C99 mode; GCC diagnoses that combination. `-funsigned-char` (or
+in a pre-C99 mode; GCC diagnoses that combination. Under the GCC identity,
+`-funsigned-bitfields` (or `-fno-signed-bitfields`) makes a bit-field of a
+plain integer type unsigned, and `-fsigned-bitfields` (or
+`-fno-unsigned-bitfields`), the default, keeps it signed, the last flag
+winning (C99 §6.7.2p5 leaves a plain `int` bit-field's signedness to the
+implementation). As in GCC's `grokdeclarator`, a type is plain unless the
+specifiers wrote `signed` or `unsigned`, directly or through a typedef whose
+own specifiers wrote `signed`: `int`, `char`, `short`, `long`, `long long`,
+`__int128`, a typedef of one and `__typeof__` of one (which forgets the
+keyword) become unsigned, with their qualifiers; enumerations, `_Bool` and
+`_BitInt` do not. Semantic analysis gives the member the unsigned type
+(`Analyzer::plain_bit_field_type`), which has the same size and alignment,
+so the layout is unchanged. Clang has no such option: under its identity
+`-funsigned-bitfields` warns as Clang's driver does ("the clang compiler
+does not support '-funsigned-bitfields'") and changes nothing,
+`-fsigned-bitfields` is silent, and the `-fno-` forms are unknown arguments.
+`-funsigned-char` (or
 `-fno-signed-char`) makes plain `char` unsigned on every target, and
 `-fsigned-char` (or `-fno-unsigned-char`) signed, the last flag winning, as in
 GCC and Clang (C99 §6.2.5p15 leaves the choice to the implementation; every

@@ -217,11 +217,11 @@ refused. Test:
 the generic `__atomic_compare_exchange`, at both levels, and the 12-byte
 refusal).
 
-### Left: the note on an over-wide bit-precise constant
+### Fixed later: the note on an over-wide bit-precise constant
 
 On wasm32, where `BITINT_MAXWIDTH` is 128 as in Clang, a constant that
-needs a wider `_BitInt` is refused, as Clang refuses it, but the note
-names the wrong limit:
+needs a wider `_BitInt` was refused, as Clang refuses it, but the note
+named the wrong limit:
 
 ```text
 $ printf 'int x = sizeof (170141183460469231731687303715884105728wb);\n' > w.c
@@ -232,19 +232,22 @@ error: integer constant is too large
 ```
 
 The relevant limit is `_BitInt(128)` (Clang: "integer literal is too
-large to be represented in any signed integer type").
-`token_conversion.rs` falls back to `IntegerLiteralOverflow` when
-`wide_bit_int` declines; a separate message for bit-precise constants
-would need its own error kind. Diagnostic wording only; left. The
-generator's own `-(2^127)wb` met it (seed 13251), and now writes
+large to be represented in any signed integer type"). The same note came
+with GCC's 65535-bit limit on x86-64. Fixed on `agent/small-fixes-7`: a
+bit-precise constant over the limit has its own error kind,
+`BitIntLiteralOverflow`, which names the widest `_BitInt` as GCC 14 does
+("integer constant is too large for `_BitInt(128)`", with
+`unsigned _BitInt` for `uwb`). Test:
+`bit_int::tests::over_wide_bit_precise_constants_name_the_widest_bit_int`.
+The generator's own `-(2^127)wb` met it (seed 13251), and now writes
 `-(2^127 - 1)wb - 1`.
 
 ### Noted, not changed
 
-- bcc does not accept `-fno-strict-aliasing` (`error: unexpected argument
-  '-f' found`, from the argument parser), which GCC and Clang accept;
-  the option set leaves it out. Whether bcc should accept it, ignore it or
-  turn off an aliasing analysis is a design question, not a sweep result.
+- bcc did not accept `-fno-strict-aliasing` (`error: unexpected argument
+  '-f' found`, from the argument parser), which GCC and Clang accept.
+  Since accepted with no effect: bcc has no type-based alias analysis and
+  writes no TBAA metadata (`middle-end.md`, "Command line").
 - Under the GCC identity bcc refuses a braced initializer for an
   `_Atomic` structure (`_Atomic struct S s = { 1, 2 };`), which GCC 14
   accepts even with `-std=c11 -pedantic` and Clang refuses; it follows

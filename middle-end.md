@@ -1457,7 +1457,17 @@ than its atomic object (a 12-byte one's is 16 bytes) is copied into an object
 of the atomic size before a byte operation stores it, which then never reads
 past the structure, and a compound assignment or `++`/`--` seeds its loop from
 the bytes its operand's read loaded: one read of the object, as in GCC, which
-a volatile object makes observable.
+a volatile object makes observable. A read-modify-write builtin on such an
+object (`atomic_fetch_add` and the other `<stdatomic.h>` fetches, GCC's
+`__atomic_fetch_OP` and `__atomic_OP_fetch` for `add`, `sub`, `and`, `or`,
+`xor` and `nand`, the `__sync` ones, and the minimum and maximum) reads it
+with the generic `__atomic_load` and updates it by the same loop of the
+generic `__atomic_compare_exchange`, retrying from the value it found, as
+Clang emits it; the library routines are sequentially consistent, which
+every requested order allows. GCC 13 and 14 instead issue the
+`lock`-prefixed instruction on the misaligned address, which x86 executes
+atomically only with a bus lock (a split lock, which recent kernels may
+trap).
 `tests/fixtures/programs/atomic_packed.c` checks them against Clang (GCC 13
 and 14 crash on its `double _Complex` member).
 C11: §6.5.16.2 paragraph 3 and footnote 113, pp. 103-104; PDF pp. 121-122.
@@ -1501,8 +1511,8 @@ stores and exchanges, `lock xadd`, `lock cmpxchg` and `lock` arithmetic, a
 sequentially consistent thread fences. Like LLVM without `cmpxchg16b`, it
 calls libatomic for `i128` and byte-buffer operations, and its driver then
 links `-latomic`. It refuses floating minimum and maximum, `i128` minimum and
-maximum, and a read-modify-write builtin on an object aligned below its
-size (`isel/atomic.rs`;
+maximum, and an atomic access of IR from elsewhere aligned below its
+size, which lowering never gives it (`isel/atomic.rs`;
 `docs/design/native-backend.md`, "Atomic operations").
 Evidence (2026-10-26): GCC 15.2.0's `gcc.dg/atomic` run tests, through
 `scripts/run_gcc_torture_execute.py` for Linux, pass 34 of 48 on both
@@ -2587,6 +2597,30 @@ Windows GNU, where Clang forces position-independent code; the MSVC target
 rejects the position-independent ones, as Clang does. As with Clang,
 `-shared` does not imply `-fPIC`: linking executable code into a shared
 library is left to the linker to reject.
+
+Some options ask for what bcc's output already is, and the command line
+takes them, under either identity and on every target, without changing
+the module. bcc makes no type-based aliasing assumption: lowering emits no
+access tags ("Memory facts"), the optimizer attempts no type-based aliasing
+("The optimizer"), and the LLVM back end attaches no `!tbaa` metadata, so
+`-fno-strict-aliasing` describes it exactly and `-fstrict-aliasing` grants
+a permission nothing uses; LLVM's own passes see no type tags under either.
+`-fno-ident` asks for no `.ident` directive, which bcc never writes
+(`-fident`, which asks for one, is refused). `-fasynchronous-unwind-tables`
+asks for call-frame information exact at every instruction, which both x86
+back ends write (the native one around each epilogue too, LLVM because no
+definition is `nounwind`). `-fno-asynchronous-unwind-tables` is refused by
+name unless a later `-fasynchronous-unwind-tables` takes it back ("bcc
+always writes unwind tables"): GCC and Clang leave a C function's
+`.eh_frame` out under it (Clang marks the functions `nounwind` and drops
+`uwtable`), which builds pass it for, while bcc writes the section on both
+back ends. The driver personalities keep treating it as they did. The neighbours that change code are implemented rather
+than ignored: `-fno-strict-overflow` is `-fwrapv` plus `-fwrapv-pointer`
+(no `nsw` on signed arithmetic, no `inbounds` on pointer arithmetic), as
+GCC documents it; `-fno-delete-null-pointer-checks` marks every LLVM
+function `null_pointer_is_valid` (bcc's own optimizer derives nothing from
+a dereference about a pointer's nullness); and `-f[no-]common` decides
+whether a tentative definition becomes a common symbol.
 
 `-fshort-wchar` makes `wchar_t` `unsigned short` (`Configuration::layout`,
 which every phase reads `wchar_t` from), with UTF-16 wide literals as on the
@@ -5688,15 +5722,23 @@ optimizer runs (`--opt=bcc` or `-O1` and above), as GCC turns it on at `-O2`
 and Clang whenever it optimizes; `-foptimize-sibling-calls` turns it on at
 every level, `-fno-optimize-sibling-calls` off (a `musttail` call stays
 one). Inlining makes a copied call ordinary, since its `return` becomes a
-jump to the call site. A call returning a structure is marked only by
-`musttail`: without it lowering receives the result in a temporary and
-copies it to the caller's result object, so the call is not in tail
-position (GCC at `-O2` makes `return gp (x);` a jump).
+jump to the call site. A call returning a structure or union that a
+`return` returns as it is (inside parentheses at most), in a function
+returning that very type, takes the function's own result object as its
+own, as Clang and GCC pass it on (`FunctionLowerer::returned_call`), so
+nothing is copied after it and the call is in tail position: GCC at `-O2`
+makes `return gp (x);` a jump, for register-class results and for
+memory-class ones, whose caller forwards its own hidden result pointer. The
+object is the caller's alone, since every call is given a fresh one, and
+nothing reads it before the `return`, so the result is the same with or
+without a marker. A call of another type, or whose result is converted or
+copied, keeps its temporary; so do complex and wide bit-precise results.
 
 **ABI lowering** keeps a marker where the lowered call still ends the
 function: a register result's return area is handed on when the call
 passes the caller's own area for the same registers, and an `sret` pointer
-is the caller's own (both only for `musttail`, as above). A Win64 `__int128` result, which comes back through an
+is the caller's own (from `musttail`, or from a returned structure call,
+as above). A Win64 `__int128` result, which comes back through an
 area the caller reads after the call, and a Win64 `__int128` or structure
 larger than eight bytes, which it passes as the address of a copy in the
 caller's frame, drop a `tail` marker and refuse a `musttail` call ("cannot
@@ -5735,7 +5777,11 @@ indirect call passes a static chain.
 
 **LLVM back end** sets the call's tail-call kind (`tail` or `musttail`), as
 Clang emits them; a tail call that hands its register result on returns it
-as it is. A `musttail` call whose callee's lowered signature differs from
+as it is. LLVM's x86 code generator keeps a `tail` call that passes the
+`sret` pointer as an ordinary call when it has already lowered a `ret` of
+the same function (`getSRetReturnReg` in `X86ISelLoweringCall.cpp`), as in
+a self-recursive function whose base case comes first; Clang's own
+pipeline turns that recursion into a loop instead. A `musttail` call whose callee's lowered signature differs from
 the caller's (types, variadic, chain, structure parameters) is refused by
 name before LLVM's verifier would abort. LLVM's code generator makes the
 `tail` ones sibling calls where it can, at every `--llvm-opt` level.
@@ -5780,6 +5826,21 @@ with more stack arguments than the caller received), and refused no
 `musttail` call; the deep recursion completed on B0, B1, A0, A1 and B0 with
 `-fstack-protector-all`, and crashes on the same stack as ordinary calls.
 The GCC tests
+`--family struct-result` generates callers that return a structure or
+union call without `musttail` (register-class, mixed, memory-class, `long
+double` and `_Complex` members, a union; directly, in parentheses, through
+a typedef or a function pointer, self-recursively, with a callee that
+reads the object its caller's result is assigned to, and a caller of
+another tag with the same members, which must keep its temporary), checks
+in the IR that exactly the callers of the same type forward their result
+object, and that the host GCC's build prints the reference's output. On
+2026-12-14 (dev-profile binary), seeds 1-200 of that family passed on all
+five arms; 171 callers forwarded (the 29 others are the other-tag shape),
+the host GCC agreed on all 200, and the native arms made 513 jumps and
+kept 87 calls. Seeds 1-60 with `--deep` and 1000-1299 of the mixed family
+passed on all five arms with 492 native jumps and 588 kept calls, 63 more
+jumps than the same seeds before forwarding (all structure results) and
+none fewer.
 `sibcall-1`, `-2`, `-3`, `-4`, `-6`, `-9` and `-10` pass on A0, A1, B0 and
 B1 when the runner passes `-foptimize-sibling-calls`; `sibcall-7` passes
 with `-fno-optimize-sibling-calls` everywhere.

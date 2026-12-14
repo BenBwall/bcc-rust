@@ -86,7 +86,8 @@ pub(in crate::translation_phases::parsing) fn constant_diagnostic(
         | PreprocessorErrorType::InvalidBinaryIntegerLiteral => 3,
         | PreprocessorErrorType::InvalidOctalIntegerLiteral => 4,
         | PreprocessorErrorType::InvalidDecimalIntegerLiteral => 5,
-        | PreprocessorErrorType::IntegerLiteralOverflow => 6,
+        | PreprocessorErrorType::IntegerLiteralOverflow
+        | PreprocessorErrorType::BitIntLiteralOverflow { .. } => 6,
         | PreprocessorErrorType::FloatConstantOutOfRange { .. } => 7,
         | PreprocessorErrorType::ForcedSignedToUnsignedConversion { .. } => 8,
         | PreprocessorErrorType::ForcedUnsignedPromotion { .. } => 9,

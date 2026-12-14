@@ -29,8 +29,22 @@ A `--deep` run adds mutually recursive `musttail` pairs with stack
 arguments that recurse 1,000,000 times under `ulimit -s 1024` (1 MiB of
 stack), which an ordinary call could not.
 
+`--family struct-result` generates instead callers that return a structure
+or union call without `musttail`, whose result object lowering hands on so
+that the call may become a sibling call: register-class, mixed-class and
+memory-class structures, `long double` and `_Complex` members, a union,
+reached directly, in parentheses, through a typedef of the result type,
+through a function pointer, from a self-recursive caller, and with a callee
+that reads the global its caller's result is assigned to. A caller that
+returns a structure of another tag with the same members (copied from the
+call's result) must keep its temporary. Each program's caller must pass its
+own result object exactly when the types agree (read from `--emit=ir`),
+and the reference must print what the host GCC's build prints.
+
     python3 scripts/tail_call_differential.py --bcc <bcc-rust> --output <dir> \\
         --count 300 --seed 1 --deep
+    python3 scripts/tail_call_differential.py --bcc <bcc-rust> --output <dir> \
+        --count 300 --seed 1 --family struct-result
 
 Linux x86-64 only: the programs run on the host.
 """
@@ -96,10 +110,12 @@ __attribute__((noinline)) void sink(void *p) { sink_count += p != 0; }
 """
 
 
-def generate(seed):
+def generate(seed, family_name="mixed"):
     """The C text of program `seed` and the facts about it: one of the
     families below, which a second random stream picks so that the pairs of
-    a seed stay those of earlier runs."""
+    a seed stay those of earlier runs, or the family `family_name` names."""
+    if family_name == "struct-result":
+        return generate_struct_result(seed)
     family = random.Random(seed * 7919 + 1).random()
     if family < 0.12:
         return generate_escaping_parameter(seed)
@@ -315,6 +331,114 @@ def generate_pair(seed):
     return "\n".join(lines) + "\n", facts
 
 
+# Result types of the struct-result family: the declaration, an
+# initializer from the checksum `h`, and an expression folding a value `v`
+# of it into an unsigned long.
+STRUCT_RESULTS = {
+    "reg": ("struct reg { long a, b; };", "{(long) h, (long) (h >> 7)}",
+            "(unsigned long) {v}.a * 3 + (unsigned long) {v}.b"),
+    "mixedclass": ("struct mixedclass { double d; int i; };", "{(double) (h % 1000) + 0.5, (int) h}",
+              "(unsigned long) ({v}.d * 4) + (unsigned long) {v}.i"),
+    "memory": ("struct memory { long a, b, c, d, e; };",
+               "{(long) h, 1, (long) (h >> 3), 3, (long) (h >> 9)}",
+               "(unsigned long) ({v}.a + {v}.b * 2 + {v}.c * 3 + {v}.d * 5 + {v}.e * 7)"),
+    "small": ("struct small { char c; short s; };", "{(char) h, (short) (h >> 8)}",
+              "(unsigned long) {v}.c * 5 + (unsigned long) {v}.s"),
+    "ldouble": ("struct ldouble { long double x; int t; };",
+                "{(long double) (h % 100000) + 0.25L, (int) (h >> 4)}",
+                "(unsigned long) ({v}.x * 8) + (unsigned long) {v}.t"),
+    "complex": ("struct complex { double _Complex z; };",
+                "{__builtin_complex((double) (h % 977), (double) (h % 13))}",
+                "(unsigned long) (__real__ {v}.z * 2) + (unsigned long) __imag__ {v}.z"),
+    "fcomplex": ("struct fcomplex { float _Complex z; float f; };",
+                 "{__builtin_complex((float) (h % 97), 2.0f), (float) (h % 31)}",
+                 "(unsigned long) (__real__ {v}.z + __imag__ {v}.z * 3 + {v}.f * 5)"),
+    "union": ("union both { long l; double d; };", "{(long) h}", "(unsigned long) {v}.l"),
+}
+STRUCT_SHAPES = ["direct", "paren", "typedef", "pointer", "recursive", "global", "converted"]
+
+
+def generate_struct_result(seed):
+    """A caller that returns a structure or union call, as the module
+    documentation describes."""
+    rng = random.Random(seed)
+    result = rng.choice(list(STRUCT_RESULTS))
+    shape = rng.choice(STRUCT_SHAPES)
+    count = rng.randint(0, 8)
+    kinds = [rng.choice(["int", "long", "double", "ldouble", "pair", "big"]) for _ in range(count)]
+    declaration, initializer, fold = STRUCT_RESULTS[result]
+    tag = declaration.split("{", 1)[0].strip()
+    twin = declaration.replace(tag.split()[1], tag.split()[1] + "_twin", 1)
+    twin_tag = f"{tag}_twin"
+    lines = [PRELUDE, declaration, twin, f"typedef {tag} result_t;", f"{tag} global;"]
+    params = ", ".join(f"{KINDS[k][0]} p{i}" for i, k in enumerate(kinds)) or "void"
+    lines.append(f"__attribute__((noinline)) {tag} callee({params}) {{")
+    lines.append("    unsigned long h = 17;")
+    for i, k in enumerate(kinds):
+        lines.append("    " + KINDS[k][2].format(p=f"p{i}"))
+    if shape == "global":
+        # Reads the object its caller's result is assigned to, which must
+        # still hold its old value while the call runs.
+        lines.append(f"    h = h * 31 + {fold.format(v='global')};")
+    lines.append(f"    {tag} r = {initializer};")
+    lines.append("    return r;")
+    lines.append("}")
+    if shape == "pointer":
+        lines.append(f"{tag} (*volatile target)({params}) = callee;")
+    args = ", ".join(f"q{i}" for i in range(count))
+    cparams = [f"{KINDS[k][0]} q{i}" for i, k in enumerate(kinds)]
+    returned = {"typedef": "result_t", "converted": twin_tag}.get(shape, tag)
+    if shape == "recursive":
+        cparams = ["long n"] + cparams
+    lines.append(f"__attribute__((noinline)) {returned} caller({', '.join(cparams) or 'void'}) {{")
+    call = f"callee({args})"
+    if shape == "direct" or shape == "global" or shape == "typedef":
+        lines.append(f"    return {call};")
+    elif shape == "paren":
+        lines.append(f"    return (({call}));")
+    elif shape == "pointer":
+        lines.append(f"    return target({args});")
+    elif shape == "recursive":
+        rest = ", ".join(["n - 1"] + [f"q{i}" for i in range(count)])
+        lines.append(f"    if (n == 0) return {call};")
+        lines.append(f"    return caller({rest});")
+    else:
+        lines.append(f"    {tag} r = {call};")
+        lines.append(f"    {twin_tag} o;")
+        lines.append("    __builtin_memcpy(&o, &r, sizeof o);")
+        lines.append("    return o;")
+    lines.append("}")
+    margs = [KINDS[k][1](i) for i, k in enumerate(kinds)]
+    if shape == "recursive":
+        margs = ["1000"] + margs
+    lines.append("int main(void) {")
+    lines.append("    volatile long canary[4] = {11, 22, 33, 44};")
+    lines.append(f"    global = ({tag}) {re.sub(r'\bh\b', '5UL', initializer)};")
+    if shape == "converted":
+        lines.append(f"    {twin_tag} t = caller({', '.join(margs)});")
+        lines.append(f"    __builtin_memcpy(&global, &t, sizeof t);")
+    else:
+        lines.append(f"    global = caller({', '.join(margs)});")
+    lines.append(f"    unsigned long r = {fold.format(v='global')};")
+    lines.append('    printf("%lu %ld %ld %ld %ld\\n", r, canary[0], canary[1], canary[2], canary[3]);')
+    lines.append("    return 0;")
+    lines.append("}")
+    facts = {"seed": seed, "family": "struct-result", "result": result, "shape": shape,
+             "arguments": count, "caller_arguments": count + (shape == "recursive"),
+             "kinds": kinds, "musttail": False, "forwarded": shape != "converted"}
+    return "\n".join(lines) + "\n", facts
+
+
+def forwards_result(bcc, source):
+    """Whether `caller` passes its own result object (its parameter `v0`)
+    to a call, in the bcc IR before the optimizer."""
+    code, out, _ = run([bcc, str(source), f"--target={TARGET}", "--emit=ir"])
+    if code != 0:
+        return None
+    body = out.split("function @caller(", 1)[-1].split("\n}", 1)[0]
+    return re.search(r"(call @\w+|call_indirect v\d+)\(v0[,)]", body) is not None
+
+
 DEEP = """\
 int printf(const char *, ...);
 long ping(long n, long a, long b, long c, long d, long e, long f, long g, long h);
@@ -378,8 +502,8 @@ def windows_jumps(bcc, source):
     return found
 
 
-def one(bcc, directory, seed):
-    text, facts = generate(seed)
+def one(bcc, directory, seed, family="mixed"):
+    text, facts = generate(seed, family)
     work = directory / f"seed-{seed}"
     work.mkdir(parents=True, exist_ok=True)
     source = work / "pair.c"
@@ -391,6 +515,16 @@ def one(bcc, directory, seed):
         return row
     code, expected, _ = run([str(work / "reference.exe")])
     row["reference"] = expected.strip() if code == 0 else f"exit {code}"
+    if facts.get("family") == "struct-result":
+        # The forwarded result object is the caller's own; the host GCC's
+        # build, which knows nothing of it, must agree with the reference.
+        code, _, err = run(["gcc", "-O0", "-w", str(source), "-o", str(work / "gcc.exe")])
+        if code == 0:
+            code, out, _ = run([str(work / "gcc.exe")])
+            row["gcc"] = "pass" if code == 0 and out.strip() == row["reference"] else "wrong"
+        else:
+            row["gcc"] = "compile-error"
+        row["forwards"] = forwards_result(bcc, source)
     for arm, options in ARMS.items():
         code, _, err = build(bcc, source, options, work / f"{arm}.exe")
         if code != 0:
@@ -440,11 +574,12 @@ def main():
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--jobs", type=int, default=2)
     parser.add_argument("--deep", action="store_true")
+    parser.add_argument("--family", choices=["mixed", "struct-result"], default="mixed")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     seeds = range(args.seed, args.seed + args.count)
     with ThreadPoolExecutor(args.jobs) as pool:
-        rows = list(pool.map(lambda seed: one(args.bcc, args.output, seed), seeds))
+        rows = list(pool.map(lambda seed: one(args.bcc, args.output, seed, args.family), seeds))
     with open(args.output / "results.jsonl", "w") as out:
         for row in rows:
             out.write(json.dumps(row) + "\n")
@@ -461,6 +596,9 @@ def main():
     families = Counter(row.get("family", "pair") for row in rows)
     windows_wrong = [row["seed"] for row in rows
                      if any(v["native"] or v["llvm"] for v in row.get("windows", {}).values())]
+    struct_rows = [row for row in rows if row.get("family") == "struct-result"]
+    forwarding_wrong = [row["seed"] for row in struct_rows
+                        if row.get("forwards") != row["forwarded"] or row.get("gcc") != "pass"]
     summary = {
         "programs": len(rows),
         "families": dict(families),
@@ -472,13 +610,21 @@ def main():
         "native_calls_kept": declined,
         "refused_by_name": dict(refused),
     }
+    if struct_rows:
+        summary["struct_result"] = {
+            "shapes": dict(Counter(row["shape"] for row in struct_rows)),
+            "results": dict(Counter(row["result"] for row in struct_rows)),
+            "forwarded": sum(bool(row.get("forwards")) for row in struct_rows),
+            "gcc_agrees": sum(row.get("gcc") == "pass" for row in struct_rows),
+            "wrong_forwarding_or_gcc": forwarding_wrong,
+        }
     if args.deep:
         summary["deep"] = deep(args.bcc, args.output)
     (args.output / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     print(json.dumps(summary, indent=2))
     wrong = [row["seed"] for row in rows
              if any(entry["status"] in ("wrong", "compile-error") for entry in row["arms"].values())]
-    wrong += windows_wrong
+    wrong += windows_wrong + forwarding_wrong
     if wrong:
         print("programs with a wrong result or an unexpected error:", wrong)
     return 1 if wrong else 0

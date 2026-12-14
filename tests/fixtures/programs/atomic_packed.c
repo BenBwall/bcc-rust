@@ -1,8 +1,10 @@
 /* `_Atomic` members of a packed structure, below the alignment of their
    size: an integer, `long double`, `float _Complex`, `double _Complex` and
    a structure, read, written and updated in place, and the integer through
-   <stdatomic.h>. Compilers access them through libatomic's generic
-   routines. */
+   <stdatomic.h>, and the read-modify-write builtins on an `_Atomic`
+   member, a plain one and a pointer. Compilers access them through
+   libatomic's generic routines, and Clang updates them by a loop of its
+   generic compare-exchange. */
 #include <stdatomic.h>
 #include <stdio.h>
 
@@ -21,7 +23,17 @@ struct __attribute__((packed)) P {
   _Atomic(double _Complex) pair;
   char gap4;
   _Atomic struct S record;
+  char gap5;
+  int plain;
+  char gap6;
+  _Atomic short narrow;
+  char gap7;
+  int *_Atomic cursor;
+  char gap8;
+  unsigned long long mask;
 } p;
+
+static int values[8];
 
 int main(void) {
   p.count = 5;
@@ -54,5 +66,36 @@ int main(void) {
   p.record = s;
   s = p.record;
   printf("record %d %d %d\n", s.a, s.b, s.c);
+  long r1 = atomic_fetch_add(&p.count, 9);
+  long r2 = atomic_fetch_sub_explicit(&p.count, 4, memory_order_relaxed);
+  long r3 = atomic_fetch_and(&p.count, 0x3c);
+  long r4 = atomic_fetch_or(&p.count, 0x101);
+  long r5 = atomic_fetch_xor_explicit(&p.count, 0x11, memory_order_acq_rel);
+  printf("fetch %ld %ld %ld %ld %ld %ld\n", r1, r2, r3, r4, r5, (long)p.count);
+  p.narrow = -3;
+  short n1 = atomic_fetch_add(&p.narrow, 1000);
+  short n2 = atomic_fetch_sub(&p.narrow, -30000);
+  printf("narrow %d %d %d\n", n1, n2, (int)p.narrow);
+  p.plain = 100;
+  int i1 = __atomic_fetch_add(&p.plain, 5, __ATOMIC_SEQ_CST);
+  int i2 = __atomic_sub_fetch(&p.plain, 7, __ATOMIC_ACQUIRE);
+  int i3 = __atomic_fetch_nand(&p.plain, 0xf0, __ATOMIC_RELAXED);
+  int i4 = __atomic_nand_fetch(&p.plain, 0x55, __ATOMIC_RELEASE);
+  int i5 = __atomic_and_fetch(&p.plain, 0x7ff, __ATOMIC_SEQ_CST);
+  int i6 = __atomic_or_fetch(&p.plain, 0x1000, __ATOMIC_SEQ_CST);
+  int i7 = __atomic_xor_fetch(&p.plain, 0x3, __ATOMIC_SEQ_CST);
+  int i8 = __atomic_add_fetch(&p.plain, -1, __ATOMIC_SEQ_CST);
+  printf("plain %d %d %d %d %d %d %d %d %d\n", i1, i2, i3, i4, i5, i6, i7, i8,
+         p.plain);
+  p.mask = 0xff00ff00ff00ff00ull;
+  unsigned long long m1 = __atomic_fetch_xor(&p.mask, ~0ull, __ATOMIC_SEQ_CST);
+  unsigned long long m2 = __sync_fetch_and_add(&p.mask, 1);
+  unsigned long long m3 = __sync_and_and_fetch(&p.mask, 0xfffffull);
+  printf("mask %llx %llx %llx %llx\n", m1, m2, m3, p.mask);
+  p.cursor = values;
+  int *c1 = atomic_fetch_add(&p.cursor, 3);
+  int *c2 = atomic_fetch_sub_explicit(&p.cursor, 1, memory_order_release);
+  printf("cursor %d %d %d\n", (int)(c1 - values), (int)(c2 - values),
+         (int)(p.cursor - values));
   return 0;
 }
