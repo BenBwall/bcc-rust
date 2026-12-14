@@ -222,7 +222,9 @@ on that target, bcc's `<float.h>` gives its own characteristics without
 reading the MSVC runtime's `<float.h>`, `<stdatomic.h>` defers to a following
 `<stdatomic.h>` as Clang's resource header does, and `<intrin.h>` and
 `<intrin0.h>` stop with an error naming `-fms-extensions` rather than look for
-a following header. Both GNU and MSVC identity can therefore be claimed at once,
+a following header. They ask the target queries below, not `_WIN32`, which the
+command line may define or remove: on every other target, and under the
+identities without the queries, they take the next header as Clang's do. Both GNU and MSVC identity can therefore be claimed at once,
 whereas Clang drops the GNU identity under `-fms-compatibility`. Every mode
 defines `__bcc__` `1`, `__bcc_major__`, `__bcc_minor__`, `__bcc_patchlevel__`
 and the string `__bcc_version__` from the package version. Every mode also
@@ -1794,7 +1796,13 @@ Unmodeled names return 0. Clang's `__has_feature` and `__has_extension` share
 where the C11 feature is native and extensions wherever bcc accepts it, as in
 Clang; `attribute_deprecated_with_message` and `attribute_overloadable` are features
 in every mode. `overloadable_unmarked` is an extension but not a feature, as
-in Clang. Every other name returns 0. These tables describe the
+in Clang. Every other name returns 0. Under the Clang identities, Clang's
+target queries `__is_target_arch`, `__is_target_vendor`, `__is_target_os` and
+`__is_target_environment` name the selected target's components as the
+pinned Clang does, in any case and with its aliases (`amd64`, `win32`;
+`wasip1` is the OS of `wasm32-wasip1`), reading the component as written:
+unexpanded (`linux` is a macro in GNU modes) and without stripping underscores;
+GCC 14 has none of them, so its identity leaves them undefined. These tables describe the
 syntax-front-end subset, not backend effects or a GCC/Clang version. Both GNU
 queries are available through their reserved spellings in strict modes and
 report GNU policy diagnostics.

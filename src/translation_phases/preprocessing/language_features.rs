@@ -101,7 +101,16 @@ impl<'pp: 'x, 'x> Expander<'_, '_, 'pp, 'x> {
         // inclusion rules. Keep query calls intact during the directive's
         // initial replacement, including their written header names.
         if self.query_expansion == QueryExpansion::Defer
-            && matches!(name, "__has_include" | "__has_embed" | "__has_c_attribute")
+            && matches!(
+                name,
+                "__has_include"
+                    | "__has_embed"
+                    | "__has_c_attribute"
+                    | "__is_target_arch"
+                    | "__is_target_vendor"
+                    | "__is_target_os"
+                    | "__is_target_environment"
+            )
         {
             let arguments = self.query_arguments::<true>(token)?.leak();
             let tokenizer = TokenSource::replay(
@@ -233,7 +242,7 @@ impl<'pp: 'x, 'x> Expander<'_, '_, 'pp, 'x> {
                     let mut significant = ArenaVec::new_in(self.scratch);
                     significant.extend(tokens.iter().filter(|t| t.kind != T::Whitespace).copied());
                     if !matches!(&significant[..], [t] if t.kind.is_identifier())
-                        && !matches!(&significant[..], [a,b,c,d] if name != "__has_builtin" && a.kind.is_identifier() && b.kind == T::Colon && c.kind == T::Colon && d.kind.is_identifier())
+                        && !matches!(&significant[..], [a,b,c,d] if name != "__has_builtin" && !name.starts_with("__is_target_") && a.kind.is_identifier() && b.kind == T::Colon && c.kind == T::Colon && d.kind.is_identifier())
                     {
                         self.language_error(
                             "expected an identifier in preprocessing feature query",
@@ -263,6 +272,13 @@ impl<'pp: 'x, 'x> Expander<'_, '_, 'pp, 'x> {
                         },
                         | ("__has_builtin", builtin) =>
                             u64::from(has_builtin(self.context, builtin)),
+                        // The component's own spelling: Clang strips no
+                        // underscores here.
+                        | (query, _) if query.starts_with("__is_target_") => u64::from(is_target(
+                            self.context.configuration.target(),
+                            query,
+                            self.context.string_cache.at(significant[0].contents),
+                        )),
                         | ("__has_feature", feature) =>
                             u64::from(clang_feature(self.context.configuration, feature, false)),
                         | ("__has_extension", feature) =>
@@ -555,7 +571,18 @@ impl<'tu, 'pp: 'x, 'x> Expander<'_, 'tu, 'pp, 'x> {
             .any(|t| t.kind != T::Whitespace);
         let mut in_header = false;
         let mut depth = 1usize;
-        while let Some(mut token) = self.next_preprocessor_token::<false>() {
+        // Clang reads a target query's component as written, unexpanded:
+        // `linux` is a macro in the GNU modes.
+        let written = self
+            .context
+            .string_cache
+            .at(operator.contents)
+            .starts_with("__is_target_");
+        while let Some(mut token) = if written {
+            self.expand_macros::<false>()
+        } else {
+            self.next_preprocessor_token::<false>()
+        } {
             if token.kind == T::Newline && !newline_ends_operand {
                 token.kind = T::Whitespace;
                 token.contents = self.context.string_cache.intern(" ");
@@ -1028,6 +1055,47 @@ pub(super) fn language_builtin_defined(
     (configuration.accepts(feature) || configuration.always_tests_feature(feature))
         && (name != "__has_cpp_attribute"
             || configuration.compiler_identity() == CompilerIdentity::Gcc)
+        && (!name.starts_with("__is_target_")
+            || matches!(
+                configuration.compiler_identity(),
+                CompilerIdentity::Clang | CompilerIdentity::ClangCl
+            ))
+}
+
+/// Clang's answer to `query` (`__is_target_arch`, `__is_target_vendor`,
+/// `__is_target_os` or `__is_target_environment`) about the component
+/// `name` of `target`'s triple: whether it names it, in any case, with the
+/// aliases Clang 23 takes for bcc's targets (`amd64`, `win32`).
+/// Clang extension: Clang Language Extensions, "`__is_target_arch`",
+/// "`__is_target_vendor`", "`__is_target_os`", "`__is_target_environment`".
+/// <https://clang.llvm.org/docs/LanguageExtensions.html#is-target-arch>
+fn is_target(target: crate::target::Target, query: &str, name: &str) -> bool {
+    use crate::target::Target as T;
+    let wasm = matches!(target, T::Wasm32Unknown | T::Wasm32Wasi);
+    let names: &[&str] = match query {
+        | "__is_target_arch" if wasm => &["wasm32"],
+        | "__is_target_arch" => &["x86_64", "amd64"],
+        | "__is_target_vendor" => match target {
+            | T::WindowsMsvc => &["pc"],
+            | T::WindowsGnu => &["w64"],
+            | _ => &["unknown"],
+        },
+        | "__is_target_os" => match target {
+            | T::LinuxGnu | T::LinuxMusl => &["linux"],
+            | T::WindowsGnu | T::WindowsMsvc => &["windows", "win32"],
+            | T::Wasm32Wasi => &["wasip1"],
+            | T::Wasm32Unknown => &["unknown"],
+        },
+        | _ => match target {
+            | T::LinuxGnu | T::WindowsGnu => &["gnu"],
+            | T::LinuxMusl => &["musl"],
+            | T::WindowsMsvc => &["msvc"],
+            | T::Wasm32Unknown | T::Wasm32Wasi => &["unknown"],
+        },
+    };
+    names
+        .iter()
+        .any(|candidate| candidate.eq_ignore_ascii_case(name))
 }
 
 /// Predefined dialect macros and later-standard conditional query operators.
@@ -1054,6 +1122,12 @@ pub(super) const LANGUAGE_BUILTINS: &[(&str, Feature)] = &[
     // Clang's other feature-checking macros share `__has_attribute`'s gate.
     ("__has_feature", Feature::HasAttribute),
     ("__has_extension", Feature::HasAttribute),
+    // Clang's target queries, which only Clang's identities have
+    // ([`language_builtin_defined`], [`is_target`]).
+    ("__is_target_arch", Feature::HasAttribute),
+    ("__is_target_vendor", Feature::HasAttribute),
+    ("__is_target_os", Feature::HasAttribute),
+    ("__is_target_environment", Feature::HasAttribute),
     ("__pragma", Feature::MsPragma),
     ("__STDC_EMBED_NOT_FOUND__", Feature::Embed),
     ("__STDC_EMBED_FOUND__", Feature::Embed),

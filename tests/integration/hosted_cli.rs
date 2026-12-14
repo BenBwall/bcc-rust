@@ -1099,6 +1099,41 @@ mod tests {
              \"\");\natomic_int a; size_t n; wchar_t w;\n",
         ]);
         clean(&output);
+        // The diagnostic follows the target, not `_WIN32`, which the command
+        // line may define or remove: elsewhere the headers still take the
+        // next header, as Clang's do.
+        let fallback = scratch("intrinsic-fallback");
+        write(&fallback.join("intrin.h"), "fallback_intrin\n");
+        write(&fallback.join("intrin0.h"), "fallback_intrin0\n");
+        let source = "#include <intrin.h>\n#include <intrin0.h>\n";
+        for target in [
+            "--target=x86_64-unknown-linux-gnu",
+            "--target=x86_64-w64-windows-gnu",
+        ] {
+            let output = bcc(&[
+                target,
+                "-D_WIN32=1",
+                "-nostdlibinc",
+                "-idirafter",
+                arg(&fallback),
+                "-E",
+                "-P",
+                "--input",
+                source,
+            ]);
+            clean(&output);
+            let text = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                text.contains("fallback_intrin") && text.contains("fallback_intrin0"),
+                "{target}: {text}"
+            );
+        }
+        let undefined = bcc(&[msvc, "-U_WIN32", "-nostdlibinc", "-E", "--input", source]);
+        assert!(
+            stderr(&undefined).contains("which need -fms-extensions on this target"),
+            "{}",
+            stderr(&undefined)
+        );
         // With the claim the header is Microsoft's intrinsics, which need
         // a C library (`<stdlib.h>`), not the error.
         let claimed = bcc(&[
@@ -1114,6 +1149,78 @@ mod tests {
             "{}",
             stderr(&claimed)
         );
+    }
+
+    /// Clang's target queries answer from the selected target, in any case
+    /// and with Clang 23's aliases, under the Clang identities; GCC 14 has
+    /// none of them.
+    #[test]
+    fn target_queries_name_the_selected_targets_components() {
+        let source = "#ifdef __is_target_os\n#if \
+                      __is_target_arch(x86_64)\narch_x86_64\n#endif\n#if \
+                      __is_target_arch(AMD64)\narch_amd64\n#endif\n#if \
+                      __is_target_arch(wasm32)\narch_wasm32\n#endif\n#if \
+                      __is_target_vendor(pc)\nvendor_pc\n#endif\n#if \
+                      __is_target_vendor(w64)\nvendor_w64\n#endif\n#if \
+                      __is_target_vendor(unknown)\nvendor_unknown\n#endif\n#if \
+                      __is_target_os(linux)\nos_linux\n#endif\n#if \
+                      __is_target_os(Windows)\nos_windows\n#endif\n#if \
+                      __is_target_os(win32)\nos_win32\n#endif\n#if \
+                      __is_target_os(wasip1)\nos_wasip1\n#endif\n#if \
+                      __is_target_os(unknown)\nos_unknown\n#endif\n#if \
+                      __is_target_os(__linux__)\nos_underscored\n#endif\n#if \
+                      __is_target_environment(gnu)\nenv_gnu\n#endif\n#if \
+                      __is_target_environment(musl)\nenv_musl\n#endif\n#if \
+                      __is_target_environment(msvc)\nenv_msvc\n#endif\n#if \
+                      __is_target_environment(unknown)\nenv_unknown\n#endif\n#else\nnone\n#endif\n";
+        // The pinned Clang's answers for each target.
+        for (target, expected) in [
+            (
+                "x86_64-unknown-linux-gnu",
+                "arch_x86_64 arch_amd64 vendor_unknown os_linux env_gnu",
+            ),
+            (
+                "x86_64-unknown-linux-musl",
+                "arch_x86_64 arch_amd64 vendor_unknown os_linux env_musl",
+            ),
+            (
+                "x86_64-w64-windows-gnu",
+                "arch_x86_64 arch_amd64 vendor_w64 os_windows os_win32 env_gnu",
+            ),
+            (
+                "x86_64-pc-windows-msvc",
+                "arch_x86_64 arch_amd64 vendor_pc os_windows os_win32 env_msvc",
+            ),
+            (
+                "wasm32-wasip1",
+                "arch_wasm32 vendor_unknown os_wasip1 env_unknown",
+            ),
+            (
+                "wasm32-unknown-unknown",
+                "arch_wasm32 vendor_unknown os_unknown env_unknown",
+            ),
+        ] {
+            for identity in ["--compiler-identity=clang", "--compiler-identity=gcc"] {
+                let output = bcc(&[
+                    identity,
+                    &format!("--target={target}"),
+                    "-nostdlibinc",
+                    "-E",
+                    "-P",
+                    "--input",
+                    source,
+                ]);
+                clean(&output);
+                let text = String::from_utf8_lossy(&output.stdout);
+                let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                let expected = if identity.ends_with("gcc") {
+                    "none"
+                } else {
+                    expected
+                };
+                assert_eq!(words, expected, "{identity} {target}");
+            }
+        }
     }
 
     /// C99 §6.5.13p4, §6.5.14p4 and §6.5.15p4 leave these operands unevaluated,

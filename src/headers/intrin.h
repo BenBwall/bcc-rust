@@ -11,8 +11,11 @@
 #ifndef _MSC_VER
 /* bcc: on the MSVC target bcc's own command line claims MSVC only with
    -fms-extensions, where Clang's driver claims it by default; say so
-   rather than look for a following header. */
-#if defined(_WIN32) && !defined(__MINGW32__)
+   rather than look for a following header. The target is the compiler's
+   (Clang's target queries), not a macro the command line may change. */
+#if !defined(__is_target_environment)
+#include_next <intrin.h>
+#elif __is_target_os(windows) && __is_target_environment(msvc)
 #error "<intrin.h> declares Microsoft's intrinsics, which need -fms-extensions on this target"
 #else
 #include_next <intrin.h>
