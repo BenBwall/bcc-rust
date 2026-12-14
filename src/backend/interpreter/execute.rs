@@ -473,17 +473,29 @@ impl Machine<'_, '_, '_> {
                 let expected = self.module.signature(sig);
                 // A trampoline calls its nested function with the chain,
                 // whose signature is the caller's with the chain last.
+                // An explicit chain (`__builtin_call_with_static_chain`)
+                // gives way to the trampoline's, which overwrites `%r10` on
+                // the machine, as GCC's trampolines do.
                 if let Some((func, chain)) = self.memory.trampoline_at(callee) {
                     let actual = self.module.function_signature(func);
                     let Some((_, unchained)) = actual.params.split_last() else {
                         return Err(UbKind::SignatureMismatch.into());
                     };
-                    if expected.params != unchained
+                    let explicit = expected.chain_param();
+                    let params_match = match explicit {
+                        | Some(index) =>
+                            expected.params.len() == unchained.len() + 1
+                                && expected.params[..index] == unchained[..index]
+                                && expected.params[index + 1..] == unchained[index..],
+                        | None => expected.params == unchained,
+                    };
+                    if !params_match
                         || expected.result != actual.result
                         || expected.variadic != actual.variadic
                     {
                         return Err(UbKind::SignatureMismatch.into());
                     }
+                    self.dropped_chain = explicit;
                     self.pending_chain = Some(chain);
                     return self.call(body, func, args, result, host, actual);
                 }

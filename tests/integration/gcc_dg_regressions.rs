@@ -2510,6 +2510,14 @@ __attribute__((alloc_size(1))) int obj;
         assert!(!stderr.contains("internal error"), "{stderr}");
     }
 
+    /// A call through a pointer to a GNU nested function, made with an
+    /// explicit chain, reaches it with its trampoline's chain, in the
+    /// interpreter as on the machine.
+    #[test]
+    fn a_trampoline_replaces_an_explicit_chain() {
+        run_everywhere("gcc_dg_static_chain_trampoline.c", &[], "7 8\n");
+    }
+
     /// Runs `fixture` under the GCC identity on the LLVM and native back
     /// ends, each without and with bcc's optimizer, expecting exit status 0
     /// and `expected` on stdout.
