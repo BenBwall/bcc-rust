@@ -714,6 +714,11 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
                             | Opcode::Fdiv => "llvm.experimental.constrained.fdiv",
                             | _ => "llvm.experimental.constrained.frem",
                         };
+                        let b = if matches!(opcode, Opcode::Fadd | Opcode::Fsub) {
+                            self.opaque_operand(b, ty)
+                        } else {
+                            b
+                        };
                         self.constrained(name, &[a, b], true, &[api.ty(ty)])
                     },
                     | _ => {
@@ -1290,6 +1295,28 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
         let register = api.inline_asm(ty, "", "=r,0", false);
         let buffer = api.call(ty, register, &[buffer]);
         self.intrinsic("llvm.eh.sjlj.longjmp", &[buffer], &[])
+    }
+
+    /// `value`, of floating type `ty`, as the operand of a constrained
+    /// addition or subtraction where the rounding mode may change, passed
+    /// through an empty `asm` that LLVM cannot see into. LLVM 23 folds a
+    /// constrained `fadd` or `fsub` of constants whose exact result is
+    /// zero, like `-0.0 - -0.0` or `1.5 - 1.5`, to `+0`, the result to
+    /// nearest, where rounding downward gives `-0` (Clang 18 at `-O2
+    /// -ffp-model=strict` does too): with one operand unknown it folds
+    /// nothing. The copy costs a register move at most. C99 §F.7.3p1, p.
+    /// 449; IEEE 754-2008 §6.3.
+    fn opaque_operand(&self, value: Val<'id>, ty: Type) -> Val<'id> {
+        let constraint = match ty {
+            | Type::F32 | Type::F64 | Type::F128 if self.emitter.dynamic_rounding => "=x,0",
+            | Type::F80 if self.emitter.dynamic_rounding => "={st},0",
+            | _ => return value,
+        };
+        let api = self.emitter.api;
+        let llvm = api.ty(ty);
+        let signature = api.signature(llvm, &[llvm], false);
+        let copy = api.inline_asm(signature, "", constraint, false);
+        api.call(signature, copy, &[value])
     }
 
     /// An `fcmp`. Where the floating environment is observable
