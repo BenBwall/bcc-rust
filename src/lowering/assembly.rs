@@ -794,12 +794,7 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
         source: SourceVectors,
     ) -> Result<Value, LoweringError> {
         let value = self.operand_value(item, source)?;
-        let ty = self.draft.value_type(value);
-        Ok(if ty == register {
-            value
-        } else {
-            self.convert(Opcode::Bitcast, register, value)
-        })
+        Ok(self.reinterpret(value, register, false))
     }
 
     /// A tied input's value in its output's type: an integer narrower than
@@ -963,8 +958,8 @@ fn stack_items(operand: &AsmOperandFacts<'_>) -> usize {
 
 /// The IR constraint and register type of a value of IR type `ty` in a
 /// register of `class`: integers and pointers in general registers, `f32`,
-/// `f64`, `fp128` and `i128` in SSE registers, and a float or integer of the
-/// other kind reinterpreted at the same width.
+/// `f64`, `fp128` and `i128` in SSE registers, and a float, integer or
+/// pointer of the other kind reinterpreted at the same width.
 fn register_class(
     class: AsmRegisterClass,
     ty: Type,
@@ -987,7 +982,9 @@ fn register_class(
         | AsmRegisterClass::Sse => {
             let register = match ty {
                 | Type::I32 | Type::F32 => Type::F32,
-                | Type::I64 | Type::F64 => Type::F64,
+                // A pointer, an array or function input decayed to one
+                // included, is moved as its 64 bits, as GCC and Clang do.
+                | Type::I64 | Type::F64 | Type::Ptr => Type::F64,
                 // 16 bytes fill the register: `__int128`, `__float128`,
                 // `_Decimal128` and a vector, as GCC and Clang move them.
                 | Type::I128 | Type::F128 => ty,

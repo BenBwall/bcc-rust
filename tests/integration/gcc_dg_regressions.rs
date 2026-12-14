@@ -2540,6 +2540,21 @@ __attribute__((alloc_size(1))) int obj;
         }
     }
 
+    /// An array or function given to `x` as an input is its address, as an
+    /// rvalue is, held in an SSE register as 64 bits under both identities.
+    #[test]
+    fn decayed_inputs_take_an_sse_register() {
+        run_compiled("gcc_dg_sse_pointer_asm.c", &[], "1 1 1 1\n");
+        let output = bcc(&[
+            "--compiler-identity=clang",
+            "--target=x86_64-unknown-linux-gnu",
+            "--emit=ir",
+            "--input",
+            "void f (void) { char a[16]; __asm__ (\"\" :: \"x\" (a)); }\n",
+        ]);
+        assert!(output.status.success(), "{}", text(&output.stderr));
+    }
+
     /// Runs `fixture` under the GCC identity on the LLVM and native back
     /// ends, each without and with bcc's optimizer, expecting exit status 0
     /// and `expected` on stdout.

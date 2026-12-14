@@ -3134,7 +3134,8 @@ a register. In that column each operand gets one location:
   64 bits, `float` or `double`; for an SSE register `x` or `v` also a value
   of 16 bytes, `__int128`, `__float128`, `_Decimal128` or a vector, and
   under GCC's rules any array, structure or union of 16 bytes, which Clang
-  refuses), else its memory;
+  refuses), else its memory; an input is an rvalue, so an array or function
+  is its address, which `x` holds as 64 bits, as in GCC and Clang;
 - an input takes an immediate for a constant its constraint allows (`g`
   only when the value fits a sign-extended 32-bit field; `i`, `g` and `X`
   also take an address constant, but `g` prefers a register for one), else
