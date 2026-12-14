@@ -99,7 +99,14 @@ fn add(left: Soft, right: Soft, format: Format) -> Soft {
             raise();
             Soft::DEFAULT_NAN
         },
-        | (Value::Zero, Value::Zero) => Soft::zero(left.negative && right.negative),
+        // Zeros of opposite signs sum to +0 to nearest and to -0 downward:
+        // the result's sign depends on the mode (IEEE 754-2008 §6.3).
+        | (Value::Zero, Value::Zero) => {
+            if left.negative != right.negative {
+                raise();
+            }
+            Soft::zero(left.negative && right.negative)
+        },
         // An infinity, or a nonzero value plus zero, is unchanged.
         | (Value::Infinity, _) | (_, Value::Zero) => left,
         | (_, Value::Infinity) | (Value::Zero, _) => right,
@@ -143,7 +150,9 @@ fn add(left: Soft, right: Soft, format: Format) -> Soft {
                 round(big.negative, wide + aligned, exponent, sticky, format)
             } else if wide == aligned && !sticky {
                 // An exact zero difference is positive when rounding to
-                // nearest (C99 Annex F.8.2, p. 460; PDF p. 472).
+                // nearest (C99 Annex F.8.2, p. 460; PDF p. 472), and
+                // negative downward, so it depends on the mode.
+                raise();
                 Soft::zero(false)
             } else {
                 // The true difference lies strictly between this one and
