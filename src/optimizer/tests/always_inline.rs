@@ -2,10 +2,7 @@
 //! (#109): LLVM's always-inliner walk, then external calls.
 //! C99: §6.7.4p6, pp. 112-113; PDF pp. 124-125.
 
-use std::{
-    fmt::Write as _,
-    time::Instant,
-};
+use std::fmt::Write as _;
 
 use super::*;
 
@@ -379,9 +376,14 @@ block0(v0: i32):
 /// A function that calls `n` different `always_inline` bodies is read once,
 /// not once for each body: 16,000 one-line helpers called from one function
 /// took 25 s at `-O0` where keeping the calls took 5 s. Four times the
-/// bodies may take eight times as long; the square would be sixteen.
+/// bodies may take eight times the processor time; the square would be
+/// sixteen.
 #[test]
 fn expanding_many_bodies_into_one_function_is_linear() {
+    use crate::test_support::processor_time::{
+        assert_linear_cost,
+        cost,
+    };
     let time = |bodies: usize| {
         let mut text = String::new();
         for body in 0..bodies {
@@ -395,20 +397,13 @@ fn expanding_many_bodies_into_one_function_is_linear() {
         let arena = Bump::new();
         let scratch = Bump::new();
         let mut module = parse(&arena, &text);
-        let start = Instant::now();
-        resolve_inline_copies(&mut module, &scratch);
-        let elapsed = start.elapsed();
+        let time = cost("expanding", || resolve_inline_copies(&mut module, &scratch));
         let text = module.to_string();
         assert!(!text.contains("call"), "{bodies} bodies");
         assert_eq!(text.matches('{').count(), 1, "{bodies} bodies");
-        elapsed
+        time
     };
-    let (few, many) = (time(3_000), time(12_000));
-    eprintln!("3,000 bodies: {few:?}; 12,000 bodies: {many:?}");
-    assert!(
-        many < 8 * few + std::time::Duration::from_millis(250),
-        "12,000 bodies took {many:?} and 3,000 took {few:?}"
-    );
+    assert_linear_cost("expanding many bodies into one function", 12_000, time);
 }
 
 /// A chain of `always_inline` bodies, each calling the next and the first
@@ -417,9 +412,13 @@ fn expanding_many_bodies_into_one_function_is_linear() {
 /// before copied in: stepping over the blocks already read made the chain
 /// cost its length cubed. The functions of the chain each take the rest of
 /// it, so the square is what expanding them costs; four times the bodies
-/// may take 32 times as long, and the cube would be 64.
+/// may take 32 times the processor time, and the cube would be 64.
 #[test]
 fn expanding_a_chain_of_bodies_reads_each_block_once() {
+    use crate::test_support::processor_time::{
+        assert_cost_ratio,
+        cost,
+    };
     let time = |bodies: usize| {
         let mut text = String::new();
         for body in 0..bodies {
@@ -442,18 +441,16 @@ fn expanding_a_chain_of_bodies_reads_each_block_once() {
         let arena = Bump::new();
         let scratch = Bump::new();
         let mut module = parse(&arena, &text);
-        let start = Instant::now();
-        resolve_inline_copies(&mut module, &scratch);
-        let elapsed = start.elapsed();
+        let time = cost("expanding", || resolve_inline_copies(&mut module, &scratch));
         let text = module.to_string();
         assert_eq!(text.matches("call").count(), 1, "{bodies} bodies");
         assert_eq!(text.matches('{').count(), 1, "{bodies} bodies");
-        elapsed
+        time
     };
-    let (few, many) = (time(150), time(600));
-    eprintln!("150 bodies: {few:?}; 600 bodies: {many:?}");
-    assert!(
-        many < 32 * few + std::time::Duration::from_millis(250),
-        "600 bodies took {many:?} and 150 took {few:?}"
+    assert_cost_ratio(
+        "expanding a chain of 600 bodies against 150",
+        32.0,
+        || time(150),
+        || time(600),
     );
 }

@@ -47,24 +47,10 @@ fn a_unit_with_errors_is_refused_whole() {
 
 #[test]
 fn unsupported_constructs_name_themselves() {
-    let cases = [
-        (
-            "double _Complex f(void) { _Atomic(double _Complex) z; return z; }",
-            "atomic complex objects",
-        ),
-        (
-            "void f(_Atomic(float _Complex) *z) { *z += 1.0; }",
-            "atomic complex objects",
-        ),
-        (
-            "void f(_Atomic(double _Complex) *z) { ++*z; }",
-            "atomic complex objects",
-        ),
-        (
-            "void f(void) { __asm__(\"\" :: \"y\"(1)); }",
-            "inline assembly operands of this register class or type",
-        ),
-    ];
+    let cases = [(
+        "void f(void) { __asm__(\"\" :: \"y\"(1)); }",
+        "inline assembly operands of this register class or type",
+    )];
     for (source, construct) in cases {
         let message = refusal(source);
         assert!(
@@ -90,7 +76,8 @@ fn unmodeled_extension_types_are_refused_as_unsupported() {
 #[test]
 fn every_failing_function_is_reported() {
     let errors = lower(
-        "double _Complex f(void) { _Atomic(double _Complex) z; return z; }
+        "typedef int Ext __attribute__((ext_vector_type(4)));
+int f(void) { Ext d; return 0; }
 int ok(int a) { return a; }
 int g(int n) { __asm__(\"\" :: \"y\"(1)); return n; }",
     )

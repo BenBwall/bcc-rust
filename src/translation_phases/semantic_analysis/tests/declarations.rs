@@ -406,16 +406,22 @@ fn shifting_into_the_sign_bit_is_a_gnu_extension() {
 
 #[test]
 fn shared_deep_typedefs_answer_variably_modified_queries_once() {
-    // Each declarator once walked the whole pointer chain of its typedef.
-    let count = 60_000;
-    let mut source = format!("typedef int {}P; P a0", "*".repeat(count));
-    for index in 1..count {
-        write!(source, ", a{index}").unwrap();
-    }
-    source.push(';');
-    let start = std::time::Instant::now();
-    assert_eq!(kinds(&source, gnu17()), []);
-    assert!(start.elapsed().as_secs() < 15, "{:?}", start.elapsed());
+    use crate::test_support::processor_time::{
+        assert_linear_cost,
+        processor_time,
+    };
+    // Each declarator once walked the whole pointer chain of its typedef,
+    // as long as the declarators are many.
+    assert_linear_cost("deep typedefs", 60_000, |count| {
+        let mut source = format!("typedef int {}P; P a0", "*".repeat(count));
+        for index in 1..count {
+            write!(source, ", a{index}").unwrap();
+        }
+        source.push(';');
+        let (kinds, time) = processor_time("deep typedefs", || kinds(&source, gnu17()));
+        assert_eq!(kinds, []);
+        time
+    });
 }
 
 #[test]

@@ -791,28 +791,106 @@ mod tests {
         assert!(trace.omitted_expansions > 40_000);
     }
 
+    /// Where a measurement started, on the one clock it reads at both ends:
+    /// this thread's processor time in the kernel's clock ticks (10 ms),
+    /// from `/proc/thread-self/stat`, or the wall clock where there is no
+    /// `/proc`. The site forbids unsafe code, so it reads `/proc` rather
+    /// than calling `clock_gettime`.
+    enum Sample {
+        Ticks(u64),
+        Wall(std::time::Instant),
+    }
+
+    impl Sample {
+        fn start() -> Self {
+            thread_ticks().map_or_else(|| Self::Wall(std::time::Instant::now()), Self::Ticks)
+        }
+
+        /// The ticks since `self`, on the clock it started on.
+        fn ticks(self) -> u64 {
+            match self {
+                | Self::Ticks(start) => thread_ticks()
+                    .expect("the thread's clock stays readable")
+                    .checked_sub(start)
+                    .expect("a thread's processor time only grows"),
+                | Self::Wall(start) => u64::try_from(start.elapsed().as_millis() / 10).unwrap(),
+            }
+        }
+    }
+
+    /// This thread's user and system time in clock ticks, if `/proc` has it.
+    fn thread_ticks() -> Option<u64> {
+        let stat = std::fs::read_to_string("/proc/thread-self/stat").ok()?;
+        // `utime` and `stime` are the 14th and 15th fields; the command name
+        // in parentheses, the second, may hold spaces.
+        let fields: Vec<_> = stat[stat.rfind(')')? + 2..].split(' ').collect();
+        Some(fields.get(11)?.parse::<u64>().ok()? + fields.get(12)?.parse::<u64>().ok()?)
+    }
+
+    /// Asserts that `run`, given an input size, costs less than eight times
+    /// as much processor time at `size` as at a quarter of it, in one of
+    /// three tries: four times the input may cost four times as much, and a
+    /// quadratic cost would be sixteen times. Waiting for a loaded machine
+    /// counts in neither, as an elapsed-time budget did. `run` returns the
+    /// ticks of the part it measures.
+    fn assert_linear(what: &str, size: usize, run: impl Fn(usize) -> u64) {
+        let mut tries = Vec::new();
+        for _ in 0..3 {
+            let (few, many) = (run(size / 4), run(size));
+            eprintln!("{what}: {many} ticks for {size}, {few} for a quarter");
+            if many < 8 * few.max(1) {
+                return;
+            }
+            tries.push((many, few));
+        }
+        panic!("{what}: {size} against a quarter took {tries:?} ticks");
+    }
+
+    /// The ticks that mapping `source`'s phase-3 entries to the editor's
+    /// columns takes [`MAPPINGS`] times, which must list every entry: the
+    /// mapping alone, below [`MAX_PP_ENTRIES`], so that four times the
+    /// source is four times the entries mapped.
+    fn mapping_ticks(source: &str) -> u64 {
+        let output = explorer::compile(source, &ExplorerOptions::default());
+        let tokens = output.pp_tokens.unwrap();
+        assert!(tokens.len() < MAX_PP_ENTRIES, "{} entries", tokens.len());
+        let start = Sample::start();
+        for _ in 0..MAPPINGS {
+            let columns = Columns::new(source);
+            let (_, ranges, _) = pp_listing(&tokens, &columns);
+            assert_eq!(ranges.len(), tokens.len());
+        }
+        start.ticks()
+    }
+
+    /// How many times [`mapping_ticks`] maps the entries, so that a quarter
+    /// of its sources takes some tens of ticks in a debug build.
+    const MAPPINGS: usize = 40;
+
     #[test]
     fn a_long_line_maps_in_linear_time() {
-        // One line of 288 KB, which took 6 s in the browser when each
-        // entry recounted the line.
-        let source = "int x;".repeat(48_000) + "\n";
-        let started = std::time::Instant::now();
-        let compilation = compile(&source, false);
-        let elapsed = started.elapsed();
-        let last = compilation.pp_ranges.last().unwrap();
-        assert_eq!(last.line, 1);
-        assert!(compilation.preprocessed.is_some());
-        assert!(elapsed.as_secs() < 30, "{elapsed:?}");
+        // One line of 28 KB in 19,201 entries; each entry once recounted
+        // the line up to its column, which took 6 s in the browser for one
+        // of 288 KB.
+        assert_linear("a long line", 4_800, |count| {
+            mapping_ticks(&("int x;".repeat(count) + "\n"))
+        });
     }
 
     #[test]
-    fn a_large_source_maps_in_linear_time_and_its_listing_is_capped() {
+    fn a_large_source_maps_in_linear_time() {
         // Phase 3 makes three entries per line: a comment, a new-line and,
-        // at the end, the declaration's tokens.
+        // at the end, the declaration's tokens. Each entry once walked the
+        // lines before its own, which took minutes for 40,000 lines.
+        assert_linear("a large source", 6_000, |lines| {
+            mapping_ticks(&("/* hi */\n".repeat(lines) + "int x;\n"))
+        });
+    }
+
+    #[test]
+    fn the_listing_of_a_large_source_is_capped() {
         let source = "/* hi */\n".repeat(40_000) + "int x;\n";
-        let started = std::time::Instant::now();
         let compilation = compile(&source, false);
-        let elapsed = started.elapsed();
         let listing = compilation.pp_tokens.as_deref().unwrap();
         assert_eq!(listing.lines().count(), MAX_PP_ENTRIES + 1);
         assert!(
@@ -821,9 +899,9 @@ mod tests {
                 .ends_with("more entries, not listed here")
         );
         assert_eq!(compilation.pp_ranges.len(), MAX_PP_ENTRIES);
-        // The whole compilation, not only the mapping; quadratic mapping
-        // took minutes here.
-        assert!(elapsed.as_secs() < 60, "{elapsed:?}");
+        let long = compile(&("int x;".repeat(48_000) + "\n"), false);
+        assert_eq!(long.pp_ranges.len(), MAX_PP_ENTRIES);
+        assert_eq!(long.pp_ranges.last().unwrap().line, 1);
     }
 
     #[test]
