@@ -145,7 +145,9 @@ feature matrix, is implemented through the batch pipeline. These limits remain:
   and the [`gcc.dg` failure record](docs/research/gcc-dg-failures-2026-12-12.md)
   have the tests and the rest of the triage):
   - Options the command line does not accept: `-fexceptions` (cleanups
-    through `unwind.h`), `-fsplit-stack`, `-frounding-math`,
+    through `unwind.h`, which the personalities ignore with a warning while
+    keeping the unwind tables; [the design](docs/design/c-exceptions.md)
+    scopes it), `-fsplit-stack`, `-frounding-math`,
     `-funsigned-bitfields` and `-fno-strict-aliasing`, each an "unexpected
     argument".
   - GCC 15's `counted_by` (accepted and ignored) and
