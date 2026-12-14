@@ -80,10 +80,8 @@ impl UnwindTables {
         let default = !target.is_wasm() && (driver == Driver::Gcc || !self.freestanding);
         if self.asynchronous.unwrap_or(default) {
             2
-        } else if self.synchronous.unwrap_or(false) {
-            1
         } else {
-            0
+            u8::from(self.synchronous.unwrap_or(false))
         }
     }
 
@@ -116,6 +114,10 @@ impl UnwindTables {
 /// and `/GX-` only without any `/EH`; `/kernel` turns them all off. C code
 /// gets `-fexceptions` from synchronous or asynchronous handling.
 #[derive(Clone, Copy, Default, Debug)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Each is a separate switch of clang-cl's, read independently."
+)]
 pub(super) struct ClangClExceptions {
     synchronous:  bool,
     asynchronous: bool,

@@ -230,15 +230,7 @@ pub(super) fn plan(invocation: &Invocation) -> Result<Plan, MainError> {
             clang_arguments.push(clang);
             continue;
         }
-        // clang-cl's exception handling switches, read for the unwind
-        // tables (`unwind_tables`) and otherwise ignored as before: C has
-        // no exceptions of its own to handle.
-        if clang_cl && let Err(value) = state.exceptions.read(option) {
-            state.command_line_error(
-                invocation,
-                None,
-                format_args!("invalid value '{value}' in '/EH'"),
-            );
+        if clang_cl && state.exception_switch(invocation, option) {
             continue;
         }
         // clang-cl's `/openmp` flags, which `/o` below would otherwise
@@ -480,16 +472,9 @@ pub(super) fn plan(invocation: &Invocation) -> Result<Plan, MainError> {
         }
     }
     common.append(&mut clang_options);
-    // clang-cl's own decision about the unwind tables, which bcc's command
-    // line then follows; `cl` always writes them.
+    // `cl` always writes the tables.
     if clang_cl {
-        let tables = UnwindTables::of(
-            common.iter().filter_map(|option| option.to_str()),
-            state.exceptions.enabled(),
-        );
-        if let Some(option) = tables.correction(Driver::Clang, target) {
-            common.push(option.into());
-        }
+        common.extend(state.unwind_tables(&common, target).map(OsString::from));
     }
     if let Some(option) = state.inlining.option() {
         common.push(option.into());
@@ -1778,6 +1763,36 @@ impl State {
                 },
         }
         true
+    }
+
+    /// Reads clang-cl's exception handling switch `option` for the unwind
+    /// tables (`unwind_tables`), which bcc otherwise ignores, as C has no
+    /// exceptions of its own to handle; refuses a `/EH` value clang-cl
+    /// refuses. Returns whether the option was refused.
+    fn exception_switch(&mut self, invocation: &Invocation, option: &str) -> bool {
+        let Err(value) = self.exceptions.read(option) else {
+            return false;
+        };
+        self.command_line_error(
+            invocation,
+            None,
+            format_args!("invalid value '{value}' in '/EH'"),
+        );
+        true
+    }
+
+    /// The option that makes bcc keep the unwind tables, given bcc's
+    /// `options`, exactly when clang-cl's driver would.
+    fn unwind_tables(
+        &self,
+        options: &[OsString],
+        target: crate::target::Target,
+    ) -> Option<&'static str> {
+        UnwindTables::of(
+            options.iter().filter_map(|option| option.to_str()),
+            self.exceptions.enabled(),
+        )
+        .correction(Driver::Clang, target)
     }
 
     /// Refuses clang-cl's last `/openmp` flag if it asks for OpenMP, which

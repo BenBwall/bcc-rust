@@ -329,18 +329,18 @@ mod tests {
     fn clang_cl_follows_its_driver() {
         let directory = Directory::new("clang-cl");
         directory.write("a.c", CALLS);
-        const OFF: &str = "/clang:-fno-asynchronous-unwind-tables";
+        let off = "/clang:-fno-asynchronous-unwind-tables";
         for (options, kept) in [
             (&[][..], true),
-            (&[OFF][..], false),
-            (&["/EHsc", OFF][..], true),
-            (&["/EHs", OFF][..], true),
-            (&["/EHa", OFF][..], true),
-            (&["/EHs-c-", OFF][..], false),
-            (&["/EHsc", "/EHs-", OFF][..], false),
-            (&["/EHa", "/EHs-", OFF][..], true),
-            (&["/GX", OFF][..], true),
-            (&["/EHs-", "/GX", OFF][..], false),
+            (&[off][..], false),
+            (&["/EHsc", off][..], true),
+            (&["/EHs", off][..], true),
+            (&["/EHa", off][..], true),
+            (&["/EHs-c-", off][..], false),
+            (&["/EHsc", "/EHs-", off][..], false),
+            (&["/EHa", "/EHs-", off][..], true),
+            (&["/GX", off][..], true),
+            (&["/EHs-", "/GX", off][..], false),
             (&["/clang:-ffreestanding"][..], false),
             (&["/clang:-ffreestanding", "/clang:-fhosted"][..], true),
             (
