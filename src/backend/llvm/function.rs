@@ -1365,7 +1365,8 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
 
     /// A constrained floating operation, which keeps its exceptions under
     /// `-fsignaling-nans`: the operands, then the rounding mode if the
-    /// operation `rounds`, and the strict exception behavior.
+    /// operation `rounds` (the dynamic one where the program may change it),
+    /// and the strict exception behavior.
     fn constrained(
         &self,
         name: &str,
@@ -1377,7 +1378,11 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
         let mut args = ArenaVec::with_capacity_in(operands.len() + 2, self.emitter.arena);
         args.extend_from_slice(operands);
         if rounds {
-            args.push(api.metadata_string("round.tonearest"));
+            args.push(api.metadata_string(if self.emitter.dynamic_rounding {
+                "round.dynamic"
+            } else {
+                "round.tonearest"
+            }));
         }
         args.push(api.metadata_string("fpexcept.strict"));
         self.intrinsic(name, &args, overloads)
