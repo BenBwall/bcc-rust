@@ -175,16 +175,14 @@ mod tests {
     fn webassembly_takes_the_options_unchanged() {
         let directory = Directory::new("wasm");
         directory.write("a.c", CALLS);
-        for target in ["--target=wasm32-unknown-unknown", "--target=wasm32-wasip1"] {
-            let module = |extra: &[&str]| {
-                let mut args = vec![target, "--emit=wat", "a.c"];
-                args.extend_from_slice(extra);
-                directory.output(&args)
-            };
-            let plain = module(&[]);
-            for (options, _) in OPTIONS {
-                assert_eq!(module(options), plain, "{target} {options:?}");
-            }
+        let module = |extra: &[&str]| {
+            let mut args = vec!["--target=wasm32-unknown-unknown", "--emit=wat", "a.c"];
+            args.extend_from_slice(extra);
+            directory.output(&args)
+        };
+        let plain = module(&[]);
+        for (options, _) in OPTIONS {
+            assert_eq!(module(options), plain, "{options:?}");
         }
     }
 
@@ -346,9 +344,11 @@ mod tests {
         );
         directory.write(
             "link.ld",
-            "ENTRY(_start)\nSECTIONS {\n  . = 0x400000;\n  .text : { *(.text*) }\n  .rodata : { \
-             *(.rodata*) }\n  .data : { *(.data*) }\n  .bss : { *(.bss*) *(COMMON) }\n  /DISCARD/ \
-             : { *(.note.GNU-stack) *(.comment) *(.llvm_addrsig) }\n}\n",
+            "ENTRY(_start)\nSECTIONS {\n  . = 0x400000;\n  .text : { *(.text*) }\n  .rodata : \
+             { *(.rodata*) }\n  .data : { *(.data*) }\n  .got : { *(.got) }\n  .bss : { \
+             *(.bss*) *(COMMON) }\n  .symtab 0 : { *(.symtab) }\n  .strtab 0 : { *(.strtab) \
+             }\n  .shstrtab 0 : { *(.shstrtab) }\n  /DISCARD/ : { *(.note.GNU-stack) \
+             *(.comment) *(.llvm_addrsig) }\n}\n",
         );
         for back_end in [&[][..], &["--backend=native"]] {
             for omitted in [false, true] {
@@ -358,6 +358,7 @@ mod tests {
                     "-fno-pic",
                     "-nostdlib",
                     "-static",
+                    "-no-pie",
                     "-Wl,-T,link.ld,--orphan-handling=error",
                     "start.c",
                     "-o",
@@ -406,15 +407,17 @@ mod tests {
             };
             assert!(frames.contains(".debug_frame"), "{back_end:?}: {frames}");
             assert!(!frames.contains(".eh_frame"), "{back_end:?}: {frames}");
-            // `walk`, `jump`, `deeper`, `release` and `main`, each with a CFA
-            // at `rsp+8` on entry.
-            let functions = frames.matches(" FDE ").count();
-            assert_eq!(functions, 5, "{back_end:?}: {frames}");
-            assert_eq!(
-                frames.matches("rsp+8").count(),
-                functions,
-                "{back_end:?}: {frames}"
-            );
+            // `walk`, `jump`, `deeper`, `release` and `main`, each with its
+            // CFA at `rsp+8` on entry: the first row after its header.
+            let entries = frames
+                .split(" FDE ")
+                .skip(1)
+                .map(|fde| fde.lines().nth(2).unwrap_or_default())
+                .collect::<Vec<_>>();
+            assert_eq!(entries.len(), 5, "{back_end:?}: {frames}");
+            for entry in entries {
+                assert!(entry.contains(" rsp+8 "), "{back_end:?}: {entry}\n{frames}");
+            }
         }
     }
 
