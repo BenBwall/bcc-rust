@@ -795,6 +795,11 @@ struct FunctionLowerer<'u, 'a, 'tu, 'ir, 's> {
     /// its block, its position there and its result
     /// ([`FunctionLowerer::musttail_return`]).
     musttail:            Option<(Block, usize, Option<crate::ir::Value>)>,
+    /// The call a `return` statement returns as it is, by its expression's
+    /// address, when the function returns a structure or union of the
+    /// call's type: the call fills the function's own result object
+    /// ([`FunctionLowerer::returned_call`]).
+    returned_call:       Option<usize>,
     /// In a copy made for a call (`argument_pack.rs`), the anonymous
     /// arguments it received.
     pack:                Option<&'s [Item]>,

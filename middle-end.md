@@ -5716,15 +5716,23 @@ optimizer runs (`--opt=bcc` or `-O1` and above), as GCC turns it on at `-O2`
 and Clang whenever it optimizes; `-foptimize-sibling-calls` turns it on at
 every level, `-fno-optimize-sibling-calls` off (a `musttail` call stays
 one). Inlining makes a copied call ordinary, since its `return` becomes a
-jump to the call site. A call returning a structure is marked only by
-`musttail`: without it lowering receives the result in a temporary and
-copies it to the caller's result object, so the call is not in tail
-position (GCC at `-O2` makes `return gp (x);` a jump).
+jump to the call site. A call returning a structure or union that a
+`return` returns as it is (inside parentheses at most), in a function
+returning that very type, takes the function's own result object as its
+own, as Clang and GCC pass it on (`FunctionLowerer::returned_call`), so
+nothing is copied after it and the call is in tail position: GCC at `-O2`
+makes `return gp (x);` a jump, for register-class results and for
+memory-class ones, whose caller forwards its own hidden result pointer. The
+object is the caller's alone, since every call is given a fresh one, and
+nothing reads it before the `return`, so the result is the same with or
+without a marker. A call of another type, or whose result is converted or
+copied, keeps its temporary; so do complex and wide bit-precise results.
 
 **ABI lowering** keeps a marker where the lowered call still ends the
 function: a register result's return area is handed on when the call
 passes the caller's own area for the same registers, and an `sret` pointer
-is the caller's own (both only for `musttail`, as above). A Win64 `__int128` result, which comes back through an
+is the caller's own (from `musttail`, or from a returned structure call,
+as above). A Win64 `__int128` result, which comes back through an
 area the caller reads after the call, and a Win64 `__int128` or structure
 larger than eight bytes, which it passes as the address of a copy in the
 caller's frame, drop a `tail` marker and refuse a `musttail` call ("cannot
@@ -5763,7 +5771,11 @@ indirect call passes a static chain.
 
 **LLVM back end** sets the call's tail-call kind (`tail` or `musttail`), as
 Clang emits them; a tail call that hands its register result on returns it
-as it is. A `musttail` call whose callee's lowered signature differs from
+as it is. LLVM's x86 code generator keeps a `tail` call that passes the
+`sret` pointer as an ordinary call when it has already lowered a `ret` of
+the same function (`getSRetReturnReg` in `X86ISelLoweringCall.cpp`), as in
+a self-recursive function whose base case comes first; Clang's own
+pipeline turns that recursion into a loop instead. A `musttail` call whose callee's lowered signature differs from
 the caller's (types, variadic, chain, structure parameters) is refused by
 name before LLVM's verifier would abort. LLVM's code generator makes the
 `tail` ones sibling calls where it can, at every `--llvm-opt` level.
@@ -5808,6 +5820,21 @@ with more stack arguments than the caller received), and refused no
 `musttail` call; the deep recursion completed on B0, B1, A0, A1 and B0 with
 `-fstack-protector-all`, and crashes on the same stack as ordinary calls.
 The GCC tests
+`--family struct-result` generates callers that return a structure or
+union call without `musttail` (register-class, mixed, memory-class, `long
+double` and `_Complex` members, a union; directly, in parentheses, through
+a typedef or a function pointer, self-recursively, with a callee that
+reads the object its caller's result is assigned to, and a caller of
+another tag with the same members, which must keep its temporary), checks
+in the IR that exactly the callers of the same type forward their result
+object, and that the host GCC's build prints the reference's output. On
+2026-12-14 (dev-profile binary), seeds 1-200 of that family passed on all
+five arms; 171 callers forwarded (the 29 others are the other-tag shape),
+the host GCC agreed on all 200, and the native arms made 513 jumps and
+kept 87 calls. Seeds 1-60 with `--deep` and 1000-1299 of the mixed family
+passed on all five arms with 492 native jumps and 588 kept calls, 63 more
+jumps than the same seeds before forwarding (all structure results) and
+none fewer.
 `sibcall-1`, `-2`, `-3`, `-4`, `-6`, `-9` and `-10` pass on A0, A1, B0 and
 B1 when the runner passes `-foptimize-sibling-calls`; `sibcall-7` passes
 with `-fno-optimize-sibling-calls` everywhere.

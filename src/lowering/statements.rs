@@ -56,6 +56,7 @@ use crate::{
                 BlockItem,
                 Expression,
                 ExpressionSlot,
+                ExpressionType,
                 ForInitializer,
                 Statement,
                 StatementType,
@@ -465,8 +466,10 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                     .terminate_and_continue_dead(Terminator::Return(value));
             },
             | S::Return(Some(slot)) => {
+                let returned = expression(slot, source)?;
+                self.returned_call = self.returned_call(returned, source)?;
                 self.tasks.push(Task::Return(statement));
-                self.tasks.push(Task::Evaluate(expression(slot, source)?));
+                self.tasks.push(Task::Evaluate(returned));
             },
             // GNU: a nested function may jump to a label of a function
             // around it, which unwinds to that frame.
@@ -881,9 +884,47 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         Ok(trampoline)
     }
 
+    /// The address of the call `returned` is, inside parentheses, when the
+    /// function returns a structure or union of fixed size and the call
+    /// returns that very type: the call then takes the function's own
+    /// result object, which the caller passed as parameter 0, as its own
+    /// result object, as Clang and GCC pass it on, rather than a temporary
+    /// that `return` copies. The result is the same, since the object is
+    /// the caller's alone (every call passes a fresh one) and nothing reads
+    /// it before the `return`, and the call is then in tail position, so
+    /// the optimizer may make it a sibling call (`optimizer/tail_calls.rs`).
+    /// A call of another type, a converted one included, keeps its
+    /// temporary.
+    /// C99: §6.8.6.4 paragraph 3, p. 139; PDF p. 151.
+    fn returned_call(
+        &mut self,
+        returned: &'tu Expression<'tu>,
+        source: SourceVectors,
+    ) -> Result<Option<usize>, LoweringError> {
+        if !matches!(self.repr(self.result, source)?, Repr::Aggregate)
+            || types::variable_size(&self.unit.sema.types, self.result)
+        {
+            return Ok(None);
+        }
+        let mut call = returned;
+        while let ExpressionType::Parenthesized { expression } = call.kind {
+            call = expression;
+        }
+        if !matches!(call.kind, ExpressionType::Call { .. }) {
+            return Ok(None);
+        }
+        let same_type = self
+            .unit
+            .sema
+            .expression_info(call)
+            .is_some_and(|info| info.ty.unqualified().index == self.result.index);
+        Ok(same_type.then(|| std::ptr::from_ref(call).addr()))
+    }
+
     /// Pops the returned value, converted to the result type, and returns.
     /// A structure or union result is copied into the object the caller
-    /// passed as parameter 0.
+    /// passed as parameter 0, unless a call already filled that object
+    /// ([`Self::returned_call`]).
     /// C99: §6.8.6.4 paragraph 3, p. 139; PDF p. 151.
     pub(super) fn return_value(
         &mut self,
@@ -919,6 +960,12 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                     .block_params(Draft::entry())
                     .first()
                     .ok_or_else(|| LoweringError::missing("a result has no object", source))?;
+                if from == to {
+                    _ = self.cleanup_jump(statement)?;
+                    self.draft
+                        .terminate_and_continue_dead(Terminator::Return(None));
+                    return Ok(());
+                }
                 let size = if types::variable_size(&self.unit.sema.types, self.result) {
                     self.runtime_size(self.result, source)?
                 } else {
@@ -1336,6 +1383,7 @@ impl<'u, 'a, 'tu, 'ir, 's> FunctionLowerer<'u, 'a, 'tu, 'ir, 's> {
             vla_tokens: ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, scratch),
             indirect: None,
             musttail: None,
+            returned_call: None,
             pack: None,
             chain_in: None,
             chain_record: None,

@@ -2886,9 +2886,12 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         let mut args = ArenaVec::with_capacity_in(count + 1, self.scratch);
         let mut result_object = None;
         // A `musttail` call hands this function's own result object on,
-        // which the callee fills as this function would.
+        // which the callee fills as this function would, and so does a
+        // structure or union call a `return` returns as it is
+        // (`FunctionLowerer::returned_call`).
         let musttail = self.unit.sema.is_musttail_call(info.expression);
-        let own_result = musttail
+        let returned = self.returned_call == Some(std::ptr::from_ref(info.expression).addr());
+        let own_result = (musttail || returned)
             .then(|| {
                 self.draft
                     .block_params(super::ssa::Draft::entry())

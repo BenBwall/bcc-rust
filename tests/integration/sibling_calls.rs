@@ -137,6 +137,120 @@ mod tests {
         assert!(gcc.contains("= call @g("), "{gcc}");
     }
 
+    /// A structure or union call that a `return` returns as it is fills
+    /// the caller's own result object, as GCC and Clang pass it on, so
+    /// the call is in tail position and a sibling call where the optimizer
+    /// marks it: register-class, mixed and memory-class results (`sret` on
+    /// System V, larger than eight bytes on Win64), through parentheses, a
+    /// typedef of the result type or a function pointer. The object is
+    /// handed on with the optimizer off too, without a marker. A caller of
+    /// another structure type, here one of the same members copied from
+    /// the call's result, keeps its temporary.
+    #[test]
+    fn returned_structure_calls_take_the_callers_result_object() {
+        let source = "struct reg { long a, b; }; struct mixed { double d; int i; };\n\
+                      struct mem { long a, b, c; }; typedef struct mem mem_t;\n\
+                      struct reg gr (long); struct mixed gx (long); struct mem gm (long);\n\
+                      struct mem (*volatile gp) (long) = gm;\n\
+                      struct reg fr (long x) { return gr (x + 1); }\n\
+                      struct mixed fx (long x) { return (gx (x)); }\n\
+                      mem_t fm (long x) { return gm (x * 2); }\n\
+                      struct mem fp (long x) { return gp (x); }\n\
+                      struct twin { long a, b, c; };\n\
+                      struct twin fc (long x) { struct mem m = gm (x); struct twin t;\n\
+                      __builtin_memcpy (&t, &m, sizeof t); return t; }\n";
+        for target in [LINUX, "--target=x86_64-pc-windows-msvc"] {
+            let ir = compiled(&[target, "--opt=bcc", "--emit=ir", "--input", source]);
+            for (function, call) in [
+                ("fr", "tail call @gr(v0, "),
+                ("fx", "tail call @gx(v0, "),
+                ("fm", "tail call @gm(v0, "),
+                ("fp", "tail call_indirect "),
+            ] {
+                let body = ir
+                    .split(&format!("function @{function}("))
+                    .nth(1)
+                    .and_then(|rest| rest.split("\n}").next())
+                    .unwrap();
+                assert!(body.contains(call), "{target} {function}:\n{body}");
+                assert!(!body.contains("copy"), "{target} {function}:\n{body}");
+            }
+            let converted = ir
+                .split("function @fc(")
+                .nth(1)
+                .and_then(|rest| rest.split("\n}").next())
+                .unwrap();
+            assert!(!converted.contains("(v0, "), "{target}:\n{converted}");
+            let plain = compiled(&[
+                target,
+                "--opt=bcc",
+                "-fno-optimize-sibling-calls",
+                "--emit=ir",
+                "--input",
+                source,
+            ]);
+            assert!(plain.contains("    call @gm(v0, "), "{target}:\n{plain}");
+            assert!(!plain.contains("tail call"), "{target}:\n{plain}");
+            let assembly = compiled(&[
+                target,
+                "--opt=bcc",
+                "--backend=native",
+                "--emit=asm",
+                "--input",
+                source,
+            ]);
+            for callee in ["gr", "gx", "gm"] {
+                assert!(
+                    assembly.contains(&format!("\tjmp\t{callee}"))
+                        || assembly.contains(&format!("jmpq\t*__imp_{callee}")),
+                    "{target} {callee}:\n{assembly}"
+                );
+            }
+        }
+    }
+
+    /// Self-recursive callers that return a structure call, register-class
+    /// and memory-class, recurse ten million deep in one frame with the
+    /// native back end; the LLVM back end makes the register-class one a
+    /// jump too, while LLVM's x86 code generator keeps an `sret` call that
+    /// follows a lowered `ret` of the same function. Without sibling calls
+    /// the program prints the same at a depth the stack holds.
+    #[test]
+    fn structure_results_recurse_as_sibling_calls() {
+        if !host() {
+            return;
+        }
+        let source = fixture("sibling_struct_results.c");
+        let expected = "5000001 5000002 3333336 3333334 3333336\n";
+        for arm in [
+            &["--backend=native", "--opt=bcc"][..],
+            &["--backend=native", "-foptimize-sibling-calls"],
+        ] {
+            let output = run(&[&["-DDEPTH=10000000", &source][..], arm].concat());
+            assert_eq!(output, expected, "{arm:?}");
+        }
+        let assembly = compiled(&[
+            LINUX,
+            "--opt=bcc",
+            "--llvm-opt=O2",
+            "--llvm-codegen-only",
+            "-DDEPTH=1",
+            "--emit=asm",
+            &source,
+        ]);
+        assert!(assembly.contains("\tjmp\tpair_down"), "{assembly}");
+        for arm in arms() {
+            let output = run(
+                &[
+                    &["-DDEPTH=1000", "-fno-optimize-sibling-calls", &source][..],
+                    arm,
+                ]
+                .concat(),
+            );
+            assert_eq!(output, "501 502 336 334 336\n", "{arm:?}");
+        }
+    }
+
     /// A recursion of calls in tail position runs in one frame and returns
     /// where its first caller called, as GCC's `sibcall` tests check, on
     /// the LLVM and native back ends with and without the optimizer.
