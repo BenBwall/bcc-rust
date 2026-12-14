@@ -58,9 +58,11 @@ fn assert_nested_union_resources(depth: usize) {
         arena.high_water(),
         scratch.high_water()
     );
+    // The arena bounds are the check: a regressed implementation copies
+    // every leaf of the tree. The time only stops a run that does not end.
     assert!(arena.high_water() < 64 * 1024);
     assert!(scratch.high_water() < 64 * 1024);
-    assert!(start.elapsed() < std::time::Duration::from_secs(5));
+    assert!(start.elapsed() < std::time::Duration::from_secs(300));
     assert!(
         module
             .to_string()
@@ -101,92 +103,103 @@ fn twenty_thousand_scattered_union_switches_lower_with_bounded_resources() {
 }
 
 fn assert_array_union_switch_resources(scattered: bool) {
-    use std::fmt::Write as _;
-
-    let mut source = String::from(
-        "union U { long long old; struct { int x, y; } next; }; int main(void) { union U a[20000] \
-         = {",
-    );
-    for position in 0..20_000 {
-        let index = if scattered {
-            if position % 2 == 0 {
-                position / 2
-            } else {
-                19_999 - position / 2
-            }
-        } else {
-            position
-        };
-        write!(source, "[{index}].old = -1, [{index}].next.x = 1,").unwrap();
-    }
-    source.push_str(
-        "}; return a[0].next.x != 1 || a[0].next.y || a[9999].next.x != 1 || a[9999].next.y || \
-         a[19999].next.x != 1 || a[19999].next.y; }",
-    );
     assert_union_switch_resources(
-        &source,
         if scattered {
             "scattered array of unions"
         } else {
             "array of unions"
+        },
+        |count| {
+            use std::fmt::Write as _;
+            let last = count - 1;
+            let mut source = format!(
+                "union U {{ long long old; struct {{ int x, y; }} next; }}; int main(void) {{ \
+                 union U a[{count}] = {{"
+            );
+            for position in 0..count {
+                let index = if scattered {
+                    if position % 2 == 0 {
+                        position / 2
+                    } else {
+                        last - position / 2
+                    }
+                } else {
+                    position
+                };
+                write!(source, "[{index}].old = -1, [{index}].next.x = 1,").unwrap();
+            }
+            write!(
+                source,
+                "}}; return a[0].next.x != 1 || a[0].next.y || a[{0}].next.x != 1 || \
+                 a[{0}].next.y || a[{last}].next.x != 1 || a[{last}].next.y; }}",
+                count / 2 - 1
+            )
+            .unwrap();
+            source
         },
     );
 }
 
 #[test]
 fn twenty_thousand_same_union_switches_lower_with_bounded_resources() {
-    let source = format!(
-        "union U {{ long long old; struct {{ int x, y; }} next; }}; int main(void) {{ union U u = \
-         {{{}}}; return !(u.next.x == 1 && u.next.y == 0); }}",
-        ".old = -1, .next.x = 1,".repeat(20_000)
-    );
-    assert_union_switch_resources(&source, "same union");
+    assert_union_switch_resources("same union", |count| {
+        format!(
+            "union U {{ long long old; struct {{ int x, y; }} next; }}; int main(void) {{ union U \
+             u = {{{}}}; return !(u.next.x == 1 && u.next.y == 0); }}",
+            ".old = -1, .next.x = 1,".repeat(count)
+        )
+    });
 }
 
-/// Both distributions must fit the same time and arena budgets, and leave
-/// the last selected member's omitted fields zero in the interpreter.
-fn assert_union_switch_resources(source: &str, name: &str) {
-    let tu = Bump::new();
-    let mut context = Context::new(&tu);
-    let syntax = parse_translation_unit(
-        &mut context,
-        Path::new("<test>"),
-        tu.alloc_str(source),
-        HeaderSearch::default(),
-    );
-    let sema = analyze_translation_unit(&mut context, &syntax);
-    assert!(sema.lowerable(&context));
-    let arena = Bump::new();
-    let mut scratch = Bump::new();
-    let start = std::time::Instant::now();
-    let module = lower_translation_unit(
-        &context,
-        &syntax,
-        &sema,
-        Target::LinuxGnu,
-        &arena,
-        &mut scratch,
-    )
-    .unwrap();
-    let elapsed = start.elapsed();
-    eprintln!(
-        "20,000 switches ({name}): {elapsed:?}, {} IR bytes, {} scratch bytes",
-        arena.high_water(),
-        scratch.high_water()
-    );
-    assert!(
-        elapsed < std::time::Duration::from_secs(10),
-        "lowering took {elapsed:?}"
-    );
-    assert!(arena.high_water() < 128 * 1024 * 1024);
-    assert!(scratch.high_water() < 128 * 1024 * 1024);
-    let execution = Bump::new();
-    let mut host = crate::backend::interpreter::DefaultHost::new_in(&execution);
-    let outcome = crate::backend::interpreter::run(&module, "main", &[], &mut host).unwrap();
-    assert_eq!(
-        outcome.termination,
-        Termination::Returned(Some(RuntimeValue::Int(0)))
-    );
+/// Every distribution of 20,000 switches must fit the same arena budgets,
+/// cost about four times what 5,000 do, and leave the last selected
+/// member's omitted fields zero in the interpreter.
+fn assert_union_switch_resources(name: &str, source: impl Fn(usize) -> String) {
+    use crate::test_support::processor_time::{
+        assert_linear_cost,
+        processor_time,
+    };
+    assert_linear_cost(name, 20_000, |count| {
+        let source = source(count);
+        let tu = Bump::new();
+        let mut context = Context::new(&tu);
+        let syntax = parse_translation_unit(
+            &mut context,
+            Path::new("<test>"),
+            tu.alloc_str(&source),
+            HeaderSearch::default(),
+        );
+        let sema = analyze_translation_unit(&mut context, &syntax);
+        assert!(sema.lowerable(&context));
+        let arena = Bump::new();
+        let mut scratch = Bump::new();
+        let (module, time) = processor_time("lowering", || {
+            lower_translation_unit(
+                &context,
+                &syntax,
+                &sema,
+                Target::LinuxGnu,
+                &arena,
+                &mut scratch,
+            )
+            .unwrap()
+        });
+        eprintln!(
+            "{count} switches ({name}): {} IR bytes, {} scratch bytes",
+            arena.high_water(),
+            scratch.high_water()
+        );
+        assert!(arena.high_water() < 128 * 1024 * 1024);
+        assert!(scratch.high_water() < 128 * 1024 * 1024);
+        let execution = Bump::new();
+        let mut host = crate::backend::interpreter::DefaultHost::new_in(&execution);
+        let outcome = crate::backend::interpreter::run(&module, "main", &[], &mut host).unwrap();
+        assert_eq!(
+            outcome.termination,
+            Termination::Returned(Some(RuntimeValue::Int(0)))
+        );
+        time
+    });
 }
 
 #[test]

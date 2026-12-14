@@ -211,7 +211,20 @@ explicitly enabling `-fms-extensions` defines
 claim MSVC, even with `-fms-extensions`, so MinGW-w64 headers keep their GNU
 paths (`__CRT_INLINE` stays `extern inline` with `gnu_inline`). Only the umbrella flag claims MSVC; the
 individual `-fms-NAME` groups do not, and a later `-fno-ms-extensions`
-withdraws it. Both GNU and MSVC identity can therefore be claimed at once,
+withdraws it. bcc's own command line keeps the extensions opt-in on the MSVC
+target too, where the pinned Clang's driver turns on `-fms-extensions
+-fms-compatibility -fms-compatibility-version=19.33` by default (`clang
+-cc1` for the triple defines none of the four macros without them): pass
+`-fms-extensions`, or use the Clang personality (`--clang-mode`, and zig cc's
+and Intel's `icx`), which follows the driver and passes it before the command line's own
+options, so that `-fno-ms-extensions` still withdraws it. Without the claim
+on that target, bcc's `<float.h>` gives its own characteristics without
+reading the MSVC runtime's `<float.h>`, `<stdatomic.h>` defers to a following
+`<stdatomic.h>` as Clang's resource header does, and `<intrin.h>` and
+`<intrin0.h>` stop with an error naming `-fms-extensions` rather than look for
+a following header. They ask the target queries below, not `_WIN32`, which the
+command line may define or remove: on every other target, and under the
+identities without the queries, they take the next header as Clang's do. Both GNU and MSVC identity can therefore be claimed at once,
 whereas Clang drops the GNU identity under `-fms-compatibility`. Every mode
 defines `__bcc__` `1`, `__bcc_major__`, `__bcc_minor__`, `__bcc_patchlevel__`
 and the string `__bcc_version__` from the package version. Every mode also
@@ -1163,12 +1176,8 @@ every identity. Before C2y it is a GNU extension both compilers take, which
 '++' and '--' on complex types"; Clang: "ISO C does not support '++'/'--' on
 complex integer type '_Complex float'"); in C2y it is silent, as GCC 15 and
 Clang 23 are, under the GCC identity too, as for the other C2y features bcc
-takes there. An `_Atomic` complex operand passes semantic analysis
-and is refused by lowering by name ("atomic complex objects"), as every
-other use of an atomic complex object is: lowering has no atomic complex
-loads, stores or compare-exchanges, which GCC and Clang make through
-libatomic (GCC 14: `__atomic_load_16` and `__atomic_compare_exchange_16` for a
-`double _Complex`).
+takes there. On an `_Atomic` complex operand it is a compare-exchange loop on
+the whole object, as compound assignment is (below).
 
 Named `break` and `continue` (N3355) compile on every back end. Semantic
 analysis resolves the name to the enclosing iteration or `switch` statement a
@@ -1787,7 +1796,13 @@ Unmodeled names return 0. Clang's `__has_feature` and `__has_extension` share
 where the C11 feature is native and extensions wherever bcc accepts it, as in
 Clang; `attribute_deprecated_with_message` and `attribute_overloadable` are features
 in every mode. `overloadable_unmarked` is an extension but not a feature, as
-in Clang. Every other name returns 0. These tables describe the
+in Clang. Every other name returns 0. Under the Clang identities, Clang's
+target queries `__is_target_arch`, `__is_target_vendor`, `__is_target_os` and
+`__is_target_environment` name the selected target's components as the
+pinned Clang does, in any case and with its aliases (`amd64`, `win32`;
+`wasip1` is the OS of `wasm32-wasip1`), reading the component as written:
+unexpanded (`linux` is a macro in GNU modes) and without stripping underscores;
+GCC 14 has none of them, so its identity leaves them undefined. These tables describe the
 syntax-front-end subset, not backend effects or a GCC/Clang version. Both GNU
 queries are available through their reserved spellings in strict modes and
 report GNU policy diagnostics.

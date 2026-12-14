@@ -11,6 +11,8 @@
 
 #[path = "../support/native.rs"]
 mod native;
+#[path = "../support/processor_time.rs"]
+mod processor_time;
 
 mod assembler_cli;
 mod atomic_compound;

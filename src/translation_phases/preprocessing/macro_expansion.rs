@@ -90,7 +90,9 @@ impl Expander<'_, '_, '_, '_> {
     /// argument a new-line is whitespace.
     ///
     /// C99: §6.10.3 paragraph 10, p. 152; PDF p. 164.
-    fn expand_macros<const SHOULD_IGNORE_WHITESPACE: bool>(&mut self) -> Option<PreprocessorToken> {
+    pub(super) fn expand_macros<const SHOULD_IGNORE_WHITESPACE: bool>(
+        &mut self,
+    ) -> Option<PreprocessorToken> {
         'base: loop {
             if self.tokenizer_stack.is_empty() {
                 std::hint::cold_path();

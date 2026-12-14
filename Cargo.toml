@@ -174,7 +174,9 @@ windows-sys = { optional = true, version = "0.61.2", features = ["Win32_Foundati
 [target.'cfg(windows)'.dev-dependencies]
 # Native test deadlines own a kill-on-close job. Security supplies the job
 # constructor's SECURITY_ATTRIBUTES type; no security attributes are passed.
-windows-sys = { version = "0.61.2", features = ["Win32_Security", "Win32_System_JobObjects", "Win32_System_Diagnostics_Debug"] }
+# Complexity tests read their thread's cycle count (QueryThreadCycleTime,
+# in WindowsProgramming).
+windows-sys = { version = "0.61.2", features = ["Win32_Security", "Win32_System_JobObjects", "Win32_System_Diagnostics_Debug", "Win32_System_WindowsProgramming"] }
 
 [[example]]
 name = "coz_preprocessing"

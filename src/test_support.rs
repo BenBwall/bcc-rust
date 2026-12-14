@@ -4,6 +4,9 @@
 // Shared process runner; integration tests include the same implementation.
 #[path = "../tests/support/native.rs"]
 pub(crate) mod native;
+// Processor-time complexity checks; integration tests include them too.
+#[path = "../tests/support/processor_time.rs"]
+pub(crate) mod processor_time;
 pub(crate) mod wsl;
 
 std::thread_local! {

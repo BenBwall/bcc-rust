@@ -1082,7 +1082,10 @@ The byte-buffer operations call the generic `__atomic_load`, `__atomic_store`,
 the listing calls one of them. The support check refuses `fmin`/`fmax`
 (IEEE `minNum` NaN handling has no single instruction), `i128` minimum and
 maximum (libatomic has no routine), and accesses aligned below their size,
-which a locked instruction would split across cache lines.
+which a locked instruction would split across cache lines. Lowering gives
+it none of the latter for an object it knows to be under-aligned (a packed
+member): those take the byte operations, so only a read-modify-write
+builtin on such an object is refused, by this one message for every type.
 
 ### Poison and undefined behaviour at the machine level
 

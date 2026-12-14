@@ -10,7 +10,7 @@ program to its own IR, optimizes it and lowers the target's calling convention
 back ends compile it: LLVM through LLVM-C, bcc's own x86-64 code generator, and
 bcc's own WebAssembly code generator. The bundled clang links native
 executables. Lowering refuses what it does not translate (decimal floating
-types, atomic complex objects and MSVC `__asm` blocks, among others) with a
+types and MSVC `__asm` blocks, among others) with a
 diagnostic; see [middle-end.md](middle-end.md).
 
 See [language-standards.md](language-standards.md) for language modes, extension
@@ -549,7 +549,10 @@ before C99 and `__GNUC_STDC_INLINE__` from C99 on. `__STRICT_ANSI__` is
 defined only in strict modes. Every mode also claims the pinned Clang 23.1.5
 (`__clang__`, `__clang_major__` `23`, `__clang_version__`), so headers take
 their Clang paths. On the MSVC target, `-fms-extensions` claims MSVC 19.33
-(`_MSC_VER` `1933`), as Clang does; other targets never claim MSVC,
+(`_MSC_VER` `1933`), as Clang does; unlike Clang's driver, which turns the
+extensions on for that target by default, bcc's own command line leaves them
+to the flag (the Clang personality follows the driver). Other targets never
+claim MSVC,
 and every mode defines `__bcc__`, which tells bcc from Clang. See
 [language-standards.md](language-standards.md) for the full list.
 `offsetof` and the varargs intrinsics have semantic types; this front end does
@@ -662,6 +665,17 @@ deep nesting, and resource boundaries; never weaken limits or drop provenance
 to make a benchmark pass. Keep temporary counters out of production changes.
 Run the checks listed under [Build, test, and inspect](#build-test-and-inspect),
 including both `benchmarking-internals` commands.
+
+A test that pins an algorithm's growth (linear, not quadratic) compares
+processor time, never a wall-clock budget, which a loaded machine exceeds
+whatever the algorithm: `tests/support/processor_time.rs` times a workload on
+the test's thread and checks it against a reference measured beside it, the
+same workload at a quarter of the size (`assert_linear_cost`: at most eight
+times, where a square would be sixteen) or another of the same size
+(`assert_cost_ratio`), in one of three tries. A test of a whole compilation
+reads the child's processor time from `wait4` instead
+(`tests/integration/compile_resources.rs`). A wall-clock limit stays only to
+stop a run that never ends.
 
 `bcc-rust` is the normal CLI in every feature set. For causal profiling, the
 `coz_preprocessing` example (`--features benchmarking-internals`) repeats a

@@ -390,6 +390,18 @@ pub(super) fn plan_translated(
     );
     common.push(format!("--target={}", target.triple()).into());
     common.push(format!("--driver-name={}", invocation.name).into());
+    // Clang's driver turns Microsoft extensions on for the MSVC target
+    // (`-fms-extensions -fms-compatibility`, so `_MSC_VER` 1933), as do
+    // zig's and Intel's, which are Clang's; a later `-fno-ms-extensions`
+    // turns them off again. bcc's own command line leaves them to the flag.
+    if target == Target::WindowsMsvc
+        && matches!(
+            personality,
+            Personality::Clang | Personality::Icx | Personality::ZigCc
+        )
+    {
+        common.push("-fms-extensions".into());
+    }
     // What zig or Intel's driver gives Clang before the options it passes
     // on.
     if let Some(zig) = zig {

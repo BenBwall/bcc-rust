@@ -86,20 +86,7 @@ pub(super) enum Repr {
 
 /// The representation of `ty`, or why lowering cannot handle it.
 pub(super) fn repr(types: &Types<'_>, mut ty: TypeId) -> Result<Repr, LoweringErrorKind> {
-    let unsupported = |construct| Err(LoweringErrorKind::Unsupported(construct));
     while let TypeKind::Atomic(inner) = types.kind(ty) {
-        if matches!(
-            types.kind(inner),
-            TypeKind::Scalar(s) if s.complex_integer() || matches!(
-                s.representation(),
-                Scalar::ComplexFloat16
-                    | Scalar::ComplexFloat
-                    | Scalar::ComplexDouble
-                    | Scalar::ComplexLongDouble
-            )
-        ) {
-            return unsupported(Construct::ComplexAtomic);
-        }
         ty = inner;
     }
     match types.kind(ty) {

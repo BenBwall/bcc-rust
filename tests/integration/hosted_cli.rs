@@ -1033,6 +1033,196 @@ mod tests {
         }
     }
 
+    /// Clang's driver turns Microsoft extensions on for the MSVC target, and
+    /// with them `_MSC_VER`; `clang -cc1` and bcc's own command line leave
+    /// them to `-fms-extensions` (`language-standards.md`). The Clang, zig cc
+    /// and icx personalities follow the driver, before the command line's
+    /// own options. Without the claim, `<intrin.h>` names the flag on that
+    /// target, and the other bundled headers that test `_MSC_VER` keep to
+    /// themselves.
+    #[test]
+    fn the_msvc_target_claims_msvc_by_default_only_as_clangs_driver() {
+        let macros = |args: &[&str]| {
+            let mut all = args.to_vec();
+            all.extend(["-nostdlibinc", "-dM", "-E", "-x", "c", "-"]);
+            let output = Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
+                .args(&all)
+                .env("NO_COLOR", "1")
+                .stdin(std::process::Stdio::null())
+                .output()
+                .unwrap();
+            clean(&output);
+            let text = String::from_utf8_lossy(&output.stdout).into_owned();
+            [
+                "#define _MSC_VER 1933",
+                "#define _MSC_FULL_VER 193300000",
+                "#define _MSC_EXTENSIONS 1",
+            ]
+            .iter()
+            .filter(|definition| text.lines().any(|line| line == **definition))
+            .count()
+        };
+        let msvc = "--target=x86_64-pc-windows-msvc";
+        let mingw = "--target=x86_64-w64-windows-gnu";
+        for (args, claimed) in [
+            (&[msvc][..], 0),
+            (&[msvc, "-fms-extensions"], 3),
+            (&["--clang-mode", msvc], 3),
+            (&["--clang-mode", msvc, "-fno-ms-extensions"], 0),
+            (&["--zig-cc-mode", "-target", "x86_64-windows-msvc"], 3),
+            (&["--icx-mode", msvc], 3),
+            (&["--clang-mode", mingw], 0),
+            (&["--clang-mode", "--target=x86_64-unknown-linux-gnu"], 0),
+        ] {
+            assert_eq!(macros(args), claimed, "{args:?}");
+        }
+        let intrinsics = bcc(&[
+            msvc,
+            "-nostdlibinc",
+            "-E",
+            "--input",
+            "#include <intrin.h>\n",
+        ]);
+        assert!(!intrinsics.status.success());
+        assert!(
+            stderr(&intrinsics).contains("which need -fms-extensions on this target"),
+            "{}",
+            stderr(&intrinsics)
+        );
+        let output = bcc(&[
+            msvc,
+            "-nostdlibinc",
+            "-fsyntax-only",
+            "--input",
+            "#include <float.h>\n#include <stdatomic.h>\n#include \
+             <stddef.h>\n_Static_assert(DBL_MANT_DIG == 53 && LDBL_MANT_DIG == 53, \
+             \"\");\natomic_int a; size_t n; wchar_t w;\n",
+        ]);
+        clean(&output);
+        // The diagnostic follows the target, not `_WIN32`, which the command
+        // line may define or remove: elsewhere the headers still take the
+        // next header, as Clang's do.
+        let fallback = scratch("intrinsic-fallback");
+        write(&fallback.join("intrin.h"), "fallback_intrin\n");
+        write(&fallback.join("intrin0.h"), "fallback_intrin0\n");
+        let source = "#include <intrin.h>\n#include <intrin0.h>\n";
+        for target in [
+            "--target=x86_64-unknown-linux-gnu",
+            "--target=x86_64-w64-windows-gnu",
+        ] {
+            let output = bcc(&[
+                target,
+                "-D_WIN32=1",
+                "-nostdlibinc",
+                "-idirafter",
+                arg(&fallback),
+                "-E",
+                "-P",
+                "--input",
+                source,
+            ]);
+            clean(&output);
+            let text = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                text.contains("fallback_intrin") && text.contains("fallback_intrin0"),
+                "{target}: {text}"
+            );
+        }
+        let undefined = bcc(&[msvc, "-U_WIN32", "-nostdlibinc", "-E", "--input", source]);
+        assert!(
+            stderr(&undefined).contains("which need -fms-extensions on this target"),
+            "{}",
+            stderr(&undefined)
+        );
+        // With the claim the header is Microsoft's intrinsics, which need
+        // a C library (`<stdlib.h>`), not the error.
+        let claimed = bcc(&[
+            msvc,
+            "-fms-extensions",
+            "-nostdlibinc",
+            "-E",
+            "--input",
+            "#include <intrin.h>\n",
+        ]);
+        assert!(
+            !stderr(&claimed).contains("need -fms-extensions"),
+            "{}",
+            stderr(&claimed)
+        );
+    }
+
+    /// Clang's target queries answer from the selected target, in any case
+    /// and with Clang 23's aliases, under the Clang identities; GCC 14 has
+    /// none of them.
+    #[test]
+    fn target_queries_name_the_selected_targets_components() {
+        let source = "#ifdef __is_target_os\n#if \
+                      __is_target_arch(x86_64)\narch_x86_64\n#endif\n#if \
+                      __is_target_arch(AMD64)\narch_amd64\n#endif\n#if \
+                      __is_target_arch(wasm32)\narch_wasm32\n#endif\n#if \
+                      __is_target_vendor(pc)\nvendor_pc\n#endif\n#if \
+                      __is_target_vendor(w64)\nvendor_w64\n#endif\n#if \
+                      __is_target_vendor(unknown)\nvendor_unknown\n#endif\n#if \
+                      __is_target_os(linux)\nos_linux\n#endif\n#if \
+                      __is_target_os(Windows)\nos_windows\n#endif\n#if \
+                      __is_target_os(win32)\nos_win32\n#endif\n#if \
+                      __is_target_os(wasip1)\nos_wasip1\n#endif\n#if \
+                      __is_target_os(unknown)\nos_unknown\n#endif\n#if \
+                      __is_target_os(__linux__)\nos_underscored\n#endif\n#if \
+                      __is_target_environment(gnu)\nenv_gnu\n#endif\n#if \
+                      __is_target_environment(musl)\nenv_musl\n#endif\n#if \
+                      __is_target_environment(msvc)\nenv_msvc\n#endif\n#if \
+                      __is_target_environment(unknown)\nenv_unknown\n#endif\n#else\nnone\n#endif\n";
+        // The pinned Clang's answers for each target.
+        for (target, expected) in [
+            (
+                "x86_64-unknown-linux-gnu",
+                "arch_x86_64 arch_amd64 vendor_unknown os_linux env_gnu",
+            ),
+            (
+                "x86_64-unknown-linux-musl",
+                "arch_x86_64 arch_amd64 vendor_unknown os_linux env_musl",
+            ),
+            (
+                "x86_64-w64-windows-gnu",
+                "arch_x86_64 arch_amd64 vendor_w64 os_windows os_win32 env_gnu",
+            ),
+            (
+                "x86_64-pc-windows-msvc",
+                "arch_x86_64 arch_amd64 vendor_pc os_windows os_win32 env_msvc",
+            ),
+            (
+                "wasm32-wasip1",
+                "arch_wasm32 vendor_unknown os_wasip1 env_unknown",
+            ),
+            (
+                "wasm32-unknown-unknown",
+                "arch_wasm32 vendor_unknown os_unknown env_unknown",
+            ),
+        ] {
+            for identity in ["--compiler-identity=clang", "--compiler-identity=gcc"] {
+                let output = bcc(&[
+                    identity,
+                    &format!("--target={target}"),
+                    "-nostdlibinc",
+                    "-E",
+                    "-P",
+                    "--input",
+                    source,
+                ]);
+                clean(&output);
+                let text = String::from_utf8_lossy(&output.stdout);
+                let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                let expected = if identity.ends_with("gcc") {
+                    "none"
+                } else {
+                    expected
+                };
+                assert_eq!(words, expected, "{identity} {target}");
+            }
+        }
+    }
+
     /// C99 §6.5.13p4, §6.5.14p4 and §6.5.15p4 leave these operands unevaluated,
     /// and GCC and Clang raise `-Wundef` only for the operands they evaluate,
     /// so the common `defined(X) && X < 1` stays quiet.

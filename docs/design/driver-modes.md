@@ -273,7 +273,7 @@ without a personality as well:
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Default target | host (MinGW-w64 on Windows) | host | `x86_64-pc-windows-msvc` | `x86_64-pc-windows-msvc` | host | host, its own processor | host | `x86_64-unknown-linux-gnu` |
 | Default mode | `gnu17` | `gnu17` | `c17` | `c17` | `gnu99` | `gnu17` | `gnu17` | `gnu17` |
-| Microsoft extensions | off | off | all (`-fms-extensions`) | all | off | off | off | off |
+| Microsoft extensions | off | off, all for the MSVC target (as Clang's driver) | all (`-fms-extensions`) | all | off | off, all for the MSVC target | off, all for the MSVC target | off |
 | `__GNUC__` | 14.2.0 | 4.2.1 | undefined | undefined | undefined | 4.2.1 | 4.2.1 | 4.2.1 |
 | `__clang__`, `__llvm__` | undefined | 23.1.5 | undefined | 23.1.5 | undefined | 22.1.8 | 23.1.1 | 23.1.5 |
 | Other identity | `__VERSION__ "14.2.0"`, execution charset names, `__GCC_IEC_559` | | `_MSC_VER 1933`, `_MSC_FULL_VER`, `_MT`, `_MSVC_TRADITIONAL 0` | `_MSC_VER 1933`, `_MT` | `__TINYC__ 927` | `NDEBUG` in the release modes, `__GLIBC_MINOR__` | `__INTEL_LLVM_COMPILER 20260200`, Intel's `__VERSION__`, `-O2` and the `fast` model | |
@@ -2258,8 +2258,9 @@ a glibc version is Clang's `zig: error: version '.2.17' in target triple
   listing differ from zig cc exactly as the Clang personality's differ from
   Clang ([Deviations](#deviations)): on the 10 diagnostics probes bcc's
   output under `--zig-cc-mode` is the same as under `--clang-mode`. Clang 22
-  defines `__GXX_TYPEINFO_EQUALITY_INLINE` for MinGW where 23 does not, and
-  the MSVC target lacks the `_MSC_VER` family as under `--clang-mode`.
+  defines `__GXX_TYPEINFO_EQUALITY_INLINE` for MinGW where 23 does not. For
+  the MSVC target both turn Microsoft extensions on, and with them the
+  `_MSC_VER` family, as Clang's driver does.
 - **zig's quirks.** `-c` with several sources and `-o` links them into one
   object, and `-fsyntax-only` still compiles and fails to rename the object
   zig never wrote; bcc refuses the first as Clang does and checks the syntax

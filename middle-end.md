@@ -1421,7 +1421,48 @@ both identities, atomic or not, as GCC and Clang do. The bundled Clang 23
 miscompiles atomic integer objects updated by floating operands (it computes
 `+=` and `-=` in the integer type and treats narrow or negative signed values
 as unsigned in its loop), so `tests/fixtures/programs/atomic_compound_integers.c`
-takes GCC 15 as the reference for every identity. `<stdatomic.h>`, the modeled `__c11_atomic_*`, `__atomic_*` and
+takes GCC 15 as the reference for every identity.
+
+A complex object is held as its two parts and accessed whole, as the array
+of real and imaginary part C lays it out as (C99 §6.2.5p13). One of 2, 4, 8
+or 16 bytes (`_Complex char` to `double _Complex`, and `long double _Complex`
+on MSVC, where it is 16 bytes) moves as one integer whose low half is the real
+part: a load, store, exchange or compare-exchange of that width, which for 16
+bytes both native back ends make through libatomic's `__atomic_*_16`, as for
+`__int128` and as GCC 14 does.
+A 32-byte x87 or binary128 `long double _Complex` takes the byte operations
+(libatomic's generic `__atomic_load`, `__atomic_store`, `__atomic_exchange`
+and `__atomic_compare_exchange`), its parts stored to and loaded from a
+buffer around them, as GCC 14 compiles it; the WebAssembly back end refuses
+it, as any compare-exchange without a lock-free size. Sizes and alignments
+are GCC's and Clang's (`_Atomic(float _Complex)` 8 aligned to 8, `double
+_Complex` 16 to 16, x87 `long double _Complex` 32 to 16). A compare-exchange
+compares the object's bytes, so an x87 value with other padding bytes than
+the expected one's may fail once and refresh the expected value, as in GCC.
+Footnote 113 of C11 asks that floating-point exceptions of the discarded
+attempts of a compound assignment be discarded too (GCC holds and restores the
+environment around its loop, `__atomic_feraiseexcept`); bcc, which does not
+model the floating environment (`FENV_ACCESS`), keeps them, for complex
+objects as for real ones. `tests/fixtures/programs/atomic_complex.c` checks
+every operation against GCC on each back end.
+
+An atomic object lowering knows to sit below the alignment of its size, as
+a member of a packed structure does, takes the byte operations at every size
+for its loads, stores, assignments, compound assignments and `++`/`--`: no
+instruction makes such an access atomic, and GCC and Clang call libatomic's
+generic routines for it (GCC manual, "`__atomic` Builtins"); its value is
+stored to or loaded from the buffer around them. A builtin reaches the object
+through a pointer, whose type promises its alignment. A structure smaller
+than its atomic object (a 12-byte one's is 16 bytes) is copied into an object
+of the atomic size before a byte operation stores it, which then never reads
+past the structure, and a compound assignment or `++`/`--` seeds its loop from
+the bytes its operand's read loaded: one read of the object, as in GCC, which
+a volatile object makes observable.
+`tests/fixtures/programs/atomic_packed.c` checks them against Clang (GCC 13
+and 14 crash on its `double _Complex` member).
+C11: §6.5.16.2 paragraph 3 and footnote 113, pp. 103-104; PDF pp. 121-122.
+
+`<stdatomic.h>`, the modeled `__c11_atomic_*`, `__atomic_*` and
 `__sync_*` spellings share the builtin registry. Compare-exchange updates the
 expected buffer only on failure; weak operations may use a strong instruction.
 Pointer fetch offsets follow each family: C11 scales by the element size, while
@@ -1460,12 +1501,14 @@ stores and exchanges, `lock xadd`, `lock cmpxchg` and `lock` arithmetic, a
 sequentially consistent thread fences. Like LLVM without `cmpxchg16b`, it
 calls libatomic for `i128` and byte-buffer operations, and its driver then
 links `-latomic`. It refuses floating minimum and maximum, `i128` minimum and
-maximum, and accesses aligned below their size (`isel/atomic.rs`;
+maximum, and a read-modify-write builtin on an object aligned below its
+size (`isel/atomic.rs`;
 `docs/design/native-backend.md`, "Atomic operations").
 Evidence (2026-10-26): GCC 15.2.0's `gcc.dg/atomic` run tests, through
 `scripts/run_gcc_torture_execute.py` for Linux, pass 34 of 48 on both
 native arms, up from 3, as many as LLVM at O0; the rest fail on every arm
-(front end, compile-only tests without `main`, atomic complex values). The
+(front end, compile-only tests without `main`, and atomic complex values,
+which lowering refused until 2026-12-14). The
 native end-to-end program `atomics` matches the interpreter and LLVM, and
 `tests/fixtures/programs/atomic_threads.c` keeps its counters exact with 1,
 4 and 8 threads under both back ends. The counters drift once the `lock`
@@ -1518,7 +1561,7 @@ below record: `switch`, `goto` and computed `goto`, floating, complex and
 variable length arrays, atomics, GNU vectors, nested functions, inline
 assembly and the builtin families. The refusal remains for what is left:
 `Construct` and `LoweringErrorKind` in `src/lowering/errors.rs` list every
-construct lowering names, among them atomic complex objects, MSVC `__asm`
+construct lowering names, among them MSVC `__asm`
 blocks and structured exception handling, the types semantic analysis does
 not model (decimal floating types, for one), and builtins without a contract.
 
@@ -1649,8 +1692,8 @@ x87 model (the routine that folds a `long double _Complex` constant) and
 glibc's `cabsl` and `cargl` as `hypotl` and `atan2l` (with their `errno`), and the native
 backend retains its existing explicit F80 arithmetic limitation. This does not implement the
 complete complex math library or GNU complex conjugation
-and increment/decrement extensions. Atomic complex object operations retain an
-explicit unsupported diagnostic.
+and increment/decrement extensions. Atomic complex objects are atomic objects
+like any other of their size (see "Atomic execution" above).
 
 ## The optimizer
 
