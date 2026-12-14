@@ -238,8 +238,17 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 ) {
                     self.integers.push(None);
                 } else {
-                    self.work
-                        .push(Work::Binary(operator, expression.source_vectors, info.ty));
+                    let common = self.narrow_bit_int_common(
+                        operator,
+                        self.expression_info(left_expression).ty,
+                        self.expression_info(right_expression).ty,
+                    );
+                    self.work.push(Work::Binary(
+                        operator,
+                        expression.source_vectors,
+                        info.ty,
+                        common,
+                    ));
                     self.work.push(Work::Eval(right_expression));
                     self.work.push(Work::Eval(left_expression));
                 }

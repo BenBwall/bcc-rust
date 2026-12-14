@@ -1944,7 +1944,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 }
                 self.integers.push(result);
             },
-            | Work::Binary(op, source, ty) => {
+            | Work::Binary(op, source, ty, common) => {
                 let right = self.integers.pop().flatten();
                 let left = self.integers.pop().flatten();
                 // Expression typing has already reported a sign-bit shift.
@@ -1952,12 +1952,14 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     left.zip(right)
                         .and_then(|(l, r)| match self.bit_int_shift(op, l, r, ty) {
                             | Some((result, _)) => result,
-                            | None => self
-                                .wide
-                                .binary(l, op, r)
-                                .or_else(|| l.sign_bit_shift(op, r))
-                                .or_else(|| l.wrapping_shift(op, r).map(|(value, _)| value))
-                                .and_then(|v| self.bit_int_result(v, ty)),
+                            | None => {
+                                let (l, r) = self.hold_bit_int_operands(common, l, r);
+                                self.wide
+                                    .binary(l, op, r)
+                                    .or_else(|| l.sign_bit_shift(op, r))
+                                    .or_else(|| l.wrapping_shift(op, r).map(|(value, _)| value))
+                                    .and_then(|v| self.bit_int_result(v, ty))
+                            },
                         });
                 if left.is_some() && right.is_some() && result.is_none() {
                     self.exceptional_constant(source);
@@ -1975,7 +1977,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     } else {
                         self.integers.push(left);
                         let int = self.types.scalar(Scalar::Int);
-                        self.work.push(Work::Binary(op, source, int));
+                        self.work.push(Work::Binary(op, source, int, None));
                         self.work.push(Work::Eval(right));
                     }
                 } else {
@@ -2315,9 +2317,11 @@ enum Work<'tu, 's> {
     EnumeratorDone(usize, ArenaList<'tu, Enumerator<'tu>>, usize, usize, bool),
     Eval(&'tu Expression<'tu>),
     /// An operator of an integer constant expression, with its result
-    /// type, to which a bit-precise result converts.
+    /// type, to which a bit-precise result converts, and for a binary one
+    /// the narrow bit-precise type its operands convert to, if any
+    /// (`narrow_bit_int_common`).
     Unary(UnaryOperator, SourceVectors, TypeId),
-    Binary(BinaryOperator, SourceVectors, TypeId),
+    Binary(BinaryOperator, SourceVectors, TypeId, Option<(u32, bool)>),
     Logical(BinaryOperator, &'tu Expression<'tu>, SourceVectors),
     Conditional(&'tu ConditionalExpression<'tu>),
     CastBase(&'tu Expression<'tu>, SourceVectors),
