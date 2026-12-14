@@ -16622,16 +16622,17 @@ warn.c:34: warning: cast between pointer and integer of different size
         }
     }
 
-    /// `-f[no-]strict-aliasing`, `-fno-ident` and
-    /// `-fasynchronous-unwind-tables` ask for what bcc's output already is,
-    /// so bcc's own command line takes them under both identities, on every
-    /// target, and the module is the one it compiles without them: in
-    /// particular, no TBAA metadata under `-fstrict-aliasing`, even with
-    /// LLVM's optimizer. `-fident` asks for a `.ident` directive bcc does
-    /// not write, and `-fno-asynchronous-unwind-tables` for no `.eh_frame`,
-    /// which bcc always writes, so both stay refused, the second by name
-    /// unless a later `-fasynchronous-unwind-tables` takes it back. The
-    /// personalities pass the options on or ignore them, as before.
+    /// `-f[no-]strict-aliasing`, `-fno-ident`, and the unwind-table options
+    /// that keep the tables (`-fasynchronous-unwind-tables`, the default,
+    /// `-f[no-]unwind-tables` alone, and a later
+    /// `-fasynchronous-unwind-tables` taking `-fno-asynchronous-unwind-tables`
+    /// back) ask for what bcc's output already is, so bcc's own command line
+    /// takes them under both identities, on every target, and the module is
+    /// the one it compiles without them: in particular, no TBAA metadata
+    /// under `-fstrict-aliasing`, even with LLVM's optimizer. `-fident` asks
+    /// for a `.ident` directive bcc does not write, so it stays refused. The
+    /// personalities pass the options on or ignore them, as before
+    /// (`unwind_tables_cli.rs` covers the tables left out).
     #[test]
     fn options_bcc_already_obeys_change_nothing() {
         let directory = Directory::new();
@@ -16645,6 +16646,8 @@ warn.c:34: warning: cast between pointer and integer of different size
             "-fno-strict-aliasing",
             "-fno-ident",
             "-fasynchronous-unwind-tables",
+            "-funwind-tables",
+            "-fno-unwind-tables",
         ];
         for target in [
             "x86_64-unknown-linux-gnu",
@@ -16688,26 +16691,6 @@ warn.c:34: warning: cast between pointer and integer of different size
                         "{target} {identity} {emit}"
                     );
                 }
-                let output = directory.bcc(
-                    "",
-                    &[
-                        target.as_str(),
-                        identity,
-                        "--emit=ir",
-                        "-fasynchronous-unwind-tables",
-                        "-fno-asynchronous-unwind-tables",
-                        "a.c",
-                    ],
-                );
-                assert!(!output.status.success(), "{target} {identity}");
-                assert!(
-                    stderr(&output).contains(
-                        "error: '-fno-asynchronous-unwind-tables' is not supported: bcc always \
-                         writes unwind tables"
-                    ),
-                    "{target} {identity}: {}",
-                    stderr(&output)
-                );
             }
             let output = directory.bcc("", &[target.as_str(), "--emit=ir", "-fident", "a.c"]);
             assert!(!output.status.success(), "{target}: -fident");
@@ -16718,6 +16701,8 @@ warn.c:34: warning: cast between pointer and integer of different size
             "-fno-ident",
             "-fasynchronous-unwind-tables",
             "-fno-asynchronous-unwind-tables",
+            "-funwind-tables",
+            "-fno-unwind-tables",
         ];
         for (mode, options) in [
             ("--gcc-mode", &personalities[..]),

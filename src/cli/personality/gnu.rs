@@ -195,6 +195,7 @@ pub(super) fn plan_translated(
         unrecognized: Vec::new(),
         compiler_option_errors: Vec::new(),
         bad_standard: None,
+        exceptions: false,
         other_languages: Vec::new(),
         ignored: Vec::new(),
     };
@@ -794,6 +795,10 @@ struct State<'a> {
     /// Clang's last `-std=`, when its value is unknown: its compiler, not
     /// its driver, refuses it, so an earlier one and a query go unreported.
     bad_standard: Option<String>,
+    /// The last of `-fexceptions` and `-fno-exceptions` is `-fexceptions`,
+    /// under which GCC and Clang keep the unwind tables whatever the
+    /// unwind-table options say, so bcc is given `-funwind-tables` last.
+    exceptions: bool,
     /// The options of other languages GCC's C compiler warns about, with
     /// the languages it names.
     other_languages: Vec<(String, &'static str)>,
@@ -2413,6 +2418,9 @@ impl State<'_> {
             self.machine.push(text.into());
             return;
         } else if known && text.starts_with("-f") {
+            if let "-fexceptions" | "-fno-exceptions" = text {
+                self.exceptions = text == "-fexceptions";
+            }
             let target = self
                 .target
                 .unwrap_or_else(|| host_target(self.invocation.personality));
@@ -2464,7 +2472,37 @@ impl State<'_> {
                 self.treat(&option, target);
             }
         }
+        // Clang's driver leaves its default asynchronous unwind tables off
+        // for freestanding code (`-ffreestanding` not followed by
+        // `-fhosted`) unless the command line asks for them; GCC's keeps
+        // them (measured with Clang 23.1.5 and GCC 13.3 and 14.2).
+        if self.compiler == Compiler::Clang
+            && self.last_out(&["-ffreestanding", "-fhosted"]) == Some("-ffreestanding")
+            && self
+                .last_out(&[
+                    "-fasynchronous-unwind-tables",
+                    "-fno-asynchronous-unwind-tables",
+                ])
+                .is_none()
+        {
+            self.out.push("-fno-asynchronous-unwind-tables".into());
+        }
+        // GCC's C front end writes an unwind table for every function under
+        // `-fexceptions`, and Clang one for every function that may unwind,
+        // which a bcc function may (`-fexceptions` itself is ignored with a
+        // warning). GCC manual, "Code Gen Options".
+        if self.exceptions {
+            self.out.push("-funwind-tables".into());
+        }
         machine
+    }
+
+    /// The last of `options` among bcc's options so far.
+    fn last_out(&self, options: &[&'static str]) -> Option<&'static str> {
+        self.out
+            .iter()
+            .rev()
+            .find_map(|option| options.iter().copied().find(|&known| option == known))
     }
 
     /// Whether bcc can do what each name in the sanitizer option `text` asks,

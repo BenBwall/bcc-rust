@@ -1822,13 +1822,13 @@ reject.
 | `-P`, `-P1`, `-dM` (with `-E`) | `-P`; `-P1` keeps GNU line markers; `-dM` |
 | `-dD` | `-dM`, with `tcc: warning: '-dD' is treated as '-dM'` |
 | `-M`, `-MM`, `-MD`, `-MMD`, `-MD,FILE`, `-MF`, `-MP` | the same, with `-MT` and `-MF` naming the rule and file after TCC's output (`a.out`, `a.d` for a link of one source) |
-| `-funsigned-char`, `-fsigned-char`, `-f[no-]common`, `-f[no-]gnu89-inline`, `-f[no-]dollars-in-identifiers` | the same |
+| `-funsigned-char`, `-fsigned-char`, `-f[no-]common`, `-f[no-]gnu89-inline`, `-f[no-]dollars-in-identifiers`, `-f[no-]asynchronous-unwind-tables` | the same |
 | `-f[no-]ms-extensions` | `-f[no-]ms-anonymous-structs`: TCC's flag allows only anonymous `struct` and `union` members, and is on by default |
 | `-mms-bitfields`, `-mno-ms-bitfields`, and the same in `#pragma comment(option, "...")` from there on | the same, in TCC's own Microsoft layout ([TCC's test suite rules](../../language-standards.md#tccs-test-suite-rules-2026-11-07)); the pragma's other options are refused, except a char signedness already in effect |
 | `-fleading-underscore`, `-ftest-coverage`, `-mno-sse`, `-m32` | refused, as the GCC personality refuses them |
 | `-freverse-funcargs` | ignored with a warning: C leaves the order unspecified |
 | `-g`, `-gN`, `-gdwarf[-N]` | [debug information](#debug-information), as for GCC |
-| `-fasynchronous-unwind-tables`, `-msse`, `-m64`, `-gstabs` and other `-g*`, `-B` | ignored |
+| `-msse`, `-m64`, `-gstabs` and other `-g*`, `-B` | ignored |
 | `-b`, `-bt[N]`, `-bench` | ignored with a warning: bcc has no bounds checker, no backtraces and no statistics |
 | `-Werror`, `-Wdiscarded-qualifiers`, `-Wunsupported` | `-Werror`, `-Wincompatible-pointer-types-discards-qualifiers`; `-Wunsupported` makes the personality warn about ignored options |
 | `-Wimplicit-function-declaration` (and `no-`, `error=`) | passed on |

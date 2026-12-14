@@ -1294,6 +1294,7 @@ impl CompilerConfiguration {
                 no_jump_tables:             false,
                 sibling_calls:              None,
                 shared_library:             false,
+                omit_unwind_tables:         false,
             },
             standard,
             gnu: false,

@@ -392,7 +392,7 @@ impl<'a> Strings<'a> {
 
 /// A local symbol at the start of `section`, which the ELF writer turns
 /// into the section's `STT_SECTION` symbol.
-fn section_symbol(object: &mut Object<'_>, section: usize) -> usize {
+pub(super) fn section_symbol(object: &mut Object<'_>, section: usize) -> usize {
     object.symbols.push(Symbol {
         name:       "",
         section:    Some(section),

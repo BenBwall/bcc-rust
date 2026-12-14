@@ -902,6 +902,20 @@ instruction. Unwind tables are required on Win64 for any function that calls,
 pushes or allocates (the OS unwinder walks frames for exceptions and
 `longjmp`), and on ELF for backtraces and C++ interoperability.
 
+`-fno-asynchronous-unwind-tables` (`CodeOptions::omit_unwind_tables`)
+leaves the tables out as GCC and Clang do: the emitter writes no `.cfi_*` or
+`.seh_*` directive (`emit::Unwind::None`), and the instructions are the
+same byte for byte (`tests/unwind_tables.rs` checks the C program fixtures
+with the stack protector and sibling calls on). With `-g` on ELF the
+emitter keeps the `.cfi_*` directives after `.cfi_sections .debug_frame`
+(`Unwind::DebugFrame`), since `DW_AT_frame_base` is
+`DW_OP_call_frame_cfa`, and the direct writer frames the same call-frame
+programs as `.debug_frame` (DWARF 5 §6.4.1) the way LLVM's assembler does
+for DWARF 5: a CIE with id `0xffffffff`, version 4, no augmentation,
+address size 8 and segment selector size 0, and FDEs that name the CIE by
+section offset (`R_X86_64_32` against `.debug_frame`) and their code by
+absolute 8-byte address and range (`R_X86_64_64`), each padded to 8 bytes.
+
 ### Calls
 
 The selector maps the post-ABI signature onto the convention:

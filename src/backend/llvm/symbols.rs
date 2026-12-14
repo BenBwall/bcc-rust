@@ -113,6 +113,7 @@ pub(super) fn declare<'id, 'a, 'm>(
                 crate::ir::stack_protection(api.stack_protector(), function, body).is_some()
             });
             api.hardening(value, guarded, function.no_sanitize, function.no_instrument);
+            api.unwinding(value);
         } else {
             math_without_errno(api, value, module, function.name);
         }
