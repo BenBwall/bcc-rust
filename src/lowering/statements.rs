@@ -1338,7 +1338,7 @@ impl<'u, 'a, 'tu, 'ir, 's> FunctionLowerer<'u, 'a, 'tu, 'ir, 's> {
             pack: None,
             chain_in: None,
             chain_record: None,
-            static_chain: None,
+            static_chains: ArenaVec::new_in(scratch),
             trampolines: ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, scratch),
             receiver: None,
             ub: super::sanitizer::FunctionSanitizer::new(scratch),

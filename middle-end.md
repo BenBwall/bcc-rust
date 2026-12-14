@@ -3916,10 +3916,18 @@ expression", "must be of pointer type", "must not be a builtin call"); GCC
 takes the call in parentheses, which Clang refuses. Lowering evaluates the
 chain, then the call, which it makes through the callee's address with the
 chained signature (`nested.rs`'s `chained`), so the chain goes where a nested
-function takes its own: `%r10` on x86-64, LLVM's `nest`. The interpreter
-lets the callee of such a call take no chain and ignore it, as compiled code
-does. A call to a function using `__builtin_va_arg_pack`, or a `musttail`
-one, is refused by name. GCC 13 and 14 pass no chain on a direct call to a
+function takes its own: `%r10` on x86-64, LLVM's `nest`. Each pending chain
+is kept with the call expression it belongs to, which takes it when it is
+lowered, so the builtins nest in any order (in an argument, the chain, the
+callee, under `?:`, a comma or a statement expression), as in GCC and Clang.
+The interpreter lets the callee of such a call take no chain and ignore it,
+as compiled code does, and a call through a trampoline takes the
+trampoline's chain instead of the explicit one, as GCC's trampolines
+overwrite `%r10`. The WebAssembly back end refuses the call by name: a chain
+is one more parameter there, which the callee's table entry need not have,
+so `call_indirect` would trap (Clang: "WebAssembly hasn't implemented nest
+arguments"). A call to a function using `__builtin_va_arg_pack`, or a
+`musttail` one, is refused by name. GCC 13 and 14 pass no chain on a direct call to a
 function that takes none, where Clang and bcc pass it; C cannot read it
 there either way.
 

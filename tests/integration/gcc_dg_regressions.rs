@@ -2479,6 +2479,15 @@ __attribute__((alloc_size(1))) int obj;
         }
     }
 
+    /// Each `__builtin_call_with_static_chain` passes its chain to its own
+    /// call however the builtins nest, as GCC 14 and Clang 23 do: in an
+    /// argument, the chain, the callee, under `?:`, a comma or a statement
+    /// expression.
+    #[test]
+    fn nested_static_chain_calls_keep_their_chains() {
+        run_compiled("gcc_dg_static_chain_nesting.c", &[], "1 1 1 1 1 1\n");
+    }
+
     /// Runs `fixture` under the GCC identity on the LLVM and native back
     /// ends, each without and with bcc's optimizer, expecting exit status 0
     /// and `expected` on stdout.

@@ -2984,9 +2984,8 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         // signature, so whatever the callee is it finds the chain in its
         // place (`%r10` on x86-64).
         // GNU extension: GCC manual, "Other Builtins".
-        let explicit_chain = match self.static_chain {
-            | Some((call, chain)) if std::ptr::eq(call, info.expression) => {
-                self.static_chain = None;
+        let explicit_chain = match self.take_static_chain(info.expression) {
+            | Some(chain) => {
                 if packed.is_some() || musttail {
                     return Err(LoweringError::unsupported(
                         Construct::StaticChainCall,
@@ -2995,7 +2994,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 }
                 Some(chain)
             },
-            | _ => None,
+            | None => None,
         };
         self.save_receiver(source)?;
         let value = match (direct, callee_value) {
