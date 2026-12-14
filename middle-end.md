@@ -5693,7 +5693,20 @@ evaluated at execution time (`Analyzer::dynamic_floating`), an operation
 that raised one keeps no folded value (`Analyzer::drop_dynamic_value`), so
 lowering emits it, and so does everything computed from it: `1.0 / 3.0`,
 `(float) 0.1`, `0.1f + 0.2f`, `(double) 0x7fffffffffffffff` and `1.0 / 3.0
-> 0.333`. An exact operation that raises nothing still folds (`2.0 * 3.0`),
+> 0.333`. That holds in every context a function evaluates at run time:
+initializers of automatic objects and compound literals, arguments,
+returns, subscripts, conditions, `switch`, bit-field stores and statement
+expressions, and array bounds too, which the analyzer otherwise takes as
+constant contexts: in a function or a parameter list
+(`Analyzer::array_bound_typing`) a bound with such an operation is no
+integer constant expression, so the array has variable length and the
+bound is evaluated in the current mode (`int a[(int) (1.0 - 0x1p-54) +
+1]` has one element rounding downward, and a definition evaluates its
+parameters' bounds on entry), as GCC and Clang make it; a static object
+may not have that type. `__builtin_constant_p` of such an expression is 0
+without evaluating it, as in GCC (Clang 18's code evaluates the operand and
+raises its flags), and `_Generic` does not evaluate its operand. An exact operation that
+raises nothing still folds (`2.0 * 3.0`),
 since its value and flags are those of every mode. This is the model of
 both compilers: Clang's evaluator fails an inexact operation under dynamic
 rounding or strict exceptions outside a constant context, and GCC's folder
@@ -5801,7 +5814,28 @@ and the SSE vector instructions. Reading the flags after one
 program by name until it clears all flags or sets a new environment. A
 request to trap (`feenableexcept` of an exception, `FE_NOMASK_ENV`, an
 environment with an exception unmasked) stops it too, since the trap would
-raise `SIGFPE`.
+raise `SIGFPE`. Every name the math table and glibc's aliases resolve
+(`lgammal_r`, `expf64x`, the `__builtin_` spellings) passes one guard keyed
+on the precision it computes in (`host/math.rs`, `environment_guard`), and a
+test walks the whole table and every alias spelling. `printf` raises
+"invalid" for a signaling NaN, as glibc's NaN test does.
+
+A signal handler starts in the initial environment (to nearest, no flag;
+Linux's `fpu__clear_user_states`), and its return gives the interrupted
+code its own environment back, which Linux saves in the signal frame and
+`sigreturn` restores; a `longjmp` out of a handler keeps the handler's, as
+on Linux, and `longjmp` restores no floating state otherwise either.
+libgcc's decimal environment is a variable of the program's, which no
+signal saves.
+
+`FLT_ROUNDS` reads the mode under the Clang identities, which define it as
+Clang's `<float.h>` does, `__builtin_flt_rounds()`: a `get_rounding` IR
+operation, `llvm.get.rounding` on LLVM, the x87 control word (which
+`fesetround` keeps equal to MXCSR's mode) on the native back end, the
+program's mode in the interpreter, and 1 on WebAssembly. GCC's
+`<float.h>` defines it as the constant 1, which does not follow a mode
+`fesetround` sets, and GCC has no `__builtin_flt_rounds`, so the GCC
+identity keeps both as GCC does.
 
 **WebAssembly.** WebAssembly has one rounding mode and no flags, and bcc's
 WASI C library has no `<fenv.h>`: a program that includes it does not
