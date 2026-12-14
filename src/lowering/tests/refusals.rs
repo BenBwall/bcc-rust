@@ -47,24 +47,10 @@ fn a_unit_with_errors_is_refused_whole() {
 
 #[test]
 fn unsupported_constructs_name_themselves() {
-    let cases = [
-        (
-            "double _Complex f(void) { _Atomic(double _Complex) z; return z; }",
-            "atomic complex objects",
-        ),
-        (
-            "void f(_Atomic(float _Complex) *z) { *z += 1.0; }",
-            "atomic complex objects",
-        ),
-        (
-            "void f(_Atomic(double _Complex) *z) { ++*z; }",
-            "atomic complex objects",
-        ),
-        (
-            "void f(void) { __asm__(\"\" :: \"y\"(1)); }",
-            "inline assembly operands of this register class or type",
-        ),
-    ];
+    let cases = [(
+        "void f(void) { __asm__(\"\" :: \"y\"(1)); }",
+        "inline assembly operands of this register class or type",
+    )];
     for (source, construct) in cases {
         let message = refusal(source);
         assert!(

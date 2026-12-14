@@ -88,7 +88,8 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
     }
 
     /// [`Self::atomic_update`] of an object no register holds, a wide
-    /// bit-precise integer or a GNU vector of more than 16 bytes: its bytes
+    /// bit-precise integer, a GNU vector of more than 16 bytes or a complex
+    /// `long double` of 32: its bytes
     /// are loaded into an object, the update computes from that object, and
     /// a compare-exchange of the bytes stores the result or refreshes the
     /// object with the value it found for another try.
@@ -119,22 +120,14 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
         let done = self.draft.create_block(&[]);
         self.draft.jump(retry, &[]);
         self.draft.switch_to(retry);
-        let old = Item {
-            operand: Operand::Aggregate(expected),
-            ty,
-        };
+        let old = self.atomic_buffer_item(expected, ty, source)?;
         // The update runs again on each retry, so the wide results it reads
         // keep their slots.
         self.wide_holds += 1;
         let desired = update(self, old);
         self.wide_holds -= 1;
         let desired = desired?;
-        let Operand::Aggregate(bytes) = desired.operand else {
-            return Err(LoweringError::unsupported(
-                crate::lowering::Construct::Atomic,
-                source,
-            ));
-        };
+        let bytes = self.atomic_buffer_address(desired, source)?;
         let exchanged = self
             .atomic_inst(
                 A::CompareExchangeBytes,
@@ -178,10 +171,7 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
                 types::align(layout),
                 types::is_volatile(object),
             );
-            return Ok(Item {
-                operand: Operand::Aggregate(destination),
-                ty:      to,
-            });
+            return self.atomic_buffer_item(destination, to, source);
         }
         let ty = types::int_type(u32::try_from(layout.size * 8).expect("small atomic"));
         let align = self.place_alignment(address, types::align(layout));
@@ -210,12 +200,7 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
         if matches!(self.repr(object, source)?, types::Repr::Aggregate)
             || !matches!(layout.size, 1 | 2 | 4 | 8 | 16)
         {
-            let Operand::Aggregate(desired) = value.operand else {
-                return Err(LoweringError::unsupported(
-                    crate::lowering::Construct::Atomic,
-                    source,
-                ));
-            };
+            let desired = self.atomic_buffer_address(value, source)?;
             let size = self.iconst(Type::I64, i128::from(layout.size));
             _ = self.atomic_inst(
                 A::StoreBytes,

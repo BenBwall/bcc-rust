@@ -7,7 +7,8 @@
 //! different places. `atomic_compound_integers.c` (integer and pointer
 //! objects) prints what GCC prints under every identity, because the bundled
 //! Clang miscompiles it, and also built for `wasm32-wasip1`, whose ILP32
-//! data model it avoids depending on.
+//! data model it avoids depending on. `atomic_complex.c` (complex objects)
+//! prints what GCC, and the bundled Clang, print under every identity.
 
 #[cfg(test)]
 #[expect(
@@ -61,14 +62,54 @@ mod tests {
         };
         for (identity, _) in IDENTITIES {
             matches_on_every_back_end(identity, "atomic_compound_integers.c", &[], &expected);
-            matches_on_wasm(identity, "atomic_compound_integers.c", &expected);
+            matches_on_wasm(identity, "atomic_compound_integers.c", &[], &expected);
+        }
+    }
+
+    /// `float`, `double` and x87 `long double` complex objects, and GNU
+    /// complex integer objects: initialization, assignment, compound
+    /// assignment, `++` and `--`, and the `<stdatomic.h>` operations. For
+    /// `wasm32-wasip1` the fixture leaves out the 32-byte `long double`
+    /// objects, which that back end refuses to compare-exchange, and
+    /// complex multiplication and division, whose routines (`__mulsc3`)
+    /// its C library lacks. On the MSVC target `long double` is `double`,
+    /// so its objects are 16 bytes; the interpreter runs that data model.
+    #[test]
+    fn complex_objects_match_gcc_under_every_identity() {
+        let Some(expected) = reference("gcc", "atomic_complex.c", &[]) else {
+            return;
+        };
+        let wasm = ["-DNO_COMPLEX_MULTIPLY", "-DNO_32_BYTE_ATOMICS"];
+        let wasm_expected = reference("gcc", "atomic_complex.c", &wasm).unwrap();
+        for (identity, _) in IDENTITIES {
+            matches_on_every_back_end(identity, "atomic_complex.c", &[], &expected);
+            matches_on_wasm(identity, "atomic_complex.c", &wasm, &wasm_expected);
+            let output = bcc(&[
+                identity,
+                "--target=x86_64-pc-windows-msvc",
+                "-nostdlibinc",
+                "-DDECLARE_PRINTF",
+                "--interpret",
+                &fixture("atomic_complex.c"),
+            ]);
+            assert_eq!(
+                output.status.code(),
+                Some(0),
+                "{identity} MSVC: {}",
+                text(&output.stderr)
+            );
+            assert_eq!(
+                text(&output.stdout),
+                expected.replace("long double: size 32", "long double: size 16"),
+                "{identity} MSVC"
+            );
         }
     }
 
     /// The fixture built for `wasm32-wasip1`, unoptimized and with both
     /// optimizers, prints `expected` under Node's WASI; without `node` on
     /// the path this is skipped.
-    fn matches_on_wasm(identity: &str, name: &str, expected: &str) {
+    fn matches_on_wasm(identity: &str, name: &str, defines: &[&str], expected: &str) {
         if !Command::new("node")
             .arg("--version")
             .output()
@@ -89,6 +130,7 @@ mod tests {
                     "-o",
                     module.to_str().unwrap(),
                 ][..],
+                defines,
                 flags,
             ]
             .concat());

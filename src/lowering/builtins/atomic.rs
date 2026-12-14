@@ -149,12 +149,6 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             .operation_type
             .ok_or_else(|| LoweringError::missing("atomic object type is not retained", source))?;
         let value_type = self.unit.sema.types.non_atomic(object).unqualified();
-        if matches!(self.repr(value_type, source)?, types::Repr::Complex { .. }) {
-            return Err(LoweringError::unsupported(
-                crate::lowering::Construct::ComplexAtomic,
-                source,
-            ));
-        }
         let address = self.value(items[0], source)?;
         // `__atomic_test_and_set` and `__atomic_clear` access one byte of
         // any object (GCC manual, "__atomic Builtins").

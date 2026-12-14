@@ -10,7 +10,7 @@ program to its own IR, optimizes it and lowers the target's calling convention
 back ends compile it: LLVM through LLVM-C, bcc's own x86-64 code generator, and
 bcc's own WebAssembly code generator. The bundled clang links native
 executables. Lowering refuses what it does not translate (decimal floating
-types, atomic complex objects and MSVC `__asm` blocks, among others) with a
+types and MSVC `__asm` blocks, among others) with a
 diagnostic; see [middle-end.md](middle-end.md).
 
 See [language-standards.md](language-standards.md) for language modes, extension

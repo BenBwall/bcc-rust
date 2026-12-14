@@ -1163,12 +1163,8 @@ every identity. Before C2y it is a GNU extension both compilers take, which
 '++' and '--' on complex types"; Clang: "ISO C does not support '++'/'--' on
 complex integer type '_Complex float'"); in C2y it is silent, as GCC 15 and
 Clang 23 are, under the GCC identity too, as for the other C2y features bcc
-takes there. An `_Atomic` complex operand passes semantic analysis
-and is refused by lowering by name ("atomic complex objects"), as every
-other use of an atomic complex object is: lowering has no atomic complex
-loads, stores or compare-exchanges, which GCC and Clang make through
-libatomic (GCC 14: `__atomic_load_16` and `__atomic_compare_exchange_16` for a
-`double _Complex`).
+takes there. On an `_Atomic` complex operand it is a compare-exchange loop on
+the whole object, as compound assignment is (below).
 
 Named `break` and `continue` (N3355) compile on every back end. Semantic
 analysis resolves the name to the enclosing iteration or `switch` statement a

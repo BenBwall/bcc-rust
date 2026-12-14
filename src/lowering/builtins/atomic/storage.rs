@@ -56,7 +56,9 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             return Ok(if builtin.generic {
                 Operand::Void
             } else {
-                Operand::Aggregate(destination)
+                let value_type = self.unit.sema.types.non_atomic(object).unqualified();
+                self.atomic_buffer_item(destination, value_type, source)?
+                    .operand
             });
         }
         let desired_index = if builtin.operation == O::Compare {
@@ -67,14 +69,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         let desired = if builtin.generic {
             self.value(items[desired_index], source)?
         } else {
-            match items[desired_index].operand {
-                | Operand::Aggregate(value) => value,
-                | _ =>
-                    return Err(LoweringError::unsupported(
-                        crate::lowering::Construct::Atomic,
-                        source,
-                    )),
-            }
+            self.atomic_buffer_address(items[desired_index], source)?
         };
         let operation = match builtin.operation {
             | O::Store => A::StoreBytes,
@@ -129,7 +124,9 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         Ok(if operation == A::CompareExchangeBytes {
             Operand::Value(result.expect("compare result"))
         } else if !builtin.generic && operation == A::ExchangeBytes {
-            Operand::Aggregate(output.expect("exchange output"))
+            let value_type = self.unit.sema.types.non_atomic(object).unqualified();
+            self.atomic_buffer_item(output.expect("exchange output"), value_type, source)?
+                .operand
         } else {
             Operand::Void
         })
@@ -143,6 +140,9 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
     ) -> Result<Value, LoweringError> {
         if let Operand::Aggregate(address) = item.operand {
             return self.load_atomic_buffer(address, item.ty, bits_ty, source);
+        }
+        if matches!(self.repr(item.ty, source)?, types::Repr::Complex { .. }) {
+            return self.complex_atomic_bits(item, bits_ty, source);
         }
         let value = self.value(item, source)?;
         let ty = self.draft.value_type(value);
@@ -204,6 +204,23 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             },
             | types::Repr::Float { ty } | types::Repr::Decimal { ty } =>
                 Operand::Value(self.convert(Opcode::Bitcast, ty, bits)),
+            | types::Repr::Complex { component } => {
+                // The real part is the low half, as it is first in memory.
+                let bits_ty = self.draft.value_type(bits);
+                let half = types::int_type(bits_ty.bits() / 2);
+                let shift = self.iconst(bits_ty, i128::from(half.bits()));
+                let high = self.plain(Opcode::Lshr, bits, shift);
+                let mut parts = [bits, high];
+                for part in &mut parts {
+                    let narrow = self.extend(*part, false, half);
+                    *part = if component.is_float() {
+                        self.convert(Opcode::Bitcast, component, narrow)
+                    } else {
+                        self.extend(narrow, false, component)
+                    };
+                }
+                self.complex_pair(parts)
+            },
             // A narrow bit-precise object's padding bits need not extend
             // its value (`FunctionLowerer::normalize`).
             | representation => {
@@ -211,6 +228,81 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 let value = self.extend(bits, false, result_ty);
                 Operand::Value(self.normalize(value, representation))
             },
+        };
+        Ok(Item { operand, ty })
+    }
+
+    /// The bits of a complex value no wider than 16 bytes, which C lays out
+    /// as an array of its real and imaginary parts: the real part is the
+    /// low half.
+    /// C99: §6.2.5 paragraph 13, p. 34; PDF p. 46.
+    fn complex_atomic_bits(
+        &mut self,
+        item: Item,
+        bits_ty: Type,
+        source: SourceVectors,
+    ) -> Result<Value, LoweringError> {
+        // A `_Complex _Float16` excess is rounded to the parts it stores.
+        let item = self.settle(item);
+        let half = types::int_type(bits_ty.bits() / 2);
+        let mut parts = self.complex_parts(item, source)?;
+        for part in &mut parts {
+            let ty = self.draft.value_type(*part);
+            if ty.bits() != half.bits() {
+                return Err(LoweringError::unsupported(
+                    crate::lowering::Construct::ComplexAtomic,
+                    source,
+                ));
+            }
+            let narrow = if ty.is_float() {
+                self.convert(Opcode::Bitcast, half, *part)
+            } else {
+                *part
+            };
+            *part = self.extend(narrow, false, bits_ty);
+        }
+        let shift = self.iconst(bits_ty, i128::from(half.bits()));
+        let high = self.plain(Opcode::Shl, parts[1], shift);
+        Ok(self.plain(Opcode::Or, parts[0], high))
+    }
+
+    /// The address of an object holding `item`, for the byte operations of
+    /// an atomic object no register holds: a structure's own, or a complex
+    /// value's parts stored into a fresh object.
+    pub(in crate::lowering) fn atomic_buffer_address(
+        &mut self,
+        item: Item,
+        source: SourceVectors,
+    ) -> Result<Value, LoweringError> {
+        match item.operand {
+            | Operand::Aggregate(address) => Ok(address),
+            | Operand::Complex(_) => {
+                let layout = types::layout(&self.unit.sema.types, item.ty)
+                    .map_err(|kind| crate::lowering::module_items::at(kind, source))?;
+                let address = self.fresh_object(layout.size, types::align(layout), source)?;
+                self.store_complex(address, item, source)?;
+                Ok(address)
+            },
+            | _ => Err(LoweringError::unsupported(
+                crate::lowering::Construct::Atomic,
+                source,
+            )),
+        }
+    }
+
+    /// The value of type `ty` in the object at `address`, which the byte
+    /// operations of an atomic object filled: the object itself for a
+    /// structure, and its parts for a complex value.
+    pub(in crate::lowering) fn atomic_buffer_item(
+        &mut self,
+        address: Value,
+        ty: TypeId,
+        source: SourceVectors,
+    ) -> Result<Item, LoweringError> {
+        let operand = if matches!(self.repr(ty, source)?, types::Repr::Complex { .. }) {
+            self.load_complex(address, ty, source)?
+        } else {
+            Operand::Aggregate(address)
         };
         Ok(Item { operand, ty })
     }
