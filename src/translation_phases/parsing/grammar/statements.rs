@@ -1088,6 +1088,7 @@ impl<'tu> Parser<'_, 'tu, '_> {
                 token,
             );
         }
+        let first = self.cursor.consumed;
         let mut has_statement = false;
         let mut mixed_reported = false;
         loop {
@@ -1173,13 +1174,57 @@ impl<'tu> Parser<'_, 'tu, '_> {
         }
         let stored_items = self.alloc_syntax_list(items);
         let source_vectors = self.context.merge_vector_list(sources);
-        Some(self.alloc_syntax(Statement {
+        let compound = self.alloc_syntax(Statement {
             kind: StatementType::Compound {
                 items: stored_items,
             },
             source_vectors,
             recovered: self.hard_error_count > errors,
-        }))
+        });
+        if !self.context.fenv_pragmas.is_empty() {
+            self.place_fenv_pragmas(first, self.cursor.consumed, compound);
+        }
+        Some(compound)
+    }
+
+    /// Places each `#pragma STDC FENV_ACCESS` between this compound
+    /// statement's braces, from output token `first` to before `end`, that
+    /// no compound statement nested in it took, and records the state the
+    /// statement sets: the last pragma before its first item, or `ON` when a
+    /// misplaced one asks for it, so that the program keeps the access it
+    /// asked for from the statement's start. A pragma that stands later is
+    /// misplaced; semantic analysis reports it as Clang does.
+    /// C99: §7.6.1 paragraph 2, p. 187; PDF p. 199.
+    fn place_fenv_pragmas(&mut self, first: usize, end: usize, compound: &'tu Statement<'tu>) {
+        use crate::translation_phases::pragma_fenv::FenvPlacement;
+        let pragmas = &mut self.context.fenv_pragmas;
+        let begin = pragmas.partition_point(|pragma| pragma.position < first);
+        let mut state = None;
+        let mut misplaced_on = false;
+        for pragma in pragmas[begin..]
+            .iter_mut()
+            .take_while(|pragma| pragma.position < end)
+        {
+            if pragma.placement != FenvPlacement::FileScope {
+                continue;
+            }
+            if pragma.position == first {
+                pragma.placement = FenvPlacement::BlockStart;
+                state = Some(pragma.on);
+            } else {
+                pragma.placement = FenvPlacement::BlockMisplaced;
+                misplaced_on |= pragma.on;
+            }
+        }
+        if let Some(on) = state
+            .map(|on| on || misplaced_on)
+            .or(misplaced_on.then_some(true))
+        {
+            _ = self
+                .context
+                .fenv_blocks
+                .insert(std::ptr::from_ref(compound).addr(), on);
+        }
     }
 
     fn parse_block_declaration(

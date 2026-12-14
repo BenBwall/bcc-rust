@@ -1659,6 +1659,10 @@ impl State<'_> {
         let options: &[&str] = match model {
             | "fast" => &["-ffast-math", "-fno-finite-math-only"],
             | "aggressive" => &["-ffast-math"],
+            // Clang's strict exception behavior is what bcc's
+            // `-ftrapping-math` gives; `precise` leaves rounding math as
+            // `strict` set it, as Clang does.
+            | "strict" => &["-fno-fast-math", "-frounding-math", "-ftrapping-math"],
             | _ => &["-fno-fast-math"],
         };
         if model == "fast" {
@@ -2236,9 +2240,9 @@ impl State<'_> {
             self.ofast = Ofast::Earlier;
         }
         // Clang's floating-point models: `precise` is its default
-        // semantics, `fast` gives up all but NaNs and infinities, and
-        // `aggressive` is `-ffast-math`. `strict` asks for rounding math,
-        // which bcc does not implement (`treatment`).
+        // semantics, `fast` gives up all but NaNs and infinities,
+        // `aggressive` is `-ffast-math`, and `strict` asks for rounding
+        // math and strict exception behavior.
         if self.compiler == Compiler::Clang {
             match text {
                 | "-ffast-math" => self.basic_complex = Some("-ffast-math"),
@@ -2249,12 +2253,11 @@ impl State<'_> {
                 | "-ffp-model=precise" => Some("precise"),
                 | "-ffp-model=fast" => Some("fast"),
                 | "-ffp-model=aggressive" => Some("aggressive"),
+                | "-ffp-model=strict" => Some("strict"),
                 | _ => None,
             };
-            // Clang knows `strict` too, which bcc refuses (`treatment`).
             if let Some(value) = text.strip_prefix("-ffp-model=")
                 && model.is_none()
-                && value != "strict"
             {
                 self.error(format_args!(
                     "unsupported argument '{value}' to option '-ffp-model='"

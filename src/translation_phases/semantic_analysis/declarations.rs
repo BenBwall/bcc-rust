@@ -628,10 +628,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     self.work.push(Work::RuntimeBound(self.runtime_bound));
                     self.work.push(Work::Eval(expression));
                     self.work.push(Work::RuntimeBound(true));
+                    self.work
+                        .push(Work::ArrayBoundTyping(self.array_bound_typing));
                     self.constant_expression(
                         expression,
                         super::exceptional_constants::ConstantSite::Other,
                     );
+                    self.work.push(Work::ArrayBoundTyping(true));
                 } else if is_pointer && !parameter {
                     // Already diagnosed; no dependent variably modified error.
                     self.values.push(self.types.unknown());

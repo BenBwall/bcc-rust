@@ -52,6 +52,17 @@ pub(super) fn call(
         | Some(name) => HostCall { name, ..call },
         | None => call,
     };
+    // One guard for every name the table and glibc's aliases resolve, by
+    // the precision the function computes in: the x87 functions compute
+    // glibc's algorithms on the x87 model, to nearest, and keep no flags
+    // (`floating_environment.rs`); `float` and `double` run in the host's
+    // C library in the program's environment.
+    let precision = glibc_lgamma(call.name, long_double)
+        .map(|(precision, _)| precision)
+        .or_else(|| lookup(call.name, long_double).map(|(_, precision)| precision))?;
+    if let Err(fault) = environment_guard(precision) {
+        return Some(Err(fault));
+    }
     if let Some((precision, reentrant)) = glibc_lgamma(call.name, long_double) {
         return Some(log_gamma(call, memory, precision, reentrant));
     }
@@ -78,6 +89,19 @@ pub(super) fn call(
             signgam: None,
         }),
     )
+}
+
+/// Refuses, where the interpreter keeps the program's floating environment
+/// and its mode is not to nearest, a math function that computes in
+/// `precision` on a model that rounds to nearest only (the x87 functions),
+/// and notes that it cannot report the flags after one.
+fn environment_guard(precision: Type) -> Result<(), Fault> {
+    match precision {
+        | Type::F32 | Type::F64 => Ok(()),
+        | _ => crate::backend::interpreter::floating_environment::unmodelled(
+            "a long double math function",
+        ),
+    }
 }
 
 /// The function glibc's `_Float32`, `_Float64`, `_Float32x` or
@@ -848,7 +872,12 @@ pub(super) mod native {
             $(pub(in crate::backend::interpreter::host) fn $name($($arg: $ty),*) -> $result {
                 // SAFETY: Scalars have their declared C types; any output
                 // reference names writable Rust storage, never guest memory.
-                unsafe { ffi::$name($($arg),*) }
+                // The call runs in the program's floating environment,
+                // where the interpreter keeps one, so glibc rounds in its
+                // mode and the flags it raises are the program's.
+                crate::backend::interpreter::floating_environment::on_program(|| unsafe {
+                    ffi::$name($($arg),*)
+                })
             })*
         };
     }
@@ -1084,6 +1113,81 @@ mod tests {
             assert_eq!(floatn_alias(alias, &mut buffer), function, "{alias}");
         }
         assert!(lookup("acoshf", Type::F80).is_some());
+    }
+
+    /// Every name the table and glibc's aliases resolve passes the one
+    /// floating-environment guard: in a mode other than to nearest, each
+    /// `long double` function, under any spelling, stops the program by
+    /// name before it computes anything, and each `float` and `double` one
+    /// goes on to the host's C library, which computes it in the program's
+    /// mode (`floating_environment.rs`).
+    #[test]
+    #[expect(
+        clippy::disallowed_types,
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        reason = "The test spells the alias names in owned strings."
+    )]
+    fn every_math_name_passes_the_floating_environment_guard() {
+        use crate::backend::interpreter::floating_environment::{
+            Session,
+            State,
+        };
+        let downward = State {
+            rounding: 1,
+            flags:    0,
+            unknown:  None,
+        };
+        let _kept = Session::kept(downward);
+        let arena = Bump::new();
+        let mut memory = Memory::new(&arena, 1024);
+        let mut text = ArenaVec::new_in(&arena);
+        let mut names: Vec<String> = Vec::new();
+        for &name in NAMES {
+            names.push(name.to_owned());
+            for suffix in ["f32", "f64", "f32x", "f64x"] {
+                let base = name.strip_suffix(['f', 'l']).unwrap_or(name);
+                names.push(format!("{base}{suffix}"));
+            }
+        }
+        names.extend(
+            [
+                "lgamma_r",
+                "lgammaf_r",
+                "lgammal_r",
+                "gamma",
+                "gammaf",
+                "gammal",
+            ]
+            .map(String::from),
+        );
+        let mut refused = 0;
+        for name in &names {
+            let Some(precision) = ({
+                let mut buffer = [0; 32];
+                let name = floatn_alias(name, &mut buffer).unwrap_or(name);
+                glibc_lgamma(name, Type::F80)
+                    .map(|(precision, _)| precision)
+                    .or_else(|| lookup(name, Type::F80).map(|(_, precision)| precision))
+            }) else {
+                continue;
+            };
+            let call = HostCall {
+                name,
+                args: &[],
+                arg_types: &[],
+                result: None,
+                va_list: HostVaList::None,
+            };
+            let outcome = super::call(call, &mut memory, Type::F80, 64, &mut text);
+            let stopped = matches!(
+                outcome,
+                Some(Err(Fault::Unsupported(Unsupported::RoundingMode(_))))
+            );
+            assert_eq!(stopped, precision == Type::F80, "{name}: {precision}");
+            refused += usize::from(stopped);
+        }
+        assert!(refused > 100, "{refused}");
     }
 
     /// glibc's `_Float128` functions the interpreter does not compute stop

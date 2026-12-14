@@ -199,6 +199,11 @@ impl Codegen<'_, '_, '_, '_, '_> {
             | Opcode::ReturnAddress =>
                 self.refuse("__builtin_return_address (WebAssembly code has no addresses)"),
             | Opcode::ReadTimestamp => self.refuse("reading the time-stamp counter"),
+            // WebAssembly rounds to nearest only.
+            | Opcode::GetRounding => {
+                self.emit(Instr::I32Const(1));
+                self.store_result(result);
+            },
             | Opcode::SjljSetjmp => self.refuse("__builtin_setjmp"),
             // ABI lowering refuses these first.
             | Opcode::ApplyArgs => self.refuse("__builtin_apply_args"),

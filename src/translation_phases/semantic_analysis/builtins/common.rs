@@ -535,6 +535,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             | CommonBuiltin::Library
             | CommonBuiltin::Offsetof
             | CommonBuiltin::ReadTimestamp
+            | CommonBuiltin::FltRounds
             | CommonBuiltin::X86Instruction(_)
             | CommonBuiltin::DebugTrap
             | CommonBuiltin::Annotation

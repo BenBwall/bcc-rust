@@ -257,6 +257,11 @@ pub(crate) struct Module<'ir> {
     /// The program may read the floating exception flags or change the
     /// rounding mode; see [`Module::floating_environment_access`].
     floating_environment:  bool,
+    /// The program may change the rounding mode where the floating
+    /// environment is accessible: `#pragma STDC FENV_ACCESS ON` somewhere
+    /// in the unit or `-frounding-math`; see
+    /// [`Module::dynamic_rounding`].
+    dynamic_rounding:      bool,
     /// Another module may define the default-visibility symbols this one
     /// defines; see [`Module::set_preemptible_definitions`].
     preemptible:           bool,

@@ -1110,6 +1110,7 @@ const NEITHER: &[&str] = &[
     "__builtin_floorf32x",
     "__builtin_floorf64",
     "__builtin_floorf64x",
+    "__builtin_flt_rounds",
     "__builtin_fmaf32",
     "__builtin_fmaf32x",
     "__builtin_fmaf64",

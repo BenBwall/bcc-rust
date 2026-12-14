@@ -89,15 +89,24 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             self.context.configuration.compiler_identity(),
             CompilerIdentity::Tcc | CompilerIdentity::Msvc
         );
-        let depth = self.constant_contexts + self.translation_nans;
-        let constant = depth != 0 && self.runtime_floor.is_none_or(|floor| depth > floor);
-        let translation_time =
-            self.initializing_static() || constant || self.functions.current.is_none();
-        if folds && translation_time {
+        if folds && self.translation_time() {
             NanSource::Compiler
         } else {
             NanSource::Runtime
         }
+    }
+
+    /// Whether a floating operation analyzed now is evaluated during
+    /// translation: outside a function, in the initializer of a static or
+    /// thread-local object, or where a context requires a constant, unless
+    /// an operand of what stores or calls at run time encloses it
+    /// ([`Self::nan_source`]).
+    /// C99: §F.7.4 paragraph 1, p. 449; PDF p. 461; §F.7.5 paragraph 1,
+    /// p. 450; PDF p. 462.
+    pub(super) fn translation_time(&self) -> bool {
+        let depth = self.constant_contexts + self.translation_nans;
+        let constant = depth != 0 && self.runtime_floor.is_none_or(|floor| depth > floor);
+        self.initializing_static() || constant || self.functions.current.is_none()
     }
 
     /// Whether `e` stores when it runs: an assignment, increment or
@@ -291,6 +300,21 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let imaginary = left.imag.compare(right.imag);
         let unordered = comparison == 2 || imaginary == 2;
         let equal = comparison == 0 && imaginary == 0;
+        // A relational operator raises "invalid" for any NaN operand, and
+        // every comparison for a signaling one (Annex F.3; §7.12.14).
+        let signaling = |value: LongDouble| {
+            value.is_nan()
+                && value
+                    .x87_parts()
+                    .is_some_and(|(_, _, significand)| significand & (1 << 62) == 0)
+        };
+        if (unordered && !matches!(op, B::Equal | B::NotEqual))
+            || [left.real, left.imag, right.real, right.imag]
+                .into_iter()
+                .any(signaling)
+        {
+            crate::float_parsing::raise_exception();
+        }
         let result = match op {
             | B::Equal => equal,
             | B::NotEqual => !equal,
@@ -800,6 +824,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         };
         let precision = self.floating_precision(scalar)?;
         let half = scalar.real_type().half_format();
+        // Narrowing may round; the binary128 library keeps no flags.
+        crate::float_parsing::raise_exception();
         let convert = |component: Binary128| match (half, precision) {
             | (Some(format), _) => Some(LongDouble::from_double(f64::from(
                 format.widen(format.round_binary128(component)),
@@ -854,6 +880,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 result
             }
         };
+        // The binary128 library keeps no flags: every operation may raise
+        // one, so none folds where the environment is accessible.
+        crate::float_parsing::raise_exception();
         let real = operation(left.real, right.real);
         Some(match (domains, op) {
             | (0, _) => Binary128Value::real(real),
@@ -897,6 +926,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         use BinaryOperator as B;
         let comparison = left.real.compare(right.real);
         let imaginary = left.imag.compare(right.imag);
+        if (comparison.is_none() || imaginary.is_none()) && !matches!(op, B::Equal | B::NotEqual)
+            || [left.real, left.imag, right.real, right.imag]
+                .into_iter()
+                .any(Binary128::is_signaling)
+        {
+            crate::float_parsing::raise_exception();
+        }
         let equal =
             comparison.is_some_and(Ordering::is_eq) && imaginary.is_some_and(Ordering::is_eq);
         let result = match op {
@@ -923,6 +959,9 @@ impl Analyzer<'_, '_, '_> {
     ) -> Option<LongDouble> {
         use crate::ir::Type;
         let bits = self.wide.float_bits(integer, ty)?;
+        if !integer_exact(integer, ty) {
+            crate::float_parsing::raise_exception();
+        }
         let narrow = |bits: u128| u32::try_from(bits).ok();
         Some(match ty {
             | Type::F16 | Type::BF16 => {
@@ -982,6 +1021,20 @@ impl SemanticTranslationUnit<'_> {
 
 /// Both parts of `value` rounded to binary16 or bfloat16.
 /// C99: §6.3.1.5 paragraph 2, p. 44; PDF p. 56; §6.3.1.6, p. 44; PDF p. 56.
+/// Whether the integer `integer` converts to the floating format `ty`
+/// exactly; see [`crate::float_parsing::bits::integer_is_exact`].
+fn integer_exact(integer: Integer, ty: crate::ir::Type) -> bool {
+    if integer.wide.is_some() {
+        return false;
+    }
+    let magnitude = if integer.signed && integer.value < 0 {
+        integer.value.unsigned_abs()
+    } else {
+        integer.value.cast_unsigned()
+    };
+    crate::float_parsing::bits::integer_is_exact(magnitude, ty)
+}
+
 fn round_halves(value: Floating, format: HalfFormat) -> Floating {
     Floating {
         real: round_half(value.real, format),
@@ -1099,15 +1152,23 @@ pub(super) fn round_half(value: LongDouble, format: HalfFormat) -> LongDouble {
         if narrowed << 1 == 0 {
             narrowed |= 1 << 62;
         }
+        if significand & (1 << 62) == 0 {
+            crate::float_parsing::raise_exception();
+        }
         let bits =
             u128::from(narrowed) | u128::from(0x7FFF_u16 | if sign { 0x8000 } else { 0 }) << 64;
         return LongDouble::from_x87(X87::from_bits(bits));
     }
-    crate::float_parsing::bits::constant_bits(&value, ty)
+    let rounded = crate::float_parsing::bits::constant_bits(&value, ty)
         .and_then(|bits| u16::try_from(bits).ok())
         .map_or(value, |bits| {
             LongDouble::from_double(f64::from(format.widen(bits)))
-        })
+        });
+    // A conversion that changes the value raises "inexact" (Annex F.3).
+    if rounded.compare(value) != 0 {
+        crate::float_parsing::raise_exception();
+    }
+    rounded
 }
 
 fn binary128_from_carrier(value: LongDouble) -> Option<Binary128> {

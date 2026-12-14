@@ -108,10 +108,6 @@ const REFUSED: &[(&str, &str)] = &[
         "bcc gives floating constants their type in C",
     ),
     (
-        "-frounding-math",
-        "bcc assumes the default rounding mode when it folds constants",
-    ),
-    (
         "-ftrapv-*",
         "bcc's -ftrapv traps on overflow directly, without a handler",
     ),
@@ -467,7 +463,6 @@ const IGNORED: &[&str] = &[
     // by the math functions, IEEE results. bcc's own command line takes
     // `-ffast-math`, `-fno-signed-zeros` and their relatives, which the
     // personalities pass on before consulting these lists.
-    "-fno-rounding-math",
     "-f[no-]protect-parens",
     "-fcomplex-arithmetic=",
     "-flimited-precision=",

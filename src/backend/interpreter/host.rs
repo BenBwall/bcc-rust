@@ -31,6 +31,7 @@ mod checked;
 mod complex;
 mod decimal;
 mod errno;
+mod fenv;
 mod library;
 mod locale;
 mod math;
@@ -450,6 +451,14 @@ impl DefaultHost<'_> {
             .zip(FLOATING_ENVIRONMENT)
             .find_map(|(index, name)| (name == call.name).then_some(index))
         {
+            // The binary environment, where the interpreter keeps it for
+            // a glibc target; elsewhere, and for C23's decimal mode, the
+            // call stops the program by name.
+            if !matches!(self.target, Target::WindowsGnu | Target::WindowsMsvc)
+                && let Some(result) = fenv::call(call, memory)
+            {
+                return result;
+            }
             return Err(Fault::Unsupported(Unsupported::FloatingEnvironment(index)));
         }
         if crate::builtins::external_signature(call.name).is_some()
@@ -470,6 +479,14 @@ impl DefaultHost<'_> {
             && self.is_wide(stream)
         {
             return Err(UbKind::StreamOrientation.into());
+        }
+        // The complex routines compute in the host's own mode, and their
+        // flags are not modelled (`floating_environment.rs`).
+        if (complex::provides(call.name) || complex::basic_provides(call.name))
+            && let Err(fault) =
+                super::floating_environment::unmodelled("a complex arithmetic or math routine")
+        {
+            return Err(fault);
         }
         if let Some(result) = complex::call(call, memory, self.target, self.long_double) {
             let (returned, errno) = result?;
@@ -528,6 +545,12 @@ impl DefaultHost<'_> {
         }
         if let Some(result) = self.strings(call, memory) {
             return result;
+        }
+        if quad::FUNCTIONS.contains(&call.name)
+            && let Err(fault) =
+                super::floating_environment::unmodelled("a __float128 library function")
+        {
+            return Err(fault);
         }
         if let Some(result) = self.quad(call, memory) {
             return result;
@@ -807,13 +830,13 @@ const HOST_FUNCTIONS: [&str; 26] = [
     "memset", "strlen", "abs", "fabs", "floor", "isprint", "exit", "abort",
 ];
 
-/// The floating-point environment's functions, which the host refuses by
-/// name: binary arithmetic, conversions and the math functions compute in
-/// the default environment (round to nearest, flags not kept), so a mode
-/// set or a flag tested would be silently wrong. C99 §7.6's functions,
-/// glibc's extensions, and C23's decimal `fe_dec_getround` and
-/// `fe_dec_setround`, which glibc lacks (libgcc's `__dfp_*` functions are
-/// the decimal environment, `decimal.rs`).
+/// The floating-point environment's functions: C99 §7.6's, glibc's
+/// extensions and C23's additions, which `fenv.rs` runs where the
+/// interpreter keeps the program's binary environment
+/// (`floating_environment.rs`: a glibc target on an x86-64 host) and the
+/// host refuses by name elsewhere, and C23's decimal `fe_dec_getround`
+/// and `fe_dec_setround`, which glibc lacks (libgcc's `__dfp_*` functions
+/// are the decimal environment, `decimal.rs`).
 /// C99: §7.6.2-§7.6.4, pp. 190-195; PDF pp. 202-207. C23 (N3220):
 /// §7.6.5.3 and §7.6.5.6, pp. 218-220; PDF pp. 231-233.
 pub(super) const FLOATING_ENVIRONMENT: [&str; 20] = [

@@ -102,6 +102,28 @@ pub(crate) fn from_integer(value: i128, ty: Type) -> Option<u128> {
     from_magnitude(value < 0, value.unsigned_abs(), ty)
 }
 
+/// Whether an integer of magnitude `magnitude` converts to the floating
+/// type `ty` exactly: its significant bits fit the format's precision and
+/// its magnitude the format's range. Any other conversion raises "inexact",
+/// and its result depends on the rounding mode.
+/// C99: §6.3.1.4 paragraph 2, pp. 43-44; PDF pp. 55-56; §F.4 paragraph 1,
+/// p. 447; PDF p. 459.
+pub(crate) const fn integer_is_exact(magnitude: u128, ty: Type) -> bool {
+    if magnitude == 0 {
+        return true;
+    }
+    let (precision, max_exponent) = match ty {
+        | Type::F16 => (11, 15),
+        | Type::BF16 => (8, 127),
+        | Type::F32 => (24, 127),
+        | Type::F64 => (53, 1023),
+        | Type::F80 => (64, 16383),
+        | _ => (113, 16383),
+    };
+    let width = 128 - magnitude.leading_zeros();
+    width - magnitude.trailing_zeros() <= precision && width - 1 <= max_exponent
+}
+
 /// Converts an unsigned magnitude without interpreting its high bit as a sign.
 /// C99: §6.3.1.4 paragraph 2, pp. 43-44; PDF pp. 55-56.
 pub(crate) fn from_unsigned(value: u128, ty: Type) -> Option<u128> {

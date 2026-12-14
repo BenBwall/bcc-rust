@@ -320,8 +320,10 @@ both then link `crtfastmath.o` whatever followed, as their drivers do. The
 Clang personality reports `-Ofast` as deprecated (`-Wdeprecated-ofast`,
 under `-Wdeprecated`), as Clang 23 does, reads `-ffp-model=precise` as
 `-fno-fast-math`, `=fast` as `-ffast-math -fno-finite-math-only` and
-`=aggressive` as `-ffast-math` (`=strict` asks for rounding math, which bcc
-refuses); a model after a final `-Ofast` loses to it (`fast` then keeps the
+`=aggressive` as `-ffast-math` and `=strict` as `-fno-fast-math
+-frounding-math -ftrapping-math` (Clang's rounding math and strict
+exception behavior; a later `=precise` leaves rounding math on, as Clang
+18 does); a model after a final `-Ofast` loses to it (`fast` then keeps the
 default semantics, as Clang 23 does), and Clang's `-Woverriding-option` and
 `-Woverriding-complex-range` warnings report a model that overrides another
 model, `-Ofast` or `-ffast-math`. It refuses `-ffp-eval-method=` beside reassociation, reciprocals
@@ -336,6 +338,28 @@ as in Clang, is the default on musl and WebAssembly unless
 `-f[no-]math-errno` is given. `-ffp-contract=` is still ignored, so
 `-ffast-math -ffp-contract=off` keeps LLVM's `contract` flag, which bcc's
 baseline x86-64 code (no FMA) cannot show.
+
+`-frounding-math` and `-fno-rounding-math` are taken under every identity,
+the last deciding, as in GCC and Clang: `-ffast-math` turns rounding math
+off, and GCC's `-fno-fast-math` gives it back where it cancels that
+`-ffast-math` (GCC's driver drops the cancelled option), where Clang's
+leaves it off. `/fp:strict` under the MSVC and clang-cl personalities is
+`-frounding-math -ftrapping-math`, `/fp:except` `-ftrapping-math`, and a
+later `/fp:precise` or `/fp:fast` gives `cl`'s rounding math up; under
+clang-cl, as clang-cl 23 does, `/fp:fast` gives it up and `/fp:precise`
+keeps it, and `/fp:except-` ignores exceptions again under both. Under
+`-frounding-math` the whole unit is as under `#pragma STDC FENV_ACCESS ON`
+at its start, whatever pragmas say: a floating constant expression in a
+function that is inexact or raises an exception is evaluated at run time
+in the current mode (`middle-end.md`, "Dynamic rounding modes"). The
+pragma itself holds at file scope until the next one and in a compound
+statement until its end; `OFF` and `DEFAULT` turn it off. Clang refuses
+one after a block's first item or inside a declaration ("can only appear
+at file scope or at the start of a compound statement"), and so does bcc
+under the Clang identities; GCC ignores the pragma wherever it stands, and
+bcc still applies it there, to the whole enclosing block or declaration.
+C23's `#pragma STDC FENV_ROUND` is not implemented: bcc reads it as an
+unknown standard pragma, as before.
 
 These options have their real meaning. The LLVM back end gives every
 floating operation, comparison, `phi`, `select` and floating call the LLVM
@@ -614,7 +638,7 @@ still follows the configured extension policy.
 
 | Header | Contents and mode policy |
 | --- | --- |
-| `float.h` | C99 floating limits; C11 adds true minima, subnormal and decimal-digit macros. `FLT_ROUNDS` is the default round-to-nearest value `1`; `FLT_EVAL_METHOD` is `0` from C99 on (C23 included), as is `__FLT_EVAL_METHOD__` on every target under every GCC and Clang identity: an ordinary macro under GCC's, with GCC's `__FLT_EVAL_METHOD_TS_18661_3__`, and a built-in under the Clang identities, as in Clang 23, which `-dM` does not list, `#undef` removes with a warning, and which has no TS 18661-3 companion. bcc refuses the options that would change it (`-ffp-eval-method=double`, `-mno-sse`). Runtime changes to the rounding environment require backend support. Hosted with `__MINGW32__` or `_MSC_VER` defined, it first reads the C library's `<float.h>` and then replaces its characteristics, as Clang does; it defines GCC's guard `_FLOAT_H___` first, so MinGW-w64's header does not look for GCC's. |
+| `float.h` | C99 floating limits; C11 adds true minima, subnormal and decimal-digit macros. `FLT_ROUNDS` is the default round-to-nearest value `1`; `FLT_EVAL_METHOD` is `0` from C99 on (C23 included), as is `__FLT_EVAL_METHOD__` on every target under every GCC and Clang identity: an ordinary macro under GCC's, with GCC's `__FLT_EVAL_METHOD_TS_18661_3__`, and a built-in under the Clang identities, as in Clang 23, which `-dM` does not list, `#undef` removes with a warning, and which has no TS 18661-3 companion. bcc refuses the options that would change it (`-ffp-eval-method=double`, `-mno-sse`). `FLT_ROUNDS` is Clang's `(__builtin_flt_rounds())` under the Clang identities, which reads the rounding mode the program set, and GCC's constant `1` otherwise, which does not follow it (`middle-end.md`, "Dynamic rounding modes"). Hosted with `__MINGW32__` or `_MSC_VER` defined, it first reads the C library's `<float.h>` and then replaces its characteristics, as Clang does; it defines GCC's guard `_FLOAT_H___` first, so MinGW-w64's header does not look for GCC's. |
 | `iso646.h` | The eleven C alternative operator macros. |
 | `limits.h` | Target-derived signed/unsigned limits; long-long limits from C99 onward. `CHAR_MIN` and `CHAR_MAX` are `0` and `UCHAR_MAX` when `__CHAR_UNSIGNED__` is defined (`-funsigned-char`), as in Clang's header. Hosted, it first reads the C library's `<limits.h>` for its POSIX and other additions, defining `_GCC_LIMITS_H_` in GNU modes so glibc does not look for GCC's header, then replaces the integer limits with the target's, as Clang does. `MB_LEN_MAX` is defined only if the C library did not (glibc 16, musl 4, MSVC 5); the fallback is `4`, since bcc's literals are UTF-8 and 4 bytes cover every stateless encoding. Clang's fallback is `1`. |
 | `stdarg.h` | `va_list` and the four `va_*` macros in every mode, plus GNU `__gnuc_va_list` and `__va_copy`. After C17 `va_start` takes only the list and leaves any further arguments unevaluated (C23 §7.16.1.4), as GCC 15's and Clang's headers define it; under the Clang identities a third argument is an error, as Clang's builtin takes at most two. Like Clang's, it may be included repeatedly; `__need___va_list`, `__need_va_list`, `__need_va_arg`, `__need___va_copy` and `__need_va_copy` request one part, and each part keeps its conventional guard (`__GNUC_VA_LIST`, `_VA_LIST`). The intrinsic type is an array of one opaque 24-byte, 8-aligned SysV record on Linux, and `char *` on Windows. |

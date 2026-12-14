@@ -200,7 +200,12 @@ pub fn with_compilation_stack<R: Send>(
     bytes: usize,
     compile: impl FnOnce() -> R + Send,
 ) -> std::io::Result<R> {
-    compilation_stack::run(bytes, |_| compile())
+    compilation_stack::run(bytes, |_| {
+        // The compiler computes in the default floating environment, not
+        // in the one the calling thread may have set.
+        let _environment = util::host_floating::DefaultEnvironment::install();
+        compile()
+    })
 }
 
 #[cfg(all(

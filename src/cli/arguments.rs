@@ -1298,6 +1298,8 @@ enum LanguageFlag {
     RelaxedFloatingPoint(RelaxedFloatingPoint, bool),
     /// `-fsignaling-nans` (true) or `-fno-signaling-nans`.
     SignalingNans(bool),
+    /// `-frounding-math` (true) or `-fno-rounding-math`.
+    RoundingMath(bool),
     /// `--general-regs-only`, which GCC's `-mgeneral-regs-only` maps to.
     GeneralRegsOnly,
     /// `--user-interrupts`, which `-muintr` maps to.
@@ -1490,6 +1492,8 @@ impl LanguageFlag {
                 )),
             | "-fsignaling-nans" => return Some(Self::SignalingNans(true)),
             | "-fno-signaling-nans" => return Some(Self::SignalingNans(false)),
+            | "-frounding-math" => return Some(Self::RoundingMath(true)),
+            | "-fno-rounding-math" => return Some(Self::RoundingMath(false)),
             | "--general-regs-only" => return Some(Self::GeneralRegsOnly),
             | "--user-interrupts" => return Some(Self::UserInterrupts),
             | "-fno-honor-nans" | "-fhonor-nans" =>
@@ -1789,6 +1793,7 @@ impl LanguageFlag {
             | Self::RelaxedFloatingPoint(option, relaxed) =>
                 configuration.with_relaxed_floating_point(option, relaxed),
             | Self::SignalingNans(enabled) => configuration.with_signaling_nans(enabled),
+            | Self::RoundingMath(enabled) => configuration.with_rounding_math(enabled),
             | Self::GeneralRegsOnly => configuration.with_general_regs_only(true),
             | Self::UserInterrupts => configuration.with_user_interrupts(true),
             | Self::FloatingPointGroup(group, relaxed) => group.apply(configuration, relaxed),

@@ -74,6 +74,7 @@ mod varargs;
 
 // Semantics of values
 mod arithmetic;
+pub(crate) mod floating_environment;
 mod memory;
 mod value;
 
@@ -285,6 +286,9 @@ impl Machine<'_, '_, '_> {
 /// The interpreter's state while it runs one program.
 struct Machine<'m, 'ir, 'a> {
     module:         &'m Module<'ir>,
+    /// The program's binary floating environment, kept while it runs if
+    /// the program can see it.
+    _environment:   floating_environment::Session,
     limits:         Limits,
     memory:         Memory<'a>,
     /// The call stack; the last frame is executing.

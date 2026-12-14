@@ -1213,3 +1213,32 @@ that bcc could take on are options: `-fexceptions` with `unwind.h` (7),
 `-fsplit-stack` (7) and `-frounding-math` (3), each a subsystem of its own
 (the fourth round's "Left, and why"), then the optimizer's inline-only
 bodies (4).
+
+## Dynamic rounding modes (`agent/rounding-math`, 2026-12-14)
+
+The three tests the fifth round left under `-frounding-math`
+(`torture/fp-double-convert-float-1`, `fp-uint64-convert-double-1` and
+`-2`) pass in all four arms. They change the rounding mode with
+`fesetround` and convert constants after it (`float f = 1.3;`, a
+`uint64_t` constant to `double`); bcc now accepts `-frounding-math`, keeps
+such a conversion for run time where the environment is accessible, and
+the runners pass the option through (`middle-end.md`, "Dynamic rounding
+modes"). The interpreter, which refused `fesetround` by name, passes them
+too.
+
+Rerun with the branch's binary against the 2026-12-14 rerun of `main`
+(`5182d6a62`), same runner flags:
+
+| Run | Arms | Before | After |
+| --- | --- | ---: | ---: |
+| gcc.dg, no runner flags | A0, B0 | 1977, 1979 | 1980, 1982 |
+| gcc.dg, `--additional-sources --target-selectors --shouldfail` | A0, B0, A1, B1 | 1999, 2001, 2001, 2003 | 2002, 2004, 2004, 2006 |
+
+No other test changed class in any arm. The torture `execute` surveys of
+the same record (both identities, top level and recursive, with and
+without `.x` options, six arms) are unchanged, test for test, and the
+decimal floating tests stay at 79 of 80 in the interpreter and 80 of 80 in
+the compiled arms.
+
+The causes left that bcc could take on are now `-fexceptions` with
+`unwind.h` (7) and `-fsplit-stack` (7).

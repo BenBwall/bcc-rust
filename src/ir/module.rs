@@ -381,6 +381,25 @@ impl<'ir> Module<'ir> {
         self.floating_environment || self.signaling_nans
     }
 
+    /// Says that the program may run this module's floating operations
+    /// under a rounding mode other than to nearest: `#pragma STDC
+    /// FENV_ACCESS ON` somewhere in the unit or `-frounding-math`, where
+    /// `-ftrapping-math` and `-fsignaling-nans` keep only the flags. It
+    /// implies [`Self::floating_environment_access`]. The LLVM back end
+    /// then gives its constrained operations dynamic rounding, and nothing
+    /// folds an inexact conversion.
+    /// C99: §7.6.1 paragraph 2, p. 187; PDF p. 199; §F.7.3 paragraph 1,
+    /// p. 449; PDF p. 461.
+    pub(crate) const fn set_dynamic_rounding(&mut self, dynamic: bool) {
+        self.dynamic_rounding = dynamic;
+        self.floating_environment |= dynamic;
+    }
+
+    /// Whether the rounding mode may change in this module's code.
+    pub(crate) const fn dynamic_rounding(&self) -> bool {
+        self.dynamic_rounding
+    }
+
     /// Whether a signaling `fcmp` may raise the invalid exception where the
     /// program would see it, so that no pass runs one on a path that did
     /// not: unless `-fno-trapping-math` gives up traps or
@@ -556,6 +575,7 @@ impl<'ir> Module<'ir> {
             null_pointer_is_valid: false,
             signaling_nans: false,
             floating_environment: false,
+            dynamic_rounding: false,
             preemptible: false,
             general_regs_only: false,
             user_interrupts: false,
