@@ -28,8 +28,16 @@ reads only call-site records: for the call or instruction that faulted, the
 landing pad to run (cleanups only, no actions or type filters). The unwinder
 steps through the signal frame itself (`MD_FALLBACK_FRAME_STATE_FOR` in
 `libgcc/config/i386/linux-unwind.h`), so no compiler support is needed
-there; `-fnon-call-exceptions` only asks the compiler to cover trapping
-instructions, not just calls, with call-site records.
+there. `-fnon-call-exceptions` implies `-fexceptions` (GCC manual, "Code
+Gen Options") and makes each instruction that may trap (a load or store
+through a pointer, a division) an exception edge the optimizer must keep,
+like a call's: GCC 14.2 at `-O2` puts a call-site record and a landing pad
+around the load in `int load(int *q) { int d __attribute__((cleanup(h))) =
+0; return *q; }` only with the option, and none with `-fexceptions`
+alone. So it is more than wider call-site ranges: a pass that moves,
+merges or deletes a trapping access inside a cleanup region (or hoists it
+out) changes which cleanups run, and the optimizer must treat such
+accesses as it treats calls that may unwind.
 
 ## What each arm needs
 
@@ -69,12 +77,40 @@ out of reach on this arm, as they are for Clang.
    as clobbering every caller-saved register, and every value live into the
    pad must be in a callee-saved register or a slot, since the unwinder
    restores only those (it does through the CFI).
-2. The LSDA: per function, a `.gcc_except_table` record (header with
-   `DW_EH_PE_omit` landing-pad base and type table, `DW_EH_PE_uleb128`
-   call-site encoding), one call-site record per `invoke` range: start,
-   length, landing pad (all as label differences), action 0 (cleanup). The
-   direct ELF writer needs `.uleb128 a-b` of labels in one section, which the
-   line table already resolves for `.debug_line`.
+2. The LSDA: per function, a `.gcc_except_table` record, as
+   `__gcc_personality_v0` parses it (`parse_lsda_header` in GCC 14.2's
+   `libgcc/unwind-c.c`): the landing-pad base encoding (`DW_EH_PE_omit`,
+   0xff, so pads are relative to the function's start), the type table
+   encoding (0xff, no type table: C has no catch clauses), the call-site
+   encoding (`DW_EH_PE_uleb128`, 0x01), then the ULEB128 byte length of the
+   call-site table, which the personality reads to know where the records
+   end; then one record per protected range: start, length and landing pad
+   (relative to the function's start, 0 for none) and action 0 (cleanup),
+   each a ULEB128. GCC 14.2's `-O2 -fexceptions` output for `extern void
+   g(void); extern void h(int *); void doit(void) { int d
+   __attribute__((cleanup(h))) = 0; g(); }`:
+
+   ```text
+   .LLSDA0:
+           .byte   0xff                       # landing-pad base: omitted
+           .byte   0xff                       # type table: omitted
+           .byte   0x1                        # call sites: uleb128
+           .uleb128 .LLSDACSE0-.LLSDACSB0     # call-site table length
+   .LLSDACSB0:
+           .uleb128 .LEHB0-.LFB0              # g's call: start
+           .uleb128 .LEHE0-.LEHB0             #   length
+           .uleb128 .L3-.LFB0                 #   landing pad
+           .uleb128 0                         #   action: cleanup
+           .uleb128 .LEHB1-.LFB0              # h's call on the normal path
+           .uleb128 .LEHE1-.LEHB1
+           .uleb128 0                         #   no landing pad
+           .uleb128 0
+   .LLSDACSE0:
+   ```
+
+   (The landing pad, moved to `.text.unlikely`, has its own LSDA.) The
+   direct ELF writer needs `.uleb128 a-b` of labels in one section, which
+   the line table already resolves for `.debug_line`.
 3. CIE augmentation `zPLR`: the personality pointer through
    `DW.ref.__gcc_personality_v0` (indirect pcrel sdata4, `0x9b`) and the LSDA
    encoding (`0x1b`); an FDE of a function with an LSDA gets its pointer in
@@ -130,8 +166,10 @@ which forces values live across the region into slots: in practice,
 4. Native arm: landing-pad liveness in register allocation, the LSDA, the
    `zPLR` CIE and `.cfi_personality`/`.cfi_lsda` in the direct writer. About
    1,500 lines; passes cleanup-5, 12 on B0/B1.
-5. `-fnon-call-exceptions` on the native arm (whole-region call-site
-   records, slot-only liveness): about 400 lines; cleanup-8 to 11 on B0/B1.
+5. `-fnon-call-exceptions` on the native arm (it implies `-fexceptions`;
+   trapping accesses in cleanup regions become exception edges the
+   optimizer keeps, call-site records cover them, and values live across
+   them stay in slots): about 600 lines; cleanup-8 to 11 on B0/B1.
 
-Roughly 4,000 lines in five PRs, each testable on its own against GCC's
+Roughly 4,300 lines in five PRs, each testable on its own against GCC's
 output with `readelf --debug-dump=frames` and the seven tests.
