@@ -36,10 +36,12 @@ const R_X86_64_PC32: u32 = 2;
 const R_X86_64_32: u32 = 10;
 
 pub(super) fn generate(object: &mut Object<'_>) -> Result<()> {
+    // `.cfi_sections` alone describes nothing; any other directive is
+    // checked below, even outside a procedure.
     if !object
         .items
         .iter()
-        .any(|i| matches!(i.kind, Kind::Cfi(".cfi_startproc", _)))
+        .any(|i| matches!(i.kind, Kind::Cfi(op, _) if op != ".cfi_sections"))
     {
         return Ok(());
     }
