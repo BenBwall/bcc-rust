@@ -567,7 +567,10 @@ mod tests {
                     )),
                     "{context}: {stderr}"
                 );
-                assert!(!stderr.contains("unsigned long long"), "{context}: {stderr}");
+                assert!(
+                    !stderr.contains("unsigned long long"),
+                    "{context}: {stderr}"
+                );
                 assert_eq!(stderr.matches("error:").count(), 1, "{context}: {stderr}");
             }
         }
@@ -584,7 +587,11 @@ mod tests {
                 "--input",
                 &source,
             ]);
-            assert!(output.status.success(), "{constant}: {}", text(&output.stderr));
+            assert!(
+                output.status.success(),
+                "{constant}: {}",
+                text(&output.stderr)
+            );
         }
     }
 

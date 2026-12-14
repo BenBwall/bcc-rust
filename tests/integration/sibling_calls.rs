@@ -148,17 +148,14 @@ mod tests {
     /// the call's result, keeps its temporary.
     #[test]
     fn returned_structure_calls_take_the_callers_result_object() {
-        let source = "struct reg { long a, b; }; struct mixed { double d; int i; };\n\
-                      struct mem { long a, b, c; }; typedef struct mem mem_t;\n\
-                      struct reg gr (long); struct mixed gx (long); struct mem gm (long);\n\
-                      struct mem (*volatile gp) (long) = gm;\n\
-                      struct reg fr (long x) { return gr (x + 1); }\n\
-                      struct mixed fx (long x) { return (gx (x)); }\n\
-                      mem_t fm (long x) { return gm (x * 2); }\n\
-                      struct mem fp (long x) { return gp (x); }\n\
-                      struct twin { long a, b, c; };\n\
-                      struct twin fc (long x) { struct mem m = gm (x); struct twin t;\n\
-                      __builtin_memcpy (&t, &m, sizeof t); return t; }\n";
+        let source = "struct reg { long a, b; }; struct mixed { double d; int i; };\nstruct mem { \
+                      long a, b, c; }; typedef struct mem mem_t;\nstruct reg gr (long); struct \
+                      mixed gx (long); struct mem gm (long);\nstruct mem (*volatile gp) (long) = \
+                      gm;\nstruct reg fr (long x) { return gr (x + 1); }\nstruct mixed fx (long \
+                      x) { return (gx (x)); }\nmem_t fm (long x) { return gm (x * 2); }\nstruct \
+                      mem fp (long x) { return gp (x); }\nstruct twin { long a, b, c; };\nstruct \
+                      twin fc (long x) { struct mem m = gm (x); struct twin t;\n__builtin_memcpy \
+                      (&t, &m, sizeof t); return t; }\n";
         for target in [LINUX, "--target=x86_64-pc-windows-msvc"] {
             let ir = compiled(&[target, "--opt=bcc", "--emit=ir", "--input", source]);
             for (function, call) in [
@@ -240,13 +237,11 @@ mod tests {
         ]);
         assert!(assembly.contains("\tjmp\tpair_down"), "{assembly}");
         for arm in arms() {
-            let output = run(
-                &[
-                    &["-DDEPTH=1000", "-fno-optimize-sibling-calls", &source][..],
-                    arm,
-                ]
-                .concat(),
-            );
+            let output = run(&[
+                &["-DDEPTH=1000", "-fno-optimize-sibling-calls", &source][..],
+                arm,
+            ]
+            .concat());
             assert_eq!(output, "501 502 336 334 336\n", "{arm:?}");
         }
     }

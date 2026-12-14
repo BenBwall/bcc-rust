@@ -2535,7 +2535,7 @@ struct Analyzer<'a, 'tu, 's> {
     /// Typedef bindings whose specifiers wrote `signed`, themselves or
     /// through such a typedef, which `-funsigned-bitfields` leaves signed
     /// (`Analyzer::plain_bit_field_type`).
-    explicitly_signed_typedefs: ArenaMap<'s, usize, ()>,
+    signed_typedefs:          ArenaMap<'s, usize, ()>,
     /// How each binding's declaration wrote its type, under the `cl`
     /// identity, whose conversion warnings name it (`cl_warnings.rs`).
     cl_written:               ArenaMap<'s, usize, cl_warnings::Written<'tu>>,

@@ -207,7 +207,11 @@ mod tests {
             source,
         ]);
         assert!(quiet.status.success());
-        assert!(!text(&quiet.stderr).contains("'-fsigned-bitfields'"), "{}", text(&quiet.stderr));
+        assert!(
+            !text(&quiet.stderr).contains("'-fsigned-bitfields'"),
+            "{}",
+            text(&quiet.stderr)
+        );
     }
 
     /// An atomic structure passed or returned by value is refused by name:

@@ -16689,7 +16689,10 @@ int g(struct s *s, int *p) { s->i = 3; *p = 4; return s->i; }
             ("--gcc-mode", &options[..]),
             ("--clang-mode", &options[..]),
             ("--tcc-mode", &["-fno-strict-aliasing"][..]),
-            ("--clang-cl-mode", &["-fstrict-aliasing", "-fno-strict-aliasing"][..]),
+            (
+                "--clang-cl-mode",
+                &["-fstrict-aliasing", "-fno-strict-aliasing"][..],
+            ),
         ] {
             for option in options {
                 let output = directory.bcc(mode, &["-c", option, "a.c"]);

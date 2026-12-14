@@ -813,8 +813,8 @@ impl PreprocessorErrorType<'_> {
                 ))
                 .note(format_in!(
                     arena,
-                    "the widest bit-precise integer type on this target, `{sign}_BitInt(\
-                     {max_width})`, has {max_width} bits (`BITINT_MAXWIDTH`)"
+                    "the widest bit-precise integer type on this target, \
+                     `{sign}_BitInt({max_width})`, has {max_width} bits (`BITINT_MAXWIDTH`)"
                 ))
             },
             | Self::ForcedSignedToUnsignedConversion { to } =>

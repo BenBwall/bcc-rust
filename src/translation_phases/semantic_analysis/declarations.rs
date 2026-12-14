@@ -1149,7 +1149,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             && let Some(index) = self.bindings.len().checked_sub(1)
             && self.bindings[index].name.name == name.name
         {
-            _ = self.explicitly_signed_typedefs.insert(index, ());
+            _ = self.signed_typedefs.insert(index, ());
         }
         if kind == BindingKind::Function {
             let index = self.bindings.len() - 1;
@@ -3169,7 +3169,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             ) => *signedness == Some(true),
             | S::TypedefName(name) => self
                 .lookup(Namespace::Ordinary, name.name)
-                .is_some_and(|entry| self.explicitly_signed_typedefs.contains_key(&entry.binding)),
+                .is_some_and(|entry| self.signed_typedefs.contains_key(&entry.binding)),
             | _ => false,
         }
     }
