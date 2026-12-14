@@ -344,11 +344,11 @@ mod tests {
         );
         directory.write(
             "link.ld",
-            "ENTRY(_start)\nSECTIONS {\n  . = 0x400000;\n  .text : { *(.text*) }\n  .rodata : \
-             { *(.rodata*) }\n  .data : { *(.data*) }\n  .got : { *(.got) }\n  .bss : { \
-             *(.bss*) *(COMMON) }\n  .symtab 0 : { *(.symtab) }\n  .strtab 0 : { *(.strtab) \
-             }\n  .shstrtab 0 : { *(.shstrtab) }\n  /DISCARD/ : { *(.note.GNU-stack) \
-             *(.comment) *(.llvm_addrsig) }\n}\n",
+            "ENTRY(_start)\nSECTIONS {\n  . = 0x400000;\n  .text : { *(.text*) }\n  .rodata : { \
+             *(.rodata*) }\n  .data : { *(.data*) }\n  .got : { *(.got) }\n  .bss : { *(.bss*) \
+             *(COMMON) }\n  .symtab 0 : { *(.symtab) }\n  .strtab 0 : { *(.strtab) }\n  .shstrtab \
+             0 : { *(.shstrtab) }\n  /DISCARD/ : { *(.note.GNU-stack) *(.comment) \
+             *(.llvm_addrsig) }\n}\n",
         );
         for back_end in [&[][..], &["--backend=native"]] {
             for omitted in [false, true] {
