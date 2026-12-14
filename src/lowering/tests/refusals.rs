@@ -76,7 +76,8 @@ fn unmodeled_extension_types_are_refused_as_unsupported() {
 #[test]
 fn every_failing_function_is_reported() {
     let errors = lower(
-        "double _Complex f(void) { _Atomic(double _Complex) z; return z; }
+        "typedef int Ext __attribute__((ext_vector_type(4)));
+int f(void) { Ext d; return 0; }
 int ok(int a) { return a; }
 int g(int n) { __asm__(\"\" :: \"y\"(1)); return n; }",
     )
