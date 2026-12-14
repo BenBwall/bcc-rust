@@ -1,3 +1,5 @@
+Superseded by the [2026-12-14 rerun](gcc-torture-execute-linux-2026-12-14.md), which keeps this record's options, adds `--x-file-options` and the four-arm `gcc.dg` run, and marks B19 fixed.
+
 Research date: 2026-12-12.
 
 GCC 15.2.0 `gcc.c-torture/execute` was surveyed again through bcc code
