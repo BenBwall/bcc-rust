@@ -1,22 +1,23 @@
 //! Compile time on large functions: each pass must cost about the size of
 //! the function, not its square.
 //!
-//! Every test builds one stress shape as IR text and compares the processor
-//! time of the pass under test on it with the time parsing the text takes,
-//! which grows with the text alone ([`assert_cost_ratio`]); waiting for a
+//! Every test builds one stress shape as IR text at a size and at a quarter
+//! of it, and compares the processor time of the pass under test on the two
+//! ([`assert_linear_cost`]): four times the shape may cost four times as
+//! much, at most eight, where a square would cost sixteen; waiting for a
 //! loaded machine inflates neither. The shapes are those of C programs on
 //! which a pass that worked once per slot, loop, parameter or edge over the
 //! whole function took seconds in an unoptimized build: 44 s in `sroa` for
 //! 4,000 small aggregates, 10 s in `sroa` and in `gvn` for a pointer stepped
 //! 8,000 times, 5 s in `promote` for 4,000 slots across as many branches,
 //! 5 s in `licm` for 2,000 loops, 2 s in `sccp` for a join of 4,000
-//! parameters and in `known-bits` for a `switch` of 8,000 cases. Each pass
-//! takes less time than parsing its shape now, and the quadratic versions
-//! took tens to hundreds of times as long; [`BOUND`] lies between the two.
-//! The shapes added later are sized the same way. The index of written
-//! bytes in `gvn` cost a large factor rather than a square (2.3 s for
-//! 480,000 stores of 16 bytes, and 0.35 s without it), so its test compares
-//! with the same pass on the same stores without a load instead.
+//! parameters and in `known-bits` for a `switch` of 8,000 cases, where each
+//! pass takes some tens of milliseconds now: the quadratic work dominates
+//! at a quarter of each size too. The shapes added later are sized the same
+//! way. The index of written bytes in `gvn` cost a large factor rather than
+//! a square (2.3 s for 480,000 stores of 16 bytes, and 0.35 s without it),
+//! so its test compares with the same pass on the same stores without a
+//! load instead.
 
 use std::fmt::Write as _;
 
@@ -24,25 +25,32 @@ use super::*;
 use crate::test_support::processor_time::{
     ProcessorTime,
     assert_cost_ratio,
+    assert_linear_cost,
     cost,
     processor_time,
 };
 
-/// The most processor time the pass under test may take on one shape, as a
-/// multiple of the time parsing the shape's text takes.
-const BOUND: f64 = 5.0;
-
-/// Runs `passes` once each over `text` and checks that `timed` made at least
-/// `rewrites` rewrites, in less than [`BOUND`] times the processor time
-/// parsing `text` takes.
-fn assert_scales(text: &str, passes: &[Pass], timed: Pass, rewrites: u64) {
-    let arena = Bump::new();
-    assert_scales_against(text, passes, timed, rewrites, BOUND, || {
-        cost("parsing", || drop(parse(&arena, text)))
+/// Runs `passes` once each over `shape` at `size` and at a quarter of it,
+/// and checks that `timed` made at least `rewrites` of the size rewrites
+/// each time, in at most [`QUADRUPLE_BOUND`] times the processor time at
+/// the quarter.
+///
+/// [`QUADRUPLE_BOUND`]: crate::test_support::processor_time::QUADRUPLE_BOUND
+fn assert_scales(
+    shape: impl Fn(usize) -> String,
+    size: usize,
+    passes: &[Pass],
+    timed: Pass,
+    rewrites: impl Fn(usize) -> u64,
+) {
+    assert_linear_cost(timed, size, |size| {
+        pass_time(&shape(size), passes, timed, rewrites(size))
     });
 }
 
-/// [`assert_scales`] against the processor time `reference` measures.
+/// Runs `passes` once each over `text` and checks that `timed` made at least
+/// `rewrites` rewrites, in less than `bound` times the processor time
+/// `reference` measures.
 fn assert_scales_against(
     text: &str,
     passes: &[Pass],
@@ -149,10 +157,11 @@ fn aggregates(count: usize) -> String {
 fn sroa_splits_many_aggregates_in_linear_time() {
     const COUNT: usize = 4000;
     assert_scales(
-        &aggregates(COUNT),
+        aggregates,
+        COUNT,
         &[Pass::Sroa, Pass::Promote],
         Pass::Sroa,
-        COUNT as u64,
+        |count| count as u64,
     );
 }
 
@@ -187,7 +196,7 @@ fn copy_chain(count: usize) -> String {
 
 #[test]
 fn sroa_follows_a_chain_of_copies_in_linear_time() {
-    assert_scales(&copy_chain(4000), &[Pass::Sroa], Pass::Sroa, 1);
+    assert_scales(copy_chain, 16_000, &[Pass::Sroa], Pass::Sroa, |_| 1);
 }
 
 /// One pointer stepped through a buffer `count` times, with a store at each
@@ -220,9 +229,8 @@ fn pointer_steps(count: usize) -> String {
 
 #[test]
 fn a_long_chain_of_pointer_steps_is_followed_once() {
-    let text = pointer_steps(8000);
-    assert_scales(&text, &[Pass::Sroa], Pass::Sroa, 0);
-    assert_scales(&text, &[Pass::Gvn], Pass::Gvn, 0);
+    assert_scales(pointer_steps, 32_000, &[Pass::Sroa], Pass::Sroa, |_| 0);
+    assert_scales(pointer_steps, 32_000, &[Pass::Gvn], Pass::Gvn, |_| 0);
 }
 
 /// `count` scalar slots, each stored, conditionally stored again and loaded
@@ -256,10 +264,11 @@ fn slots_across_diamonds(count: usize) -> String {
 fn promote_visits_only_the_blocks_of_each_slot() {
     const COUNT: usize = 4000;
     assert_scales(
-        &slots_across_diamonds(COUNT),
+        slots_across_diamonds,
+        COUNT,
         &[Pass::Promote],
         Pass::Promote,
-        COUNT as u64,
+        |count| count as u64,
     );
 }
 
@@ -296,10 +305,11 @@ fn loops_in_sequence(count: usize) -> String {
 fn licm_walks_each_loop_not_the_function_for_each() {
     const COUNT: usize = 3000;
     assert_scales(
-        &loops_in_sequence(COUNT),
+        loops_in_sequence,
+        COUNT,
         &[Pass::Licm],
         Pass::Licm,
-        COUNT as u64,
+        |count| count as u64,
     );
 }
 
@@ -325,7 +335,13 @@ fn wide_switch(count: usize) -> String {
 
 #[test]
 fn known_bits_finds_the_edge_of_each_switch_case_directly() {
-    assert_scales(&wide_switch(20_000), &[Pass::KnownBits], Pass::KnownBits, 0);
+    assert_scales(
+        wide_switch,
+        20_000,
+        &[Pass::KnownBits],
+        Pass::KnownBits,
+        |_| 0,
+    );
 }
 
 /// Two arms that each pass `count` values to one join, which adds them up
@@ -373,17 +389,24 @@ fn wide_join(count: usize, used: bool) -> String {
 
 #[test]
 fn sccp_revisits_one_parameter_for_one_argument() {
-    assert_scales(&wide_join(8000, true), &[Pass::Sccp], Pass::Sccp, 0);
+    assert_scales(
+        |count| wide_join(count, true),
+        8000,
+        &[Pass::Sccp],
+        Pass::Sccp,
+        |_| 0,
+    );
 }
 
 #[test]
 fn dce_drops_the_dead_parameters_of_a_join_together() {
     const COUNT: usize = 30_000;
     assert_scales(
-        &wide_join(COUNT, false),
+        |count| wide_join(count, false),
+        COUNT,
         &[Pass::Dce],
         Pass::Dce,
-        COUNT as u64,
+        |count| count as u64,
     );
 }
 
@@ -407,10 +430,11 @@ fn constant_additions(count: usize) -> String {
 fn combine_adds_many_constants_without_moving_the_entry_block() {
     const COUNT: usize = 40_000;
     assert_scales(
-        &constant_additions(COUNT),
+        constant_additions,
+        COUNT,
         &[Pass::Combine],
         Pass::Combine,
-        COUNT as u64 - 1,
+        |count| count as u64 - 1,
     );
 }
 
@@ -446,7 +470,13 @@ fn pointer_steps_in_a_loop(count: usize) -> String {
 
 #[test]
 fn gvn_follows_a_loop_bodys_pointer_steps_once_at_its_header() {
-    assert_scales(&pointer_steps_in_a_loop(8000), &[Pass::Gvn], Pass::Gvn, 0);
+    assert_scales(
+        pointer_steps_in_a_loop,
+        8000,
+        &[Pass::Gvn],
+        Pass::Gvn,
+        |_| 0,
+    );
 }
 
 /// `count` scalar slots and one `switch` with two cases for each: the first
@@ -493,10 +523,11 @@ fn slots_across_switch_cases(count: usize) -> String {
 fn promote_passes_a_value_on_the_edges_into_each_join_only() {
     const COUNT: usize = 10_000;
     assert_scales(
-        &slots_across_switch_cases(COUNT),
+        slots_across_switch_cases,
+        COUNT,
         &[Pass::Promote],
         Pass::Promote,
-        COUNT as u64,
+        |count| count as u64,
     );
 }
 
@@ -535,7 +566,7 @@ fn addressed_loops(count: usize) -> String {
 
 #[test]
 fn licm_finds_the_indirect_entries_of_each_header_directly() {
-    assert_scales(&addressed_loops(80_000), &[Pass::Licm], Pass::Licm, 0);
+    assert_scales(addressed_loops, 80_000, &[Pass::Licm], Pass::Licm, |_| 0);
 }
 
 /// A pointer stepped `steps` times with eight stores of 16 bytes at each
@@ -569,7 +600,13 @@ fn wide_stores(steps: usize, load: bool) -> String {
 
 #[test]
 fn gvn_keeps_no_memory_facts_in_a_function_without_loads() {
-    assert_scales(&wide_stores(60_000, false), &[Pass::Gvn], Pass::Gvn, 0);
+    assert_scales(
+        |steps| wide_stores(steps, false),
+        60_000,
+        &[Pass::Gvn],
+        Pass::Gvn,
+        |_| 0,
+    );
 }
 
 /// The load makes GVN keep the stores, so this shape measures the cost of
@@ -629,7 +666,7 @@ fn joins_decided_in_turn(count: usize) -> String {
 /// function in each round took 6.2 s for these 2,000 joins.
 #[test]
 fn the_closure_reads_only_what_each_round_changed() {
-    assert_closes_every_join(&joins_decided_in_turn(2000), "closing 2,000 joins");
+    assert_closes_every_join(joins_decided_in_turn, 2000, "closing joins");
 }
 
 /// [`joins_decided_in_turn`] with a `switch` that also jumps to each join
@@ -679,33 +716,30 @@ fn switch_into_joins_decided_in_turn(count: usize, others: usize) -> String {
 /// of the blocks they come from.
 #[test]
 fn the_closure_reads_only_the_edges_into_each_candidate() {
+    // Twenty other cases for each join, as the joins grow.
     assert_closes_every_join(
-        &switch_into_joins_decided_in_turn(3000, 60_000),
-        "closing 3,000 joins behind a switch of 60,000 more cases",
+        |count| switch_into_joins_decided_in_turn(count, 20 * count),
+        3000,
+        "closing joins behind a switch of twenty times as many more cases",
     );
 }
 
-/// Closes the queries of `text`, which must decide every join, in less
-/// than [`BOUND`] times the processor time parsing `text` takes.
-fn assert_closes_every_join(text: &str, what: &str) {
-    let arena = Bump::new();
-    assert_cost_ratio(
-        what,
-        BOUND,
-        || cost("parsing", || drop(parse(&arena, text))),
-        || {
-            let arena = Bump::new();
-            let scratch = Bump::new();
-            let mut module = parse(&arena, text);
-            assert_verifies(&module, "the stress function");
-            let time = cost(what, || resolve_constant_queries(&mut module, &scratch));
-            assert_verifies(&module, "the closed stress function");
-            let text = module.to_string();
-            assert!(
-                !text.contains("call @g") && !text.contains("is_constant"),
-                "every join was decided:\n{text}"
-            );
-            time
-        },
-    );
+/// Closes the queries of `shape` at `size` and at a quarter of it, which
+/// must decide every join, in at most eight times the processor time at the
+/// quarter.
+fn assert_closes_every_join(shape: impl Fn(usize) -> String, size: usize, what: &str) {
+    assert_linear_cost(what, size, |size| {
+        let arena = Bump::new();
+        let scratch = Bump::new();
+        let mut module = parse(&arena, &shape(size));
+        assert_verifies(&module, "the stress function");
+        let time = cost(what, || resolve_constant_queries(&mut module, &scratch));
+        assert_verifies(&module, "the closed stress function");
+        let text = module.to_string();
+        assert!(
+            !text.contains("call @g") && !text.contains("is_constant"),
+            "every join was decided:\n{text}"
+        );
+        time
+    });
 }

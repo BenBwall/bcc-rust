@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 
 use super::*;
 use crate::test_support::processor_time::{
-    assert_cost_ratio,
+    assert_linear_cost,
     cost,
 };
 
@@ -142,58 +142,55 @@ block3:
 
 #[test]
 fn large_switch_preserves_order_and_builds_edges_quickly() {
-    let targets = 20_000;
-    let mut text =
-        format!("function @f(i32) external {{\nblock0(v0: i32):\n    switch v0, block{targets}, [");
-    for (case, target) in (1..=targets).rev().enumerate() {
-        if case != 0 {
-            text.push_str(", ");
+    // Four times the targets cost about four times as much; successor
+    // deduplication that compared each target with those before it would
+    // cost sixteen.
+    assert_linear_cost("four CFG constructions", 20_000, |targets| {
+        let mut text = format!(
+            "function @f(i32) external {{\nblock0(v0: i32):\n    switch v0, block{targets}, ["
+        );
+        for (case, target) in (1..=targets).rev().enumerate() {
+            if case != 0 {
+                text.push_str(", ");
+            }
+            // Each target appears twice, as well as the default's repetition.
+            write!(
+                text,
+                "{}: block{target}, {}: block{target}",
+                case * 2,
+                case * 2 + 1
+            )
+            .unwrap();
         }
-        // Each target appears twice, as well as the default's repetition.
-        write!(
-            text,
-            "{}: block{target}, {}: block{target}",
-            case * 2,
-            case * 2 + 1
-        )
-        .unwrap();
-    }
-    text.push_str("]\n");
-    for target in 1..=targets {
-        writeln!(text, "block{target}:").unwrap();
-        text.push_str(if target == 2 {
-            "    jump block1\n"
-        } else {
-            "    return\n"
-        });
-    }
-    text.push_str("}\n");
-    // Measured against parsing the text, which grows with it alone.
-    let arena = Bump::new();
-    let module = parse(&arena, &text);
-    let body = module.functions().next().unwrap().1.body.as_ref().unwrap();
-    assert_cost_ratio(
-        "four CFG constructions; successor deduplication must be linear",
-        5.0,
-        || cost("parsing", || drop(parse(&arena, &text))),
-        || {
-            cost("four CFG constructions", || {
-                for _ in 0..4 {
-                    let scratch = Bump::new();
-                    let cfg = ControlFlowGraph::compute(body, &scratch);
-                    assert_eq!(cfg.successors(Block::new(0)).len(), targets);
-                    for (index, &block) in cfg.successors(Block::new(0)).iter().enumerate() {
-                        assert_eq!(block, Block::new(targets - index));
-                    }
-                    assert_eq!(cfg.predecessors(Block::new(0)), []);
-                    assert_eq!(cfg.predecessors(Block::new(1)), blocks(&[0, 2]));
-                    for target in 2..=targets {
-                        assert_eq!(cfg.predecessors(Block::new(target)), blocks(&[0]));
-                    }
+        text.push_str("]\n");
+        for target in 1..=targets {
+            writeln!(text, "block{target}:").unwrap();
+            text.push_str(if target == 2 {
+                "    jump block1\n"
+            } else {
+                "    return\n"
+            });
+        }
+        text.push_str("}\n");
+        let arena = Bump::new();
+        let module = parse(&arena, &text);
+        let body = module.functions().next().unwrap().1.body.as_ref().unwrap();
+        cost("four CFG constructions", || {
+            for _ in 0..4 {
+                let scratch = Bump::new();
+                let cfg = ControlFlowGraph::compute(body, &scratch);
+                assert_eq!(cfg.successors(Block::new(0)).len(), targets);
+                for (index, &block) in cfg.successors(Block::new(0)).iter().enumerate() {
+                    assert_eq!(block, Block::new(targets - index));
                 }
-            })
-        },
-    );
+                assert_eq!(cfg.predecessors(Block::new(0)), []);
+                assert_eq!(cfg.predecessors(Block::new(1)), blocks(&[0, 2]));
+                for target in 2..=targets {
+                    assert_eq!(cfg.predecessors(Block::new(target)), blocks(&[0]));
+                }
+            }
+        })
+    });
 }
 
 #[test]
@@ -268,47 +265,43 @@ block7:
 #[test]
 fn dominance_queries_on_deep_trees_take_constant_time() {
     // A chain of diamonds, as a long sequence of `if` statements lowers to:
-    // every query below would otherwise walk the whole tree.
-    let diamonds = 20_000;
-    let mut text = String::from("function @f(i1) external {\nblock0(v0: i1):\n");
-    for diamond in 0..diamonds {
-        let head = diamond * 3;
-        writeln!(
-            text,
-            "    brif v0, block{}, block{}\nblock{}:\n    jump block{}\nblock{}:\n    jump \
-             block{}\nblock{}:",
-            head + 1,
-            head + 2,
-            head + 1,
-            head + 3,
-            head + 2,
-            head + 3,
-            head + 3
-        )
-        .unwrap();
-    }
-    text.push_str("    return\n}\n");
-    // Measured against parsing the text, which grows with it alone.
-    let arena = Bump::new();
-    with_tree(&text, |_, _, tree| {
-        let last = Block::new(diamonds * 3);
-        assert_cost_ratio(
-            format_args!(
-                "{} dominance queries; they must not walk the tree",
-                3 * diamonds
-            ),
-            5.0,
-            || cost("parsing", || drop(parse(&arena, &text))),
-            || {
-                cost("dominance queries", || {
+    // every query below would otherwise walk the whole tree, so four times
+    // the diamonds would cost sixteen times as much.
+    assert_linear_cost("dominance queries", 20_000, |diamonds| {
+        let mut text = String::from("function @f(i1) external {\nblock0(v0: i1):\n");
+        for diamond in 0..diamonds {
+            let head = diamond * 3;
+            writeln!(
+                text,
+                "    brif v0, block{}, block{}\nblock{}:\n    jump block{}\nblock{}:\n    jump \
+                 block{}\nblock{}:",
+                head + 1,
+                head + 2,
+                head + 1,
+                head + 3,
+                head + 2,
+                head + 3,
+                head + 3
+            )
+            .unwrap();
+        }
+        text.push_str("    return\n}\n");
+        let mut time = None;
+        with_tree(&text, |_, _, tree| {
+            let last = Block::new(diamonds * 3);
+            // Ten rounds, so that a quarter of the diamonds takes tens of
+            // milliseconds.
+            time = Some(cost("dominance queries", || {
+                for _ in 0..10 {
                     for diamond in 0..diamonds {
                         let head = Block::new(diamond * 3);
                         assert!(tree.dominates(head, last));
                         assert!(!tree.dominates(last, head));
                         assert!(!tree.dominates(Block::new(diamond * 3 + 1), last));
                     }
-                })
-            },
-        );
+                }
+            }));
+        });
+        time.unwrap()
     });
 }

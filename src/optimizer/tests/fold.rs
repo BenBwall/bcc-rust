@@ -20,71 +20,72 @@ fn freeze_lookup_stays_fast_with_many_noundef_parameters_and_bit_field_writes() 
         },
         target::Target,
         test_support::processor_time::{
-            assert_cost_ratio,
+            assert_linear_cost,
             cost,
         },
         translation_phases::Context,
     };
 
-    let mut source = String::from("struct B { unsigned b:1; }; void f(");
-    for index in 0..1023 {
-        write!(source, "int p{index}, ").unwrap();
-    }
-    source.push_str("volatile struct B *q) {\n");
-    for _ in 0..1024 {
-        source.push_str("q->b = p0;\n");
-    }
-    source.push_str("}\n");
-    let tu = Bump::new();
-    let mut context = Context::with_configuration(
-        &tu,
-        CompilerConfiguration::default().with_target(Target::LinuxGnu),
-    );
-    let unit = parse_translation_unit(
-        &mut context,
-        Path::new("<fold-scaling>"),
-        tu.alloc_str(&source),
-        HeaderSearch::default(),
-    );
-    let sema = analyze_translation_unit(&mut context, &unit);
-    let arena = Bump::new();
-    let mut scratch = Bump::new();
-    let module = lower_translation_unit(
-        &context,
-        &unit,
-        &sema,
-        Target::LinuxGnu,
-        &arena,
-        &mut scratch,
-    )
-    .unwrap();
-    assert_verifies(&module, "the lowered C");
-    assert_eq!(
-        module.function_signature(FuncId::new(0)).noundef.len(),
-        1024
-    );
-    assert_eq!(module.to_string().matches("freeze.").count(), 1024);
-    // Fold alone, against parsing the lowered module's text, which grows
-    // with the module alone. Looking each freeze up among the noundef
-    // parameters by walking the instructions made about 537 million
-    // comparisons here; an instruction walk is a few milliseconds.
-    let text = module.to_string();
-    let arena = Bump::new();
-    assert_cost_ratio(
-        "fold",
-        5.0,
-        || cost("parsing", || drop(parse(&arena, &text))),
-        || {
-            let arena = Bump::new();
-            let mut module = parse(&arena, &text);
-            let time = cost("fold", || {
-                _ = optimize(&mut module, &only(&[Pass::Fold]), &scratch);
-            });
-            assert_verifies(&module, "the folded C");
-            assert_eq!(module.to_string().matches("freeze.").count(), 1024);
-            time
-        },
-    );
+    // `count` noundef parameters and as many bit-field writes, each of
+    // which freezes the field's other bits, lowered and printed.
+    let lowered = |count: usize| {
+        let mut source = String::from("struct B { unsigned b:1; }; void f(");
+        for index in 0..count - 1 {
+            write!(source, "int p{index}, ").unwrap();
+        }
+        source.push_str("volatile struct B *q) {\n");
+        for _ in 0..count {
+            source.push_str("q->b = p0;\n");
+        }
+        source.push_str("}\n");
+        let tu = Bump::new();
+        let mut context = Context::with_configuration(
+            &tu,
+            CompilerConfiguration::default().with_target(Target::LinuxGnu),
+        );
+        let unit = parse_translation_unit(
+            &mut context,
+            Path::new("<fold-scaling>"),
+            tu.alloc_str(&source),
+            HeaderSearch::default(),
+        );
+        let sema = analyze_translation_unit(&mut context, &unit);
+        let arena = Bump::new();
+        let mut scratch = Bump::new();
+        let module = lower_translation_unit(
+            &context,
+            &unit,
+            &sema,
+            Target::LinuxGnu,
+            &arena,
+            &mut scratch,
+        )
+        .unwrap();
+        assert_verifies(&module, "the lowered C");
+        assert_eq!(
+            module.function_signature(FuncId::new(0)).noundef.len(),
+            count
+        );
+        let text = module.to_string();
+        assert_eq!(text.matches("freeze.").count(), count);
+        text
+    };
+    // Fold alone, at the size and at a quarter of it. Looking each freeze
+    // up among the noundef parameters by walking the instructions made
+    // about 537 million comparisons for 1,024 of each, the square of the
+    // function's size; an instruction walk is a few milliseconds.
+    assert_linear_cost("fold", 4096, |count| {
+        let text = lowered(count);
+        let arena = Bump::new();
+        let scratch = Bump::new();
+        let mut module = parse(&arena, &text);
+        let time = cost("fold", || {
+            _ = optimize(&mut module, &only(&[Pass::Fold]), &scratch);
+        });
+        assert_verifies(&module, "the folded C");
+        assert_eq!(module.to_string().matches("freeze.").count(), count);
+        time
+    });
 }
 
 #[test]

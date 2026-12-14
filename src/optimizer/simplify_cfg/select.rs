@@ -299,7 +299,6 @@ mod tests {
             verify_module,
         },
         test_support::processor_time::{
-            assert_cost_ratio,
             assert_linear_cost,
             cost,
         },
@@ -308,9 +307,9 @@ mod tests {
     #[test]
     fn ineligible_call_arms_use_bounded_time_and_scratch() {
         use std::fmt::Write as _;
-        // Fail at the small size before a quadratic implementation can retain
-        // gigabytes at the full review workload.
-        for (count, calls) in [(1000, true), (10_000, true), (1000, false), (10_000, false)] {
+        // The processor time of `count` triangles, which must retain under
+        // 1 KiB of analysis each.
+        let triangles = |count: usize, calls: bool| {
             let mut text = "function @sink() external\nfunction @f(i1) external {\nblock0(v0: \
                             i1):\n"
                 .to_owned();
@@ -339,38 +338,29 @@ mod tests {
                 .body
                 .as_ref()
                 .unwrap();
-            let triangles = || {
-                let scratch = Bump::new();
-                let mut draft = Draft::lift(body, &scratch);
-                let before = scratch.used();
-                let mut report = OptimizationReport::new(None);
-                let time = cost("call triangles", || {
-                    assert!(!run(&mut draft, &mut report));
-                });
-                assert!(
-                    scratch.high_water() - before < count * 1024,
-                    "{count} call triangles retained {} analysis bytes",
-                    scratch.high_water() - before
-                );
-                eprintln!(
-                    "{count} triangles (calls={calls}): {} analysis bytes",
-                    scratch.high_water() - before
-                );
-                time
-            };
-            // The time of the larger size against parsing its text, which
-            // grows with the text alone; the smaller size is too quick to
-            // time.
-            if count < 10_000 {
-                _ = triangles();
-            } else {
-                assert_cost_ratio(
-                    format_args!("{count} call triangles"),
-                    5.0,
-                    || cost("parsing", || drop(parse_module(&arena, &text).unwrap())),
-                    triangles,
-                );
-            }
+            let scratch = Bump::new();
+            let mut draft = Draft::lift(body, &scratch);
+            let before = scratch.used();
+            let mut report = OptimizationReport::new(None);
+            let time = cost("call triangles", || {
+                assert!(!run(&mut draft, &mut report));
+            });
+            assert!(
+                scratch.high_water() - before < count * 1024,
+                "{count} call triangles retained {} analysis bytes",
+                scratch.high_water() - before
+            );
+            time
+        };
+        for calls in [true, false] {
+            // Fail at the small size before a quadratic implementation can
+            // retain gigabytes at the full review workload.
+            _ = triangles(1000, calls);
+            assert_linear_cost(
+                format_args!("call triangles (calls={calls})"),
+                40_000,
+                |count| triangles(count, calls),
+            );
         }
     }
 
