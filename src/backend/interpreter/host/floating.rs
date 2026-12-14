@@ -6,8 +6,9 @@
 //! finite: the integer part is a big integer, and the fraction `F / 2^shift`
 //! yields one digit per multiplication by ten. Rounding to the requested
 //! digits looks at the next digit and at whether anything nonzero remains,
-//! and rounds halfway cases to even, as glibc does in the default rounding
-//! mode. Hexadecimal output takes the digits straight from the
+//! and rounds in the program's rounding mode, as glibc does: halfway cases
+//! to even in the default mode, and up, down or toward zero in the others
+//! (`floating_environment.rs`). Hexadecimal output takes the digits straight from the
 //! representation: `double` and binary128 normalize to a leading `1` (or
 //! `0` for denormals), while glibc prints the x87 significand's top four
 //! bits as the leading digit (`0x8p-3` for 1.0).
@@ -170,14 +171,14 @@ pub(super) fn format(
         significant,
     } = scratch;
     match conversion.to_ascii_lowercase() {
-        | b'a' => hexadecimal(value, precision, alternate, upper, out),
+        | b'a' => hexadecimal(value, negative, precision, alternate, upper, out),
         | b'f' => {
             let mut expansion = Expansion::new(significand, exponent, integer);
-            fixed(&mut expansion, precision.unwrap_or(6), alternate, out);
+            fixed(&mut expansion, negative, precision.unwrap_or(6), alternate, out);
         },
         | b'e' => {
             let mut expansion = Expansion::new(significand, exponent, integer);
-            let power = expansion.significant(precision.unwrap_or(6) + 1, significant);
+            let power = expansion.significant(negative, precision.unwrap_or(6) + 1, significant);
             scientific(significant, power, alternate, upper, out);
         },
         | _ => {
@@ -186,7 +187,7 @@ pub(super) fn format(
             // unless `#` is given.
             let precision = precision.unwrap_or(6).max(1);
             let mut expansion = Expansion::new(significand, exponent, integer);
-            let power = expansion.significant(precision, significant);
+            let power = expansion.significant(negative, precision, significant);
             if !alternate {
                 let kept = significant.len()
                     - significant[1..]
@@ -248,6 +249,7 @@ fn positional(digits: &[u8], power: i64, alternate: bool, out: &mut ArenaVec<'_,
 /// rounded.
 fn fixed(
     expansion: &mut Expansion<'_, '_>,
+    negative: bool,
     precision: usize,
     alternate: bool,
     out: &mut ArenaVec<'_, u8>,
@@ -265,7 +267,7 @@ fn fixed(
     let next = expansion.next_fraction_digit();
     let rest = !expansion.fraction_is_zero();
     let last = out[out.len() - 1] - b'0';
-    if round_up(last, next, rest) && increment(&mut out[start..]) {
+    if round_up(negative, last, next, rest) && increment(&mut out[start..]) {
         out.insert(start, b'1');
     }
     if precision > 0 || alternate {
@@ -273,10 +275,23 @@ fn fixed(
     }
 }
 
-/// Whether a kept last digit `last` rounds up given the `next` digit and
-/// whether any nonzero digit follows it: to nearest, ties to even.
-const fn round_up(last: u8, next: u8, rest: bool) -> bool {
-    next > 5 || (next == 5 && (rest || last % 2 == 1))
+/// Whether a kept last digit `last` of a value that is `negative` rounds
+/// up given the `next` digit and whether any nonzero digit follows it.
+fn round_up(negative: bool, last: u8, next: u8, rest: bool) -> bool {
+    away(negative, next > 5 || (next == 5 && rest), next == 5 && !rest, next != 0 || rest, last)
+}
+
+/// Whether rounding a value that is `negative` takes its magnitude up, in
+/// the program's rounding mode, given whether the dropped part is `above`
+/// half a unit, exactly `half`, or `inexact` at all, and the kept `last`
+/// digit: glibc's `round_away`.
+fn away(negative: bool, above: bool, half: bool, inexact: bool, last: u8) -> bool {
+    match crate::backend::interpreter::floating_environment::current().map_or(0, |state| state.rounding) {
+        | 0 => above || (half && last % 2 == 1),
+        | 1 => negative && inexact,
+        | 2 => !negative && inexact,
+        | _ => false,
+    }
 }
 
 /// Adds one to the decimal digits, returning whether a carry left the top.
@@ -359,7 +374,7 @@ impl<'d, 'a> Expansion<'d, 'a> {
     /// Rounds the value to `count` significant digits, written to `kept`,
     /// and returns the decimal exponent of the first; zero has exponent
     /// zero.
-    fn significant(&mut self, count: usize, kept: &mut ArenaVec<'_, u8>) -> i64 {
+    fn significant(&mut self, negative: bool, count: usize, kept: &mut ArenaVec<'_, u8>) -> i64 {
         kept.clear();
         let integer = self.integer;
         let mut power = i64::try_from(integer.len()).expect("a few thousand digits") - 1;
@@ -393,7 +408,7 @@ impl<'d, 'a> Expansion<'d, 'a> {
             .is_some_and(|rest| rest.iter().any(|&digit| digit != b'0'))
             || !self.fraction_is_zero();
         let last = kept[count - 1] - b'0';
-        if round_up(last, next, rest) && increment(kept) {
+        if round_up(negative, last, next, rest) && increment(kept) {
             kept[0] = b'1';
             power += 1;
         }
@@ -513,6 +528,7 @@ impl Natural {
 /// The `a` conversion.
 fn hexadecimal(
     value: Floating,
+    negative: bool,
     precision: Option<usize>,
     alternate: bool,
     upper: bool,
@@ -584,7 +600,13 @@ fn hexadecimal(
         let rest = digits[shown + 1..fraction_digits]
             .iter()
             .any(|&digit| digit != 0);
-        let up = next > 8 || (next == 8 && (rest || last % 2 == 1));
+        let up = away(
+            negative,
+            next > 8 || (next == 8 && rest),
+            next == 8 && !rest,
+            next != 0 || rest,
+            u8::try_from(last % 2).unwrap_or(0),
+        );
         if up {
             let mut carry = true;
             for digit in digits[..shown].iter_mut().rev() {

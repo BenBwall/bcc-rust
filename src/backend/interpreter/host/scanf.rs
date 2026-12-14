@@ -773,6 +773,11 @@ impl DefaultHost<'_> {
         single: bool,
         memory: &Memory<'_>,
     ) -> Result<Option<u64>, Fault> {
+        // The conversion rounds to nearest and keeps no flags, where
+        // glibc's rounds in the program's mode.
+        crate::backend::interpreter::floating_environment::unmodelled(
+            "scanf's floating conversions",
+        )?;
         let negative =
             self.take(input, field, memory, |byte| byte == b'+' || byte == b'-')? == Some(b'-');
         let start = field.text.len();

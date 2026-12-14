@@ -151,6 +151,9 @@ pub(crate) fn float_binary(
         .to_bits()
     };
     debug_assert!(ty.is_float(), "{opcode} on {ty}");
+    if let Some(value) = super::floating_environment::binary(opcode, a, b) {
+        return value;
+    }
     match (a, b) {
         | (RuntimeValue::F32(a), RuntimeValue::F32(b)) => RuntimeValue::F32(apply32(a, b)),
         | (RuntimeValue::F64(a), RuntimeValue::F64(b)) => RuntimeValue::F64(apply64(a, b)),
@@ -298,6 +301,9 @@ pub(crate) fn float_compare(
 pub(crate) fn convert(opcode: Opcode, from: Type, to: Type, a: RuntimeValue) -> RuntimeValue {
     if a.is_poison() {
         return RuntimeValue::Poison;
+    }
+    if let Some(value) = super::floating_environment::convert(opcode, from, to, a) {
+        return value;
     }
     if let Some(value) = half_conversion(opcode, from, to, a) {
         return value;

@@ -1118,6 +1118,7 @@ impl<'m, 'ir, 'a> Machine<'m, 'ir, 'a> {
         }
         Ok(Self {
             module,
+            _environment: super::floating_environment::Session::start(module),
             limits,
             memory,
             frames: ArenaVec::new_in(arena),

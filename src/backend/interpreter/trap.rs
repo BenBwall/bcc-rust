@@ -308,6 +308,17 @@ pub(crate) enum Unsupported {
     /// binary types.
     /// C99: §7.6, p. 187; PDF p. 199.
     FloatingEnvironment(u8),
+    /// An operation the interpreter computes only to nearest, run while the
+    /// program's rounding mode is another (`floating_environment.rs`).
+    /// C99: §7.6.3, pp. 193-194; PDF pp. 205-206.
+    RoundingMode(&'static str),
+    /// The exception flags read after an operation whose flags the
+    /// interpreter does not model.
+    /// C99: §7.6.2, pp. 190-192; PDF pp. 202-204.
+    UnknownFlags(&'static str),
+    /// `feenableexcept`, `FE_NOMASK_ENV` or another request to trap on a
+    /// floating exception, which would raise `SIGFPE`.
+    FloatingTrap,
 }
 
 impl fmt::Display for Unsupported {
@@ -349,6 +360,21 @@ impl fmt::Display for Unsupported {
             | Self::DecimalRounding =>
                 "a decimal floating operation in a rounding mode libgcc does not define \
                  (__dfp_set_round takes 0 to 4)",
+            | Self::RoundingMode(operation) =>
+                return write!(
+                    f,
+                    "{operation} in a rounding mode other than to nearest, which the \
+                     interpreter computes only to nearest; compile it with -o instead"
+                ),
+            | Self::UnknownFlags(operation) =>
+                return write!(
+                    f,
+                    "the floating exception flags after {operation}, whose flags the \
+                     interpreter does not model; compile it with -o instead"
+                ),
+            | Self::FloatingTrap =>
+                "a floating exception that traps (feenableexcept), which raises SIGFPE; compile \
+                 it with -o instead",
             | Self::FloatingEnvironment(index) =>
                 return write!(
                     f,

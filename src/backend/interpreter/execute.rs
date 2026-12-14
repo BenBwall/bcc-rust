@@ -72,7 +72,10 @@ impl Machine<'_, '_, '_> {
                         return Ok(None);
                     },
                     | _ if opcode.is_int_binary() => int_binary(opcode, ty, flags, a, b)?,
-                    | _ => float_binary(opcode, ty, a, b),
+                    | _ => {
+                        super::floating_environment::check_type(ty)?;
+                        float_binary(opcode, ty, a, b)
+                    },
                 }
             },
             | InstData::Atomic {
@@ -263,7 +266,11 @@ impl Machine<'_, '_, '_> {
                             RuntimeValue::Ptr(self.memory.pointer_from_address(truncate_u64(bits))),
                         | _ => RuntimeValue::Poison,
                     },
-                    | _ => convert(opcode, body.value_type(arg), ty, value),
+                    | _ => {
+                        let from = body.value_type(arg);
+                        super::floating_environment::check_conversion(opcode, from, ty)?;
+                        convert(opcode, from, ty, value)
+                    },
                 }
             },
             | InstData::IntCompare {
@@ -271,14 +278,20 @@ impl Machine<'_, '_, '_> {
                 ty,
                 args: [a, b],
             } => int_compare(cond, ty, self.value(a), self.value(b)),
-            // A signaling comparison computes the same result; the
-            // interpreter keeps no exception flags.
+            // A signaling comparison computes the same result, and raises
+            // "invalid" for a quiet NaN too where the program keeps its
+            // environment.
             | InstData::FloatCompare {
                 cond,
                 ty,
+                flags,
                 args: [a, b],
-                ..
-            } => float_compare(cond, ty, self.value(a), self.value(b)),
+            } => {
+                let (a, b) = (self.value(a), self.value(b));
+                super::floating_environment::check_type(ty)?;
+                super::floating_environment::compare(flags.contains(InstFlags::SIGNALING), a, b);
+                float_compare(cond, ty, a, b)
+            },
             | InstData::Select {
                 args: [cond, a, b], ..
             } => match self.value(cond) {

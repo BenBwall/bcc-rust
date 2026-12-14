@@ -119,10 +119,11 @@ mod tests {
     /// define, as libgcc does, but refuses by name an operation that would
     /// round in it, where libgcc reads past its tables; a conversion that
     /// cannot round (`int` to `_Decimal64`, `long` to `_Decimal128`, a
-    /// wider decimal format) still runs, since libgcc's takes no mode; it
-    /// refuses the
-    /// binary floating environment's functions, and C23's
-    /// `fe_dec_setround`, which glibc lacks, by name too.
+    /// wider decimal format) still runs, since libgcc's takes no mode. The
+    /// binary floating environment is a separate one, which the
+    /// interpreter keeps beside the decimal one: a program may change
+    /// both. C23's `fe_dec_setround`, which glibc lacks, is refused by
+    /// name.
     #[test]
     fn interpreter_refuses_environments_it_does_not_model() {
         if !linux_x86_64() {
@@ -150,13 +151,22 @@ mod tests {
                 "a decimal floating operation in a rounding mode libgcc does not define",
             ),
             (
-                "return fesetround(FE_UPWARD);",
-                "fesetround, of the floating-point environment, which the interpreter does not \
-                 model",
+                "return fesetround(FE_UPWARD) == 0 && fegetround() == FE_UPWARD ? 3 : 4;",
+                "",
             ),
             (
-                "return fetestexcept(FE_INEXACT);",
-                "fetestexcept, of the floating-point environment",
+                "volatile double x = 1.0; feclearexcept(FE_ALL_EXCEPT); x = x / 3.0; return \
+                 fetestexcept(FE_INEXACT) ? 3 : 4;",
+                "",
+            ),
+            // Both environments at once: libgcc's decimal mode rounds the
+            // decimal quotient down, the binary mode the binary one up.
+            (
+                "__dfp_set_round(3); fesetround(FE_UPWARD); volatile _Decimal64 a = 1.DD; a = a \
+                 / 3.DD; volatile double b = 1.0; b = b / 3.0; return __dfp_get_round() == 3 && \
+                 fegetround() == FE_UPWARD && a < 0.3333333333333334DD && b > \
+                 0x1.5555555555555p-2 ? 3 : 4;",
+                "",
             ),
             (
                 "return fe_dec_setround(1);",

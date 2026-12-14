@@ -56,6 +56,14 @@ pub(super) fn call(
         return Some(log_gamma(call, memory, precision, reentrant));
     }
     let (operation, precision) = lookup(call.name, long_double)?;
+    // The x87 functions compute glibc's algorithms on the x87 model, to
+    // nearest, and keep no flags (`floating_environment.rs`).
+    if precision == Type::F80
+        && let Err(fault) =
+            crate::backend::interpreter::floating_environment::unmodelled("a long double math function")
+    {
+        return Some(Err(fault));
+    }
     if operation == Operation::Lgamma {
         return Some(
             super::check_signature(call, long_width, long_double)
@@ -848,7 +856,12 @@ pub(super) mod native {
             $(pub(in crate::backend::interpreter::host) fn $name($($arg: $ty),*) -> $result {
                 // SAFETY: Scalars have their declared C types; any output
                 // reference names writable Rust storage, never guest memory.
-                unsafe { ffi::$name($($arg),*) }
+                // The call runs in the program's floating environment,
+                // where the interpreter keeps one, so glibc rounds in its
+                // mode and the flags it raises are the program's.
+                crate::backend::interpreter::floating_environment::on_program(|| unsafe {
+                    ffi::$name($($arg),*)
+                })
             })*
         };
     }
