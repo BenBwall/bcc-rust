@@ -126,6 +126,61 @@ block0:
         result
     }
 
+    /// A program that sets the upward mode and then traps.
+    const TRAPS_UPWARD: &str = "function @fesetround(i32) -> i32 external
+
+function @upward() -> i32 external {
+block0:
+    v0 = iconst.i32 2048
+    v1 = call @fesetround(v0)
+    trap
+    unreachable
+}
+";
+
+    /// This thread's MXCSR without its flags and its x87 control word.
+    #[cfg(target_arch = "x86_64")]
+    fn host_registers() -> (u32, u16) {
+        let mut csr = 0_u32;
+        let mut word = 0_u16;
+        // SAFETY: Only the named locals.
+        unsafe {
+            core::arch::asm!(
+                "stmxcsr dword ptr [{csr}]",
+                "fnstcw word ptr [{word}]",
+                csr = in(reg) &raw mut csr,
+                word = in(reg) &raw mut word,
+                options(nostack, preserves_flags),
+            );
+        }
+        (csr & !0x3F, word)
+    }
+
+    /// The program's mode lives only inside the interpreter's `asm!`
+    /// blocks, which restore the host's registers before any other code
+    /// runs, so a program that traps while running upward leaves this
+    /// thread's environment as it was, and a later program computes to
+    /// nearest.
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn a_trap_in_another_mode_leaves_the_host_environment() {
+        let before = host_registers();
+        let run = crate::backend::interpreter::run_text(TRAPS_UPWARD, "upward");
+        assert!(run.result.is_err(), "{:?}", run.result);
+        assert_eq!(host_registers(), before);
+        let third = format!(
+            "{:?}",
+            crate::backend::interpreter::run_text(THIRD, "third").result
+        );
+        let nearest = crate::test_support::on_compilation_stack(|| {
+            format!(
+                "{:?}",
+                crate::backend::interpreter::run_text(THIRD, "third").result
+            )
+        });
+        assert_eq!(third, nearest);
+    }
+
     #[cfg(target_arch = "x86_64")]
     #[test]
     fn a_compilation_ignores_the_callers_rounding_mode() {

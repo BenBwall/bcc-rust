@@ -19,7 +19,11 @@ after clearing the flags:
 - contexts: a constant expression in a function body (`1.0 / 3.0`),
   variable operands (read from `volatile` objects), one of each, and the
   initializer of a `static` object, which is evaluated during translation
-  in the default mode and raises nothing.
+  in the default mode and raises nothing; with `--extended`, also
+  constant-looking operations in contexts evaluated at run time: an array
+  bound (alone, which makes the array variable length, or beside a
+  `volatile` operand), a subscript, a condition, a `return` and an
+  argument.
 
 The environment is made accessible by `#pragma STDC FENV_ACCESS ON` at the
 top of the file (`--access pragma`) or by `-frounding-math` (`--access
@@ -154,7 +158,8 @@ class Values:
 class Program:
     """One generated program: its cases and their source."""
 
-    def __init__(self, seed, cases, access):
+    def __init__(self, seed, cases, access, extended=False):
+        self.extended = extended
         self.rng = random.Random(seed)
         self.values = Values(self.rng)
         self.access = access
@@ -229,10 +234,48 @@ class Program:
 
     def case(self):
         rng = self.rng
-        kind = rng.choice(["arith", "arith", "arith", "compound", "convert", "convert",
-                           "to_int", "from_int", "function", "fma", "lrint", "compare"])
+        kinds = ["arith", "arith", "arith", "compound", "convert", "convert",
+                 "to_int", "from_int", "function", "fma", "lrint", "compare"]
+        if self.extended:
+            kinds += ["runtime", "runtime", "runtime"]
+        kind = rng.choice(kinds)
         context = rng.choice(CONTEXTS)
         getattr(self, kind)(context)
+
+    # Small positive operands whose quotients and differences stay small,
+    # with inexact ones among them, for the run-time contexts.
+    SMALL = ["1.0", "0.1", "3.0", "(1.0 - 0x1p-54)", "0.5", "7.0", "(2.0 / 3.0)", "0x1.8p-1"]
+
+    def runtime(self, context):
+        """An inexact-or-exact `double` operation in a context evaluated at
+        run time though it looks constant: an array bound (alone, which
+        makes the array variable length, or beside a volatile operand), a
+        subscript, a condition, a `return` and an argument."""
+        rng = self.rng
+        op = rng.choice("+-*/")
+        expression = f"{rng.choice(self.SMALL)} {op} {rng.choice(self.SMALL)}"
+        shape = rng.choice(["bound", "variable-bound", "subscript", "condition", "return",
+                            "argument"])
+        index = self.index
+        if shape in ("bound", "variable-bound"):
+            if "g_one" not in "".join(self.globals):
+                self.globals.append("static volatile int g_one = 1;")
+            extra = "g_one + " if shape == "variable-bound" else ""
+            self.emit("long", "variable",
+                      f"(long) sizeof (char[{extra}(int) ({expression}) + 80])")
+        elif shape == "subscript":
+            self.globals.append(f"static const int table{index}[160] = {{ "
+                                + ", ".join(str(i * 7) for i in range(160)) + " };")
+            self.emit("int", "variable", f"table{index}[(int) ({expression}) + 80]")
+        elif shape == "condition":
+            threshold = rng.choice(["0.0", "1.0", "0.3333333333333333", "2.0", "0.7"])
+            self.emit("int", "variable", f"({expression}) > {threshold} ? 1 : 2")
+        elif shape == "return":
+            self.functions.append(f"static double value{index}(void) {{ return {expression}; }}")
+            self.emit("double", "variable", f"value{index}()")
+        else:
+            self.functions.append(f"static double identity{index}(double x) {{ return x; }}")
+            self.emit("double", "variable", f"identity{index}({expression})")
 
     def arith(self, context):
         type_ = self.rng.choice(FLOATS)
@@ -360,7 +403,7 @@ def build_and_run(bcc, source_path, workdir, name, command):
 
 def compare_program(args, seed, access, identity):
     workdir = Path(args.output)
-    program = Program(seed, args.cases, access)
+    program = Program(seed, args.cases, access, args.extended)
     source = program.source()
     path = workdir / f"r{seed}-{access}.c"
     path.write_text(source)
@@ -438,6 +481,9 @@ def main():
     parser.add_argument("--identities", default="clang,gcc")
     parser.add_argument("--arms", default=",".join(ARMS))
     parser.add_argument("--references", default=",".join(REFERENCES))
+    parser.add_argument("--extended", action="store_true",
+                        help="add the run-time contexts: array bounds, subscripts, conditions, "
+                             "returns and arguments")
     args = parser.parse_args()
     args.arms = [arm for arm in args.arms.split(",") if arm]
     args.references = [name for name in args.references.split(",") if name]

@@ -602,4 +602,258 @@ int main(void) {
             String::from_utf8_lossy(&output.stderr)
         );
     }
+
+    /// Whether every arm printed `expected`, the interpreter included.
+    fn assert_every_arm(flags: &[&str], source: &str, expected: &str) {
+        for (what, printed) in run_arms(flags, source) {
+            assert_eq!(printed, expected, "{what}");
+        }
+    }
+
+    /// An array bound in a function is evaluated at execution time: where
+    /// the environment is accessible an inexact operation in it keeps no
+    /// folded value, so the array has variable length and the bound rounds
+    /// in the mode the program set and raises "inexact", as in GCC and
+    /// Clang. A run-time bound with a volatile operand, one that would be
+    /// a constant to nearest, a `sizeof` of such a type, a pointer to one,
+    /// and the other run-time contexts: subscripts, returns, aggregate
+    /// initializers, compound literals, arguments, conditions, `switch`,
+    /// bit-field stores and statement expressions.
+    const CONTEXTS: &str = r#"#include <fenv.h>
+#include <stdio.h>
+#include <string.h>
+#pragma STDC FENV_ACCESS ON
+static volatile int n = 1;
+#define T (1.0 - 0x1p-54)
+static int below(double x) { return x < 1.0; }
+static double third(void) { return 1.0 / 3.0; }
+static void parameter(int m, int a[m + (int) T][2]) {
+    printf("parameter %zu ", sizeof a[0] / sizeof a[0][0]);
+}
+struct field { unsigned b : 3; };
+#define FLAGS() (printf("%x\n", fetestexcept(FE_ALL_EXCEPT)), feclearexcept(FE_ALL_EXCEPT))
+static unsigned long long bits(double d) { unsigned long long u; memcpy(&u, &d, 8); return u; }
+int main(void) {
+    fesetround(FE_DOWNWARD);
+    feclearexcept(FE_ALL_EXCEPT);
+    { int a[n + (int) T]; printf("vla %zu ", sizeof a / sizeof *a); FLAGS(); }
+    { int a[(int) T + 1]; printf("bound %zu ", sizeof a / sizeof *a); FLAGS(); }
+    { printf("sizeof %zu ", sizeof (int[n + (int) T])); FLAGS(); }
+    { int (*p)[n + (int) T] = 0; printf("pointer %zu ", sizeof *p / sizeof **p); FLAGS(); }
+    { int b[4][2]; parameter(1, b); FLAGS(); }
+    { int a[3] = { 10, 20, 30 }; printf("subscript %d ", a[(int) (2.0 * T)]); FLAGS(); }
+    { printf("return %llx ", bits(third())); FLAGS(); }
+    { double a[2] = { 1.0 / 3.0, T }; printf("aggregate %llx ", bits(a[0])); FLAGS(); }
+    { double *c = (double[]) { 1.0 / 3.0 }; printf("literal %llx ", bits(*c)); FLAGS(); }
+    { printf("argument %d ", below(T)); FLAGS(); }
+    { printf("conditional %d ", T < 1.0 ? 1 : 0); FLAGS(); }
+    { int k = 0; if (1.0 / 3.0 > 0.33) k = 1; printf("if %d ", k); FLAGS(); }
+    { int k = 0; while (T < 1.0 && k < 1) k++; printf("while %d ", k); FLAGS(); }
+    { int k; switch ((int) (3.0 * T)) { case 2: k = 2; break; default: k = 9; } printf("switch %d ", k); FLAGS(); }
+    { struct field f; f.b = (int) (4.0 * T); printf("bit-field %u ", f.b); FLAGS(); }
+    { double e = ({ 1.0 / 3.0; }); printf("statement %llx ", bits(e)); FLAGS(); }
+    { printf("generic %d ", _Generic(1.0 / 3.0, double: 1, default: 0)); FLAGS(); }
+    return 0;
+}
+"#;
+
+    #[test]
+    fn run_time_contexts_compute_in_the_programs_mode() {
+        if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            return;
+        }
+        let expected = "vla 1 20\nbound 1 20\nsizeof 4 20\npointer 1 20\nparameter 2 \
+                        20\nsubscript 20 20\nreturn 3fd5555555555555 20\naggregate \
+                        3fd5555555555555 20\nliteral 3fd5555555555555 20\nargument 1 \
+                        20\nconditional 1 20\nif 1 20\nwhile 1 20\nswitch 2 20\nbit-field 3 \
+                        20\nstatement 3fd5555555555555 20\ngeneric 1 0\n";
+        for identity in ["--compiler-identity=clang", "--compiler-identity=gcc"] {
+            assert_every_arm(&[identity], CONTEXTS, expected);
+        }
+        // A static object may not have a variable length type.
+        let output = bcc(
+            &["--emit=ir"],
+            "#pragma STDC FENV_ACCESS ON\nint f(void) { static int s[(int) (1.0 - 0x1p-54) + 1]; \
+             return sizeof s; }\n",
+        );
+        assert!(!output.status.success());
+    }
+
+    /// A signal handler starts in the initial environment and its return
+    /// gives the interrupted code its own back, as Linux saves the FPU
+    /// state in the signal frame; a `longjmp` out of a handler keeps the
+    /// handler's environment.
+    const SIGNALS: &str = r#"#include <fenv.h>
+#include <setjmp.h>
+#include <signal.h>
+#include <stdio.h>
+#pragma STDC FENV_ACCESS ON
+static volatile sig_atomic_t mode, flags;
+static jmp_buf out;
+static void handle(int signal) {
+    (void) signal;
+    mode = fegetround();
+    flags = fetestexcept(FE_ALL_EXCEPT);
+    fesetround(FE_DOWNWARD);
+    feraiseexcept(FE_INVALID);
+}
+static void leave(int signal) {
+    (void) signal;
+    fesetround(FE_TOWARDZERO);
+    longjmp(out, 1);
+}
+int main(void) {
+    signal(SIGINT, handle);
+    fesetround(FE_UPWARD);
+    feclearexcept(FE_ALL_EXCEPT);
+    feraiseexcept(FE_DIVBYZERO);
+    raise(SIGINT);
+    printf("%x %x %x %x\n", mode, flags, fegetround(), fetestexcept(FE_ALL_EXCEPT));
+    signal(SIGTERM, leave);
+    if (!setjmp(out))
+        raise(SIGTERM);
+    printf("%x\n", fegetround());
+    return 0;
+}
+"#;
+
+    #[test]
+    fn a_signal_handler_has_its_own_environment() {
+        if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            return;
+        }
+        assert_every_arm(&[], SIGNALS, "0 0 800 4\nc00\n");
+    }
+
+    /// `FLT_ROUNDS` follows the mode under the Clang identity, through
+    /// `__builtin_flt_rounds`; GCC's is the constant 1.
+    const ROUNDS: &str = r#"#include <fenv.h>
+#include <float.h>
+#include <stdio.h>
+#pragma STDC FENV_ACCESS ON
+int main(void) {
+    static const int modes[] = { FE_TONEAREST, FE_UPWARD, FE_DOWNWARD, FE_TOWARDZERO };
+    for (int i = 0; i < 4; i++) {
+        fesetround(modes[i]);
+        printf("%d ", FLT_ROUNDS);
+    }
+    fesetround(FE_TONEAREST);
+    puts("");
+    return 0;
+}
+"#;
+
+    #[test]
+    fn flt_rounds_follows_the_mode_as_each_compiler_defines_it() {
+        if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            return;
+        }
+        assert_every_arm(&["--compiler-identity=clang"], ROUNDS, "1 2 3 0 \n");
+        assert_every_arm(&["--compiler-identity=gcc"], ROUNDS, "1 1 1 1 \n");
+        // GCC has no `__builtin_flt_rounds`.
+        let output = bcc(
+            &["--compiler-identity=gcc", "--emit=ir"],
+            "int f(void) { return __builtin_flt_rounds(); }\n",
+        );
+        assert!(
+            !String::from_utf8_lossy(&output.stdout).contains("get_rounding"),
+            "{}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        // WebAssembly has the default mode only.
+        let text = stdout(
+            &["--target=wasm32-unknown-wasip1", "--emit=asm"],
+            "int f(void) { return __builtin_flt_rounds(); }\n",
+        );
+        assert!(text.contains("i32.const 1"), "{text}");
+    }
+
+    /// glibc's `printf` raises "invalid" for a signaling NaN it formats.
+    const SIGNALING_PRINT: &str = r#"#include <fenv.h>
+#include <stdio.h>
+#pragma STDC FENV_ACCESS ON
+static volatile union { unsigned long long bits; double d; } s = { .bits = 0x7ff0000000000001ULL };
+int main(void) {
+    feclearexcept(FE_ALL_EXCEPT);
+    printf("%a\n", s.d);
+    printf("%x\n", fetestexcept(FE_ALL_EXCEPT));
+    return 0;
+}
+"#;
+
+    #[test]
+    fn printing_a_signaling_nan_raises_invalid() {
+        if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            return;
+        }
+        assert_every_arm(&[], SIGNALING_PRINT, "nan\n1\n");
+    }
+
+    /// Every spelling of a `long double` math function, the reentrant and
+    /// `_Float64x` ones included, stops the interpreter by name in a mode
+    /// other than to nearest, where the compiled arms give glibc's result.
+    #[test]
+    fn long_double_math_under_any_name_is_refused_in_another_mode() {
+        if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            return;
+        }
+        for call in [
+            "int s; x = lgammal_r(x, &s);",
+            "x = lgammal(x);",
+            "x = expf64x(x);",
+            "x = __builtin_sinl(x);",
+        ] {
+            let source = format!(
+                "#define _GNU_SOURCE\n#include <fenv.h>\n#include <math.h>\n#pragma STDC \
+                 FENV_ACCESS ON\nint main(void) {{ volatile long double x = -0.5L; \
+                 fesetround(FE_DOWNWARD); {call} return 0; }}\n"
+            );
+            let output = bcc(&["--interpret"], &source);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(70), "{call}: {stderr}");
+            assert!(
+                stderr.contains("a long double math function in a rounding mode other than"),
+                "{call}: {stderr}"
+            );
+        }
+    }
+
+    /// clang-cl's `/fp:` options: the last model decides, `/fp:fast` gives
+    /// an earlier `/fp:strict`'s rounding math up and `/fp:precise` keeps
+    /// it, as clang-cl 23 does.
+    #[test]
+    fn clang_cl_fp_models_take_the_last() {
+        let directory =
+            std::env::temp_dir().join(format!("rounding-math-cl-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("third.c");
+        std::fs::write(&path, "double third(void) { return 1.0 / 3.0; }\n").unwrap();
+        for (options, divides) in [
+            ("/fp:strict", true),
+            ("/fp:strict /fp:fast", false),
+            ("/fp:strict /fp:precise", true),
+            ("/fp:fast /fp:strict", true),
+            ("/fp:strict /fp:except-", true),
+            ("/fp:except", false),
+        ] {
+            let listing = directory.join("third.asm");
+            drop(std::fs::remove_file(&listing));
+            let output = Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
+                .arg("--clang-cl-mode")
+                .args(options.split(' '))
+                .args(["/c", "/FA", "/Fothird.obj"])
+                .arg(&path)
+                .current_dir(&directory)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{options}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let text = std::fs::read_to_string(&listing).unwrap();
+            assert_eq!(text.contains("divsd"), divides, "{options}: {text}");
+        }
+        drop(std::fs::remove_dir_all(&directory));
+    }
 }

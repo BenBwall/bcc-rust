@@ -36,6 +36,13 @@ class GeneratorTests(unittest.TestCase):
                      "__builtin_nan", "__builtin_inf"):
             self.assertIn(text, source)
 
+    def test_extended_programs_add_the_run_time_contexts(self):
+        source = "".join(harness.Program(seed, 200, "pragma", True).source() for seed in (1, 2))
+        for text in ("sizeof (char[g_one + ", "sizeof (char[(int)", "table", " ? 1 : 2",
+                     "return (", "identity"):
+            self.assertIn(text, source)
+        self.assertNotIn("g_one", harness.Program(1, 200, "pragma").source())
+
     def test_each_case_runs_in_all_four_modes(self):
         source = harness.Program(5, 10, "pragma").source()
         for mode in harness.MODES:
