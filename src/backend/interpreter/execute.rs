@@ -39,6 +39,10 @@ use crate::{
 impl Machine<'_, '_, '_> {
     /// Executes `inst`, the executing frame's current instruction, and says
     /// whether the program ended.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "One dispatch over every instruction form; each arm is short."
+    )]
     pub(super) fn execute(
         &mut self,
         inst: Inst,
@@ -72,7 +76,8 @@ impl Machine<'_, '_, '_> {
                         return Ok(None);
                     },
                     | _ if opcode.is_int_binary() => int_binary(opcode, ty, flags, a, b)?,
-                    | _ => float_binary(opcode, ty, a, b),
+                    | _ => super::floating_environment::check_type(ty)
+                        .map(|()| float_binary(opcode, ty, a, b))?,
                 }
             },
             | InstData::Atomic {
@@ -237,9 +242,12 @@ impl Machine<'_, '_, '_> {
                         let frame = self.frame();
                         let handler = (frame.host_caller
                             == Some(super::machine::HostCaller::Signal))
-                        .then_some(frame.signal_mask);
+                        .then_some((frame.signal_mask, frame.signal_environment));
                         return match (self.apply_return(value)?, handler) {
-                            | (None, Some(mask)) => self.signal_handler_returned(mask, host),
+                            | (None, Some((mask, environment))) => {
+                                super::floating_environment::leave_signal_handler(environment);
+                                self.signal_handler_returned(mask, host)
+                            },
                             | (ended, _) => Ok(ended),
                         };
                     },
@@ -263,7 +271,12 @@ impl Machine<'_, '_, '_> {
                             RuntimeValue::Ptr(self.memory.pointer_from_address(truncate_u64(bits))),
                         | _ => RuntimeValue::Poison,
                     },
-                    | _ => convert(opcode, body.value_type(arg), ty, value),
+                    | _ => super::floating_environment::check_conversion(
+                        opcode,
+                        body.value_type(arg),
+                        ty,
+                    )
+                    .map(|()| convert(opcode, body.value_type(arg), ty, value))?,
                 }
             },
             | InstData::IntCompare {
@@ -271,14 +284,20 @@ impl Machine<'_, '_, '_> {
                 ty,
                 args: [a, b],
             } => int_compare(cond, ty, self.value(a), self.value(b)),
-            // A signaling comparison computes the same result; the
-            // interpreter keeps no exception flags.
+            // A signaling comparison computes the same result, and raises
+            // "invalid" for a quiet NaN too where the program keeps its
+            // environment.
             | InstData::FloatCompare {
                 cond,
                 ty,
+                flags,
                 args: [a, b],
-                ..
-            } => float_compare(cond, ty, self.value(a), self.value(b)),
+            } => super::floating_environment::compare(
+                flags.contains(InstFlags::SIGNALING),
+                ty,
+                [self.value(a), self.value(b)],
+                |a, b| float_compare(cond, ty, a, b),
+            )?,
             | InstData::Select {
                 args: [cond, a, b], ..
             } => match self.value(cond) {
@@ -348,6 +367,14 @@ impl Machine<'_, '_, '_> {
             } => return Ok(Some(Termination::Aborted)),
             // A counter that increases with every read, as the time-stamp
             // counter does; its values say nothing about real time.
+            // The program's rounding mode, as `FLT_ROUNDS` gives it.
+            | InstData::Nullary {
+                opcode: Opcode::GetRounding,
+                ..
+            } => RuntimeValue::int(
+                Type::I32,
+                u128::from(super::floating_environment::flt_rounds()),
+            ),
             | InstData::Nullary {
                 opcode: Opcode::ReadTimestamp,
                 ..
@@ -558,9 +585,12 @@ impl Machine<'_, '_, '_> {
                 let value = value.map(|value| self.value(value));
                 let frame = self.frame();
                 let handler = (frame.host_caller == Some(super::machine::HostCaller::Signal))
-                    .then_some(frame.signal_mask);
+                    .then_some((frame.signal_mask, frame.signal_environment));
                 return match (self.return_from(value)?, handler) {
-                    | (None, Some(mask)) => self.signal_handler_returned(mask, host),
+                    | (None, Some((mask, environment))) => {
+                        super::floating_environment::leave_signal_handler(environment);
+                        self.signal_handler_returned(mask, host)
+                    },
                     | (ended, _) => Ok(ended),
                 };
             },

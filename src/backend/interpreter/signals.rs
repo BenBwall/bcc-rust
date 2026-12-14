@@ -13,8 +13,14 @@
 //! native recursion, as deep as the frame limit allows. When a handler's
 //! frame returns, the signal mask of its entry is restored and whatever
 //! that unblocks is delivered ([`Machine::signal_handler_returned`]);
-//! execution then continues after the `raise`. A handler may instead leave
-//! by `longjmp` to a frame below it, which discards its frame as any
+//! execution then continues after the `raise`. A handler starts in the
+//! initial floating environment, to nearest with no flag, and its return
+//! gives the interrupted code its own environment back, as Linux saves the
+//! FPU state in the signal frame and `sigreturn` restores it; a `longjmp`
+//! out of a handler keeps the handler's environment, as it does on Linux
+//! (and as C17 §7.13.2.1 leaves it). libgcc's decimal environment is a
+//! variable of the program's, which no signal saves. A handler may instead
+//! leave by `longjmp` to a frame below it, which discards its frame as any
 //! other.
 //!
 //! `abort` raises `SIGABRT` and ends the program when that returns: a call
@@ -209,10 +215,12 @@ impl Machine<'_, '_, '_> {
         }
         self.check_arguments(signature)?;
         self.push_frame(func, None, Some(HostCaller::Signal))?;
-        self.frames
-            .last_mut()
-            .expect("the handler's frame")
-            .signal_mask = mask;
+        let frame = self.frames.last_mut().expect("the handler's frame");
+        frame.signal_mask = mask;
+        // Linux saves the interrupted floating state in the signal frame
+        // and starts the handler in the initial one; `sigreturn` restores
+        // the saved state, and a `longjmp` out of the handler does not.
+        frame.signal_environment = super::floating_environment::enter_signal_handler();
         Ok(())
     }
 }

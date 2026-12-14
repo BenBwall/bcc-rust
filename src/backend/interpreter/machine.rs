@@ -63,46 +63,50 @@ use crate::{
 /// One activation of a defined function on the call stack.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Frame {
-    pub(super) func:            FuncId,
-    pub(super) block:           Block,
+    pub(super) func:               FuncId,
+    pub(super) block:              Block,
     /// The position in `block` of the next instruction to execute.
-    pub(super) next:            usize,
+    pub(super) next:               usize,
     /// Where this frame's values start in the value stack.
-    pub(super) values:          usize,
+    pub(super) values:             usize,
     /// Where this frame's slot objects start in the slot stack.
-    pub(super) slots:           usize,
-    pub(super) dynamic_slots:   usize,
+    pub(super) slots:              usize,
+    pub(super) dynamic_slots:      usize,
     /// Where this frame's variadic arguments start, and how many there are.
-    pub(super) varargs:         usize,
-    pub(super) varargs_len:     usize,
+    pub(super) varargs:            usize,
+    pub(super) varargs_len:        usize,
     /// Lazily prepared incoming argument areas, owned by this frame.
-    pub(super) va_backing:      Option<super::varargs::VaBacking>,
+    pub(super) va_backing:         Option<super::varargs::VaBacking>,
     /// The frame's `apply_args` block: made on the first use, or the copy
     /// of the block `apply` entered the frame with.
-    pub(super) apply_args:      Option<Pointer>,
+    pub(super) apply_args:         Option<Pointer>,
     /// In a frame `apply` pushed: the caller's result block, which the
     /// frame's return fills.
-    pub(super) apply_result:    Option<Pointer>,
+    pub(super) apply_result:       Option<Pointer>,
     /// A number no other activation shares, so a `va_list` cursor can tell
     /// whether its frame is still the one that made it.
-    pub(super) activation:      u64,
+    pub(super) activation:         u64,
     /// Where the frame begins: above every object its callers allocated and
     /// below its own slots.
-    pub(super) start:           u64,
+    pub(super) start:              u64,
     /// The value in the caller that receives this call's result.
-    pub(super) caller_value:    Option<Value>,
+    pub(super) caller_value:       Option<Value>,
     /// Who entered the frame, when no call instruction of the frame below
     /// did.
-    pub(super) host_caller:     Option<HostCaller>,
+    pub(super) host_caller:        Option<HostCaller>,
     /// Caller destination and private callee area for a register result.
-    pub(super) register_result: Option<(RuntimeValue, Pointer)>,
+    pub(super) register_result:    Option<(RuntimeValue, Pointer)>,
     /// In a signal handler's frame ([`HostCaller::Signal`]): the signal
     /// mask its return restores.
-    pub(super) signal_mask:     u64,
+    pub(super) signal_mask:        u64,
+    /// In a signal handler's frame: the floating environment of the
+    /// interrupted code, which the kernel saved in the signal frame and its
+    /// return restores (`floating_environment.rs`).
+    pub(super) signal_environment: Option<super::floating_environment::State>,
     /// The frame's `abort` call raised `SIGABRT` and runs again when the
     /// handlers above the frame have returned, to end the program
     /// (`signals.rs`).
-    pub(super) abort_raised:    bool,
+    pub(super) abort_raised:       bool,
 }
 
 /// The places outside the program that call its functions: the startup code
@@ -547,6 +551,7 @@ impl<'m, 'ir> Machine<'m, 'ir, '_> {
         frame.values = caller.values;
         frame.varargs = caller.varargs;
         frame.signal_mask = caller.signal_mask;
+        frame.signal_environment = caller.signal_environment;
         Ok(true)
     }
 
@@ -640,6 +645,7 @@ impl<'m, 'ir> Machine<'m, 'ir, '_> {
             host_caller,
             register_result,
             signal_mask: 0,
+            signal_environment: None,
             abort_raised: false,
         });
         self.activations += 1;
@@ -1118,6 +1124,7 @@ impl<'m, 'ir, 'a> Machine<'m, 'ir, 'a> {
         }
         Ok(Self {
             module,
+            _environment: super::floating_environment::Session::start(module),
             limits,
             memory,
             frames: ArenaVec::new_in(arena),

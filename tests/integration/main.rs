@@ -72,6 +72,7 @@ mod preprocessing_cli;
 mod protection_options;
 mod reachable_functions;
 mod record_layout_sweep;
+mod rounding_math;
 mod runtime_names;
 mod semantic_cli;
 mod sibling_calls;

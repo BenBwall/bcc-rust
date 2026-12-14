@@ -2208,6 +2208,22 @@ pub(super) const BUILTINS: &[BuiltinDescriptor] = &[
         &[],
         0,
     ),
+    // Clang's `int __builtin_flt_rounds(void)`, which GCC 14 lacks: the
+    // rounding mode the program set, as `FLT_ROUNDS` reports it.
+    // Clang extension: Clang Builtins.td, "__builtin_flt_rounds".
+    descriptor(
+        Id::FltRounds,
+        "__builtin_flt_rounds",
+        B::FltRounds,
+        Signature {
+            result:     T::Scalar(S::Int),
+            parameters: &[],
+            prototype:  true,
+            variadic:   false,
+        },
+        &[],
+        0,
+    ),
     // GCC's and Clang's spelling of the same counter read.
     descriptor(
         Id::X86Rdtsc,
@@ -2646,6 +2662,7 @@ const fn descriptor(
             SyntaxForm::OrdinaryCall,
         ),
         | B::ReadTimestamp
+        | B::FltRounds
         | B::X86Instruction(_)
         | B::DebugTrap
         | B::ClearCache
@@ -2709,7 +2726,12 @@ const fn descriptor(
             },
             clang_only: matches!(
                 id,
-                Id::Assume | Id::Unpredictable | Id::Isfpclass | Id::Issubnormal | Id::Iszero
+                Id::Assume
+                    | Id::Unpredictable
+                    | Id::Isfpclass
+                    | Id::Issubnormal
+                    | Id::Iszero
+                    | Id::FltRounds
             ),
         },
     }

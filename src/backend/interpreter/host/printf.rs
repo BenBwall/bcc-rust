@@ -333,6 +333,8 @@ impl DefaultHost<'_> {
                 }
             },
             | _ => {
+                // glibc's NaN test raises "invalid" for a signaling NaN.
+                crate::backend::interpreter::floating_environment::raise_for_signaling(arg);
                 let value = match arg {
                     | RuntimeValue::F64(value) => Floating::Double(value),
                     | RuntimeValue::F80(value) => Floating::Extended(value),

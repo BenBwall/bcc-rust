@@ -278,7 +278,7 @@ fn memory_write(
             ..
         } => MemoryWrite::At(location(draft, origin(addr), ty)),
         | InstData::Nullary {
-            opcode: Opcode::DebugTrap | Opcode::ReadTimestamp,
+            opcode: Opcode::DebugTrap | Opcode::ReadTimestamp | Opcode::GetRounding,
             ..
         }
         | InstData::Atomic { .. }

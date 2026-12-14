@@ -76,6 +76,36 @@ use value::{
     X87,
 };
 
+/// Watches the operations computed from [`Self::start`] to
+/// [`Self::finish`] for a raised IEC 60559 exception. Watches nest: an
+/// exception raised inside an inner watch is raised in the outer one too.
+pub(crate) struct ExceptionWatch {
+    outer: bool,
+}
+
+impl ExceptionWatch {
+    pub(crate) fn start() -> Self {
+        Self {
+            outer: value::take_raised(),
+        }
+    }
+
+    /// Whether an operation since [`Self::start`] raised an exception.
+    pub(crate) fn finish(self) -> bool {
+        let raised = value::take_raised();
+        if self.outer || raised {
+            value::raise();
+        }
+        raised
+    }
+}
+
+/// Notes an exception that an operation computed outside this library
+/// raises, such as an inexact conversion of an integer.
+pub(crate) fn raise_exception() {
+    value::raise();
+}
+
 /// `sizeof(long double)` on x86-64 Linux.
 pub(super) const LONG_DOUBLE_BYTES: u32 = 16;
 /// The x87 value bytes; the rest of the carrier is padding.

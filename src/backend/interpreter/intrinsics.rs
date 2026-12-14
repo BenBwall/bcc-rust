@@ -82,11 +82,22 @@ impl Machine<'_, '_, '_> {
             )));
         }
         if let Intrinsic::SqrtF32 | Intrinsic::SqrtF64 = intrinsic {
+            if let Some(value) = super::floating_environment::sqrt(self.value(operands[0])) {
+                return Ok(Some(value));
+            }
             return Ok(Some(match self.value(operands[0]) {
                 | RuntimeValue::F32(x) => RuntimeValue::F32(x.sqrt()),
                 | RuntimeValue::F64(x) => RuntimeValue::F64(x.sqrt()),
                 | _ => RuntimeValue::Poison,
             }));
+        }
+        // The vector instructions compute in the host's own mode, and
+        // their flags are not modelled (`floating_environment.rs`).
+        let lane = |operand: IntrinsicOperand| match operand {
+            | IntrinsicOperand::Vector(lane, _) | IntrinsicOperand::Scalar(lane) => lane.is_float(),
+        };
+        if signature.operands.iter().copied().any(lane) || signature.result.is_some_and(lane) {
+            super::floating_environment::unmodelled("an SSE floating instruction")?;
         }
         let mut vectors = [[0; 32]; 2];
         let mut lengths = [0_i32; 2];

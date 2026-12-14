@@ -477,6 +477,12 @@ named! {
         /// The x86 time-stamp counter, an `i64` (Clang's `__rdtsc`). Every
         /// read is a distinct observation, never merged or reordered.
         ReadTimestamp = "read_timestamp",
+        /// The current rounding mode as an `i32`, as C's `FLT_ROUNDS`
+        /// gives it: 0 toward zero, 1 to nearest, 2 upward, 3 downward
+        /// (Clang's `__builtin_flt_rounds`, LLVM's `llvm.get.rounding`). It
+        /// reads the floating environment, so no pass merges, moves or
+        /// removes it. C99: §5.2.4.2.2 paragraph 7, p. 24; PDF p. 36.
+        GetRounding = "get_rounding",
         /// A breakpoint trap after which execution may continue
         /// (Microsoft's `__debugbreak`, LLVM's `llvm.debugtrap`).
         DebugTrap = "debug_trap",
@@ -694,6 +700,7 @@ impl Opcode {
                 | Self::Unreachable
                 | Self::Trap
                 | Self::ReadTimestamp
+                | Self::GetRounding
                 | Self::DebugTrap
         )
     }

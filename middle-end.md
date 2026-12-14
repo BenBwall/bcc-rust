@@ -1825,10 +1825,14 @@ rounding mode: `-fsignaling-nans`, `-ftrapping-math` given on the command
 line (Clang's strict exception behavior; the default, where GCC assumes
 trapping math and Clang does not, is not it), or a
 `#pragma STDC FENV_ACCESS ON` anywhere in the unit, under either identity
-(GCC ignores the pragma and warns; bcc still keeps the flags). The module
-records it as a whole: the IR has no per-function or per-region record, so
-one pragma covers the unit. `-frounding-math` and `-ffp-exception-behavior=`
-are not accepted options. In such a module `Draft::keeps_floating_environment`
+(GCC ignores the pragma and warns; bcc still keeps the flags), or
+`-frounding-math`. The module records it as a whole: the IR has no
+per-function or per-region record, so one pragma covers the unit's
+operations (semantic analysis follows the pragma's extent for the constants
+it folds; see [Dynamic rounding modes](#dynamic-rounding-modes-2026-12-14)).
+`Module::dynamic_rounding` says that the rounding mode may change too (the
+pragma or `-frounding-math`, not `-ftrapping-math` or `-fsignaling-nans`).
+`-ffp-exception-behavior=` is not an accepted option. In such a module `Draft::keeps_floating_environment`
 pins every floating comparison, floating arithmetic instruction and
 conversion from or to a floating type where and as often as the program runs
 it: `combine` applies no floating rule, `simplify-cfg` does not evaluate a
@@ -1842,9 +1846,12 @@ end honors the record too: in such a module its functions are `strictfp` and
 their floating operations LLVM's constrained intrinsics with
 `fpexcept.strict` (`backend/llvm/function.rs`, `strict`), as Clang's under
 the pragma, so LLVM's code generator and optimizer (`--llvm-opt`) keep them
-as well. A module with a `bf16` value keeps ordinary operations, since LLVM
+as well; those that round take `round.dynamic` where the mode may change
+and `round.tonearest` elsewhere. A module with a `bf16` value keeps ordinary operations, since LLVM
 23 miscompiles `bf16` conversions in a `strictfp` function; its comparisons
-are still strict constrained ones, which LLVM keeps without `strictfp`.
+are still strict constrained ones, which LLVM keeps without `strictfp`. Where
+the mode may change, such a module is refused by name instead, since LLVM
+would fold and move its operations as if rounding to nearest.
 
 `simplify-cfg` threads an edge that passes a constant to an empty block
 branching on that parameter straight to the chosen successor, unless the block
@@ -2176,10 +2183,11 @@ the target representation: binary64 on MSVC, and x87 `f80` on the GNU targets.
 
 Binary floating arithmetic, conversions and the math functions compute in
 the default floating-point environment (round to nearest even, exception
-flags not kept), which the optimizers assume too; `<fenv.h>`'s functions
-(`fesetround`, `fetestexcept`, `fegetenv`, …) stop the program by name
-rather than run silently wrong. The decimal types have libgcc's own
-environment, which the host keeps (see
+flags not kept) unless the program can see its environment: then the
+interpreter keeps the program's rounding mode and flags, and `<fenv.h>`'s
+functions run (see
+[Dynamic rounding modes](#dynamic-rounding-modes-2026-12-14)). The decimal
+types have libgcc's own environment, which the host keeps (see
 [Decimal floating types](#decimal-floating-types-2026-12-11)).
 
 `f16` and `bf16` values are their bits, converted by
@@ -2231,8 +2239,8 @@ glibc before 2.43, the `powl` cases its commit 1b657c53c21a changed, and
 programs built against glibc; `long_double_modern_glibc.c` pins the `powl` cases (non-canonical
 bases to small integer powers) on which glibc 2.39 and 2.43 differ. `printf` formats every
 conversion of `double` and `long double` exactly, digit for digit as glibc
-does, with halfway cases to even. The floating-environment APIs remain
-outside the host implementation.
+does, with halfway cases to even, or in the program's rounding mode where
+the interpreter keeps it, as glibc's `round_away` rounds.
 
 `errno` is one `int` in the program's memory, which glibc's `<errno.h>`
 reaches through `__errno_location` (`host/errno.rs`). The host functions set
@@ -5422,8 +5430,10 @@ would read past its tables. The routine calls are opaque to the bcc
 optimizer, which keeps them where and as often as the program makes them,
 so no rounding moves across a mode change; operations on constants fold in
 the default mode, as GCC folds them. `<fenv.h>`'s binary environment
-(`fesetround`, `fetestexcept`, …) and C23's `fe_dec_setround` and
-`fe_dec_getround`, which glibc does not define, are refused by name.
+(`fesetround`, `fetestexcept`, …) is a separate one, which the interpreter
+keeps beside the decimal one since 2026-12-14 (a program may change both);
+C23's `fe_dec_setround` and `fe_dec_getround`, which glibc does not
+define, are refused by name.
 
 Every truth test of a decimal value (`!`, conditions, `?:`, `&&`, `||`,
 `_Bool`) goes through `FunctionLowerer::truth`, which calls `__bid_ne*2`
@@ -5663,9 +5673,11 @@ those two rewrites apply with traps kept too. Without bcc's optimizer an unused 
   `ole` and `oge`, `ord` is `ole` or `ogt`). Elsewhere, under
   `-fno-trapping-math` or `-ffinite-math-only`, and for `bf16`, it is a
   plain `fcmp`.
-- *Interpreter.* The flag changes nothing: the interpreter keeps no
-  exception flags and stops a program that calls `<fenv.h>`'s functions
-  by name.
+- *Interpreter.* Where the interpreter keeps the program's environment
+  (a program that can see it; see
+  [Dynamic rounding modes](#dynamic-rounding-modes-2026-12-14)), a
+  signaling comparison raises "invalid" for a quiet NaN and a quiet one
+  only for a signaling NaN; elsewhere the flag changes nothing.
 - *WebAssembly.* WebAssembly has no exception flags; the flag is ignored.
 
 The GCC tests `torture/inf-compare-1` to `-4` (and their `float` forms),
@@ -5676,6 +5688,224 @@ under the Clang identity they fail as Clang's do.
 rule, the instructions per operator and type, and the flags a program reads
 at run time, and that the shapes of GCC's `ieee/compare-fp-3.c` fold under
 both identities while the quieted comparisons raise nothing for a NaN.
+
+## Dynamic rounding modes (2026-12-14)
+
+C lets a program change the rounding mode and read the exception flags
+where the floating environment is accessible: `#pragma STDC FENV_ACCESS
+ON` at file scope until the next such pragma, or at the start of a
+compound statement until its end (C99 §7.6.1p2, p. 187), or, in GCC and
+Clang, the whole unit under `-frounding-math`. There every floating
+operation is evaluated at execution time, in the current mode, raising its
+flags then; only what is evaluated during translation sees the default
+modes: the initializer of an object with static or thread storage duration
+and an expression a context requires to be constant (an array bound, a
+`case`, `_Static_assert`, a bit-field width), which raise nothing (C99
+§F.7.2-§F.7.5, pp. 448-450; §6.6p4 footnote 98). A floating constant
+itself (`0.1`) is converted during translation, to nearest, by both
+compilers.
+
+**Front end.** The preprocessor keeps each pragma with its output-token
+ordinal (`translation_phases/pragma_fenv.rs`), and the parser places it:
+before the first item of the compound statement whose braces enclose it,
+misplaced later in one (taken from the statement's start, so that the
+program keeps the access it asked for), or at file scope
+(`Parser::place_fenv_pragmas`, `Context::fenv_blocks`). Semantic analysis
+tracks the state as it walks (`semantic_analysis/floating_environment.rs`):
+the file-scope state at each external declaration, a compound statement's
+own state until its end, and `-frounding-math` everywhere. Under the Clang
+identities a pragma after a block's first item or inside a declaration is
+refused as Clang refuses it; GCC ignores the pragma wherever it stands.
+
+The software floating library the compiler folds with notes whether an
+operation raised an exception (`float_parsing/soft`, `ExceptionWatch`):
+inexact, overflow, underflow, invalid or division by zero, and so does an
+inexact conversion of an integer, a rounding to `_Float16`, any binary128
+operation (whose library keeps no flags) and a comparison that raises
+"invalid". Where the environment is accessible and the expression is
+evaluated at execution time (`Analyzer::dynamic_floating`), an operation
+that raised one keeps no folded value (`Analyzer::drop_dynamic_value`), so
+lowering emits it, and so does everything computed from it: `1.0 / 3.0`,
+`(float) 0.1`, `0.1f + 0.2f`, `(double) 0x7fffffffffffffff` and `1.0 / 3.0
+> 0.333`. That holds in every context a function evaluates at run time:
+initializers of automatic objects and compound literals, arguments,
+returns, subscripts, conditions, `switch`, bit-field stores and statement
+expressions, and array bounds too, which the analyzer otherwise takes as
+constant contexts: in a function or a parameter list
+(`Analyzer::array_bound_typing`) a bound with such an operation is no
+integer constant expression, so the array has variable length and the
+bound is evaluated in the current mode (`int a[(int) (1.0 - 0x1p-54) +
+1]` has one element rounding downward, and a definition evaluates its
+parameters' bounds on entry), as GCC and Clang make it; a static object
+may not have that type. `__builtin_constant_p` of such an expression is 0
+without evaluating it, as in GCC (Clang 18's code evaluates the operand and
+raises its flags), and `_Generic` does not evaluate its operand. An exact operation that
+raises nothing still folds (`2.0 * 3.0`),
+since its value and flags are those of every mode. This is the model of
+both compilers: Clang's evaluator fails an inexact operation under dynamic
+rounding or strict exceptions outside a constant context, and GCC's folder
+keeps an inexact one under `-frounding-math`. Lowering's own folds follow
+the unit (`Module::dynamic_rounding`): an integer converts to a floating
+type as a constant only exactly, and GCC's constant conversions between
+floating types (`saturation.rs`) only exactly. Decimal constants still
+fold in the default decimal mode, as GCC folds them.
+
+**Optimizer.** Nothing changes: in a module whose floating environment is
+observable, `Draft::keeps_floating_environment` already pins every
+floating arithmetic instruction, conversion and comparison where and as
+often as the program runs it (see "The floating environment" above), and
+calls (`fesetround`, `fetestexcept`, `rint`, `sqrt`) are opaque, so no
+operation moves across one. `-frounding-math` now makes the module
+observable. A unit whose environment is never accessible compiles as
+before.
+
+**LLVM back end.** In a module whose mode may change, the constrained
+operations that round take `round.dynamic` (`Emitter::dynamic_rounding`)
+where `-ftrapping-math` and `-fsignaling-nans` keep `round.tonearest`, as
+Clang emits them under `FENV_ACCESS`, `-frounding-math` and
+`-ffp-model=strict`; every function is `strictfp` and every call in it too,
+so LLVM folds no inexact operation and moves none across a call. Two LLVM
+23 folds remain that the strict semantics do not stop, and Clang 18 at
+`-O2 -ffp-model=strict` makes both: its code generator folds a `strictfp`
+call of a library function with a constant argument (`sqrt (1.1)`) to the
+result to nearest, so every call in a strict function that is no intrinsic
+is also `nobuiltin`; and it folds a constrained `fadd` or `fsub` whose exact
+result is zero (`-0.0 - -0.0`, `1.5 - 1.5`) to `+0`, where rounding downward
+gives `-0`, so where the mode may change one operand passes through an
+empty `asm` (`BodyBuilder::opaque_operand`). The soft-float library
+treats such a sum as depending on the mode too, so semantic analysis does
+not fold it there. A module
+with a `__bf16` value, which keeps LLVM's ordinary operations (LLVM 23
+miscompiles `bf16` conversions in `strictfp` code), is refused by name
+there, since LLVM would fold and move its operations as if rounding to
+nearest.
+
+**Native back end.** `float` and `double` compute with SSE under MXCSR and
+`long double` with the x87 unit under its control word, both of which
+`fesetround` sets, so the arithmetic, `cvtsi2sd`/`cvtsi2ss`, `cvtsd2ss`
+and x87 stores to narrower formats round in the program's mode. Conversions
+to integers truncate (`cvttsd2si`, `fisttp`-free x87 sequences with the
+truncating control word), in every mode, as C requires. Conversions of
+128-bit integers, `__float128` arithmetic and `_Float16` conversions call
+libgcc's soft-float routines, which read the mode from MXCSR and raise
+their flags (`FP_INIT_ROUNDMODE`, `__sfp_handle_exceptions`); the
+differential below does not cover them, since the interpreter refuses
+them outside the default mode. `fma`,
+`sqrt`, `rint`, `nearbyint`, `lrint` and the rest are calls of the C
+library, which follows the mode where C asks (`rint`, `nearbyint`, `lrint`
+and `llrint` use it; `round`, `floor`, `ceil` and `trunc` do not).
+
+**Interpreter.** The interpreter keeps the program's environment
+(`backend/interpreter/floating_environment.rs`) only for a program that can
+see it: a module whose environment is observable, or one that calls a
+`<fenv.h>` function. For such a program it runs each `float`, `double` and
+x87 `long double` operation on the host processor's own unit with the
+program's mode and flags installed, in one `asm!` block that loads the
+program's MXCSR or x87 control word, runs the instruction, stores the
+status and restores the host's register (`floating_environment/hardware.rs`);
+the conversions of integers it has no instruction for round in software in
+the program's mode (`software.rs`), the flags of a conversion to an integer
+and of a comparison follow IEC 60559, and calls of the host's `float` and
+`double` math functions and of `strtod`, `strtof` and `strtold` run with the
+program's mode and flags installed, so glibc computes them as it does for
+the native program. `printf`'s floating conversions round their last digit
+in the program's mode, as glibc's `round_away` does. The `<fenv.h>`
+functions (`host/fenv.rs`) use glibc's x86-64 constants and layouts
+(`fenv_t` is the x87 environment `fnstenv` stores, then MXCSR; `fexcept_t`
+an `unsigned short`; `FE_DFL_ENV` the pointer -1): `fegetround`,
+`fesetround`, `feclearexcept`, `fetestexcept`, `feraiseexcept`,
+`fesetexcept`, `fegetexceptflag`, `fesetexceptflag`, `fetestexceptflag`,
+`fegetenv`, `fesetenv`, `feholdexcept`, `feupdateenv`, `fegetmode`,
+`fesetmode`, `fegetexcept`, `fedisableexcept` and `feenableexcept` of no
+exception. The x87 unit and SSE share one mode and one set of flags, as
+every glibc function sets both and reads their union.
+
+Why the processor rather than a software model: the native back end's code
+runs on the same units, so the results and flags agree with it bit for bit,
+NaN choices and the x87 unit's included, with no model to keep in step, and
+glibc's math functions then compute in the program's mode as the native
+program's do. The cost is one register load and store around each
+operation, only for programs that can see their environment, and that the
+host must be x86-64: elsewhere, and in the explorer's WebAssembly build,
+the environment is not kept and the `<fenv.h>` functions stop the program
+by name as before. The compiler's own floating arithmetic never runs in the
+program's mode: each block restores the host's registers, and every
+compilation installs the default environment for its thread
+(`util/host_floating.rs`, used by `with_compilation_stack`), so a library
+caller's mode cannot leak into the interpreter's own arithmetic for a
+program that does not see its environment, nor into any host arithmetic
+of the compiler; its test runs a compilation from a thread set to round
+upward.
+
+What the interpreter cannot compute in another mode it refuses by name in
+a mode other than to nearest, and notes that it cannot report the flags
+after it: `__float128` arithmetic and rounding conversions, `_Float16` and
+`__bf16` rounding conversions (their software models round to nearest), the
+x87 `long double` math functions (glibc's algorithms on the x87 model), the
+`__float128` and complex library routines, `scanf`'s floating conversions
+and the SSE vector instructions. Reading the flags after one
+(`fetestexcept`, `fegetexceptflag`, `fegetenv`, `feholdexcept`) stops the
+program by name until it clears all flags or sets a new environment. A
+request to trap (`feenableexcept` of an exception, `FE_NOMASK_ENV`, an
+environment with an exception unmasked) stops it too, since the trap would
+raise `SIGFPE`. Every name the math table and glibc's aliases resolve
+(`lgammal_r`, `expf64x`, the `__builtin_` spellings) passes one guard keyed
+on the precision it computes in (`host/math.rs`, `environment_guard`), and a
+test walks the whole table and every alias spelling. `printf` raises
+"invalid" for a signaling NaN, as glibc's NaN test does.
+
+A signal handler starts in the initial environment (to nearest, no flag;
+Linux's `fpu__clear_user_states`), and its return gives the interrupted
+code its own environment back, which Linux saves in the signal frame and
+`sigreturn` restores; a `longjmp` out of a handler keeps the handler's, as
+on Linux, and `longjmp` restores no floating state otherwise either.
+libgcc's decimal environment is a variable of the program's, which no
+signal saves.
+
+`FLT_ROUNDS` reads the mode under the Clang identities, which define it as
+Clang's `<float.h>` does, `__builtin_flt_rounds()`: a `get_rounding` IR
+operation, `llvm.get.rounding` on LLVM, the x87 control word (which
+`fesetround` keeps equal to MXCSR's mode) on the native back end, the
+program's mode in the interpreter, and 1 on WebAssembly. GCC's
+`<float.h>` defines it as the constant 1, which does not follow a mode
+`fesetround` sets, and GCC has no `__builtin_flt_rounds`, so the GCC
+identity keeps both as GCC does.
+
+**WebAssembly.** WebAssembly has one rounding mode and no flags, and bcc's
+WASI C library has no `<fenv.h>`: a program that includes it does not
+compile for wasm32, and `-frounding-math` changes nothing there, since the
+mode can never change.
+
+**Verification.** `scripts/rounding_differential.py` generates programs
+whose cases each compute one operation (`+ - * /`, compound assignment and
+the comparisons on `float`, `double` and `long double`; conversions among
+them and from and to the integers of 8 to 64 bits; `fma`, `sqrt`, `rint`,
+`nearbyint`, `lrint`, `llrint`, `round`, `floor`, `ceil`, `trunc`) on
+operands of every class (exact, inexact, halfway, subnormal, overflowing,
+underflowing, signed zeros, infinities, NaNs) in four contexts (a constant
+expression in a function, variable operands, one of each, a static
+initializer), and print the result's bits and the flags in each of the four
+modes. On 2026-12-14, 24 programs (6 seeds, the pragma and the option, both
+identities) gave 28,800 lines on which the interpreter with and without
+bcc's optimizer, LLVM at `-O0`, at `-O2` with and without bcc's optimizer
+and with `--llvm-codegen-only`, and the native back end with and without
+bcc's optimizer all agree. Against the references, 28,156 lines match both
+`gcc -frounding-math` and `clang -ffp-model=strict`; 204 match Clang only
+(GCC folds a constant conversion to an integer, raising no "inexact",
+which C leaves unspecified, §F.4) and 260 match Clang where GCC's `-O0`
+and `-O2` disagree with each other; 164 match GCC only and 16 neither: a
+relational comparison with a NaN under `-frounding-math` alone, which is
+quiet under the Clang identity as in Clang (whose `-ffp-model=strict`
+makes exceptions strict too) and signaling under GCC's. For programs that
+never make the environment accessible, `--opt=bcc` IR and native assembly
+are byte for byte those of `main` on the lowering and program fixtures and
+every eighth torture test (1,528 outputs, both identities), and the
+compile time is unchanged within noise.
+
+**Options.** `-frounding-math` and `-fno-rounding-math` under every
+identity and personality, `-ffast-math` turning it off (GCC's
+`-fno-fast-math` restoring it where it cancels that `-ffast-math`), Clang's
+`-ffp-model=strict` and MSVC's `/fp:strict`; see language-standards.md.
 
 ## Sibling calls (2026-12-13)
 

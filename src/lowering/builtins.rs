@@ -872,14 +872,16 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             | CommonBuiltin::CpuInit => self.cpu_init(source)?,
             | CommonBuiltin::CpuQuery(processor) => self.cpu_query(instance, processor, source)?,
             // x86 `__rdtsc` reads the time-stamp counter, as Clang's
-            // `llvm.x86.rdtsc`.
-            | CommonBuiltin::ReadTimestamp => Operand::Value(self.inst(
-                InstData::Nullary {
-                    opcode: Opcode::ReadTimestamp,
-                    ty:     Type::I64,
-                },
-                Type::I64,
-            )),
+            // `llvm.x86.rdtsc`, and Clang's `__builtin_flt_rounds` the
+            // rounding mode, as `llvm.get.rounding`.
+            | CommonBuiltin::ReadTimestamp | CommonBuiltin::FltRounds => {
+                let (opcode, ty) = if builtin == CommonBuiltin::FltRounds {
+                    (Opcode::GetRounding, Type::I32)
+                } else {
+                    (Opcode::ReadTimestamp, Type::I64)
+                };
+                Operand::Value(self.inst(InstData::Nullary { opcode, ty }, ty))
+            },
             // GCC orders these against memory accesses, and so does a memory
             // clobber. GCC manual, "x86 Built-in Functions".
             | CommonBuiltin::X86Instruction(instruction) => {

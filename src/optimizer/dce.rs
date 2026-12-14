@@ -237,7 +237,8 @@ impl<'s> Params<'s> {
 pub(super) fn has_side_effects(data: &InstData) -> bool {
     match *data {
         | InstData::Nullary {
-            opcode: Opcode::StackSave | Opcode::DebugTrap | Opcode::ReadTimestamp,
+            opcode:
+                Opcode::StackSave | Opcode::DebugTrap | Opcode::ReadTimestamp | Opcode::GetRounding,
             ..
         }
         | InstData::Atomic { .. }

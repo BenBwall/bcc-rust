@@ -939,6 +939,7 @@ impl Verifier<'_, '_, '_, '_> {
             | InstData::Nullary { ty, .. } => checker.require(
                 matches!(opcode, Opcode::Trap | Opcode::DebugTrap)
                     || (opcode == Opcode::ReadTimestamp && ty == Type::I64)
+                    || (opcode == Opcode::GetRounding && ty == Type::I32)
                     || (matches!(
                         opcode,
                         Opcode::StackSave

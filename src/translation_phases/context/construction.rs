@@ -60,6 +60,8 @@ impl<'tu> Context<'tu> {
             library_builtins: crate::configuration::LibraryBuiltins::All,
             code_assumptions: crate::target::CodeAssumptions::default(),
             fenv_access: false,
+            fenv_pragmas: ArenaVec::new_in(tu),
+            fenv_blocks: ArenaMap::with_hasher_in(FxBuildHasher, tu),
             file_system: FileSystem::Host,
             preprocessed_tokens: 0,
             pack_pragmas: ArenaVec::new_in(tu),

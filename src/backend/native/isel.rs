@@ -1050,6 +1050,13 @@ impl<'a, 'm, 'ir> Selector<'a, 'm, 'ir> {
                 opcode: Opcode::DebugTrap,
                 ..
             } => self.emit(MInst::Int3),
+            | InstData::Nullary {
+                opcode: Opcode::GetRounding,
+                ..
+            } => {
+                let dst = self.result_reg(result);
+                self.flt_rounds(dst);
+            },
             // GNU extension: GCC manual, "Getting the Return or Frame
             // Address of a Function", level 0.
             | InstData::Nullary {

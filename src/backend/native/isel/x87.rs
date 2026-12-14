@@ -50,6 +50,9 @@ use crate::{
             Mem,
             Operand,
             Reg,
+            ShiftAmount,
+            ShiftOp,
+            UnaryOp,
             Width,
             X87Format,
             X87Op,
@@ -278,7 +281,7 @@ impl Selector<'_, '_, '_> {
                 let negated = self.vreg();
                 self.copy(negated, src);
                 self.emit(MInst::Unary {
-                    op:    crate::backend::native::mir::UnaryOp::Neg,
+                    op:    UnaryOp::Neg,
                     width: Width::B32,
                     dst:   negated,
                 });
@@ -434,6 +437,94 @@ impl Selector<'_, '_, '_> {
             width: Width::B64,
             dst,
             src: Operand::Reg(adjust),
+        });
+    }
+
+    /// The rounding mode as `FLT_ROUNDS` gives it, read from the x87
+    /// control word as LLVM's `llvm.get.rounding` reads it on x86:
+    /// `fesetround` sets it and MXCSR alike. The rounding control `rc`
+    /// (0 to nearest, 1 downward, 2 upward, 3 toward zero) becomes
+    /// `(rc ^ (-((rc ^ rc >> 1) & 1) & 3)) + 1 & 3`: 1, 3, 2, 0.
+    /// C99: §5.2.4.2.2 paragraph 7, p. 24; PDF p. 36.
+    pub(super) fn flt_rounds(&mut self, dst: Reg) {
+        let saved = self.scratch(SAVED_CONTROL);
+        self.emit(MInst::X87ControlWord {
+            store: true,
+            mem:   saved,
+        });
+        self.emit(MInst::Extend {
+            signed: false,
+            from: Width::B16,
+            to: Width::B32,
+            dst,
+            src: Operand::Mem(saved),
+        });
+        self.emit(MInst::Shift {
+            op: ShiftOp::Shr,
+            width: Width::B32,
+            dst,
+            amount: ShiftAmount::Imm(10),
+        });
+        self.emit(MInst::Alu {
+            op: AluOp::And,
+            width: Width::B32,
+            dst,
+            src: Operand::Imm(3),
+        });
+        // `swap` is 3 where the two bits differ (downward and upward).
+        let swap = self.vreg();
+        self.emit(MInst::Mov {
+            width: Width::B32,
+            dst:   swap,
+            src:   Operand::Reg(dst),
+        });
+        self.emit(MInst::Shift {
+            op:     ShiftOp::Shr,
+            width:  Width::B32,
+            dst:    swap,
+            amount: ShiftAmount::Imm(1),
+        });
+        self.emit(MInst::Alu {
+            op:    AluOp::Xor,
+            width: Width::B32,
+            dst:   swap,
+            src:   Operand::Reg(dst),
+        });
+        self.emit(MInst::Alu {
+            op:    AluOp::And,
+            width: Width::B32,
+            dst:   swap,
+            src:   Operand::Imm(1),
+        });
+        // 0 or 1 to 0 or 3.
+        self.emit(MInst::Unary {
+            op:    UnaryOp::Neg,
+            width: Width::B32,
+            dst:   swap,
+        });
+        self.emit(MInst::Alu {
+            op:    AluOp::And,
+            width: Width::B32,
+            dst:   swap,
+            src:   Operand::Imm(3),
+        });
+        self.emit(MInst::Alu {
+            op: AluOp::Xor,
+            width: Width::B32,
+            dst,
+            src: Operand::Reg(swap),
+        });
+        self.emit(MInst::Alu {
+            op: AluOp::Add,
+            width: Width::B32,
+            dst,
+            src: Operand::Imm(1),
+        });
+        self.emit(MInst::Alu {
+            op: AluOp::And,
+            width: Width::B32,
+            dst,
+            src: Operand::Imm(3),
         });
     }
 

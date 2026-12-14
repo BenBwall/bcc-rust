@@ -799,10 +799,12 @@ impl CompilerConfiguration {
         if self.fast_math_saved & 1 == 0 {
             self.fast_math_saved = 1
                 | if self.signaling_nans { 2 } else { 0 }
-                | if self.standard_excess_precision { 4 } else { 0 };
+                | if self.standard_excess_precision { 4 } else { 0 }
+                | if self.rounding_math { 8 } else { 0 };
         }
         self.signaling_nans = false;
         self.standard_excess_precision = false;
+        self.rounding_math = false;
         self
     }
 
@@ -813,6 +815,10 @@ impl CompilerConfiguration {
         if self.fast_math_saved & 1 != 0 {
             self.signaling_nans = self.fast_math_saved & 2 != 0;
             self.standard_excess_precision = self.fast_math_saved & 4 != 0;
+            // Clang's `-fno-fast-math` leaves rounding math off.
+            if matches!(self.identity.rules(), super::RuleSet::Gcc) {
+                self.rounding_math = self.fast_math_saved & 8 != 0;
+            }
         }
         self.fast_math_saved = 0;
         self
@@ -920,6 +926,27 @@ impl CompilerConfiguration {
         self.signaling_nans = enabled;
         self.fast_math_saved = self.saved_also(2, enabled);
         self
+    }
+
+    /// Lets the program run under any rounding mode and test the
+    /// exception flags anywhere, as `-frounding-math` asks: the floating
+    /// environment is accessible in the whole unit, as under `#pragma STDC
+    /// FENV_ACCESS ON` at its start, so a floating constant expression in
+    /// a function is evaluated at run time in the current mode, and the
+    /// optimizer and back ends keep each floating operation where the
+    /// program runs it. GCC's `-ffast-math` turns it off, unless a later
+    /// `-fno-fast-math` cancels it; Clang's turns it off for good.
+    /// C99: §7.6.1 paragraph 2, p. 187; PDF p. 199; §F.7.4, p. 449; PDF
+    /// p. 461. GNU extension: GCC manual, "Optimize Options".
+    pub(crate) const fn with_rounding_math(mut self, enabled: bool) -> Self {
+        self.rounding_math = enabled;
+        self.fast_math_saved = self.saved_also(8, enabled);
+        self
+    }
+
+    /// Whether `-frounding-math` is in effect.
+    pub(crate) const fn rounding_math(self) -> bool {
+        self.rounding_math
     }
 
     /// Keeps generated code to general registers, as GCC's
@@ -1342,6 +1369,7 @@ impl CompilerConfiguration {
             standard_excess_precision: false,
             fast_math_saved: 0,
             signaling_nans: false,
+            rounding_math: false,
             general_regs_only: false,
             user_interrupts: false,
             suppress_warnings: false,

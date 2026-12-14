@@ -195,6 +195,12 @@ fn build_module<'m>(
         api.append_module_asm(text);
     }
     let strict = function::strict(module);
+    // A module with a `bf16` value keeps LLVM's ordinary operations
+    // (`function::strict`), which LLVM may fold and move as if rounding
+    // to nearest: refuse that rather than ignore a mode the program sets.
+    if module.dynamic_rounding() && !strict {
+        return Err(EmitError::DynamicRoundingBfloat);
+    }
     let (functions, globals) = symbols::declare(module, api, target, strict, arena)?;
     symbols::special_arrays(module, api, target, arena, &functions, &globals);
     let debug_builder = debug_info::builder(module, api, target);
@@ -213,6 +219,7 @@ fn build_module<'m>(
         labels: &[],
         indirect_returns_twice: module.returns_twice_escapes(),
         strict,
+        dynamic_rounding: strict && module.dynamic_rounding(),
         square_roots: &square_roots,
     };
     // Bodies first: a relocation may take the address of a labeled block,
@@ -253,6 +260,10 @@ struct Emitter<'a, 'id, 'm, 'ir> {
     indirect_returns_twice: bool,
     /// Floating operations keep their exceptions (`function::strict`).
     strict:                 bool,
+    /// The constrained operations round in the dynamic mode, not to
+    /// nearest (`Module::dynamic_rounding`), as Clang's do under
+    /// `FENV_ACCESS` or `-frounding-math`.
+    dynamic_rounding:       bool,
     /// The square-root helpers the functions call ([`square_roots`]).
     square_roots:           &'a square_roots::Helpers<'id>,
 }
@@ -303,6 +314,13 @@ pub(crate) enum EmitError<'m> {
     NotAbiLowered,
     #[error("the input module does not verify as bcc IR")]
     InvalidIr,
+    /// A module whose rounding mode may change holds a `bf16` value, whose
+    /// conversions LLVM 23 miscompiles in a `strictfp` function.
+    #[error(
+        "a __bf16 value where the rounding mode may change (FENV_ACCESS or -frounding-math): LLVM \
+         23 miscompiles __bf16 conversions in strict floating-point code; use --backend=native"
+    )]
+    DynamicRoundingBfloat,
     /// A GNU global register variable in a general register LLVM has no
     /// feature to reserve, so its register allocator would use it too.
     #[error(

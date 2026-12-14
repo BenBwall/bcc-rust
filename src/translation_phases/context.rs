@@ -165,10 +165,15 @@ pub(crate) struct Context<'tu> {
     /// A `#pragma STDC FENV_ACCESS ON` was read: somewhere in the unit the
     /// program may test the floating exception flags or run under another
     /// rounding mode. Lowering tells the module, whose optimizer then keeps
-    /// every floating operation where and as it is written; the pragma's
-    /// extent is not tracked, so one pragma covers the unit.
+    /// every floating operation where and as it is written in the whole
+    /// unit; semantic analysis follows each pragma's extent
+    /// ([`Self::fenv_pragmas`]).
     /// C99: §7.6.1 paragraph 2, p. 187; PDF p. 199.
     pub(crate) fenv_access: bool,
+    /// Each `#pragma STDC FENV_ACCESS`, in order, placed by the parser.
+    pub(crate) fenv_pragmas: ArenaVec<'tu, super::pragma_fenv::FenvPragma>,
+    /// The state each compound statement with such a pragma sets.
+    pub(crate) fenv_blocks: super::pragma_fenv::FenvBlocks<'tu>,
     /// The source is already preprocessed (GCC's `-fpreprocessed`): no
     /// macro is replaced, and only line markers, `#pragma`, `#ident` and
     /// `#sccs` take effect; `#define` and `#undef` are read but, with

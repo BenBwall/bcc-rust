@@ -1721,14 +1721,21 @@ impl<'id> Session<'id> {
 
     /// Marks every call in `function` `strictfp`, as LLVM requires in a
     /// `strictfp` function, so that it neither folds nor moves them past
-    /// the floating operations whose exceptions they may observe.
+    /// the floating operations whose exceptions they may observe, and every
+    /// call of a function that is no intrinsic `nobuiltin`: LLVM 23's code
+    /// generator still folds a `strictfp` call of a library function such
+    /// as `sqrt` with a constant argument, to the result to nearest and
+    /// without its flags (Clang 18 under `-ffp-model=strict` too).
     pub(super) fn strict_calls(&self, function: Val<'id>) {
-        let kind = "strictfp";
-        // SAFETY: The counted attribute name is valid during lookup.
-        let kind = unsafe { LLVMGetEnumAttributeKindForName(kind.as_ptr().cast(), kind.len()) };
-        // SAFETY: Known enum attribute without a payload, in the live
-        // context.
-        let attribute = unsafe { LLVMCreateEnumAttribute(self.context, kind, 0) };
+        let attribute = |kind: &str| {
+            // SAFETY: The counted attribute name is valid during lookup.
+            let kind = unsafe { LLVMGetEnumAttributeKindForName(kind.as_ptr().cast(), kind.len()) };
+            // SAFETY: Known enum attribute without a payload, in the live
+            // context.
+            unsafe { LLVMCreateEnumAttribute(self.context, kind, 0) }
+        };
+        let nobuiltin = attribute("nobuiltin");
+        let attribute = attribute("strictfp");
         // SAFETY: The function belongs to this live session by the type
         // system; the walk below only reads its blocks and instructions.
         let mut block = unsafe { llvm_sys::core::LLVMGetFirstBasicBlock(function.0) };
@@ -1742,6 +1749,19 @@ impl<'id> Session<'id> {
                     // addresses its function attributes.
                     unsafe {
                         LLVMAddCallSiteAttribute(inst, u32::MAX, attribute);
+                    }
+                    // SAFETY: A live call instruction; its callee is read
+                    // only.
+                    let callee = unsafe { llvm_sys::core::LLVMGetCalledValue(inst) };
+                    // SAFETY: As above; a callee that is no function is
+                    // no intrinsic.
+                    let intrinsic = !unsafe { llvm_sys::core::LLVMIsAFunction(callee) }.is_null()
+                        && unsafe { llvm_sys::core::LLVMGetIntrinsicID(callee) } != 0;
+                    if !intrinsic {
+                        // SAFETY: As for `strictfp` above.
+                        unsafe {
+                            LLVMAddCallSiteAttribute(inst, u32::MAX, nobuiltin);
+                        }
                     }
                 }
                 // SAFETY: `inst` is a live instruction of the block.

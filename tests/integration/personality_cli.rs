@@ -11517,11 +11517,6 @@ void f(double d)
                 "-fshort-enums",
                 "clang: error: '-fshort-enums' is not supported",
             ),
-            (
-                "--clang-mode",
-                "-frounding-math",
-                "clang: error: '-frounding-math' is not supported",
-            ),
             // An option TCC implements and bcc does not.
             (
                 "--tcc-mode",
@@ -13388,10 +13383,6 @@ int g(void) { switch ((enum e)B) { case A: return 1; } return 0; }
             (
                 "/arch:AVX2",
                 "cl : Command line error : '/arch:AVX2' is not supported",
-            ),
-            (
-                "/fp:strict",
-                "cl : Command line error : '/fp:strict' is not supported",
             ),
             (
                 "/volatile:ms",
