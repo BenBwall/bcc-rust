@@ -1469,7 +1469,7 @@ fn invalid_directives_and_overflowing_differences_are_refused() {
             "outside procedure",
         ),
         (
-            ".cfi_sections .eh_frame\n.cfi_startproc\n.cfi_endproc",
+            ".cfi_sections .gnu_frame\n.cfi_startproc\n.cfi_endproc",
             "unsupported CFI sections",
         ),
         (".cfi_sections", "directive operands"),

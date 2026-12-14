@@ -915,6 +915,13 @@ for DWARF 5: a CIE with id `0xffffffff`, version 4, no augmentation,
 address size 8 and segment selector size 0, and FDEs that name the CIE by
 section offset (`R_X86_64_32` against `.debug_frame`) and their code by
 absolute 8-byte address and range (`R_X86_64_64`), each padded to 8 bytes.
+The selector goes before the first function's `.cfi_startproc`, once, after
+any file-scope assembly, as LLVM writes it: the assembler's last
+`.cfi_sections` chooses the section for the whole file, so a user's
+`.cfi_sections .eh_frame` cannot pull the compiler's frames back into
+`.eh_frame`, and with tables on (no selector) a user's `.cfi_sections
+.debug_frame` stands, as under Clang. The direct writer reads the last
+selector the same way.
 
 ### Calls
 

@@ -124,31 +124,33 @@ pub(crate) const MODULE_ASM_START: &str = "# Start of file scope inline assembly
 
 /// Writes one module's assembly.
 pub(crate) struct Emitter<'o, 'm, 'ir> {
-    pub(crate) module: &'m Module<'ir>,
-    pub(crate) out:    &'o mut dyn Write,
-    elf:               bool,
+    pub(crate) module:    &'m Module<'ir>,
+    pub(crate) out:       &'o mut dyn Write,
+    elf:                  bool,
     /// Whether the code is for a shared library, whose calls reach a
     /// preemptible function through its PLT stub.
-    pic:               bool,
-    target:            Target,
+    pic:                  bool,
+    target:               Target,
     /// The symbols code reaches through a `.refptr` stub on COFF, whose
     /// stubs follow the data.
-    stubs:             ArenaSet<'o, Symbol>,
+    stubs:                ArenaSet<'o, Symbol>,
     /// The next number an inline assembly `${:uid}` (GCC's `%=`) takes,
     /// unique in the listing.
-    asm_uid:           u32,
+    asm_uid:              u32,
     /// The next number a [`MInst::SjljSetjmp`]'s resume labels take, unique
     /// in the listing.
-    resume_uid:        u32,
+    resume_uid:           u32,
     /// The next number a stack protector's check label takes, unique in
     /// the listing.
-    guard_uid:         u32,
+    guard_uid:            u32,
     /// What each listing line of a function is for, when asked.
-    recorder:          Option<ListingRecorder<'o>>,
+    recorder:             Option<ListingRecorder<'o>>,
     /// The debug information `-g` asks for.
-    debug:             Option<DebugWriter<'o, 'm, 'ir>>,
+    debug:                Option<DebugWriter<'o, 'm, 'ir>>,
     /// Where the unwind directives go, if anywhere.
-    unwind:            Unwind,
+    unwind:               Unwind,
+    /// Whether `.cfi_sections .debug_frame` is written.
+    cfi_sections_written: bool,
 }
 
 /// What becomes of each function's call-frame information: the same
@@ -220,6 +222,7 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
             recorder: None,
             debug: None,
             unwind: Unwind::Tables,
+            cfi_sections_written: false,
         }
     }
 
@@ -315,9 +318,6 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
             }
         }
         writeln!(self.out, "\t.text")?;
-        if self.elf && self.unwind == Unwind::DebugFrame {
-            writeln!(self.out, "\t.cfi_sections .debug_frame")?;
-        }
         if let Some(debug) = &mut self.debug {
             debug.header(self.out)?;
         }
@@ -383,6 +383,13 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
             }
             // A handler has no caller to unwind to.
             if function.entry != EntryConvention::Interrupt {
+                // Where LLVM selects `.debug_frame`: once, before the first
+                // procedure, so after file-scope assembly, whose own
+                // `.cfi_sections` the assembler's last one overrides.
+                if self.unwind == Unwind::DebugFrame && !self.cfi_sections_written {
+                    self.cfi_sections_written = true;
+                    writeln!(self.out, "\t.cfi_sections .debug_frame")?;
+                }
                 self.cfi(format_args!(".cfi_startproc"))?;
             }
         } else {

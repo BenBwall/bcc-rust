@@ -1,6 +1,6 @@
 //! Call-frame information from the exact CFI events in the shared emitter:
 //! `.eh_frame` CIE/FDE records (LSB 5.0 §10.6; AMD64 psABI §3.7, §4.2.4), or,
-//! after `.cfi_sections .debug_frame`, the same programs in `.debug_frame`
+//! when the last `.cfi_sections` names it, the same programs in `.debug_frame`
 //! (DWARF 5 §6.4.1), which GCC and Clang write for `-g` without unwind
 //! tables. CFA register numbers follow AMD64 psABI §3.6.2.
 //!
@@ -45,13 +45,16 @@ pub(super) fn generate(object: &mut Object<'_>) -> Result<()> {
     {
         return Ok(());
     }
+    // As in the assembler, the last `.cfi_sections` selects the section
+    // for every procedure in the file.
     let mut debug = false;
     for item in &object.items {
         if let Kind::Cfi(".cfi_sections", sections) = item.kind {
-            if sections != ".debug_frame" {
-                return Err(Error("unsupported CFI sections"));
-            }
-            debug = true;
+            debug = match sections {
+                | ".debug_frame" => true,
+                | ".eh_frame" => false,
+                | _ => return Err(Error("unsupported CFI sections")),
+            };
         }
     }
     let name = if debug { ".debug_frame" } else { ".eh_frame" };
