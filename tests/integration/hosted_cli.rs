@@ -1033,6 +1033,89 @@ mod tests {
         }
     }
 
+    /// Clang's driver turns Microsoft extensions on for the MSVC target, and
+    /// with them `_MSC_VER`; `clang -cc1` and bcc's own command line leave
+    /// them to `-fms-extensions` (`language-standards.md`). The Clang, zig cc
+    /// and icx personalities follow the driver, before the command line's
+    /// own options. Without the claim, `<intrin.h>` names the flag on that
+    /// target, and the other bundled headers that test `_MSC_VER` keep to
+    /// themselves.
+    #[test]
+    fn the_msvc_target_claims_msvc_by_default_only_as_clangs_driver() {
+        let macros = |args: &[&str]| {
+            let mut all = args.to_vec();
+            all.extend(["-nostdlibinc", "-dM", "-E", "-x", "c", "-"]);
+            let output = Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
+                .args(&all)
+                .env("NO_COLOR", "1")
+                .stdin(std::process::Stdio::null())
+                .output()
+                .unwrap();
+            clean(&output);
+            let text = String::from_utf8_lossy(&output.stdout).into_owned();
+            [
+                "#define _MSC_VER 1933",
+                "#define _MSC_FULL_VER 193300000",
+                "#define _MSC_EXTENSIONS 1",
+            ]
+            .iter()
+            .filter(|definition| text.lines().any(|line| line == **definition))
+            .count()
+        };
+        let msvc = "--target=x86_64-pc-windows-msvc";
+        let mingw = "--target=x86_64-w64-windows-gnu";
+        for (args, claimed) in [
+            (&[msvc][..], 0),
+            (&[msvc, "-fms-extensions"], 3),
+            (&["--clang-mode", msvc], 3),
+            (&["--clang-mode", msvc, "-fno-ms-extensions"], 0),
+            (&["--zig-cc-mode", "-target", "x86_64-windows-msvc"], 3),
+            (&["--icx-mode", msvc], 3),
+            (&["--clang-mode", mingw], 0),
+            (&["--clang-mode", "--target=x86_64-unknown-linux-gnu"], 0),
+        ] {
+            assert_eq!(macros(args), claimed, "{args:?}");
+        }
+        let intrinsics = bcc(&[
+            msvc,
+            "-nostdlibinc",
+            "-E",
+            "--input",
+            "#include <intrin.h>\n",
+        ]);
+        assert!(!intrinsics.status.success());
+        assert!(
+            stderr(&intrinsics).contains("which need -fms-extensions on this target"),
+            "{}",
+            stderr(&intrinsics)
+        );
+        let output = bcc(&[
+            msvc,
+            "-nostdlibinc",
+            "-fsyntax-only",
+            "--input",
+            "#include <float.h>\n#include <stdatomic.h>\n#include \
+             <stddef.h>\n_Static_assert(DBL_MANT_DIG == 53 && LDBL_MANT_DIG == 53, \
+             \"\");\natomic_int a; size_t n; wchar_t w;\n",
+        ]);
+        clean(&output);
+        // With the claim the header is Microsoft's intrinsics, which need
+        // a C library (`<stdlib.h>`), not the error.
+        let claimed = bcc(&[
+            msvc,
+            "-fms-extensions",
+            "-nostdlibinc",
+            "-E",
+            "--input",
+            "#include <intrin.h>\n",
+        ]);
+        assert!(
+            !stderr(&claimed).contains("need -fms-extensions"),
+            "{}",
+            stderr(&claimed)
+        );
+    }
+
     /// C99 §6.5.13p4, §6.5.14p4 and §6.5.15p4 leave these operands unevaluated,
     /// and GCC and Clang raise `-Wundef` only for the operands they evaluate,
     /// so the common `defined(X) && X < 1` stays quiet.

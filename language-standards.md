@@ -211,7 +211,18 @@ explicitly enabling `-fms-extensions` defines
 claim MSVC, even with `-fms-extensions`, so MinGW-w64 headers keep their GNU
 paths (`__CRT_INLINE` stays `extern inline` with `gnu_inline`). Only the umbrella flag claims MSVC; the
 individual `-fms-NAME` groups do not, and a later `-fno-ms-extensions`
-withdraws it. Both GNU and MSVC identity can therefore be claimed at once,
+withdraws it. bcc's own command line keeps the extensions opt-in on the MSVC
+target too, where the pinned Clang's driver turns on `-fms-extensions
+-fms-compatibility -fms-compatibility-version=19.33` by default (`clang
+-cc1` for the triple defines none of the four macros without them): pass
+`-fms-extensions`, or use the Clang personality (`--clang-mode`, and zig cc's
+and Intel's `icx`), which follows the driver and passes it before the command line's own
+options, so that `-fno-ms-extensions` still withdraws it. Without the claim
+on that target, bcc's `<float.h>` gives its own characteristics without
+reading the MSVC runtime's `<float.h>`, `<stdatomic.h>` defers to a following
+`<stdatomic.h>` as Clang's resource header does, and `<intrin.h>` and
+`<intrin0.h>` stop with an error naming `-fms-extensions` rather than look for
+a following header. Both GNU and MSVC identity can therefore be claimed at once,
 whereas Clang drops the GNU identity under `-fms-compatibility`. Every mode
 defines `__bcc__` `1`, `__bcc_major__`, `__bcc_minor__`, `__bcc_patchlevel__`
 and the string `__bcc_version__` from the package version. Every mode also
