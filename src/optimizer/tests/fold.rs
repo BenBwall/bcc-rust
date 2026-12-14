@@ -928,3 +928,44 @@ block0(v0: ptr, v1: ptr):
 ";
     assert_pass(Pass::Fold, input, expected);
 }
+
+/// A pointer compared with itself under every signed and unsigned
+/// predicate: the reflexive ones hold, the strict ones and `ne` do not.
+#[test]
+fn every_predicate_of_a_self_compared_pointer_folds() {
+    let input = "\
+function @f(ptr) -> i32 external {
+block0(v0: ptr):
+    v1 = icmp.ptr eq v0, v0
+    v2 = icmp.ptr ne v0, v0
+    v3 = icmp.ptr slt v0, v0
+    v4 = icmp.ptr sle v0, v0
+    v5 = icmp.ptr sgt v0, v0
+    v6 = icmp.ptr sge v0, v0
+    v7 = icmp.ptr ult v0, v0
+    v8 = icmp.ptr ule v0, v0
+    v9 = icmp.ptr ugt v0, v0
+    v10 = icmp.ptr uge v0, v0
+    v11 = zext.i32 v1
+    return v11
+}
+";
+    let expected = "\
+function @f(ptr) -> i32 external {
+block0(v0: ptr):
+    v1 = iconst.i1 1
+    v2 = iconst.i1 0
+    v3 = iconst.i1 0
+    v4 = iconst.i1 1
+    v5 = iconst.i1 0
+    v6 = iconst.i1 1
+    v7 = iconst.i1 0
+    v8 = iconst.i1 1
+    v9 = iconst.i1 0
+    v10 = iconst.i1 1
+    v11 = iconst.i32 1
+    return v11
+}
+";
+    assert_pass(Pass::Fold, input, expected);
+}
