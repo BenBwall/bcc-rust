@@ -166,7 +166,17 @@ block0:
     fn a_trap_in_another_mode_leaves_the_host_environment() {
         let before = host_registers();
         let run = crate::backend::interpreter::run_text(TRAPS_UPWARD, "upward");
-        assert!(run.result.is_err(), "{:?}", run.result);
+        assert!(
+            matches!(
+                run.result,
+                Ok(crate::backend::interpreter::Outcome {
+                    termination: crate::backend::interpreter::Termination::Aborted,
+                    ..
+                })
+            ),
+            "{:?}",
+            run.result
+        );
         assert_eq!(host_registers(), before);
         let third = format!(
             "{:?}",

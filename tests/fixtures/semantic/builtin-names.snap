@@ -317,6 +317,7 @@ __builtin_floorf32x has=0000 intrinsic ?(unprototyped) [] +0
 __builtin_floorf64 has=0000 intrinsic ?(unprototyped) [] +0
 __builtin_floorf64x has=0000 intrinsic ?(unprototyped) [] +0
 __builtin_floorl has=1111 intrinsic long double(long double) [TooFewArguments] +0
+__builtin_flt_rounds has=1111 intrinsic int() [] +0
 __builtin_fma has=1111 intrinsic double(double,double,double) [TooFewArguments] +0
 __builtin_fmaf has=1111 intrinsic float(float,float,float) [TooFewArguments] +0
 __builtin_fmaf128 has=0000 intrinsic ?(unprototyped) [] +0

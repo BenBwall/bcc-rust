@@ -69,8 +69,8 @@ int array(void) { int a[(int) (1.0 / 3.0 * 9.0)]; return sizeof a; }
 ";
 
     /// Which of [`CONSTANTS`]' functions compute at run time: the inexact
-    /// operations and conversions do; the exact product, the exact
-    /// conversion, the static initializers and the array bound fold.
+    /// operations and conversions do, the array bound's included; the exact
+    /// product, the exact conversion and the static initializers fold.
     fn assert_dynamic(text: &str, what: &str) {
         for (name, operation) in [
             ("third", "fdiv.f64"),
@@ -78,13 +78,16 @@ int array(void) { int a[(int) (1.0 / 3.0 * 9.0)]; return sizeof a; }
             ("sum", "fadd.f32"),
             ("big", "sitofp.f64"),
             ("compared", "fdiv.f64"),
+            // A function evaluates an array bound at run time, so the bound
+            // with an inexact quotient makes a variable length array.
+            ("array", "fdiv.f64"),
         ] {
             assert!(
                 function(text, name).contains(operation),
                 "{what}: {name}: {text}"
             );
         }
-        for name in ["six", "small", "array"] {
+        for name in ["six", "small"] {
             let body = function(text, name);
             assert!(
                 !body.contains("fdiv") && !body.contains("fmul") && !body.contains("itofp"),
@@ -762,10 +765,11 @@ int main(void) {
         );
         // WebAssembly has the default mode only.
         let text = stdout(
-            &["--target=wasm32-unknown-wasip1", "--emit=asm"],
-            "int f(void) { return __builtin_flt_rounds(); }\n",
+            &["--target=wasm32-wasip1", "--emit=asm"],
+            "int main(void) { return __builtin_flt_rounds(); }\n",
         );
-        assert!(text.contains("i32.const 1"), "{text}");
+        let main = &text[text.find("(func $main").unwrap_or_else(|| panic!("{text}"))..];
+        assert!(main[..main.find("\n  (func").unwrap_or(main.len())].contains("i32.const 1"));
     }
 
     /// glibc's `printf` raises "invalid" for a signaling NaN it formats.
