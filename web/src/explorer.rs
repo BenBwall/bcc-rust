@@ -791,39 +791,81 @@ mod tests {
         assert!(trace.omitted_expansions > 40_000);
     }
 
+    /// The processor time this thread has used, in the kernel's clock
+    /// ticks (10 ms), or the wall-clock time in those units where there is
+    /// no `/proc`. The site forbids unsafe code, so this reads `/proc`
+    /// rather than calling `clock_gettime`.
+    fn thread_ticks() -> u64 {
+        static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+        if let Ok(stat) = std::fs::read_to_string("/proc/thread-self/stat") {
+            // `utime` and `stime` are the 14th and 15th fields; the command
+            // name in parentheses, the second, may hold spaces.
+            let fields: Vec<_> = stat[stat.rfind(')').unwrap() + 2..].split(' ').collect();
+            return fields[11].parse::<u64>().unwrap() + fields[12].parse::<u64>().unwrap();
+        }
+        u64::try_from(
+            START
+                .get_or_init(std::time::Instant::now)
+                .elapsed()
+                .as_millis()
+                / 10,
+        )
+        .unwrap()
+    }
+
+    /// Asserts that `run`, given an input size, costs less than eight times
+    /// as much processor time at `size` as at a quarter of it, in one of
+    /// three tries: four times the input may cost four times as much, and a
+    /// quadratic cost would be sixteen times. Waiting for a loaded machine
+    /// counts in neither, as an elapsed-time budget did.
+    fn assert_linear(what: &str, size: usize, run: impl Fn(usize)) {
+        let cost = |size| {
+            let start = thread_ticks();
+            run(size);
+            thread_ticks() - start
+        };
+        let mut tries = Vec::new();
+        for _ in 0..3 {
+            let (few, many) = (cost(size / 4), cost(size));
+            eprintln!("{what}: {many} ticks for {size}, {few} for a quarter");
+            if many < 8 * few.max(1) {
+                return;
+            }
+            tries.push((many, few));
+        }
+        panic!("{what}: {size} against a quarter took {tries:?} ticks");
+    }
+
     #[test]
     fn a_long_line_maps_in_linear_time() {
         // One line of 288 KB, which took 6 s in the browser when each
         // entry recounted the line.
-        let source = "int x;".repeat(48_000) + "\n";
-        let started = std::time::Instant::now();
-        let compilation = compile(&source, false);
-        let elapsed = started.elapsed();
-        let last = compilation.pp_ranges.last().unwrap();
-        assert_eq!(last.line, 1);
-        assert!(compilation.preprocessed.is_some());
-        assert!(elapsed.as_secs() < 30, "{elapsed:?}");
+        assert_linear("a long line", 48_000, |count| {
+            let source = "int x;".repeat(count) + "\n";
+            let compilation = compile(&source, false);
+            let last = compilation.pp_ranges.last().unwrap();
+            assert_eq!(last.line, 1);
+            assert!(compilation.preprocessed.is_some());
+        });
     }
 
     #[test]
     fn a_large_source_maps_in_linear_time_and_its_listing_is_capped() {
         // Phase 3 makes three entries per line: a comment, a new-line and,
-        // at the end, the declaration's tokens.
-        let source = "/* hi */\n".repeat(40_000) + "int x;\n";
-        let started = std::time::Instant::now();
-        let compilation = compile(&source, false);
-        let elapsed = started.elapsed();
-        let listing = compilation.pp_tokens.as_deref().unwrap();
-        assert_eq!(listing.lines().count(), MAX_PP_ENTRIES + 1);
-        assert!(
-            listing
-                .trim_end()
-                .ends_with("more entries, not listed here")
-        );
-        assert_eq!(compilation.pp_ranges.len(), MAX_PP_ENTRIES);
-        // The whole compilation, not only the mapping; quadratic mapping
-        // took minutes here.
-        assert!(elapsed.as_secs() < 60, "{elapsed:?}");
+        // at the end, the declaration's tokens. The whole compilation is
+        // timed, not only the mapping; quadratic mapping took minutes here.
+        assert_linear("a large source", 40_000, |lines| {
+            let source = "/* hi */\n".repeat(lines) + "int x;\n";
+            let compilation = compile(&source, false);
+            let listing = compilation.pp_tokens.as_deref().unwrap();
+            assert_eq!(listing.lines().count(), MAX_PP_ENTRIES + 1);
+            assert!(
+                listing
+                    .trim_end()
+                    .ends_with("more entries, not listed here")
+            );
+            assert_eq!(compilation.pp_ranges.len(), MAX_PP_ENTRIES);
+        });
     }
 
     #[test]
