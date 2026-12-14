@@ -480,16 +480,52 @@ int main(void) {
         if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
             return;
         }
-        for flags in [
-            &["--compiler-identity=gcc"][..],
-            &["--compiler-identity=clang", "-frounding-math"],
+        // The pragma under one identity, the option under the other: a
+        // program that changes the mode must make its environment
+        // accessible, or the compilers fold `rint (2.5)` to nearest.
+        let pragma = format!("#pragma STDC FENV_ACCESS ON\n{ENVIRONMENT}");
+        for (flags, source) in [
+            (&["--compiler-identity=gcc", "-frounding-math"][..], ENVIRONMENT),
+            (&["--compiler-identity=clang"], pragma.as_str()),
         ] {
-            let printed = run_arms(flags, ENVIRONMENT);
+            let printed = run_arms(flags, source);
             let (reference_arm, reference) = &printed[printed.len() - 2];
             assert_eq!(reference.lines().count(), 13, "{reference_arm}: {reference}");
             for (what, output) in &printed {
                 assert_eq!(output, reference, "{what} against {reference_arm}");
             }
+        }
+    }
+
+    /// An exact zero sum of opposite signs is `-0` rounding downward:
+    /// semantic analysis does not fold one where the mode may change, and
+    /// LLVM, which folds it to `+0` at `-O2`, sees no constant operand.
+    const ZEROS: &str = r#"#include <fenv.h>
+#include <stdio.h>
+#include <string.h>
+int main(void) {
+    fesetround(FE_DOWNWARD);
+    double t = -0.0, r = -0.0;
+    r -= t;
+    double u = 0.0, v = -0.0;
+    u += v;
+    long double a = -0.0L, b = -0.0L;
+    b -= a;
+    double w = 1.5 - 1.5;
+    unsigned char c[10];
+    memcpy(c, &b, 10);
+    printf("%a %a %x %a\n", r, u, c[9], w);
+    return 0;
+}
+"#;
+
+    #[test]
+    fn a_zero_sum_takes_the_sign_of_the_mode() {
+        if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            return;
+        }
+        for (what, printed) in run_arms(&["-frounding-math"], ZEROS) {
+            assert_eq!(printed, "-0x0p+0 -0x0p+0 80 -0x0p+0\n", "{what}");
         }
     }
 
