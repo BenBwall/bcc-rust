@@ -171,8 +171,11 @@ both parts are NaN, C99 §G.5.1p4), using only arithmetic and the parts'
 bits. Test: `backend::wasm::tests::runtime::complex_multiplication_and_division_follow_compiler_rt`,
 which compiles exact, scaled and Annex G cases for all three types at
 `-O0` and `-O2`, runs them under Node and compares with glibc and libgcc's
-output. The wasm torture survey of the fixed binary passes `complex-5.c`
-and changes nothing else. Because the sweep's binary is `main`'s, the
+output. GCC 15.2's c-torture `execute` tests through the wasm back end
+(`scripts/wasm/survey_torture.py`, 1,677 tests), `main` against the
+binary with both wasm fixes: 1,479 to 1,480 passing under the Clang
+identity and 1,546 to 1,547 under GCC's, the difference being
+`complex-5.c` in both, and no other test changes its result. Because the sweep's binary is `main`'s, the
 generator keeps complex arithmetic out of the wasm arms; a confirmation
 run with the fixed binary put it back (below).
 
