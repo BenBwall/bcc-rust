@@ -1519,18 +1519,20 @@ impl State {
             // personality reads it (Clang's `CLCompatOptions.td` and
             // `RenderFloatingPointOptions`). bcc keeps the rest of IEC 60559
             // semantics, and `cl` keeps `errno` under both.
-            | "fp:fast" | "fp:precise" if invocation.personality == Personality::ClangCl =>
-                self.bcc.push(
-                    if option == "fp:fast" {
-                        "-fno-math-errno"
-                    } else {
-                        "-fno-fast-math"
-                    }
-                    .into(),
-                ),
+            // Its `/fp:fast` also gives rounding math up, where its
+            // `/fp:precise` leaves an earlier `/fp:strict`'s in place, as
+            // clang-cl 23 does.
+            | "fp:fast" if invocation.personality == Personality::ClangCl => {
+                self.bcc.push("-fno-math-errno".into());
+                self.bcc.push("-fno-rounding-math".into());
+            },
+            | "fp:precise" if invocation.personality == Personality::ClangCl =>
+                self.bcc.push("-fno-fast-math".into()),
             // The last `/fp:` model decides: a later `precise` or `fast`
             // gives an earlier `strict`'s rounding mode up.
             | "fp:precise" | "fp:fast" => self.bcc.push("-fno-rounding-math".into()),
+            // Exceptions ignored again, rounding math left as it was.
+            | "fp:except-" => self.bcc.push("-fno-trapping-math".into()),
             | "diagnostics:classic" => self.diagnostics = "msvc-classic",
             | "diagnostics:column" => self.diagnostics = "msvc",
             | "diagnostics:caret" => self.diagnostics = "msvc-caret",
@@ -1591,7 +1593,6 @@ impl State {
             | "Qpar-"
             | "arch:SSE2"
             | "fp:contract"
-            | "fp:except-"
             | "volatile:iso"
             | "Zc:preprocessor"
             | "analyze-" => {},
