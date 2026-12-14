@@ -2632,14 +2632,20 @@ of `-fasynchronous-unwind-tables` and `-fno-asynchronous-unwind-tables` is
 the `-fno-` form and no `-funwind-tables` is the last of its pair;
 `-fno-unwind-tables` alone changes nothing, and `-funwind-tables` keeps the
 tables (asynchronous ones, which meet the synchronous contract it asks
-for). The GCC and Clang personalities pass all four options on and add
-`-funwind-tables` under `-fexceptions` (which they otherwise ignore with a
-warning), as both compilers keep the tables then; the TCC personality
-passes on TCC's `-f[no-]asynchronous-unwind-tables`. As Clang's driver
-does, the Clang personality also leaves them out for `-ffreestanding` (not
-followed by `-fhosted`) when no `-f[no-]asynchronous-unwind-tables` is
-given; GCC keeps them there, and `-static` and `-fno-pic` change nothing
-under either. What a compilation without tables contains, measured against GCC 13.3, GCC 14.2 and Clang
+for). The personalities pass the four options on and then make bcc decide
+as their driver does (`personality/unwind_tables.rs`, one computation for
+the GCC, Clang, zig cc, icx and clang-cl personalities): Clang's level is
+asynchronous by default on x86-64 unless the code is freestanding (the last
+of `-ffreestanding` and `-fhosted`), so the Clang-based personalities leave
+the tables out for `-ffreestanding` (clang-cl's `/clang:-ffreestanding`)
+when no unwind-table option says otherwise, and GCC's ignores
+freestanding; exceptions keep every function's table whatever the level:
+`-fexceptions` (also GCC's renamed `-fhandle-exceptions`, with GCC's
+warning), and under clang-cl `/EHs`, `/EHa` or `/GX` read as its driver
+reads them (an invalid `/EH` value is refused as there). The TCC
+personality passes on TCC's `-f[no-]asynchronous-unwind-tables`.
+`-static` and `-fno-pic` change nothing under either. What a compilation
+without tables contains, measured against GCC 13.3, GCC 14.2 and Clang
 23.1.5 with `readelf` and `objdump`:
 
 | Target | Without `-g` | With `-g` |
@@ -2653,7 +2659,10 @@ The LLVM back end marks every definition `nounwind` and no definition
 neither `.eh_frame` FDEs nor SEH tables, and `.debug_frame` when the module
 has debug information. The native back end leaves its `.cfi_*` and `.seh_*`
 directives out (`emit::Unwind`), or after `.cfi_sections .debug_frame`
-keeps the `.cfi_*` ones, which the assembler and `--native-object` turn
+keeps the `.cfi_*` ones (the selector written once before the first
+function, after file-scope assembly, as LLVM writes it, so the assembler's
+last `.cfi_sections` is the compiler's), which the assembler and
+`--native-object` turn
 into `.debug_frame` (`object/unwind.rs` writes the CIE and FDEs as LLVM's
 assembler does); the instructions are byte-identical either way. Without
 tables a Win64 function cannot be unwound through, so `longjmp` out of a

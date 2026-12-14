@@ -248,6 +248,21 @@ mod tests {
                 &["-ffreestanding", "-fexceptions"][..],
                 true,
             ),
+            // GCC's old name for `-fexceptions`, and its negation.
+            (
+                "--gcc-mode",
+                &["-fno-asynchronous-unwind-tables", "-fhandle-exceptions"][..],
+                true,
+            ),
+            (
+                "--gcc-mode",
+                &[
+                    "-fhandle-exceptions",
+                    "-fno-handle-exceptions",
+                    "-fno-asynchronous-unwind-tables",
+                ][..],
+                false,
+            ),
             ("--tcc-mode", &[][..], true),
             (
                 "--tcc-mode",
@@ -277,6 +292,142 @@ mod tests {
                 kept,
                 "{args:?}: {sections:?}"
             );
+        }
+    }
+
+    /// GCC takes `-fhandle-exceptions` as `-fexceptions`, with its warning.
+    #[test]
+    fn gcc_renames_handle_exceptions() {
+        let directory = Directory::new("handle-exceptions");
+        directory.write("a.c", CALLS);
+        let output = directory.bcc(&[
+            "--gcc-mode",
+            LINUX,
+            "-fno-asynchronous-unwind-tables",
+            "-fhandle-exceptions",
+            "-c",
+            "a.c",
+        ]);
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        assert!(
+            text(&output.stderr).contains(
+                "warning: '-fhandle-exceptions' has been renamed '-fexceptions' (and is now on by \
+                 default)"
+            ),
+            "{}",
+            text(&output.stderr)
+        );
+    }
+
+    /// clang-cl decides as its driver does: `/EHs`, `/EHa` and `/GX` give C
+    /// exceptions, which keep the tables of a function that calls (`/kernel`
+    /// is refused), and `/clang:-ffreestanding` drops them unless a later
+    /// `/clang:-fhosted` or an unwind-table option says otherwise; the bare
+    /// Clang spellings are ignored, as clang-cl ignores them. Measured with
+    /// clang-cl 23.1.5.
+    #[test]
+    fn clang_cl_follows_its_driver() {
+        let directory = Directory::new("clang-cl");
+        directory.write("a.c", CALLS);
+        const OFF: &str = "/clang:-fno-asynchronous-unwind-tables";
+        for (options, kept) in [
+            (&[][..], true),
+            (&[OFF][..], false),
+            (&["/EHsc", OFF][..], true),
+            (&["/EHs", OFF][..], true),
+            (&["/EHa", OFF][..], true),
+            (&["/EHs-c-", OFF][..], false),
+            (&["/EHsc", "/EHs-", OFF][..], false),
+            (&["/EHa", "/EHs-", OFF][..], true),
+            (&["/GX", OFF][..], true),
+            (&["/EHs-", "/GX", OFF][..], false),
+            (&["/clang:-ffreestanding"][..], false),
+            (&["/clang:-ffreestanding", "/clang:-fhosted"][..], true),
+            (
+                &[
+                    "/clang:-ffreestanding",
+                    "/clang:-fasynchronous-unwind-tables",
+                ][..],
+                true,
+            ),
+            (
+                &["/clang:-ffreestanding", "/clang:-funwind-tables"][..],
+                true,
+            ),
+            (&["/EHsc", "/clang:-ffreestanding"][..], true),
+            (&["-ffreestanding"][..], true),
+            (&["-fno-asynchronous-unwind-tables"][..], true),
+        ] {
+            let mut args = vec!["--clang-cl-mode", "/c", "a.c", "/Fo:a.obj"];
+            args.extend_from_slice(options);
+            let output = directory.bcc(&args);
+            assert!(
+                output.status.success(),
+                "{args:?}: {}",
+                text(&output.stderr)
+            );
+            let sections = sections(&directory.read("a.obj"));
+            assert_eq!(
+                sections.iter().any(|section| section.starts_with(".pdata")),
+                kept,
+                "{args:?}: {sections:?}"
+            );
+        }
+        let output = directory.bcc(&["--clang-cl-mode", "/EHr", "/c", "a.c"]);
+        assert!(!output.status.success());
+        assert!(
+            text(&output.stderr).contains("invalid value 'r' in '/EH'"),
+            "{}",
+            text(&output.stderr)
+        );
+    }
+
+    /// File-scope assembly that selects `.eh_frame`, selects `.debug_frame`,
+    /// or defines a function with its own call-frame directives: the
+    /// assembler's last `.cfi_sections` decides for the whole file, and the
+    /// compiler writes its own selector before its first function, as LLVM
+    /// does, so the counts of FDEs in each section are Clang 23.1.5's on
+    /// every path.
+    #[test]
+    fn file_scope_assembly_meets_the_selector_as_in_clang() {
+        let directory = Directory::new("file-scope");
+        let f = "int f(int x) { return x + 1; }\n";
+        directory.write(
+            "eh.c",
+            &format!("__asm__(\".cfi_sections .eh_frame\");\n{f}"),
+        );
+        directory.write(
+            "debug.c",
+            &format!("__asm__(\".cfi_sections .debug_frame\");\n{f}"),
+        );
+        directory.write(
+            "own.c",
+            &format!("__asm__(\".globl g\\ng:\\n.cfi_startproc\\nret\\n.cfi_endproc\");\n{f}"),
+        );
+        let off = "-fno-asynchronous-unwind-tables";
+        for (source, options, eh_frame, debug_frame) in [
+            ("eh.c", &[][..], 1, 0),
+            ("eh.c", &[off][..], 0, 0),
+            ("eh.c", &["-g", off][..], 0, 1),
+            ("debug.c", &[][..], 0, 1),
+            ("debug.c", &[off][..], 0, 0),
+            ("debug.c", &["-g", off][..], 0, 1),
+            ("own.c", &[][..], 2, 0),
+            ("own.c", &[off][..], 1, 0),
+            ("own.c", &["-g", off][..], 0, 2),
+        ] {
+            for back_end in [&[][..], &["--backend=native"]] {
+                let mut args = vec![LINUX, "-c", source, "-o", "a.o"];
+                args.extend_from_slice(back_end);
+                args.extend_from_slice(options);
+                directory.built(&args);
+                let object = directory.read("a.o");
+                assert_eq!(
+                    (fdes(&object, ".eh_frame"), fdes(&object, ".debug_frame")),
+                    (eh_frame, debug_frame),
+                    "{args:?}"
+                );
+            }
         }
     }
 
@@ -481,6 +632,45 @@ int main(void) { return leaf(1) + framed(2) + dynamic(3) + early(4); }
             eprintln!("skipping: the programs run on an x86-64 Linux host");
         }
         runs
+    }
+
+    /// How many FDEs an ELF64 object's section `name` holds, 0 if it has
+    /// none: `.eh_frame` records whose CIE pointer is not 0 (LSB 5.0
+    /// §10.6.1), or `.debug_frame` records whose CIE id is not `0xffffffff`
+    /// (DWARF 5 §6.4.1), 32-bit DWARF.
+    fn fdes(object: &[u8], name: &str) -> usize {
+        let u16_at = |at: usize| u16::from_le_bytes(object[at..at + 2].try_into().unwrap());
+        let u32_at = |at: usize| u32::from_le_bytes(object[at..at + 4].try_into().unwrap());
+        let u64_at = |at: usize| u64::from_le_bytes(object[at..at + 8].try_into().unwrap());
+        let table = usize::try_from(u64_at(0x28)).unwrap();
+        let size = usize::from(u16_at(0x3A));
+        let names = table + size * usize::from(u16_at(0x3E));
+        let names = usize::try_from(u64_at(names + 0x18)).unwrap();
+        let Some(header) = (0..usize::from(u16_at(0x3C)))
+            .map(|index| table + size * index)
+            .find(|&header| {
+                let at = names + u32_at(header) as usize;
+                object[at..].starts_with(name.as_bytes()) && object[at + name.len()] == 0
+            })
+        else {
+            return 0;
+        };
+        let start = usize::try_from(u64_at(header + 0x18)).unwrap();
+        let end = start + usize::try_from(u64_at(header + 0x20)).unwrap();
+        let cie = if name == ".debug_frame" { u32::MAX } else { 0 };
+        let mut at = start;
+        let mut count = 0;
+        while at + 8 <= end {
+            let length = u32_at(at) as usize;
+            if length == 0 {
+                break;
+            }
+            if u32_at(at + 4) != cie {
+                count += 1;
+            }
+            at += 4 + length;
+        }
+        count
     }
 
     /// The names of an ELF64 or AMD64 COFF object's sections.

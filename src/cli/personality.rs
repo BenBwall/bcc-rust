@@ -62,6 +62,7 @@ mod zig;
 mod inlining;
 mod known;
 mod unimplemented;
+mod unwind_tables;
 mod version;
 
 use std::{

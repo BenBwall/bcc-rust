@@ -76,6 +76,11 @@ use super::{
         Treatment,
         treatment,
     },
+    unwind_tables::{
+        ClangClExceptions,
+        Driver,
+        UnwindTables,
+    },
     version,
 };
 use crate::{
@@ -223,6 +228,17 @@ pub(super) fn plan(invocation: &Invocation) -> Result<Plan, MainError> {
         if clang_cl && let Some(clang) = option.strip_prefix("clang:") {
             // `/clang:OPTION` gives clang-cl a Clang option, read below.
             clang_arguments.push(clang);
+            continue;
+        }
+        // clang-cl's exception handling switches, read for the unwind
+        // tables (`unwind_tables`) and otherwise ignored as before: C has
+        // no exceptions of its own to handle.
+        if clang_cl && let Err(value) = state.exceptions.read(option) {
+            state.command_line_error(
+                invocation,
+                None,
+                format_args!("invalid value '{value}' in '/EH'"),
+            );
             continue;
         }
         // clang-cl's `/openmp` flags, which `/o` below would otherwise
@@ -464,6 +480,17 @@ pub(super) fn plan(invocation: &Invocation) -> Result<Plan, MainError> {
         }
     }
     common.append(&mut clang_options);
+    // clang-cl's own decision about the unwind tables, which bcc's command
+    // line then follows; `cl` always writes them.
+    if clang_cl {
+        let tables = UnwindTables::of(
+            common.iter().filter_map(|option| option.to_str()),
+            state.exceptions.enabled(),
+        );
+        if let Some(option) = tables.correction(Driver::Clang, target) {
+            common.push(option.into());
+        }
+    }
     if let Some(option) = state.inlining.option() {
         common.push(option.into());
     }
@@ -1224,6 +1251,9 @@ struct State {
     /// `D`), for `cl`'s warning D9025.
     switches:                Vec<(String, String, String)>,
     errors:                  usize,
+    /// clang-cl's `/EH`, `/GX` and `/kernel` switches, which decide whether
+    /// C code has exceptions and so keeps its unwind tables.
+    exceptions:              ClangClExceptions,
 }
 
 impl Default for State {
@@ -1234,6 +1264,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             bcc:                     Vec::new(),
+            exceptions:              ClangClExceptions::default(),
             openmp:                  None,
             unused:                  Vec::new(),
             unused_severity:         DriverSeverity::Warning,
