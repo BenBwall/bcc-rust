@@ -30,8 +30,9 @@ const HANG_GUARD: Duration = Duration::from_secs(300);
 /// Processor time the calling thread has used: nanoseconds on Unix, and
 /// processor cycles on Windows, whose thread times otherwise count in
 /// scheduler ticks of about 16 ms. Only ratios of two such times from one
-/// thread mean anything, so the unit never leaves this module.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+/// thread mean anything, so the unit never leaves this module and the type
+/// offers no comparison but [`ProcessorTime::ratio`].
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct ProcessorTime(u64);
 
 impl ProcessorTime {
@@ -148,9 +149,9 @@ fn thread_processor_time() -> u64 {
 /// The calling thread's processor time in this module's unit.
 #[cfg(windows)]
 fn thread_processor_time() -> u64 {
-    use windows_sys::Win32::System::Threading::{
-        GetCurrentThread,
-        QueryThreadCycleTime,
+    use windows_sys::Win32::System::{
+        Threading::GetCurrentThread,
+        WindowsProgramming::QueryThreadCycleTime,
     };
     // SAFETY: the call has no preconditions; its pseudo-handle names the
     // calling thread and needs no closing.
