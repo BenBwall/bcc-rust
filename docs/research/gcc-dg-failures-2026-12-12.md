@@ -1100,3 +1100,114 @@ suffixes, and found these; each is fixed with a regression test in
 - IR tests pin the folds' edges: factors -1 and the minimum, `exact`
   divisions, products with the other wrap flag only, a poison factor, and
   every predicate of a self-compared pointer.
+
+## Rerun on `main` at `5182d6a62` (2026-12-14)
+
+Run with the tracked runner (`scripts/run_gcc_dg_execute.py`), GCC identity,
+three workers, a 60-second deadline, on the dev-profile binary of `main`
+after #520 (`build/scratch.survey1214/runs.sh`, which also reran the torture,
+`dfp` and WebAssembly surveys:
+[2026-12-14 torture record](gcc-torture-execute-linux-2026-12-14.md)). Both
+countings of the rounds above, over the 2,117 applicable sources:
+
+| Binary | Runner flags | A0 pass | B0 pass | A1 pass | B1 pass | Pass in every arm run |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `main` at `1d5c04dd2` (2026-12-12) | none | 1,948 | 1,950 | | | 1,948 |
+| `main` at `5182d6a62` | none | 1,977 | 1,979 | | | 1,977 |
+| `main` at `1d5c04dd2` (2026-12-12), rerun now | all three | 1,971 | 1,971 | 1,969 | 1,970 | 1,965 |
+| `agent/gccdg-gaps-5` at `425894a34` (fifth round) | all three | 1,999 | 2,001 | 2,001 | 2,003 | 1,996 |
+| `main` at `5182d6a62` | all three | 1,999 | 2,001 | 2,001 | 2,003 | 1,996 |
+
+The flagless rows are the 2026-12-12 rerun's counting; its run used the
+untracked selection lists and `run_gcc_torture_execute.py`, and the tracked
+runner selects the same 2,117 tests (`gcc.dg` 1,002 / 1,003 / 1,002 of
+1,104, `gcc.dg/torture` 975 / 976 / 975 of 1,013 now). The 2026-12-12
+binary's all-flags row was measured for this rerun: it is today's runner
+over that binary, so the tests whose options bcc learned since (the
+`sibcall` tests' `-foptimize-sibling-calls`, `-fshort-wchar`,
+`-fstack-protector-explicit`) are front-end errors there ("unexpected
+argument"), as they were for the binary itself. That binary looks for its
+bundled Clang at the path of its deleted worktree; a symbolic link from
+that path to the same pinned LLVM 23.1.5 let it link, and was removed after
+the run.
+
+**No test passes in fewer arms than before** in either comparison, and
+`main` agrees with the fifth round's branch run test for test in all four
+arms. Every failing arm fails with the message it had there except
+`c23-attr-reproducible-5` and `c23-attr-unsequenced-5`, which #517's
+refusal of `__builtin_has_attribute` by name now stops at the builtin
+("`__builtin_has_attribute` is not supported") instead of at its unknown
+operand.
+
+Changes without the runner's flags, arms A0 and B0, since 2026-12-12 (32
+tests, every one in both arms):
+
+| PR | Tests | Change |
+| --- | --- | --- |
+| #511 | `bf-ms-layout`, `torture/pr68037-1`, `-2`, `-3`, `torture/pr98219-1`, `-2` | fail → pass: the runner passes `-mms-bitfields` and `-mgeneral-regs-only` |
+| #511 | `fshort-wchar`, `ssp-1`, `ssp-2`, `stackprotectexplicit1` | fail → pass |
+| #511 | `atomic-lockfree` (wrong result → link error), `attr-weakref-1` (front-end error → link error) | both pass with `--additional-sources`, which builds the auxiliary source each needs |
+| #512 | `builtin-object-size-7`, `-16`, `-pr101832`, `builtin-dynamic-object-size-7`, `-16`, `strict-flex-array-3` | fail → pass |
+| #513 | `sibcall-1`, `-2`, `-3`, `-4`, `-6`, `-9`, `-10` | fail → pass |
+| #518 | `alias-7`, `c2y-complex-1`, `c2y-imaginary-constants-11`, `pr56078`, `pr87054`, `torture/pr50444` | fail → pass |
+| #518 | `cwsc1` | lowering refusal → wrong result (the fifth round's R row) |
+
+Changes with all three flags, arms A0, B0, A1 and B1, from the 2026-12-12
+binary (37 tests):
+
+| PR | Tests | Change |
+| --- | --- | --- |
+| #511 | `atomic-lockfree`, `attr-weakref-1`, `fshort-wchar`, `ssp-1`, `ssp-2`, `stackprotectexplicit1` | fail → pass in all four (`ssp-1`, `-2` passed in A0 and A1 before) |
+| #512 | `builtin-object-size-7`, `-pr101832`, `builtin-dynamic-object-size-7`, `strict-flex-array-3` | fail → pass in all four |
+| #512 | `builtin-object-size-16`, `builtin-dynamic-object-size-16` | fail → pass in A0 and B0 (A1 and B1: GCC's `-O2` answer bcc does not copy, above) |
+| #512 | `builtin-object-size-4`, `builtin-dynamic-object-size-15` | fail → pass in A1 and B1 (bisected on the kept binaries of #511 and #512, B1 built through `--emit=asm`) |
+| #513 | `sibcall-1` to `-4`, `-6` to `-10`, `stack-check-7`, `-8`, `pr47028` | front-end error → pass: the runner passes `-foptimize-sibling-calls` and `-fno-optimize-sibling-calls`, which bcc now takes |
+| #514 | `20001108-1`, `fastmath-1`, `ifelse-2` | compiler crash in A1 and B1 (`gvn`) → pass |
+| #518 | `alias-7`, `c2y-complex-1`, `c2y-imaginary-constants-11`, `pr56078`, `pr87054`, `torture/pr50444` | fail → pass in all four |
+| #518 | `fwrapv-2` | passes in A1 as well as B1 (`combine` rule 10) |
+| #518 | `cwsc1` | lowering refusal → wrong result |
+
+### Remaining failures (all flags)
+
+121 tests fail in at least one of the four arms (127 on `main` at
+`5d611f951`, the fifth round's count; 152 for the 2026-12-12 binary under
+today's runner). They are the fifth round's 127 minus its six R fixes, each
+under the cause that round gave it; no new cause appeared:
+
+| Class | Tests | Cause |
+| --- | ---: | --- |
+| R | 2 | GCC 14 features: `mode (BC)`, a complex `__bf16` (`torture/bfloat16-complex`; `HF`, `HC` and `BF` are refused too); the `no_callee_saved_registers` calling convention (`torture/no-callee-saved-run-1a`, refused by lowering) |
+| R | 3 | `__builtin_has_attribute` (GCC 9 on), which bcc refuses by name, asked about GCC 15's `reproducible` and `unsequenced` (`c23-attr-reproducible-5`, `c23-attr-unsequenced-5`; GCC 14 rejects these attributes too); GCC 15's `__builtin_counted_by_ref` (`builtin-counted-by-ref-1`, refused by lowering) |
+| R | 1 | `cwsc1`: the builtin works; the test reads the chain through an uninitialized local register variable, which only GCC reads from `%r10` (Clang 23 fails it too) |
+| O | 30 | object sizes: GCC answers bcc does not copy, `counted_by` (GCC 15), parameter sizes from `access` and array bounds, a loop's trip count, a pointer comparison GCC folds |
+| O | 22 | a GCC fold or optimization the test asserts (the fifth round's "The folds the tests assert": the optimizer's inline-only bodies 4, unused internal globals 2, store forwarding and alias analysis 2, value ranges and noreturn inference 2, pass ordering 1, the runner's default flags 1, folds only `--opt=bcc` makes, so A0 and B0 fail, 2 (`torture/pr27302`, `fwrapv-2`), GCC-specific folds, canonicalizations and implicit builtins 8) |
+| O | 12 | `_Float128x`, which GCC 14 does not support on x86-64 either |
+| O | 10 | GCC's GIMPLE front end |
+| O | 7 | `-fexceptions` cleanups through `unwind.h` |
+| O | 7 | `-fsplit-stack` |
+| O | 3 | `-frounding-math` |
+| O | 7 | one option each: `-fno-inline-atomics`, `-funsigned-bitfields`, `-fprofile-arcs`, `-Ofast`, `--specs`, `-fexec-charset`, and LLVM 23's `-O0` `bf16` legalization (`torture/bfloat16-builtin-issignaling-1`, A0 only) |
+| O | 4 | `ilp32` or GCC's default flags |
+| O | 4 | type-based alias analysis |
+| O | 2 | `-flto` |
+| O | 4 | one each: `-fplan9-extensions`, GCC 15's `nullptr` default, `-fshort-enums`, `[*]` in a compound literal |
+| O | 2 | an effective target or `dg-shouldfail` the runner does not evaluate (`atomic-store-6` in the LLVM arms, `field-merge-6` in A1 and B1) |
+| G | 1 | `pr119151` fails with GCC 13.3 too |
+| | 121 | |
+
+By arm: 51 tests are wrong results in all four arms, 41 front-end errors in
+all four, 17 link errors in all four, 2 lowering refusals in all four, and 10
+differ by arm (`atomic-store-6`, `builtin-object-size-4`, `-16`,
+`builtin-dynamic-object-size-15`, `-16`, `field-merge-6`, `fwrapv-2`,
+`va-arg-pack-len-1`, `torture/bfloat16-builtin-issignaling-1`,
+`torture/pr27302`), each for the reason the fifth round and the
+optimized-arms record give.
+
+Of these, bcc lacks a GCC 14 feature in two tests, each with its own cause
+(`mode (BC)` and `no_callee_saved_registers`), and in two more lacks
+`__builtin_has_attribute`, though those tests also need GCC 15's
+attributes; `__builtin_counted_by_ref` is GCC 15's. The largest causes left
+that bcc could take on are options: `-fexceptions` with `unwind.h` (7),
+`-fsplit-stack` (7) and `-frounding-math` (3), each a subsystem of its own
+(the fourth round's "Left, and why"), then the optimizer's inline-only
+bodies (4).

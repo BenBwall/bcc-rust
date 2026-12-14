@@ -729,8 +729,10 @@ bcc implements are applied, so read the
 [October 2026 execute results](docs/research/gcc-torture-execute-results.md) (Windows), the
 [December 2026 Linux results](docs/research/gcc-torture-execute-linux-2026-12-06.md) and their
 [2026-12-11 rerun](docs/research/gcc-torture-execute-linux-2026-12-11.md), which adds `gcc.dg` run tests,
-and the [2026-12-12 rerun](docs/research/gcc-torture-execute-linux-2026-12-12.md) of all three surveys
-(torture, `gcc.dg` and `gcc.dg/dfp`) on `main` after #507,
+the [2026-12-12 rerun](docs/research/gcc-torture-execute-linux-2026-12-12.md) of all three surveys
+(torture, `gcc.dg` and `gcc.dg/dfp`) on `main` after #507, and the
+[2026-12-14 rerun](docs/research/gcc-torture-execute-linux-2026-12-14.md) on `main` after #520,
+which adds the four-arm `gcc.dg` run with every runner flag and the WebAssembly survey,
 before treating a failure as a miscompile.
 `--x-file-options` applies the flags a source's DejaGnu `.x` file sets with a
 top-level `set additional_flags` or `lappend additional_flags` (such as
