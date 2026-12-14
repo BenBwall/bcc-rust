@@ -139,8 +139,29 @@ feature matrix, is implemented through the batch pipeline. These limits remain:
   extension diagnostics and warning-group diagnostics point at the outermost
   invocation instead, as Clang does; no expansion backtrace is rendered.
   Preprocessing diagnostics precede parser diagnostics by pipeline design.
-- The added syntax costs parser time and retained memory; see
-  [Performance](#performance).
+- GCC features GCC's own run tests still find missing or different under
+  the GCC identity (the
+  [2026-12-14 survey](docs/research/gcc-torture-execute-linux-2026-12-14.md)
+  and the [`gcc.dg` failure record](docs/research/gcc-dg-failures-2026-12-12.md)
+  have the tests and the rest of the triage):
+  - Options the command line does not accept: `-fexceptions` (cleanups
+    through `unwind.h`), `-fsplit-stack`, `-frounding-math`,
+    `-funsigned-bitfields` and `-fno-strict-aliasing`, each an "unexpected
+    argument".
+  - GCC 15's `counted_by` (accepted and ignored) and
+    `__builtin_counted_by_ref`, and `__builtin_has_attribute`, which is
+    refused by name.
+  - `no_callee_saved_registers`, refused by lowering ("calling
+    conventions"); the `mode` attribute's `HF`, `HC`, `BF` and `BC` modes,
+    and so complex `__bf16`; C2y's `__builtin_uabs` family, accepted by
+    semantic analysis and refused by lowering; and atomic complex objects,
+    refused by lowering.
+  - Sibling calls that return a structure are made only for Clang's
+    `musttail` ([middle-end.md](middle-end.md), "Sibling calls"); stack
+    protectors only on Linux targets (middle-end.md, "Stack protector");
+    pointer parameters are not sized from `access` or array bounds in object
+    size queries, deliberately (below, the attribute table).
+  - `_Float128x`, which GCC 14 does not support on x86-64 either.
 
 ## CLI reference
 
@@ -4900,8 +4921,8 @@ formula to it as `c + 0i`, so `(100000 + 7i) / 70000` is `1` under GCC and
 expressions fold with the same rules, the parts held exactly in the floating
 carrier, so a complex integer constant initializes a static object.
 
-Not modeled: `++` and `--` on complex values, `_Atomic` complex integers
-(refused by lowering), and the `-pedantic` diagnostic for `~` as conjugate
+Not modeled: `_Atomic` complex integers (refused by lowering, as every
+atomic complex object is), and the `-pedantic` diagnostic for `~` as conjugate
 under the Clang identity (reported as "`~` for complex conjugation" under
 the `RealImag` feature for both).
 

@@ -5529,7 +5529,9 @@ Here no exception can occur at all, so no barrier is needed and the fact
 reaches every block the edge dominates.
 The rule restores the fold of `isunordered (x, y) || x >= y || x < y` that
 GCC's `ieee/compare-fp-3` relies on, the one regression of the
-[2026-12-12 torture survey](docs/research/gcc-torture-execute-linux-2026-12-12.md#regression).
+[2026-12-12 torture survey](docs/research/gcc-torture-execute-linux-2026-12-12.md#regression);
+the [2026-12-14 survey](docs/research/gcc-torture-execute-linux-2026-12-14.md) passes it in all six
+arms under the GCC identity, without the `.x` file's `-fno-trapping-math`.
 
 GCC's dominator and value-range passes fold `x > +Inf` to `false` at
 `-O2`, losing the exception that its `torture/inf-compare-*` tests expect
