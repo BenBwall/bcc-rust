@@ -816,6 +816,55 @@ impl Cli {
         failed
     }
 
+    /// Reports the bit-field signedness options under any identity but
+    /// GCC's, which alone applies them
+    /// ([`crate::configuration::CompilerConfiguration::unsigned_bit_fields`]),
+    /// as Clang's driver does: Clang warns that it does not support
+    /// `-funsigned-bitfields`, takes `-fsigned-bitfields`, its own
+    /// behaviour, silently, and knows neither `-fno-` form. Under the TCC
+    /// and MSVC identities, whose compilers have no such option, the
+    /// warning says that plain bit-fields stay signed. Returns whether any
+    /// was an error.
+    pub(super) fn report_bit_field_signedness_options(&self) -> bool {
+        use super::driver::{
+            Severity,
+            report,
+        };
+        let clang = match self.compiler_identity {
+            | Identity::Gcc => return false,
+            | Identity::Clang | Identity::ClangCl => true,
+            | Identity::Msvc | Identity::Tcc => false,
+        };
+        let mut failed = false;
+        for option in &self.language_option {
+            match option.as_str() {
+                | "-funsigned-bitfields" if clang => report(
+                    self,
+                    Severity::Warning,
+                    format_args!("the clang compiler does not support '{option}'"),
+                ),
+                | "-funsigned-bitfields" => report(
+                    self,
+                    Severity::Warning,
+                    format_args!(
+                        "'{option}' is ignored: plain bit-fields are signed under this compiler \
+                         identity; only GCC's makes them unsigned"
+                    ),
+                ),
+                | "-fno-signed-bitfields" | "-fno-unsigned-bitfields" => {
+                    failed = true;
+                    report(
+                        self,
+                        Severity::Error,
+                        format_args!("unknown argument: '{option}'"),
+                    );
+                },
+                | _ => {},
+            }
+        }
+        failed
+    }
+
     /// Refuses, by name, each protection option whose protection the back
     /// end that writes the code would not give: bcc guards frames, probes
     /// large frames and marks control-flow targets only on its Linux
@@ -1257,6 +1306,9 @@ enum LanguageFlag {
     MsBitfields(bool),
     /// GCC's `-fsso-struct=big-endian` (true), `little-endian` or `native`.
     StorageOrder(bool),
+    /// GCC's `-funsigned-bitfields` or `-fno-signed-bitfields` (true), or
+    /// `-fsigned-bitfields` or `-fno-unsigned-bitfields`.
+    UnsignedBitFields(bool),
     /// `-fvisibility=default|hidden|protected|internal`.
     Visibility(crate::configuration::DefaultVisibility),
     /// `-fpermissive` (true) or `-fno-permissive`: GCC's C type-safety
@@ -1502,6 +1554,10 @@ impl LanguageFlag {
             | "-fno-permissive" => return Some(Self::Permissive(false)),
             | "-fpack-struct" => return Some(Self::PackAll(true)),
             | "-fno-pack-struct" => return Some(Self::PackAll(false)),
+            | "-funsigned-bitfields" | "-fno-signed-bitfields" =>
+                return Some(Self::UnsignedBitFields(true)),
+            | "-fsigned-bitfields" | "-fno-unsigned-bitfields" =>
+                return Some(Self::UnsignedBitFields(false)),
             | "-mms-bitfields" => return Some(Self::MsBitfields(true)),
             | "-mno-ms-bitfields" => return Some(Self::MsBitfields(false)),
             | _ => {},
@@ -1729,6 +1785,7 @@ impl LanguageFlag {
                 .with_default_pack(0),
             | Self::MsBitfields(enabled) => configuration.with_ms_bitfields(enabled),
             | Self::StorageOrder(big_endian) => configuration.with_big_endian_records(big_endian),
+            | Self::UnsignedBitFields(enabled) => configuration.with_unsigned_bit_fields(enabled),
             | Self::Visibility(visibility) => configuration.with_default_visibility(visibility),
             | Self::Permissive(enabled) => configuration.with_permissive(enabled),
         }

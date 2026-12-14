@@ -1735,6 +1735,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             },
             | Work::MemberDone(tag, d, members, errors_before, packed, member) => {
                 let ty = self.take_type();
+                let ty = if d.bitfield_width.is_some() {
+                    self.plain_bit_field_type(member.type_specifiers, ty)
+                } else {
+                    ty
+                };
                 if let Some(name) = d.declarator.and_then(Declarator::identifier) {
                     if self.unused.cl {
                         _ = self.cl_written_fields.insert(
@@ -2527,6 +2532,10 @@ struct Analyzer<'a, 'tu, 's> {
     /// typedef name or another type specifier `cl` writes by name, which
     /// `cl`'s words for a call keep and bcc's type printer does not.
     cl_spelled_by_name:       ArenaMap<'s, usize, ()>,
+    /// Typedef bindings whose specifiers wrote `signed`, themselves or
+    /// through such a typedef, which `-funsigned-bitfields` leaves signed
+    /// (`Analyzer::plain_bit_field_type`).
+    explicitly_signed_typedefs: ArenaMap<'s, usize, ()>,
     /// How each binding's declaration wrote its type, under the `cl`
     /// identity, whose conversion warnings name it (`cl_warnings.rs`).
     cl_written:               ArenaMap<'s, usize, cl_warnings::Written<'tu>>,

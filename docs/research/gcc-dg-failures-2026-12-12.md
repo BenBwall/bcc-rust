@@ -506,8 +506,10 @@ which need the exception kept, pass in A1 and B1 (19 of 19).
   even under `#pragma STDC FENV_ACCESS ON` (tried: all three still abort on
   both back ends). Deferring inexact constant conversions is a new piece of
   semantic analysis.
-- `-funsigned-bitfields`: bcc does not keep whether a bit-field's type was
+- `-funsigned-bitfields`: bcc did not keep whether a bit-field's type was
   written plain `int` (through typedefs too), which the option needs.
+  Implemented later on `agent/small-fixes-7` (`language-standards.md`;
+  test `gcc_dg_regressions::tests::unsigned_bitfields_make_plain_bit_fields_unsigned`).
 - `-fstack-protector-explicit` and the `stack_protect` attribute, which
   bcc accepts and ignores; `-fcf-protection` still reaches only the LLVM
   back end.

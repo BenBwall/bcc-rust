@@ -137,6 +137,79 @@ mod tests {
         );
     }
 
+    /// GCC's `-funsigned-bitfields` (and `-fno-signed-bitfields`) makes a
+    /// bit-field of a plain integer type unsigned: one written without
+    /// `signed`, directly or through a typedef or `__typeof__`, `char`,
+    /// `long long` and `long` among them, but no enumeration, `_Bool` or
+    /// explicitly signed type. The layout is the same, and the program
+    /// prints what GCC 13 and 14 print with each option. Under Clang's
+    /// identity the option warns as Clang's driver does and changes
+    /// nothing, and the `-fno-` forms Clang does not know are refused.
+    #[test]
+    fn unsigned_bitfields_make_plain_bit_fields_unsigned() {
+        let fixture = "gcc_dg_unsigned_bitfields.c";
+        let unsigned = "01010101000101000\n7 31 127 511 8589934591 -7 4 8 16\n5 3 \
+                        4294967295\nfdbfffffffff1f00ffffffff36000000\n";
+        let signed = "11111111111111101\n-1 -1 -1 -1 -1 1 4 8 16\n-3 3 \
+                      -1\nfdbfffffffff1f00ffffffff37000000\n";
+        for (options, expected) in [
+            (&["-funsigned-bitfields"][..], unsigned),
+            (&["-fno-signed-bitfields"], unsigned),
+            (&["-funsigned-bitfields", "-fsigned-bitfields"], signed),
+            (&["-funsigned-bitfields", "-fno-unsigned-bitfields"], signed),
+            (&[], signed),
+        ] {
+            run_everywhere(fixture, options, expected);
+        }
+        // On wasm32 `long j : 7` starts a 32-bit unit of its own (Clang's
+        // `-fdump-record-layouts` for `wasm32`), which moves `i`'s padding.
+        let wasm32 = unsigned.replace("fdbfffffffff1f00", "fdbfff1fffffff00");
+        run_on_wasm32(fixture, &["-funsigned-bitfields"], &wasm32);
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/programs")
+            .join(fixture);
+        let source = source.to_str().unwrap();
+        let clang = bcc(&[
+            "--compiler-identity=clang",
+            "--target=x86_64-unknown-linux-gnu",
+            "-nostdlibinc",
+            "-funsigned-bitfields",
+            "--interpret",
+            source,
+        ]);
+        assert_eq!(text(&clang.stdout), signed);
+        assert!(
+            text(&clang.stderr)
+                .contains("warning: the clang compiler does not support '-funsigned-bitfields'"),
+            "{}",
+            text(&clang.stderr)
+        );
+        for option in ["-fno-signed-bitfields", "-fno-unsigned-bitfields"] {
+            let refused = bcc(&[
+                "--compiler-identity=clang",
+                "--target=x86_64-unknown-linux-gnu",
+                "--emit=ir",
+                option,
+                source,
+            ]);
+            assert!(!refused.status.success(), "{option}");
+            assert!(
+                text(&refused.stderr).contains(&format!("error: unknown argument: '{option}'")),
+                "{}",
+                text(&refused.stderr)
+            );
+        }
+        let quiet = bcc(&[
+            "--compiler-identity=clang",
+            "--target=x86_64-unknown-linux-gnu",
+            "--emit=ir",
+            "-fsigned-bitfields",
+            source,
+        ]);
+        assert!(quiet.status.success());
+        assert!(!text(&quiet.stderr).contains("'-fsigned-bitfields'"), "{}", text(&quiet.stderr));
+    }
+
     /// An atomic structure passed or returned by value is refused by name:
     /// its calling convention is not modeled.
     #[test]

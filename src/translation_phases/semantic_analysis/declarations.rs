@@ -1144,6 +1144,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             .flatten();
         self.bind(name, ty, kind, linkage, duration, None);
         self.record_written_binding(&spec, Some(declarator));
+        if kind == BindingKind::Typedef
+            && self.explicitly_signed(spec.type_specifiers)
+            && let Some(index) = self.bindings.len().checked_sub(1)
+            && self.bindings[index].name.name == name.name
+        {
+            _ = self.explicitly_signed_typedefs.insert(index, ());
+        }
         if kind == BindingKind::Function {
             let index = self.bindings.len() - 1;
             self.record_parameter_sites(index, declarator);
@@ -3104,6 +3111,67 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             explicit_alignment: self.explicit_member_alignment(member.extensions, None, None),
             placed_alignment:   0,
         })
+    }
+
+    /// The type of a bit-field declared with `specifiers` and type `ty`: under
+    /// GCC's `-funsigned-bitfields`, a plain integer type, one written
+    /// without `signed` (or `unsigned`), becomes its unsigned version, with
+    /// its qualifiers and alignment. As in GCC (`grokdeclarator` in
+    /// `c-decl.cc`), a typedef name is plain unless its own specifiers wrote
+    /// `signed`, and `__typeof__` always is; plain `char` and `__int128`
+    /// are included, and enumerations, `_Bool` and `_BitInt` are not. The
+    /// size and alignment of the type do not change, so neither does the
+    /// record's layout.
+    /// Implementation-defined: C99 §6.7.2 paragraph 5, p. 100; PDF p. 112.
+    pub(super) fn plain_bit_field_type(
+        &mut self,
+        specifiers: TypeSpecifiers<'tu>,
+        ty: TypeId,
+    ) -> TypeId {
+        if !self.context.configuration.unsigned_bit_fields() || self.explicitly_signed(specifiers) {
+            return ty;
+        }
+        let TypeKind::Scalar(scalar) = self.types.nodes[ty.index] else {
+            return ty;
+        };
+        let unsigned = match scalar {
+            | Scalar::Char | Scalar::SignedChar => Scalar::UnsignedChar,
+            | Scalar::Short => Scalar::UnsignedShort,
+            | Scalar::Int => Scalar::UnsignedInt,
+            | Scalar::Long => Scalar::UnsignedLong,
+            | Scalar::LongLong => Scalar::UnsignedLongLong,
+            | Scalar::Int128 => Scalar::UnsignedInt128,
+            | _ => return ty,
+        };
+        TypeId {
+            index: self.types.scalar(unsigned).index,
+            ..ty
+        }
+    }
+
+    /// Whether `specifiers` write `signed`, directly or through a typedef
+    /// whose own specifiers did (GCC's `C_TYPEDEF_EXPLICITLY_SIGNED`).
+    fn explicitly_signed(&self, specifiers: TypeSpecifiers<'tu>) -> bool {
+        use TypeSpecifiers as S;
+        match specifiers {
+            | S::SignedChar
+            | S::SignedShort
+            | S::SignedShortInt
+            | S::SignedInt
+            | S::Signed
+            | S::SignedLong
+            | S::SignedLongInt
+            | S::SignedLongLong
+            | S::SignedLongLongInt => true,
+            | S::Extended(
+                super::ExtendedType::Int128 { signedness, .. }
+                | super::ExtendedType::MsInteger { signedness, .. },
+            ) => *signedness == Some(true),
+            | S::TypedefName(name) => self
+                .lookup(Namespace::Ordinary, name.name)
+                .is_some_and(|entry| self.explicitly_signed_typedefs.contains_key(&entry.binding)),
+            | _ => false,
+        }
     }
 
     /// Reports a GNU flexible-array form through the extension policy, unless
