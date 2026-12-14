@@ -153,9 +153,8 @@ feature matrix, is implemented through the batch pipeline. These limits remain:
     refused by name.
   - `no_callee_saved_registers`, refused by lowering ("calling
     conventions"); the `mode` attribute's `HF`, `HC`, `BF` and `BC` modes,
-    and so complex `__bf16`; C2y's `__builtin_uabs` family, accepted by
-    semantic analysis and refused by lowering; and atomic complex objects,
-    refused by lowering.
+    and so complex `__bf16`; and C2y's `__builtin_uabs` family, accepted by
+    semantic analysis and refused by lowering.
   - Sibling calls that return a structure are made only for Clang's
     `musttail` ([middle-end.md](middle-end.md), "Sibling calls"); stack
     protectors only on Linux targets (middle-end.md, "Stack protector");
