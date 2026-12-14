@@ -780,6 +780,11 @@ struct FunctionLowerer<'u, 'a, 'tu, 'ir, 's> {
     /// While positive, a consumed wide result keeps its slot: the code
     /// being lowered runs more than once (an atomic update's retry loop).
     wide_holds:          u32,
+    /// The complex value an atomic read last took from the bytes it loaded
+    /// into an object, and that object: a compound update of the value
+    /// starts its retry loop from those bytes, padding included, rather
+    /// than reading the atomic object again.
+    atomic_snapshot:     Option<(u32, crate::ir::Value)>,
     /// The unqualified result type that `return` converts to.
     result:              TypeId,
     bounds:              ArenaMap<'s, usize, ssa::Var>,

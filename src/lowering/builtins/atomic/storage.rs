@@ -15,6 +15,7 @@ use super::{
     Op,
     Opcode,
     Operand,
+    Place,
     SourceVectors,
     Type,
     TypeId,
@@ -69,7 +70,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         let desired = if builtin.generic {
             self.value(items[desired_index], source)?
         } else {
-            self.atomic_buffer_address(items[desired_index], source)?
+            self.atomic_buffer_address(items[desired_index], layout.size, source)?
         };
         let operation = match builtin.operation {
             | O::Store => A::StoreBytes,
@@ -266,43 +267,71 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         Ok(self.plain(Opcode::Or, parts[0], high))
     }
 
-    /// The address of an object holding `item`, for the byte operations of
-    /// an atomic object no register holds: a structure's own, or a complex
-    /// value's parts stored into a fresh object.
+    /// The address of an object of at least `size` bytes holding `item`,
+    /// for the byte operations of an atomic object of `size` bytes that no
+    /// register holds or that sits below its alignment: a structure's own,
+    /// or a copy of it when the atomic object is larger (a 12-byte
+    /// structure's is 16 bytes, whose last 4 are left unwritten), and a
+    /// complex value's parts or a scalar stored into a fresh object.
     pub(in crate::lowering) fn atomic_buffer_address(
         &mut self,
         item: Item,
+        size: u64,
         source: SourceVectors,
     ) -> Result<Value, LoweringError> {
-        match item.operand {
-            | Operand::Aggregate(address) => Ok(address),
-            | Operand::Complex(_) => {
-                let layout = types::layout(&self.unit.sema.types, item.ty)
-                    .map_err(|kind| crate::lowering::module_items::at(kind, source))?;
-                let address = self.fresh_object(layout.size, types::align(layout), source)?;
-                self.store_complex(address, item, source)?;
-                Ok(address)
-            },
-            | _ => Err(LoweringError::unsupported(
-                crate::lowering::Construct::Atomic,
-                source,
-            )),
+        let layout = types::layout(&self.unit.sema.types, item.ty)
+            .map_err(|kind| crate::lowering::module_items::at(kind, source))?;
+        if let Operand::Aggregate(address) = item.operand
+            && layout.size >= size
+        {
+            return Ok(address);
         }
+        let buffer = self.fresh_object(size.max(layout.size), types::align(layout), source)?;
+        match item.operand {
+            | Operand::Aggregate(address) => {
+                let bytes = self.iconst(Type::I64, i128::from(layout.size));
+                _ = self.draft.push(
+                    self.memory_op(InstData::MemoryRange {
+                        opcode: Opcode::Copy,
+                        flags:  InstFlags::empty(),
+                        align:  types::align(layout),
+                        args:   [buffer, address, bytes],
+                    }),
+                    None,
+                );
+            },
+            | Operand::Complex(_) => self.store_complex(buffer, item, source)?,
+            // A scalar, for an object below its alignment.
+            | _ => {
+                let item = self.settle(item);
+                let value = self.value(item, source)?;
+                self.store(value, buffer, item.ty, source)?;
+            },
+        }
+        Ok(buffer)
     }
 
     /// The value of type `ty` in the object at `address`, which the byte
     /// operations of an atomic object filled: the object itself for a
-    /// structure, and its parts for a complex value.
+    /// structure, its parts for a complex value, and its value for a
+    /// scalar.
     pub(in crate::lowering) fn atomic_buffer_item(
         &mut self,
         address: Value,
         ty: TypeId,
         source: SourceVectors,
     ) -> Result<Item, LoweringError> {
-        let operand = if matches!(self.repr(ty, source)?, types::Repr::Complex { .. }) {
-            self.load_complex(address, ty, source)?
-        } else {
-            Operand::Aggregate(address)
+        let operand = match self.repr(ty, source)? {
+            | types::Repr::Complex { .. } => {
+                let operand = self.load_complex(address, ty, source)?;
+                if let Operand::Complex(id) = operand {
+                    self.atomic_snapshot = Some((id, address));
+                }
+                operand
+            },
+            | types::Repr::Aggregate => Operand::Aggregate(address),
+            // A scalar, for an object below its alignment.
+            | _ => return self.read(Place::Memory(address), ty, ty, source),
         };
         Ok(Item { operand, ty })
     }

@@ -1445,6 +1445,21 @@ environment around its loop, `__atomic_feraiseexcept`); bcc, which does not
 model the floating environment (`FENV_ACCESS`), keeps them, for complex
 objects as for real ones. `tests/fixtures/programs/atomic_complex.c` checks
 every operation against GCC on each back end.
+
+An atomic object lowering knows to sit below the alignment of its size, as
+a member of a packed structure does, takes the byte operations at every size
+for its loads, stores, assignments, compound assignments and `++`/`--`: no
+instruction makes such an access atomic, and GCC and Clang call libatomic's
+generic routines for it (GCC manual, "`__atomic` Builtins"); its value is
+stored to or loaded from the buffer around them. A builtin reaches the object
+through a pointer, whose type promises its alignment. A structure smaller
+than its atomic object (a 12-byte one's is 16 bytes) is copied into an object
+of the atomic size before a byte operation stores it, which then never reads
+past the structure, and a compound assignment or `++`/`--` seeds its loop from
+the bytes its operand's read loaded: one read of the object, as in GCC, which
+a volatile object makes observable.
+`tests/fixtures/programs/atomic_packed.c` checks them against Clang (GCC 13
+and 14 crash on its `double _Complex` member).
 C11: §6.5.16.2 paragraph 3 and footnote 113, pp. 103-104; PDF pp. 121-122.
 
 `<stdatomic.h>`, the modeled `__c11_atomic_*`, `__atomic_*` and
@@ -1486,7 +1501,8 @@ stores and exchanges, `lock xadd`, `lock cmpxchg` and `lock` arithmetic, a
 sequentially consistent thread fences. Like LLVM without `cmpxchg16b`, it
 calls libatomic for `i128` and byte-buffer operations, and its driver then
 links `-latomic`. It refuses floating minimum and maximum, `i128` minimum and
-maximum, and accesses aligned below their size (`isel/atomic.rs`;
+maximum, and a read-modify-write builtin on an object aligned below its
+size (`isel/atomic.rs`;
 `docs/design/native-backend.md`, "Atomic operations").
 Evidence (2026-10-26): GCC 15.2.0's `gcc.dg/atomic` run tests, through
 `scripts/run_gcc_torture_execute.py` for Linux, pass 34 of 48 on both

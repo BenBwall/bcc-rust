@@ -2,10 +2,13 @@
 use super::{
     A,
     FunctionLowerer,
+    InstData,
+    InstFlags,
     IntCC,
     Item,
     LoweringError,
     M,
+    Opcode,
     Operand,
     Place,
     SourceVectors,
@@ -44,8 +47,9 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
         if self.wide_bit_int(place.ty).is_some()
             || padded
             || !matches!(layout.size, 1 | 2 | 4 | 8 | 16)
+            || self.under_aligned_atomic(address, layout)
         {
-            return self.atomic_update_bytes(address, place.ty, source, update);
+            return self.atomic_update_bytes(address, place.ty, initial, source, update);
         }
         let ty = self.unit.sema.types.non_atomic(place.ty).unqualified();
         let bits_ty = types::int_type(u32::try_from(layout.size * 8).expect("scalar atomic width"));
@@ -89,15 +93,17 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
 
     /// [`Self::atomic_update`] of an object no register holds, a wide
     /// bit-precise integer, a GNU vector of more than 16 bytes or a complex
-    /// `long double` of 32: its bytes
-    /// are loaded into an object, the update computes from that object, and
-    /// a compare-exchange of the bytes stores the result or refreshes the
-    /// object with the value it found for another try.
+    /// `long double` of 32: the bytes of `initial`, which the operand's
+    /// read loaded, seed an object, the update computes from that object,
+    /// and a compare-exchange of the bytes stores the result or refreshes
+    /// the object with the value it found for another try. The object is
+    /// read once, as GCC reads it, which matters when it is volatile.
     /// C11: §6.5.16.2p3, pp. 103-104; PDF pp. 121-122.
     fn atomic_update_bytes(
         &mut self,
         address: Value,
         object: TypeId,
+        initial: Item,
         source: SourceVectors,
         update: impl FnOnce(&mut Self, Item) -> Result<Item, LoweringError>,
     ) -> Result<(Item, Item), LoweringError> {
@@ -108,13 +114,20 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
         let volatile = types::is_volatile(object);
         let expected = self.fresh_object(layout.size, types::align(layout), source)?;
         let size = self.iconst(Type::I64, i128::from(layout.size));
-        _ = self.atomic_inst(
-            A::LoadBytes,
-            Type::I8,
-            &[address, expected, size],
-            [M::SeqCst, M::Relaxed],
-            align,
-            volatile,
+        // The operand's bytes as its read loaded them; a complex value
+        // computed some other way is stored part by part.
+        let bytes = match (initial.operand, self.atomic_snapshot) {
+            | (Operand::Complex(id), Some((snapshot, bytes))) if id == snapshot => bytes,
+            | _ => self.atomic_buffer_address(initial, layout.size, source)?,
+        };
+        _ = self.draft.push(
+            self.memory_op(InstData::MemoryRange {
+                opcode: Opcode::Copy,
+                flags:  InstFlags::empty(),
+                align:  types::align(layout),
+                args:   [expected, bytes, size],
+            }),
+            None,
         );
         let retry = self.draft.create_block(&[]);
         let done = self.draft.create_block(&[]);
@@ -127,7 +140,7 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
         let desired = update(self, old);
         self.wide_holds -= 1;
         let desired = desired?;
-        let bytes = self.atomic_buffer_address(desired, source)?;
+        let bytes = self.atomic_buffer_address(desired, layout.size, source)?;
         let exchanged = self
             .atomic_inst(
                 A::CompareExchangeBytes,
@@ -149,6 +162,15 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
         Ok((old, desired))
     }
 
+    /// Whether the object at `address` may sit below the alignment of its
+    /// size, as a member of a packed structure does: no instruction makes
+    /// such an access atomic, so it takes libatomic's generic routines
+    /// through the byte operations, as GCC and Clang call them for a
+    /// misaligned object (GCC manual, "`__atomic` Builtins").
+    fn under_aligned_atomic(&self, address: Value, layout: crate::target::Layout) -> bool {
+        self.place_alignment(address, types::align(layout)).bytes() < layout.size
+    }
+
     pub(in crate::lowering) fn atomic_read(
         &mut self,
         address: Value,
@@ -160,15 +182,17 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
             .map_err(|kind| crate::lowering::module_items::at(kind, source))?;
         if matches!(self.repr(object, source)?, types::Repr::Aggregate)
             || !matches!(layout.size, 1 | 2 | 4 | 8 | 16)
+            || self.under_aligned_atomic(address, layout)
         {
             let destination = self.fresh_object(layout.size, types::align(layout), source)?;
             let size = self.iconst(Type::I64, i128::from(layout.size));
+            let align = self.place_alignment(address, types::align(layout));
             _ = self.atomic_inst(
                 A::LoadBytes,
                 Type::I8,
                 &[address, destination, size],
                 [M::SeqCst, M::Relaxed],
-                types::align(layout),
+                align,
                 types::is_volatile(object),
             );
             return self.atomic_buffer_item(destination, to, source);
@@ -199,15 +223,17 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
             .map_err(|kind| crate::lowering::module_items::at(kind, source))?;
         if matches!(self.repr(object, source)?, types::Repr::Aggregate)
             || !matches!(layout.size, 1 | 2 | 4 | 8 | 16)
+            || self.under_aligned_atomic(address, layout)
         {
-            let desired = self.atomic_buffer_address(value, source)?;
+            let desired = self.atomic_buffer_address(value, layout.size, source)?;
             let size = self.iconst(Type::I64, i128::from(layout.size));
+            let align = self.place_alignment(address, types::align(layout));
             _ = self.atomic_inst(
                 A::StoreBytes,
                 Type::I8,
                 &[address, desired, size],
                 [M::SeqCst, M::Relaxed],
-                types::align(layout),
+                align,
                 types::is_volatile(object),
             );
             return Ok(());

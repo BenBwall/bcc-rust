@@ -183,8 +183,19 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             && matches!(layout.size, 1 | 2 | 4 | 8)
             && self.repr(value_type, source)?.value_type() != Some(Type::F80)
             && self.place_alignment(address, types::align(layout)).bytes() >= layout.size;
+        // An object below the alignment of its size takes libatomic's
+        // generic routines for the operations they have, as an lvalue of it
+        // does (`objects.rs`); a read-modify-write of it stays a scalar
+        // operation, which the native back end refuses.
+        let under_aligned = self.place_alignment(address, types::align(layout)).bytes()
+            < layout.size
+            && matches!(
+                builtin.operation,
+                O::Load | O::Store | O::Exchange | O::Compare | O::Init
+            );
         if builtin.generic && !inline_generic
             || aggregate
+            || under_aligned
             || !matches!(layout.size, 1 | 2 | 4 | 8 | 16)
         {
             return self.finish_atomic_buffer(e, instance, builtin, items, object, order);

@@ -106,6 +106,20 @@ mod tests {
         }
     }
 
+    /// `_Atomic` members of a packed structure, below the alignment of their
+    /// size, which every back end reads, writes and updates through
+    /// libatomic's generic routines, as Clang does. GCC 13 and 14 crash on
+    /// the `double _Complex` member, so the bundled Clang is the reference.
+    #[test]
+    fn under_aligned_objects_match_clang_under_every_identity() {
+        let Some(expected) = reference(CLANG, "atomic_packed.c", &[]) else {
+            return;
+        };
+        for (identity, _) in IDENTITIES {
+            matches_on_every_back_end(identity, "atomic_packed.c", &[], &expected);
+        }
+    }
+
     /// The fixture built for `wasm32-wasip1`, unoptimized and with both
     /// optimizers, prints `expected` under Node's WASI; without `node` on
     /// the path this is skipped.

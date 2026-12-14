@@ -410,3 +410,69 @@ fn volatile_reverse_complex_parts_read_both_parts() {
     assert_eq!(g.matches("store.i32 volatile").count(), 1, "{text}");
     assert_eq!(h.matches("load.i32").count(), 1, "{text}");
 }
+
+/// A compound assignment, `++` or `--` of an atomic object no register
+/// holds reads the object once: the operand's read seeds the
+/// compare-exchange loop, as in GCC, where reading the object again would
+/// be one more access to a volatile object. A 32-byte x87 `long double
+/// _Complex` and a 32-byte GNU vector take the byte operations, which read
+/// it twice before; the 16-byte `double _Complex` reads it as one `i128`.
+/// C11: §6.5.16.2 paragraph 3, pp. 103-104; PDF pp. 121-122.
+#[test]
+fn an_atomic_update_reads_its_object_once() {
+    let complex = ["x += 1;", "x++;", "--x;"];
+    for (declaration, updates, loads) in [
+        (
+            "volatile _Atomic(long double _Complex) x;",
+            &complex[..],
+            "load_bytes",
+        ),
+        (
+            "volatile _Atomic(double _Complex) x;",
+            &complex[..],
+            "load seq_cst",
+        ),
+        (
+            "typedef int V __attribute__((vector_size(32))); volatile _Atomic V x; V y;",
+            &["x += y;"][..],
+            "load_bytes",
+        ),
+    ] {
+        for update in updates {
+            let module = lowered(&format!("{declaration} void f(void) {{ {update} }}"));
+            assert_eq!(
+                module.matches(loads).count(),
+                1,
+                "{declaration} {update}\n{module}"
+            );
+            assert!(
+                module.contains("compare_exchange"),
+                "{declaration} {update}"
+            );
+        }
+    }
+}
+
+/// A 12-byte structure's atomic object is 16 bytes, as in GCC and Clang;
+/// assignment, a read and an exchange move its 12 through a 16-byte copy,
+/// never reading past the structure, as the interpreter checks. Members of
+/// a packed structure, below the alignment of their size, take the same
+/// byte operations.
+#[test]
+fn atomic_objects_larger_than_their_value_are_written_from_a_copy() {
+    let text = lowered(
+        "struct S { int a, b, c; }; _Atomic struct S r; struct __attribute__((packed)) P { char \
+         tag; _Atomic long count; _Atomic struct S s; } p;\nint main(void) { struct S s = {1, 2, \
+         3}; r = s; s = r; p.count = 5; p.count += 2; p.s = s; struct S t = \
+         __c11_atomic_exchange(&p.s, s, 5); return s.c + t.c + (int)p.count; }",
+    );
+    let arena = Bump::new();
+    let module = parse_module(&arena, &text).unwrap();
+    let execution = Bump::new();
+    let mut host = DefaultHost::new_in(&execution);
+    let outcome = run(&module, "main", &[], &mut host).unwrap();
+    assert_eq!(
+        outcome.termination,
+        Termination::Returned(Some(RuntimeValue::Int(13)))
+    );
+}
