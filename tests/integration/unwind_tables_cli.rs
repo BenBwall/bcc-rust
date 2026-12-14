@@ -387,7 +387,7 @@ mod tests {
     #[test]
     fn debug_frame_describes_every_function() {
         let directory = Directory::new("debug-frame");
-        directory.write("main.c", PROGRAM);
+        directory.write("main.c", FRAMES);
         for back_end in BACK_ENDS {
             let mut args = vec![
                 LINUX,
@@ -407,8 +407,8 @@ mod tests {
             };
             assert!(frames.contains(".debug_frame"), "{back_end:?}: {frames}");
             assert!(!frames.contains(".eh_frame"), "{back_end:?}: {frames}");
-            // `walk`, `jump`, `deeper`, `release` and `main`, each with its
-            // CFA at `rsp+8` on entry: the first row after its header.
+            // The five functions of `FRAMES`, each with its CFA at `rsp+8`
+            // on entry: the first row after its header.
             let entries = frames
                 .split(" FDE ")
                 .skip(1)
@@ -459,6 +459,17 @@ int main(void)
     printf(\"ok %d\\n\", depth);
   return 0;
 }
+";
+
+    /// Five functions of different frame shapes, without the C library's
+    /// headers, which a compile-only check cannot assume.
+    const FRAMES: &str = "\
+extern int take(char *, int);
+int leaf(int a) { return a * 3; }
+int framed(int n) { char b[32]; return take(b, n); }
+int dynamic(int n) { char v[n]; return take(v, n); }
+int early(int n) { if (n < 0) return 0; char b[16]; return take(b, n) + n; }
+int main(void) { return leaf(1) + framed(2) + dynamic(3) + early(4); }
 ";
 
     const OTHER: &str = "int other(int x) { return x + 1; }\n";
