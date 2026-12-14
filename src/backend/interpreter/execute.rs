@@ -242,9 +242,12 @@ impl Machine<'_, '_, '_> {
                         let frame = self.frame();
                         let handler = (frame.host_caller
                             == Some(super::machine::HostCaller::Signal))
-                        .then_some(frame.signal_mask);
+                        .then_some((frame.signal_mask, frame.signal_environment));
                         return match (self.apply_return(value)?, handler) {
-                            | (None, Some(mask)) => self.signal_handler_returned(mask, host),
+                            | (None, Some((mask, environment))) => {
+                                super::floating_environment::leave_signal_handler(environment);
+                                self.signal_handler_returned(mask, host)
+                            },
                             | (ended, _) => Ok(ended),
                         };
                     },
@@ -364,6 +367,14 @@ impl Machine<'_, '_, '_> {
             } => return Ok(Some(Termination::Aborted)),
             // A counter that increases with every read, as the time-stamp
             // counter does; its values say nothing about real time.
+            // The program's rounding mode, as `FLT_ROUNDS` gives it.
+            | InstData::Nullary {
+                opcode: Opcode::GetRounding,
+                ..
+            } => RuntimeValue::int(
+                Type::I32,
+                u128::from(super::floating_environment::flt_rounds()),
+            ),
             | InstData::Nullary {
                 opcode: Opcode::ReadTimestamp,
                 ..
@@ -574,9 +585,12 @@ impl Machine<'_, '_, '_> {
                 let value = value.map(|value| self.value(value));
                 let frame = self.frame();
                 let handler = (frame.host_caller == Some(super::machine::HostCaller::Signal))
-                    .then_some(frame.signal_mask);
+                    .then_some((frame.signal_mask, frame.signal_environment));
                 return match (self.return_from(value)?, handler) {
-                    | (None, Some(mask)) => self.signal_handler_returned(mask, host),
+                    | (None, Some((mask, environment))) => {
+                        super::floating_environment::leave_signal_handler(environment);
+                        self.signal_handler_returned(mask, host)
+                    },
                     | (ended, _) => Ok(ended),
                 };
             },

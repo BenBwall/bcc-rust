@@ -143,6 +143,17 @@ impl Session {
     }
 }
 
+impl Session {
+    /// Keeps `state` as the environment on this thread until dropped, for
+    /// tests.
+    #[cfg(test)]
+    pub(crate) fn kept(state: State) -> Self {
+        Self {
+            previous: STATE.replace(Some(state)),
+        }
+    }
+}
+
 impl Drop for Session {
     fn drop(&mut self) {
         STATE.set(self.previous);
@@ -172,6 +183,46 @@ pub(crate) fn current() -> Option<State> {
 pub(crate) fn set(state: State) {
     if STATE.get().is_some() {
         STATE.set(Some(state));
+    }
+}
+
+/// Enters a signal handler: returns the interrupted code's environment and
+/// installs the initial one (MXCSR `0x1F80` and the x87 control word
+/// `0x37F` on Linux: to nearest, no flag), or `None` where the
+/// environment is not kept.
+/// Linux: `arch/x86/kernel/signal.c` (`fpu__clear_user_states`).
+pub(crate) fn enter_signal_handler() -> Option<State> {
+    let interrupted = STATE.get()?;
+    STATE.set(Some(DEFAULT));
+    Some(interrupted)
+}
+
+/// Returns from a signal handler: restores the interrupted code's
+/// environment `interrupted`, as `sigreturn` does.
+pub(crate) fn leave_signal_handler(interrupted: Option<State>) {
+    if let Some(state) = interrupted {
+        set(state);
+    }
+}
+
+/// The current rounding mode as `FLT_ROUNDS` gives it: 0 toward zero, 1
+/// to nearest, 2 upward, 3 downward; to nearest where the environment is
+/// not kept, as nothing can have changed it.
+/// C99: §5.2.4.2.2 paragraph 7, p. 24; PDF p. 36.
+pub(crate) fn flt_rounds() -> u8 {
+    match STATE.get().map_or(0, |state| state.rounding) {
+        | 0 => 1,
+        | 1 => 3,
+        | 2 => 2,
+        | _ => 0,
+    }
+}
+
+/// Raises "invalid" for `value` if it is a signaling NaN, as glibc's
+/// `printf` does when it tests the value it formats.
+pub(crate) fn raise_for_signaling(value: RuntimeValue) {
+    if STATE.get().is_some() && classify(value) == Some(Kind::Signaling) {
+        raise(1);
     }
 }
 
