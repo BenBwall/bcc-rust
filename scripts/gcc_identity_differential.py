@@ -945,7 +945,9 @@ def int_literal(t, value):
     """A constant of type `t` with `value`, spelled without depending on the target."""
     if t.kind == "bitint":
         if t.signed:
-            return f"(({t.name}) {value}wb)" if value >= 0 else f"(({t.name}) -{-value}wb)"
+            # -2^127 written as -(2^127)wb needs _BitInt(129), more than
+            # BITINT_MAXWIDTH on wasm32 (128); one less does not.
+            return f"(({t.name}) {value}wb)" if value >= 0 else f"(({t.name}) (-{-value - 1}wb - 1))"
         return f"(({t.name}) {value}uwb)"
     if t.bits > 64:
         u = value & ((1 << 128) - 1)
