@@ -1457,7 +1457,17 @@ than its atomic object (a 12-byte one's is 16 bytes) is copied into an object
 of the atomic size before a byte operation stores it, which then never reads
 past the structure, and a compound assignment or `++`/`--` seeds its loop from
 the bytes its operand's read loaded: one read of the object, as in GCC, which
-a volatile object makes observable.
+a volatile object makes observable. A read-modify-write builtin on such an
+object (`atomic_fetch_add` and the other `<stdatomic.h>` fetches, GCC's
+`__atomic_fetch_OP` and `__atomic_OP_fetch` for `add`, `sub`, `and`, `or`,
+`xor` and `nand`, the `__sync` ones, and the minimum and maximum) reads it
+with the generic `__atomic_load` and updates it by the same loop of the
+generic `__atomic_compare_exchange`, retrying from the value it found, as
+Clang emits it; the library routines are sequentially consistent, which
+every requested order allows. GCC 13 and 14 instead issue the
+`lock`-prefixed instruction on the misaligned address, which x86 executes
+atomically only with a bus lock (a split lock, which recent kernels may
+trap).
 `tests/fixtures/programs/atomic_packed.c` checks them against Clang (GCC 13
 and 14 crash on its `double _Complex` member).
 C11: §6.5.16.2 paragraph 3 and footnote 113, pp. 103-104; PDF pp. 121-122.
@@ -1501,8 +1511,8 @@ stores and exchanges, `lock xadd`, `lock cmpxchg` and `lock` arithmetic, a
 sequentially consistent thread fences. Like LLVM without `cmpxchg16b`, it
 calls libatomic for `i128` and byte-buffer operations, and its driver then
 links `-latomic`. It refuses floating minimum and maximum, `i128` minimum and
-maximum, and a read-modify-write builtin on an object aligned below its
-size (`isel/atomic.rs`;
+maximum, and an atomic access of IR from elsewhere aligned below its
+size, which lowering never gives it (`isel/atomic.rs`;
 `docs/design/native-backend.md`, "Atomic operations").
 Evidence (2026-10-26): GCC 15.2.0's `gcc.dg/atomic` run tests, through
 `scripts/run_gcc_torture_execute.py` for Linux, pass 34 of 48 on both

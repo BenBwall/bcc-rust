@@ -185,10 +185,10 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             && self.place_alignment(address, types::align(layout)).bytes() >= layout.size;
         // An object below the alignment of its size takes libatomic's
         // generic routines for the operations they have, as an lvalue of it
-        // does (`objects.rs`); a read-modify-write of it stays a scalar
-        // operation, which the native back end refuses.
-        let under_aligned = self.place_alignment(address, types::align(layout)).bytes()
-            < layout.size
+        // does (`objects.rs`); a read-modify-write of it is a
+        // compare-exchange loop over them (`Self::under_aligned_rmw`).
+        let below_size = self.place_alignment(address, types::align(layout)).bytes() < layout.size;
+        let under_aligned = below_size
             && matches!(
                 builtin.operation,
                 O::Load | O::Store | O::Exchange | O::Compare | O::Init
@@ -398,6 +398,28 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         } else {
             bits_ty
         };
+        if below_size
+            && matches!(
+                builtin.operation,
+                O::FetchAdd | O::FetchSub | O::FetchBitwise | O::FetchMinMax
+            )
+        {
+            let (old, updated) = self.under_aligned_rmw(
+                op,
+                operand,
+                Item {
+                    ty:      object,
+                    operand: Operand::Place(Place::Memory(address)),
+                },
+                (bits_ty, atomic_ty),
+                source,
+            )?;
+            return Ok(if builtin.return_new {
+                updated.operand
+            } else {
+                old.operand
+            });
+        }
         let result = self.atomic_inst(
             op,
             atomic_ty,
@@ -440,6 +462,54 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
 }
 
 impl FunctionLowerer<'_, '_, '_, '_, '_> {
+    /// A read-modify-write builtin `op` with `operand` on an object below the
+    /// alignment of its size, as a member of a packed structure is: no
+    /// instruction makes it atomic, so, as Clang emits it, the object is
+    /// read with libatomic's generic `__atomic_load` and updated by a loop
+    /// of its generic `__atomic_compare_exchange`, which retries from the
+    /// value it found (`Self::atomic_update`). The library routines are
+    /// sequentially consistent, which every requested order allows. GCC
+    /// instead issues the `lock`-prefixed instruction on the misaligned
+    /// address, which x86 makes atomic across a cache line only with a
+    /// bus lock. `types` holds the object's integer type of its size and
+    /// the type the operation computes in (a floating type for a floating
+    /// `fetch_add`). Returns the old value and the new.
+    /// C11: §7.17.7.5 paragraphs 2-3, pp. 284-285; PDF pp. 302-303.
+    /// GNU extension: GCC manual, "`__atomic` Builtins".
+    fn under_aligned_rmw(
+        &mut self,
+        op: A,
+        operand: Value,
+        place: Item,
+        (bits_ty, atomic_ty): (Type, Type),
+        source: SourceVectors,
+    ) -> Result<(Item, Item), LoweringError> {
+        let Operand::Place(Place::Memory(address)) = place.operand else {
+            return Err(LoweringError::missing(
+                "atomic update has no storage",
+                source,
+            ));
+        };
+        let value_type = self.unit.sema.types.non_atomic(place.ty).unqualified();
+        let initial = self.atomic_read(address, place.ty, value_type, source)?;
+        self.atomic_update(place, initial, source, |this, old| {
+            let bits = this.atomic_item_bits(old, bits_ty, source)?;
+            let floating = atomic_ty.is_float();
+            let value = if floating {
+                this.convert(Opcode::Bitcast, atomic_ty, bits)
+            } else {
+                bits
+            };
+            let updated = this.atomic_updated(op, value, operand);
+            let updated = if floating {
+                this.convert(Opcode::Bitcast, bits_ty, updated)
+            } else {
+                updated
+            };
+            this.atomic_bits_item(updated, value_type, source)
+        })
+    }
+
     /// `__atomic_is_lock_free (size, ptr)` or `__c11_atomic_is_lock_free
     /// (size)` that semantic analysis could not decide: a call of
     /// libatomic's routine of the same name, `bool (size_t, const volatile

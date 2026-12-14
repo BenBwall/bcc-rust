@@ -1084,8 +1084,9 @@ the listing calls one of them. The support check refuses `fmin`/`fmax`
 maximum (libatomic has no routine), and accesses aligned below their size,
 which a locked instruction would split across cache lines. Lowering gives
 it none of the latter for an object it knows to be under-aligned (a packed
-member): those take the byte operations, so only a read-modify-write
-builtin on such an object is refused, by this one message for every type.
+member): those take the byte operations, its read-modify-write builtins
+included (a compare-exchange loop over them), so the message is left for
+IR from elsewhere.
 
 ### Poison and undefined behaviour at the machine level
 

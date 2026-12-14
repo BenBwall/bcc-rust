@@ -106,9 +106,12 @@ mod tests {
         }
     }
 
-    /// `_Atomic` members of a packed structure, below the alignment of their
-    /// size, which every back end reads, writes and updates through
-    /// libatomic's generic routines, as Clang does. GCC 13 and 14 crash on
+    /// `_Atomic` and plain members of a packed structure, below the
+    /// alignment of their size, which every back end reads, writes and
+    /// updates through libatomic's generic routines, as Clang does: the
+    /// read-modify-write builtins (`fetch_add` and the rest, `__atomic`,
+    /// `__sync` and `<stdatomic.h>`) by a compare-exchange loop over them,
+    /// which the native back end used to refuse. GCC 13 and 14 crash on
     /// the `double _Complex` member, so the bundled Clang is the reference.
     #[test]
     fn under_aligned_objects_match_clang_under_every_identity() {
