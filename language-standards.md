@@ -3361,7 +3361,9 @@ Implemented meanings, with Clang's applicability diagnostics:
   An alias names its target by the target's symbol, as both compilers
   resolve it: an assembler label replaces the C name (`int x __asm__ ("y")`
   is the target `"y"`, and `alias ("x")` names nothing), and an alias with a
-  label of its own is emitted under that label.
+  label of its own is emitted under that label. Of the entities that share a
+  symbol (`int f (void) __asm__ ("g")` and `extern int g (void)`), the
+  definition is the target, whichever is declared last.
   A thread-local alias of a thread-local object is a `thread_local` LLVM
   alias, as Clang emits it; an alias whose storage duration differs from its
   target's, which Clang accepts and emits as an alias of the wrong storage,

@@ -1917,7 +1917,13 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 && let Some((latest, defined)) = self.linked_entity(self.function_identity(binding))
                 && let Some(name) = self.alias_symbol(latest, &labels)
             {
-                _ = names.definitions.insert(name, (latest, defined));
+                // Entities of other C names may share a symbol (`int f
+                // (void) __asm__ ("g")` and `extern int g (void)`): the
+                // definition is the symbol's, whichever is declared last.
+                let entry = names.definitions.entry(name).or_insert((latest, defined));
+                if defined && !entry.1 {
+                    *entry = (latest, defined);
+                }
             }
         }
         names

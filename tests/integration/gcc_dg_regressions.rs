@@ -2518,6 +2518,28 @@ __attribute__((alloc_size(1))) int obj;
         run_everywhere("gcc_dg_static_chain_trampoline.c", &[], "7 8\n");
     }
 
+    /// An alias names the symbol a definition under an assembler label
+    /// takes, whatever declarations of that symbol come before or after.
+    #[test]
+    fn label_aliases_find_the_definition_of_their_symbol() {
+        run_everywhere("gcc_dg_label_alias_collisions.c", &[], "3 3 4 4 5 6\n");
+        for identity in ["--compiler-identity=gcc", "--compiler-identity=clang"] {
+            let output = bcc(&[
+                identity,
+                "--target=x86_64-unknown-linux-gnu",
+                "--emit=ir",
+                "--input",
+                "int f (void) __asm__ (\"g\");\nint f (void) { return 3; }\nextern int g \
+                 (void);\nextern int a (void) __attribute__ ((alias (\"g\")));\n",
+            ]);
+            assert!(
+                output.status.success(),
+                "{identity}: {}",
+                text(&output.stderr)
+            );
+        }
+    }
+
     /// Runs `fixture` under the GCC identity on the LLVM and native back
     /// ends, each without and with bcc's optimizer, expecting exit status 0
     /// and `expected` on stdout.
