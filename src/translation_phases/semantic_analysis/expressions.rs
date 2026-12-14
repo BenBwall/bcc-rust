@@ -301,6 +301,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             | E::Constant(Constant::Float(value)) if let Some(decimal) = value.decimal_value() =>
                 self.type_decimal_constant(&mut info, decimal),
             | E::Constant(Constant::Float(value)) => {
+                let value = self.directed_constant(e, value);
                 info.ty = self.types.scalar(match value {
                     | FloatTokenType::Float(_) => Scalar::Float,
                     | FloatTokenType::Double(_) => Scalar::Double,

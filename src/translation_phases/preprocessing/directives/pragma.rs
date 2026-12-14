@@ -36,6 +36,7 @@ use crate::{
         TextEvent,
         TextEventKind,
         interface::StrExt,
+        pragma_fenv::FenvPragmaKind,
         preprocessor_tokenizer::{
             OutputSpacing,
             PreprocessorToken,
@@ -415,7 +416,10 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
                                 | _ => None,
                             };
                             if let Some(on) = fenv {
-                                self.retain_fenv_pragma(on, token.source_vectors);
+                                self.retain_fenv_pragma(
+                                    FenvPragmaKind::Access(on),
+                                    token.source_vectors,
+                                );
                             }
                             let second = self.pragma_names()[0]
                                 .map(|name| self.context.diagnostic_text(name));
@@ -443,6 +447,15 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
                                     let s = self.context.string_cache.at(token.contents);
                                     fenv_access = token.kind.is_identifier() && s == "FENV_ACCESS";
                                     fenv_source = token.source_vectors;
+                                    if token.kind.is_identifier()
+                                        && s == "FENV_ROUND"
+                                        && self.context.configuration.compiler_identity().rules()
+                                            == RuleSet::Clang
+                                    {
+                                        self.pragma_fenv_round(token.source_vectors);
+                                        consumed_newline = true;
+                                        break 'base;
+                                    }
                                     if !token.kind.is_identifier()
                                         || !matches!(
                                             s,
@@ -503,7 +516,10 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
                                         break 'base;
                                     }
                                     if fenv_access {
-                                        self.retain_fenv_pragma(s == "ON", fenv_source);
+                                        self.retain_fenv_pragma(
+                                            FenvPragmaKind::Access(s == "ON"),
+                                            fenv_source,
+                                        );
                                     }
                                 },
                                 | None => {
@@ -724,7 +740,7 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
                 operands.push(operand(token));
             }
         } else {
-            self.expand_pragma_line(source, |_, token| operands.push(operand(token)));
+            _ = self.expand_pragma_line(source, |_, token| operands.push(operand(token)));
         }
         let source = self.context.retain_token_source(source);
         self.context.pack_pragmas.push(PackPragma {
@@ -734,25 +750,83 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
         });
     }
 
-    /// Keeps a `#pragma STDC FENV_ACCESS` with its output-token ordinal
-    /// for the parser to place and semantic analysis to apply
-    /// (`pragma_fenv.rs`). GCC ignores the pragma and warns; bcc still
-    /// keeps the flags and the rounding mode where the program asks for
-    /// them, under every identity.
+    /// Keeps a `#pragma STDC FENV_ACCESS` or `FENV_ROUND` with its
+    /// output-token ordinal for the parser to place and semantic analysis
+    /// and lowering to apply (`pragma_fenv.rs`). GCC ignores
+    /// `FENV_ACCESS` and warns; bcc still keeps the flags and the rounding
+    /// mode where the program asks for them, under every identity.
     /// C99: §7.6.1 paragraph 2, p. 187; PDF p. 199.
-    fn retain_fenv_pragma(&mut self, on: bool, source: SourceVectors) {
+    fn retain_fenv_pragma(&mut self, kind: FenvPragmaKind, source: SourceVectors) {
         use crate::translation_phases::pragma_fenv::{
             FenvPlacement,
             FenvPragma,
         };
-        self.context.fenv_access |= on;
+        match kind {
+            | FenvPragmaKind::Access(on) => self.context.fenv_access |= on,
+            | FenvPragmaKind::Round(direction) =>
+                self.context.fenv_round |= direction.constant().is_some(),
+        }
         let source = self.context.retain_token_source(source);
         self.context.fenv_pragmas.push(FenvPragma {
             position: self.context.preprocessed_tokens,
-            on,
+            kind,
             source,
             placement: FenvPlacement::FileScope,
         });
+    }
+
+    /// `#pragma STDC FENV_ROUND direction` under Clang's rules, whose name
+    /// is at `name`. As Clang 23 does, the direction is macro-replaced (so
+    /// glibc's `<fenv.h>`, which defines `FE_UPWARD` as `0x800`, makes the
+    /// pragma one Clang ignores), and every pragma it takes is reported as
+    /// not supported; bcc then keeps it and computes in its mode, which
+    /// Clang's code does only where LLVM folds (`middle-end.md`, "Constant
+    /// rounding modes"). `FE_TONEARESTFROMZERO`, which Clang takes, is
+    /// refused: no target bcc compiles for can round in it.
+    /// C23 (N3220): §7.6.2 paragraphs 1-3, p. 213; PDF p. 226.
+    /// Clang: `clang/lib/Parse/ParsePragma.cpp`, `PragmaFEnvRoundHandler`.
+    fn pragma_fenv_round(&mut self, name: SourceVectors) {
+        use crate::translation_phases::{
+            pragma_fenv::RoundingDirection,
+            preprocessing::FenvRoundProblem as P,
+        };
+        let mut tokens = crate::util::bump::ArenaVec::new_in(self.scratch);
+        let (end, written) = self.expand_pragma_line(name, |_, token| tokens.push(token));
+        let end = end.unwrap_or_else(|| tokens.last().map_or(name, |token| token.source_vectors));
+        // Clang reports a replaced direction where the macro was used.
+        let written = written.unwrap_or(end);
+        let report = |this: &mut Self, problem, source_vectors| {
+            let error_type = PreprocessorErrorType::FenvRound(problem);
+            this.context.preprocessor_error(PreprocessorError {
+                error_type,
+                source_vectors,
+            });
+        };
+        let Some(&direction) = tokens.first().filter(|token| token.kind.is_identifier()) else {
+            let at = if tokens.is_empty() { end } else { written };
+            report(self, P::ExpectedIdentifier, at);
+            return;
+        };
+        let spelling = self
+            .context
+            .string_cache
+            .at(direction.contents)
+            .trim_end_matches('\0');
+        let named = RoundingDirection::named(spelling);
+        let ties_away = spelling == crate::translation_phases::pragma_fenv::TIES_AWAY;
+        if named.is_none() && !ties_away {
+            report(self, P::InvalidMode, written);
+            return;
+        }
+        if let Some(extra) = tokens.get(1) {
+            report(self, P::ExtraTokens, extra.source_vectors);
+            return;
+        }
+        report(self, P::NotSupported, end);
+        match named {
+            | Some(direction) => self.retain_fenv_pragma(FenvPragmaKind::Round(direction), end),
+            | None => report(self, P::TiesAway, written),
+        }
     }
 
     /// GCC's `#pragma scalar_storage_order`, kept for semantic analysis
@@ -809,7 +883,7 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
     /// GCC: <https://gcc.gnu.org/onlinedocs/gcc/Diagnostic-Pragmas.html>.
     fn pragma_gcc_message(&mut self, kind: PreprocessorToken, error: bool) {
         let mut tokens = crate::util::bump::ArenaVec::new_in(self.scratch);
-        self.expand_pragma_line(kind.source_vectors, |_, token| tokens.push(token));
+        _ = self.expand_pragma_line(kind.source_vectors, |_, token| tokens.push(token));
         let mut rest = tokens.as_slice();
         let parenthesized = rest
             .first()
@@ -855,21 +929,27 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
 
     /// Macro-replaces the rest of a pragma line and passes each resulting
     /// token to `each`, as GCC and Clang do for the pragmas whose operands
-    /// they replace.
+    /// they replace. Returns where the line ends, its new-line, if it has
+    /// one, and where its first token was written, before replacement.
     /// C99: §6.10.6p1 and footnote 152, p. 159; PDF p. 171 permit this choice.
     fn expand_pragma_line(
         &mut self,
         source: SourceVectors,
         mut each: impl FnMut(&mut Self, PreprocessorToken),
-    ) {
+    ) -> (Option<SourceVectors>, Option<SourceVectors>) {
         let mut raw = crate::util::bump::ArenaVec::new_in(self.scratch);
         let line_state = (self.last_was_newline, self.current_is_newline);
+        let mut end = None;
         while let Some(token) = Self::next_ignore_whitespace(&mut self.tokenizer, self.context) {
             if token.kind == PreprocessorTokenType::Newline {
+                end = Some(token.source_vectors);
                 break;
             }
             raw.push(token);
         }
+        let first = raw
+            .first()
+            .map(|token: &PreprocessorToken| token.source_vectors);
         // A pragma operator temporarily replaces the tokenizer while its
         // caller's macro frames remain active. Expand only the captured line:
         // its parentheses/newline must never end or resume those frames.
@@ -907,6 +987,7 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
         self.generate_placeholders = generate_placeholders;
         self.hash_hash_stack = hash_hash_stack;
         (self.last_was_newline, self.current_is_newline) = line_state;
+        (end, first)
     }
 
     /// The source text a `_Pragma` string literal stands for (C99 §6.10.9p1),

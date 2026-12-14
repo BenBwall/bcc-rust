@@ -890,6 +890,10 @@ impl Verifier<'_, '_, '_, '_> {
                     checker.require(ty == Type::I1, ty);
                     checker.operand(0, arg, Type::I1);
                 },
+                | Opcode::SetRounding => {
+                    checker.require(ty == Type::I32, ty);
+                    checker.operand(0, arg, Type::I32);
+                },
                 | _ if opcode.is_conversion() => {
                     if let Some(from) = checker.value_type(arg)
                         && !conversion_is_legal(opcode, from, ty)

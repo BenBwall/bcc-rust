@@ -257,6 +257,7 @@ pub(super) fn has_side_effects(data: &InstData) -> bool {
                 | Opcode::VaArg
                 | Opcode::VaEnd
                 | Opcode::StackRestore
+                | Opcode::SetRounding
                 | Opcode::SjljSetjmp
                 | Opcode::SjljLongjmp
                 | Opcode::ApplyReturn

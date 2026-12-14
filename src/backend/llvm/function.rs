@@ -834,6 +834,9 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
                     | Opcode::Bswap => self.intrinsic("llvm.bswap", &[arg], &[api.ty(ty)]),
                     | Opcode::StackRestore =>
                         self.intrinsic("llvm.stackrestore", &[arg], &[api.ty(Type::Ptr)]),
+                    // A constant rounding mode's bracket, as LLVM installs
+                    // a mode (Clang emits none; `lowering/static_rounding.rs`).
+                    | Opcode::SetRounding => self.intrinsic("llvm.set.rounding", &[arg], &[]),
                     // GCC's builtin non-local jumps, as Clang emits them.
                     | Opcode::SjljSetjmp => self.sjlj_setjmp(arg),
                     | Opcode::SjljLongjmp => self.sjlj_longjmp(arg),

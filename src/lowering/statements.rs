@@ -165,6 +165,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 {
                     self.enter_debug_block(statement);
                 }
+                self.enter_static_rounding(statement);
                 for item in items.iter().rev() {
                     self.tasks.push(match *item {
                         | BlockItem::Statement(statement) => child(statement),
@@ -1344,6 +1345,10 @@ impl<'u, 'a, 'tu, 'ir, 's> FunctionLowerer<'u, 'a, 'tu, 'ir, 's> {
             ));
         }
         let mut lowerer = Self {
+            static_rounding: super::static_rounding::function_rounding(
+                unit.context,
+                std::ptr::from_ref(record.syntax).addr(),
+            ),
             unit,
             record,
             name,

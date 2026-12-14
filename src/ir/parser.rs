@@ -954,7 +954,7 @@ impl<'t, 's> BodyParser<'_, '_, 't, '_, '_, 's> {
                     ty,
                     arg: self.value()?,
                 },
-            | Opcode::SjljSetjmp => InstData::Unary {
+            | Opcode::SjljSetjmp | Opcode::SetRounding => InstData::Unary {
                 opcode,
                 ty: Type::I32,
                 arg: self.value()?,

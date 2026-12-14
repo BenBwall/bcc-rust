@@ -86,6 +86,8 @@ const SECOND: i32 = 16;
 const INTEGER: i32 = 16;
 const SAVED_CONTROL: i32 = 24;
 const TRUNCATING_CONTROL: i32 = 26;
+/// Where `set_rounding` keeps MXCSR while it changes it.
+const SAVED_MXCSR: i32 = 28;
 
 impl Selector<'_, '_, '_> {
     /// `offset` bytes into the function's 32 scratch bytes, a 16-aligned
@@ -526,6 +528,146 @@ impl Selector<'_, '_, '_> {
             dst,
             src: Operand::Imm(3),
         });
+    }
+
+    /// `set_rounding mode`: installs `mode` (numbered as `FLT_ROUNDS` is)
+    /// in the x87 control word and in MXCSR, as glibc's `fesetround` and
+    /// LLVM's `llvm.set.rounding` do. The rounding control is
+    /// `t ^ (-((t ^ t >> 1) & 1) & 3)` for `t = (mode + 3) & 3`, the
+    /// inverse of [`Self::flt_rounds`]'s map; it goes to bits 10-11 of the
+    /// control word and 13-14 of MXCSR.
+    /// C23 (N3220): §7.6.2 paragraph 4, p. 213; PDF p. 226.
+    pub(super) fn set_rounding(&mut self, mode: Value) {
+        let mode = self.reg(mode);
+        let control = self.vreg();
+        self.emit(MInst::Mov {
+            width: Width::B32,
+            dst:   control,
+            src:   Operand::Reg(mode),
+        });
+        self.emit(MInst::Alu {
+            op:    AluOp::Add,
+            width: Width::B32,
+            dst:   control,
+            src:   Operand::Imm(3),
+        });
+        self.emit(MInst::Alu {
+            op:    AluOp::And,
+            width: Width::B32,
+            dst:   control,
+            src:   Operand::Imm(3),
+        });
+        let swap = self.vreg();
+        self.emit(MInst::Mov {
+            width: Width::B32,
+            dst:   swap,
+            src:   Operand::Reg(control),
+        });
+        self.emit(MInst::Shift {
+            op:     ShiftOp::Shr,
+            width:  Width::B32,
+            dst:    swap,
+            amount: ShiftAmount::Imm(1),
+        });
+        self.emit(MInst::Alu {
+            op:    AluOp::Xor,
+            width: Width::B32,
+            dst:   swap,
+            src:   Operand::Reg(control),
+        });
+        self.emit(MInst::Alu {
+            op:    AluOp::And,
+            width: Width::B32,
+            dst:   swap,
+            src:   Operand::Imm(1),
+        });
+        self.emit(MInst::Unary {
+            op:    UnaryOp::Neg,
+            width: Width::B32,
+            dst:   swap,
+        });
+        self.emit(MInst::Alu {
+            op:    AluOp::And,
+            width: Width::B32,
+            dst:   swap,
+            src:   Operand::Imm(3),
+        });
+        self.emit(MInst::Alu {
+            op:    AluOp::Xor,
+            width: Width::B32,
+            dst:   control,
+            src:   Operand::Reg(swap),
+        });
+        // The x87 control word, bits 10-11.
+        let word = self.scratch(SAVED_CONTROL);
+        self.replace_rounding_bits(control, word, Width::B16, 10, |store, mem| {
+            MInst::X87ControlWord { store, mem }
+        });
+        // MXCSR, bits 13-14.
+        let csr = self.scratch(SAVED_MXCSR);
+        self.replace_rounding_bits(control, csr, Width::B32, 13, |store, mem| MInst::Mxcsr {
+            store,
+            mem,
+        });
+    }
+
+    /// Stores a control register to `mem` with `access`, replaces its two
+    /// rounding bits at `shift` with `control`, and loads it back.
+    fn replace_rounding_bits(
+        &mut self,
+        control: Reg,
+        mem: Mem,
+        width: Width,
+        shift: u8,
+        access: impl Fn(bool, Mem) -> MInst,
+    ) {
+        self.emit(access(true, mem));
+        let register = self.vreg();
+        self.emit(if width == Width::B32 {
+            MInst::Mov {
+                width,
+                dst: register,
+                src: Operand::Mem(mem),
+            }
+        } else {
+            MInst::Extend {
+                signed: false,
+                from:   width,
+                to:     Width::B32,
+                dst:    register,
+                src:    Operand::Mem(mem),
+            }
+        });
+        self.emit(MInst::Alu {
+            op:    AluOp::And,
+            width: Width::B32,
+            dst:   register,
+            src:   Operand::Imm(!(3_i32 << shift)),
+        });
+        let bits = self.vreg();
+        self.emit(MInst::Mov {
+            width: Width::B32,
+            dst:   bits,
+            src:   Operand::Reg(control),
+        });
+        self.emit(MInst::Shift {
+            op:     ShiftOp::Shl,
+            width:  Width::B32,
+            dst:    bits,
+            amount: ShiftAmount::Imm(shift),
+        });
+        self.emit(MInst::Alu {
+            op:    AluOp::Or,
+            width: Width::B32,
+            dst:   register,
+            src:   Operand::Reg(bits),
+        });
+        self.emit(MInst::Store {
+            width,
+            dst: mem,
+            src: Operand::Reg(register),
+        });
+        self.emit(access(false, mem));
     }
 
     /// Pops `%st(0)` to `mem` as an integer of `format`, rounded toward

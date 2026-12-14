@@ -356,8 +356,17 @@ one after a block's first item or inside a declaration ("can only appear
 at file scope or at the start of a compound statement"), and so does bcc
 under the Clang identities; GCC ignores the pragma wherever it stands, and
 bcc still applies it there, to the whole enclosing block or declaration.
-C23's `#pragma STDC FENV_ROUND` is not implemented: bcc reads it as an
-unknown standard pragma, as before.
+C23's `#pragma STDC FENV_ROUND` is ignored under the GCC identity, with
+GCC 14's warning, as GCC does. Under the Clang identities bcc reads it as
+Clang 23 does (the direction macro-replaced, so glibc's `<fenv.h>` makes
+it one Clang ignores; Clang's diagnostics, its "pragma STDC FENV_ROUND is
+not supported" warning included; the same placement rules as
+`FENV_ACCESS`) and computes in the mode it names: the operators,
+conversions and floating constants in its scope, and the calls Clang marks
+(`fma`, `rint`, `nearbyint`, and the math functions LLVM has intrinsics
+for under `-fno-math-errno`), where Clang's code computes them in the
+dynamic mode; `FE_TONEARESTFROMZERO` is refused by name
+(`middle-end.md`, "Constant rounding modes").
 
 These options have their real meaning. The LLVM back end gives every
 floating operation, comparison, `phi`, `select` and floating call the LLVM

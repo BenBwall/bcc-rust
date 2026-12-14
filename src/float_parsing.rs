@@ -77,7 +77,12 @@ pub(crate) use representation::LongDouble;
 use soft as host;
 pub(crate) use soft::{
     ExceptionWatch,
+    RoundingScope,
+    SoftRounding,
     raise_exception,
+    raise_rounded_to_nearest,
+    soft_rounding,
+    take_rounded_to_nearest,
 };
 
 use crate::translation_phases::preprocessing::FloatTokenType;

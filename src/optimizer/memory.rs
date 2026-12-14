@@ -295,6 +295,7 @@ fn memory_write(
                 | Opcode::VaArg
                 | Opcode::VaEnd
                 | Opcode::StackRestore
+                | Opcode::SetRounding
                 | Opcode::SjljSetjmp
                 | Opcode::SjljLongjmp
                 | Opcode::ApplyReturn,

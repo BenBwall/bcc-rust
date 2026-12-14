@@ -218,6 +218,31 @@ pub(crate) fn flt_rounds() -> u8 {
     }
 }
 
+/// Installs the rounding mode `mode`, numbered as [`flt_rounds`] numbers
+/// it, as `set_rounding` does (a constant rounding mode's bracket,
+/// `lowering/static_rounding.rs`). Where the environment is not kept (a
+/// host other than x86-64, such as the explorer's WebAssembly build) only
+/// to nearest can be installed; another mode stops the program by name.
+/// C23 (N3220): §7.6.2 paragraph 4, p. 213; PDF p. 226.
+pub(crate) fn set_flt_rounds(mode: u128) -> Result<(), Fault> {
+    let rounding = match mode {
+        | 0 => 3,
+        | 1 => 0,
+        | 2 => 2,
+        | 3 => 1,
+        | _ => return Err(Fault::Unsupported(Unsupported::ConstantRounding)),
+    };
+    match STATE.get() {
+        | Some(mut state) => {
+            state.rounding = rounding;
+            STATE.set(Some(state));
+            Ok(())
+        },
+        | None if rounding == 0 => Ok(()),
+        | None => Err(Fault::Unsupported(Unsupported::ConstantRounding)),
+    }
+}
+
 /// Raises "invalid" for `value` if it is a signaling NaN, as glibc's
 /// `printf` does when it tests the value it formats.
 pub(crate) fn raise_for_signaling(value: RuntimeValue) {

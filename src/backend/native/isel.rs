@@ -903,6 +903,11 @@ impl<'a, 'm, 'ir> Selector<'a, 'm, 'ir> {
                 ..
             } => self.stack_restore(arg),
             | InstData::Unary {
+                opcode: Opcode::SetRounding,
+                arg,
+                ..
+            } => self.set_rounding(arg),
+            | InstData::Unary {
                 opcode: Opcode::SjljSetjmp,
                 arg,
                 ..

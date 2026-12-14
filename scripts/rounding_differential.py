@@ -27,7 +27,21 @@ after clearing the flags:
 
 The environment is made accessible by `#pragma STDC FENV_ACCESS ON` at the
 top of the file (`--access pragma`) or by `-frounding-math` (`--access
-option`). Every bcc arm must print the same:
+option`). With `--access round`, the pragma is on and each case function
+also starts with `#pragma STDC FENV_ROUND` naming a direction
+(`FE_UPWARD`, `FE_DOWNWARD`, `FE_TOWARDZERO`, `FE_TONEAREST` or
+`FE_DYNAMIC`), with `<fenv.h>`'s direction macros undefined (Clang ignores
+a direction that is a number), and no static initializer (which would
+round in the constant mode during translation); the references then
+compile an emulation of the constant
+mode, C23 §7.6.2p5's: under `FENV_ACCESS`, a case whose operation the
+identity's compiler computes in the constant mode saves the dynamic mode,
+installs the constant one around the operation and restores it. Under the
+Clang identity those are the operators, conversions, `fma`, `rint` and
+`nearbyint`; GCC ignores the pragma, so its emulation is the program
+without it. Clang's own build of the pragma program (`clang-pragma-O0`),
+which marks the operations but computes them in the dynamic mode, is
+counted apart. Every bcc arm must print the same:
 
     I0  --interpret
     I1  --interpret --opt=bcc
@@ -83,6 +97,11 @@ FLOATS = ("float", "double", "long double")
 INTEGERS = [(f"{'' if signed else 'u'}int{bits}_t", bits, signed)
             for bits in (8, 16, 32, 64) for signed in (True, False)]
 CONTEXTS = ("constant", "variable", "mixed", "static")
+ROUND_DIRECTIONS = ("FE_UPWARD", "FE_DOWNWARD", "FE_TOWARDZERO", "FE_TONEAREST", "FE_DYNAMIC")
+# The functions whose calls Clang computes in a constant rounding mode
+# under its default `-fmath-errno`: the constrained intrinsics it makes of
+# them take a rounding mode.
+CLANG_ROUNDED_CALLS = ("fma", "fmaf", "rint", "rintf", "nearbyint", "nearbyintf")
 FUNCTIONS = ("sqrt", "rint", "nearbyint", "round", "floor", "ceil", "trunc")
 
 
@@ -158,8 +177,16 @@ class Values:
 class Program:
     """One generated program: its cases and their source."""
 
-    def __init__(self, seed, cases, access, extended=False):
+    def __init__(self, seed, cases, access, extended=False, identity="clang", emulate=False):
+        """`access` is `pragma`, `option` or `round`; for `round`,
+        `emulate` makes the reference program, which installs the constant
+        mode with `fesetround` where the `identity`'s compiler computes in
+        it."""
         self.extended = extended
+        self.identity = identity
+        self.emulate = emulate
+        self.direction = None
+        self.bracket = False
         self.rng = random.Random(seed)
         self.values = Values(self.rng)
         self.access = access
@@ -172,7 +199,7 @@ class Program:
         for _ in range(self.count):
             self.case()
         lines = []
-        if self.access == "pragma":
+        if self.access in ("pragma", "round"):
             lines.append("#pragma STDC FENV_ACCESS ON")
         lines += [
             "#include <fenv.h>",
@@ -187,16 +214,24 @@ class Program:
             "    printf(\" %x\\n\", flags & FE_ALL_EXCEPT);",
             "}",
         ]
+        modes = MODES
+        if self.access == "round":
+            names = [mode.replace("FE_", "M_") for mode in MODES]
+            lines.append("enum { " + ", ".join(f"{name} = {mode}"
+                                               for name, mode in zip(names, MODES)) + " };")
+            if not self.emulate:
+                lines += [f"#undef {direction}" for direction in ROUND_DIRECTIONS]
+            modes = names
         lines += self.globals
         lines += self.functions
         lines += [
             "int main(void) {",
-            f"    static const int modes[] = {{ {', '.join(MODES)} }};",
+            f"    static const int modes[] = {{ {', '.join(modes)} }};",
             "    for (int m = 0; m < 4; m++) {",
             "        fesetround(modes[m]);",
         ]
         lines += [f"        case{i}(m);" for i in range(self.index)]
-        lines += ["    }", "    fesetround(FE_TONEAREST);", "    return 0;", "}"]
+        lines += ["    }", f"    fesetround({modes[0]});", "    return 0;", "}"]
         return "\n".join(lines) + "\n"
 
     def operand(self, type_, context, slot, value):
@@ -219,18 +254,37 @@ class Program:
         index = self.index
         self.index += 1
         body = [f"static void case{index}(int mode) {{"]
+        body += self.round_pragma()
+        bracket = self.emulated_bracket()
         if context == "static":
             body.append(f"    static const {type_} r = {expression};")
             body.append("    feclearexcept(FE_ALL_EXCEPT);")
         else:
             body.append("    feclearexcept(FE_ALL_EXCEPT);")
+            if bracket:
+                body.append(f"    int saved = fegetround(); fesetround({self.direction});")
             if setup:
                 body.append(f"    {setup}")
             body.append(f"    {type_} r = {expression};")
         body.append("    int flags = fetestexcept(FE_ALL_EXCEPT);")
+        if bracket:
+            body.append("    fesetround(saved);")
         body.append(f"    report(mode, {index}, &r, {size}, flags);")
         body.append("}")
         self.functions.append("\n".join(body))
+
+    def round_pragma(self):
+        """The `FENV_ROUND` pragma that starts a function of the case being
+        generated in the pragma program."""
+        if self.access != "round" or self.emulate:
+            return []
+        return [f"#pragma STDC FENV_ROUND {self.direction}"]
+
+    def emulated_bracket(self):
+        """Whether the reference installs the case's constant mode around
+        its operation."""
+        return (self.emulate and self.bracket and self.identity == "clang"
+                and self.direction != "FE_DYNAMIC")
 
     def case(self):
         rng = self.rng
@@ -240,6 +294,12 @@ class Program:
             kinds += ["runtime", "runtime", "runtime"]
         kind = rng.choice(kinds)
         context = rng.choice(CONTEXTS)
+        if self.access == "round":
+            self.direction = rng.choice(ROUND_DIRECTIONS)
+            if context == "static":
+                context = "constant"
+        # Every operation but these rounds in a constant mode.
+        self.bracket = kind not in ("to_int", "lrint", "compare", "function")
         getattr(self, kind)(context)
 
     # Small positive operands whose quotients and differences stay small,
@@ -271,7 +331,9 @@ class Program:
             threshold = rng.choice(["0.0", "1.0", "0.3333333333333333", "2.0", "0.7"])
             self.emit("int", "variable", f"({expression}) > {threshold} ? 1 : 2")
         elif shape == "return":
-            self.functions.append(f"static double value{index}(void) {{ return {expression}; }}")
+            pragma = "".join(f"\n{line}\n" for line in self.round_pragma())
+            self.functions.append(
+                f"static double value{index}(void) {{{pragma} return {expression}; }}")
             self.emit("double", "variable", f"value{index}()")
         else:
             self.functions.append(f"static double identity{index}(double x) {{ return x; }}")
@@ -331,6 +393,7 @@ class Program:
     def function(self, context):
         type_ = self.rng.choice(("float", "double"))
         name = self.rng.choice(FUNCTIONS) + ("f" if type_ == "float" else "")
+        self.bracket = name in CLANG_ROUNDED_CALLS
         if context == "static":
             context = "constant"
         a = self.operand(type_, context, 0, self.values.pick(type_))
@@ -403,10 +466,15 @@ def build_and_run(bcc, source_path, workdir, name, command):
 
 def compare_program(args, seed, access, identity):
     workdir = Path(args.output)
-    program = Program(seed, args.cases, access, args.extended)
+    program = Program(seed, args.cases, access, args.extended, identity)
     source = program.source()
-    path = workdir / f"r{seed}-{access}.c"
+    path = workdir / f"r{seed}-{access}-{identity}.c"
     path.write_text(source)
+    reference_path = path
+    if access == "round":
+        reference_path = workdir / f"r{seed}-{access}-{identity}-emulated.c"
+        reference_path.write_text(
+            Program(seed, args.cases, access, args.extended, identity, emulate=True).source())
     options = [f"--compiler-identity={identity}"]
     if access == "option":
         options.append("-frounding-math")
@@ -421,10 +489,15 @@ def compare_program(args, seed, access, identity):
             outputs[arm] = lines
     reference_outputs = {}
     for name in args.references:
-        lines, error = build_and_run(args.bcc, path, workdir, f"{identity}-{name}",
+        lines, error = build_and_run(args.bcc, reference_path, workdir, f"{identity}-{name}",
                                      list(REFERENCES[name]))
         if not error:
             reference_outputs[name] = lines
+    if access == "round" and identity == "clang" and "clang-O0" in args.references:
+        lines, error = build_and_run(args.bcc, path, workdir, f"{identity}-clang-pragma",
+                                     ["clang", "-O0", "-w"])
+        if not error:
+            reference_outputs["clang-pragma-O0"] = lines
     return program, outputs, errors, reference_outputs
 
 
@@ -466,6 +539,10 @@ def judge(outputs, references):
             against["gcc only"] += 1
         else:
             against["neither"] += 1
+        pragma = references.get("clang-pragma-O0")
+        if pragma is not None:
+            against["clang-pragma-O0 agrees" if at(pragma) == line
+                    else "clang-pragma-O0 differs"] += 1
     return agree, findings, against
 
 

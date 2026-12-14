@@ -592,6 +592,19 @@ impl Codegen<'_, '_, '_, '_, '_> {
                 return;
             },
             | Opcode::VaEnd | Opcode::Assume => return,
+            // WebAssembly rounds to nearest only: a bracket restores the
+            // mode `get_rounding` read, which is to nearest, and installs a
+            // constant one only for a mode other than to nearest
+            // (`lowering/static_rounding.rs`), which is refused by name.
+            | Opcode::SetRounding => {
+                if self.constant(arg).is_some_and(|mode| mode != 1) {
+                    self.refuse(
+                        "a constant rounding mode other than to nearest (#pragma STDC \
+                         FENV_ROUND); WebAssembly rounds to nearest only",
+                    );
+                }
+                return;
+            },
             | Opcode::StackRestore => {
                 self.push(arg);
                 self.emit(Instr::GlobalSet(0));

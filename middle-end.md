@@ -5907,6 +5907,152 @@ identity and personality, `-ffast-math` turning it off (GCC's
 `-fno-fast-math` restoring it where it cancels that `-ffast-math`), Clang's
 `-ffp-model=strict` and MSVC's `/fp:strict`; see language-standards.md.
 
+## Constant rounding modes (2026-12-14)
+
+C23's `#pragma STDC FENV_ROUND direction` names a constant rounding mode
+for the floating operators, the implicit conversions, the floating
+constants and the `<math.h>`, `<stdlib.h>` and `<stdio.h>` functions of its
+Table 7.1 called by their standard names, in its scope: at file scope until
+the next such pragma, at the start of a compound statement until its end;
+`FE_DYNAMIC` gives the dynamic mode back (C23 §7.6.2p2-4, pp. 213-214;
+PDF pp. 226-227). A function the scope calls, and `fegetround`, see only
+the dynamic mode. GCC 14 does not implement the pragma: it ignores it with
+`-Wunknown-pragmas`'s "ignoring '#pragma STDC FENV_ROUND'", and so does bcc
+under the GCC identity. Clang 23.1.5 implements part of it, and bcc's Clang
+identities follow that part.
+
+**What Clang 23 does.** It reads the direction macro-replaced (so a
+program that includes glibc's `<fenv.h>`, where `FE_UPWARD` is `0x800`,
+gets "expected identifier in '#pragma FENV_ROUND' - ignored"
+[-Wignored-pragmas] and no constant mode), takes `FE_DOWNWARD`,
+`FE_TONEAREST`, `FE_TONEARESTFROMZERO`, `FE_TOWARDZERO`, `FE_UPWARD` and
+`FE_DYNAMIC`, reports "invalid or unsupported rounding mode" and "extra
+tokens at end of" for others, refuses a misplaced one ("can only appear at
+file scope or at the start of a compound statement"), and warns "pragma
+STDC FENV_ROUND is not supported" [-Wunknown-pragmas] for every pragma it
+takes. In the scope it folds static initializers and converts floating
+constants in the mode (`double x = 1.0 / 3.0;` upward is
+`0x1.5555555555556p-2`, `0.1` downward `0x1.9999999999999p-4`), makes an
+array bound whose operation is inexact variable length, and marks each
+operator, conversion to a floating type, and each call it turns into a
+constrained intrinsic that takes a rounding mode (`fma`, `rint` and
+`nearbyint`; under `-fno-math-errno` also `sqrt`, `pow`, `sin`, `cos`,
+`tan`, `asin`, `acos`, `atan`, `atan2`, `sinh`, `cosh`, `tanh`, `exp`,
+`exp2`, `log`, `log10`, `log2`, `lrint` and `llrint`) with the static
+mode (`round.upward`). It never installs the mode: LLVM's static rounding
+argument tells the optimizer which mode is current, it does not set it
+(LLVM Language Reference, "Constrained Floating-Point Intrinsics"), and
+x86 has no per-instruction mode, so Clang's code computes those operations
+in the dynamic mode unless LLVM folds them (`1.0 / 3.0` upward in a function
+is `0x1.5555555555555p-2` at `-O0` and `0x1.5555555555556p-2` at `-O2`).
+Comparisons, conversions to integers, `floor` and the rest are unaffected,
+as they round no value. `__builtin_flt_rounds` still reads the dynamic
+mode.
+
+**What bcc does.** The front end, semantic analysis and the operations it
+marks are Clang's; the code computes in the mode, which is what Clang's IR
+claims and what C23 asks. bcc keeps Clang's warning (it is what a program
+built with `-Werror` sees under the identity) with a label that says bcc
+computes in the mode. `FE_TONEARESTFROMZERO`, which no target bcc compiles
+for can compute in, is refused by name ("rounding to nearest with ties away
+from zero is not supported"); Clang takes it and computes in the dynamic
+mode.
+
+- *Front end.* `preprocessing/directives/pragma.rs` (`pragma_fenv_round`)
+  replaces the direction's macros and reports as Clang does, at the places
+  Clang reports (a replaced direction where the macro was used). The pragma
+  joins the `FENV_ACCESS` pragmas (`pragma_fenv.rs`, `FenvPragmaKind`),
+  which the parser places at file scope or at the start of a compound
+  statement (`FenvBlock::round`) and semantic analysis refuses elsewhere
+  under the Clang identities.
+- *Semantic analysis* (`semantic_analysis/floating_environment.rs`) tracks
+  the direction like the access. Where it names a mode other than to
+  nearest, a floating operation evaluated at execution time folds only
+  exactly, as under `FENV_ACCESS`, and runs at execution time in the mode;
+  what is evaluated during translation (a static initializer, a constant
+  context, a floating constant of a standard type, re-read from its
+  spelling) is computed by the software floating library in the mode
+  (`float_parsing::RoundingScope`: `round` rounds in the installed
+  direction, an overflow toward zero gives the greatest finite value, an
+  exact zero sum is `-0` downward). The conversion of a static
+  initializer to its object's format, which lowering computes, rounds in
+  the mode the initializer was analysed in (`Context::fenv_initializers`,
+  `stored_float_bits`); an integer of up to 64 bits rounds through the x87
+  format. What the library computes only to nearest (`__float128`,
+  `_Float16` and `__bf16` values, integers wider than 64 bits) is refused
+  by name during translation ("bcc cannot evaluate this constant in the
+  rounding mode '#pragma STDC FENV_ROUND' sets").
+- *Lowering* (`lowering/static_rounding.rs`) brackets each instruction that
+  rounds in the scope (`fadd`, `fsub`, `fmul`, `fdiv`, `fptrunc`,
+  `sitofp`, `uitofp`) and each call of Clang's functions above by their
+  standard or `__builtin_` name (not under `-fno-builtin` for the plain
+  name):
+
+  ```text
+  v1 = get_rounding
+  v2 = iconst.i32 2
+  set_rounding v2
+  v3 = fdiv.f64 v0, v4
+  set_rounding v1
+  ```
+
+  `set_rounding` installs a mode numbered as `FLT_ROUNDS` numbers it, like
+  `llvm.set.rounding`; it writes the floating environment, so no pass
+  removes or moves it or a floating operation across it. The dynamic mode
+  comes back after every operation, so every exit from the scope (`goto`,
+  `break`, `return`, `longjmp`) leaves with it, a call in the scope runs in
+  it, and a call that changes it changes what the next bracket restores;
+  this is C23's own note (§7.6.2p5) with one bracket per operation. A
+  `musttail` call is not bracketed. `FE_TONEAREST` is bracketed too, since
+  under `FENV_ACCESS` the dynamic mode may be another. The unit's
+  floating environment is observable (`Module::floating_environment_access`
+  and `dynamic_rounding`), so the optimizer keeps every operation as for
+  `FENV_ACCESS` and lowering folds no inexact conversion.
+- *LLVM:* `llvm.set.rounding` and `llvm.get.rounding` around the
+  constrained operation, which takes `round.dynamic` as everywhere in such
+  a module. *Native:* `set_rounding` stores the x87 control word and MXCSR,
+  replaces their rounding fields (bits 10-11 and 13-14) and loads them
+  (`isel/x87.rs`, `Selector::set_rounding`, with `stmxcsr` and `ldmxcsr`,
+  `MInst::Mxcsr`), as glibc's `fesetround` does; libgcc's soft-float
+  routines read MXCSR, so `__float128` operations follow the mode.
+  *Interpreter:* `set_rounding` sets the kept environment's mode, which the
+  host-FPU path computes in (`floating_environment::set_flt_rounds`); where
+  the environment is not kept (a host other than x86-64, the explorer's
+  WebAssembly build) only to nearest can be installed, and another mode
+  stops the program by name. What the interpreter refuses in a mode other
+  than to nearest it refuses in a constant one as in a dynamic one.
+  *WebAssembly:* rounds to nearest only; a constant mode other than to
+  nearest is refused by name at compile time ("a constant rounding mode
+  other than to nearest (#pragma STDC FENV_ROUND); WebAssembly rounds to
+  nearest only").
+
+**Tests.** `tests/integration/fenv_round.rs` pins Clang's diagnostics and
+GCC's warning, the brackets and Clang's call set (with `-fno-math-errno`
+and `-fno-builtin`), the constants folded in the mode (static
+initializers, their implicit conversions, floating constants, an array
+bound), the refusals, and a program run on all seven arms: each direction,
+`FE_DYNAMIC` nested in a constant scope, `fegetround` and `FLT_ROUNDS`
+inside one (the dynamic mode), `rint`, `long double`, a `break` out of a
+scope and the dynamic mode restored. `ir/tests/rounding.rs` covers the
+instruction's text, verifier and LLVM form. `scripts/rounding_differential.py
+--access round` generates programs whose cases each start with a pragma of
+a random direction, under `FENV_ACCESS`, and compares bcc's arms with an
+emulation of the constant mode built by GCC and Clang.
+
+**Verification.** On 2026-12-14, `--access round,pragma,option --extended`
+for 6 seeds of 300 cases under both identities (36 programs, 43,200 lines)
+gave no disagreement among bcc's eight arms. Of the 7,200 `round` lines
+under the Clang identity, 6,537 match both emulations, 182 Clang's only,
+277 Clang's where GCC's levels disagree and 176 GCC's only (the categories
+of the dynamic-mode run above: a constant conversion to an integer that
+GCC and bcc fold raising nothing, and GCC's `-frounding-math` gaps); 28
+match neither, each an inexact decimal constant (`0.1`), which C23 and
+Clang convert in the constant mode and C23's emulation cannot. Clang's own
+build of the pragma programs (`clang-pragma-O0`) differs from bcc on 682
+of the 7,200 lines, each an operation it computes in the dynamic mode.
+Under the GCC identity, which ignores the pragma, the 7,200 lines match
+its emulation, the program without the pragma, as in the dynamic run.
+
 ## Sibling calls (2026-12-13)
 
 A call that a `return` of its result, or of nothing, follows at once may

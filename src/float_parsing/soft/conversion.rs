@@ -15,7 +15,9 @@ use super::value::{
     F64,
     Format,
     Soft,
+    SoftRounding,
     round,
+    rounding,
 };
 use crate::{
     binary128::{
@@ -34,7 +36,7 @@ pub(super) fn convert(text: &[u8], format: Format) -> (usize, Soft) {
     };
     let value = if subject.hexadecimal {
         hexadecimal(&subject, format)
-    } else if format == F32 || format == F64 {
+    } else if (format == F32 || format == F64) && rounding() == SoftRounding::ToNearest {
         decimal_by_std(text, &subject, format)
     } else {
         decimal_exactly(&subject, format)
@@ -190,10 +192,10 @@ fn decimal_exactly(subject: &Subject<'_>, format: Format) -> Soft {
     // About the decimal logarithm; the extended range ends near 10^±4951.
     let estimate = digits.saturating_add(scale);
     if estimate > 5000 {
-        return Soft::infinity(false);
+        return overflowing(format);
     }
     if estimate < -5000 {
-        return Soft::zero(false);
+        return underflowing(format);
     }
     // N / D × 2^scale with N and D carrying the powers of five.
     let mut denominator = Natural::new(&arena, 1);
@@ -228,13 +230,13 @@ fn decimal_exactly(subject: &Subject<'_>, format: Format) -> Soft {
     };
     let magnitude = difference + scale - i64::from(below);
     if magnitude > i64::from(format.max_exponent) {
-        return Soft::infinity(false);
+        return overflowing(format);
     }
     // Quotient bits down to two below the result's last significand bit.
     let quantum =
         magnitude.max(i64::from(format.min_exponent)) - i64::from(format.precision - 1) - 2;
     if magnitude < quantum {
-        return Soft::zero(false);
+        return underflowing(format);
     }
     let shift = scale - quantum;
     if shift >= 0 {
@@ -255,4 +257,16 @@ fn decimal_exactly(subject: &Subject<'_>, format: Format) -> Soft {
     }
     let sticky = numerator.bits() != 0;
     round(false, quotient, quantum as i32, sticky, format)
+}
+
+/// A positive value beyond `format`'s range, rounded: infinity, or the
+/// greatest finite value in a direction that rounds toward zero.
+fn overflowing(format: Format) -> Soft {
+    round(false, 1, format.max_exponent + 1, false, format)
+}
+
+/// A positive value far below half of `format`'s least subnormal, rounded:
+/// zero, or that subnormal upward.
+fn underflowing(format: Format) -> Soft {
+    round(false, 1, format.min_exponent - 200, false, format)
 }

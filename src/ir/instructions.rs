@@ -483,6 +483,15 @@ named! {
         /// reads the floating environment, so no pass merges, moves or
         /// removes it. C99: §5.2.4.2.2 paragraph 7, p. 24; PDF p. 36.
         GetRounding = "get_rounding",
+        /// `set_rounding mode`: installs the rounding mode `mode`, an `i32`
+        /// numbered as [`Self::GetRounding`] gives it, for every floating
+        /// operation that runs after it (LLVM's `llvm.set.rounding`).
+        /// Lowering brackets each operation in the scope of a constant
+        /// rounding mode with it (`lowering/static_rounding.rs`). It
+        /// writes the floating environment, so no pass merges, moves or
+        /// removes it, nor moves a floating operation across it.
+        /// C23 (N3220): §7.6.2 paragraph 4, p. 213; PDF p. 226.
+        SetRounding = "set_rounding",
         /// A breakpoint trap after which execution may continue
         /// (Microsoft's `__debugbreak`, LLVM's `llvm.debugtrap`).
         DebugTrap = "debug_trap",
@@ -701,6 +710,7 @@ impl Opcode {
                 | Self::Trap
                 | Self::ReadTimestamp
                 | Self::GetRounding
+                | Self::SetRounding
                 | Self::DebugTrap
         )
     }

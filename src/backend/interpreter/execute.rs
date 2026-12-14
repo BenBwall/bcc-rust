@@ -230,6 +230,15 @@ impl Machine<'_, '_, '_> {
                         self.release_dynamic(position);
                         return Ok(None);
                     },
+                    // A constant rounding mode's bracket
+                    // (`lowering/static_rounding.rs`).
+                    | Opcode::SetRounding => {
+                        let RuntimeValue::Int(mode) = value else {
+                            return Err(UbKind::PoisonInHostCall.into());
+                        };
+                        super::floating_environment::set_flt_rounds(mode)?;
+                        return Ok(None);
+                    },
                     | Opcode::SjljSetjmp => {
                         self.save_builtin_environment(value)?;
                         RuntimeValue::int(ty, 0)

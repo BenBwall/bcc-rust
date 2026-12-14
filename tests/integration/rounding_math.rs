@@ -401,8 +401,12 @@ int main(void) {
 
     /// What `source` prints in each of [`ARMS`] under `flags`, with the arm.
     fn run_arms(flags: &[&str], source: &str) -> Vec<(String, String)> {
+        // Tests with the same flags run in parallel: each program gets a
+        // name of its own.
+        static PROGRAMS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let mut printed = Vec::new();
-        for (index, arm) in ARMS.iter().enumerate() {
+        for arm in ARMS {
+            let index = PROGRAMS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let path = std::env::temp_dir().join(format!(
                 "rounding-math-{}-{}-{index}",
                 std::process::id(),

@@ -319,6 +319,12 @@ pub(crate) enum Unsupported {
     /// `feenableexcept`, `FE_NOMASK_ENV` or another request to trap on a
     /// floating exception, which would raise `SIGFPE`.
     FloatingTrap,
+    /// A constant rounding mode other than to nearest
+    /// (`#pragma STDC FENV_ROUND`), where the interpreter does not keep the
+    /// program's floating environment: on a host other than x86-64, such
+    /// as the explorer's WebAssembly build.
+    /// C23 (N3220): §7.6.2 paragraph 4, p. 213; PDF p. 226.
+    ConstantRounding,
 }
 
 impl fmt::Display for Unsupported {
@@ -372,6 +378,10 @@ impl fmt::Display for Unsupported {
                     "the floating exception flags after {operation}, whose flags the interpreter \
                      does not model; compile it with -o instead"
                 ),
+            | Self::ConstantRounding =>
+                "a constant rounding mode other than to nearest (#pragma STDC FENV_ROUND), which \
+                 the interpreter computes in only on an x86-64 host, with that processor's \
+                 floating unit; this build computes to nearest only",
             | Self::FloatingTrap =>
                 "a floating exception that traps (feenableexcept), which raises SIGFPE; compile it \
                  with -o instead",

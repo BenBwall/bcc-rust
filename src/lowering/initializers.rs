@@ -908,10 +908,11 @@ fn x87_constant_bits<'tu>(
 ) -> Option<(u128, Option<u128>)> {
     let info = sema.expression_info(expression)?;
     let floating = info.floating();
-    let stored = |part| sema.stored_float_bits(context, info.ty, part, Type::F80);
+    let stored = |part| sema.stored_float_bits(context, expression, info.ty, part, Type::F80);
     let real = match (floating, info.integer.filter(|_| info.ice)) {
         | (Some(value), _) => stored(value.real),
-        | (None, Some(value)) => sema.integer_float_bits(value, Type::F80),
+        | (None, Some(value)) =>
+            sema.stored_integer_float_bits(context, expression, value, Type::F80),
         | (None, None) => None,
     }?;
     match types::repr(&sema.types, ty) {

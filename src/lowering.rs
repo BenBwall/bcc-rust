@@ -107,6 +107,7 @@ mod sanitizer;
 mod saturation;
 mod stack_protection;
 mod statements;
+mod static_rounding;
 mod storage_order;
 mod target_features;
 mod vectors;
@@ -299,8 +300,9 @@ fn lower_unit<'tu, 'ir>(
         context.configuration.gives_floating_point(NoTrappingMath)
             && !context.configuration.relaxes_floating_point(NoTrappingMath)
     };
-    unit.module
-        .set_floating_environment_access(context.fenv_access || trapping_math);
+    unit.module.set_floating_environment_access(
+        context.fenv_access || context.fenv_round || trapping_math,
+    );
     // GCC compiles a relational operator to a signaling comparison
     // (`comisd`, `fcomi`, `__lttf2`) at every level; Clang to a quiet one,
     // unless exceptions are strict, where it emits LLVM's signaling
@@ -311,8 +313,9 @@ fn lower_unit<'tu, 'ir>(
     // `-frounding-math` alone keeps Clang's exceptions ignored, so its
     // comparisons stay quiet, but the optimizer still keeps each operation
     // where the program runs it, as for the flags.
-    unit.module
-        .set_dynamic_rounding(context.fenv_access || context.configuration.rounding_math());
+    unit.module.set_dynamic_rounding(
+        context.fenv_access || context.fenv_round || context.configuration.rounding_math(),
+    );
     unit.module.set_preemptible_definitions(
         context
             .configuration
@@ -535,6 +538,10 @@ impl<'u, 'a, 'tu, 'ir, 's> FunctionLowerer<'u, 'a, 'tu, 'ir, 's> {
                 self.debug_scope = Some(scope);
                 Ok(())
             },
+            | Task::RestoreStaticRounding(direction) => {
+                self.static_rounding = direction;
+                Ok(())
+            },
             | Task::CloseSlotScope(parent) => {
                 self.draft.close_scope(parent);
                 Ok(())
@@ -716,6 +723,9 @@ impl<'u, 'a, 'tu, 'ir, 's> FunctionLowerer<'u, 'a, 'tu, 'ir, 's> {
 /// The state of lowering one function body.
 struct FunctionLowerer<'u, 'a, 'tu, 'ir, 's> {
     unit:                &'u mut Unit<'a, 'tu, 'ir>,
+    /// The constant rounding mode `#pragma STDC FENV_ROUND` names where
+    /// lowering stands (`static_rounding.rs`).
+    static_rounding:     Option<crate::translation_phases::pragma_fenv::RoundingDirection>,
     record:              &'tu FunctionRecord<'tu>,
     /// The function's name, for naming its static locals.
     name:                &'a str,
