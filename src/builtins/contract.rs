@@ -462,6 +462,11 @@ pub(crate) enum BuiltinOperation {
     /// x86 `__rdtsc`: the processor's time-stamp counter.
     /// <https://clang.llvm.org/docs/LanguageExtensions.html#builtin-readcyclecounter>
     ReadTimestamp,
+    /// Clang's `__builtin_flt_rounds`: the current rounding mode as
+    /// `FLT_ROUNDS` gives it (0 toward zero, 1 to nearest, 2 upward, 3
+    /// downward), which Clang's `<float.h>` defines `FLT_ROUNDS` as.
+    /// C99: §5.2.4.2.2 paragraph 7, p. 24; PDF p. 36.
+    FltRounds,
     /// An x86 instruction with no operands, ordered against memory accesses
     /// (`__builtin_ia32_pause` and the fences): the instruction's text. GCC
     /// manual, "x86 Built-in Functions".

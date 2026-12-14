@@ -873,6 +873,15 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             | CommonBuiltin::CpuQuery(processor) => self.cpu_query(instance, processor, source)?,
             // x86 `__rdtsc` reads the time-stamp counter, as Clang's
             // `llvm.x86.rdtsc`.
+            // Clang's `__builtin_flt_rounds` reads the rounding mode, as
+            // `llvm.get.rounding`.
+            | CommonBuiltin::FltRounds => Operand::Value(self.inst(
+                InstData::Nullary {
+                    opcode: Opcode::GetRounding,
+                    ty:     Type::I32,
+                },
+                Type::I32,
+            )),
             | CommonBuiltin::ReadTimestamp => Operand::Value(self.inst(
                 InstData::Nullary {
                     opcode: Opcode::ReadTimestamp,

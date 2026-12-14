@@ -1150,6 +1150,10 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
                 opcode: Opcode::ReadTimestamp,
                 ..
             } => self.intrinsic("llvm.x86.rdtsc", &[], &[]),
+            | InstData::Nullary {
+                opcode: Opcode::GetRounding,
+                ..
+            } => self.intrinsic("llvm.get.rounding", &[], &[]),
             | InstData::IndirectBr { addr, dests } => {
                 let dests = self.body.block_list(dests);
                 let branch = api.indirect_br(

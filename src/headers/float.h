@@ -62,7 +62,13 @@
 #define __BCC_FLOAT_ALL 1
 #endif
 #define FLT_RADIX __FLT_RADIX__
+/* Clang's reads the rounding mode the program set (C99 5.2.4.2.2p7);
+   GCC's is the constant 1, which does not follow a mode fesetround sets. */
+#ifdef __clang__
+#define FLT_ROUNDS (__builtin_flt_rounds())
+#else
 #define FLT_ROUNDS 1
+#endif
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 199901L
 #define FLT_EVAL_METHOD 0
 #endif
