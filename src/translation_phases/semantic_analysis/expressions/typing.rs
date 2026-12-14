@@ -929,7 +929,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 info.integer = value;
                 sign_bit = into_sign_bit;
             } else if !floating && let Some((l, r)) = left.integer.zip(right.integer) {
-                info.integer = self.wide.binary(l, op, r);
+                info.integer = self.integer_binary(op, l, r, [lt, rt]);
                 if info.integer.is_none()
                     && let Some(value) = l.sign_bit_shift(op, r)
                 {
@@ -2939,6 +2939,94 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             }
         }
         Some(self.wide.convert(value, width, signed))
+    }
+
+    /// The common type of the operands of `op`, of types `left` and
+    /// `right`, as its width and signedness, where it is a bit-precise type
+    /// narrower than `int`: both operands are bit-precise (a standard one is
+    /// promoted to at least `int`, which outranks such a type) and the
+    /// operator converts them to a common type (a shift does not). The
+    /// integer constant arithmetic promotes a narrow operand to `int`, but a
+    /// bit-precise type is not promoted, so a comparison, division or
+    /// remainder must see the operands converted to this type
+    /// ([`Self::hold_bit_int_operands`]): in
+    /// `(unsigned _BitInt(31))5 >= (_BitInt(31))-1`, -1 is 2^31 - 1, and the
+    /// result 0. The result of the other operators is converted to the
+    /// result type afterwards ([`Self::bit_int_result`]).
+    /// C23: §6.3.1.1 paragraph 2, pp. 46-47; PDF pp. 59-60; §6.3.1.8
+    /// paragraph 1, pp. 48-49; PDF pp. 61-62.
+    pub(in crate::translation_phases::semantic_analysis) fn narrow_bit_int_common(
+        &self,
+        op: BinaryOperator,
+        left: TypeId,
+        right: TypeId,
+    ) -> Option<(u32, bool)> {
+        if matches!(op, BinaryOperator::LeftShift | BinaryOperator::RightShift) {
+            return None;
+        }
+        let (
+            TypeKind::BitInt {
+                width: lw,
+                signed: ls,
+            },
+            TypeKind::BitInt {
+                width: rw,
+                signed: rs,
+            },
+        ) = (self.types.nodes[left.index], self.types.nodes[right.index])
+        else {
+            return None;
+        };
+        // Bit-precise types rank by width (C23 §6.3.1.1p1).
+        let common = if ls == rs {
+            (lw.max(rw), ls)
+        } else {
+            // The widths of the signed and of the unsigned operand.
+            let (signed, unsigned) = if ls { (lw, rw) } else { (rw, lw) };
+            if unsigned >= signed {
+                (unsigned, false)
+            } else {
+                (signed, true)
+            }
+        };
+        (common.0 < 32).then_some(common)
+    }
+
+    /// `left op right` folded by [`super::WideIntegers::binary`], for
+    /// operands of types `lt` and `rt`, held first at a narrow bit-precise
+    /// common type ([`Self::hold_bit_int_operands`]).
+    fn integer_binary(
+        &self,
+        op: BinaryOperator,
+        left: Integer,
+        right: Integer,
+        [lt, rt]: [TypeId; 2],
+    ) -> Option<Integer> {
+        let common = self.narrow_bit_int_common(op, lt, rt);
+        let (left, right) = self.hold_bit_int_operands(common, left, right);
+        self.wide.binary(left, op, right)
+    }
+
+    /// `left` and `right` converted to the narrow bit-precise common type
+    /// `common` ([`Self::narrow_bit_int_common`]) and held at 32 bits with
+    /// its signedness, so that the constant arithmetic does not promote
+    /// them to `int`; unchanged without one.
+    pub(in crate::translation_phases::semantic_analysis) fn hold_bit_int_operands(
+        &self,
+        common: Option<(u32, bool)>,
+        left: Integer,
+        right: Integer,
+    ) -> (Integer, Integer) {
+        let Some((width, signed)) = common else {
+            return (left, right);
+        };
+        let hold = |value: Integer| Integer {
+            value: self.wide.convert(value, width, signed).value,
+            bits: 32,
+            signed,
+            wide: None,
+        };
+        (hold(left), hold(right))
     }
 
     /// A shift whose left operand, and so its result, has the bit-precise

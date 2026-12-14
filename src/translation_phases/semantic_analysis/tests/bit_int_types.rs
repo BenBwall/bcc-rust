@@ -228,6 +228,28 @@ fn constants_fold_at_their_width() {
     );
 }
 
+/// Operands whose common type is a bit-precise type narrower than `int`
+/// convert to it before a comparison, a division or a remainder, since a
+/// bit-precise type is not promoted: the folded -1 in
+/// `(unsigned _BitInt(31))5 >= (_BitInt(31))-1` is 2^31 - 1. The constant
+/// evaluator compared and divided both in `int`, where -1 stays -1, so
+/// these folded to the opposite of what the code computes at run time.
+#[test]
+fn narrow_operands_convert_to_their_common_type() {
+    holds(
+        "_Static_assert(!((unsigned _BitInt(31))5 >= (_BitInt(31))-1), \
+         \"\");\n_Static_assert(!((unsigned _BitInt(31))1026693086 >= (_BitInt(31))-16), \
+         \"\");\n_Static_assert(!(5uwb >= -1wb), \"\");\n_Static_assert((unsigned _BitInt(8))5 < \
+         (_BitInt(8))-1, \"\");\n_Static_assert(!((unsigned _BitInt(31))5 > (_BitInt(7))-1), \
+         \"\");\n_Static_assert((unsigned _BitInt(7))5 > (_BitInt(31))-1, \
+         \"\");\n_Static_assert((unsigned _BitInt(8))-1 == (_BitInt(8))-1, \
+         \"\");\n_Static_assert((unsigned _BitInt(8))200 / (_BitInt(8))-2 == 0, \
+         \"\");\n_Static_assert((unsigned _BitInt(8))200 % (_BitInt(8))-3 == 200, \
+         \"\");\n_Static_assert((_BitInt(8))-128 / (_BitInt(8))2 == -64, \
+         \"\");\n_Static_assert((unsigned _BitInt(7))100 * (unsigned _BitInt(7))3 == 44, \"\");",
+    );
+}
+
 #[test]
 fn a_signed_overflow_at_the_width_is_no_constant() {
     // 63 + 1 overflows `_BitInt(7)`, though not the `int` the constant

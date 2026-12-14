@@ -53,6 +53,19 @@ static _Complex double w_complex = (unsigned _BitInt(200))-1;
 static double w_huge = (unsigned _BitInt(4000))-1;
 #endif
 
+/* Operands of a narrow bit-precise common type convert to it, and are not
+ * promoted, before a comparison, a division or a remainder. */
+#define NARROW_FOLDS \
+    (unsigned _BitInt(31))1026693086 >= (_BitInt(31))-16, \
+    (unsigned _BitInt(8))5 < (_BitInt(8))-1, \
+    (unsigned _BitInt(31))5 > (_BitInt(7))-1, \
+    (unsigned _BitInt(7))5 > (_BitInt(31))-1, \
+    (unsigned _BitInt(8))200 / (_BitInt(8))-2, \
+    (unsigned _BitInt(8))200 % (_BitInt(8))-3, \
+    (unsigned _BitInt(8))-1 == (_BitInt(8))-1, \
+    (_BitInt(8))-128 / (_BitInt(8))2
+static int narrow_folds[] = {NARROW_FOLDS};
+
 #if defined(__GNUC__) && !defined(__clang__)
 static _Atomic unsigned _BitInt(7) q7 = -1;
 static _Atomic _BitInt(33) q33 = -9;
@@ -66,6 +79,9 @@ int main(void) {
     SHOW(members.a); SHOW(members.b); SHOW(members.d);
     SHOW(array7); SHOW(array100);
     bytes("literal", literal, sizeof *literal);
+    int folds[] = {NARROW_FOLDS};
+    for (size_t i = 0; i < sizeof folds / sizeof *folds; i++)
+        printf("fold %zu %d %d\n", i, narrow_folds[i], folds[i]);
 
     volatile int k = 1;
     unsigned _BitInt(7) r7 = (unsigned _BitInt(7))-k;

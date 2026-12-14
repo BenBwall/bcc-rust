@@ -50,6 +50,21 @@ and `--passes` adds an interpreter arm with an explicit pass list.
     python3 scripts/gcc_identity_differential.py --bcc <bcc-rust> \\
         --output <dir> --seed 1 --count 500 --jobs 2
 
+With `--shapes r2` the generator writes the second round's programs
+instead (the `ShapeGenerator` sections): structures and unions by value,
+in variadic calls and with bit-fields, packed and over-aligned layouts and
+designated initializers; complex, `_BitInt`, `__int128`, decimal floating,
+GNU vector and atomic values; `setjmp`, computed `goto`, case ranges,
+deep, mutual (`musttail`) and nested-function recursion, statement
+expressions, `_Generic` and variable length arrays; exact conversions
+between the integer and floating types; and structures taken apart and
+put together and loop nests for the optimizer. Those programs run under the
+default (Clang) identity first, compare the two identities' references
+with each other and with Clang (`--clang`) besides GCC; `--matrix-every`
+adds each LLVM level with and without `--opt=bcc`, and `--wasm` the
+WebAssembly back end under Node. Where the interpreter refuses a program
+by name, LLVM at O0 is the reference and the refusal is counted.
+
 Linux x86-64 only: the programs run on the host.
 """
 
@@ -75,6 +90,12 @@ ARMS = {
     "B1": ["--opt=bcc", "--backend=native"],
 }
 REFERENCE = ["--interpret"]
+# The options matrix, on every --matrix-every'th program: each LLVM
+# pipeline level bcc exposes, with and without bcc's optimizer.
+MATRIX = {f"L{level}{'b' if bcc else ''}": (["--opt=bcc"] if bcc else []) + [f"--llvm-opt={level}"]
+          for level in ("O1", "O3", "Os", "Oz", "Og") for bcc in (False, True)}
+# The WebAssembly back end, run under Node's WASI (scripts/wasm/run.mjs).
+WASM_ARMS = {"W0": ["--target=wasm32-wasip1"], "W1": ["--target=wasm32-wasip1", "--opt=bcc"]}
 IDENTITIES = {"gcc": ["--compiler-identity=gcc"], "clang": []}
 # Features a compiler or identity lacks, by name.
 GCC13_LACKS = {"hardbool", "c2y"}
@@ -107,17 +128,40 @@ class Program:
         self.source = source
         self.features = set(features)
         self.options = list(options)
+        self.round = 1
 
     def bcc_options(self):
+        if self.round == 2:
+            return self.options
         std = ["-std=gnu2y"] if self.features & {"c2y", "fixed-enum"} else []
         return std + self.options
 
     def gcc_options(self):
+        if self.round == 2:
+            return [o.replace("gnu23", "gnu2x") for o in self.options]
         std = ["-std=gnu2x"] if "fixed-enum" in self.features else []
         return std + self.options
 
     def identities(self):
-        return [i for i in IDENTITIES if i == "gcc" or not self.features & CLANG_IDENTITY_LACKS]
+        lacks = R2_CLANG_IDENTITY_LACKS if self.round == 2 else CLANG_IDENTITY_LACKS
+        # The default identity first: it is what users get.
+        return [i for i in ("clang", "gcc") if i == "gcc" or not self.features & lacks]
+
+    def external_compilers(self, gcc14, clang):
+        """(name, kind) of the reference compilers that have every feature used."""
+        lacks = {"gcc13": R2_GCC13_LACKS if self.round == 2 else GCC13_LACKS,
+                 "gcc14": R2_GCC14_LACKS if self.round == 2 else GCC14_LACKS,
+                 "clang": R2_CLANG_LACKS if self.round == 2 else CLANG_IDENTITY_LACKS}
+        names = ["gcc13"] + (["gcc14"] if gcc14 else []) + (["clang"] if clang else [])
+        return [n for n in names if not self.features & lacks[n]]
+
+    def wasm(self):
+        """None, "self" (the two wasm arms compare with each other) or "ref"."""
+        if self.round != 2 or self.features & R2_WASM_LACKS:
+            return None
+        if any(o.startswith("-fstack-protector") for o in self.options):
+            return None  # refused by name: bcc guards frames only on Linux targets
+        return "self" if self.features & R2_WASM_DIFFERS else "ref"
 
 
 class Generator:
@@ -760,8 +804,1631 @@ class Generator:
                 f"case 2: r ^= 0x55u; break; default: s += 3; }}"]
 
 
-def generate(seed):
+# ===================================================================== round 2
+# The second round's shapes: aggregates and the calling convention, the
+# scalar kinds the first round skipped, control flow and exact conversions.
+# Each section is a method of `ShapeGenerator` that adds functions, globals
+# and calls in `main`, as the first round's do; `--shapes` picks the round.
+# Integer and vector expressions are generated with their values: every
+# input is a volatile object whose value the generator chose, so it
+# evaluates each operation as C does and rewrites one whose result a signed
+# type cannot hold (undefined) into the unsigned type, and one whose divisor
+# is zero or whose shift count is out of range into a defined one.
+
+PRELUDE2 = r"""
+typedef __SIZE_TYPE__ size_t;
+int printf (const char *, ...);
+void *malloc (size_t);
+void free (void *);
+void *memset (void *, int, size_t);
+void *memcpy (void *, const void *, size_t);
+#define NOINLINE __attribute__ ((noinline))
+static unsigned long long h = 1469598103934665603ULL;
+static void mix (unsigned long long v) { h = (h ^ v) * 1099511628211ULL; }
+static void mixf (float x) { unsigned u; memcpy (&u, &x, sizeof u); mix (u); }
+static void mixd (double x) { unsigned long long u; memcpy (&u, &x, sizeof u); mix (u); }
+static void mixq (unsigned __int128 v) { mix ((unsigned long long) v); mix ((unsigned long long) (v >> 64)); }
+"""
+# x86's long double: the 80-bit value without its padding.
+MIXLD = ("static void mixld (long double x) { unsigned long long u = 0; unsigned short e = 0; "
+         "memcpy (&u, &x, 8); memcpy (&e, (char *) &x + 8, 2); mix (u); mix (e); }")
+MIXF128 = ("static void mixf128 (__float128 x) { unsigned long long u[2]; memcpy (u, &x, 16); "
+           "mix (u[0]); mix (u[1]); }")
+
+# Features each compiler or identity lacks. A program with "x86" uses a
+# value whose bits differ on wasm32 (long double, __float128, `long`), and
+# one with "nowasm" something the WebAssembly back end refuses.
+R2_GCC13_LACKS = {"bitint", "c23"}
+R2_GCC14_LACKS = set()
+R2_CLANG_LACKS = {"decimal"}
+R2_CLANG_IDENTITY_LACKS = {"decimal"}
+# What the WebAssembly back end refuses, and what makes its output differ.
+# Complex multiplication and division did not link there (fixed on this
+# branch; the sweep's binary is main's).
+R2_WASM_LACKS = {"setjmp", "decimal", "float128", "recursion", "complex"}
+R2_WASM_DIFFERS = {"x87", "lp64"}
+
+
+class IntType:
+    """A C integer type: its spelling, width, signedness and kind (std, ext, bitint)."""
+
+    def __init__(self, name, bits, signed, kind):
+        self.name, self.bits, self.signed, self.kind = name, bits, signed, kind
+
+    def __repr__(self):
+        return self.name
+
+    def __eq__(self, other):
+        return isinstance(other, IntType) and self.name == other.name
+
+    def __hash__(self):
+        return hash(self.name)
+
+    @property
+    def lo(self):
+        return -(1 << (self.bits - 1)) if self.signed else 0
+
+    @property
+    def hi(self):
+        return (1 << (self.bits - (1 if self.signed else 0))) - 1
+
+    def fits(self, value):
+        return self.lo <= value <= self.hi
+
+    def wrap(self, value):
+        """The value converted to this type (modulo, as GCC and Clang define it)."""
+        if self.name == "_Bool":
+            return int(value != 0)
+        value &= (1 << self.bits) - 1
+        if self.signed and value >> (self.bits - 1):
+            value -= 1 << self.bits
+        return value
+
+    def rank(self):
+        # C23 6.3.1.1: by width; a standard type outranks a _BitInt of its width.
+        return (self.bits, {"std": 2, "ext": 1, "bitint": 0}[self.kind])
+
+    def unsigned(self):
+        if not self.signed:
+            return self
+        if self.kind == "bitint":
+            return bitint(self.bits, False)
+        return STD_UNSIGNED[self.name]
+
+
+def bitint(bits, signed):
+    return IntType(f"{'' if signed else 'unsigned '}_BitInt({bits})", bits, signed, "bitint")
+
+
+BOOL = IntType("_Bool", 1, False, "std")
+SCHAR = IntType("signed char", 8, True, "std")
+UCHAR = IntType("unsigned char", 8, False, "std")
+SHORT = IntType("short", 16, True, "std")
+USHORT = IntType("unsigned short", 16, False, "std")
+INT = IntType("int", 32, True, "std")
+UINT = IntType("unsigned", 32, False, "std")
+LLONG = IntType("long long", 64, True, "std")
+ULLONG = IntType("unsigned long long", 64, False, "std")
+I128 = IntType("__int128", 128, True, "ext")
+U128 = IntType("unsigned __int128", 128, False, "ext")
+STD_UNSIGNED = {"signed char": UCHAR, "short": USHORT, "int": UINT, "long long": ULLONG,
+                "__int128": U128}
+STD_INTS = [SCHAR, UCHAR, SHORT, USHORT, INT, UINT, LLONG, ULLONG]
+
+
+def promote(t):
+    """C 6.3.1.1p2: narrower standard types become int; _BitInt does not promote."""
+    return INT if t.kind == "std" and t.bits < 32 else t
+
+
+def common(a, b):
+    """C 6.3.1.8's usual arithmetic conversions of two promoted integer types."""
+    if a == b:
+        return a
+    if a.signed == b.signed:
+        return a if a.rank() >= b.rank() else b
+    u, s = (a, b) if not a.signed else (b, a)
+    if u.rank() >= s.rank():
+        return u
+    if s.bits > u.bits:
+        return s
+    return s.unsigned()
+
+
+def c_div(a, b):
+    """C's division, which truncates towards zero."""
+    q = abs(a) // abs(b)
+    return q if (a >= 0) == (b >= 0) else -q
+
+
+def int_literal(t, value):
+    """A constant of type `t` with `value`, spelled without depending on the target."""
+    if t.kind == "bitint":
+        if t.signed:
+            # -2^127 written as -(2^127)wb needs _BitInt(129), more than
+            # BITINT_MAXWIDTH on wasm32 (128); one less does not.
+            return f"(({t.name}) {value}wb)" if value >= 0 else f"(({t.name}) (-{-value - 1}wb - 1))"
+        return f"(({t.name}) {value}uwb)"
+    if t.bits > 64:
+        u = value & ((1 << 128) - 1)
+        return (f"(({t.name}) (((unsigned __int128) {u >> 64:#x}ULL << 64) | "
+                f"{u & ((1 << 64) - 1):#x}ULL))")
+    if value < 0:
+        return f"(({t.name}) ({value + 1}LL - 1))" if t.bits == 64 else f"(({t.name}) {value})"
+    return f"(({t.name}) {value:#x}ULL)" if t.bits == 64 else f"(({t.name}) {value})"
+
+
+class IntExprs:
+    """Typed integer expressions whose values the generator knows."""
+
+    def __init__(self, gen, variables):
+        self.gen = gen
+        self.r = gen.r
+        self.vars = variables  # name -> (type, value)
+
+    def leaf(self, types):
+        roll = self.r.random()
+        if roll < 0.75 and self.vars:
+            name = self.r.choice(sorted(self.vars))
+            t, v = self.vars[name]
+            return name, t, v
+        t = self.r.choice(types)
+        value = self.gen.interesting(t)
+        return int_literal(t, value), t, value
+
+    def expr(self, types, depth=0):
+        if depth >= 3 or self.r.random() < 0.3:
+            return self.leaf(types)
+        roll = self.r.random()
+        if roll < 0.12:
+            text, t, v = self.expr(types, depth + 1)
+            target = self.r.choice(types + [BOOL])
+            return f"(({target.name}) {text})", target, target.wrap(v)
+        if roll < 0.2:
+            text, t, v = self.expr(types, depth + 1)
+            return self.unary(self.r.choice(["-", "~", "!"]), text, t, v)
+        if roll < 0.27:
+            c = self.expr(types, depth + 1)
+            a = self.expr(types, depth + 1)
+            b = self.expr(types, depth + 1)
+            return self.ternary(c, a, b)
+        op = self.r.choice(["+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", "<", "<=", "==",
+                            "!=", ">", ">=", "+", "*", "-", "^"])
+        return self.binary(op, self.expr(types, depth + 1), self.expr(types, depth + 1))
+
+    def unary(self, op, text, t, v):
+        p = promote(t)
+        v = p.wrap(v)
+        if op == "!":
+            return f"(!{text})", INT, int(v == 0)
+        if op == "~":
+            return f"(~{text})", p, p.wrap(~v)
+        if p.fits(-v):
+            return f"(-{text})", p, -v
+        u = p.unsigned()
+        return f"(-({u.name}) {text})", u, u.wrap(-v)
+
+    def balance(self, a, b):
+        """Cast `b` to `a`'s type where C23 leaves their common type unclear."""
+        (ta, va), (tb, vb) = (promote(a[1]), a[2]), (promote(b[1]), b[2])
+        if ta.bits == tb.bits and {ta.kind, tb.kind} == {"ext", "bitint"}:
+            return (f"(({ta.name}) {b[0]})", ta, ta.wrap(vb))
+        return b
+
+    def ternary(self, c, a, b):
+        b = self.balance(a, b)
+        t = common(promote(a[1]), promote(b[1]))
+        value = t.wrap(a[2]) if c[2] else t.wrap(b[2])
+        return f"({c[0]} ? {a[0]} : {b[0]})", t, value
+
+    def binary(self, op, a, b):
+        b = self.balance(a, b)
+        if op in ("<<", ">>"):
+            return self.shift(op, a, b)
+        ta, tb = promote(a[1]), promote(b[1])
+        t = common(ta, tb)
+        x, y = t.wrap(a[2]), t.wrap(b[2])
+        if op in ("/", "%") and y == 0:
+            one = ("1", INT, 1)
+            b = self.binary("|", b, one)
+            return self.binary(op, a, b)
+        exact = {"+": lambda: x + y, "-": lambda: x - y, "*": lambda: x * y,
+                 "/": lambda: c_div(x, y), "%": lambda: x - y * c_div(x, y),
+                 "&": lambda: x & y, "|": lambda: x | y, "^": lambda: x ^ y,
+                 "<": lambda: int(x < y), "<=": lambda: int(x <= y), "==": lambda: int(x == y),
+                 "!=": lambda: int(x != y), ">": lambda: int(x > y),
+                 ">=": lambda: int(x >= y)}[op]()
+        if op in ("<", "<=", "==", "!=", ">", ">="):
+            return f"({a[0]} {op} {b[0]})", INT, exact
+        if t.fits(exact):
+            return f"({a[0]} {op} {b[0]})", t, exact
+        # A signed result out of range is undefined: compute it unsigned.
+        u = t.unsigned()
+        ux, uy = u.wrap(x), u.wrap(y)
+        value = {"+": ux + uy, "-": ux - uy, "*": ux * uy,
+                 "/": ux // uy if uy else 0, "%": ux % uy if uy else 0}[op]
+        return f"(({u.name}) {a[0]} {op} ({u.name}) {b[0]})", u, u.wrap(value)
+
+    def shift(self, op, a, b):
+        t = promote(a[1])
+        x = t.wrap(a[2])
+        count = self.r.randrange(t.bits)
+        if self.r.random() < 0.5:
+            self.gen.need_counts()
+            amount = f"vsh[{count}]"
+        else:
+            amount = str(count)
+        if op == ">>":
+            return f"({a[0]} >> {amount})", t, x >> count
+        if t.signed and (x < 0 or not t.fits(x << count)):
+            u = t.unsigned()
+            return f"(({u.name}) {a[0]} << {amount})", u, u.wrap(x << count)
+        return f"({a[0]} << {amount})", t, t.wrap(x << count)
+
+
+class ShapeGenerator(Generator):
+    """The second round's program shapes, in the same program frame."""
+
+    SECTIONS = ["aggregate", "union", "bitfield", "initializer", "complex", "wideint", "decimal",
+                "vector", "atomic", "setjmp", "goto_switch", "recursion", "misc", "conversion",
+                "memory", "loops"]
+    WEIGHTS = [4, 3, 3, 3, 3, 4, 1, 3, 2, 2, 3, 2, 3, 3, 4, 4]
+
+    def __init__(self, seed, only=None):
+        super().__init__(seed)
+        # The floating mode of the first round's comparisons does not apply;
+        # code generation options come from the options matrix instead.
+        self.r = random.Random(seed * 7919 + 17)
+        self.mode = "default"
+        self.finite = False
+        self.options = self.r.choices(
+            # bcc does not accept -fno-strict-aliasing.
+            [[], ["-fstack-protector-strong"], ["-fPIC"], ["-fpie"],
+             ["-fno-optimize-sibling-calls"], ["-fwrapv"], ["-g"], ["-fwrapv", "-g"],
+             ["-g", "-fPIC"]],
+            [10, 2, 1, 1, 1, 2, 1, 1, 1])[0]
+        self.includes = []
+        self.only = only
+        self.inputs = None
+        self.counts_added = False
+        self.std = None
+
+    def include(self, header):
+        if header not in self.includes:
+            self.includes.append(header)
+
+    def program(self):
+        names = self.SECTIONS if not self.only else self.only
+        weights = [self.WEIGHTS[self.SECTIONS.index(n)] for n in names]
+        for _ in range(self.r.randint(2, 4)):
+            getattr(self, self.r.choices(names, weights)[0] + "_section")()
+        body = [f"#include <{h}>" for h in self.includes] + [PRELUDE2] + self.globals \
+            + self.functions
+        body.append("int main (void)\n{")
+        body += ["  " + c for c in self.calls]
+        body.append('  printf ("checksum %llx\\n", h);')
+        body.append("  return (int) (h % 97);\n}")
+        options = list(self.options) + (["-std=gnu23"] if "c23" in self.features else [])
+        program = Program(self.seed, "\n".join(body) + "\n", self.features, options)
+        program.round = 2
+        return program
+
+    # ------------------------------------------------------------- helpers
+    def need(self, *features):
+        self.features.update(features)
+
+    def need_ld(self):
+        self.need("x87")
+        self.add_global(MIXLD)
+
+    def need_counts(self):
+        if not self.counts_added:
+            self.counts_added = True
+            values = ", ".join(str(i) for i in range(128))
+            self.add_global(f"static volatile int vsh[128] = {{{values}}};")
+
+    def interesting(self, t):
+        """A value of `t` near the edges that matter for its arithmetic."""
+        pick = self.r.random()
+        if pick < 0.3:
+            value = self.r.randint(-20, 20)
+        elif pick < 0.5:
+            value = self.r.choice([t.lo, t.hi, t.lo + 1, t.hi - 1, 0, -1, 1])
+        elif pick < 0.7:
+            k = self.r.randrange(t.bits)
+            value = self.r.choice([1 << k, (1 << k) - 1, -(1 << k)])
+        else:
+            value = self.r.randint(t.lo, t.hi)
+        return t.wrap(value) if t.name != "_Bool" else value & 1
+
+    def input_words(self):
+        """The program's volatile 64-bit inputs, which every section may read."""
+        if self.inputs is None:
+            words = []
+            for _ in range(24):
+                k = self.r.randrange(64)
+                words.append(self.r.choice([
+                    self.r.getrandbits(64), self.r.randint(0, 40), (1 << 64) - 1 - self.r.randint(0, 5),
+                    1 << k, (1 << k) - 1, (1 << 63) + self.r.randint(-3, 3),
+                    ((1 << 64) - (1 << k)) & ((1 << 64) - 1)]))
+            self.inputs = words
+            self.add_global("static volatile unsigned long long vin[24] = {"
+                            + ", ".join(f"{w:#x}ULL" for w in words) + "};")
+        return self.inputs
+
+    def read_input(self, t):
+        """An expression reading the inputs as `t`, and its value."""
+        words = self.input_words()
+        i = self.r.randrange(len(words) - 1)
+        if t.bits > 64:
+            raw = (words[i + 1] << 64) | words[i]
+            return (f"(({t.name}) (((unsigned __int128) vin[{i + 1}] << 64) | vin[{i}]))",
+                    t.wrap(raw))
+        return f"(({t.name}) vin[{i}])", t.wrap(words[i])
+
+    def mix_int(self, text, t):
+        if t.bits > 64:
+            return f"mixq ((unsigned __int128) ({text}));"
+        return f"mix ((unsigned long long) ({text}));"
+
+    def int_types(self, wide):
+        types = list(STD_INTS)
+        if wide in ("int128", "both"):
+            types += [I128, U128]
+            self.need("int128")
+        if wide in ("bitint", "both"):
+            self.need("bitint", "c23")
+            for _ in range(self.r.randint(2, 4)):
+                signed = self.r.random() < 0.5
+                bits = self.r.randint(2 if signed else 1, 128)
+                if self.r.random() < 0.3:
+                    bits = self.r.choice([7, 8, 15, 16, 31, 32, 33, 63, 64, 65, 127, 128])
+                types.append(bitint(bits, signed))
+        return types
+
+    # ------------------------------------------------- wide integers, _BitInt
+    def wideint_section(self):
+        wide = self.r.choice(["int128", "bitint", "both", "bitint"])
+        types = self.int_types(wide)
+        if self.r.random() < 0.6:
+            types = [t for t in types if t.bits > 32 or t.kind != "std"] or types
+        name = self.name("wi")
+        lines = [f"{self.attribute()} void {name} (void)", "{"]
+        variables = {}
+        for index in range(self.r.randint(2, 4)):
+            t = self.r.choice(types)
+            text, value = self.read_input(t)
+            var = f"x{index}"
+            lines.append(f"  {t.name} {var} = {text};")
+            variables[var] = (t, value)
+        exprs = IntExprs(self, variables)
+        bitfield = None
+        if "bitint" in self.features and self.r.random() < 0.4:
+            fields = []
+            for index in range(self.r.randint(1, 3)):
+                signed = self.r.random() < 0.5
+                bits = self.r.randint(2, 128)
+                width = self.r.randint(2 if signed else 1, bits)
+                fields.append((f"f{index}", bitint(bits, signed), width))
+            bitfield = f"BW{name}"
+            decl = " ".join(f"{t.name} {f} : {w};" for f, t, w in fields)
+            self.add_global(f"struct {bitfield} {{ {decl} unsigned char tail; }};")
+            lines.append(f"  struct {bitfield} bw;")
+            lines.append("  memset (&bw, 0, sizeof bw);")
+        for index in range(self.r.randint(3, 8)):
+            text, t, value = exprs.expr(types)
+            roll = self.r.random()
+            if bitfield and roll < 0.25:
+                field, ft, width = self.r.choice(fields)
+                lines.append(f"  bw.{field} = {text};")
+                lines.append("  " + self.mix_int(f"({ft.name}) bw.{field}", ft))
+                lines.append(f"  bw.tail = (unsigned char) bw.{field};")
+                continue
+            if roll < 0.6 or not variables:
+                target = self.r.choice(types)
+                var = f"y{index}"
+                lines.append(f"  {target.name} {var} = {text};")
+                variables[var] = (target, target.wrap(value))
+                lines.append("  " + self.mix_int(var, target))
+            else:
+                var = self.r.choice(sorted(variables))
+                vt, vv = variables[var]
+                op = self.r.choice(["+", "-", "*", "&", "|", "^", "/", "%"])
+                result = exprs.binary(op, (var, vt, vv), (text, t, value))
+                if result[0] == f"({var} {op} {text})":
+                    lines.append(f"  {var} {op}= {text};")
+                else:
+                    lines.append(f"  {var} = ({vt.name}) {result[0]};")
+                variables[var] = (vt, vt.wrap(result[2]))
+                lines.append("  " + self.mix_int(var, vt))
+        if bitfield:
+            lines.append("  mix (bw.tail);")
+        lines.append("}")
+        self.functions.append("\n".join(lines))
+        self.calls.append(f"{name} ();")
+
+    # ----------------------------------------------------- floating helpers
+    FLOAT_KINDS = {"float": (24, -149, 127, "f", "mixf"), "double": (53, -1074, 1023, "", "mixd"),
+                   "long double": (64, -16445, 16383, "L", "mixld"),
+                   "__float128": (113, -16494, 16383, "Q", "mixf128")}
+
+    def need_float(self, type_):
+        if type_ == "long double":
+            self.need_ld()
+        elif type_ == "__float128":
+            self.need("float128", "x87")
+            self.add_global(MIXF128)
+
+    def mix_float(self, text, type_):
+        self.need_float(type_)
+        return f"{self.FLOAT_KINDS[type_][4]} ({text});"
+
+    @staticmethod
+    def hex_float(value, suffix):
+        """An exact hexadecimal constant for the dyadic rational `value`."""
+        from fractions import Fraction
+        value = Fraction(value)
+        if value == 0:
+            return f"0x0p+0{suffix}"
+        sign = "-" if value < 0 else ""
+        value = abs(value)
+        exponent = 0
+        while value.denominator != 1:
+            value *= 2
+            exponent -= 1
+        mantissa = int(value)
+        while mantissa % 2 == 0:
+            mantissa //= 2
+            exponent += 1
+        return f"{sign}{mantissa:#x}p{exponent:+d}{suffix}"
+
+    def representable(self, value, type_):
+        """Whether the dyadic rational `value` is exact in the floating type."""
+        from fractions import Fraction
+        precision, emin, emax, _, _ = self.FLOAT_KINDS[type_]
+        value = abs(Fraction(value))
+        if value == 0:
+            return True
+        if value.denominator & (value.denominator - 1):
+            return False
+        m, e = value.numerator, -(value.denominator.bit_length() - 1)
+        while m % 2 == 0:
+            m //= 2
+            e += 1
+        top = e + m.bit_length() - 1
+        return m.bit_length() <= precision and e >= emin and top <= emax
+
+    # ------------------------------------------------------- conversions
+    def conversion_section(self):
+        """Floating to integer in range, integer to floating, floating to floating."""
+        from fractions import Fraction
+        name = self.name("cv")
+        lines = [f"{self.attribute()} void {name} (void)", "{"]
+        wide = self.r.choice(["none", "int128", "bitint"])
+        types = self.int_types(wide) if wide != "none" else list(STD_INTS)
+        floats = ["float", "double", "double", "long double", "__float128"]
+        for index in range(self.r.randint(3, 8)):
+            kind = self.r.choice(["f2i", "f2i", "i2f", "i2f", "f2f"])
+            ftype = self.r.choice(floats)
+            suffix = self.FLOAT_KINDS[ftype][3]
+            self.need_float(ftype)
+            volatile = self.r.random() < 0.7
+            if kind == "f2i":
+                t = self.r.choice(types)
+                # An integral part in range, and a fraction that truncates.
+                base = self.r.choice([t.lo, t.hi, 0, self.r.randint(t.lo, t.hi),
+                                      self.r.randint(-100, 100) if t.signed else self.r.randint(0, 100)])
+                base = max(t.lo, min(t.hi, base))
+                denominator = self.r.choice([2, 4, 8])
+                frac = Fraction(self.r.randrange(denominator), denominator)
+                value = Fraction(base) + (frac if base >= 0 else -frac)
+                if t.lo == 0 and base == 0 and self.r.random() < 0.3:
+                    value = -frac  # (unsigned) -0.75 is 0
+                if not self.representable(value, ftype):
+                    # Round the integer to the floating precision first.
+                    precision = self.FLOAT_KINDS[ftype][0]
+                    b = abs(base)
+                    shift = max(0, b.bit_length() - precision)
+                    b = (b >> shift) << shift
+                    value = Fraction(b if base >= 0 else -b)
+                    if not t.fits(int(value)):
+                        continue
+                literal = self.hex_float(value, suffix)
+                source = f"vf{index}"
+                decl = f"  {'volatile ' if volatile else ''}{ftype} {source} = {literal};"
+                lines += [decl, "  " + self.mix_int(f"({t.name}) {source}", t)]
+            elif kind == "i2f":
+                t = self.r.choice(types)
+                text, value = self.read_input(t)
+                if self.r.random() < 0.4:
+                    value = self.interesting(t)
+                    text = int_literal(t, value)
+                source = f"vi{index}"
+                lines += [f"  {'volatile ' if volatile else ''}{t.name} {source} = {text};",
+                          "  " + self.mix_float(f"({ftype}) {source}", ftype)]
+            else:
+                target = self.r.choice(floats)
+                self.need_float(target)
+                precision = self.FLOAT_KINDS[ftype][0]
+                bits = self.r.randint(1, precision)
+                top = 120 if "float" in (ftype, target) else 1000
+                exponent = self.r.randint(-150 - bits, top - bits)
+                if self.r.random() < 0.5:
+                    exponent = self.r.randint(-bits - 30, 30)
+                mantissa = self.r.getrandbits(bits) | 1 | (1 << (bits - 1))
+                value = Fraction(mantissa) * Fraction(2) ** exponent
+                if self.r.random() < 0.5:
+                    value = -value
+                if not self.representable(value, ftype):
+                    continue
+                literal = self.hex_float(value, suffix)
+                source = f"vg{index}"
+                lines += [f"  {'volatile ' if volatile else ''}{ftype} {source} = {literal};",
+                          "  " + self.mix_float(f"({target}) {source}", target)]
+        lines.append("}")
+        self.functions.append("\n".join(lines))
+        self.calls.append(f"{name} ();")
+
+    # ------------------------------------------- aggregates and the ABI
+    # Field kinds: spelling, how to fill it from an int k, how to mix it,
+    # and features. Floating fills are small dyadic values, so exact.
+    FIELD_KINDS = [
+        ("char", "(char) (k * 3 + {j})", "mix ((unsigned long long) {v});", ()),
+        ("short", "(short) (k * 1001 - {j})", "mix ((unsigned long long) {v});", ()),
+        ("int", "k * 100003 + {j}", "mix ((unsigned long long) {v});", ()),
+        ("long long", "(long long) k * 0x100000001LL - {j}", "mix ((unsigned long long) {v});", ()),
+        ("unsigned char", "(unsigned char) (k + {j})", "mix ({v});", ()),
+        ("float", "(float) k * 0.25f + {j}", "mixf ({v});", ()),
+        ("double", "(double) k * 0.125 - {j}", "mixd ({v});", ()),
+        ("long double", "(long double) k * 0.5L + {j}", "mixld ({v});", ("x87",)),
+        ("__int128", "(__int128) ((unsigned __int128) k << 70) + {j}", "mixq ((unsigned __int128) {v});", ("int128",)),
+        ("float _Complex", "__builtin_complex ((float) k, (float) {j} * 0.5f)",
+         "mixf (__real__ {v}); mixf (__imag__ {v});", ()),
+        ("double _Complex", "__builtin_complex ((double) {j}, (double) k * 0.25)",
+         "mixd (__real__ {v}); mixd (__imag__ {v});", ()),
+        ("long double _Complex", "__builtin_complex ((long double) k, (long double) {j})",
+         "mixld (__real__ {v}); mixld (__imag__ {v});", ("x87",)),
+        ("void *", "(void *) 0", "mix ({v} == 0);", ()),
+    ]
+    FIELD_WEIGHTS = [3, 2, 4, 3, 2, 3, 4, 1, 1, 1, 2, 1, 1]
+
+    def record_type(self, depth=0, nested=None):
+        """A structure of random fields; its name, fields and attributes."""
+        name = self.name("S")
+        fields = []
+        attr = self.r.choices(["", " __attribute__ ((packed))", " __attribute__ ((aligned (32)))",
+                               " __attribute__ ((aligned (16)))"], [10, 2, 1, 1])[0]
+        for index in range(self.r.randint(1, 6)):
+            # A packed structure's members may be misaligned, so no member's
+            # address is passed on.
+            if nested and "packed" not in attr and self.r.random() < 0.2:
+                inner = self.r.choice(nested)
+                fields.append((f"m{index}", ("struct", inner), self.r.choice([0, 0, 2])))
+                continue
+            kind = self.r.choices(self.FIELD_KINDS, self.FIELD_WEIGHTS)[0]
+            count = self.r.choice([0, 0, 0, 0, 2, 3])
+            fields.append((f"m{index}", kind, count))
+        decl = []
+        for field, kind, count in fields:
+            spelled = f"struct {kind[1]}" if kind[0] == "struct" else kind[0]
+            decl.append(f"{spelled} {field}{f'[{count}]' if count else ''};")
+            if kind[0] != "struct":
+                self.need(*kind[3])
+        if "x87" in self.features:
+            self.add_global(MIXLD)
+        self.add_global(f"struct{attr} {name} {{ {' '.join(decl)} }};")
+        # fill_S (p, k) and mix_S (s)
+        fill, mixes = [], []
+        for j, (field, kind, count) in enumerate(fields):
+            targets = [f"{field}[{i}]" for i in range(count)] if count else [field]
+            for i, target in enumerate(targets):
+                if kind[0] == "struct":
+                    fill.append(f"fill_{kind[1]} (&p->{target}, k + {j + i});")
+                    mixes.append(f"mix_{kind[1]} (s.{target});")
+                else:
+                    fill.append(f"p->{target} = {kind[1].format(j=j + i)};")
+                    mixes.append(kind[2].format(v=f"s.{target}"))
+        self.add_global(f"static void fill_{name} (struct {name} *p, int k)\n{{\n  "
+                        f"memset (p, 0, sizeof *p);\n  " + "\n  ".join(fill) + "\n}")
+        self.add_global(f"static void mix_{name} (struct {name} s)\n{{\n  " + "\n  ".join(mixes)
+                        + "\n}")
+        return name, fields
+
+    def arithmetic_field(self, fields):
+        """An integer field to change, or None."""
+        for field, kind, count in fields:
+            if kind[0] in ("int", "long long", "short", "char") and not count:
+                return field
+        return None
+
+    def aggregate_section(self):
+        """By-value structures in calls, returns and variadic arguments."""
+        self.need("aggregate")
+        records = []
+        for _ in range(self.r.randint(1, 3)):
+            records.append(self.record_type(nested=[r[0] for r in records] or None))
+        name = self.name("ag")
+        # A by-value pass-and-return function per structure.
+        for record, fields in records:
+            field = self.arithmetic_field(fields)
+            change = f"  s.{field} += (__typeof__ (s.{field})) k;" if field else ""
+            self.add_global(
+                f"NOINLINE static struct {record} pass_{record} (int k, struct {record} s, double d, "
+                f"struct {record} t)\n{{\n  mix_{record} (t);\n  mixd (d);\n{change}\n  return s;\n}}")
+        # A variadic consumer: the argument kinds come from a format string.
+        self.add_global(
+            "typedef __builtin_va_list va_list_;")
+        kinds = []
+        for _ in range(self.r.randint(2, 6)):
+            roll = self.r.random()
+            if roll < 0.4:
+                index = self.r.randrange(len(records))
+                kinds.append(("S", records[index][0], index))
+            else:
+                kinds.append(self.r.choice([("int", "int", 0), ("double", "double", 0),
+                                            ("long long", "long long", 0),
+                                            ("int128", "__int128", 0), ("ld", "long double", 0),
+                                            ("cd", "double _Complex", 0),
+                                            ("cf", "float _Complex", 0)]))
+        reads, args = [], []
+        for i, (kind, spelled, index) in enumerate(kinds):
+            if kind == "S":
+                reads.append(f"{{ struct {spelled} v = __builtin_va_arg (ap, struct {spelled}); "
+                             f"mix_{spelled} (v); }}")
+                args.append(f"r{index}")
+            elif kind in ("int", "long long"):
+                reads.append(f"mix ((unsigned long long) __builtin_va_arg (ap, {spelled}));")
+                args.append(f"({spelled}) {self.r.randint(-1000, 1000)}")
+            elif kind == "double":
+                reads.append("mixd (__builtin_va_arg (ap, double));")
+                args.append(self.r.choice(["1.5", "-0.25", "3.0f", "1e10"]))
+            elif kind == "int128":
+                self.need("int128")
+                reads.append("mixq ((unsigned __int128) __builtin_va_arg (ap, __int128));")
+                args.append(f"((__int128) {self.r.randint(-9, 9)} * ((__int128) 1 << 80))")
+            elif kind == "ld":
+                self.need_ld()
+                reads.append("mixld (__builtin_va_arg (ap, long double));")
+                args.append(f"{self.r.randint(-9, 9)}.5L")
+            elif kind == "cd":
+                reads.append("{ double _Complex z = __builtin_va_arg (ap, double _Complex); "
+                             "mixd (__real__ z); mixd (__imag__ z); }")
+                args.append(f"__builtin_complex ({self.r.randint(-9, 9)}.0, 0.5)")
+            else:
+                reads.append("{ float _Complex z = __builtin_va_arg (ap, float _Complex); "
+                             "mixf (__real__ z); mixf (__imag__ z); }")
+                args.append(f"__builtin_complex (1.5f, {self.r.randint(-9, 9)}.0f)")
+        self.add_global(
+            f"NOINLINE static void vread_{name} (int n, va_list_ ap)\n{{\n  mix ((unsigned) n);\n  "
+            + "\n  ".join(reads) + "\n}")
+        forward = self.r.choice(["direct", "copy"])
+        body = ["  va_list_ ap;", "  __builtin_va_start (ap, n);"]
+        if forward == "copy":
+            body += ["  va_list_ aq;", "  __builtin_va_copy (aq, ap);",
+                     f"  vread_{name} (n, aq);", "  __builtin_va_end (aq);"]
+        body += [f"  vread_{name} (n + 1, ap);", "  __builtin_va_end (ap);"]
+        self.add_global(f"NOINLINE static void var_{name} (int n, ...)\n{{\n" + "\n".join(body)
+                        + "\n}")
+        lines = [f"{self.attribute()} void {name} (int k)", "{"]
+        for i, (record, _) in enumerate(records):
+            lines += [f"  struct {record} r{i}, a{i}[3];", f"  fill_{record} (&r{i}, k + {i});"]
+        for i, (record, fields) in enumerate(records):
+            lines += [f"  for (int i = 0; i < 3; i++) fill_{record} (&a{i}[i], k * 3 + i);",
+                      f"  a{i}[1] = r{i};",
+                      f"  r{i} = pass_{record} (k, a{i}[{self.r.randrange(3)}], (double) k, r{i});",
+                      f"  a{i}[2] = pass_{record} (k + 1, pass_{record} (2, r{i}, 0.5, a{i}[0]), "
+                      f"-1.0, a{i}[1]);",
+                      f"  mix_{record} (r{i}); mix_{record} (a{i}[2]);",
+                      f"  {{ struct {record} *p = &a{i}[0]; *p = a{i}[2]; mix_{record} (*p); }}"]
+        call_args = ", ".join(args)
+        lines.append(f"  var_{name} ({len(kinds)}, {call_args});")
+        lines.append("}")
+        self.functions.append("\n".join(lines))
+        self.calls.append(f"{name} ({self.r.randint(-20, 20)});")
+
+    # ------------------------------------------------------- unions, nesting
+    def union_section(self):
+        """Union members, punning through memcpy, nested arrays, flexible array members."""
+        self.need("union")
+        name = self.name("un")
+        self.add_global(
+            f"union U{name} {{ unsigned char b[16]; unsigned short s[8]; unsigned u[4]; "
+            f"unsigned long long q[2]; float f[4]; double d[2]; }};")
+        self.add_global(
+            f"struct N{name} {{ struct {{ short a; char c[3]; }} in[3]; union U{name} u; "
+            f"int last; }};")
+        self.add_global(f"struct F{name} {{ int n; short tag; long long v[]; }};")
+        lines = [f"{self.attribute()} void {name} (int k)", "{",
+                 f"  union U{name} u;", "  memset (&u, 0, sizeof u);"]
+        for _ in range(self.r.randint(3, 7)):
+            member, count, mixer = self.r.choice([("b", 16, "mix"), ("s", 8, "mix"),
+                                                  ("u", 4, "mix"), ("q", 2, "mix")])
+            i = self.r.randrange(count)
+            value = self.r.getrandbits({"b": 8, "s": 16, "u": 32, "q": 64}[member])
+            lines.append(f"  u.{member}[{i}] = {value:#x}ULL + (unsigned) k;")
+            read = self.r.choice(["u", "f", "d", "q"])
+            if read in ("f", "d"):
+                # Punning floating values through memcpy only.
+                width = "float" if read == "f" else "double"
+                n = 4 if read == "f" else 8
+                j = self.r.randrange(16 // n)
+                lines.append(f"  {{ {width} x; memcpy (&x, u.b + {j * n}, {n}); "
+                             f"unsigned char w[{n}]; memcpy (w, &x, {n}); "
+                             f"for (int i = 0; i < {n}; i++) mix (w[i]); }}")
+            else:
+                j = self.r.randrange({"u": 4, "q": 2}[read])
+                lines.append(f"  {{ unsigned long long t = 0; memcpy (&t, &u.{read}[{j}], "
+                             f"sizeof u.{read}[{j}]); mix (t); }}")
+        lines += [f"  struct N{name} n[2];", "  memset (n, 0, sizeof n);",
+                  "  for (int i = 0; i < 2; i++)", "    for (int j = 0; j < 3; j++) {",
+                  "      n[i].in[j].a = (short) (k * j - i);",
+                  "      n[i].in[j].c[j % 3] = (char) (i + j + k);", "    }",
+                  "  n[1].u = u;", "  n[0].last = n[1].in[2].a + n[0].in[1].c[1];",
+                  f"  struct N{name} m = n[{self.r.randrange(2)}];",
+                  "  n[0] = n[1];", "  n[1] = m;",
+                  "  for (int i = 0; i < 2; i++) { mix ((unsigned) n[i].last); "
+                  "mix (n[i].u.q[0] ^ n[i].u.q[1]); "
+                  "for (int j = 0; j < 3; j++) mix ((unsigned) n[i].in[j].a + (unsigned) n[i].in[j].c[j % 3]); }"]
+        count = self.r.randint(1, 9)
+        lines += [f"  int count = k < 0 ? {count} : {count} + (k & 3);",
+                  f"  struct F{name} *f = malloc (sizeof *f + (size_t) count * sizeof f->v[0]);",
+                  "  f->n = count; f->tag = (short) -k;",
+                  "  for (int i = 0; i < count; i++) f->v[i] = (long long) i * k - 3;",
+                  f"  struct F{name} g = *f;",
+                  "  long long s = g.n + g.tag;",
+                  "  for (int i = 0; i < f->n; i++) s = s * 3 + f->v[i];",
+                  "  mix ((unsigned long long) s);", "  free (f);", "}"]
+        self.functions.append("\n".join(lines))
+        self.calls.append(f"{name} ({self.r.randint(-50, 50)});")
+
+    # ------------------------------------------------------------ bit-fields
+    def bitfield_section(self):
+        """Bit-fields of every width and signedness, _Bool and enum, zero-width separators."""
+        self.need("bitfield")
+        name = self.name("bf")
+        self.add_global(f"enum EB{name} {{ EB{name}_A = -3, EB{name}_B = 0, EB{name}_C = 5 }};")
+        self.add_global(f"enum EU{name} {{ EU{name}_A, EU{name}_B = 6, EU{name}_C = 9 }};")
+        fields = []
+        for index in range(self.r.randint(2, 9)):
+            roll = self.r.random()
+            if roll < 0.1:
+                fields.append((None, self.r.choice(["int", "unsigned", "long long", "char"]), 0))
+                continue
+            if roll < 0.2:
+                fields.append((f"b{index}", "_Bool", 1))
+                continue
+            if roll < 0.3:
+                fields.append((f"e{index}", self.r.choice([f"enum EB{name}", f"enum EU{name}"]),
+                               self.r.randint(4, 8)))
+                continue
+            base = self.r.choice(["int", "unsigned", "signed char", "unsigned char", "short",
+                                  "unsigned short", "long long", "unsigned long long",
+                                  "signed int"])
+            limit = {"int": 32, "unsigned": 32, "signed int": 32, "signed char": 8,
+                     "unsigned char": 8, "short": 16, "unsigned short": 16, "long long": 64,
+                     "unsigned long long": 64}[base]
+            fields.append((f"f{index}", base, self.r.randint(1, limit)))
+        if not any(f for f, _, _ in fields):
+            fields.append(("fz", "unsigned", 7))
+        packed = self.r.random() < 0.2
+        decl = " ".join(f"{base} {field or ''} : {width};" for field, base, width in fields)
+        self.add_global(f"struct{' __attribute__ ((packed))' if packed else ''} B{name} "
+                        f"{{ {decl} }};")
+        named = [(f, b, w) for f, b, w in fields if f]
+        lines = [f"{self.attribute()} void {name} (unsigned long long v, int k)", "{",
+                 f"  struct B{name} s;", "  memset (&s, 0, sizeof s);"]
+        for _ in range(self.r.randint(4, 12)):
+            field, base, width = self.r.choice(named)
+            # Reads go through a cast to the declared type, because GCC types
+            # a bit-field wider than int by its width and Clang by its type.
+            read = f"(({base}) s.{field})"
+            if base == "_Bool":
+                lines.append(self.r.choice([f"  s.{field} = (v >> {self.r.randrange(64)}) & 1;",
+                                            f"  s.{field} = !s.{field};",
+                                            f"  s.{field} = k > {self.r.randint(-5, 5)};"]))
+            elif base.startswith("enum"):
+                constants = [f"{base[5:]}_A", f"{base[5:]}_B", f"{base[5:]}_C"]
+                lines.append(f"  s.{field} = {self.r.choice(constants)};")
+            else:
+                signed = not base.startswith("unsigned")
+                # A field narrower than int promotes to int, where adding 9
+                # to an unsigned 31-bit value overflows; a signed field wider
+                # than int is arithmetic in its own width under GCC.
+                promotes = width < 32
+                safe = (promotes and (signed or width < 31)) or (not signed and not promotes)
+                multiply = (not signed and (not promotes or width <= 27))
+                choice = self.r.random()
+                if choice < 0.4:
+                    lines.append(f"  s.{field} = ({base}) (v >> {self.r.randrange(64)});")
+                elif choice < 0.6 and safe:
+                    op = self.r.choice(["+=", "-=", "^=", "|=", "&="] + (["*="] if multiply else []))
+                    lines.append(f"  s.{field} {op} {self.r.randint(1, 9)};")
+                elif choice < 0.75 and safe:
+                    lines.append(f"  s.{field}{self.r.choice(['++', '--'])};")
+                else:
+                    lines.append(f"  s.{field} = ({base}) (k * {self.r.randint(1, 99)});")
+            lines.append(f"  mix ((unsigned long long) {read});")
+        lines += ["  { unsigned char w[sizeof s]; memcpy (w, &s, sizeof s); "
+                  "for (size_t i = 0; i < sizeof s; i++) mix (w[i]); }",
+                  f"  mix (sizeof (struct B{name}));", "}"]
+        self.functions.append("\n".join(lines))
+        for _ in range(self.r.randint(1, 2)):
+            self.calls.append(f"{name} ({self.r.getrandbits(64):#x}ULL, {self.r.randint(-100, 100)});")
+
+    # --------------------------------------- initializers, compound literals
+    def initializer_section(self):
+        """Designated initializers with overrides and GNU ranges, compound literals, layout."""
+        self.need("initializer")
+        name = self.name("di")
+        size = self.r.randint(4, 16)
+        parts = []
+        for _ in range(self.r.randint(2, 6)):
+            lo = self.r.randrange(size)
+            hi = lo
+            if self.r.random() < 0.5:
+                hi = self.r.randint(lo, size - 1)
+                parts.append(f"[{lo} ... {hi}] = {self.r.randint(-99, 99)}")
+            else:
+                parts.append(f"[{lo}] = {self.r.randint(-99, 99)}")
+            if hi + 1 < size and self.r.random() < 0.3:
+                parts.append(str(self.r.randint(-9, 9)))  # positional: element hi + 1
+        array = ", ".join(parts)
+        self.add_global(f"struct I{name} {{ int a; short b[4]; struct {{ char x; double y; }} c[2]; "
+                        f"unsigned long long z; }};")
+        designators = []
+        for _ in range(self.r.randint(2, 7)):
+            designators.append(self.r.choice([
+                f".a = {self.r.randint(-50, 50)}", f".b = {{ {self.r.randint(0, 9)}, {self.r.randint(0, 9)} }}",
+                f".b[{self.r.randrange(4)}] = {self.r.randint(-9, 9)}",
+                f".b[1 ... 3] = {self.r.randint(-9, 9)}",
+                f".c[{self.r.randrange(2)}].x = {self.r.randint(0, 99)}",
+                f".c[{self.r.randrange(2)}] = {{ {self.r.randint(0, 9)}, {self.r.randint(0, 9)}.5 }}",
+                f".c[1].y = -{self.r.randint(0, 9)}.25", f".z = {self.r.getrandbits(64):#x}ULL"]))
+        # A braced list after a designator of one of its elements would
+        # reset the element (C 6.7.9p19), a point compilers have read
+        # differently; so the braced lists come first.
+        designators.sort(key=lambda d: "{" not in d)
+        record = ", ".join(designators)
+        static = self.r.choice(["static ", ""])
+        lines = [f"{self.attribute()} void {name} (int k)", "{",
+                 f"  {static}int arr[{size}] = {{ {array} }};",
+                 f"  {static}struct I{name} s = {{ {record} }};",
+                 f"  for (int i = 0; i < {size}; i++) mix ((unsigned) arr[i]);",
+                 "  mix ((unsigned) s.a); for (int i = 0; i < 4; i++) mix ((unsigned) s.b[i]);",
+                 "  for (int i = 0; i < 2; i++) { mix ((unsigned char) s.c[i].x); mixd (s.c[i].y); }",
+                 "  mix (s.z);",
+                 # Compound literals: an lvalue array, a structure, in a loop.
+                 f"  int *p = (int []) {{ [2] = k, [0] = 1, k + 1 }};",
+                 "  mix ((unsigned) (p[0] + p[1] * 3 + p[2] * 5));",
+                 f"  for (int i = 0; i < 3; i++) {{ struct I{name} t = (struct I{name}) {{ .a = i * k, "
+                 f".b[1] = (short) k, .z = (unsigned long long) i }}; mix ((unsigned) t.a + "
+                 f"(unsigned) t.b[i] + (unsigned) t.z); s = t; }}",
+                 "  mix ((unsigned) s.a);"]
+        # Packed and over-aligned layouts, read through offsetof and sizeof.
+        packed, aligned = f"P{name}", f"A{name}"
+        self.add_global(f"struct __attribute__ ((packed)) {packed} {{ char c; int i; long long l; "
+                        f"short s; double d; }};")
+        self.add_global(f"struct {aligned} {{ char c; _Alignas ({self.r.choice([8, 16, 32, 64])}) "
+                        f"int i; char tail; }};")
+        lines += [f"  struct {packed} pk[3];", "  memset (pk, 0, sizeof pk);",
+                  "  for (int i = 0; i < 3; i++) { pk[i].c = (char) i; pk[i].i = k * i; "
+                  "pk[i].l = (long long) ((unsigned long long) k << 40); pk[i].s = (short) (k - i); pk[i].d = i * 0.5; }",
+                  f"  struct {packed} *pp = &pk[1]; pp->i += 3; pp->l -= pp->i;",
+                  "  { unsigned char w[sizeof pk]; memcpy (w, pk, sizeof pk); "
+                  "for (size_t i = 0; i < sizeof pk; i++) mix (w[i]); }",
+                  f"  struct {aligned} al[2] = {{ {{ 1, k, 2 }}, {{ .i = -k }} }};",
+                  f"  mix (sizeof al); mix (_Alignof (struct {aligned})); "
+                  f"mix (__builtin_offsetof (struct {aligned}, tail));",
+                  f"  mix (((unsigned long long) (size_t) &al[1].i) % _Alignof (struct {aligned}));",
+                  "  mix ((unsigned) (al[0].i + al[1].i + al[0].tail));", "}"]
+        self.functions.append("\n".join(lines))
+        self.calls.append(f"{name} ({self.r.randint(-30, 30)});")
+
+    # --------------------------------------------------------------- complex
+    def complex_section(self):
+        """_Complex arithmetic on small dyadic values, which every step keeps exact.
+
+        The generator follows each value, and drops a step whose result, or
+        a product or sum that any evaluation of it forms, would round: so
+        the libgcc routines, inline expansions and the interpreter agree."""
+        from fractions import Fraction as Q
+        self.need("complex")
+        type_ = self.r.choice(["float", "double", "double", "long double"])
+        if type_ == "long double":
+            self.need_ld()
+        precision = {"float": 24, "double": 53, "long double": 64}[type_]
+        mixer = {"float": "mixf", "double": "mixd", "long double": "mixld"}[type_]
+        c = f"{type_} _Complex"
+        name = self.name("cx")
+        self.add_global(f"NOINLINE static {c} cpass_{name} ({c} a, {c} b, int k)\n{{\n"
+                        f"  return a * b + ({type_}) k;\n}}")
+        self.add_global(f"struct CS{name} {{ char tag; {c} z; }};")
+
+        def ok(*values, bits=precision - 2):
+            for v in values:
+                if v == 0:
+                    continue
+                if abs(v) > 2 ** 20 or abs(v) < Q(1, 2 ** 40):
+                    return False
+                m = abs(v)
+                while m.denominator != 1:
+                    m *= 2
+                n = int(m)
+                while n % 2 == 0:
+                    n //= 2
+                if n.bit_length() > bits:
+                    return False
+            return True
+
+        def mul(p, q):
+            parts = [p[0] * q[0], p[1] * q[1], p[0] * q[1], p[1] * q[0]]
+            result = (parts[0] - parts[1], parts[2] + parts[3])
+            return result if ok(*parts, *result) else None
+
+        def div(p, q):
+            if q[1] == 0:
+                result = (p[0] / q[0], p[1] / q[0])
+                return result if ok(*result) else None
+            norm = q[0] * q[0] + q[1] * q[1]
+            result = ((p[0] * q[0] + p[1] * q[1]) / norm, (p[1] * q[0] - p[0] * q[1]) / norm)
+            sums = [p[0] + p[1], p[0] - p[1], p[0] * 2, p[1] * 2]
+            return result if ok(*result, *sums) else None
+
+        x, y = Q(self.r.randint(-24, 24), 4), Q(self.r.randint(-12, 12), 2)
+        a, b, cur, n = (x, y), (y, Q(1, 2)), (x, y), 0
+        lines = [f"{self.attribute()} void {name} ({type_} x, {type_} y)", "{",
+                 f"  {c} a = __builtin_complex (x, y), b = __builtin_complex (y, ({type_}) 0.5);",
+                 f"  {c} c = a;", "  int n = 0;"]
+        divisors = {"2": (Q(2), Q(0)), "-4": (Q(-4), Q(0)), "0.5": (Q(1, 2), Q(0)),
+                    f"__builtin_complex (({type_}) 0, ({type_}) 2)": (Q(0), Q(2)),
+                    f"__builtin_complex (({type_}) 2, ({type_}) -2)": (Q(2), Q(-2)),
+                    f"__builtin_complex (({type_}) -1, ({type_}) 1)": (Q(-1), Q(1))}
+        for _ in range(self.r.randint(4, 12)):
+            kind = self.r.choice(["add", "sub", "mulsub", "square", "div", "conj", "real", "imag",
+                                  "pass", "eq", "ne", "bool", "scale", "shift", "struct", "float",
+                                  "int"])
+            new, text = None, None
+            if kind == "add":
+                product = mul(a, b)
+                if product:
+                    new, text = (cur[0] + product[0], cur[1] + product[1]), "c = c + a * b;"
+            elif kind == "sub":
+                new, text = (cur[0] - b[0], cur[1] - b[1]), "c = c - b;"
+            elif kind == "mulsub":
+                product = mul(a, b)
+                if product:
+                    new, text = (product[0] - cur[0], product[1] - cur[1]), "c = a * b - c;"
+            elif kind == "square":
+                new, text = mul(cur, cur), "c = c * c;"
+            elif kind == "div":
+                spelled = self.r.choice(sorted(divisors))
+                new, text = div(cur, divisors[spelled]), f"c = c / {spelled};"
+            elif kind == "conj":
+                new, text = (cur[0] + a[0], -cur[1] + a[1]), "c = __builtin_conj (c) + a;"
+            elif kind == "real":
+                new, text = (a[1], cur[1]), "__real__ c = __imag__ a;"
+            elif kind == "imag":
+                new, text = (cur[0], cur[1] + 1), "__imag__ c += 1;"
+            elif kind == "pass":
+                product = mul(cur, b)
+                if product:
+                    new, text = (product[0] + n, product[1]), f"c = cpass_{name} (c, b, n++);"
+                    n += 1
+            elif kind in ("eq", "ne", "bool"):
+                n += {"eq": cur == a, "ne": a != b, "bool": cur != (0, 0)}[kind]
+                lines.append("  " + {"eq": "n += c == a;", "ne": "n += a != b;",
+                                     "bool": "n += (_Bool) c;"}[kind])
+                continue
+            elif kind == "scale":
+                k = self.r.randint(-3, 3)
+                new, text = (cur[0] * k, cur[1] * k), f"c *= {k};"
+            elif kind == "shift":
+                k = Q(self.r.randint(-3, 3) * 4 + 1, 4)
+                new, text = (cur[0] + k, cur[1]), f"c += {float(k)};"
+            elif kind == "struct":
+                new, text = mul(cur, a), (f"{{ struct CS{name} s = {{ 1, c }}; struct CS{name} t = s; "
+                                         f"c = t.z * a; }}")
+            elif kind == "float":
+                if ok(*cur, bits=22):
+                    new, text = (cur[0] * 2, cur[1] * 2), \
+                        "{ float _Complex f = (float _Complex) c; c = f * 2; }"
+            else:
+                trunc = tuple(Q(int(v)) for v in cur)
+                new = (trunc[0] * 3 + 1, trunc[1] * 3)
+                text = "{ int _Complex ic = (int _Complex) c; ic = ic * 3 + 1; c = ic; }"
+            if new is None or not ok(*new):
+                continue
+            cur = new
+            lines.append("  " + text)
+            # The sign of a zero part depends on the formula a compiler
+            # uses (GCC's inline division and libgcc's __divdc3 differ),
+            # which C leaves open; adding zero folds -0 into +0.
+            lines.append(f"  {mixer} (__real__ c + 0); {mixer} (__imag__ c + 0);")
+        lines += ["  mix ((unsigned) n);", "}"]
+        self.functions.append("\n".join(lines))
+        self.calls.append(f"{name} ({float(x)}, {float(y)});")
+
+    # ------------------------------------------------- decimal floating point
+    def decimal_section(self):
+        """_Decimal32/64/128 operations whose results are exact."""
+        from decimal import Decimal
+        self.need("decimal")
+        types = {"_Decimal32": ("DF", 7, 4), "_Decimal64": ("DD", 16, 8),
+                 "_Decimal128": ("DL", 34, 16)}
+        type_ = self.r.choice(list(types))
+        suffix, digits, size = types[type_]
+        name = self.name("dc")
+        values = {}
+        lines = [f"{self.attribute()} void {name} (void)", "{"]
+        inputs = []
+        for i in range(self.r.randint(2, 4)):
+            value = Decimal(self.r.randint(-999, 999)).scaleb(-self.r.randint(0, 2))
+            values[f"d{i}"] = value
+            spelled = str(value) if "." in str(value) else f"{value}."
+            self.add_global(f"static volatile {type_} vdc{name}{i} = {spelled}{suffix};")
+            lines.append(f"  {type_} d{i} = vdc{name}{i};")
+
+        for step in range(self.r.randint(3, 8)):
+            a, b = self.r.choice(sorted(values)), self.r.choice(sorted(values))
+            op = self.r.choice(["+", "-", "*", "/", "cmp", "int", "conv"])
+            target = f"t{step}"
+            if op in ("+", "-", "*"):
+                result = {"+": values[a] + values[b], "-": values[a] - values[b],
+                          "*": values[a] * values[b]}[op]
+                if len(result.as_tuple().digits) > digits - 1 or abs(result) > 10 ** 12:
+                    continue
+                lines.append(f"  {type_} {target} = {a} {op} {b};")
+                values[target] = result
+            elif op == "/":
+                divisor = self.r.choice([2, 4, 5, 8, 10, 20, 25])
+                result = values[a] / divisor
+                if len(result.normalize().as_tuple().digits) > digits - 2:
+                    continue
+                lines.append(f"  {type_} {target} = {a} / {divisor};")
+                values[target] = result
+            elif op == "cmp":
+                lines.append(f"  mix (({a} < {b}) + ({a} == {b}) * 2 + ({a} >= {b} + 1) * 4);")
+                continue
+            elif op == "int":
+                if abs(values[a]) * 100 >= 2 ** 31:
+                    continue
+                lines.append(f"  mix ((unsigned long long) (long long) {a}); "
+                             f"mix ((unsigned) (int) ({a} * 100));")
+                continue
+            else:
+                other = self.r.choice([t for t in types if t != type_])
+                lines.append(f"  {{ {other} w = {a}; {type_} back = w; mix (back == {a}); "
+                             f"mix ((unsigned long long) (long long) (w * 1000)); }}")
+                continue
+            lines.append(f"  {{ unsigned char w[{size}]; memcpy (w, &{target}, {size}); "
+                         f"for (int i = 0; i < {size}; i++) mix (w[i]); }}")
+        lines.append("}")
+        self.functions.append("\n".join(lines))
+        self.calls.append(f"{name} ();")
+
+    # --------------------------------------------------------- GNU vectors
+    VECTOR_ELEMENTS = [SCHAR, UCHAR, SHORT, USHORT, INT, UINT, LLONG, ULLONG, "float", "double"]
+
+    def vector_section(self):
+        """vector_size 8/16/32: lane arithmetic, comparisons, shuffles, conversions."""
+        import struct as packing
+        self.need("vector")
+        size = self.r.choice([8, 16, 16, 32])
+        element = self.r.choice(self.VECTOR_ELEMENTS)
+        floating = isinstance(element, str)
+        width = (4 if element == "float" else 8) if floating else element.bits // 8
+        lanes = size // width
+        if lanes < 2:
+            size, lanes = 16, 16 // width
+        spelled = element if floating else element.name
+        name = self.name("vc")
+        vt, mt = f"V{name}", f"M{name}"
+        mask_element = {1: "signed char", 2: "short", 4: "int", 8: "long long"}[width]
+        self.add_global(f"typedef {spelled} {vt} __attribute__ ((vector_size ({size})));")
+        self.add_global(f"typedef {mask_element} {mt} __attribute__ ((vector_size ({size})));")
+        ut = vt
+        if not floating and element.signed:
+            ut = f"U{name}"
+            self.add_global(f"typedef {element.unsigned().name} {ut} __attribute__ ((vector_size ({size})));")
+        mask_type = IntType(mask_element, width * 8, True, "std")
+
+        def to_float(x):
+            if element == "float":
+                return packing.unpack("f", packing.pack("f", x))[0]
+            return float(x)
+
+        def lane_value():
+            if floating:
+                return to_float(self.r.randint(-64, 64) / 4)
+            return self.interesting(element)
+
+        def literal(values):
+            if floating:
+                return "{ " + ", ".join(repr(v) + ("f" if element == "float" else "")
+                                        for v in values) + " }"
+            return "{ " + ", ".join(int_literal(element, v) for v in values) + " }"
+
+        variables = {}
+        lines = [f"{self.attribute()} void {name} (int k)", "{"]
+        for i in range(self.r.randint(2, 3)):
+            values = [lane_value() for _ in range(lanes)]
+            self.add_global(f"static volatile {vt} vv{name}{i} = {literal(values)};")
+            lines.append(f"  {vt} v{i} = vv{name}{i};")
+            variables[f"v{i}"] = values
+        self.add_global(f"NOINLINE static {vt} vpass_{name} ({vt} a, {vt} b) {{ return a - b; }}")
+
+        def mix_vector(var):
+            if floating:
+                mixer = "mixf" if element == "float" else "mixd"
+                return f"  for (int i = 0; i < {lanes}; i++) {mixer} ({var}[i]);"
+            return f"  for (int i = 0; i < {lanes}; i++) mix ((unsigned long long) {var}[i]);"
+
+        for step in range(self.r.randint(3, 8)):
+            a, b = self.r.choice(sorted(variables)), self.r.choice(sorted(variables))
+            x, y = variables[a], variables[b]
+            target = f"w{step}"
+            op = self.r.choice(["+", "-", "*", "/", "&", "|", "^", "<<", ">>", "cmp", "shuffle",
+                                "scalar", "lane", "pass", "convert", "neg"])
+            if floating and op in ("&", "|", "^", "<<", ">>", "%"):
+                op = "+"
+            if op in ("+", "-", "*"):
+                if floating:
+                    values = [to_float({"+": p + q, "-": p - q, "*": p * q}[op]) for p, q in zip(x, y)]
+                    if any(abs(v) > 2 ** 40 for v in values):
+                        continue
+                    lines.append(f"  {vt} {target} = {a} {op} {b};")
+                else:
+                    exact = [{"+": p + q, "-": p - q, "*": p * q}[op] for p, q in zip(x, y)]
+                    if all(element.fits(v) for v in exact):
+                        lines.append(f"  {vt} {target} = {a} {op} {b};")
+                        values = exact
+                    else:
+                        lines.append(f"  {vt} {target} = ({vt}) (({ut}) {a} {op} ({ut}) {b});")
+                        values = [element.wrap(v) for v in exact]
+            elif op == "/":
+                if floating:
+                    divisor = self.r.choice([2.0, 4.0, 0.5, -8.0])
+                    values = [to_float(p / divisor) for p in x]
+                    spelled_divisor = repr(divisor) + ("f" if element == "float" else "")
+                    lines.append(f"  {vt} {target} = {a} / {spelled_divisor};")
+                else:
+                    if any(q == 0 for q in y) or any(not element.fits(c_div(p, q)) for p, q in zip(x, y)):
+                        continue
+                    lines.append(f"  {vt} {target} = {a} / {b};")
+                    values = [c_div(p, q) for p, q in zip(x, y)]
+            elif op in ("&", "|", "^"):
+                lines.append(f"  {vt} {target} = {a} {op} {b};")
+                values = [element.wrap({"&": p & q, "|": p | q, "^": p ^ q}[op]) for p, q in zip(x, y)]
+            elif op in ("<<", ">>"):
+                counts = [self.r.randrange(element.bits) for _ in range(lanes)]
+                self.add_global(f"static volatile {vt} vs{name}{step} = {literal(counts)};")
+                if op == ">>":
+                    lines.append(f"  {vt} {target} = {a} >> vs{name}{step};")
+                    values = [p >> c for p, c in zip(x, counts)]
+                elif element.signed:
+                    lines.append(f"  {vt} {target} = ({vt}) (({ut}) {a} << ({ut}) vs{name}{step});")
+                    values = [element.wrap(p << c) for p, c in zip(x, counts)]
+                else:
+                    lines.append(f"  {vt} {target} = {a} << vs{name}{step};")
+                    values = [element.wrap(p << c) for p, c in zip(x, counts)]
+            elif op == "cmp":
+                rel = self.r.choice(["<", "<=", ">", ">=", "==", "!="])
+                result = [-1 if {"<": p < q, "<=": p <= q, ">": p > q, ">=": p >= q,
+                                 "==": p == q, "!=": p != q}[rel] else 0 for p, q in zip(x, y)]
+                lines.append(f"  {mt} m{step} = {a} {rel} {b};")
+                lines.append(mix_vector(f"m{step}"))
+                continue
+            elif op == "shuffle":
+                indices = [self.r.randrange(2 * lanes) for _ in range(lanes)]
+                joined = ", ".join(str(i) for i in indices)
+                lines += ["#ifdef __clang__",
+                          f"  {vt} {target} = __builtin_shufflevector ({a}, {b}, {joined});",
+                          "#else",
+                          f"  {vt} {target} = __builtin_shuffle ({a}, {b}, ({mt}) {{ {joined} }});",
+                          "#endif"]
+                both = x + y
+                values = [both[i] for i in indices]
+            elif op == "scalar":
+                k = self.r.randint(1, 100)
+                if floating:
+                    values = [to_float(p * k) for p in x]
+                    lines.append(f"  {vt} {target} = {a} * {k};")
+                else:
+                    exact = [p + k for p in x]
+                    if all(element.fits(v) for v in exact):
+                        lines.append(f"  {vt} {target} = {a} + {k};")
+                        values = exact
+                    else:
+                        lines.append(f"  {vt} {target} = ({vt}) (({ut}) {a} + {k});")
+                        values = [element.wrap(v) for v in exact]
+            elif op == "lane":
+                i = self.r.randrange(lanes)
+                lines += [f"  {vt} {target} = {a};", f"  {target}[{i}] = {b}[{(i + 1) % lanes}];",
+                          f"  {target}[k & {lanes - 1}] = {target}[{i}];"]
+                values = list(x)
+                values[i] = y[(i + 1) % lanes]
+                # k & (lanes - 1) is not known here; keep the vector unread.
+                lines.append(mix_vector(target))
+                continue
+            elif op == "pass":
+                if floating:
+                    values = [to_float(p - q) for p, q in zip(x, y)]
+                    lines.append(f"  {vt} {target} = vpass_{name} ({a}, {b});")
+                else:
+                    exact = [p - q for p, q in zip(x, y)]
+                    if not all(element.fits(v) for v in exact):
+                        continue
+                    lines.append(f"  {vt} {target} = vpass_{name} ({a}, {b});")
+                    values = exact
+            elif op == "convert":
+                if floating:
+                    if any(abs(v) >= 2 ** (width * 8 - 2) for v in x):
+                        continue
+                    lines.append(f"  {mt} c{step} = __builtin_convertvector ({a}, {mt});")
+                else:
+                    other = "float" if width == 4 else "double" if width == 8 else None
+                    if other is None:
+                        continue
+                    self.add_global(f"typedef {other} F{name} __attribute__ ((vector_size ({size})));")
+                    lines.append(f"  F{name} c{step} = __builtin_convertvector ({a}, F{name});")
+                    self.need("convertvector")
+                    lines.append(f"  for (int i = 0; i < {lanes}; i++) "
+                                 f"{'mixf' if other == 'float' else 'mixd'} (c{step}[i]);")
+                    continue
+                lines.append(mix_vector(f"c{step}"))
+                continue
+            else:
+                if floating:
+                    values = [-p for p in x]
+                    lines.append(f"  {vt} {target} = -{a};")
+                elif all(element.fits(-p) for p in x):
+                    values = [-p for p in x]
+                    lines.append(f"  {vt} {target} = -{a};")
+                else:
+                    lines.append(f"  {vt} {target} = ~{a};")
+                    values = [element.wrap(~p) for p in x]
+            variables[target] = values
+            lines.append(mix_vector(target))
+        lines.append("}")
+        self.functions.append("\n".join(lines))
+        self.calls.append(f"{name} ({self.r.randint(0, 50)});")
+
+    # --------------------------------------------------------------- atomics
+    def atomic_section(self):
+        """_Atomic scalars and a small structure, single-threaded."""
+        self.need("atomic")
+        self.include("stdatomic.h")
+        name = self.name("at")
+        self.add_global(f"struct AP{name} {{ int a; short b; char c, d; }};")
+        type_ = self.r.choice(["int", "long long", "unsigned char", "short", "unsigned"])
+        lines = [f"{self.attribute()} void {name} (int k)", "{",
+                 f"  _Atomic {type_} x = ({type_}) k;", "  _Atomic double d = 1.5;",
+                 "  _Atomic _Bool flag = 0;", f"  struct AP{name} e = {{ 1, 2, 3, 4 }}, n = {{ k, 5, 6, 7 }};",
+                 f"  _Atomic struct AP{name} s = e;",
+                 f"  {type_} expected = ({type_}) k;", "  atomic_flag f = ATOMIC_FLAG_INIT;"]
+        for _ in range(self.r.randint(4, 10)):
+            lines.append("  " + self.r.choice([
+                f"x += {self.r.randint(1, 5)};", f"x -= {self.r.randint(1, 5)};", "x++;", "--x;",
+                f"x |= {self.r.randint(1, 15)};", f"x &= {self.r.randint(16, 255)};",
+                f"x ^= {self.r.randint(1, 15)};",
+                f"mix ((unsigned long long) atomic_fetch_add (&x, {self.r.randint(1, 9)}));",
+                f"mix ((unsigned long long) atomic_fetch_sub_explicit (&x, 2, memory_order_relaxed));",
+                f"mix ((unsigned long long) atomic_fetch_or (&x, {self.r.randint(1, 9)}));",
+                f"mix ((unsigned long long) atomic_fetch_and (&x, 0x3f));",
+                f"mix ((unsigned long long) atomic_exchange (&x, ({type_}) {self.r.randint(0, 99)}));",
+                "mix (atomic_compare_exchange_strong (&x, &expected, (__typeof__ (expected)) 7)); "
+                "mix ((unsigned long long) expected);",
+                "while (!atomic_compare_exchange_weak (&x, &expected, (__typeof__ (expected)) (expected + 1)));",
+                "d += 0.25;", "d = d * 2;", "mixd (atomic_load (&d));",
+                "flag = !flag;", "mix (atomic_load_explicit (&flag, memory_order_acquire));",
+                "mix (atomic_flag_test_and_set (&f)); atomic_flag_clear (&f);",
+                "{ struct AP" + name + " t = atomic_load (&s); mix ((unsigned) t.a + (unsigned) t.b); }",
+                "atomic_store (&s, n); n.a++;",
+                "mix (atomic_compare_exchange_strong (&s, &e, n)); mix ((unsigned) e.a);",
+                "{ struct AP" + name + " t = atomic_exchange (&s, e); mix ((unsigned) t.c); }",
+                f"mix ((unsigned long long) __atomic_add_fetch (&expected, 3, __ATOMIC_SEQ_CST));",
+                "mix (atomic_is_lock_free (&x));",
+            ]))
+            lines.append("  mix ((unsigned long long) x);")
+        lines += ["  mixd (d);", "  mix (flag);", "}"]
+        self.functions.append("\n".join(lines))
+        self.calls.append(f"{name} ({self.r.randint(0, 60)});")
+
+    # --------------------------------------------------------- setjmp/longjmp
+    def setjmp_section(self):
+        """setjmp/longjmp through calls, with volatile and unchanged locals."""
+        self.need("setjmp")
+        self.include("setjmp.h")
+        name = self.name("sj")
+        rounds = self.r.randint(1, 5)
+        self.add_global(f"static jmp_buf jb{name};")
+        self.add_global(f"NOINLINE static void throw_{name} (int depth, int value)\n{{\n"
+                        f"  if (depth <= 0)\n    longjmp (jb{name}, value);\n"
+                        f"  throw_{name} (depth - 1, value);\n  mix (0xdead);\n}}")
+        value = self.r.choice(["round", "0", "round * 3 + 1", "-round"])
+        lines = [f"{self.attribute()} void {name} (int k)", "{",
+                 "  volatile int round = 0;", "  volatile unsigned long long acc = 1;",
+                 "  unsigned long long fixed = (unsigned long long) k * 77;",
+                 f"  switch (setjmp (jb{name})) {{",
+                 "  case 0:", "    acc = acc * 3 + fixed;", "    break;",
+                 "  case 1:", "    acc += 11;", "    /* fallthrough */",
+                 "  default:", "    acc = acc * 5 + (unsigned) round;", "    break;", "  }",
+                 f"  if (round < {rounds}) {{", "    round++;",
+                 f"    throw_{name} (round % 3, {value});", "  }",
+                 "  if (setjmp (jb" + name + ") == 0)", f"    throw_{name} (0, 9);",
+                 "  else", "    acc ^= 0x55;",
+                 "  mix (acc); mix (fixed); mix ((unsigned) round);", "}"]
+        self.functions.append("\n".join(lines))
+        self.calls.append(f"{name} ({self.r.randint(0, 40)});")
+
+    # ----------------------------------------------- computed goto and switch
+    def goto_switch_section(self):
+        """Labels as values in a dispatch loop, and switch with ranges and fallthrough."""
+        self.need("goto")
+        name = self.name("gs")
+        ops = self.r.randint(3, 6)
+        code = [self.r.randrange(ops) for _ in range(self.r.randint(5, 30))] + [ops]
+        self.add_global(f"static const unsigned char code{name}[] = {{{', '.join(map(str, code))}}};")
+        form = self.r.choice(["table", "offsets", "local"])
+        labels = [f"op{i}" for i in range(ops)] + ["halt"]
+        lines = [f"{self.attribute()} unsigned {name} (unsigned x, int sel)", "{",
+                 "  unsigned acc = x; int pc = 0;"]
+        if form == "table":
+            lines.append(f"  static const void *const tab[] = {{ {', '.join('&&' + l for l in labels)} }};")
+            dispatch = "goto *tab[code{0}[pc++]];".format(name)
+        elif form == "offsets":
+            lines.append(f"  static const int off[] = {{ {', '.join('&&' + l + ' - &&op0' for l in labels)} }};")
+            dispatch = f"goto *(&&op0 + off[code{name}[pc++]]);"
+        else:
+            lines.append(f"  const void *tab[{len(labels)}];")
+            lines += [f"  tab[{i}] = &&{l};" for i, l in enumerate(labels)]
+            dispatch = f"goto *tab[code{name}[pc++]];"
+        lines.append("  " + dispatch)
+        for i in range(ops):
+            body = self.r.choice(["acc = acc * 3 + 1;", "acc ^= acc >> 3;", "acc += (unsigned) pc;",
+                                  "acc = (acc << 5) | (acc >> 27);", "acc -= 7;",
+                                  "if (acc & 1) acc += 100;"])
+            lines += [f" op{i}:", f"  {body}", f"  {dispatch}"]
+        lines += [" halt:", "  mix (acc);"]
+        # A switch: dense, sparse and range cases with fallthrough.
+        type_ = self.r.choice(["int", "unsigned char", "long long", "short", "unsigned"])
+        used, cases = set(), []
+        for _ in range(self.r.randint(3, 12)):
+            roll = self.r.random()
+            if roll < 0.3:
+                lo = self.r.randint(-20, 60)
+                hi = lo + self.r.randint(1, 10)
+            elif roll < 0.5:
+                lo = hi = self.r.choice([-1000000, 1000000, 0x7fffffff, -2147483647, 255, 256, 1 << 20])
+            else:
+                lo = hi = self.r.randint(-10, 70)
+            t = {"int": INT, "unsigned char": UCHAR, "long long": LLONG, "short": SHORT,
+                 "unsigned": UINT}[type_]
+            if not (t.fits(lo) and t.fits(hi)):
+                continue
+            if any(v in used for v in range(lo, hi + 1)) if hi - lo < 100 else False:
+                continue
+            used.update(range(lo, hi + 1))
+            cases.append((lo, hi))
+        lines += [f"  for (int i = -3; i < 40; i += 1 + (sel & 3)) {{",
+                  f"    {type_} v = ({type_}) (i * {self.r.choice([1, 2, 7, 1000003])} + sel);",
+                  "    switch (v) {"]
+        default_at = self.r.randrange(len(cases) + 1)
+        for index, (lo, hi) in enumerate(cases):
+            if index == default_at and self.r.random() < 0.8:
+                lines.append("    default: acc = acc * 7 + 1;")
+            label = f"case {lo} ... {hi}:" if hi != lo else f"case {lo}:"
+            lines.append(f"    {label} acc += {self.r.randint(1, 99)}u * (unsigned) i;")
+            if self.r.random() < 0.6:
+                lines.append("      break;")
+        lines += ["    }", "  }", "  mix (acc);", "  return acc;", "}"]
+        self.functions.append("\n".join(lines))
+        for _ in range(self.r.randint(1, 2)):
+            self.calls.append(f"mix ({name} ({self.r.getrandbits(32)}u, {self.r.randint(-5, 5)}));")
+
+    # ------------------------------------------------------------- recursion
+    def recursion_section(self):
+        """Deep bounded recursion, mutual tail calls with musttail, nested functions."""
+        self.need("recursion")
+        name = self.name("rc")
+        depth = self.r.choice([100, 1000, 5000, 20000])
+        self.add_global(
+            f"NOINLINE static unsigned long long deep_{name} (int n, unsigned long long a)\n{{\n"
+            f"  if (n == 0)\n    return a;\n  return deep_{name} (n - 1, a * 3 + (unsigned) n) * 5 + 1;\n}}")
+        musttail = "#ifdef __clang__\n  __attribute__ ((musttail))\n#endif\n"
+        self.need("musttail")
+        self.add_global(f"static unsigned long long odd_{name} (unsigned n, unsigned long long a);")
+        self.add_global(
+            f"NOINLINE static unsigned long long even_{name} (unsigned n, unsigned long long a)\n{{\n"
+            f"  if (n == 0)\n    return a;\n{musttail}  return odd_{name} (n - 1, a * 7 + n);\n}}")
+        self.add_global(
+            f"NOINLINE static unsigned long long odd_{name} (unsigned n, unsigned long long a)\n{{\n"
+            f"  if (n == 0)\n    return a ^ 1;\n{musttail}  return even_{name} (n - 1, a + 3);\n}}")
+        self.add_global(
+            f"static unsigned ack_{name} (unsigned m, unsigned n)\n{{\n"
+            f"  return m == 0 ? n + 1 : n == 0 ? ack_{name} (m - 1, 1) : "
+            f"ack_{name} (m - 1, ack_{name} (m, n - 1));\n}}")
+        # A nested function under GCC's identity, the same computation as a
+        # static function with the enclosing locals by address otherwise.
+        body = "K += x; return x * K + M;"
+        self.need("nested")
+        nested = [
+            "#ifndef __clang__",
+            f"  unsigned nest_{name} (unsigned x) {{ {body.replace('K', 'k').replace('M', 'm')} }}",
+            f"#define CALL_{name}(x) nest_{name} (x)",
+            "#else",
+            f"#define CALL_{name}(x) flat_{name} (&k, m, x)",
+            "#endif"]
+        self.add_global(
+            f"static unsigned flat_{name} (unsigned *kp, unsigned m, unsigned x)\n{{\n  "
+            + body.replace("K", "*kp").replace("M", "m") + "\n}")
+        tail_depth = self.r.choice([10, 1000, 30000, 100000])
+        lines = [f"{self.attribute()} void {name} (unsigned seed)", "{",
+                 f"  mix (deep_{name} ({depth}, seed));",
+                 f"  mix (even_{name} ({tail_depth}u + (seed & 1), seed));",
+                 f"  mix (ack_{name} (2, {self.r.randint(0, 12)}));",
+                 "  unsigned k = seed, m = seed * 3;"] + nested + [
+                 "  for (unsigned i = 0; i < 5; i++)",
+                 f"    mix (CALL_{name} (i));",
+                 "  mix (k);", "}"]
+        self.functions.append("\n".join(lines))
+        self.calls.append(f"{name} ({self.r.randint(0, 1000)}u);")
+
+    # ------------------------------------------- memory: sroa, gvn, partial copies
+    def memory_section(self):
+        """Structures taken apart and put together: member and partial copies, selects,
+        arrays of structures updated in loops, addresses of members, memcpy and memmove
+        within and between members."""
+        self.need("memory")
+        name = self.name("mm")
+        self.add_global(f"struct MA{name} {{ int a; short b[3]; unsigned char c; long long d; "
+                        f"unsigned e[2]; }};")
+        self.add_global(f"struct MB{name} {{ struct MA{name} in; int tail[3]; }};")
+        self.add_global("void *memmove (void *, const void *, size_t);")
+        fields = ["a", "b[0]", "b[1]", "b[2]", "c", "d", "e[0]", "e[1]"]
+        lines = [f"{self.attribute()} void {name} (int k, int n)", "{",
+                 f"  struct MA{name} x, y, arr[4];",
+                 f"  struct MB{name} big;",
+                 "  memset (&x, 0, sizeof x); memset (&y, 0, sizeof y); memset (arr, 0, sizeof arr);",
+                 "  memset (&big, 0, sizeof big);",
+                 "  x.a = k; x.b[0] = (short) (k * 3); x.b[2] = -7; x.c = (unsigned char) k; "
+                 "x.d = (long long) k * 1000003; x.e[1] = 0xdeadbeefu;",
+                 "  y.a = -k; y.b[1] = 11; y.c = 200; y.d = -1; y.e[0] = (unsigned) n;"]
+
+        def member():
+            return self.r.choice(fields)
+
+        for _ in range(self.r.randint(5, 12)):
+            a, b = member(), member()
+            lines.append("  " + self.r.choice([
+                f"x.{a} = (__typeof__ (x.{a})) ((unsigned long long) y.{b} + {self.r.randint(0, 5)});",
+                f"y = (k & {self.r.randint(1, 7)}) ? x : y;",
+                f"arr[{self.r.randrange(4)}] = x;",
+                f"{{ struct MA{name} t = arr[n & 3]; t.{a} = (__typeof__ (t.{a})) {self.r.randint(0, 99)}; arr[(n + 1) & 3] = t; }}",
+                f"for (int i = 0; i < 4; i++) {{ arr[i].{a} = (__typeof__ (arr[i].{a})) ((unsigned long long) arr[i].{a} + (unsigned) i); "
+                f"arr[i].b[i % 3] = (short) (arr[i].b[i % 3] ^ i); }}",
+                f"for (int i = 0; i < n % 9; i++) {{ x.e[i & 1] += (unsigned) i; y.d = (long long) ((unsigned long long) y.d + (unsigned long long) x.a); }}",
+                "memcpy (x.b, y.b + 1, 2 * sizeof (short));",
+                "memcpy (&x.d, &y.d, 4);",
+                "memmove (x.b, x.b + 1, 2 * sizeof (short));",
+                "memmove (x.e + 1, x.e, sizeof (unsigned));",
+                "memcpy (&big.in, &y, sizeof y);",
+                f"big.tail[{self.r.randrange(3)}] = big.in.{a};",
+                f"{{ int *p = &x.a; *p = (int) ((unsigned) *p + y.c); short *q = &y.b[{self.r.randrange(3)}]; *q = (short) (*q * 3); }}",
+                f"{{ unsigned char w[sizeof (long long)]; memcpy (w, &x.d, sizeof w); w[{self.r.randrange(8)}] ^= 0x5a; memcpy (&x.d, w, sizeof w); }}",
+                f"{{ struct MA{name} *p = n & 1 ? &x : &y; p->c += 3; p->e[0] ^= p->e[1]; }}",
+                f"{{ struct MB{name} t = big; t.in.a = x.a; big = t; }}",
+                "x = y; y.a += 1;",
+            ]))
+        mixes = [f"mix ((unsigned long long) s.{f});" for f in fields]
+        self.add_global(f"static void mixma_{name} (struct MA{name} s)\n{{\n  " + " ".join(mixes)
+                        + "\n}")
+        lines += [f"  mixma_{name} (x); mixma_{name} (y); mixma_{name} (big.in);",
+                  f"  for (int i = 0; i < 4; i++) mixma_{name} (arr[i]);",
+                  "  for (int i = 0; i < 3; i++) mix ((unsigned) big.tail[i]);", "}"]
+        self.functions.append("\n".join(lines))
+        self.calls.append(f"{name} ({self.r.randint(-40, 40)}, {self.r.randint(0, 40)});")
+
+    # --------------------------------------------------------------- loop nests
+    def loops_section(self):
+        """Nested loops with invariants, early exits, strided and wrapping counters."""
+        self.need("loops")
+        name = self.name("lp")
+        self.add_global(f"static unsigned la{name}[16] = {{{', '.join(str(self.r.getrandbits(16)) for _ in range(16))}}};")
+        lines = [f"{self.attribute()} unsigned {name} (unsigned n, unsigned m)", "{",
+                 "  unsigned acc = m, t = m ^ 0x9e37u, local[16];",
+                 f"  for (unsigned i = 0; i < 16; i++) local[i] = la{name}[i] ^ i;"]
+        depth = 0
+
+        def statement():
+            return self.r.choice([
+                "acc += local[(i + j) & 15] * inv;", "acc ^= j << (i & 7);",
+                "if (acc & 0x100) continue;", "if (j == 37) break;", "t = t * 31 + j;",
+                "local[j & 15] += acc >> 3;", "acc = (acc >> 1) | (acc << 31);",
+                "if (t > 100000u) t -= acc & 0xff;", "acc += (unsigned) (j < m) * 5;",
+                f"acc -= la{name}[i & 15];", "inv += 1;",
+            ])
+
+        for _ in range(self.r.randint(1, 3)):
+            bound = self.r.choice(["n", "n + 3", "(m & 31)", "16"])
+            step = self.r.choice(["1", "2", "1 + (m & 3)"])
+            start = self.r.choice(["0", "i", "i / 2"])
+            body = [statement() for _ in range(self.r.randint(1, 5))]
+            lines += [f"  for (unsigned i = 0; i < {bound}; i++) {{",
+                      "    unsigned inv = m * 7 + 3;",
+                      f"    for (unsigned j = {start}; j < {bound}; j += {step}) {{"]
+            lines += ["      " + b for b in body]
+            lines += ["    }", self.r.choice([
+                "    while (t > 1000u) t /= 3;",
+                "    do { acc ^= t; t >>= 1; } while (t & 1);",
+                "    for (unsigned w = i; w != 0; w >>= 1) acc += w;",
+                "    local[i & 15] = acc + inv;"]), "  }"]
+        lines += [self.r.choice([
+            "  for (unsigned c = n; c-- > 0;) acc += c;",
+            "  for (unsigned char c = 250; c != 4; c++) acc += c;",
+            "  for (int c = 10; c >= 0; c -= 3) acc += (unsigned) c;",
+            "  unsigned c = 0; while (c < 64 && local[c & 15] != acc) c += 5; acc += c;"])]
+        lines += ["  for (unsigned i = 0; i < 16; i++) acc = acc * 3 + local[i];",
+                  "  return acc + t;", "}"]
+        self.functions.append("\n".join(lines))
+        for _ in range(self.r.randint(1, 3)):
+            self.calls.append(f"mix ({name} ({self.r.randint(0, 40)}u, {self.r.getrandbits(32)}u));")
+
+    # ------------------------------------- statement expressions, _Generic, VLAs
+    GENERIC_EXPRESSIONS = ["(char) 0", "'a'", "(short) 1 + (short) 2", "(unsigned char) 1 + 1u",
+                           "1ll + 1u", "(_Bool) 1", "1 ? 1 : 2.0f", "arr", "\"str\"", "+(char) 0",
+                           "cvar", "1.0f * 2", "0x7fffffff + 0u", "-1 < 0u", "(unsigned short) 3 * (unsigned short) 3",
+                           "1u + 1ll", "2147483648", "4294967296", "0x80000000", "~(unsigned char) 0",
+                           "(float) 1 + (double) 1", "1.0L", "&cvar", "fn", "&arr", "arr[0]",
+                           "(long long) 1 << 3", "(unsigned short) 1 << 3"]
+
+    def misc_section(self):
+        """Statement expressions, _Generic, VLAs and alloca in loops."""
+        # `long` and the types of large constants differ on wasm32.
+        self.need("misc", "lp64")
+        name = self.name("ms")
+        self.add_global(f"NOINLINE static long long vlasum_{name} (int n, int m, int (*a)[m])\n{{\n"
+                        f"  long long s = 0;\n  for (int i = 0; i < n; i++)\n"
+                        f"    for (int j = 0; j < m; j++)\n      s = s * 3 + a[i][j];\n  return s;\n}}")
+        self.add_global(f"static int fn_{name} (int x) {{ return x; }}")
+        generic = []
+        for expr in self.r.sample(self.GENERIC_EXPRESSIONS, self.r.randint(3, 8)):
+            expr = expr.replace("fn", f"fn_{name}")
+            generic.append(
+                f"  mix (_Generic ({expr}, char: 1, signed char: 2, unsigned char: 3, short: 4, "
+                f"unsigned short: 5, int: 6, unsigned: 7, long: 8, unsigned long: 9, long long: 10, "
+                f"unsigned long long: 11, float: 12, double: 13, long double: 14, _Bool: 15, "
+                f"char *: 16, int *: 17, const int *: 18, int (*)[4]: 19, int (*)(int): 20, "
+                f"default: 99));")
+        lines = [f"{self.attribute()} void {name} (int n)", "{",
+                 "  int arr[4] = { 1, 2, 3, 4 }; const int cvar = 5; (void) cvar; (void) arr;"]
+        lines += generic
+        lines += [
+            "  int a = n, b = n * 2;",
+            "  int c = ({ int t = a; a = b; b = t; a * 10 + b; });",
+            "  mix ((unsigned) c);",
+            "  mix ((unsigned) ({ int s = 0; for (int i = 0; i < n % 7; i++) s += ({ i * i; }); s; }));",
+            f"  for (int i = 1; i <= {self.r.randint(2, 9)}; i++) {{",
+            "    int v[i]; double w[i][i + 1];",
+            "    for (int j = 0; j < i; j++) { v[j] = j * n; for (int l = 0; l <= i; l++) w[j][l] = j + l * 0.5; }",
+            "    mix (sizeof v + sizeof w); mix ((unsigned) v[i - 1]); mixd (w[i - 1][i]);",
+            "    char *p = __builtin_alloca ((size_t) i * 8 + 1);",
+            "    memset (p, i, (size_t) i * 8 + 1); mix ((unsigned char) p[i * 8]);",
+            "  }",
+            f"  int rows = n % 4 + 1, cols = n % 3 + 2;",
+            "  int grid[rows][cols];",
+            "  for (int i = 0; i < rows; i++) for (int j = 0; j < cols; j++) grid[i][j] = i * cols + j + n;",
+            f"  mix ((unsigned long long) vlasum_{name} (rows, cols, grid));",
+            "  typedef int row[cols]; row *rp = grid; mix ((unsigned) rp[rows - 1][cols - 1]); mix (sizeof (row));",
+            "}"]
+        self.functions.append("\n".join(lines))
+        self.calls.append(f"{name} ({self.r.randint(0, 30)});")
+
+
+def generate(seed, shapes="r1", only=None):
     """The program of `seed`; the same seed always gives the same program."""
+    if shapes == "r2":
+        return ShapeGenerator(seed, only).program()
     return Generator(seed).program()
 
 
@@ -793,7 +2460,8 @@ def flags_line(stdout):
 
 
 class Runner:
-    def __init__(self, bcc, output, arms, gcc, gcc14, passes, emit_ir, save_ir=None):
+    def __init__(self, bcc, output, arms, gcc, gcc14, passes, emit_ir, save_ir=None,
+                 shapes="r1", clang=None, matrix_every=0, wasm_runner=None, only=None):
         self.bcc = bcc
         self.output = Path(output)
         self.arms = arms
@@ -802,83 +2470,152 @@ class Runner:
         self.passes = passes
         self.emit_ir = emit_ir
         self.save_ir = save_ir
+        self.shapes = shapes
+        self.clang = clang
+        self.matrix_every = matrix_every
+        self.wasm_runner = wasm_runner
+        self.only = only
 
     def compile_and_run(self, directory, tag, source, options, interpret):
         if interpret:
             status, stdout, stderr = run([self.bcc, str(source)] + options, timeout=120)
             return status, stdout, stderr, "run"
-        exe = directory / f"{tag}.exe"
+        wasm = any(o.startswith("--target=wasm32") for o in options)
+        exe = directory / f"{tag}.{'wasm' if wasm else 'exe'}"
         status, stdout, stderr = run([self.bcc, str(source), "-o", str(exe)] + options,
                                      timeout=180)
         if status != 0:
             return status, stdout, stderr, "compile"
-        status, stdout, run_err = run([str(exe)], timeout=60)
+        if wasm:
+            command = ["node", "--no-warnings", "--stack-size=4000", self.wasm_runner, str(exe)]
+        else:
+            command = [str(exe)]
+        status, stdout, run_err = run(command, timeout=60)
         exe.unlink(missing_ok=True)
         return status, stdout, stderr + run_err, "run"
 
-    def gcc_arm(self, directory, tag, source, program, level, gcc14, extra=()):
+    def external_arm(self, directory, tag, source, program, compiler, level, extra=()):
+        """Compile and run with a reference compiler: gcc13, gcc14 or clang."""
         exe = directory / f"{tag}.exe"
-        options = program.gcc_options() + [level, "-w", "-fno-builtin-printf"] + list(extra)
-        if gcc14:
+        # GCC calls libatomic for an atomic structure and floating compound
+        # assignment; bcc and Clang add it themselves.
+        link = ["-latomic"] if "atomic" in program.features else []
+        options = program.gcc_options() + [level, "-w", "-fno-builtin-printf"] + list(extra) \
+            + link
+        if compiler == "gcc14":
             asm = directory / f"{tag}.s"
-            compile_options = [o for o in options if o != "-lm"]
+            compile_options = [o for o in options if o not in ("-lm", "-latomic")]
             status, _, stderr = run([self.gcc14, str(source), "-S", "-o", str(asm)]
                                     + compile_options)
             if status != 0:
                 return status, "", stderr, "compile"
             status, _, stderr = run([self.gcc, str(asm), "-o", str(exe)]
-                                    + [o for o in options if o == "-lm"])
+                                    + [o for o in options if o in ("-lm", "-latomic")])
             asm.unlink(missing_ok=True)
         else:
-            status, _, stderr = run([self.gcc, str(source), "-o", str(exe)] + options)
+            driver = self.clang if compiler == "clang" else self.gcc
+            if compiler == "clang":
+                options = program.bcc_options() + [level, "-w", "-fno-builtin-printf"] \
+                    + list(extra)
+            status, _, stderr = run([driver, str(source), "-o", str(exe)] + options)
         if status != 0:
             return status, "", stderr, "compile"
         status, stdout, run_err = run([str(exe)], timeout=60)
         exe.unlink(missing_ok=True)
         return status, stdout, run_err, "run"
 
+    # Kept for the first round's callers and tests.
+    def gcc_arm(self, directory, tag, source, program, level, gcc14, extra=()):
+        return self.external_arm(directory, tag, source, program,
+                                 "gcc14" if gcc14 else "gcc13", level, extra)
+
+    def arms_for(self, program, identity):
+        arms = dict((a, ARMS[a]) for a in self.arms)
+        if self.passes:
+            for index, passes in enumerate(self.passes):
+                arms[f"P{index}"] = ["--interpret", f"--passes={passes}"]
+        if self.matrix_every and program.seed % self.matrix_every == 0:
+            arms.update(MATRIX)
+        if self.wasm_runner and identity == "clang" and program.wasm():
+            arms.update(WASM_ARMS)
+        return arms
+
+    def reference(self, record, directory, source, identity, base):
+        """The reference run: the interpreter, or LLVM at O0 where the interpreter refuses."""
+        ref = self.compile_and_run(directory, f"{identity}-ref", source, base + REFERENCE, True)
+        status, stdout, stderr, stage = ref
+        if crashed(status, stderr):
+            record["findings"].append({"identity": identity, "arm": "ref", "kind": "crash",
+                                       "status": str(status), "stderr": stderr[-2000:]})
+            return None, None
+        refused = next((l for l in stderr.splitlines() if "unsupported by the interpreter" in l),
+                       None)
+        if refused or "undefined behaviour" in stderr:
+            if refused:
+                record["refusals"].append({"identity": identity, "message": refused[-300:]})
+            else:
+                record["findings"].append({"identity": identity, "arm": "ref",
+                                           "kind": "interpreter-ub", "status": str(status),
+                                           "stdout": stdout[-400:], "expected": "",
+                                           "stderr": stderr[-2000:]})
+            fallback = self.compile_and_run(directory, f"{identity}-A0ref", source,
+                                            base + ARMS["A0"], False)
+            if fallback[3] != "run" or crashed(fallback[0], fallback[2]) \
+                    or "checksum" not in fallback[1]:
+                record["skipped"].append({"identity": identity, "status": str(fallback[0]),
+                                          "stderr": fallback[2][-600:]})
+                return None, None
+            return fallback, "A0"
+        if "checksum" not in stdout or "interpreter stopped" in stderr:
+            record["skipped"].append({"identity": identity, "status": str(status),
+                                      "stderr": stderr[-600:]})
+            return None, None
+        return ref, "ref"
+
     def one(self, seed):
-        program = generate(seed)
+        program = generate(seed, self.shapes, self.only)
         directory = self.output / f"s{seed}"
         directory.mkdir(parents=True, exist_ok=True)
         source = directory / "p.c"
         source.write_text(program.source)
         record = {"seed": seed, "features": sorted(program.features), "arms": {},
-                  "findings": [], "skipped": []}
+                  "findings": [], "skipped": [], "refusals": []}
         references = {}
         for identity in program.identities():
             base = IDENTITIES[identity] + program.bcc_options()
-            ref = self.compile_and_run(directory, f"{identity}-ref", source,
-                                       base + REFERENCE, True)
+            ref, ref_arm = self.reference(record, directory, source, identity, base)
+            if ref is None:
+                continue
             status, stdout, stderr, stage = ref
-            if crashed(status, stderr):
-                record["findings"].append({"identity": identity, "arm": "ref", "kind": "crash",
-                                           "status": str(status), "stderr": stderr[-2000:]})
-                continue
-            if "checksum" not in stdout or "interpreter stopped" in stderr:
-                record["skipped"].append({"identity": identity, "status": str(status),
-                                          "stderr": stderr[-600:]})
-                continue
             if any(l.startswith("objsize ") and not l.endswith(" 0") for l in stdout.splitlines()):
                 record["findings"].append({"identity": identity, "arm": "ref",
                                            "kind": "objsize-unsound", "status": str(status),
                                            "stdout": stdout[-400:], "expected": "",
                                            "stderr": ""})
             references[identity] = (status, stdout)
-            record["arms"][f"{identity}-ref"] = [str(status), stdout]
-            arms = dict((a, ARMS[a]) for a in self.arms)
-            if self.passes:
-                for index, passes in enumerate(self.passes):
-                    arms[f"P{index}"] = ["--interpret", f"--passes={passes}"]
+            record["arms"][f"{identity}-{ref_arm}"] = [str(status), stdout]
+            arms = self.arms_for(program, identity)
+            if ref_arm == "A0":
+                arms.pop("A0", None)
             raised = {}
+            wasm = {}
             for arm, flags in arms.items():
                 interpret = "--interpret" in flags
                 extra = ["-DSWEEP_FLAGS"] if "flags" in program.features and not interpret else []
                 got = self.compile_and_run(directory, f"{identity}-{arm}", source,
                                            base + flags + extra, interpret)
+                if arm in WASM_ARMS and program.wasm() == "self":
+                    wasm[arm] = got
+                    continue
                 self.compare(record, identity, arm, ref, got, keep_objsize=True)
                 if extra and got[3] == "run":
                     raised[arm] = flags_line(got[1])
+            if len(wasm) == 2:
+                # Not comparable with the host's reference: the wasm arms only
+                # compare with each other, and neither may crash.
+                w0, w1 = wasm["W0"], wasm["W1"]
+                self.compare(record, identity, "W0", w0, w0, keep_objsize=True)
+                self.compare(record, identity, "W1", w0, w1, keep_objsize=True)
             record.setdefault("raised", {})[identity] = raised
             if len(set(raised.values())) > 1:
                 record["findings"].append({"identity": identity, "arm": "flags",
@@ -894,47 +2631,80 @@ class Runner:
                     record["findings"].append({"identity": identity, "arm": "emit-ir",
                                                "kind": "crash", "status": str(status),
                                                "stderr": stderr[-2000:]})
-        reference = references.get("gcc")
-        if reference and self.gcc:
-            compilers = []
-            if not program.features & GCC13_LACKS:
-                compilers.append(("gcc13", False))
-            if self.gcc14 and not program.features & GCC14_LACKS:
-                compilers.append(("gcc14", True))
-            for compiler, is14 in compilers:
-                for level in ("-O0", "-O2"):
-                    got = self.gcc_arm(directory, f"{compiler}{level}", source, program, level,
-                                       is14)
-                    self.compare(record, "gcc", f"{compiler}{level}",
-                                 (reference[0], reference[1], "", "run"), got,
-                                 keep_objsize=False, external=True)
-            # Unoptimized, GCC runs every comparison as written, as bcc's
-            # GCC identity does: `<` raises invalid for a NaN, `==` does not.
-            # GCC still folds a condition that a NaN constant decides
-            # (`(NaN >= b) && !(NaN != b)` is 0 at -O0, its comparison
-            # gone), where bcc keeps an observable environment's, so only
-            # programs whose NaNs all come from volatile objects compare.
-            native = record.get("raised", {}).get("gcc", {}).get("B0")
-            constant_nan = any("__builtin_nan" in line and "volatile" not in line
-                               for line in program.source.splitlines())
-            if native and not constant_nan and compilers and compilers[0][0] == "gcc13":
-                got = self.gcc_arm(directory, "gcc13-flags", source, program, "-O0", False,
-                                   ["-DSWEEP_FLAGS"])
-                if got[3] == "run" and flags_line(got[1]) != native:
-                    record["findings"].append({"identity": "gcc", "arm": "gcc13-O0-flags",
-                                               "kind": "flags", "status": str(got[0]),
-                                               "stdout": f"{flags_line(got[1])} vs B0 {native}",
-                                               "expected": "", "stderr": ""})
-        if not record["findings"]:
+        if program.round == 2 and len(references) == 2:
+            (gs, go), (cs, co) = references["gcc"], references["clang"]
+            if (str(gs), go) != (str(cs), co):
+                record["findings"].append({"identity": "both", "arm": "identity",
+                                           "kind": "identity", "status": f"{gs} vs {cs}",
+                                           "stdout": co[-400:], "expected": go[-400:],
+                                           "stderr": ""})
+        self.externals(record, directory, source, program, references)
+        if not record["findings"] and not record["skipped"]:
             source.unlink()
             directory.rmdir()
         return record
+
+    def externals(self, record, directory, source, program, references):
+        if not self.gcc:
+            return
+        compilers = program.external_compilers(self.gcc14, self.clang)
+        external, judged = {}, set()
+        for compiler in compilers:
+            identity = "clang" if compiler == "clang" and "clang" in references else "gcc"
+            reference = references.get(identity)
+            if not reference:
+                continue
+            judged.add(identity)
+            for level in ("-O0", "-O2"):
+                got = self.external_arm(directory, f"{compiler}{level}", source, program,
+                                        compiler, level)
+                self.compare(record, identity, f"{compiler}{level}",
+                             (reference[0], reference[1], "", "run"), got,
+                             keep_objsize=False, external=True)
+                if got[3] == "run":
+                    external[f"{compiler}{level}"] = (str(got[0]), checksum_lines(got[1], False))
+        # The interpreter is wrong where every reference compiler that ran
+        # agrees on an answer that the reference of no identity they were
+        # compared with gives (the identities may differ, as for _Float16).
+        answers = set(external.values())
+        mine = {(str(references[i][0]), checksum_lines(references[i][1], False)) for i in judged}
+        if len({k[:-3] for k in external}) >= 2 and len(answers) == 1 and mine \
+                and not answers & mine:
+            ref = references[sorted(judged)[0]]
+            record["findings"].append({"identity": "all", "arm": "ref", "kind": "ref-vs-externals",
+                                       "status": str(ref[0]), "stdout": ref[1][-400:],
+                                       "expected": str(answers), "stderr": ""})
+        if program.round != 1:
+            return
+        # Unoptimized, GCC runs every comparison as written, as bcc's
+        # GCC identity does: `<` raises invalid for a NaN, `==` does not.
+        # GCC still folds a condition that a NaN constant decides
+        # (`(NaN >= b) && !(NaN != b)` is 0 at -O0, its comparison
+        # gone), where bcc keeps an observable environment's, so only
+        # programs whose NaNs all come from volatile objects compare.
+        native = record.get("raised", {}).get("gcc", {}).get("B0")
+        constant_nan = any("__builtin_nan" in line and "volatile" not in line
+                           for line in program.source.splitlines())
+        if native and not constant_nan and compilers and compilers[0] == "gcc13":
+            got = self.external_arm(directory, "gcc13-flags", source, program, "gcc13", "-O0",
+                                    ["-DSWEEP_FLAGS"])
+            if got[3] == "run" and flags_line(got[1]) != native:
+                record["findings"].append({"identity": "gcc", "arm": "gcc13-O0-flags",
+                                           "kind": "flags", "status": str(got[0]),
+                                           "stdout": f"{flags_line(got[1])} vs B0 {native}",
+                                           "expected": "", "stderr": ""})
 
     def compare(self, record, identity, arm, ref, got, keep_objsize, external=False):
         status, stdout, stderr, stage = got
         record["arms"][f"{identity}-{arm}"] = [str(status), stdout[-200:]]
         if not external and crashed(status, stderr):
             kind = "crash"
+        elif stage == "compile" and not external and "does not support" in stderr:
+            # Refused by name, like the interpreter's unsupported features.
+            message = next(l for l in stderr.splitlines() if "does not support" in l)
+            record.setdefault("refusals", []).append({"identity": identity, "arm": arm,
+                                                      "message": message[-300:]})
+            return
         elif stage == "compile":
             kind = "external-compile" if external else "compile"
         elif (str(status), checksum_lines(stdout, keep_objsize)) != \
@@ -965,11 +2735,24 @@ def main():
                         help="also check that --emit=ir --opt=bcc succeeds")
     parser.add_argument("--save-ir", metavar="DIR",
                         help="with --emit-ir, write each program's optimized IR to DIR")
+    parser.add_argument("--shapes", choices=["r1", "r2"], default="r1",
+                        help="the first round's program shapes, or the second's")
+    parser.add_argument("--only", default="",
+                        help="with --shapes r2, a comma-separated subset of its sections")
+    parser.add_argument("--clang", default="",
+                        help="a Clang driver to compare with at -O0 and -O2 ('' to skip)")
+    parser.add_argument("--matrix-every", type=int, default=0, metavar="N",
+                        help="run every Nth program also at each LLVM level, with and "
+                             "without --opt=bcc")
+    parser.add_argument("--wasm", action="store_true",
+                        help="add the WebAssembly arms (W0, W1) under Node for the shapes "
+                             "that allow them")
     parser.add_argument("--print", type=int, metavar="SEED",
                         help="print the program of SEED and exit")
     args = parser.parse_args()
     if args.print is not None:
-        program = generate(args.print)
+        only = [o for o in args.only.split(",") if o] or None
+        program = generate(args.print, args.shapes, only)
         sys.stdout.write(program.source)
         print(f"/* features: {' '.join(sorted(program.features))}; "
               f"bcc options: {' '.join(program.bcc_options())} */")
@@ -984,21 +2767,31 @@ def main():
     output.mkdir(parents=True, exist_ok=True)
     if args.save_ir:
         Path(args.save_ir).mkdir(parents=True, exist_ok=True)
+    only = [o for o in args.only.split(",") if o] or None
+    if only and set(only) - set(ShapeGenerator.SECTIONS):
+        parser.error(f"unknown sections {sorted(set(only) - set(ShapeGenerator.SECTIONS))}")
+    wasm_runner = str(Path(__file__).resolve().parent / "wasm" / "run.mjs") if args.wasm else None
     runner = Runner(os.path.abspath(args.bcc), output, arms, args.gcc, args.gcc14, args.passes,
-                    args.emit_ir, args.save_ir)
+                    args.emit_ir, args.save_ir, args.shapes, args.clang, args.matrix_every,
+                    wasm_runner, only)
     counts = Counter()
     seeds = range(args.seed, args.seed + args.count)
     with open(output / "results.jsonl", "a") as log, ThreadPoolExecutor(args.jobs) as pool:
         for record in pool.map(runner.one, seeds):
             counts["programs"] += 1
+            if counts["programs"] % 50 == 0:
+                # A chunk stopped early still says how far it got.
+                print(f"progress {counts['programs']} through seed {record['seed']}", flush=True)
             counts["skipped"] += len(record["skipped"])
+            for refusal in record.get("refusals", []):
+                counts[f"refused {refusal['identity']}"] += 1
             for arm in record["arms"]:
                 counts["arm " + arm] += 1
             for finding in record["findings"]:
                 counts[f"finding {finding['kind']}"] += 1
                 print(f"seed {record['seed']}: {finding['identity']} {finding['arm']} "
                       f"{finding['kind']} (status {finding['status']})", flush=True)
-            if record["findings"] or record["skipped"]:
+            if record["findings"] or record["skipped"] or record.get("refusals"):
                 log.write(json.dumps(record) + "\n")
                 log.flush()
     for key in sorted(counts):

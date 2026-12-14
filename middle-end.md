@@ -3790,7 +3790,9 @@ result; the other transcendental functions are accurate to about an ulp,
 not correctly rounded; `nan`, `nanl`, `strtod` and `strtold` keep NaN
 payloads, and `nextafter` and `nextafterl` set `ERANGE`, as glibc),
 `<time.h>`, and compiler-rt's `i128` and binary128 routines (the
-floating-to-integer conversions with compiler-rt's exact saturation rules).
+floating-to-integer conversions with compiler-rt's exact saturation rules)
+and its complex multiplication and division (`__mulsc3` to `__divtc3`, with
+Annex G's recovery of infinities).
 Allocation sizes that would wrap fail with `ENOMEM`, and the heap never
 takes memory's last page, whose end would wrap to 0. Files cannot be
 opened.

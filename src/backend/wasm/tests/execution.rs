@@ -668,6 +668,61 @@ int main(void) {
     }
 }
 
+/// A compare-exchange of an atomic structure of a lock-free size (1, 2, 4
+/// or 8 bytes, which Clang inlines on wasm32) compares and copies the bytes:
+/// it was refused by name with every other compare-exchange of an
+/// aggregate. A 12-byte structure, which Clang leaves to libatomic, is
+/// still refused.
+#[test]
+fn atomic_structures_of_lock_free_sizes_compare_and_exchange() {
+    if !node_available() {
+        eprintln!("note: node is not on the path; skipping the WebAssembly atomics test");
+        return;
+    }
+    let source = r"
+#include <stdatomic.h>
+struct B1 { char a; };
+struct B2 { char a, b; };
+struct B4 { short a; char b, c; };
+struct B8 { int a; short b; char c, d; };
+#define CHECK(T, code, ...) do { \
+    struct T init = { __VA_ARGS__ }, expected = init, desired = init, other = init; \
+    _Atomic struct T object = init; \
+    desired.a = 9; other.a = 7; \
+    if (!atomic_compare_exchange_strong(&object, &expected, desired)) return code; \
+    if (atomic_load(&object).a != 9 || expected.a != init.a) return code + 1; \
+    if (atomic_compare_exchange_strong(&object, &other, init)) return code + 2; \
+    if (other.a != 9 || atomic_load(&object).a != 9) return code + 3; \
+    while (!atomic_compare_exchange_weak(&object, &other, init)) {} \
+    if (atomic_load(&object).a != init.a) return code + 4; \
+} while (0)
+int main(void) {
+    CHECK(B1, 10, 1);
+    CHECK(B2, 20, 1, 2);
+    CHECK(B4, 30, 1, 2, 3);
+    CHECK(B8, 40, 1, 2, 3, 4);
+    struct B8 seen = { 5, 6, 7, 8 }, value = { 1, 1, 1, 1 };
+    struct B8 storage = seen;
+    if (!__atomic_compare_exchange(&storage, &seen, &value, 0, 5, 5) || storage.d != 1) return 50;
+    return 0;
+}";
+    for optimize in [false, true] {
+        let bytes = compile(source, Target::Wasm32Wasi, optimize).unwrap();
+        let run = run("atomic-structures", &bytes);
+        assert_eq!(run.status, 0, "optimize {optimize}: {}", run.stderr);
+    }
+    let wide = r"
+#include <stdatomic.h>
+struct B12 { int a, b, c; };
+int main(void) {
+    struct B12 init = { 1, 2, 3 }, expected = init;
+    _Atomic struct B12 object = init;
+    return !atomic_compare_exchange_strong(&object, &expected, init);
+}";
+    let error = compile(wide, Target::Wasm32Wasi, false).unwrap_err();
+    assert!(error.contains("without a lock-free size"), "{error}");
+}
+
 /// `-fno-jump-tables` leaves a dense `switch` to the comparison chain, as
 /// the pinned Clang's WebAssembly code generator does, for `i32` and `i64`
 /// scrutinees alike, and the program computes what it does through

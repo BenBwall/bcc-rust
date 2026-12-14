@@ -90,6 +90,88 @@ class GeneratorTests(unittest.TestCase):
             self.assertGreater(ran, 5)
 
 
+class RoundTwoTests(unittest.TestCase):
+    """The second round's shapes (`--shapes r2`)."""
+
+    SEEDS = range(1, 151)
+
+    def test_a_seed_always_gives_the_same_program(self):
+        for seed in (1, 17, 4242):
+            first, second = harness.generate(seed, "r2"), harness.generate(seed, "r2")
+            self.assertEqual(first.source, second.source)
+            self.assertEqual(first.options, second.options)
+
+    def test_every_section_occurs(self):
+        features = set()
+        for seed in self.SEEDS:
+            features |= harness.generate(seed, "r2").features
+        for feature in ("aggregate", "union", "bitfield", "initializer", "complex", "bitint",
+                        "int128", "decimal", "vector", "atomic", "setjmp", "goto", "recursion",
+                        "misc", "x87", "c23", "memory", "loops"):
+            self.assertIn(feature, features)
+
+    def test_only_restricts_the_sections(self):
+        for seed in range(1, 20):
+            program = harness.generate(seed, "r2", ["vector"])
+            self.assertIn("vector", program.features)
+            self.assertNotIn("aggregate", program.features)
+
+    def test_compilers_and_identities_follow_the_features(self):
+        for seed in self.SEEDS:
+            program = harness.generate(seed, "r2")
+            compilers = program.external_compilers("gcc-14", "clang")
+            self.assertEqual("clang" in program.identities(), "decimal" not in program.features)
+            self.assertEqual("clang" in compilers, "decimal" not in program.features)
+            self.assertEqual("gcc13" in compilers, "bitint" not in program.features)
+            self.assertEqual("-std=gnu23" in program.bcc_options(), "c23" in program.features)
+            if program.features & harness.R2_WASM_LACKS:
+                self.assertIsNone(program.wasm())
+
+    def test_usual_arithmetic_conversions(self):
+        bitint = harness.bitint
+        self.assertEqual(harness.promote(harness.UCHAR), harness.INT)
+        self.assertEqual(harness.promote(bitint(8, False)), bitint(8, False))
+        self.assertEqual(harness.common(harness.INT, harness.UINT), harness.UINT)
+        self.assertEqual(harness.common(harness.LLONG, harness.UINT), harness.LLONG)
+        # A standard type outranks a _BitInt of its width (C23 6.3.1.1).
+        self.assertEqual(harness.common(bitint(32, True), harness.UINT), harness.UINT)
+        self.assertEqual(harness.common(bitint(32, False), harness.INT), harness.UINT)
+        self.assertEqual(harness.common(bitint(40, True), harness.UINT), bitint(40, True))
+        self.assertEqual(harness.c_div(-7, 2), -3)
+        self.assertEqual(bitint(5, True).wrap(17), -15)
+
+    def test_hex_float_constants_are_exact(self):
+        from fractions import Fraction
+        for value in (Fraction(3, 8), Fraction(-1029, 4), Fraction(1 << 70), Fraction(0)):
+            text = harness.ShapeGenerator.hex_float(value, "")
+            self.assertEqual(Fraction(float.fromhex(text)), value, text)
+
+    def run_sanitized(self, compiler, seeds):
+        ran = 0
+        with tempfile.TemporaryDirectory() as directory:
+            for seed in seeds:
+                program = harness.generate(seed, "r2")
+                if program.features & {"decimal"}:
+                    continue
+                source = Path(directory) / f"p{seed}.c"
+                source.write_text(program.source)
+                exe = Path(directory) / f"p{seed}"
+                build = subprocess.run(
+                    [compiler, "-w", "-fsanitize=undefined", "-fno-sanitize-recover=all",
+                     str(source), "-o", str(exe), "-latomic"] + program.bcc_options(),
+                    capture_output=True, text=True)
+                self.assertEqual(build.returncode, 0, f"seed {seed}: {build.stderr[-2000:]}")
+                result = subprocess.run([str(exe)], capture_output=True, text=True, timeout=60)
+                self.assertEqual(result.stderr, "", f"seed {seed}")
+                self.assertRegex(result.stdout, r"^checksum [0-9a-f]+\n", f"seed {seed}")
+                ran += 1
+        self.assertGreater(ran, 5)
+
+    @unittest.skipUnless(shutil.which("clang"), "needs a host clang")
+    def test_programs_run_clean_under_the_undefined_behaviour_sanitizer(self):
+        self.run_sanitized("clang", range(1, 25))
+
+
 class ComparisonTests(unittest.TestCase):
     def setUp(self):
         self.runner = harness.Runner("bcc", ".", [], None, None, [], False)
