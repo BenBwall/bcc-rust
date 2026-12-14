@@ -2646,12 +2646,13 @@ class Runner:
         if not self.gcc:
             return
         compilers = program.external_compilers(self.gcc14, self.clang)
-        external = {}
+        external, judged = {}, set()
         for compiler in compilers:
             identity = "clang" if compiler == "clang" and "clang" in references else "gcc"
             reference = references.get(identity)
             if not reference:
                 continue
+            judged.add(identity)
             for level in ("-O0", "-O2"):
                 got = self.external_arm(directory, f"{compiler}{level}", source, program,
                                         compiler, level)
@@ -2661,11 +2662,13 @@ class Runner:
                 if got[3] == "run":
                     external[f"{compiler}{level}"] = (str(got[0]), checksum_lines(got[1], False))
         # The interpreter is wrong where every reference compiler that ran
-        # agrees on an answer it does not give.
+        # agrees on an answer that the reference of no identity they were
+        # compared with gives (the identities may differ, as for _Float16).
         answers = set(external.values())
-        ref = references.get("clang") or references.get("gcc")
-        if len({k[:-3] for k in external}) >= 2 and len(answers) == 1 and ref and \
-                answers != {(str(ref[0]), checksum_lines(ref[1], False))}:
+        mine = {(str(references[i][0]), checksum_lines(references[i][1], False)) for i in judged}
+        if len({k[:-3] for k in external}) >= 2 and len(answers) == 1 and mine \
+                and not answers & mine:
+            ref = references[sorted(judged)[0]]
             record["findings"].append({"identity": "all", "arm": "ref", "kind": "ref-vs-externals",
                                        "status": str(ref[0]), "stdout": ref[1][-400:],
                                        "expected": str(answers), "stderr": ""})
