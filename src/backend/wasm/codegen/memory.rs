@@ -334,9 +334,75 @@ impl Codegen<'_, '_, '_, '_, '_> {
                     self.emit(Instr::MemoryCopy);
                 }
             },
-            | AtomicOp::CompareExchangeBytes =>
-                self.refuse("an atomic compare-exchange of an object without a lock-free size"),
+            | AtomicOp::CompareExchangeBytes => self.compare_exchange_bytes(align, args, result),
             | _ => self.read_modify_write(op_kind, ty, align, args, result),
+        }
+    }
+
+    /// `compare_exchange_bytes` of an object of a lock-free size (1, 2, 4 or
+    /// 8 bytes: the sizes to which Clang rounds an atomic structure on
+    /// wasm32 and whose exchanges it inlines), on one thread: the object
+    /// and the expected buffer compare as integers of that size; if equal,
+    /// the desired bytes are stored in the object, and otherwise the
+    /// object's bytes in the expected buffer. The result is whether they
+    /// were equal. Other sizes, which Clang leaves to libatomic, stay
+    /// refused.
+    /// C11: §7.17.7.4 paragraph 2, p. 283; PDF p. 301 (the generic
+    /// compare-exchange compares and copies the object representation).
+    fn compare_exchange_bytes(&mut self, align: Align, args: &[Value], result: Option<Value>) {
+        let &[object, expected, desired, size] = args else {
+            unreachable!("compare_exchange_bytes takes four operands")
+        };
+        let ty = match self.constant(size) {
+            | Some(1) => Type::I8,
+            | Some(2) => Type::I16,
+            | Some(4) => Type::I32,
+            | Some(8) => Type::I64,
+            | _ => {
+                self.refuse("an atomic compare-exchange of an object without a lock-free size");
+                return;
+            },
+        };
+        let (load, natural) = load_opcode(ty);
+        let (store, _) = store_opcode(ty);
+        let repr = self.repr(ty);
+        let value_type = if repr == Repr::I64 {
+            ValType::I64
+        } else {
+            ValType::I32
+        };
+        // The buffers' alignment is unknown; wasm accesses need none.
+        let mut bases = [0; 3];
+        let mut offsets = [0; 3];
+        for (index, address) in [object, expected, desired].into_iter().enumerate() {
+            offsets[index] = self.address(address);
+            bases[index] = self.temp(ValType::I32, index);
+            self.emit(Instr::LocalSet(bases[index]));
+        }
+        let [object, expected, desired] = bases;
+        let [object_at, expected_at, desired_at] = offsets;
+        let old = self.temp(value_type, if value_type == ValType::I32 { 3 } else { 0 });
+        self.emit(Instr::LocalGet(object));
+        self.memory(load, align, natural, object_at);
+        self.emit(Instr::LocalTee(old));
+        self.emit(Instr::LocalGet(expected));
+        self.memory(load, Align::BYTE, natural, expected_at);
+        self.num(eq_opcode(repr));
+        let equal = self.temp(ValType::I32, 4);
+        self.emit(Instr::LocalTee(equal));
+        self.emit(Instr::If);
+        self.emit(Instr::LocalGet(object));
+        self.emit(Instr::LocalGet(desired));
+        self.memory(load, Align::BYTE, natural, desired_at);
+        self.memory(store, align, natural, object_at);
+        self.emit(Instr::Else);
+        self.emit(Instr::LocalGet(expected));
+        self.emit(Instr::LocalGet(old));
+        self.memory(store, Align::BYTE, natural, expected_at);
+        self.emit(Instr::End);
+        if let Some(result) = result {
+            self.emit(Instr::LocalGet(equal));
+            self.set(result);
         }
     }
 

@@ -27,7 +27,8 @@
 //! Refused with a diagnostic: `setjmp`/`longjmp` and other functions that
 //! return twice (they need the exception-handling proposal), inline and
 //! file-scope assembly, `__builtin_return_address`, the x87 format, and an
-//! atomic compare-exchange of an object without a lock-free size.
+//! atomic compare-exchange of an object without a lock-free size (1, 2, 4
+//! or 8 bytes).
 //!
 //! Read [`compile`], then `link.rs`, `codegen.rs` and `stackify.rs`.
 //!
