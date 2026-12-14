@@ -2609,8 +2609,12 @@ a permission nothing uses; LLVM's own passes see no type tags under either.
 (`-fident`, which asks for one, is refused). `-fasynchronous-unwind-tables`
 asks for call-frame information exact at every instruction, which both x86
 back ends write (the native one around each epilogue too, LLVM because no
-definition is `nounwind`), and `-fno-asynchronous-unwind-tables` withdraws
-that requirement. The neighbours that change code are implemented rather
+definition is `nounwind`). `-fno-asynchronous-unwind-tables` is refused by
+name unless a later `-fasynchronous-unwind-tables` takes it back ("bcc
+always writes unwind tables"): GCC and Clang leave a C function's
+`.eh_frame` out under it (Clang marks the functions `nounwind` and drops
+`uwtable`), which builds pass it for, while bcc writes the section on both
+back ends. The driver personalities keep treating it as they did. The neighbours that change code are implemented rather
 than ignored: `-fno-strict-overflow` is `-fwrapv` plus `-fwrapv-pointer`
 (no `nsw` on signed arithmetic, no `inbounds` on pointer arithmetic), as
 GCC documents it; `-fno-delete-null-pointer-checks` marks every LLVM

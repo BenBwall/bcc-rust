@@ -816,6 +816,36 @@ impl Cli {
         failed
     }
 
+    /// Refuses `-fno-asynchronous-unwind-tables` by name when no later
+    /// `-fasynchronous-unwind-tables` takes it back. GCC and Clang leave a
+    /// C function's `.eh_frame` out under it (Clang marks the functions
+    /// `nounwind` and drops `uwtable`), which builds rely on for size or for
+    /// linker scripts that place no such section, while both of bcc's back
+    /// ends always write call-frame information, so accepting it would not
+    /// do what it asks. GCC manual, "Code Gen Options". Returns whether it
+    /// refused it.
+    pub(super) fn report_omitted_unwind_tables(&self) -> bool {
+        use super::driver::{
+            Severity,
+            report,
+        };
+        let omitted = self.last_of(
+            "-fno-asynchronous-unwind-tables",
+            "-fasynchronous-unwind-tables",
+        );
+        if omitted {
+            report(
+                self,
+                Severity::Error,
+                format_args!(
+                    "'-fno-asynchronous-unwind-tables' is not supported: bcc always writes unwind \
+                     tables (`.eh_frame` on ELF targets), which the option asks to leave out"
+                ),
+            );
+        }
+        omitted
+    }
+
     /// Reports the bit-field signedness options under any identity but
     /// GCC's, which alone applies them
     /// ([`crate::configuration::CompilerConfiguration::unsigned_bit_fields`]),
@@ -1067,8 +1097,12 @@ impl Cli {
 pub(super) fn implements_language_option(text: &str) -> bool {
     text.starts_with("-ftls-model=")
         || text.starts_with("-fdiagnostics-format=")
-        || LanguageFlag::parse(text)
-            .is_some_and(|flag| !matches!(flag, LanguageFlag::UnknownWarning))
+        || LanguageFlag::parse(text).is_some_and(|flag| {
+            !matches!(
+                flag,
+                LanguageFlag::UnknownWarning | LanguageFlag::NoUnwindTables
+            )
+        })
 }
 
 /// Whether `text` asks for a run-time check [`Cli::code_options`] gives Linux
@@ -1331,9 +1365,15 @@ enum LanguageFlag {
     /// nothing: `-f[no-]strict-aliasing` (bcc makes no type-based aliasing
     /// assumption and its LLVM IR carries no TBAA metadata, so it never uses
     /// the permission `-fstrict-aliasing` grants), `-fno-ident` (bcc writes
-    /// no `.ident` directive) and `-f[no-]asynchronous-unwind-tables` (both
+    /// no `.ident` directive) and `-fasynchronous-unwind-tables` (both
     /// back ends describe every frame exactly at each instruction).
     NoEffect,
+    /// `-fno-asynchronous-unwind-tables`, which asks to leave the unwind
+    /// tables out and which bcc's own command line refuses where it is the
+    /// last of the pair ([`Cli::report_omitted_unwind_tables`]). It is not
+    /// an option bcc implements, so the personalities keep their own
+    /// treatment of it.
+    NoUnwindTables,
 }
 
 /// An option that gives up or restores several [`RelaxedFloatingPoint`]
@@ -1543,8 +1583,8 @@ impl LanguageFlag {
             | "-fstrict-aliasing"
             | "-fno-strict-aliasing"
             | "-fno-ident"
-            | "-fasynchronous-unwind-tables"
-            | "-fno-asynchronous-unwind-tables" => return Some(Self::NoEffect),
+            | "-fasynchronous-unwind-tables" => return Some(Self::NoEffect),
+            | "-fno-asynchronous-unwind-tables" => return Some(Self::NoUnwindTables),
             | _ if crate::target::is_feature_option(text)
                 || text == crate::target::UNKNOWN_VECTOR_ABI
                 || text.starts_with(crate::target::LENT_FEATURES) =>
@@ -1697,6 +1737,7 @@ impl LanguageFlag {
             | Self::Code
             | Self::Presentation
             | Self::NoEffect
+            | Self::NoUnwindTables
             | Self::Builtins => configuration,
             // GCC's and Clang's `-Wall` hold `-Wimplicit` and
             // `-Wreturn-mismatch`, each in its own way.

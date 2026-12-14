@@ -16623,29 +16623,28 @@ warn.c:34: warning: cast between pointer and integer of different size
     }
 
     /// `-f[no-]strict-aliasing`, `-fno-ident` and
-    /// `-f[no-]asynchronous-unwind-tables` ask for what bcc's output already
-    /// is, so bcc's own command line takes them under both identities, on
-    /// every target, and the module is the one it compiles without them: in
+    /// `-fasynchronous-unwind-tables` ask for what bcc's output already is,
+    /// so bcc's own command line takes them under both identities, on every
+    /// target, and the module is the one it compiles without them: in
     /// particular, no TBAA metadata under `-fstrict-aliasing`, even with
     /// LLVM's optimizer. `-fident` asks for a `.ident` directive bcc does
-    /// not write, so it stays refused; the personalities pass the options
-    /// on or ignore them.
+    /// not write, and `-fno-asynchronous-unwind-tables` for no `.eh_frame`,
+    /// which bcc always writes, so both stay refused, the second by name
+    /// unless a later `-fasynchronous-unwind-tables` takes it back. The
+    /// personalities pass the options on or ignore them, as before.
     #[test]
     fn options_bcc_already_obeys_change_nothing() {
         let directory = Directory::new();
         directory.write(
             "a.c",
-            "struct s { int i; float f; };
-int f(int *p, float *q) { *p = 1; *q = 2.0f; return              *p; }
-int g(struct s *s, int *p) { s->i = 3; *p = 4; return s->i; }
-",
+            "struct s { int i; float f; };\nint f(int *p, float *q) { *p = 1; *q = 2.0f; return \
+             *p; }\nint g(struct s *s, int *p) { s->i = 3; *p = 4; return s->i; }\n",
         );
         let options = [
             "-fstrict-aliasing",
             "-fno-strict-aliasing",
             "-fno-ident",
             "-fasynchronous-unwind-tables",
-            "-fno-asynchronous-unwind-tables",
         ];
         for target in [
             "x86_64-unknown-linux-gnu",
@@ -16662,33 +16661,75 @@ int g(struct s *s, int *p) { s->i = 3; *p = 4; return s->i; }
             let target = format!("--target={target}");
             for identity in ["--compiler-identity=clang", "--compiler-identity=gcc"] {
                 for emit in emits {
-                    let module = |option: Option<&str>| {
+                    let module = |extra: &[&str]| {
                         let mut args = vec![target.as_str(), identity, emit, "-O2"];
-                        args.extend(option);
+                        args.extend(extra);
                         args.push("a.c");
                         let output = directory.bcc("", &args);
                         succeeds(&output);
-                        assert_eq!(stderr(&output), "", "{target} {identity} {option:?}");
+                        assert_eq!(stderr(&output), "", "{target} {identity} {extra:?}");
                         stdout(&output)
                     };
-                    let plain = module(None);
+                    let plain = module(&[]);
                     assert!(!plain.contains("tbaa"), "{target} {identity}: {plain}");
                     for option in options {
                         assert_eq!(
-                            module(Some(option)),
+                            module(&[option]),
                             plain,
                             "{target} {identity} {emit} {option}"
                         );
                     }
+                    assert_eq!(
+                        module(&[
+                            "-fno-asynchronous-unwind-tables",
+                            "-fasynchronous-unwind-tables"
+                        ]),
+                        plain,
+                        "{target} {identity} {emit}"
+                    );
                 }
+                let output = directory.bcc(
+                    "",
+                    &[
+                        target.as_str(),
+                        identity,
+                        "--emit=ir",
+                        "-fasynchronous-unwind-tables",
+                        "-fno-asynchronous-unwind-tables",
+                        "a.c",
+                    ],
+                );
+                assert!(!output.status.success(), "{target} {identity}");
+                assert!(
+                    stderr(&output).contains(
+                        "error: '-fno-asynchronous-unwind-tables' is not supported: bcc always \
+                         writes unwind tables"
+                    ),
+                    "{target} {identity}: {}",
+                    stderr(&output)
+                );
             }
             let output = directory.bcc("", &[target.as_str(), "--emit=ir", "-fident", "a.c"]);
             assert!(!output.status.success(), "{target}: -fident");
         }
+        let personalities = [
+            "-fstrict-aliasing",
+            "-fno-strict-aliasing",
+            "-fno-ident",
+            "-fasynchronous-unwind-tables",
+            "-fno-asynchronous-unwind-tables",
+        ];
         for (mode, options) in [
-            ("--gcc-mode", &options[..]),
-            ("--clang-mode", &options[..]),
-            ("--tcc-mode", &["-fno-strict-aliasing"][..]),
+            ("--gcc-mode", &personalities[..]),
+            ("--clang-mode", &personalities[..]),
+            (
+                "--tcc-mode",
+                &[
+                    "-fno-strict-aliasing",
+                    "-fasynchronous-unwind-tables",
+                    "-fno-asynchronous-unwind-tables",
+                ][..],
+            ),
             (
                 "--clang-cl-mode",
                 &["-fstrict-aliasing", "-fno-strict-aliasing"][..],
