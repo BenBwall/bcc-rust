@@ -1275,6 +1275,13 @@ enum LanguageFlag {
     Code,
     /// An option [`Cli::diagnostic_presentation`] reads.
     Presentation,
+    /// An option whose contract bcc's output meets as it is, so it changes
+    /// nothing: `-f[no-]strict-aliasing` (bcc makes no type-based aliasing
+    /// assumption and its LLVM IR carries no TBAA metadata, so it never uses
+    /// the permission `-fstrict-aliasing` grants), `-fno-ident` (bcc writes
+    /// no `.ident` directive) and `-f[no-]asynchronous-unwind-tables` (both
+    /// back ends describe every frame exactly at each instruction).
+    NoEffect,
 }
 
 /// An option that gives up or restores several [`RelaxedFloatingPoint`]
@@ -1481,6 +1488,11 @@ impl LanguageFlag {
             | "-fomit-frame-pointer" => return Some(Self::Code),
             | _ if is_hardening_option(text) => return Some(Self::Code),
             | _ if is_diagnostic_presentation(text) => return Some(Self::Presentation),
+            | "-fstrict-aliasing"
+            | "-fno-strict-aliasing"
+            | "-fno-ident"
+            | "-fasynchronous-unwind-tables"
+            | "-fno-asynchronous-unwind-tables" => return Some(Self::NoEffect),
             | _ if crate::target::is_feature_option(text)
                 || text == crate::target::UNKNOWN_VECTOR_ABI
                 || text.starts_with(crate::target::LENT_FEATURES) =>
@@ -1628,6 +1640,7 @@ impl LanguageFlag {
             | Self::Relocation
             | Self::Code
             | Self::Presentation
+            | Self::NoEffect
             | Self::Builtins => configuration,
             // GCC's and Clang's `-Wall` hold `-Wimplicit` and
             // `-Wreturn-mismatch`, each in its own way.

@@ -2588,6 +2588,26 @@ rejects the position-independent ones, as Clang does. As with Clang,
 `-shared` does not imply `-fPIC`: linking executable code into a shared
 library is left to the linker to reject.
 
+Some options ask for what bcc's output already is, and the command line
+takes them, under either identity and on every target, without changing
+the module. bcc makes no type-based aliasing assumption: lowering emits no
+access tags ("Memory facts"), the optimizer attempts no type-based aliasing
+("The optimizer"), and the LLVM back end attaches no `!tbaa` metadata, so
+`-fno-strict-aliasing` describes it exactly and `-fstrict-aliasing` grants
+a permission nothing uses; LLVM's own passes see no type tags under either.
+`-fno-ident` asks for no `.ident` directive, which bcc never writes
+(`-fident`, which asks for one, is refused). `-fasynchronous-unwind-tables`
+asks for call-frame information exact at every instruction, which both x86
+back ends write (the native one around each epilogue too, LLVM because no
+definition is `nounwind`), and `-fno-asynchronous-unwind-tables` withdraws
+that requirement. The neighbours that change code are implemented rather
+than ignored: `-fno-strict-overflow` is `-fwrapv` plus `-fwrapv-pointer`
+(no `nsw` on signed arithmetic, no `inbounds` on pointer arithmetic), as
+GCC documents it; `-fno-delete-null-pointer-checks` marks every LLVM
+function `null_pointer_is_valid` (bcc's own optimizer derives nothing from
+a dereference about a pointer's nullness); and `-f[no-]common` decides
+whether a tentative definition becomes a common symbol.
+
 `-fshort-wchar` makes `wchar_t` `unsigned short` (`Configuration::layout`,
 which every phase reads `wchar_t` from), with UTF-16 wide literals as on the
 Windows targets and the predefined `__WCHAR_*__` macros GCC 14 and Clang 23

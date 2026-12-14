@@ -16622,6 +16622,83 @@ warn.c:34: warning: cast between pointer and integer of different size
         }
     }
 
+    /// `-f[no-]strict-aliasing`, `-fno-ident` and
+    /// `-f[no-]asynchronous-unwind-tables` ask for what bcc's output already
+    /// is, so bcc's own command line takes them under both identities, on
+    /// every target, and the module is the one it compiles without them: in
+    /// particular, no TBAA metadata under `-fstrict-aliasing`, even with
+    /// LLVM's optimizer. `-fident` asks for a `.ident` directive bcc does
+    /// not write, so it stays refused; the personalities pass the options
+    /// on or ignore them.
+    #[test]
+    fn options_bcc_already_obeys_change_nothing() {
+        let directory = Directory::new();
+        directory.write(
+            "a.c",
+            "struct s { int i; float f; };
+int f(int *p, float *q) { *p = 1; *q = 2.0f; return              *p; }
+int g(struct s *s, int *p) { s->i = 3; *p = 4; return s->i; }
+",
+        );
+        let options = [
+            "-fstrict-aliasing",
+            "-fno-strict-aliasing",
+            "-fno-ident",
+            "-fasynchronous-unwind-tables",
+            "-fno-asynchronous-unwind-tables",
+        ];
+        for target in [
+            "x86_64-unknown-linux-gnu",
+            "x86_64-pc-windows-msvc",
+            "x86_64-w64-windows-gnu",
+            "wasm32-unknown-unknown",
+        ] {
+            // The WebAssembly back end writes the module itself.
+            let emits = if target.starts_with("wasm") {
+                ["--emit=wat", "--emit=ir"]
+            } else {
+                ["--emit=llvm", "--emit=ir"]
+            };
+            let target = format!("--target={target}");
+            for identity in ["--compiler-identity=clang", "--compiler-identity=gcc"] {
+                for emit in emits {
+                    let module = |option: Option<&str>| {
+                        let mut args = vec![target.as_str(), identity, emit, "-O2"];
+                        args.extend(option);
+                        args.push("a.c");
+                        let output = directory.bcc("", &args);
+                        succeeds(&output);
+                        assert_eq!(stderr(&output), "", "{target} {identity} {option:?}");
+                        stdout(&output)
+                    };
+                    let plain = module(None);
+                    assert!(!plain.contains("tbaa"), "{target} {identity}: {plain}");
+                    for option in options {
+                        assert_eq!(
+                            module(Some(option)),
+                            plain,
+                            "{target} {identity} {emit} {option}"
+                        );
+                    }
+                }
+            }
+            let output = directory.bcc("", &[target.as_str(), "--emit=ir", "-fident", "a.c"]);
+            assert!(!output.status.success(), "{target}: -fident");
+        }
+        for (mode, options) in [
+            ("--gcc-mode", &options[..]),
+            ("--clang-mode", &options[..]),
+            ("--tcc-mode", &["-fno-strict-aliasing"][..]),
+            ("--clang-cl-mode", &["-fstrict-aliasing", "-fno-strict-aliasing"][..]),
+        ] {
+            for option in options {
+                let output = directory.bcc(mode, &["-c", option, "a.c"]);
+                succeeds(&output);
+                assert_eq!(stderr(&output), "", "{mode} {option}");
+            }
+        }
+    }
+
     /// The memory accesses `function` makes through a pointer, in AT&T syntax,
     /// as `l` or `s` and a width: not those of its own frame.
     fn memory_accesses(assembly: &str, function: &str) -> Vec<String> {
