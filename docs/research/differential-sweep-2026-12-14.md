@@ -12,10 +12,20 @@ scratch directory. Host: Linux 6.8.0 x86-64, glibc 2.43, 8 CPUs shared
 with other agents' builds and sweeps; the references are the host `gcc`
 13.3.0, GCC 14.2's `cc1` (assembled and linked by the host `gcc`) and the
 pinned Clang 23.1.5 (`toolchains/llvm-23.1.5`, the version bcc's default
-identity imitates), each at `-O0` and `-O2`, and Node 26's WASI for the
-WebAssembly back end.
+identity imitates; the host's own Clang is 18.1), each at `-O0` and
+`-O2`, and Node 26's WASI for the WebAssembly back end.
 
-RESULTS_SUMMARY
+**One miscompile found and fixed** (constant folding of a comparison,
+division or remainder whose operands' common type is a `_BitInt` narrower
+than `int`, under both identities and on every arm), **two WebAssembly
+back-end gaps fixed** (complex `*` and `/` did not link; a
+compare-exchange of a small atomic structure was refused), one diagnostic
+wording issue and two differences from GCC recorded, and **no panic,
+internal error, verifier failure or LLVM abort, and no disagreement
+between bcc's own arms** in 31,600 generated programs of the new shapes
+and 5,000 of the first round's. The other differences are GCC's (a
+`va_arg` crash at `-O2`, a signaling `!=` under `-fsignaling-nans`, and
+the first round's GCC 14 miscompile) or the generator's own.
 
 ## The generator
 
@@ -31,8 +41,8 @@ type, a zero divisor `d` into `d | 1`, and a shift count is always in
 range; floating and complex values are small dyadic rationals that each
 step keeps exact. Floating results are mixed in as their bits (`memcpy`
 to integers; the 80-bit `long double` without its padding), never through
-`printf`. 400 seeds of the final generator also ran clean under Clang's
-`-fsanitize=undefined,float-cast-overflow`, and the unit test repeats
+`printf`. 400 seeds, and 120 of the memory and loop shapes, also ran clean
+under Clang's `-fsanitize=undefined,float-cast-overflow`, and the unit test repeats
 that for 24 seeds when a host Clang exists.
 
 | Section | What it exercises |
@@ -84,6 +94,50 @@ agrees on an answer the interpreter does not give, that is a finding of
 its own (`ref-vs-externals`).
 
 ## Findings
+
+### Fixed: narrow `_BitInt` constants compared and divided as `int`
+
+The integer constant arithmetic promotes an operand narrower than `int`
+to `int`, and a bit-precise type is not promoted (C23 §6.3.1.1p2). That
+was harmless for `+`, `-` and `*`, whose results are converted to the
+type afterwards, but a comparison, division or remainder whose operands'
+common type is a bit-precise type narrower than `int` folded on the
+unconverted values:
+
+```c
+/* bcc (both identities, every arm): "1 0 156 0"; Clang 23 and GCC 14:
+   "0 1 0 1", and bcc's own code for the same comparison on variables
+   gives 0. -1 converts to 2^31 - 1 or 255 first. */
+int printf (const char *, ...);
+int main (void)
+{
+  printf ("%d %d %d %d\n", (unsigned _BitInt(31)) 5 >= (_BitInt(31)) -1,
+          (unsigned _BitInt(8)) 5 < (_BitInt(8)) -1,
+          (unsigned _BitInt(8)) 200 / (_BitInt(8)) -2,
+          (unsigned _BitInt(8)) -1 == (_BitInt(8)) -1);
+  return 0;
+}
+```
+
+Seed 120377 (run L) found it: under the GCC identity only (the program
+used decimal floating types), GCC 14 at `-O0` and `-O2` agreed with each
+other and not with bcc, in `x2 ^= (x2 ^ (x0 ? x3 : ((unsigned
+_BitInt(31)) 1026693086uwb >= (_BitInt(31)) (-15wb - 1))))`. Every bcc
+arm printed the folded value, so only the reference compilers could see
+it. The fold dates from `_BitInt` support (`a5d2f2d61`, 2026-10-28;
+identified from history, not by building it). Fixed in `32badf731`:
+where both operands are bit-precise and their common type is narrower
+than `int`, expression typing and the integer constant evaluator convert
+them to it and hold them at 32 bits with its signedness before folding.
+Tests:
+`semantic_analysis::tests::bit_int_types::narrow_operands_convert_to_their_common_type`
+(static assertions under both identities on x86-64, Win64 and wasm32)
+and a `fold` block in `tests/fixtures/programs/bit_int_objects.c`, which
+`bit_int_object_bytes_match_each_compiler` compares with Clang and GCC on
+every arm, in a static initializer and in code. With the fixed binary
+seed 120377 matches GCC 14, and 600 further programs of the wideint and
+conversion shapes (run X) agree with Clang 23, GCC 14 and GCC 13 on every
+arm.
 
 ### Fixed: complex multiplication and division did not link for wasm32
 
@@ -147,8 +201,8 @@ int main (void)
 }
 ```
 
-The sweep counted it as a refusal by name (REFUSALS_ATOMIC programs of
-the atomic shape with a wasm arm); comparing with Clang's code for the
+The sweep counted it as a refusal by name (513 programs of the atomic
+shape with a wasm arm); comparing with Clang's code for the
 same structure showed that Clang does not refuse it. It dates from the
 back end (`4e64d40da`). Fixed in `faf42d72d`: on one thread, as for the
 other atomic operations, the back end compares the object and the
@@ -198,8 +252,9 @@ generator's own `-(2^127)wb` met it (seed 13251), and now writes
 
 - **GCC 13.3 and 14.2 at `-O2` crash on `va_arg` of a 16-byte-aligned
   structure passed in general registers**: they load it with `movdqa`
-  from the register save area, which is only 8-byte aligned (seeds 22094
-  and 40180; GCC_VAARG_MORE). bcc's arms, Clang and GCC at `-O0` agree.
+  from the register save area, which is only 8-byte aligned (nine programs:
+  seeds 22094, 40180, 81256, 81492, 100268, 100396, 100766, 122136 and
+  102067, the last past run J's cut). bcc's arms, Clang and GCC at `-O0` agree.
 
   ```c
   /* gcc -O2: SIGSEGV in reader; gcc -O0, clang -O2, bcc: "1 2 5". */
@@ -253,5 +308,98 @@ divisor; a precedence slip (`i < m & 31`) made loops run to the step
 limit; Clang refuses a braced initializer for an `_Atomic` structure; and
 bcc refuses `-fno-strict-aliasing`. Each was fixed in the generator
 before or during the runs, which is why the runs use several versions.
+The confirmation run W put complex arithmetic back on the wasm arms with
+the fixed binary: 400 programs, 363 of them on wasm, with no finding and
+no refusal.
 
-RESULTS_DETAIL
+## Counts
+
+| Run | Seeds (completed) | Generator | Programs |
+| --- | --- | --- | --- |
+| A | 1-3,000 | `64a1d44d0` (v1) | 3,000 |
+| B | 10,001-13,300 | `e0975fa4d` (v3: memory and loop shapes) | 3,300 |
+| C, D | 20,001-22,650, 30,001-32,700 | `482d194cd` (v4: signed zeros folded) | 5,350 |
+| E-M | nine chunks from 40,001 to 132,200 | `4457ced7a` (v5: `_BitInt` constants within 128 bits) | 19,950 |
+| round 1 | 1-5,000 of the first round's shapes | the first round's last version, unchanged | 5,000 |
+| pilots | 1-30, 1-60, 100-399, 1,000-1,249, and 1-40 twice (memory and loops) | the versions before v1 and v3 | 720 |
+| W | 90,001-90,400, complex, atomic and aggregate shapes | v5 with complex arithmetic on wasm, the fixed binary | 400 |
+| X | 140,001-140,600, wideint and conversion shapes | v5, the fixed binary | 600 |
+
+Several chunks stopped at their time limit; each counts only the seeds
+before its last progress line (every 50 programs), all of which finished.
+Version 1 still had three left shifts of negative values (below), which
+every compiler here evaluates the same way.
+
+Programs run per arm, runs A to M (31,600 programs):
+
+| Arm | Clang identity (default) | GCC identity |
+| --- | --- | --- |
+| reference (`--interpret`) | 29,613 | 31,600 |
+| I1, A0, A1, A2, A3, B0, B1 | 29,613 each | 31,600 each |
+| `--llvm-opt=O1`, `O3`, `Os`, `Oz`, `Og`, each with and without `--opt=bcc` | 2,965 each | 3,160 each |
+| W0, W1 (wasm32 under Node) | 13,656 each (8,473 compared with the reference, 5,183 with each other) | - |
+| Clang 23.1.5 `-O0`, `-O2` | 29,613 each | - |
+| GCC 13.3 `-O0`, `-O2` | - | 24,131 each |
+| GCC 14.2 `-O0`, `-O2` | - | 31,600 each |
+
+The Clang identity ran every program except the 1,987 with decimal
+floating types, which Clang does not have; the two identities' references
+were compared on those 29,613. GCC 13 lacks `_BitInt`, which 7,469
+programs use. Programs per section (a program draws two to four):
+aggregate 7,456, union 5,743, bitfield 5,687, initializer 5,702, complex
+5,802, wideint 7,553, decimal 1,987, vector 5,690, atomic 4,067, setjmp
+3,842, goto and switch 5,733, recursion 3,951, misc 5,746, conversion
+5,584, memory 6,541, loops 6,572. Options: none 15,704, `-g` 4,767,
+`-fwrapv` 4,735, `-fstack-protector-strong` 3,257, `-fPIC` 3,108, `-fpie`
+1,588, `-fno-optimize-sibling-calls` 1,583.
+
+The first round's shapes re-run on `main` (seeds 1-5,000 of its last
+generator, all arms, GCC 13 and 14 and `--emit=ir --opt=bcc`): 5,000
+programs under the GCC identity and 2,790 under the Clang identity in each
+of the reference, I1, A0-A3, B0 and B1; GCC 13 2,755 and GCC 14 3,569 at
+each level. Every bcc arm agreed with the reference, and no compiler
+crashed. The differences were GCC 14's `-O2` miscompile (11 programs),
+GCC's signaling `!=` (one, below) and one of the harness's (it compared
+GCC's answers with the Clang identity's reference, which differs, as
+Clang does, for `_Float16` excess precision; fixed in `482d194cd`).
+
+### Refusals by kind
+
+- The interpreter refused no program: no "unsupported by the
+  interpreter" in any run.
+- The WebAssembly back end refused one kind: "an atomic compare-exchange
+  of an object without a lock-free size", in 513 programs (W0 and W1
+  each), always the 8-byte atomic structure of the atomic shape; fixed
+  (above). A program with `-fstack-protector-strong` is not run on wasm,
+  where bcc refuses the option by name ("bcc guards stack frames only on
+  Linux targets").
+
+## What the generator still does not cover
+
+- Threads: the atomics are single-threaded, so no memory-order or
+  lock-free behaviour is observed.
+- `setjmp` and nested functions do not reach the WebAssembly arms, which
+  refuse them, nor do deep recursion (Node's stack) and decimal types.
+- Values legitimately free to differ stay out: printed floating values,
+  inexact complex results and signed zeros of complex parts, the
+  `long double` and `long` of wasm32 against x86-64, out-of-range
+  floating-to-integer conversions, exception flags, and the sign of a NaN.
+- Bit-field reads go through a cast to the declared type, since GCC types
+  a wide bit-field by its width; arithmetic on a wide signed bit-field
+  itself is not exercised.
+- `_BitInt` widths stop at 128, and decimal values stay exact (no
+  rounding of inexact results, no quantum-changing operations beyond
+  sums, products and terminating quotients).
+- Designated initializers do not reset an element with a later braced
+  list (an interpretation point between compilers), and compound literals
+  are not taken at file scope.
+- Win64, `-mavx`, `--opt-bisect-limit` and `--passes` lists (the first
+  round's run P) are not part of this round; `-fno-strict-aliasing` is not
+  accepted by bcc.
+- The interpreter refused nothing, so its refusals were not exercised as
+  a fallback beyond the pilots.
+
+All scratch results are in `build/scratch.sweep2/` (`run-*/results.jsonl`
+holds every program with a finding, skip or refusal, `run-*/s*/p.c` their
+sources, `gen-v*.py` the generator versions, `tally.py` the counts and
+`wasm-torture-*.json` the WebAssembly torture surveys).
