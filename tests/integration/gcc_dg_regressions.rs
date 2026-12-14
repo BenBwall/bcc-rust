@@ -2488,6 +2488,28 @@ __attribute__((alloc_size(1))) int obj;
         run_compiled("gcc_dg_static_chain_nesting.c", &[], "1 1 1 1 1 1\n");
     }
 
+    /// The WebAssembly back end refuses a static chain call by name, as
+    /// Clang does, rather than emit a `call_indirect` that traps.
+    #[test]
+    fn webassembly_refuses_static_chain_calls() {
+        let output = bcc(&[
+            "--compiler-identity=gcc",
+            "--target=wasm32-unknown-unknown",
+            "--emit=asm",
+            "--input",
+            "static int marker;\nstatic int callee (int n) { return n + 1; }\nstatic int \
+             (*volatile fp) (int) = callee;\nint main (void) { return \
+             __builtin_call_with_static_chain (fp (6), &marker) != 7; }\n",
+        ]);
+        let stderr = text(&output.stderr);
+        assert!(!output.status.success(), "{stderr}");
+        assert!(
+            stderr.contains("an indirect call with a static chain"),
+            "{stderr}"
+        );
+        assert!(!stderr.contains("internal error"), "{stderr}");
+    }
+
     /// Runs `fixture` under the GCC identity on the LLVM and native back
     /// ends, each without and with bcc's optimizer, expecting exit status 0
     /// and `expected` on stdout.
