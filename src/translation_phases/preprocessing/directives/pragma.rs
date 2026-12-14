@@ -409,8 +409,14 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
                             // GCC ignores `FENV_ACCESS` and warns; the program
                             // that asks for the flags still gets code that
                             // keeps them.
-                            self.context.fenv_access |=
-                                self.pragma_names() == [Some("FENV_ACCESS"), Some("ON")];
+                            let fenv = match self.pragma_names() {
+                                | [Some("FENV_ACCESS"), Some("ON")] => Some(true),
+                                | [Some("FENV_ACCESS"), Some("OFF" | "DEFAULT")] => Some(false),
+                                | _ => None,
+                            };
+                            if let Some(on) = fenv {
+                                self.retain_fenv_pragma(on, token.source_vectors);
+                            }
                             let second = self.pragma_names()[0]
                                 .map(|name| self.context.diagnostic_text(name));
                             self.gcc_ignored_pragma(token, second);
@@ -422,6 +428,7 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
                         },
                         | "STDC" => {
                             let fenv_access;
+                            let fenv_source;
                             match Self::next_ignore_whitespace(&mut self.tokenizer, self.context) {
                                 | Some(token) if token.kind == PreprocessorTokenType::Newline => {
                                     consumed_newline = true;
@@ -435,6 +442,7 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
                                 | Some(token) => {
                                     let s = self.context.string_cache.at(token.contents);
                                     fenv_access = token.kind.is_identifier() && s == "FENV_ACCESS";
+                                    fenv_source = token.source_vectors;
                                     if !token.kind.is_identifier()
                                         || !matches!(
                                             s,
@@ -494,7 +502,9 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
                                             );
                                         break 'base;
                                     }
-                                    self.context.fenv_access |= fenv_access && s == "ON";
+                                    if fenv_access {
+                                        self.retain_fenv_pragma(s == "ON", fenv_source);
+                                    }
                                 },
                                 | None => {
                                     let source_vectors = self.current_location();
@@ -721,6 +731,27 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
             position: self.context.preprocessed_tokens,
             operands: operands.leak(),
             source,
+        });
+    }
+
+    /// Keeps a `#pragma STDC FENV_ACCESS` with its output-token ordinal
+    /// for the parser to place and semantic analysis to apply
+    /// (`pragma_fenv.rs`). GCC ignores the pragma and warns; bcc still
+    /// keeps the flags and the rounding mode where the program asks for
+    /// them, under every identity.
+    /// C99: §7.6.1 paragraph 2, p. 187; PDF p. 199.
+    fn retain_fenv_pragma(&mut self, on: bool, source: SourceVectors) {
+        use crate::translation_phases::pragma_fenv::{
+            FenvPlacement,
+            FenvPragma,
+        };
+        self.context.fenv_access |= on;
+        let source = self.context.retain_token_source(source);
+        self.context.fenv_pragmas.push(FenvPragma {
+            position: self.context.preprocessed_tokens,
+            on,
+            source,
+            placement: FenvPlacement::FileScope,
         });
     }
 

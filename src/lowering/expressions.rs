@@ -1425,7 +1425,10 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                         ty,
                         to,
                         self.unit.context.configuration.signaling_nans(),
-                    ) =>
+                    )
+                    && (!self.unit.module.dynamic_rounding()
+                        || super::saturation::convert_constant(converted, to, ty, true)
+                            == Some(bits)) =>
                 self.fconst(to, converted),
             | Repr::Float { ty } if ty.bits() < to.bits() => self.convert(Opcode::Fpext, to, value),
             | Repr::Float { .. } => self.convert(Opcode::Fptrunc, to, value),
@@ -1434,14 +1437,26 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 let ty = self.draft.value_type(value);
                 // A constant rounds once from its exact value, as GCC and
                 // Clang fold it; an unsigned `i128` from its magnitude.
+                // Where the rounding mode may change, only an exact one folds
+                // (C99 §F.7.3p1): another rounds at run time, in the mode
+                // the program set, and raises "inexact" then.
                 if let Some(constant) = self.draft.constant(value) {
                     let exact = self.cast_constant(constant, ty, signed, Type::I128);
-                    let bits = if signed || ty != Type::I128 {
-                        floats::from_integer(exact, to)
+                    let unsigned = !signed && ty == Type::I128;
+                    let magnitude = if unsigned || exact >= 0 {
+                        exact.cast_unsigned()
                     } else {
-                        floats::from_unsigned(exact.cast_unsigned(), to)
+                        exact.unsigned_abs()
                     };
-                    if let Some(bits) = bits {
+                    let bits = if unsigned {
+                        floats::from_unsigned(exact.cast_unsigned(), to)
+                    } else {
+                        floats::from_integer(exact, to)
+                    };
+                    if let Some(bits) = bits
+                        && (!self.unit.module.dynamic_rounding()
+                            || floats::integer_is_exact(magnitude, to))
+                    {
                         return Ok(self.fconst(to, bits));
                     }
                 }

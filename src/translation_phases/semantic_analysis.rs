@@ -38,7 +38,9 @@
 //!   layouts; `integer.rs` evaluates integer constants, and
 //!   `exceptional_constants.rs` folds what GCC and Clang fold of those §6.6p4
 //!   leaves without a value; `address_truth.rs` folds what an address's truth
-//!   decides; `constants.rs` folds floating values.
+//!   decides; `constants.rs` folds floating values, and
+//!   `floating_environment.rs` keeps from folding what runs in an
+//!   accessible floating environment.
 //! - Language extensions: `assembly.rs` and `assembly/` check GNU `asm`
 //!   statements' constraints, operands, clobbers and templates; `generic.rs`
 //!   selects C11 generic associations; `type_generic.rs` checks GNU type
@@ -107,6 +109,7 @@ mod constants;
 mod decimal;
 mod exceptional_constants;
 mod excess;
+mod floating_environment;
 mod integer;
 mod named_constants;
 mod types;
@@ -294,10 +297,12 @@ pub(crate) fn analyze<'tu>(
     let scratch = Bump::new();
     let mut analyzer = Analyzer::new(context, &scratch);
     analyzer.record_weak_names(unit.external_declarations(), unit.root_ends());
+    analyzer.check_fenv_placement(unit.root_ends());
     for (index, &root) in unit.external_declarations().iter().enumerate() {
         analyzer.assert_balanced();
         analyzer.functions.emission.root_end =
             unit.root_ends().get(index).copied().unwrap_or(usize::MAX);
+        analyzer.fenv_access = analyzer.file_fenv_access(analyzer.functions.emission.root_end);
         analyzer.work.push(Work::Root(root));
         while let Some(work) = analyzer.work.pop() {
             analyzer.step(work);
@@ -787,6 +792,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     self.translation_nans -= 1;
                 },
             | Work::LeaveRuntimeNans(previous) => self.runtime_floor = previous,
+            | Work::RestoreFenvAccess(previous) => self.fenv_access = previous,
             | Work::DropCompletedChecks(completion) => self.drop_completed_checks(completion),
             | Work::LeaveExtension => self.extension_declarations -= 1,
             | Work::ConstantContext => self.constant_contexts += 1,
@@ -2152,6 +2158,9 @@ enum Work<'tu, 's> {
     /// Leaves the operands of an expression that stores or calls at run time,
     /// restoring the enclosing [`Analyzer::runtime_floor`].
     LeaveRuntimeNans(Option<u32>),
+    /// Leaves a compound statement that set the floating environment's
+    /// access, restoring the enclosing state ([`Analyzer::fenv_access`]).
+    RestoreFenvAccess(bool),
     /// Leaves a declaration or function definition marked `__extension__`.
     LeaveExtension,
     /// Enters a context requiring a constant.
@@ -2438,6 +2447,9 @@ struct Analyzer<'a, 'tu, 's> {
     /// in a function unless a constant context nested deeper requires a
     /// constant ([`Self::nan_source`]); `None` outside every such expression.
     runtime_floor:            Option<u32>,
+    /// Whether `#pragma STDC FENV_ACCESS ON` is in effect where analysis
+    /// stands, or `-frounding-math` was given ([`Self::dynamic_floating`]).
+    fenv_access:              bool,
     /// What requires the constant the next `Work::Eval` evaluates.
     constant_site:            exceptional_constants::ConstantSite,
     /// Expressions being typed around the current one, up to its full

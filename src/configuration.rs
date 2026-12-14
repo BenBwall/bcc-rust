@@ -230,11 +230,14 @@ pub(crate) struct CompilerConfiguration {
     /// `-fno-fast-math` gives it back: GCC's driver drops a `-ffast-math`
     /// its negation cancels. Bit 0: a save is held; bit 1: signaling NaNs;
     /// bit 2: standard excess precision, each as it would stand without
-    /// the `-ffast-math`, so as explicit options after it set it.
+    /// the `-ffast-math`, so as explicit options after it set it; bit 3:
+    /// rounding math.
     fast_math_saved: u8,
     /// Signaling NaNs are to be kept apart from quiet ones
     /// (`-fsignaling-nans`).
     signaling_nans: bool,
+    /// The program may run under any rounding mode (`-frounding-math`).
+    rounding_math: bool,
     /// `-mgeneral-regs-only`.
     general_regs_only: bool,
     /// `-muintr`.

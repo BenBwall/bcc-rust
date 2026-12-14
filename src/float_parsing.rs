@@ -73,6 +73,10 @@ use range::{
     range_error,
 };
 pub(crate) use representation::LongDouble;
+pub(crate) use soft::{
+    ExceptionWatch,
+    raise_exception,
+};
 #[cfg(not(feature = "native"))]
 use soft as host;
 

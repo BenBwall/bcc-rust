@@ -308,6 +308,11 @@ fn lower_unit<'tu, 'ir>(
     unit.signaling_compares = context.configuration.compiler_identity()
         == crate::configuration::CompilerIdentity::Gcc
         || unit.module.floating_environment_access();
+    // `-frounding-math` alone keeps Clang's exceptions ignored, so its
+    // comparisons stay quiet, but the optimizer still keeps each operation
+    // where the program runs it, as for the flags.
+    unit.module
+        .set_dynamic_rounding(context.fenv_access || context.configuration.rounding_math());
     unit.module.set_preemptible_definitions(
         context
             .configuration

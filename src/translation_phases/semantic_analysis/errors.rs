@@ -1111,6 +1111,10 @@ pub(crate) enum SemanticErrorKind {
     /// GCC's `-Wscalar-storage-order` for a pointer conversion between
     /// pointed-to types of different storage orders.
     StorageOrderConversion,
+    /// A `#pragma STDC FENV_ACCESS` neither at file scope nor before the
+    /// first item of a compound statement, which Clang refuses.
+    /// C99: §7.6.1 paragraph 2, p. 187; PDF p. 199.
+    MisplacedFenvAccess,
     InvalidModeAttribute,
     /// A `transparent_union` attribute ignored, as Clang warns: it names no
     /// union definition, or the union has no member, a floating or vector
@@ -1431,6 +1435,7 @@ impl SemanticErrorKind {
             | Self::ReverseStorageExtended => "an x87 extended value in reverse byte order",
             | Self::StorageOrderPunning => "this member has another storage order",
             | Self::StorageOrderConversion => "the pointed-to storage orders differ",
+            | Self::MisplacedFenvAccess => "misplaced pragma",
             | Self::InvalidModeAttribute => "invalid scalar machine mode",
             | Self::IgnoredTransparentUnion => "this union cannot be made transparent",
             | Self::UselessAlignment | Self::UselessGccAlignment =>
@@ -2354,6 +2359,12 @@ impl SemanticErrorKind {
                 "type punning toggles scalar storage order",
                 "GCC scalar_storage_order: a structure or union member of a union keeps its own \
                  byte order, which differs from the union's",
+            ),
+            | Self::MisplacedFenvAccess => (
+                "'#pragma STDC FENV_ACCESS' can only appear at file scope or at the start of a \
+                 compound statement",
+                "C99 §7.6.1p2: the pragma shall occur outside external declarations or before \
+                 all explicit declarations and statements inside a compound statement",
             ),
             | Self::StorageOrderConversion => (
                 "pointer conversion between types with incompatible scalar storage order",

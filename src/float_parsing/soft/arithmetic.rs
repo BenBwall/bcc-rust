@@ -11,6 +11,7 @@ use super::value::{
     QUIET,
     Soft,
     Value,
+    raise,
     round,
 };
 
@@ -64,9 +65,15 @@ fn propagate_nan(left: Soft, right: Soft, format: Format) -> Option<Soft> {
             fraction: fraction | QUIET,
         },
     };
+    let signaling = |value: Value| matches!(value, Value::Nan { fraction } if fraction & QUIET == 0);
+    if signaling(left.value) || signaling(right.value) {
+        raise();
+    }
     match (left.value, right.value) {
-        | (Value::Unsupported { .. }, _) | (_, Value::Unsupported { .. }) =>
-            Some(Soft::DEFAULT_NAN),
+        | (Value::Unsupported { .. }, _) | (_, Value::Unsupported { .. }) => {
+            raise();
+            Some(Soft::DEFAULT_NAN)
+        },
         | (Value::Nan { fraction: first }, Value::Nan { fraction: second }) if format.x87 => {
             let chosen = match ((first & QUIET != 0), (second & QUIET != 0)) {
                 | (true, false) => (left, first),
@@ -88,8 +95,10 @@ fn propagate_nan(left: Soft, right: Soft, format: Format) -> Option<Soft> {
 
 fn add(left: Soft, right: Soft, format: Format) -> Soft {
     match (left.value, right.value) {
-        | (Value::Infinity, Value::Infinity) if left.negative != right.negative =>
-            Soft::DEFAULT_NAN,
+        | (Value::Infinity, Value::Infinity) if left.negative != right.negative => {
+            raise();
+            Soft::DEFAULT_NAN
+        },
         | (Value::Zero, Value::Zero) => Soft::zero(left.negative && right.negative),
         // An infinity, or a nonzero value plus zero, is unchanged.
         | (Value::Infinity, _) | (_, Value::Zero) => left,
@@ -150,7 +159,10 @@ fn add(left: Soft, right: Soft, format: Format) -> Soft {
 fn multiply(left: Soft, right: Soft, format: Format) -> Soft {
     let negative = left.negative != right.negative;
     match (left.value, right.value) {
-        | (Value::Zero, Value::Infinity) | (Value::Infinity, Value::Zero) => Soft::DEFAULT_NAN,
+        | (Value::Zero, Value::Infinity) | (Value::Infinity, Value::Zero) => {
+            raise();
+            Soft::DEFAULT_NAN
+        },
         | (Value::Infinity, _) | (_, Value::Infinity) => Soft::infinity(negative),
         | (Value::Zero, _) | (_, Value::Zero) => Soft::zero(negative),
         | (
@@ -176,8 +188,16 @@ fn multiply(left: Soft, right: Soft, format: Format) -> Soft {
 fn divide(left: Soft, right: Soft, format: Format) -> Soft {
     let negative = left.negative != right.negative;
     match (left.value, right.value) {
-        | (Value::Zero, Value::Zero) | (Value::Infinity, Value::Infinity) => Soft::DEFAULT_NAN,
-        | (Value::Infinity, _) | (_, Value::Zero) => Soft::infinity(negative),
+        | (Value::Zero, Value::Zero) | (Value::Infinity, Value::Infinity) => {
+            raise();
+            Soft::DEFAULT_NAN
+        },
+        | (Value::Infinity, _) => Soft::infinity(negative),
+        // A finite dividend over zero divides by zero.
+        | (_, Value::Zero) => {
+            raise();
+            Soft::infinity(negative)
+        },
         | (_, Value::Infinity) | (Value::Zero, _) => Soft::zero(negative),
         | (
             Value::Finite {

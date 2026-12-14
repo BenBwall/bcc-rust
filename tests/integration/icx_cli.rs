@@ -493,10 +493,6 @@ mod tests {
                 "icx: error: '-fsycl' is not supported: bcc compiles C, not SYCL or device code\n"
                     .to_owned(),
             ),
-            (
-                &["-fp-model=strict", "-c", "e.c"],
-                format!("icx: error: '-ffp-model=strict' is not supported: {not_implemented}\n"),
-            ),
         ] {
             reports(&directory.icx(args), 1, &message);
         }

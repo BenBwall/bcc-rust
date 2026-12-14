@@ -1,6 +1,30 @@
 //! Unpacked floating values and the one rounding step every operation ends
 //! with: the exact result, rounded to nearest with ties to even, in one of
-//! the three binary formats the bridge computes in.
+//! the three binary formats the bridge computes in. Every operation also
+//! notes whether it raised an IEC 60559 exception ([`raise`]), so the
+//! compiler can tell a fold that depends on the rounding mode or raises a
+//! flag from one that does not.
+
+use std::cell::Cell;
+
+std::thread_local! {
+    /// Whether an operation raised an exception (inexact, overflow,
+    /// underflow, invalid or division by zero) since [`take_raised`] last
+    /// cleared it.
+    static RAISED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Notes that the operation being computed raises an exception.
+/// C99: §F.3 paragraph 1, pp. 445-447; PDF pp. 457-459; §7.6, p. 186;
+/// PDF p. 198.
+pub(super) fn raise() {
+    RAISED.set(true);
+}
+
+/// Whether an exception was raised since the last call, which clears it.
+pub(super) fn take_raised() -> bool {
+    RAISED.replace(false)
+}
 
 /// A binary floating format: IEEE binary32 and binary64 with a hidden
 /// integer bit, and x87 double-extended precision with an explicit one.
@@ -164,13 +188,21 @@ impl Soft {
                 false,
                 format,
             ),
-            | Value::Nan { fraction } => Self {
-                negative: self.negative,
-                value:    Value::Nan {
-                    fraction: (fraction | QUIET) & fraction_mask(format),
-                },
+            | Value::Nan { fraction } => {
+                if fraction & QUIET == 0 {
+                    raise();
+                }
+                Self {
+                    negative: self.negative,
+                    value:    Value::Nan {
+                        fraction: (fraction | QUIET) & fraction_mask(format),
+                    },
+                }
             },
-            | Value::Unsupported { .. } => Self::DEFAULT_NAN,
+            | Value::Unsupported { .. } => {
+                raise();
+                Self::DEFAULT_NAN
+            },
             | Value::Zero | Value::Infinity => self,
         }
     }
@@ -362,6 +394,9 @@ pub(super) fn round(
         } else {
             rest > half || (rest == half && (sticky || kept & 1 != 0))
         };
+        if rest != 0 || sticky {
+            raise();
+        }
         kept += u128::from(up);
     }
     if kept == 0 {
@@ -370,6 +405,7 @@ pub(super) fn round(
     let length = 128 - kept.leading_zeros() as i32;
     let magnitude = quantum + length - 1;
     if magnitude > format.max_exponent {
+        raise();
         return Soft::infinity(negative);
     }
     Soft {

@@ -1528,6 +1528,9 @@ impl State {
                     }
                     .into(),
                 ),
+            // The last `/fp:` model decides: a later `precise` or `fast`
+            // gives an earlier `strict`'s rounding mode up.
+            | "fp:precise" | "fp:fast" => self.bcc.push("-fno-rounding-math".into()),
             | "diagnostics:classic" => self.diagnostics = "msvc-classic",
             | "diagnostics:column" => self.diagnostics = "msvc",
             | "diagnostics:caret" => self.diagnostics = "msvc-caret",
@@ -1587,8 +1590,6 @@ impl State {
             | "Qpar"
             | "Qpar-"
             | "arch:SSE2"
-            | "fp:precise"
-            | "fp:fast"
             | "fp:contract"
             | "fp:except-"
             | "volatile:iso"
@@ -1609,11 +1610,14 @@ impl State {
                 option,
                 "bcc's default calling convention is the x64 one, not __vectorcall",
             ),
-            | "fp:strict" | "fp:except" => self.unsupported(
-                invocation,
-                option,
-                "bcc does not preserve floating-point exception flags or rounding modes",
-            ),
+            // `/fp:strict` lets the program change the rounding mode and
+            // read the flags, as `fenv_access (on)` does (clang-cl's
+            // `-ffp-model=strict`); `/fp:except` keeps the flags alone.
+            | "fp:strict" => {
+                self.bcc.push("-frounding-math".into());
+                self.bcc.push("-ftrapping-math".into());
+            },
+            | "fp:except" => self.bcc.push("-ftrapping-math".into()),
             | "volatile:ms" => self.unsupported(
                 invocation,
                 option,
