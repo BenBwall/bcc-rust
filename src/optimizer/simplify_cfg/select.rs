@@ -291,14 +291,17 @@ fn outgoing<'s>(draft: &Draft<'_, 's>, edge: &Edge<'s>, join: Block) -> Edge<'s>
     reason = "This regression builds test IR with owned strings."
 )]
 mod tests {
-    use std::time::Instant;
-
     use super::*;
     use crate::{
         ir::{
             Profile,
             parse_module,
             verify_module,
+        },
+        test_support::processor_time::{
+            assert_cost_ratio,
+            assert_linear_cost,
+            cost,
         },
         util::bump::Bump,
     };
@@ -336,35 +339,46 @@ mod tests {
                 .body
                 .as_ref()
                 .unwrap();
-            let scratch = Bump::new();
-            let mut draft = Draft::lift(body, &scratch);
-            let before = scratch.used();
-            let start = Instant::now();
-            let mut report = OptimizationReport::new(None);
-            assert!(!run(&mut draft, &mut report));
-            assert!(
-                scratch.high_water() - before < count * 1024,
-                "{count} call triangles retained {} analysis bytes",
-                scratch.high_water() - before
-            );
-            assert!(
-                start.elapsed() < std::time::Duration::from_secs(2),
-                "{count} call triangles took {:?}",
-                start.elapsed()
-            );
-            eprintln!(
-                "{count} triangles (calls={calls}): {} analysis bytes, {:?}",
-                scratch.high_water() - before,
-                start.elapsed()
-            );
+            let triangles = || {
+                let scratch = Bump::new();
+                let mut draft = Draft::lift(body, &scratch);
+                let before = scratch.used();
+                let mut report = OptimizationReport::new(None);
+                let time = cost("call triangles", || {
+                    assert!(!run(&mut draft, &mut report));
+                });
+                assert!(
+                    scratch.high_water() - before < count * 1024,
+                    "{count} call triangles retained {} analysis bytes",
+                    scratch.high_water() - before
+                );
+                eprintln!(
+                    "{count} triangles (calls={calls}): {} analysis bytes",
+                    scratch.high_water() - before
+                );
+                time
+            };
+            // The time of the larger size against parsing its text, which
+            // grows with the text alone; the smaller size is too quick to
+            // time.
+            if count < 10_000 {
+                _ = triangles();
+            } else {
+                assert_cost_ratio(
+                    format_args!("{count} call triangles"),
+                    5.0,
+                    || cost("parsing", || drop(parse_module(&arena, &text).unwrap())),
+                    triangles,
+                );
+            }
         }
     }
 
     /// Each conversion updates the incoming-edge counts of the blocks it
     /// touches; listing every block's predecessors again after each one
     /// took 560 ms for the 6,383 blocks of a function that calls many x86
-    /// intrinsics. Four times the diamonds may take eight times as long;
-    /// the square would be sixteen.
+    /// intrinsics. Four times the diamonds may take eight times the
+    /// processor time; the square would be sixteen.
     #[test]
     fn converting_many_diamonds_is_linear() {
         use std::fmt::Write as _;
@@ -393,17 +407,12 @@ mod tests {
             let scratch = Bump::new();
             let mut draft = Draft::lift(body, &scratch);
             let mut report = OptimizationReport::new(None);
-            let start = Instant::now();
-            assert!(run(&mut draft, &mut report));
-            let elapsed = start.elapsed();
+            let time = cost("converting diamonds", || {
+                assert!(run(&mut draft, &mut report));
+            });
             assert_eq!(report.transformations(), count as u64);
-            elapsed
+            time
         };
-        let (few, many) = (time(5_000), time(20_000));
-        eprintln!("5,000 diamonds: {few:?}; 20,000 diamonds: {many:?}");
-        assert!(
-            many < 8 * few + std::time::Duration::from_millis(250),
-            "20,000 diamonds took {many:?} and 5,000 took {few:?}"
-        );
+        assert_linear_cost("converting diamonds", 20_000, time);
     }
 }

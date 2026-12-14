@@ -663,6 +663,17 @@ to make a benchmark pass. Keep temporary counters out of production changes.
 Run the checks listed under [Build, test, and inspect](#build-test-and-inspect),
 including both `benchmarking-internals` commands.
 
+A test that pins an algorithm's growth (linear, not quadratic) compares
+processor time, never a wall-clock budget, which a loaded machine exceeds
+whatever the algorithm: `tests/support/processor_time.rs` times a workload on
+the test's thread and checks it against a reference measured beside it, the
+same workload at a quarter of the size (`assert_linear_cost`: at most eight
+times, where a square would be sixteen) or another of the same size
+(`assert_cost_ratio`), in one of three tries. A test of a whole compilation
+reads the child's processor time from `wait4` instead
+(`tests/integration/compile_resources.rs`). A wall-clock limit stays only to
+stop a run that never ends.
+
 `bcc-rust` is the normal CLI in every feature set. For causal profiling, the
 `coz_preprocessing` example (`--features benchmarking-internals`) repeats a
 preprocessing workload; its Unix `coz` progress point measures preprocessing,

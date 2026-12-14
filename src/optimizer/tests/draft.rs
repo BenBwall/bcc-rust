@@ -16,6 +16,11 @@ use crate::ir::{
 #[test]
 fn large_switch_predecessors_and_dce_are_linear() {
     use std::fmt::Write as _;
+
+    use crate::test_support::processor_time::{
+        assert_cost_ratio,
+        cost,
+    };
     let targets = 20_000;
     let mut text =
         format!("function @f(i32) external {{\nblock0(v0: i32):\n    switch v0, block{targets}, [");
@@ -41,36 +46,39 @@ fn large_switch_predecessors_and_dce_are_linear() {
         });
     }
     text.push_str("}\n");
+    // Both are measured against parsing the text, which grows with it
+    // alone; a quadratic successor deduplication took seconds here.
     let arena = Bump::new();
+    let parsing = || cost("parsing", || drop(parse(&arena, &text)));
     let mut module = parse(&arena, &text);
     let body = module.functions().next().unwrap().1.body.as_ref().unwrap();
-    let start = Instant::now();
-    for _ in 0..4 {
+    assert_cost_ratio("four draft predecessor constructions", 5.0, parsing, || {
+        cost("four draft predecessor constructions", || {
+            for _ in 0..4 {
+                let scratch = Bump::new();
+                let draft = Draft::lift(body, &scratch);
+                let predecessors = draft.predecessors();
+                assert_eq!(predecessors.of(Block::new(0)), []);
+                assert_eq!(
+                    predecessors.of(Block::new(1)),
+                    [Block::new(0), Block::new(2)]
+                );
+                for target in 2..=targets {
+                    assert_eq!(predecessors.of(Block::new(target)), [Block::new(0)]);
+                }
+            }
+        })
+    });
+    assert_cost_ratio("DCE", 5.0, parsing, || {
+        let arena = Bump::new();
         let scratch = Bump::new();
-        let draft = Draft::lift(body, &scratch);
-        let predecessors = draft.predecessors();
-        assert_eq!(predecessors.of(Block::new(0)), []);
-        assert_eq!(
-            predecessors.of(Block::new(1)),
-            [Block::new(0), Block::new(2)]
-        );
-        for target in 2..=targets {
-            assert_eq!(predecessors.of(Block::new(target)), [Block::new(0)]);
-        }
-    }
-    assert!(
-        start.elapsed() < std::time::Duration::from_secs(1),
-        "four draft predecessor constructions took {:?}",
-        start.elapsed()
-    );
+        let mut module = parse(&arena, &text);
+        cost("DCE", || {
+            _ = optimize(&mut module, &only(&[Pass::Dce]), &scratch);
+        })
+    });
     let scratch = Bump::new();
-    let start = Instant::now();
     _ = optimize(&mut module, &only(&[Pass::Dce]), &scratch);
-    assert!(
-        start.elapsed() < std::time::Duration::from_secs(2),
-        "DCE took {:?}",
-        start.elapsed()
-    );
     assert_verifies(&module, "large switch after DCE");
 }
 

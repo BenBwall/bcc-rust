@@ -1,51 +1,94 @@
 //! Compile time on large functions: each pass must cost about the size of
 //! the function, not its square.
 //!
-//! Every test builds one stress shape as IR text and bounds the time the
-//! pass under test reports for it ([`OptimizationReport::stats`]), which
-//! leaves out parsing, lifting and verifying. The shapes are those of C
-//! programs on which a pass that worked once per slot, loop, parameter or
-//! edge over the whole function took seconds in an unoptimized build: 44 s
-//! in `sroa` for 4,000 small aggregates, 10 s in `sroa` and in `gvn` for a
-//! pointer stepped 8,000 times, 5 s in `promote` for 4,000 slots across as
-//! many branches, 5 s in `licm` for 2,000 loops, 2 s in `sccp` for a join
-//! of 4,000 parameters and in `known-bits` for a `switch` of 8,000 cases.
-//! Each takes its pass under 0.05 s here now; [`BOUND`] lies between the
-//! two with room for a slow machine. The shapes added later are sized the
-//! same way. Those for `gvn`'s index of written bytes have less room,
-//! since the index cost a large factor rather than a square: 2.3 s for
-//! 480,000 stores of 16 bytes, and 0.35 s without it.
+//! Every test builds one stress shape as IR text and compares the processor
+//! time of the pass under test on it with the time parsing the text takes,
+//! which grows with the text alone ([`assert_cost_ratio`]); waiting for a
+//! loaded machine inflates neither. The shapes are those of C programs on
+//! which a pass that worked once per slot, loop, parameter or edge over the
+//! whole function took seconds in an unoptimized build: 44 s in `sroa` for
+//! 4,000 small aggregates, 10 s in `sroa` and in `gvn` for a pointer stepped
+//! 8,000 times, 5 s in `promote` for 4,000 slots across as many branches,
+//! 5 s in `licm` for 2,000 loops, 2 s in `sccp` for a join of 4,000
+//! parameters and in `known-bits` for a `switch` of 8,000 cases. Each pass
+//! takes less time than parsing its shape now, and the quadratic versions
+//! took tens to hundreds of times as long; [`BOUND`] lies between the two.
+//! The shapes added later are sized the same way. The index of written
+//! bytes in `gvn` cost a large factor rather than a square (2.3 s for
+//! 480,000 stores of 16 bytes, and 0.35 s without it), so its test compares
+//! with the same pass on the same stores without a load instead.
 
-use std::{
-    fmt::Write as _,
-    time::Duration,
-};
+use std::fmt::Write as _;
 
 use super::*;
+use crate::test_support::processor_time::{
+    ProcessorTime,
+    assert_cost_ratio,
+    cost,
+    processor_time,
+};
 
-/// The most time the pass under test may take on one shape.
-const BOUND: Duration = Duration::from_secs(1);
+/// The most processor time the pass under test may take on one shape, as a
+/// multiple of the time parsing the shape's text takes.
+const BOUND: f64 = 5.0;
 
 /// Runs `passes` once each over `text` and checks that `timed` made at least
-/// `rewrites` rewrites within [`BOUND`].
+/// `rewrites` rewrites, in less than [`BOUND`] times the processor time
+/// parsing `text` takes.
 fn assert_scales(text: &str, passes: &[Pass], timed: Pass, rewrites: u64) {
+    let arena = Bump::new();
+    assert_scales_against(text, passes, timed, rewrites, BOUND, || {
+        cost("parsing", || drop(parse(&arena, text)))
+    });
+}
+
+/// [`assert_scales`] against the processor time `reference` measures.
+fn assert_scales_against(
+    text: &str,
+    passes: &[Pass],
+    timed: Pass,
+    rewrites: u64,
+    bound: f64,
+    reference: impl FnMut() -> ProcessorTime,
+) {
+    assert_cost_ratio(timed, bound, reference, || {
+        pass_time(text, passes, timed, rewrites)
+    });
+}
+
+/// Runs the passes before `timed` in `passes` over `text`, and then `timed`,
+/// which must make at least `rewrites` rewrites; the processor time it took.
+fn pass_time(text: &str, passes: &[Pass], timed: Pass, rewrites: u64) -> ProcessorTime {
+    let before = &passes[..passes
+        .iter()
+        .position(|&pass| pass == timed)
+        .expect("the timed pass is one of the passes")];
     let arena = Bump::new();
     let scratch = Bump::new();
     let mut module = parse(&arena, text);
+    if !before.is_empty() {
+        _ = optimize(
+            &mut module,
+            &OptimizerOptions {
+                verify_each: false,
+                ..only(before)
+            },
+            &scratch,
+        );
+    }
     let options = OptimizerOptions {
         verify_each: false,
-        ..only(passes)
+        ..only(&[timed])
     };
-    let report = optimize(&mut module, &options, &scratch);
+    let (report, time) = processor_time(timed, || optimize(&mut module, &options, &scratch));
     assert_verifies(&module, "the optimized stress function");
     let stats = report.stats(timed);
-    eprintln!("{timed}: {} rewrites in {:?}", stats.changes, stats.time);
     assert!(
         stats.changes >= rewrites,
         "{timed} made {} rewrites of {rewrites}",
         stats.changes
     );
-    assert!(stats.time < BOUND, "{timed} took {:?}", stats.time);
+    time
 }
 
 /// IR text under construction, with the next free value number.
@@ -530,12 +573,25 @@ fn gvn_keeps_no_memory_facts_in_a_function_without_loads() {
 }
 
 /// The load makes GVN keep the stores, so this shape measures the cost of
-/// each kept store rather than a growth rate: it is a third the size of the
-/// one above, which a Windows CI runner took 1.1 s for against [`BOUND`].
+/// each kept store rather than a growth rate: the reference is the same
+/// pass on the same stores without the load, for which it keeps nothing.
 #[test]
 fn gvn_indexes_no_bytes_of_stores_before_a_load_asks_about_them() {
-    assert_scales(&wide_stores(20_000, true), &[Pass::Gvn], Pass::Gvn, 0);
+    const STEPS: usize = 20_000;
+    let without = wide_stores(STEPS, false);
+    assert_scales_against(
+        &wide_stores(STEPS, true),
+        &[Pass::Gvn],
+        Pass::Gvn,
+        0,
+        GVN_INDEX_BOUND,
+        || pass_time(&without, &[Pass::Gvn], Pass::Gvn, 0),
+    );
 }
+
+/// The most processor time GVN may take on stores a load follows, as a
+/// multiple of its time on the same stores without the load.
+const GVN_INDEX_BOUND: f64 = 4.0;
 
 /// A query whose answer decides the first of `count` joins, each of which
 /// decides the next: a join's parameter is the answer's constant, its
@@ -573,22 +629,7 @@ fn joins_decided_in_turn(count: usize) -> String {
 /// function in each round took 6.2 s for these 2,000 joins.
 #[test]
 fn the_closure_reads_only_what_each_round_changed() {
-    const COUNT: usize = 2000;
-    let arena = Bump::new();
-    let scratch = Bump::new();
-    let mut module = parse(&arena, &joins_decided_in_turn(COUNT));
-    assert_verifies(&module, "the stress function");
-    let start = Instant::now();
-    resolve_constant_queries(&mut module, &scratch);
-    let time = start.elapsed();
-    assert_verifies(&module, "the closed stress function");
-    eprintln!("closing {COUNT} joins took {time:?}");
-    let text = module.to_string();
-    assert!(
-        !text.contains("call @g") && !text.contains("is_constant"),
-        "every join was decided:\n{text}"
-    );
-    assert!(time < BOUND, "closing {COUNT} joins took {time:?}");
+    assert_closes_every_join(&joins_decided_in_turn(2000), "closing 2,000 joins");
 }
 
 /// [`joins_decided_in_turn`] with a `switch` that also jumps to each join
@@ -638,21 +679,33 @@ fn switch_into_joins_decided_in_turn(count: usize, others: usize) -> String {
 /// of the blocks they come from.
 #[test]
 fn the_closure_reads_only_the_edges_into_each_candidate() {
-    const COUNT: usize = 3000;
-    const OTHERS: usize = 60_000;
-    let arena = Bump::new();
-    let scratch = Bump::new();
-    let mut module = parse(&arena, &switch_into_joins_decided_in_turn(COUNT, OTHERS));
-    assert_verifies(&module, "the stress function");
-    let start = Instant::now();
-    resolve_constant_queries(&mut module, &scratch);
-    let time = start.elapsed();
-    assert_verifies(&module, "the closed stress function");
-    eprintln!("closing {COUNT} joins behind a switch of {OTHERS} more cases took {time:?}");
-    let text = module.to_string();
-    assert!(
-        !text.contains("call @g") && !text.contains("is_constant"),
-        "every join was decided:\n{text}"
+    assert_closes_every_join(
+        &switch_into_joins_decided_in_turn(3000, 60_000),
+        "closing 3,000 joins behind a switch of 60,000 more cases",
     );
-    assert!(time < BOUND, "closing {COUNT} joins took {time:?}");
+}
+
+/// Closes the queries of `text`, which must decide every join, in less
+/// than [`BOUND`] times the processor time parsing `text` takes.
+fn assert_closes_every_join(text: &str, what: &str) {
+    let arena = Bump::new();
+    assert_cost_ratio(
+        what,
+        BOUND,
+        || cost("parsing", || drop(parse(&arena, text))),
+        || {
+            let arena = Bump::new();
+            let scratch = Bump::new();
+            let mut module = parse(&arena, text);
+            assert_verifies(&module, "the stress function");
+            let time = cost(what, || resolve_constant_queries(&mut module, &scratch));
+            assert_verifies(&module, "the closed stress function");
+            let text = module.to_string();
+            assert!(
+                !text.contains("call @g") && !text.contains("is_constant"),
+                "every join was decided:\n{text}"
+            );
+            time
+        },
+    );
 }

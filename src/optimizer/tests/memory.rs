@@ -738,9 +738,14 @@ global @table internal constant size 32, align 8 = bytes \
 /// Folding one load from a table of pointer and count pairs looks at the
 /// relocations near the load, not at all of them: a table with a pointer in
 /// every entry costs about what one without pointers does. A scan of every
-/// relocation for every load took 40 times as long at this size.
+/// relocation for every load took 40 times as long at this size; the bound
+/// is four times the processor time.
 #[test]
 fn folding_loads_from_a_table_of_pointers_is_linear() {
+    use crate::test_support::processor_time::{
+        assert_cost_ratio,
+        processor_time,
+    };
     const ENTRIES: usize = 24_000;
     let time = |pointers: bool| {
         let mut text = String::from("global @g internal size 4, align 4 = zero\n");
@@ -788,19 +793,16 @@ fn folding_loads_from_a_table_of_pointers_is_linear() {
             verify_each: false,
             ..only(&[Pass::Gvn])
         };
-        let start = Instant::now();
-        let report = optimize(&mut module, &options, &scratch);
-        let elapsed = start.elapsed();
+        let (report, time) = processor_time("GVN", || optimize(&mut module, &options, &scratch));
         // Each load is folded; equal constants and offsets merge too.
         assert!(report.transformations() >= ENTRIES as u64);
         assert!(!module.to_string().contains("load.i32"));
-        elapsed
+        time
     };
-    let plain = time(false);
-    let pointers = time(true);
-    eprintln!("{ENTRIES} entries: {plain:?} without pointers, {pointers:?} with");
-    assert!(
-        pointers < 4 * plain + std::time::Duration::from_millis(250),
-        "{ENTRIES} loads took {pointers:?} with a pointer in every entry and {plain:?} without"
+    assert_cost_ratio(
+        format_args!("{ENTRIES} loads with a pointer in every entry against none"),
+        4.0,
+        || time(false),
+        || time(true),
     );
 }

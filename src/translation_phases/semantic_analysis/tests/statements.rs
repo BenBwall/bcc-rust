@@ -983,13 +983,25 @@ fn unused_static_functions_follow_their_warning_group() {
 /// many reads of a large constant table, nested blocks that each begin
 /// with a call that does not return, and nested assignments and Microsoft
 /// call arguments after such a call, which code generation emits in
-/// another order.
+/// another order. Each row's whole analysis is timed at its size and at a
+/// quarter of it (`assert_linear_cost`).
 #[test]
 fn emission_model_queries_stay_linear() {
-    crate::test_support::on_compilation_stack(|| {
-        let length = 64_000;
-        let size = 20_000;
-        let depth = 16_000;
+    use crate::{
+        configuration::CompilerConfiguration,
+        test_support::processor_time::{
+            assert_linear_cost,
+            cost,
+        },
+    };
+    fn strlen(length: usize) -> String {
+        format!(
+            "static const char s[] = \"{}\"; int f(void) {{ if (__builtin_strlen(s) == 0) return \
+             1; return 0; }}",
+            "a".repeat(length)
+        )
+    }
+    fn table(size: usize) -> String {
         let mut table = format!("static const int t[{size}] = {{");
         for index in 0..size {
             write!(table, "{},", index % 7).unwrap();
@@ -999,82 +1011,92 @@ fn emission_model_queries_stay_linear() {
             write!(table, "if (t[{index}]) r++; ").unwrap();
         }
         table.push_str("return r; }");
-        let reverse = |count| {
-            let mut source = format!("static const int t[{count}] = {{");
-            for index in (0..count).rev() {
-                write!(source, "[{index}]={},", index % 7).unwrap();
-            }
-            source.push_str("}; int f(void) { if (t[1]) return 1; return 0; }");
-            source
-        };
-        let repeated_strlen = format!(
+        table
+    }
+    fn reverse(count: usize) -> String {
+        let mut source = format!("static const int t[{count}] = {{");
+        for index in (0..count).rev() {
+            write!(source, "[{index}]={},", index % 7).unwrap();
+        }
+        source.push_str("}; int f(void) { if (t[1]) return 1; return 0; }");
+        source
+    }
+    fn repeated_strlen(length: usize) -> String {
+        format!(
             "static const char s[] = \"{}\"; int f(void) {{ int r=0; {} return r; }}",
             "a".repeat(length),
             "if (__builtin_strlen(s)) r++;".repeat(400)
-        );
+        )
+    }
+    fn repeated_strlen_through_pointer(length: usize) -> String {
+        repeated_strlen(length).replace("char s[]", "char *const s")
+    }
+    fn blocks(depth: usize) -> String {
         let mut blocks = String::from("__attribute__((noreturn)) void die(void); void f(void) { ");
         for index in 0..depth {
             write!(blocks, "l{index}: {{ die(); ").unwrap();
         }
         blocks.push_str(&"}".repeat(depth + 1));
-        let assignment = format!(
+        blocks
+    }
+    fn assignment(depth: usize) -> String {
+        format!(
             "void abort(void); int a[4]; void f(void) {{ abort(), {}a[0]{} = 1; }}",
             "a[".repeat(depth),
             " = 1]".repeat(depth)
-        );
-        let compound = format!(
+        )
+    }
+    fn compound(depth: usize) -> String {
+        format!(
             "void abort(void); int a[4]; void f(void) {{ abort(), {}a[0]{} += 1; }}",
             "a[".repeat(depth),
             " += 1]".repeat(depth)
-        );
-        let arguments = format!(
+        )
+    }
+    fn arguments(depth: usize) -> String {
+        format!(
             "void abort(void); int g(int, int); void f(void) {{ abort(), {}0{}; }}",
             "g(".repeat(depth),
             ", 0)".repeat(depth)
-        );
-        let msvc = crate::configuration::CompilerConfiguration::default()
-            .with_target(crate::target::Target::WindowsMsvc);
-        for (source, configuration, budget) in [
+        )
+    }
+    /// A row's name, its source at a size, the size, and the configuration
+    /// other than the default.
+    type Row = (
+        &'static str,
+        fn(usize) -> String,
+        usize,
+        Option<CompilerConfiguration>,
+    );
+    crate::test_support::on_compilation_stack(|| {
+        let msvc = CompilerConfiguration::default().with_target(crate::target::Target::WindowsMsvc);
+        let rows: [Row; 9] = [
+            ("strlen", strlen, 64_000, None),
+            ("table", table, 20_000, None),
+            // The quadratic painter costs (300,000 / 75,000)^2 = 16 times
+            // as much at this size as at a quarter, where parsing takes
+            // four times as much.
+            ("reverse", reverse, 300_000, None),
+            ("repeated strlen", repeated_strlen, 64_000, None),
             (
-                format!(
-                    "static const char s[] = \"{}\"; int f(void) {{ if (__builtin_strlen(s) == 0) \
-                     return 1; return 0; }}",
-                    "a".repeat(length)
-                ),
+                "repeated strlen through a pointer",
+                repeated_strlen_through_pointer,
+                64_000,
                 None,
-                15,
             ),
-            (table, None, 15),
-            (reverse(size), None, 15),
-            // Keep the original budgets; this larger independent row rejects
-            // the quadratic painter after parsing cost is paid as well. Its
-            // linear cost is about 19 s in a local debug build and up to 42 s
-            // on CI runners, while a quadratic painter costs
-            // (600,000 / 20,000)^2 = 900 times what it does on the
-            // 20,000-entry row, so 120 s still separates the two.
-            (reverse(600_000), None, 120),
-            (repeated_strlen.clone(), None, 15),
-            (
-                repeated_strlen.replace("char s[]", "char *const s"),
-                None,
-                15,
-            ),
-            (blocks, None, 15),
-            (assignment, None, 15),
-            (compound, None, 15),
-            (arguments, Some(msvc), 15),
-        ] {
-            let start = std::time::Instant::now();
-            match configuration {
-                | Some(configuration) => with_configuration(&source, configuration, |_, _| {}),
-                | None => with_source(&source, |_, _| {}),
-            }
-            assert!(
-                start.elapsed().as_secs() < budget,
-                "{:?} (limit {budget}s): {}",
-                start.elapsed(),
-                &source[..80]
-            );
+            ("blocks", blocks, 16_000, None),
+            ("assignment", assignment, 16_000, None),
+            ("compound", compound, 16_000, None),
+            ("arguments", arguments, 16_000, Some(msvc)),
+        ];
+        for (name, source, size, configuration) in rows {
+            assert_linear_cost(name, size, |size| {
+                let source = source(size);
+                cost(name, || match configuration {
+                    | Some(configuration) => with_configuration(&source, configuration, |_, _| {}),
+                    | None => with_source(&source, |_, _| {}),
+                })
+            });
         }
     });
 }
@@ -1083,12 +1105,15 @@ fn emission_model_queries_stay_linear() {
 /// time the reachability walk repeats, so each repetition reads only what the
 /// new label reaches: both the walk for a function's end and the one for
 /// Clang's warnings that wait to be reached. PR #321's review measured
-/// 16,000 labels at 33 s when each repetition read the whole function; this
-/// row costs well under a second when it reads only what changed.
+/// 16,000 labels at 33 s when each repetition read the whole function; a
+/// quarter of the labels costs about a quarter of what they do now.
 #[test]
 fn reachability_walk_stays_linear_through_backward_jumps() {
-    let chain = |end: &str| {
-        let count = 20_000;
+    use crate::test_support::processor_time::{
+        assert_linear_cost,
+        processor_time,
+    };
+    let chain = |count: usize, end: &str| {
         let mut source = String::from("int f(int x) { goto l0; ");
         for index in (0..count).rev() {
             write!(source, "l{index}: goto l{}; ", index + 1).unwrap();
@@ -1099,36 +1124,33 @@ fn reachability_walk_stays_linear_through_backward_jumps() {
     let clang = crate::configuration::CompilerConfiguration::default()
         .with_compiler_identity(crate::configuration::CompilerIdentity::Clang);
     for (end, reaches_end) in [("return 0;", false), ("x + 1;", true)] {
-        let source = chain(end);
-        let start = std::time::Instant::now();
-        let mut kinds = Vec::new();
-        with_exact_configuration(&source, clang, |context, _| {
-            kinds.extend(
-                context
-                    .take_pending_errors()
-                    .iter()
-                    .filter_map(|e| match e {
-                        | TranslationError::Semantic(e) => Some(e.kind),
-                        | _ => None,
-                    }),
+        assert_linear_cost(end, 20_000, |count| {
+            let source = chain(count, end);
+            let mut kinds = Vec::new();
+            let ((), time) =
+                processor_time(end, || {
+                    with_exact_configuration(&source, clang, |context, _| {
+                        kinds.extend(context.take_pending_errors().iter().filter_map(
+                            |e| match e {
+                                | TranslationError::Semantic(e) => Some(e.kind),
+                                | _ => None,
+                            },
+                        ));
+                    });
+                });
+            let returns = kinds
+                .iter()
+                .any(|kind| matches!(kind, SemanticErrorKind::ReturnFlow(_)));
+            let unused = kinds
+                .iter()
+                .any(|kind| matches!(kind, SemanticErrorKind::Unused(_)));
+            assert_eq!(
+                (returns, unused),
+                (reaches_end, reaches_end),
+                "{end}: {kinds:?}"
             );
+            time
         });
-        assert!(
-            start.elapsed().as_secs() < 15,
-            "{end}: {:?} (limit 15s)",
-            start.elapsed()
-        );
-        let returns = kinds
-            .iter()
-            .any(|kind| matches!(kind, SemanticErrorKind::ReturnFlow(_)));
-        let unused = kinds
-            .iter()
-            .any(|kind| matches!(kind, SemanticErrorKind::Unused(_)));
-        assert_eq!(
-            (returns, unused),
-            (reaches_end, reaches_end),
-            "{end}: {kinds:?}"
-        );
     }
 }
 

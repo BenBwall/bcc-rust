@@ -3,6 +3,10 @@
 use std::fmt::Write as _;
 
 use super::*;
+use crate::test_support::processor_time::{
+    assert_cost_ratio,
+    cost,
+};
 
 /// The edges and dominator tree of the only function in `text`, checked by
 /// `check` with block numbers.
@@ -164,27 +168,31 @@ fn large_switch_preserves_order_and_builds_edges_quickly() {
         });
     }
     text.push_str("}\n");
+    // Measured against parsing the text, which grows with it alone.
     let arena = Bump::new();
     let module = parse(&arena, &text);
     let body = module.functions().next().unwrap().1.body.as_ref().unwrap();
-    let start = std::time::Instant::now();
-    for _ in 0..4 {
-        let scratch = Bump::new();
-        let cfg = ControlFlowGraph::compute(body, &scratch);
-        assert_eq!(cfg.successors(Block::new(0)).len(), targets);
-        for (index, &block) in cfg.successors(Block::new(0)).iter().enumerate() {
-            assert_eq!(block, Block::new(targets - index));
-        }
-        assert_eq!(cfg.predecessors(Block::new(0)), []);
-        assert_eq!(cfg.predecessors(Block::new(1)), blocks(&[0, 2]));
-        for target in 2..=targets {
-            assert_eq!(cfg.predecessors(Block::new(target)), blocks(&[0]));
-        }
-    }
-    assert!(
-        start.elapsed() < std::time::Duration::from_secs(1),
-        "four CFG constructions took {:?}; successor deduplication must be linear",
-        start.elapsed()
+    assert_cost_ratio(
+        "four CFG constructions; successor deduplication must be linear",
+        5.0,
+        || cost("parsing", || drop(parse(&arena, &text))),
+        || {
+            cost("four CFG constructions", || {
+                for _ in 0..4 {
+                    let scratch = Bump::new();
+                    let cfg = ControlFlowGraph::compute(body, &scratch);
+                    assert_eq!(cfg.successors(Block::new(0)).len(), targets);
+                    for (index, &block) in cfg.successors(Block::new(0)).iter().enumerate() {
+                        assert_eq!(block, Block::new(targets - index));
+                    }
+                    assert_eq!(cfg.predecessors(Block::new(0)), []);
+                    assert_eq!(cfg.predecessors(Block::new(1)), blocks(&[0, 2]));
+                    for target in 2..=targets {
+                        assert_eq!(cfg.predecessors(Block::new(target)), blocks(&[0]));
+                    }
+                }
+            })
+        },
     );
 }
 
@@ -280,20 +288,27 @@ fn dominance_queries_on_deep_trees_take_constant_time() {
         .unwrap();
     }
     text.push_str("    return\n}\n");
+    // Measured against parsing the text, which grows with it alone.
+    let arena = Bump::new();
     with_tree(&text, |_, _, tree| {
         let last = Block::new(diamonds * 3);
-        let start = std::time::Instant::now();
-        for diamond in 0..diamonds {
-            let head = Block::new(diamond * 3);
-            assert!(tree.dominates(head, last));
-            assert!(!tree.dominates(last, head));
-            assert!(!tree.dominates(Block::new(diamond * 3 + 1), last));
-        }
-        assert!(
-            start.elapsed() < std::time::Duration::from_secs(1),
-            "{} dominance queries took {:?}; they must not walk the tree",
-            3 * diamonds,
-            start.elapsed()
+        assert_cost_ratio(
+            format_args!(
+                "{} dominance queries; they must not walk the tree",
+                3 * diamonds
+            ),
+            5.0,
+            || cost("parsing", || drop(parse(&arena, &text))),
+            || {
+                cost("dominance queries", || {
+                    for diamond in 0..diamonds {
+                        let head = Block::new(diamond * 3);
+                        assert!(tree.dominates(head, last));
+                        assert!(!tree.dominates(last, head));
+                        assert!(!tree.dominates(Block::new(diamond * 3 + 1), last));
+                    }
+                })
+            },
         );
     });
 }

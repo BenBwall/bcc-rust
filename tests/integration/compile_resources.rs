@@ -76,6 +76,23 @@ mod tests {
     /// time the compiler used, user and system, which time spent waiting
     /// for a loaded machine does not inflate.
     fn run_within(source: &str, args: &[&str], compile: bool, budget: Budget) -> Duration {
+        let (status, messages, processor) = run_child(source, args, compile, budget);
+        assert!(
+            libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0,
+            "{args:?}: status {status:#x}\n{messages}"
+        );
+        processor
+    }
+
+    /// Runs the compiler as [`run_within`] does, whether or not it
+    /// succeeds, and returns its `wait4` status, what it wrote to standard
+    /// error, and the processor time it used.
+    fn run_child(
+        source: &str,
+        args: &[&str],
+        compile: bool,
+        budget: Budget,
+    ) -> (i32, String, Duration) {
         let scratch = Scratch::new();
         let input = scratch.0.join("input.c");
         fs::write(&input, source).unwrap();
@@ -138,15 +155,11 @@ mod tests {
         drop(child);
         let messages = fs::read_to_string(scratch.0.join("stderr.txt")).unwrap();
         assert!(
-            libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0,
-            "{args:?}: status {status:#x}\n{messages}"
-        );
-        assert!(
             peak <= limit,
             "{args:?}: peak {} MiB exceeds {budget:?}",
             peak >> 20
         );
-        processor
+        (status, messages, processor)
     }
 
     /// A `timeval` from `wait4`'s resource usage as a duration.
@@ -351,6 +364,43 @@ mod tests {
         assert!(
             times.len() < 2,
             "{count} functions with a warning each against the same with -w took {times:?}"
+        );
+    }
+
+    /// Rendering a diagnostic whose label spans the lines the parser skips
+    /// rescanned every mark for each rendered line: about 15 s for 60,000
+    /// lines. The check is relative, as for the switch lookup: the
+    /// processor time of 60,000 lines against 15,000, which may be eight
+    /// times, in either of two tries; the square would be sixteen.
+    #[test]
+    fn a_label_spanning_many_lines_renders_in_linear_time() {
+        let budget = Budget {
+            megabytes: 1000,
+            seconds:   60,
+        };
+        let render = |lines: usize| {
+            let source = format!("int a = 1 2\n{}{}", "x\n".repeat(lines), ";\nint b;\n");
+            let (status, messages, processor) = run_child(&source, &[], false, budget);
+            assert!(
+                libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 1,
+                "status {status:#x}\n{messages}"
+            );
+            assert!(messages.contains("1 error generated."), "{messages}");
+            processor
+        };
+        let mut times = Vec::new();
+        for _ in 0..2 {
+            let reference = render(15_000);
+            let measured = render(60_000);
+            eprintln!("60,000 skipped lines: {measured:?}; 15,000: {reference:?}");
+            if measured < reference * 8 {
+                break;
+            }
+            times.push((measured, reference));
+        }
+        assert!(
+            times.len() < 2,
+            "60,000 skipped lines against 15,000 took {times:?}"
         );
     }
 

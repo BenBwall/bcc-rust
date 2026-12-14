@@ -660,10 +660,14 @@ fn deep_call_graph_uses_an_explicit_stack() {
 /// A block's calls are expanded in one pass over its instructions: `n`
 /// calls cost `n` copies of the callee, not `n` copies of what follows each
 /// call too, which took 11 s and 740 MiB for 16,384 calls where it now
-/// takes a tenth of the time. Four times the calls may take eight times as
-/// long; the square would be sixteen.
+/// takes a tenth of the time. Four times the calls may take eight times the
+/// processor time; the square would be sixteen.
 #[test]
 fn expanding_the_calls_of_one_block_is_linear() {
+    use crate::test_support::processor_time::{
+        assert_linear_cost,
+        processor_time,
+    };
     let time = |calls: usize| {
         let mut text =
             String::from(
@@ -683,19 +687,13 @@ fn expanding_the_calls_of_one_block_is_linear() {
             verify_each: false,
             ..only(&[Pass::Inline])
         };
-        let start = Instant::now();
-        let report = optimize(&mut module, &options, &scratch);
-        let elapsed = start.elapsed();
+        let (report, time) =
+            processor_time("inlining", || optimize(&mut module, &options, &scratch));
         assert_eq!(report.stats(Pass::Inline).changes, calls as u64);
         assert!(!module.to_string().contains("call @add"));
-        elapsed
+        time
     };
-    let (few, many) = (time(6_000), time(24_000));
-    eprintln!("6,000 calls: {few:?}; 24,000 calls: {many:?}");
-    assert!(
-        many < 8 * few + std::time::Duration::from_millis(250),
-        "24,000 calls took {many:?} and 6,000 took {few:?}"
-    );
+    assert_linear_cost("expanding the calls of one block", 24_000, time);
 }
 
 /// GCC never copies a function that reads its own incoming registers

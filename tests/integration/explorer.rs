@@ -1032,26 +1032,28 @@ mod tests {
 
     #[test]
     fn a_long_line_maps_in_linear_time() {
-        // One line of 288 KB: every token used to recount the line.
-        let source = "int x;".repeat(48_000) + "\n";
-        let started = std::time::Instant::now();
-        let output = compile(&source, &options(false));
-        let elapsed = started.elapsed();
-        let tokens = output.pp_tokens.unwrap();
-        let last = tokens
-            .iter()
-            .rev()
-            .find(|token| token.kind == "punctuator")
-            .unwrap();
-        assert_eq!(
-            (last.line, last.column, last.end_column),
-            (1, 288_000, 288_001)
-        );
-        let lines = output.preprocessed_lines.unwrap();
-        assert!(lines.iter().any(|line| line.line == Some(1)));
-        // The whole compilation in a debug build takes a few seconds; the
-        // quadratic mapping took minutes.
-        assert!(elapsed.as_secs() < 30, "{elapsed:?}");
+        // One line of 288 KB: every token used to recount the line, which
+        // took minutes for the whole compilation where a debug build takes
+        // a few seconds; a quarter of the line costs about a quarter.
+        crate::processor_time::assert_linear_cost("a long line", 48_000, |count| {
+            let source = "int x;".repeat(count) + "\n";
+            let mut output = None;
+            let time = crate::processor_time::cost("compiling", || {
+                output = Some(compile(&source, &options(false)));
+            });
+            let output = output.unwrap();
+            let tokens = output.pp_tokens.unwrap();
+            let last = tokens
+                .iter()
+                .rev()
+                .find(|token| token.kind == "punctuator")
+                .unwrap();
+            let end = u32::try_from(6 * count).unwrap();
+            assert_eq!((last.line, last.column, last.end_column), (1, end, end + 1));
+            let lines = output.preprocessed_lines.unwrap();
+            assert!(lines.iter().any(|line| line.line == Some(1)));
+            time
+        });
     }
 
     #[test]

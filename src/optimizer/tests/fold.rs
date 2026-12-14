@@ -7,7 +7,6 @@ fn freeze_lookup_stays_fast_with_many_noundef_parameters_and_bit_field_writes() 
     use std::{
         fmt::Write as _,
         path::Path,
-        time::Duration,
     };
 
     use crate::{
@@ -20,6 +19,10 @@ fn freeze_lookup_stays_fast_with_many_noundef_parameters_and_bit_field_writes() 
             parse_translation_unit,
         },
         target::Target,
+        test_support::processor_time::{
+            assert_cost_ratio,
+            cost,
+        },
         translation_phases::Context,
     };
 
@@ -46,7 +49,7 @@ fn freeze_lookup_stays_fast_with_many_noundef_parameters_and_bit_field_writes() 
     let sema = analyze_translation_unit(&mut context, &unit);
     let arena = Bump::new();
     let mut scratch = Bump::new();
-    let mut module = lower_translation_unit(
+    let module = lower_translation_unit(
         &context,
         &unit,
         &sema,
@@ -61,18 +64,27 @@ fn freeze_lookup_stays_fast_with_many_noundef_parameters_and_bit_field_writes() 
         1024
     );
     assert_eq!(module.to_string().matches("freeze.").count(), 1024);
-    let report = optimize(&mut module, &only(&[Pass::Fold]), &scratch);
-    // Measure only fold, excluding parsing, lowering, lifting and verification.
-    // Bound the former ~537M comparisons, allowing 250 ms for an instruction
-    // walk whose expected time is only a few milliseconds.
-    let elapsed = report.stats(Pass::Fold).time;
-    eprintln!("fold scaling: {elapsed:?}");
-    assert!(
-        elapsed < Duration::from_millis(250),
-        "fold took {elapsed:?}"
+    // Fold alone, against parsing the lowered module's text, which grows
+    // with the module alone. Looking each freeze up among the noundef
+    // parameters by walking the instructions made about 537 million
+    // comparisons here; an instruction walk is a few milliseconds.
+    let text = module.to_string();
+    let arena = Bump::new();
+    assert_cost_ratio(
+        "fold",
+        5.0,
+        || cost("parsing", || drop(parse(&arena, &text))),
+        || {
+            let arena = Bump::new();
+            let mut module = parse(&arena, &text);
+            let time = cost("fold", || {
+                _ = optimize(&mut module, &only(&[Pass::Fold]), &scratch);
+            });
+            assert_verifies(&module, "the folded C");
+            assert_eq!(module.to_string().matches("freeze.").count(), 1024);
+            time
+        },
     );
-    assert_verifies(&module, "the folded C");
-    assert_eq!(module.to_string().matches("freeze.").count(), 1024);
 }
 
 #[test]

@@ -2068,20 +2068,26 @@ fn always_inline_order_ignores_overridden_static_initializer_values() {
 /// never queries the enclosing owner of a block static's initializer.
 #[test]
 fn nested_static_initializer_ownership_stays_linear() {
+    use crate::test_support::processor_time::{
+        assert_linear_cost,
+        cost,
+    };
     crate::test_support::on_compilation_stack(|| {
-        let depth = 16_000;
-        let mut source = String::from(
-            "static inline __attribute__((always_inline)) int f(void) { return 1; } static inline \
-             __attribute__((always_inline)) int h(void) { return f(); } int main(void) {",
-        );
-        for index in 0..depth {
-            write!(source, "{{ static int (*p{index})(void) = h;").unwrap();
-        }
-        source.push_str(&"}".repeat(depth));
-        source.push_str("return h(); }");
-        let start = std::time::Instant::now();
-        drop(lower_with(&source, CompilerConfiguration::default()).unwrap());
-        assert!(start.elapsed().as_secs() < 15, "{:?}", start.elapsed());
+        assert_linear_cost("nested static initializers", 16_000, |depth| {
+            let mut source = String::from(
+                "static inline __attribute__((always_inline)) int f(void) { return 1; } static \
+                 inline __attribute__((always_inline)) int h(void) { return f(); } int main(void) \
+                 {",
+            );
+            for index in 0..depth {
+                write!(source, "{{ static int (*p{index})(void) = h;").unwrap();
+            }
+            source.push_str(&"}".repeat(depth));
+            source.push_str("return h(); }");
+            cost("lowering", || {
+                drop(lower_with(&source, CompilerConfiguration::default()).unwrap());
+            })
+        });
     });
 }
 
@@ -2210,23 +2216,28 @@ fn always_inline_order_follows_final_review_emission_boundaries() {
 /// when the copied values carry function addresses.
 #[test]
 fn short_static_range_copies_stay_linear() {
-    let count = 20_000;
-    let mut source = String::from(
-        "static inline __attribute__((always_inline)) int f(void) { return 1; } static inline \
-         __attribute__((always_inline)) int h(void) { return f(); } int main(void) { static int \
-         (*const p[])(void) = {",
-    );
-    for index in 0..count {
-        write!(source, "[{} ... {}]=h,", 2 * index, 2 * index + 1).unwrap();
-    }
-    source.push_str("}; return p[0](); }");
-    let start = std::time::Instant::now();
-    drop(
-        lower_with(
-            &source,
-            CompilerConfiguration::default().with_gnu_extensions(true),
-        )
-        .unwrap(),
-    );
-    assert!(start.elapsed().as_secs() < 15, "{:?}", start.elapsed());
+    use crate::test_support::processor_time::{
+        assert_linear_cost,
+        cost,
+    };
+    assert_linear_cost("short static range copies", 20_000, |count| {
+        let mut source = String::from(
+            "static inline __attribute__((always_inline)) int f(void) { return 1; } static inline \
+             __attribute__((always_inline)) int h(void) { return f(); } int main(void) { static \
+             int (*const p[])(void) = {",
+        );
+        for index in 0..count {
+            write!(source, "[{} ... {}]=h,", 2 * index, 2 * index + 1).unwrap();
+        }
+        source.push_str("}; return p[0](); }");
+        cost("lowering", || {
+            drop(
+                lower_with(
+                    &source,
+                    CompilerConfiguration::default().with_gnu_extensions(true),
+                )
+                .unwrap(),
+            );
+        })
+    });
 }
