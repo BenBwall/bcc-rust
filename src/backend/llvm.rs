@@ -317,9 +317,8 @@ pub(crate) enum EmitError<'m> {
     /// A module whose rounding mode may change holds a `bf16` value, whose
     /// conversions LLVM 23 miscompiles in a `strictfp` function.
     #[error(
-        "a __bf16 value where the rounding mode may change (FENV_ACCESS or -frounding-math): \
-         LLVM 23 miscompiles __bf16 conversions in strict floating-point code; use \
-         --backend=native"
+        "a __bf16 value where the rounding mode may change (FENV_ACCESS or -frounding-math): LLVM \
+         23 miscompiles __bf16 conversions in strict floating-point code; use --backend=native"
     )]
     DynamicRoundingBfloat,
     /// A GNU global register variable in a general register LLVM has no

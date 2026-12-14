@@ -8,9 +8,9 @@
 //! digits looks at the next digit and at whether anything nonzero remains,
 //! and rounds in the program's rounding mode, as glibc does: halfway cases
 //! to even in the default mode, and up, down or toward zero in the others
-//! (`floating_environment.rs`). Hexadecimal output takes the digits straight from the
-//! representation: `double` and binary128 normalize to a leading `1` (or
-//! `0` for denormals), while glibc prints the x87 significand's top four
+//! (`floating_environment.rs`). Hexadecimal output takes the digits straight
+//! from the representation: `double` and binary128 normalize to a leading `1`
+//! (or `0` for denormals), while glibc prints the x87 significand's top four
 //! bits as the leading digit (`0x8p-3` for 1.0).
 //!
 //! C99: §7.19.6.1 paragraph 8, pp. 278-279; PDF pp. 290-291 (the `f`, `e`,
@@ -174,7 +174,13 @@ pub(super) fn format(
         | b'a' => hexadecimal(value, negative, precision, alternate, upper, out),
         | b'f' => {
             let mut expansion = Expansion::new(significand, exponent, integer);
-            fixed(&mut expansion, negative, precision.unwrap_or(6), alternate, out);
+            fixed(
+                &mut expansion,
+                negative,
+                precision.unwrap_or(6),
+                alternate,
+                out,
+            );
         },
         | b'e' => {
             let mut expansion = Expansion::new(significand, exponent, integer);
@@ -278,16 +284,43 @@ fn fixed(
 /// Whether a kept last digit `last` of a value that is `negative` rounds
 /// up given the `next` digit and whether any nonzero digit follows it.
 fn round_up(negative: bool, last: u8, next: u8, rest: bool) -> bool {
-    away(negative, next > 5 || (next == 5 && rest), next == 5 && !rest, next != 0 || rest, last)
+    away(negative, Dropped::of(next, 5, rest), last)
+}
+
+/// What rounding drops, against half a unit of the last kept digit.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Dropped {
+    Nothing,
+    BelowHalf,
+    Half,
+    AboveHalf,
+}
+
+impl Dropped {
+    /// What dropping the `next` digit, whose half is `half`, and a nonzero
+    /// `rest` after it (or none) drops.
+    const fn of(next: u8, half: u8, rest: bool) -> Self {
+        if next > half || (next == half && rest) {
+            Self::AboveHalf
+        } else if next == half {
+            Self::Half
+        } else if next != 0 || rest {
+            Self::BelowHalf
+        } else {
+            Self::Nothing
+        }
+    }
 }
 
 /// Whether rounding a value that is `negative` takes its magnitude up, in
-/// the program's rounding mode, given whether the dropped part is `above`
-/// half a unit, exactly `half`, or `inexact` at all, and the kept `last`
+/// the program's rounding mode, given what it drops and the kept `last`
 /// digit: glibc's `round_away`.
-fn away(negative: bool, above: bool, half: bool, inexact: bool, last: u8) -> bool {
-    match crate::backend::interpreter::floating_environment::current().map_or(0, |state| state.rounding) {
-        | 0 => above || (half && last % 2 == 1),
+fn away(negative: bool, dropped: Dropped, last: u8) -> bool {
+    let inexact = dropped != Dropped::Nothing;
+    match crate::backend::interpreter::floating_environment::current()
+        .map_or(0, |state| state.rounding)
+    {
+        | 0 => dropped == Dropped::AboveHalf || (dropped == Dropped::Half && last % 2 == 1),
         | 1 => negative && inexact,
         | 2 => !negative && inexact,
         | _ => false,
@@ -602,9 +635,7 @@ fn hexadecimal(
             .any(|&digit| digit != 0);
         let up = away(
             negative,
-            next > 8 || (next == 8 && rest),
-            next == 8 && !rest,
-            next != 0 || rest,
+            Dropped::of(next, 8, rest),
             u8::try_from(last % 2).unwrap_or(0),
         );
         if up {

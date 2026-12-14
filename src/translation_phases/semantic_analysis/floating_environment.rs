@@ -84,11 +84,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// Enters the compound statement `s`, which sets the access its pragma
     /// asks for until it ends.
     pub(super) fn enter_fenv_block(&mut self, s: &'tu Statement<'tu>) {
-        if let Some(&on) = self
-            .context
-            .fenv_blocks
-            .get(&std::ptr::from_ref(s).addr())
-        {
+        if let Some(&on) = self.context.fenv_blocks.get(&std::ptr::from_ref(s).addr()) {
             self.work.push(Work::RestoreFenvAccess(self.fenv_access));
             self.fenv_access = on || self.context.configuration.rounding_math();
         }

@@ -159,8 +159,7 @@ const fn supported() -> bool {
 fn observes(module: &Module<'_>) -> bool {
     module.floating_environment_access()
         || module.functions().any(|(_, function)| {
-            function.body.is_none()
-                && super::host::FLOATING_ENVIRONMENT.contains(&function.name)
+            function.body.is_none() && super::host::FLOATING_ENVIRONMENT.contains(&function.name)
         })
 }
 
@@ -229,7 +228,10 @@ pub(crate) fn check_conversion(opcode: Opcode, from: Type, to: Type) -> Result<(
         })
         .or_else(|fault| if exact { Ok(()) } else { Err(fault) });
     }
-    if [from, to].iter().any(|ty| matches!(ty, Type::F16 | Type::BF16)) {
+    if [from, to]
+        .iter()
+        .any(|ty| matches!(ty, Type::F16 | Type::BF16))
+    {
         return unmodelled("a _Float16 or __bf16 conversion")
             .or_else(|fault| if exact { Ok(()) } else { Err(fault) });
     }
@@ -273,27 +275,44 @@ pub(crate) fn sqrt(value: RuntimeValue) -> Option<RuntimeValue> {
     Some(value)
 }
 
-/// Raises the flags of a comparison of `a` with `b`: "invalid" for a NaN
+/// A comparison of `a` with `b` of type `ty`, whose `result` the caller
+/// computes, raising its flags: "invalid" for a NaN
 /// operand if it is `signaling` (C's relational operators), and for a
 /// signaling NaN (or an x87 encoding the processor refuses) in any case.
 /// C99: §F.3 paragraph 1, pp. 445-447; PDF pp. 457-459; §7.12.14
 /// paragraph 1, p. 240; PDF p. 252.
-pub(crate) fn compare(signaling: bool, a: RuntimeValue, b: RuntimeValue) {
-    if STATE.get().is_none() {
-        return;
+pub(crate) fn compare(
+    signaling: bool,
+    ty: Type,
+    [a, b]: [RuntimeValue; 2],
+    result: impl FnOnce(RuntimeValue, RuntimeValue) -> RuntimeValue,
+) -> Result<RuntimeValue, Fault> {
+    check_type(ty)?;
+    if STATE.get().is_some() {
+        compare_flags(signaling, a, b);
     }
+    Ok(result(a, b))
+}
+
+/// The flags of a comparison of `a` with `b`; see [`compare`].
+fn compare_flags(signaling: bool, a: RuntimeValue, b: RuntimeValue) {
     let invalid = [a, b].into_iter().any(|value| match classify(value) {
         | Some(Kind::Quiet) => signaling,
         | Some(Kind::Signaling) => true,
         | _ => false,
     });
-    raise(if invalid { 1 } else { 0 });
+    raise(u8::from(invalid));
 }
 
 /// A conversion in the kept environment; `None` when it is not kept or for
 /// a conversion [`super::arithmetic::convert`] computes as before, raising
 /// its flags here.
-pub(crate) fn convert(opcode: Opcode, from: Type, to: Type, a: RuntimeValue) -> Option<RuntimeValue> {
+pub(crate) fn convert(
+    opcode: Opcode,
+    from: Type,
+    to: Type,
+    a: RuntimeValue,
+) -> Option<RuntimeValue> {
     let state = STATE.get()?;
     match opcode {
         | Opcode::Fptosi | Opcode::Fptoui => {
@@ -319,7 +338,8 @@ pub(crate) fn convert(opcode: Opcode, from: Type, to: Type, a: RuntimeValue) -> 
             } else {
                 (false, bits)
             };
-            let (converted, flags) = software::from_integer(state.rounding, negative, magnitude, to)?;
+            let (converted, flags) =
+                software::from_integer(state.rounding, negative, magnitude, to)?;
             raise(flags);
             Some(converted)
         },

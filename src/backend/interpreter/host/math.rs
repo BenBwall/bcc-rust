@@ -59,8 +59,9 @@ pub(super) fn call(
     // The x87 functions compute glibc's algorithms on the x87 model, to
     // nearest, and keep no flags (`floating_environment.rs`).
     if precision == Type::F80
-        && let Err(fault) =
-            crate::backend::interpreter::floating_environment::unmodelled("a long double math function")
+        && let Err(fault) = crate::backend::interpreter::floating_environment::unmodelled(
+            "a long double math function",
+        )
     {
         return Some(Err(fault));
     }

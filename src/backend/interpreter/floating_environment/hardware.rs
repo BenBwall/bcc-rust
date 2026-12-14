@@ -223,9 +223,9 @@ fn x87_narrow(mode: u8, a: X87, single: bool) -> (RuntimeValue, u8) {
     let mut status = 0_u16;
     let value = a.to_bits().to_le_bytes();
     let mut result = [0_u8; 8];
-    // SAFETY: As in `x87!`.
-    unsafe {
-        if single {
+    if single {
+        // SAFETY: As in `x87!`.
+        unsafe {
             asm!(
                 "fnstcw word ptr [{saved}]",
                 "fldcw word ptr [{word}]",
@@ -250,7 +250,10 @@ fn x87_narrow(mode: u8, a: X87, single: bool) -> (RuntimeValue, u8) {
                 out("st(7)") _,
                 options(nostack, preserves_flags),
             );
-        } else {
+        }
+    } else {
+        // SAFETY: As in `x87!`.
+        unsafe {
             asm!(
                 "fnstcw word ptr [{saved}]",
                 "fldcw word ptr [{word}]",

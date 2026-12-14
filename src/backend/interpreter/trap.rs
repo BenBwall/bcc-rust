@@ -363,18 +363,18 @@ impl fmt::Display for Unsupported {
             | Self::RoundingMode(operation) =>
                 return write!(
                     f,
-                    "{operation} in a rounding mode other than to nearest, which the \
-                     interpreter computes only to nearest; compile it with -o instead"
+                    "{operation} in a rounding mode other than to nearest, which the interpreter \
+                     computes only to nearest; compile it with -o instead"
                 ),
             | Self::UnknownFlags(operation) =>
                 return write!(
                     f,
-                    "the floating exception flags after {operation}, whose flags the \
-                     interpreter does not model; compile it with -o instead"
+                    "the floating exception flags after {operation}, whose flags the interpreter \
+                     does not model; compile it with -o instead"
                 ),
             | Self::FloatingTrap =>
-                "a floating exception that traps (feenableexcept), which raises SIGFPE; compile \
-                 it with -o instead",
+                "a floating exception that traps (feenableexcept), which raises SIGFPE; compile it \
+                 with -o instead",
             | Self::FloatingEnvironment(index) =>
                 return write!(
                     f,

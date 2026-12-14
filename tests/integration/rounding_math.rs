@@ -91,11 +91,11 @@ int array(void) { int a[(int) (1.0 / 3.0 * 9.0)]; return sizeof a; }
                 "{what}: {name}: {text}"
             );
         }
+        assert!(!function(text, "read").contains("fdiv"), "{what}: {text}");
         assert!(
-            !function(text, "read").contains("fdiv"),
+            text.contains("= bytes \"555555555555d53f\""),
             "{what}: {text}"
         );
-        assert!(text.contains("= bytes \"555555555555d53f\""), "{what}: {text}");
     }
 
     /// Without the pragma or `-frounding-math` everything folds. Where a
@@ -122,17 +122,21 @@ int array(void) { int a[(int) (1.0 / 3.0 * 9.0)]; return sizeof a; }
                     &stdout(&[identity, opt, "-frounding-math", "--emit=ir"], CONSTANTS),
                     "-frounding-math",
                 );
-                assert_folded(&stdout(&[identity, opt, "--emit=ir"], CONSTANTS), "default", &[
-                    "third", "narrowed", "sum", "big", "compared",
-                ]);
+                assert_folded(
+                    &stdout(&[identity, opt, "--emit=ir"], CONSTANTS),
+                    "default",
+                    &["third", "narrowed", "sum", "big", "compared"],
+                );
                 // `DEFAULT` is `OFF`, and `-ftrapping-math` keeps the
                 // flags but not the mode.
                 let off = format!(
                     "#pragma STDC FENV_ACCESS ON\n#pragma STDC FENV_ACCESS DEFAULT\n{CONSTANTS}"
                 );
-                assert_folded(&stdout(&[identity, opt, "--emit=ir"], &off), "DEFAULT", &[
-                    "third", "narrowed", "sum", "compared",
-                ]);
+                assert_folded(
+                    &stdout(&[identity, opt, "--emit=ir"], &off),
+                    "DEFAULT",
+                    &["third", "narrowed", "sum", "compared"],
+                );
             }
         }
     }
@@ -238,11 +242,21 @@ struct s {
             (&["-frounding-math", "-ffast-math"], false),
             (&["-ffast-math", "-frounding-math"], true),
             (
-                &["--compiler-identity=gcc", "-frounding-math", "-ffast-math", "-fno-fast-math"],
+                &[
+                    "--compiler-identity=gcc",
+                    "-frounding-math",
+                    "-ffast-math",
+                    "-fno-fast-math",
+                ],
                 true,
             ),
             (
-                &["--compiler-identity=clang", "-frounding-math", "-ffast-math", "-fno-fast-math"],
+                &[
+                    "--compiler-identity=clang",
+                    "-frounding-math",
+                    "-ffast-math",
+                    "-fno-fast-math",
+                ],
                 false,
             ),
             (&["-ftrapping-math"], false),
@@ -276,9 +290,14 @@ struct s {
         }
         // `cl`'s `/fp:strict` and `/fp:except` are taken now.
         for model in ["/fp:strict", "/fp:except", "/fp:strict /fp:precise"] {
-            let mut command = Command::new(env!("CARGO_BIN_EXE_bcc-rust"));
-            command.arg("--msvc-mode").args(model.split(' ')).args(["/c", "/Fothird.obj"]);
-            let output = command.arg(&path).current_dir(&directory).output().unwrap();
+            let output = Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
+                .arg("--msvc-mode")
+                .args(model.split(' '))
+                .args(["/c", "/Fothird.obj"])
+                .arg(&path)
+                .current_dir(&directory)
+                .output()
+                .unwrap();
             assert!(
                 output.status.success(),
                 "{model}: {}",
@@ -354,10 +373,9 @@ int main(void) {
         if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
             return;
         }
-        let expected = "3fa66666 43e0000000000000 3fd5555555555555 1\n\
-                        3fa66667 43e0000000000000 3fd5555555555556 1\n\
-                        3fa66666 43dfffffffffffff 3fd5555555555555 1\n\
-                        3fa66666 43dfffffffffffff 3fd5555555555555 1\n";
+        let expected = "3fa66666 43e0000000000000 3fd5555555555555 1\n3fa66667 43e0000000000000 \
+                        3fd5555555555556 1\n3fa66666 43dfffffffffffff 3fd5555555555555 \
+                        1\n3fa66666 43dfffffffffffff 3fd5555555555555 1\n";
         for identity in ["--compiler-identity=gcc", "--compiler-identity=clang"] {
             for (what, printed) in run_arms(&[identity, "-frounding-math"], MODES) {
                 assert_eq!(printed, expected, "{what}");
@@ -485,12 +503,19 @@ int main(void) {
         // accessible, or the compilers fold `rint (2.5)` to nearest.
         let pragma = format!("#pragma STDC FENV_ACCESS ON\n{ENVIRONMENT}");
         for (flags, source) in [
-            (&["--compiler-identity=gcc", "-frounding-math"][..], ENVIRONMENT),
+            (
+                &["--compiler-identity=gcc", "-frounding-math"][..],
+                ENVIRONMENT,
+            ),
             (&["--compiler-identity=clang"], pragma.as_str()),
         ] {
             let printed = run_arms(flags, source);
             let (reference_arm, reference) = &printed[printed.len() - 2];
-            assert_eq!(reference.lines().count(), 13, "{reference_arm}: {reference}");
+            assert_eq!(
+                reference.lines().count(),
+                13,
+                "{reference_arm}: {reference}"
+            );
             for (what, output) in &printed {
                 assert_eq!(output, reference, "{what} against {reference_arm}");
             }
@@ -570,6 +595,11 @@ int main(void) {
             "#include <fenv.h>\nint main(void) { volatile __float128 q = 1; q = q / 3; \
              feclearexcept(FE_ALL_EXCEPT); return fetestexcept(FE_ALL_EXCEPT); }\n",
         );
-        assert_eq!(output.status.code(), Some(0), "{}", String::from_utf8_lossy(&output.stderr));
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 }

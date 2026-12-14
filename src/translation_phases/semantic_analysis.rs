@@ -39,8 +39,8 @@
 //!   `exceptional_constants.rs` folds what GCC and Clang fold of those §6.6p4
 //!   leaves without a value; `address_truth.rs` folds what an address's truth
 //!   decides; `constants.rs` folds floating values, and
-//!   `floating_environment.rs` keeps from folding what runs in an
-//!   accessible floating environment.
+//!   `floating_environment.rs` keeps from folding what runs in an accessible
+//!   floating environment.
 //! - Language extensions: `assembly.rs` and `assembly/` check GNU `asm`
 //!   statements' constraints, operands, clobbers and templates; `generic.rs`
 //!   selects C11 generic associations; `type_generic.rs` checks GNU type
@@ -2347,6 +2347,10 @@ enum Work<'tu, 's> {
     EndStatementExpressionLayouts(usize),
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Each flag is an independent fact about where analysis stands."
+)]
 struct Analyzer<'a, 'tu, 's> {
     references:               ArenaVec<'tu, EntityReference>,
     // Deterministic scaling-test counts: VM ancestors, offset members,

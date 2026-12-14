@@ -73,12 +73,12 @@ use range::{
     range_error,
 };
 pub(crate) use representation::LongDouble;
+#[cfg(not(feature = "native"))]
+use soft as host;
 pub(crate) use soft::{
     ExceptionWatch,
     raise_exception,
 };
-#[cfg(not(feature = "native"))]
-use soft as host;
 
 use crate::translation_phases::preprocessing::FloatTokenType;
 

@@ -1216,7 +1216,10 @@ impl<'tu> Parser<'_, 'tu, '_> {
                 misplaced_on |= pragma.on;
             }
         }
-        if let Some(on) = state.map(|on| on || misplaced_on).or(misplaced_on.then_some(true)) {
+        if let Some(on) = state
+            .map(|on| on || misplaced_on)
+            .or(misplaced_on.then_some(true))
+        {
             _ = self
                 .context
                 .fenv_blocks

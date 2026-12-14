@@ -162,8 +162,8 @@ mod tests {
             // Both environments at once: libgcc's decimal mode rounds the
             // decimal quotient down, the binary mode the binary one up.
             (
-                "__dfp_set_round(3); fesetround(FE_UPWARD); volatile _Decimal64 a = 1.DD; a = a \
-                 / 3.DD; volatile double b = 1.0; b = b / 3.0; return __dfp_get_round() == 3 && \
+                "__dfp_set_round(3); fesetround(FE_UPWARD); volatile _Decimal64 a = 1.DD; a = a / \
+                 3.DD; volatile double b = 1.0; b = b / 3.0; return __dfp_get_round() == 3 && \
                  fegetround() == FE_UPWARD && a < 0.3333333333333334DD && b > \
                  0x1.5555555555555p-2 ? 3 : 4;",
                 "",

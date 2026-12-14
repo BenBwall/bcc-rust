@@ -50,7 +50,10 @@ const MODE_MXCSR: u64 = 4;
 
 /// Runs the `<fenv.h>` function `call` names in the kept environment;
 /// `None` for another function.
-pub(super) fn call(call: HostCall<'_>, memory: &mut Memory<'_>) -> Option<Result<HostReturn, Fault>> {
+pub(super) fn call(
+    call: HostCall<'_>,
+    memory: &mut Memory<'_>,
+) -> Option<Result<HostReturn, Fault>> {
     let state = floating_environment::current()?;
     Some(run(call, memory, state).map(|value| {
         HostReturn::Value(Some(RuntimeValue::int(

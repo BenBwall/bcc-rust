@@ -40,9 +40,7 @@ impl DefaultEnvironment {
                     options(nostack, preserves_flags),
                 );
             }
-            Self {
-                saved: (csr, word),
-            }
+            Self { saved: (csr, word) }
         }
         #[cfg(not(target_arch = "x86_64"))]
         Self {}
@@ -68,7 +66,8 @@ impl Drop for DefaultEnvironment {
     }
 }
 
-#[cfg(all(test, target_arch = "x86_64"))]
+#[cfg(test)]
+#[cfg_attr(not(target_arch = "x86_64"), expect(dead_code, reason = "x86-64 only"))]
 #[expect(
     clippy::disallowed_macros,
     reason = "The test compares debug text of two outcomes."
@@ -91,6 +90,7 @@ block0:
 }
 ";
 
+    #[cfg(target_arch = "x86_64")]
     /// Runs `body` with this thread's MXCSR and x87 control word set to
     /// round upward, and restores them.
     fn upward<R>(body: impl FnOnce() -> R) -> R {
@@ -126,6 +126,7 @@ block0:
         result
     }
 
+    #[cfg(target_arch = "x86_64")]
     #[test]
     fn a_compilation_ignores_the_callers_rounding_mode() {
         let run = || {

@@ -303,7 +303,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         // A relational operator raises "invalid" for any NaN operand, and
         // every comparison for a signaling one (Annex F.3; §7.12.14).
         let signaling = |value: LongDouble| {
-            value.is_nan() && value.x87_parts().is_some_and(|(_, _, significand)| significand & (1 << 62) == 0)
+            value.is_nan()
+                && value
+                    .x87_parts()
+                    .is_some_and(|(_, _, significand)| significand & (1 << 62) == 0)
         };
         if (unordered && !matches!(op, B::Equal | B::NotEqual))
             || [left.real, left.imag, right.real, right.imag]
@@ -923,8 +926,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         use BinaryOperator as B;
         let comparison = left.real.compare(right.real);
         let imaginary = left.imag.compare(right.imag);
-        if (comparison.is_none() || imaginary.is_none())
-            && !matches!(op, B::Equal | B::NotEqual)
+        if (comparison.is_none() || imaginary.is_none()) && !matches!(op, B::Equal | B::NotEqual)
             || [left.real, left.imag, right.real, right.imag]
                 .into_iter()
                 .any(Binary128::is_signaling)

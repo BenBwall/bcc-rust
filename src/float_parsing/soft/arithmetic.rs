@@ -65,7 +65,8 @@ fn propagate_nan(left: Soft, right: Soft, format: Format) -> Option<Soft> {
             fraction: fraction | QUIET,
         },
     };
-    let signaling = |value: Value| matches!(value, Value::Nan { fraction } if fraction & QUIET == 0);
+    let signaling =
+        |value: Value| matches!(value, Value::Nan { fraction } if fraction & QUIET == 0);
     if signaling(left.value) || signaling(right.value) {
         raise();
     }

@@ -1729,8 +1729,7 @@ impl<'id> Session<'id> {
     pub(super) fn strict_calls(&self, function: Val<'id>) {
         let attribute = |kind: &str| {
             // SAFETY: The counted attribute name is valid during lookup.
-            let kind =
-                unsafe { LLVMGetEnumAttributeKindForName(kind.as_ptr().cast(), kind.len()) };
+            let kind = unsafe { LLVMGetEnumAttributeKindForName(kind.as_ptr().cast(), kind.len()) };
             // SAFETY: Known enum attribute without a payload, in the live
             // context.
             unsafe { LLVMCreateEnumAttribute(self.context, kind, 0) }

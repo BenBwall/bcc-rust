@@ -33,7 +33,7 @@ pub(super) fn from_integer(
     if magnitude == 0 {
         return Some((encode(to, false, None), 0));
     }
-    let mut exponent = 127 - magnitude.leading_zeros();
+    let mut exponent = magnitude.ilog2();
     let (mut kept, inexact) = if exponent < precision {
         (magnitude, false)
     } else {
@@ -99,12 +99,12 @@ fn encode(to: Type, negative: bool, value: Option<(u32, u128)>) -> RuntimeValue 
     let sign = u128::from(negative);
     match to {
         | Type::F32 => {
-            let bits = sign << 31 | biased << 23 | (fraction & ((1 << (precision - 1)) - 1));
-            RuntimeValue::F32(f32::from_bits(u32::try_from(bits).unwrap_or(0)))
+            let encoded = sign << 31 | biased << 23 | (fraction & ((1 << (precision - 1)) - 1));
+            RuntimeValue::F32(f32::from_bits(u32::try_from(encoded).unwrap_or(0)))
         },
         | Type::F64 => {
-            let bits = sign << 63 | biased << 52 | (fraction & ((1 << (precision - 1)) - 1));
-            RuntimeValue::F64(f64::from_bits(u64::try_from(bits).unwrap_or(0)))
+            let encoded = sign << 63 | biased << 52 | (fraction & ((1 << (precision - 1)) - 1));
+            RuntimeValue::F64(f64::from_bits(u64::try_from(encoded).unwrap_or(0)))
         },
         | _ => {
             // The x87 format keeps its integer bit; an infinity's is set.
@@ -150,7 +150,7 @@ pub(super) fn truncation_flags(value: RuntimeValue) -> u8 {
 fn float_flags(value: f64) -> u8 {
     if !value.is_finite() {
         1
-    } else if value.trunc() == value {
+    } else if value.trunc().to_bits() == value.to_bits() {
         0
     } else {
         32
