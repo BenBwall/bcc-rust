@@ -1280,18 +1280,23 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
                 token.source_vectors,
             );
         }
-        if did_overflow
-            && bit_precise
-            && representation == IntegerRepresentation::Target
-            && let Some(token) = self.wide_bit_int(token, unsigned)
-        {
+        let wide_bit_precise =
+            did_overflow && bit_precise && representation == IntegerRepresentation::Target;
+        if wide_bit_precise && let Some(token) = self.wide_bit_int(token, unsigned) {
             return token;
         }
         let tcc = self.context.configuration.compiler_identity() == CompilerIdentity::Tcc;
         if did_overflow {
+            // A bit-precise constant overflows the widest `_BitInt`, which
+            // may be wider or narrower than `unsigned long long`.
             self.context.preprocessor_error(PreprocessorError {
                 error_type:     if tcc {
                     PreprocessorErrorType::TccIntegerOverflow
+                } else if wide_bit_precise {
+                    PreprocessorErrorType::BitIntLiteralOverflow {
+                        max_width: self.context.configuration.bit_int_max_width(),
+                        unsigned,
+                    }
                 } else {
                     PreprocessorErrorType::IntegerLiteralOverflow
                 },

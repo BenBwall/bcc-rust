@@ -165,6 +165,16 @@ pub(crate) enum PreprocessorErrorType<'tu> {
     /// C99: §6.4.4.1 paragraph 6, p. 56; PDF p. 68, and §6.4.4 paragraph 2,
     /// p. 54; PDF p. 66.
     IntegerLiteralOverflow,
+    /// A `wb` or `uwb` constant wider than the target's widest bit-precise
+    /// type, `_BitInt(max_width)` (`BITINT_MAXWIDTH`), which may be wider or
+    /// narrower than `unsigned long long`'s 64 bits. Extension before C23.
+    ///
+    /// C23: §6.4.4.2 paragraph 6, p. 64; PDF p. 77, and §5.2.5.3.2
+    /// paragraph 1, pp. 22-23; PDF pp. 35-36.
+    BitIntLiteralOverflow {
+        max_width: u64,
+        unsigned:  bool,
+    },
     /// A decimal constant without `u` that no signed type in its list can
     /// represent. C99 gives it no type; it is given `to` instead, an
     /// implementation choice that matches Clang.
@@ -784,6 +794,29 @@ impl PreprocessorErrorType<'_> {
             | Self::IntegerLiteralOverflow => new("integer constant is too large")
                 .label("does not fit in `unsigned long long`")
                 .note("the largest integer type, `unsigned long long`, has 64 bits"),
+            // GCC 14: "integer constant is too large for '_BitInt(65535)'
+            // type"; Clang 23: "... to be represented in any signed integer
+            // type".
+            | Self::BitIntLiteralOverflow {
+                max_width,
+                unsigned,
+            } => {
+                let sign = if *unsigned { "unsigned " } else { "" };
+                let with_sign = if *unsigned { "" } else { ", with its sign bit" };
+                new(format_in!(
+                    arena,
+                    "integer constant is too large for `{sign}_BitInt({max_width})`"
+                ))
+                .label(format_in!(
+                    arena,
+                    "needs more than {max_width} bits{with_sign}"
+                ))
+                .note(format_in!(
+                    arena,
+                    "the widest bit-precise integer type on this target, `{sign}_BitInt(\
+                     {max_width})`, has {max_width} bits (`BITINT_MAXWIDTH`)"
+                ))
+            },
             | Self::ForcedSignedToUnsignedConversion { to } =>
                 new("integer constant is so large that it is unsigned")
                     .label(format_in!(
@@ -1992,6 +2025,7 @@ impl GetSeverity for PreprocessorError<'_> {
             | PreprocessorErrorType::InvalidOctalIntegerLiteral
             | PreprocessorErrorType::InvalidDecimalIntegerLiteral
             | PreprocessorErrorType::IntegerLiteralOverflow
+            | PreprocessorErrorType::BitIntLiteralOverflow { .. }
             | PreprocessorErrorType::EmptyParenthesesInPreprocessorExpression
             | PreprocessorErrorType::WrongNumberOfArgumentsInFunctionLikeMacroInvocation {
                 ..

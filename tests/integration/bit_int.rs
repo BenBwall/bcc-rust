@@ -522,6 +522,72 @@ mod tests {
         text(&run.stdout)
     }
 
+    /// A `wb` or `uwb` constant wider than `BITINT_MAXWIDTH` is refused
+    /// with the target's widest `_BitInt` named, as GCC names it, not
+    /// `unsigned long long`:
+    /// 128 bits on WebAssembly, as Clang ("integer literal is too large to
+    /// be represented in any signed integer type"), and GCC's 65535 on
+    /// x86-64 ("integer constant is too large for '_BitInt(65535)' type").
+    /// A constant that fits the limit has its type.
+    #[test]
+    fn over_wide_bit_precise_constants_name_the_widest_bit_int() {
+        // 2^128 and 2^65536, too wide with or without a sign bit.
+        let wasm_limit = "340282366920938463463374607431768211456";
+        let gcc_limit = format!("0x1{}", "0".repeat(65536 / 4));
+        for (target, identity, digits, width) in [
+            ("wasm32-wasip1", "clang", wasm_limit, 128),
+            ("wasm32-wasip1", "gcc", wasm_limit, 128),
+            ("wasm32-unknown-unknown", "clang", wasm_limit, 128),
+            ("x86_64-unknown-linux-gnu", "gcc", gcc_limit.as_str(), 65535),
+            ("x86_64-w64-windows-gnu", "gcc", gcc_limit.as_str(), 65535),
+        ] {
+            for (suffix, sign) in [("wb", ""), ("uwb", "unsigned ")] {
+                let source = format!("int x = sizeof ({digits}{suffix});\n");
+                let output = bcc(&[
+                    &format!("--target={target}"),
+                    &format!("--compiler-identity={identity}"),
+                    "-std=c23",
+                    "--emit=ir",
+                    "--input",
+                    &source,
+                ]);
+                let stderr = text(&output.stderr);
+                let context = format!("{target} {identity} {suffix}");
+                assert!(!output.status.success(), "{context}");
+                assert!(
+                    stderr.contains(&format!(
+                        "error: integer constant is too large for `{sign}_BitInt({width})`"
+                    )),
+                    "{context}: {stderr}"
+                );
+                assert!(
+                    stderr.contains(&format!(
+                        "the widest bit-precise integer type on this target, \
+                         `{sign}_BitInt({width})`, has {width} bits"
+                    )),
+                    "{context}: {stderr}"
+                );
+                assert!(!stderr.contains("unsigned long long"), "{context}: {stderr}");
+                assert_eq!(stderr.matches("error:").count(), 1, "{context}: {stderr}");
+            }
+        }
+        // One bit less fits: `_BitInt(128)` and `unsigned _BitInt(128)`.
+        for constant in [
+            "170141183460469231731687303715884105727wb",
+            "340282366920938463463374607431768211455uwb",
+        ] {
+            let source = format!("int x = sizeof ({constant});\n");
+            let output = bcc(&[
+                "--target=wasm32-wasip1",
+                "-std=c23",
+                "--emit=ir",
+                "--input",
+                &source,
+            ]);
+            assert!(output.status.success(), "{constant}: {}", text(&output.stderr));
+        }
+    }
+
     fn bcc(args: &[&str]) -> Output {
         run_native(
             Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
