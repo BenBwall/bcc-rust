@@ -309,7 +309,7 @@ impl Construct {
     /// The construct as the diagnostic names it.
     pub(crate) const fn description(self) -> &'static str {
         match self {
-            | Self::ComplexAtomic => "atomic complex values",
+            | Self::ComplexAtomic => "atomic complex objects",
             | Self::Atomic => "atomic types",
             | Self::VariableLengthArray => "variable length arrays",
             | Self::VariableSizeRecord =>
