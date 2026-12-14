@@ -793,6 +793,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 },
             | Work::LeaveRuntimeNans(previous) => self.runtime_floor = previous,
             | Work::RestoreFenvAccess(previous) => self.fenv_access = previous,
+            | Work::ArrayBoundTyping(typing) => self.array_bound_typing = typing,
             | Work::DropCompletedChecks(completion) => self.drop_completed_checks(completion),
             | Work::LeaveExtension => self.extension_declarations -= 1,
             | Work::ConstantContext => self.constant_contexts += 1,
@@ -2158,6 +2159,9 @@ enum Work<'tu, 's> {
     /// Leaves the operands of an expression that stores or calls at run time,
     /// restoring the enclosing [`Analyzer::runtime_floor`].
     LeaveRuntimeNans(Option<u32>),
+    /// Enters (`true`) or leaves the typing of an array bound
+    /// ([`Analyzer::array_bound_typing`]).
+    ArrayBoundTyping(bool),
     /// Leaves a compound statement that set the floating environment's
     /// access, restoring the enclosing state ([`Analyzer::fenv_access`]).
     RestoreFenvAccess(bool),
@@ -2454,6 +2458,10 @@ struct Analyzer<'a, 'tu, 's> {
     /// Whether `#pragma STDC FENV_ACCESS ON` is in effect where analysis
     /// stands, or `-frounding-math` was given ([`Self::dynamic_floating`]).
     fenv_access:              bool,
+    /// Whether the expression being typed is (in) an array bound, which a
+    /// function evaluates at execution time where the environment is
+    /// accessible ([`Self::dynamic_floating`]).
+    array_bound_typing:       bool,
     /// What requires the constant the next `Work::Eval` evaluates.
     constant_site:            exceptional_constants::ConstantSite,
     /// Expressions being typed around the current one, up to its full

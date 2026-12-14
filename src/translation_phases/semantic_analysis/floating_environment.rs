@@ -46,7 +46,27 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// execution time ([`Self::translation_time`]).
     /// C99: §F.7.4 paragraph 2, p. 449; PDF p. 461.
     pub(super) fn dynamic_floating(&self) -> bool {
-        self.fenv_access && !self.translation_time()
+        self.fenv_access && (!self.translation_time() || self.runtime_array_bound())
+    }
+
+    /// Whether the expression analyzed now is an array bound in a function
+    /// or in a parameter list (a definition evaluates its parameters'
+    /// bounds on entry, and a prototype's bound is no constant either way)
+    /// that is not the initializer of a static object: such a bound is a
+    /// context [`Self::translation_time`] counts as constant, but where the
+    /// environment is accessible an operation in it that is inexact or
+    /// raises an exception keeps no value, so the bound is not an integer
+    /// constant expression and the array has variable length, its bound
+    /// evaluated at execution time, as GCC under `-frounding-math` and
+    /// Clang under strict floating point make it (an object with static
+    /// storage duration then may not have that type).
+    /// C99: §6.7.5.2 paragraphs 2 and 4, p. 116; PDF p. 128; §F.7.4
+    /// paragraph 2, p. 449; PDF p. 461.
+    fn runtime_array_bound(&self) -> bool {
+        self.array_bound_typing
+            && !self.initializing_static()
+            && (self.functions.current.is_some()
+                || self.scopes[self.scope].kind == super::ScopeKind::Prototype)
     }
 
     /// Drops the value `info` folded for `e` when the operation `e` performs
