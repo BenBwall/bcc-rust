@@ -326,6 +326,14 @@ fn lowering_options(optimized: bool) -> LoweringOptions {
 
 /// The optimizer options of `--opt=bcc --backend=native`, running `passes`
 /// once each instead of the default pipeline when given.
+#[cfg_attr(
+    not(test),
+    expect(
+        clippy::field_reassign_with_default,
+        reason = "Test builds give the options a private field, which rules out functional update \
+                  syntax."
+    )
+)]
 fn optimizer_options(passes: Option<PassList>) -> OptimizerOptions<'static> {
     let mut options = OptimizerOptions::default();
     options.passes = passes;

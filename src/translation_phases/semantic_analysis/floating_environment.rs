@@ -47,6 +47,7 @@ use super::{
 use crate::{
     configuration::RuleSet,
     float_parsing::{
+        ExceptionWatch,
         RoundingScope,
         SoftRounding,
     },
@@ -83,15 +84,16 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             && (!self.translation_time() || self.runtime_array_bound())
     }
 
-    /// Whether the floating environment can matter anywhere in the unit:
-    /// under `-frounding-math`, or where a `#pragma STDC FENV_ACCESS` or
-    /// `FENV_ROUND` was read. Without either no place is dynamic and no
-    /// constant rounding mode is installed, so [`Self::drop_dynamic_value`]
-    /// has nothing to do and an expression need not watch the exceptions
-    /// its folding raises.
+    /// A watch of the floating exceptions the expression analyzed next
+    /// raises while it folds, if the floating environment can matter
+    /// anywhere in the unit: under `-frounding-math`, or where a `#pragma
+    /// STDC FENV_ACCESS` or `FENV_ROUND` was read. Without either no place
+    /// is dynamic and no constant rounding mode is installed, so
+    /// [`Self::drop_dynamic_value`] has nothing to do.
     /// C99: §7.6.1 paragraph 2, p. 187; PDF p. 199.
-    pub(super) fn floating_environment_in_play(&self) -> bool {
-        self.context.configuration.rounding_math() || !self.context.fenv_pragmas.is_empty()
+    pub(super) fn watch_floating_exceptions(&self) -> Option<ExceptionWatch> {
+        (self.context.configuration.rounding_math() || !self.context.fenv_pragmas.is_empty())
+            .then(ExceptionWatch::start)
     }
 
     /// The constant rounding mode `#pragma STDC FENV_ROUND` sets where
@@ -140,18 +142,23 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     }
 
     /// Drops the value `info` folded for `e` when the operation `e` performs
-    /// in a [`Self::dynamic_floating`] place raised an exception (`raised`,
-    /// from the software floating library and the conversions that note
-    /// one): inexact, overflow, underflow, invalid or division by zero. A
-    /// floating constant, a name and the expressions that only pass an
-    /// operand's value on keep theirs; they compute nothing.
+    /// in a [`Self::dynamic_floating`] place raised an exception (as
+    /// `watch` saw from the software floating library and the conversions
+    /// that note one; no watch, where nothing can be dynamic): inexact,
+    /// overflow, underflow, invalid or division by zero. A floating constant, a
+    /// name and the expressions that only pass an operand's value on keep
+    /// theirs; they compute nothing.
     pub(super) fn drop_dynamic_value(
         &mut self,
         e: &'tu Expression<'tu>,
         info: &mut ExpressionInfo<'tu>,
-        raised: bool,
+        watch: Option<ExceptionWatch>,
     ) {
         use ExpressionType as E;
+        let Some(watch) = watch else {
+            return;
+        };
+        let raised = watch.finish();
         if let Some(direction) = self.directed_rounding()
             && self.initializing_static()
         {
