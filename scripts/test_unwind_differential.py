@@ -14,6 +14,22 @@ import unwind_differential as harness
 
 
 class GeneratorTests(unittest.TestCase):
+    def test_the_native_arms_cover_both_object_forms(self):
+        native = {arm: options for arm, options in harness.ARMS.items()
+                  if "--backend=native" in options}
+        self.assertIn("B0", native)
+        self.assertIn("B1", native)
+        self.assertTrue(any("--native-object" in options for options in native.values()))
+        self.assertTrue(any("-fstack-protector-all" in options for options in native.values()))
+        self.assertTrue(any("-fPIC" in options for options in native.values()))
+
+    def test_some_scopes_nest_eight_deep(self):
+        depths = set()
+        for seed in range(1, 120):
+            source = harness.Program(seed).source()
+            depths.add(max(len(line) - len(line.lstrip()) for line in source.splitlines()))
+        self.assertTrue(any(depth >= 36 for depth in depths))
+
     def test_a_seed_always_gives_the_same_program(self):
         for seed in (1, 17, 4242):
             self.assertEqual(harness.Program(seed).source(), harness.Program(seed).source())
@@ -28,17 +44,18 @@ class GeneratorTests(unittest.TestCase):
         self.assertEqual({p.facts["mode"] for p in programs}, {"forced", "forced-exit", "raise"})
         self.assertEqual({p.facts["ending"] for p in programs}, {"longjmp", "exit"})
         shapes = {shape for p in programs for shape in p.facts["shapes"]}
-        self.assertEqual(shapes, {"none", "block", "loop", "goto", "vla", "alloca"})
+        self.assertEqual(shapes, {"none", "block", "loop", "goto", "vla", "alloca", "live",
+                                  "aligned"})
         for text in ("_Unwind_ForcedUnwind", "_Unwind_RaiseException", "cleanup(cl_exit)",
                      "cleanup(cl_s)", "cleanup(cl_p)", "cleanup(cl_long)", "always_inline",
                      ", ...)", "va_arg", "longjmp(env, 1)", "__builtin_alloca", "continue;",
-                     "break;", "goto out"):
+                     "break;", "goto out", "qsum(q", "long k"):
             self.assertIn(text, source)
 
     def test_each_program_unwinds_from_one_thrower_through_the_barrier(self):
         for seed in range(1, 30):
             source = harness.Program(seed).source()
-            self.assertEqual(source.count("thrower();"), 1, seed)
+            self.assertEqual(source.count("thrower(a, 1, 2, 3, 4, 5, 6, 7, 8);"), 1, seed)
             self.assertIn("cleanup(cl_barrier)", source)
 
     @unittest.skipUnless(shutil.which("gcc"), "needs GCC")
