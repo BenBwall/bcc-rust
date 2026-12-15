@@ -192,12 +192,14 @@ void *f(void *args) {
     int x __attribute__((cleanup(h))) = 0;
     return __builtin_apply(g, args, 16);
 }";
-        let untyped = refused(&[LINUX, "-fexceptions", "--emit=ir"], apply);
+        // `__builtin_apply` is GCC's.
+        let gcc = "--compiler-identity=gcc";
+        let untyped = refused(&[LINUX, gcc, "-fexceptions", "--emit=ir"], apply);
         assert!(
             untyped.contains("`__builtin_apply` in the scope of a cleanup under -fexceptions"),
             "{untyped}"
         );
-        drop(compiled(&[LINUX, "--emit=ir"], apply));
+        drop(compiled(&[LINUX, gcc, "--emit=ir"], apply));
         // A unit without a cleanup scope compiles on the native back end.
         let none = "void g(void); int f(void) { g(); return 1; }";
         drop(compiled(

@@ -81,7 +81,7 @@ nonnull | 1 | 1 | Nonnull
 nonstring | 1 | 0 | not implemented: no -Wstringop-truncation diagnostics
 noplt | 1 | 1 | accepted: a call-sequence hint; the PLT call stays correct
 noreturn | 202311 | 202311 | accepted: a `noreturn` function (`attributes.rs`, `emission/noreturn.rs`)
-nothrow | 1 | 1 | accepted: C has no exceptions bcc unwinds
+nothrow | 1 | 1 | Nothrow
 null_terminated_string_arg | 1 | 0 | not implemented: no -Wstringop-overread diagnostics
 objc_nullability | 1 | 0 | unknown to bcc
 objc_root_class | 1 | 0 | not implemented: an Objective-C attribute
