@@ -671,11 +671,12 @@ int main(void) {
     #[test]
     fn an_inexact_half_rounding_waits_for_the_programs_mode() {
         let source = "_Float16 tiny(void) { _Float16 r = ((_Float16) -0x1p-19f) * ((_Float16) \
-                      -0x1.8p-11f); return r; }\n_Float16 exact(void) { _Float16 r = \
-                      ((_Float16) 0x1p-2f) * ((_Float16) 0x1p-3f); return r; }\n";
-        for flags in [&["--compiler-identity=gcc", "-frounding-math"][..], &[
-            "--compiler-identity=gcc",
-        ]] {
+                      -0x1.8p-11f); return r; }\n_Float16 exact(void) { _Float16 r = ((_Float16) \
+                      0x1p-2f) * ((_Float16) 0x1p-3f); return r; }\n";
+        for flags in [
+            &["--compiler-identity=gcc", "-frounding-math"][..],
+            &["--compiler-identity=gcc"],
+        ] {
             let mut arguments = flags.to_vec();
             arguments.push("--emit=ir");
             let text = stdout(&arguments, source);
