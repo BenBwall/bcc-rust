@@ -476,3 +476,25 @@ fn atomic_objects_larger_than_their_value_are_written_from_a_copy() {
         Termination::Returned(Some(RuntimeValue::Int(13)))
     );
 }
+
+#[test]
+fn complex_products_and_quotients_run_in_a_constant_mode() {
+    // libgcc's routines compute in the mode installed, so in a constant
+    // mode's scope each call is bracketed like an instruction that rounds.
+    let text = functions(&lowered(
+        "double _Complex f(double _Complex a, double _Complex b) {\n#pragma STDC FENV_ROUND \
+         FE_UPWARD\nreturn a * b / b;\n}\ndouble _Complex g(double _Complex a, double _Complex b) \
+         { return a * b; }",
+    ));
+    let lines = text.lines().collect::<Vec<_>>();
+    for routine in ["__muldc3", "__divdc3"] {
+        let call = lines
+            .iter()
+            .position(|line| line.contains(&format!("call @{routine}(")))
+            .unwrap_or_else(|| panic!("no call of {routine}: {text}"));
+        assert!(lines[call - 1].contains("set_rounding"), "{text}");
+        assert!(lines[call + 1].contains("restore_rounding"), "{text}");
+    }
+    // Outside a constant mode's scope the call is a plain one.
+    assert_eq!(text.matches("set_rounding").count(), 2, "{text}");
+}

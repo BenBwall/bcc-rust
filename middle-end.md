@@ -6063,9 +6063,12 @@ mode.
   `1e-500` is the least subnormal, with no warning, as in Clang.
 - *Lowering* (`lowering/static_rounding.rs`) brackets each instruction that
   rounds in the scope (`fadd`, `fsub`, `fmul`, `fdiv`, `fptrunc`,
-  `sitofp`, `uitofp`) and each call of Clang's functions above by their
+  `sitofp`, `uitofp`), the call of libgcc's routine that computes a
+  complex `*` or `/` (`__muldc3` and its relatives, which compute in the
+  mode installed), and each call of Clang's functions above by their
   standard or `__builtin_` name (not under `-fno-builtin` for the plain
-  name). Only the C library's function is bracketed: one whose `__asm__`
+  name); such a library call never unwinds, so under `-fexceptions` it
+  gets no `try`. Only the C library's function is bracketed: one whose `__asm__`
   label names another symbol, as Clang 23 calls it plainly, or one this
   unit defines is the program's, which runs in the dynamic mode (C23
   §7.6.2p4), so a `longjmp` out of it cannot leave the constant mode

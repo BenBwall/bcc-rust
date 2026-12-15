@@ -705,7 +705,18 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
             .unit
             .runtime_function(name, signature, caller, source)?;
         let object = self.fresh_object(layout.size, layout.align, source)?;
+        // In a constant mode's scope the operator rounds in that mode (C23
+        // §7.6.2p4, p. 214; PDF p. 227), and libgcc's routine computes in
+        // the mode installed, so the call runs bracketed like an
+        // instruction that rounds (`static_rounding.rs`).
+        let saved = self
+            .static_rounding
+            .and_then(|direction| direction.flt_rounds())
+            .map(|mode| self.install_rounding(mode));
         _ = self.call_runtime(function, &[object, a[0], a[1], b[0], b[1]], None);
+        if let Some(saved) = saved {
+            self.restore_rounding(saved);
+        }
         let half = layout.size / 2;
         let align = crate::ir::Align::from_bytes(layout.align.bytes().min(half))
             .expect("component alignment");
