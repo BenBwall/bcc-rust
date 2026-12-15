@@ -44,7 +44,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let lists = self.declaration_attribute_lists(specifiers, Some(declarator));
         let mut operands = ArenaVec::new_in(self.scratch);
         for &list in &lists {
-            for attribute in self.written_attributes(list) {
+            for attribute in self.written_attributes_named(list, &["enable_if", "diagnose_if"]) {
                 if super::catalog::rule(
                     list.syntax,
                     attribute.namespace,
@@ -107,7 +107,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let mut predicates = ArenaVec::new_in(self.scratch);
         let mut unavailable = None;
         for &list in &self.declaration_attribute_lists(specifiers, Some(declarator)) {
-            for attribute in self.written_attributes(list) {
+            for attribute in self.written_attributes_named(
+                list,
+                &["overloadable", "unavailable", "enable_if", "diagnose_if"],
+            ) {
                 if super::catalog::rule(
                     list.syntax,
                     attribute.namespace,
@@ -212,7 +215,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     syntax.declaration_specifiers.extensions,
                     syntax.declarator,
                 ) {
-                    for attribute in self.written_attributes(list) {
+                    for attribute in self.written_attributes_named(
+                        list,
+                        &["pass_object_size", "pass_dynamic_object_size"],
+                    ) {
                         if super::catalog::rule(
                             list.syntax,
                             attribute.namespace,

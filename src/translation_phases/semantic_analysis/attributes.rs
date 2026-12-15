@@ -237,9 +237,34 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         &self,
         specifier: &AttributeSpecifier<'_>,
     ) -> ArenaVec<'s, written::WrittenAttribute<'s>> {
+        self.copy_written_attributes(specifier, |_| true)
+    }
+
+    /// The entries of `specifier` named one of `names`, copied as
+    /// [`Self::written_attributes`] copies them. A pass that reads only a
+    /// few attributes copies only those: the declarations of system
+    /// headers carry several attributes each, which every such pass would
+    /// otherwise copy again.
+    fn written_attributes_named(
+        &self,
+        specifier: &AttributeSpecifier<'_>,
+        names: &[&str],
+    ) -> ArenaVec<'s, written::WrittenAttribute<'s>> {
+        self.copy_written_attributes(specifier, |name| names.contains(&name))
+    }
+
+    /// The entries of `specifier` whose name `wanted` accepts, copied to
+    /// semantic scratch.
+    fn copy_written_attributes(
+        &self,
+        specifier: &AttributeSpecifier<'_>,
+        wanted: impl Fn(&str) -> bool,
+    ) -> ArenaVec<'s, written::WrittenAttribute<'s>> {
         let scratch = self.scratch;
         let mut list = ArenaVec::new_in(scratch);
-        for attribute in written::written(specifier, self.context) {
+        for attribute in
+            written::written(specifier, self.context).filter(|attribute| wanted(attribute.name))
+        {
             list.push(written::WrittenAttribute {
                 namespace: attribute.namespace.map(|n| &*scratch.alloc_str(n)),
                 name:      scratch.alloc_str(attribute.name),
@@ -494,7 +519,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             if specifier.recovered {
                 continue;
             }
-            for attribute in self.written_attributes(specifier) {
+            for attribute in self.written_attributes_named(specifier, &["alloc_size"]) {
                 if catalog::rule(
                     specifier.syntax,
                     attribute.namespace,

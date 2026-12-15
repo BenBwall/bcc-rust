@@ -104,7 +104,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             .and_then(Declarator::identifier)
             .map(|identifier| identifier.source_vectors);
         for specifier in lists {
-            for attribute in self.written_attributes(specifier) {
+            for attribute in self.written_attributes_named(specifier, &["hardbool"]) {
                 if self.is_hardbool(specifier.syntax, attribute) {
                     ty = self.hardbool_type(
                         ty,
@@ -133,7 +133,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             .identifier()
             .map(|identifier| identifier.source_vectors);
         for specifier in self.declaration_attribute_lists(specifiers, Some(declarator)) {
-            for attribute in self.written_attributes(specifier) {
+            for attribute in self.written_attributes_named(specifier, &["hardbool"]) {
                 if self.is_hardbool(specifier.syntax, attribute) {
                     self.hardbool_error(HardboolFault::Type, site.unwrap_or(attribute.source));
                 }
@@ -155,7 +155,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let mut chain = attributes;
         while let Some(item) = chain {
             if let SpecifierExtensionKind::Attributes(specifier) = item.kind {
-                for attribute in self.written_attributes(specifier) {
+                for attribute in self.written_attributes_named(specifier, &["hardbool"]) {
                     if self.is_hardbool(specifier.syntax, attribute) {
                         self.hardbool_error(HardboolFault::Type, site);
                     }
