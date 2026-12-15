@@ -238,6 +238,37 @@ fn direct_objects_with_landing_pads_equal_the_assemblers() {
     assert_eq!(compared, 10);
 }
 
+/// Cleanups in a function whose `FENV_ROUND` scope brackets its rounding
+/// operations and its `rint` call with MXCSR and x87 control-word saves and
+/// loads, which the direct writer once could not encode ("missing
+/// instruction width"), so `--native-object` refused the unit.
+const ROUNDED: &str = "
+double rint(double);
+extern void h(int *);
+extern double g(double);
+double rounded(double a, long double b) {
+#pragma STDC FENV_ROUND FE_UPWARD
+    int x __attribute__((cleanup(h))) = 1;
+    double r = rint(a) + a / 3.0;
+    long double w = b / 3;
+    return r + g(r) + (double) w;
+}
+";
+
+#[test]
+fn direct_objects_with_rounding_brackets_and_landing_pads_equal_the_assemblers() {
+    for optimize in [false, true] {
+        for code in codes() {
+            let text = listing(ROUNDED, optimize, code, true).expect("the unit compiles");
+            assert!(
+                text.contains(".cfi_lsda") && text.contains("ldmxcsr") && text.contains("fldcw"),
+                "{text}"
+            );
+            equivalent(&text).unwrap();
+        }
+    }
+}
+
 /// Every call-site record covers one call instruction and nothing else:
 /// its start label is right before the call and its end label right after
 /// it, so no other instruction (a load outside the cleanup's scope that a

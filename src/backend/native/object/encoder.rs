@@ -258,6 +258,16 @@ pub(super) fn instruction<'a>(name: &str, args: &'a str) -> Result<Code<'a>> {
             };
             code.rm(&[], false, false, &[opcode], ext, a)?;
         },
+        // The MXCSR store and load of a rounding-mode bracket: `0F AE /3`
+        // and `0F AE /2` (SDM Vol. 2B, "STMXCSR", "LDMXCSR").
+        | "stmxcsr" | "ldmxcsr" => code.rm(
+            &[],
+            false,
+            false,
+            &[0x0F, 0xAE],
+            if name == "stmxcsr" { 3 } else { 2 },
+            a,
+        )?,
         | "fadd" | "fsub" | "fmul" | "fdiv" => {
             let source = a.st()?;
             let dest = b.st()?;
@@ -690,7 +700,8 @@ fn validate(name: &str, args: &str, operands: &[Operand<'_>]) -> Result<()> {
             form(&[Xm, Reg(b.bits()?)])
         },
         | "flds" | "fldl" | "fldt" | "filds" | "fildl" | "fildll" | "fstps" | "fstpl" | "fstpt"
-        | "fistps" | "fistpl" | "fistpll" | "fnstcw" | "fldcw" => form(&[Mem]),
+        | "fistps" | "fistpl" | "fistpll" | "fnstcw" | "fldcw" | "stmxcsr" | "ldmxcsr" =>
+            form(&[Mem]),
         | "fstp" => form(&[St]),
         | "fucomip" | "fcomip" => {
             form(&[St, St])?;
