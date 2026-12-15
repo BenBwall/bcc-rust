@@ -664,14 +664,16 @@ impl Verifier<'_, '_, '_, '_> {
                     continue;
                 }
                 *position = Some((block, index));
-                let terminator = self.body.inst(inst).is_terminator();
+                let data = *self.body.inst(inst);
+                let terminator = data.is_terminator();
                 if terminator && index + 1 != insts.len() {
                     self.error(Location::Inst(inst), VerifierErrorKind::TerminatorNotLast);
                 } else if !terminator && index + 1 == insts.len() {
                     self.error(Location::Block(block), VerifierErrorKind::MissingTerminator);
                 }
-                let tail = self.body.inst(inst).tail_call();
-                if tail.is_marked() && !self.in_tail_position(inst, insts.get(index + 1).copied()) {
+                if data.tail_call().is_marked()
+                    && !self.in_tail_position(inst, insts.get(index + 1).copied())
+                {
                     self.error(Location::Inst(inst), VerifierErrorKind::TailCallPosition);
                 }
             }
@@ -1138,11 +1140,18 @@ impl Verifier<'_, '_, '_, '_> {
         let body = self.body;
         let split = UnwindSplit::compute(body, self.scratch);
         let tree = DominatorTree::from_cfg(&split.cfg, self.scratch);
-        for &node in tree.reverse_post_order() {
-            if node.index() >= body.block_count() {
+        // Without a `try`, every node is its block.
+        let node = |block, index| {
+            if split.splits {
+                split.node(block, index)
+            } else {
+                block
+            }
+        };
+        for &block in tree.reverse_post_order() {
+            if block.index() >= body.block_count() {
                 continue;
             }
-            let block = node;
             let insts = body.block_insts(block);
             for (index, &inst) in insts.iter().enumerate() {
                 let mut undominated = None;
@@ -1150,7 +1159,7 @@ impl Verifier<'_, '_, '_, '_> {
                     if undominated.is_some() || value.index() >= body.value_count() {
                         return;
                     }
-                    let use_node = split.node(block, at);
+                    let use_node = node(block, at);
                     let dominated = match body.value_def(value) {
                         | ValueDef::Param(def_block, _) => tree.dominates(def_block, use_node),
                         | ValueDef::Result(def_inst) =>
@@ -1158,7 +1167,7 @@ impl Verifier<'_, '_, '_, '_> {
                                 | Some((def_block, def_index)) if def_block == block =>
                                     def_index < at,
                                 | Some((def_block, def_index)) =>
-                                    tree.dominates(split.node(def_block, def_index), use_node),
+                                    tree.dominates(node(def_block, def_index), use_node),
                                 | None => false,
                             },
                     };
@@ -1166,9 +1175,10 @@ impl Verifier<'_, '_, '_, '_> {
                         undominated = Some(value);
                     }
                 };
-                if let InstData::Try {
-                    dests: [normal, unwind],
-                } = *body.inst(inst)
+                if split.splits
+                    && let InstData::Try {
+                        dests: [normal, unwind],
+                    } = *body.inst(inst)
                 {
                     for &value in body.block_call(normal).1 {
                         check(value, index);
@@ -1240,6 +1250,9 @@ struct UnwindSplit<'s> {
     cfg:     ControlFlowGraph<'s>,
     /// For each block, the index of its guarded call and its tail node.
     guarded: ArenaVec<'s, Option<(usize, Block)>>,
+    /// Whether any block ends in `try`; without one the graph is the
+    /// body's own.
+    splits:  bool,
 }
 
 impl<'s> UnwindSplit<'s> {
@@ -1257,6 +1270,13 @@ impl<'s> UnwindSplit<'s> {
                 tails += 1;
                 (index, Block::new(tails - 1))
             }));
+        }
+        if tails == blocks {
+            return Self {
+                cfg: ControlFlowGraph::compute(body, scratch),
+                guarded,
+                splits: false,
+            };
         }
         let mut owners = ArenaVec::with_capacity_in(tails - blocks, scratch);
         owners.extend(
@@ -1285,7 +1305,11 @@ impl<'s> UnwindSplit<'s> {
                 | _ => body.visit_destinations(terminator, |call| add(body.block_call(call).0)),
             }
         });
-        Self { cfg, guarded }
+        Self {
+            cfg,
+            guarded,
+            splits: true,
+        }
     }
 
     /// The node an instruction at `index` of `block` belongs to.
