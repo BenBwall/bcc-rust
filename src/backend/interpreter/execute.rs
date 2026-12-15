@@ -605,6 +605,17 @@ impl Machine<'_, '_, '_> {
                 return Ok(None);
             },
             | InstData::Unreachable => return Err(UbKind::Unreachable.into()),
+            // The guarded call returned (`unwind.rs` takes the other edge).
+            | InstData::Try { dests: [normal, _] } => {
+                self.branch(body, normal);
+                return Ok(None);
+            },
+            | InstData::LandingPad => self
+                .landing
+                .take()
+                .ok_or(Fault::Unsupported(Unsupported::Unwinding))?,
+            | InstData::Resume { exception } =>
+                return self.resume_unwind(self.value(exception), host),
         };
         if let Some(result) = result {
             self.set(result, value);
