@@ -455,6 +455,10 @@ fn expand_steps(
         return;
     };
     let mut draft = Draft::lift(&body, scratch);
+    // Under `-fnon-call-exceptions` a call a `try` guards keeps its callee's
+    // frame, through which a trapping instruction unwinds into the call's
+    // landing block (`inline.rs`).
+    let non_call_exceptions = module.non_call_exceptions();
     // The blocks before this one have been read.
     let mut read = 0;
     loop {
@@ -464,6 +468,7 @@ fn expand_steps(
             for (position, &call) in draft.block(block).insts.iter().enumerate() {
                 if !draft.is_removed(call)
                     && let Some(step) = expanded(draft.inst(call))
+                    && !(non_call_exceptions && inline::guarded(&draft, block, position))
                 {
                     sites.push(inline::Site {
                         block,

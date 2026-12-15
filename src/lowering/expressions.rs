@@ -292,6 +292,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             self.push_item(Operand::Value(value), info.ty);
             return Ok(());
         }
+        self.check_trap_in_cleanup_scope(expression, info)?;
         match expression.kind {
             | E::Parenthesized { expression: inner } => {
                 _ = self.distribute(expression, &[], None)?;

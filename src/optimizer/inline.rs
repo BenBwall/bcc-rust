@@ -69,6 +69,14 @@ pub(super) fn run(
         if graph.recursive[func.index()] || graph.unsafe_frame[func.index()] {
             continue;
         }
+        // Under `-fnon-call-exceptions` a trapping instruction of the callee
+        // unwinds through the callee's frame into the guarded call's
+        // landing block; copied into the caller, where no landing pad
+        // covers it, it would skip the cleanups
+        // (`Module::non_call_exceptions`).
+        if module.non_call_exceptions() && guarded(draft, block, position) {
+            continue;
+        }
         let function = module.function(func);
         // A weak definition can be replaced at link time, so its body is not
         // necessarily the one a call reaches; GNU `noinline` and `noipa`
@@ -143,6 +151,12 @@ const CALLEE_SIZE: usize = 100;
 // At most double the caller (or add 256 instructions for a small caller),
 // never exceeding 2,000 instructions. This bounds repeated call-site growth.
 const MAX_CALLER_SIZE: usize = 2_000;
+
+/// Whether the call at `position` of `block` is the one a `try` guards.
+pub(super) fn guarded(draft: &Draft<'_, '_>, block: Block, position: usize) -> bool {
+    let data = draft.block(block);
+    matches!(data.term, Term::Try { .. }) && position + 1 == data.insts.len()
+}
 
 fn live_size(draft: &Draft<'_, '_>) -> usize {
     draft

@@ -269,6 +269,9 @@ pub(crate) struct Module<'ir> {
     /// (`-ffast-math` and its relatives), which the LLVM back end gives
     /// LLVM as fast-math flags; the other back ends keep the semantics.
     fast_math:             crate::configuration::FastMathFlags,
+    /// `-fnon-call-exceptions`: a trapping instruction may unwind, so the
+    /// inliner leaves the calls a `try` guards alone (`optimizer/inline.rs`).
+    non_call_exceptions:   bool,
     /// Code uses general registers alone (`-mgeneral-regs-only`), which the
     /// back ends keep it to and which lowering's check for floating values
     /// has made possible.

@@ -285,6 +285,74 @@ void f(void) { int x __attribute__((cleanup(h))) = 0; both(); }
         );
     }
 
+    /// Under GCC's `-fnon-call-exceptions` an operation that may trap
+    /// outside every cleanup's scope compiles, since the frame needs no
+    /// landing pad for it, and one inside a scope is refused by name; the
+    /// inliner leaves the calls a cleanup guards alone. The LLVM back end
+    /// takes the option only with its IR optimizer off, and ignores it
+    /// under Clang's identity, as Clang does.
+    #[test]
+    fn non_call_exceptions_refuse_trapping_operations_in_cleanup_scopes() {
+        let gcc = "--compiler-identity=gcc";
+        let option = "-fnon-call-exceptions";
+        let outside = "
+void h(int *);
+void g(void);
+int f(int *q, int n) { int v = *q / n; { int x __attribute__((cleanup(h))) = 0; g(); } return v; }
+";
+        let native = compiled(
+            &[LINUX, gcc, option, "--backend=native", "--emit=asm"],
+            outside,
+        );
+        assert!(native.contains(".cfi_lsda"), "{native}");
+        // It implies -fexceptions.
+        let ir = compiled(&[LINUX, gcc, option, "--emit=ir"], outside);
+        assert!(ir.contains("landing_pad"), "{ir}");
+        for trapping in [
+            "return *q;",
+            "return q[1];",
+            "return n / *q;",
+            "return (int) (n * 1.5);",
+        ] {
+            let inside = format!(
+                "void h(int *); void g(void);
+int f(int *q, int n) {{ int x __attribute__((cleanup(h))) = 0; g(); {trapping} }}"
+            );
+            let error = refused(
+                &[LINUX, gcc, option, "--backend=native", "--emit=asm"],
+                &inside,
+            );
+            assert!(
+                error.contains("under -fnon-call-exceptions, an operation that may trap"),
+                "{trapping}: {error}"
+            );
+        }
+        // A division by a constant other than 0 and -1 does not trap.
+        let constant = "void h(int *); void g(void);
+int f(int n) { int x __attribute__((cleanup(h))) = 0; g(); return n / 3; }";
+        drop(compiled(
+            &[LINUX, gcc, option, "--backend=native", "--emit=asm"],
+            constant,
+        ));
+        let inlined = "void h(int *); void g(void);
+static inline int deref(int *q) { return *q; }
+int f(int *q) { int x __attribute__((cleanup(h))) = 0; return deref(q); }";
+        let ir = compiled(&[LINUX, gcc, option, "--opt=bcc", "--emit=ir"], inlined);
+        assert!(ir.contains("call @deref(v"), "{ir}");
+        let llvm = refused(
+            &[LINUX, gcc, option, "--llvm-opt=O2", "--emit=llvm"],
+            outside,
+        );
+        assert!(llvm.contains("needs LLVM's IR optimizer off"), "{llvm}");
+        drop(compiled(
+            &[LINUX, gcc, option, "--llvm-opt=O0", "--emit=llvm"],
+            outside,
+        ));
+        // Clang's identity on LLVM ignores it: no implied -fexceptions.
+        let clang = compiled(&[LINUX, option, "--llvm-opt=O2", "--emit=ir"], outside);
+        assert!(!clang.contains("landing_pad"), "{clang}");
+    }
+
     #[test]
     fn exceptions_define_their_macro_where_the_compilers_do() {
         let probe = "#ifdef __EXCEPTIONS\nyes\n#else\nno\n#endif\n";

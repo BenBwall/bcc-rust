@@ -244,6 +244,9 @@ pub(crate) struct CompilerConfiguration {
     /// Cleanups run while an exception or forced unwind passes through a
     /// frame (`-fexceptions`).
     exceptions: bool,
+    /// An instruction that may trap may also unwind
+    /// (`-fnon-call-exceptions`), which implies `-fexceptions`.
+    non_call_exceptions: bool,
     /// `-mgeneral-regs-only`.
     general_regs_only: bool,
     /// `-muintr`.

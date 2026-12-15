@@ -200,6 +200,7 @@ pub(super) fn plan_translated(
         compiler_option_errors: Vec::new(),
         bad_standard: None,
         exceptions: false,
+        non_call_exceptions: false,
         other_languages: Vec::new(),
         ignored: Vec::new(),
     };
@@ -804,6 +805,11 @@ struct State<'a> {
     /// Clang keep the unwind tables whatever the unwind-table options say
     /// ([`UnwindTables`]), and which bcc's command line gets.
     exceptions: bool,
+    /// The last of GCC's `-fnon-call-exceptions` and
+    /// `-fno-non-call-exceptions` is `-fnon-call-exceptions`, which implies
+    /// `-fexceptions` and which bcc's command line gets. Clang's driver
+    /// ignores both (`clang-ignored.list`), and so does its personality.
+    non_call_exceptions: bool,
     /// The options of other languages GCC's C compiler warns about, with
     /// the languages it names.
     other_languages: Vec<(String, &'static str)>,
@@ -2450,6 +2456,12 @@ impl State<'_> {
                 self.exceptions = text == "-fexceptions";
                 return;
             }
+            if let "-fnon-call-exceptions" | "-fno-non-call-exceptions" = text {
+                if self.compiler == Compiler::Gcc {
+                    self.non_call_exceptions = text == "-fnon-call-exceptions";
+                }
+                return;
+            }
             let target = self
                 .target
                 .unwrap_or_else(|| host_target(self.invocation.personality));
@@ -2504,6 +2516,9 @@ impl State<'_> {
         if self.exceptions {
             self.out.push("-fexceptions".into());
         }
+        if self.non_call_exceptions {
+            self.out.push("-fnon-call-exceptions".into());
+        }
         // Each driver's own decision about the unwind tables, which
         // bcc's command line then follows (`unwind_tables`).
         let driver = match self.compiler {
@@ -2512,7 +2527,7 @@ impl State<'_> {
         };
         let tables = UnwindTables::of(
             self.out.iter().filter_map(|option| option.to_str()),
-            self.exceptions,
+            self.exceptions || self.non_call_exceptions,
         );
         if let Some(option) = tables.correction(driver, target) {
             self.out.push(option.into());

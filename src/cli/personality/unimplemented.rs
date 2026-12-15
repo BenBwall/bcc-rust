@@ -112,11 +112,6 @@ const REFUSED: &[(&str, &str)] = &[
         "bcc's -ftrapv traps on overflow directly, without a handler",
     ),
     (
-        "-fnon-call-exceptions",
-        "bcc's code does not let a trapping instruction throw, and its optimizer may remove one \
-         that would trap",
-    ),
-    (
         "-fsplit-stack",
         "bcc's functions run on one contiguous stack, which a program that relies on split stacks \
          would overflow",

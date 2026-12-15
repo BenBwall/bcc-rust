@@ -45,10 +45,17 @@
 use super::{
     FunctionLowerer,
     LoweringError,
-    errors::RuntimeCaller,
+    errors::{
+        Construct,
+        RuntimeCaller,
+    },
     ssa::{
         Op,
         Terminator,
+    },
+    types::{
+        Repr,
+        repr,
     },
 };
 use crate::{
@@ -62,9 +69,15 @@ use crate::{
     },
     translation_phases::{
         SourceVectors,
-        parsing::syntax::Expression,
+        parsing::syntax::{
+            BinaryOperator,
+            Expression,
+            ExpressionType,
+            UnaryOperator,
+        },
         semantic_analysis::{
             CleanupKind,
+            ExpressionInfo,
             RegionId,
         },
     },
@@ -340,4 +353,100 @@ pub(super) enum Unwind {
     Into(Option<Block>),
     /// A landing block that calls `abort` (Clang's rule while unwinding).
     Terminate,
+}
+
+impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
+    /// Under `-fnon-call-exceptions`, refuses an operation of `expression`
+    /// that may trap, in the scope of a cleanup. GCC gives such an operation
+    /// an exception edge to the scope's landing pad, so that a signal
+    /// handler that unwinds from the trap runs the cleanup; bcc refuses it by
+    /// name instead, so its landing blocks are only ever entered from calls,
+    /// and a trap outside every cleanup's scope needs nothing but the exact
+    /// call-frame information every function already has. What may trap is
+    /// what GCC counts (`tree_could_trap_p`, `operation_could_trap_p`):
+    /// an access through a pointer or a subscript, an integer division or
+    /// remainder by anything but a constant other than 0 and -1, and, under
+    /// `-ftrapping-math` (the default), any operation on a floating value,
+    /// conversions included, which a floating operand stands for here.
+    /// GNU extension: GCC manual, "Code Gen Options", `-fnon-call-exceptions`.
+    pub(super) fn check_trap_in_cleanup_scope(
+        &mut self,
+        expression: &'tu Expression<'tu>,
+        info: &ExpressionInfo<'tu>,
+    ) -> Result<(), LoweringError> {
+        let configuration = self.unit.context.configuration;
+        if !configuration.non_call_exceptions() || !self.may_trap(expression, info)? {
+            return Ok(());
+        }
+        let region = self
+            .unit
+            .sema
+            .control
+            .expression_point(expression)
+            .map(|point| point.region);
+        if self.cleanup_scope(region).is_some() {
+            return Err(LoweringError::unsupported(
+                Construct::TrappingInCleanupScope,
+                expression.source_vectors,
+            ));
+        }
+        Ok(())
+    }
+
+    /// Whether evaluating `expression` itself, not its operands, may trap
+    /// ([`Self::check_trap_in_cleanup_scope`]).
+    fn may_trap(
+        &self,
+        expression: &'tu Expression<'tu>,
+        info: &ExpressionInfo<'tu>,
+    ) -> Result<bool, LoweringError> {
+        use BinaryOperator as B;
+        use ExpressionType as E;
+        let floating = |ty| match repr(&self.unit.sema.types, ty) {
+            | Ok(Repr::Float { .. }) => true,
+            | Ok(Repr::Complex { component }) => component.is_float(),
+            | _ => false,
+        };
+        let trapping_math = !self.unit.context.configuration.no_trapping_math();
+        if trapping_math && floating(info.ty) {
+            return Ok(true);
+        }
+        Ok(match expression.kind {
+            | E::Unary {
+                operator: UnaryOperator::Indirection,
+                ..
+            }
+            | E::IndirectMember { .. }
+            | E::Binary {
+                operator: B::Subscript,
+                ..
+            } => true,
+            | E::Binary {
+                operator: B::Division | B::Modulo | B::DivisionAssignment | B::ModuloAssignment,
+                right_expression,
+                ..
+            } => {
+                let divisor = self.info(right_expression)?;
+                (trapping_math && floating(divisor.ty))
+                    || !divisor
+                        .integer
+                        .is_some_and(|value| !value.is_zero() && value.value != -1)
+            },
+            | E::Binary {
+                left_expression,
+                right_expression,
+                ..
+            } =>
+                trapping_math
+                    && (floating(self.info(left_expression)?.ty)
+                        || floating(self.info(right_expression)?.ty)),
+            | E::Unary {
+                operand_expression, ..
+            }
+            | E::Cast {
+                operand_expression, ..
+            } => trapping_math && floating(self.info(operand_expression)?.ty),
+            | _ => false,
+        })
+    }
 }
