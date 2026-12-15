@@ -24,7 +24,8 @@
 //! is overdefined. Absorbing operands decide an operation even when the other
 //! operand is overdefined (`x*0`, `x&0`, `x|-1`, `x%1`, `x-x`, `x^x`, and the
 //! comparison of a value with itself). Floating-point values, memory and calls
-//! are overdefined.
+//! are overdefined, and so is `landing_pad`; both edges of a `try` are
+//! executable once its block is, since the call may return or unwind.
 //!
 //! Branching on `poison` is undefined behaviour. LLVM's solver leaves such a
 //! branch with no executable successor while it solves and, once nothing else
@@ -309,8 +310,9 @@ impl<'s> Solver<'_, '_, 's> {
                 | Lattice::Unknown | Lattice::Poison => {},
             },
             // Every listed target may be the address; no pass narrows them.
-            | Term::IndirectBr { .. } => self.mark_all_edges(block),
-            | Term::Return(_) | Term::Unreachable => {},
+            // A call may return or unwind, whatever its operands.
+            | Term::IndirectBr { .. } | Term::Try { .. } => self.mark_all_edges(block),
+            | Term::Return(_) | Term::Unreachable | Term::Resume(_) => {},
         }
     }
 
@@ -357,8 +359,12 @@ impl<'s> Solver<'_, '_, 's> {
             }
             let condition = match draft.block(block).term {
                 | Term::Brif { cond: value, .. } | Term::Switch { value, .. } => value,
-                | Term::Jump(_) | Term::IndirectBr { .. } | Term::Return(_) | Term::Unreachable =>
-                    continue,
+                | Term::Jump(_)
+                | Term::IndirectBr { .. }
+                | Term::Return(_)
+                | Term::Unreachable
+                | Term::Try { .. }
+                | Term::Resume(_) => continue,
             };
             if matches!(self.state(condition), Lattice::Unknown | Lattice::Poison) {
                 let start = self.edge_starts[block.index()] as usize;
@@ -738,8 +744,12 @@ impl<'s> Rewriter<'s> {
                     ),
                     | _ => None,
                 },
-                | Term::Jump(_) | Term::IndirectBr { .. } | Term::Return(_) | Term::Unreachable =>
-                    None,
+                | Term::Jump(_)
+                | Term::IndirectBr { .. }
+                | Term::Return(_)
+                | Term::Unreachable
+                | Term::Try { .. }
+                | Term::Resume(_) => None,
             };
             let Some(edge) = chosen.cloned() else {
                 continue;

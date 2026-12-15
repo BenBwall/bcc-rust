@@ -318,6 +318,7 @@ fn escapes(module: &Module<'_>, body: &Body<'_>, inst: Inst, frame: &[bool]) -> 
         // Edges pass pointers on to block parameters, which carry them.
         | InstData::Jump { .. }
         | InstData::Switch { .. }
+        | InstData::Try { .. }
         | InstData::IndirectBr { .. } => false,
         | InstData::Store {
             args: [value, _], ..
