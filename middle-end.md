@@ -6272,6 +6272,39 @@ Clang silently drops the cleanups there); a unit without one compiles as
 before. The native back end's LSDA, second CIE and landing-pad register
 allocation are steps 4 and 5 of the design note.
 
+**Verification** (2026-12-15, dev-profile binary). `gcc.dg`'s
+`cleanup-5.c`, `cleanup-12.c` and `cleanup-13.c` pass in the interpreter
+with and without `--opt=bcc` and on A0 and A1, and on the LLVM arm at
+`--llvm-opt=O2` too; B0 and B1 refuse them by name. `cleanup-13.c` compiles
+its fallback, since bcc defines no `__GCC_HAVE_DWARF2_CFI_ASM`.
+`cleanup-8.c` to `cleanup-11.c` ask for `-fnon-call-exceptions`, which bcc
+refuses: a signal handler unwinds through the faulting function, which
+LLVM's IR optimizer may mark `nounwind` without the option and then drop
+the caller's landing pad. With the option dropped they pass on A0 and A1
+(where LLVM's IR optimizer does not run), and the interpreter stops at the
+fault or at `sysconf` and `sigemptyset`, which it does not model.
+
+`scripts/unwind_differential.py` generated 2,200 programs (seeds 1-2,200):
+chains of up to five functions with nested cleanup scopes, loops left by
+`break` and `continue`, scopes left by `goto`, variable length arrays and
+`alloca`, structure arguments and results, variadic and inlined callees,
+unwound by `_Unwind_ForcedUnwind` (ended by `longjmp`, by `exit` in the
+stop function, or by `exit` in a cleanup) or by `_Unwind_RaiseException`.
+GCC 13.3 at `-O0` and `-O2` and Clang 23.1.5 at `-O0` and `-O2` all printed
+the same; so did all eight bcc arms (A0, A1, A2, A3, A1 under GCC's
+identity, A0 with `-fstack-protector-all`, and the interpreter with and
+without `--opt=bcc`). `tests/integration/c_exceptions.rs` also runs
+glibc's `pthread_cleanup_push` handlers under `pthread_exit` and
+`pthread_cancel`. Without `-fexceptions`, `--opt=bcc` IR, LLVM IR with and
+without the optimizer and native assembly of every program fixture under
+both identities are byte-identical to `main`'s (1,770 outputs), and with
+`-fexceptions` a unit without a cleanup compiles to the same bytes as
+without (1,730). The GCC torture `execute` survey on A1 and B1 under both
+identities passes exactly the tests it passed on 2026-12-14, and
+`gcc_identity_differential.py` (1,000 seeds of each shape) and
+`tail_call_differential.py` (seeds 1-60 `--deep`, 1,000-1,299 and 200 of
+`struct-result`) find nothing in bcc.
+
 Itanium C++ ABI, "Exception Handling", level I; LSB Core, "Interfaces for
 libgcc_s"; GNU extension: GCC manual, "Common Variable Attributes",
 `cleanup`, and "Code Gen Options", `-fexceptions`.
