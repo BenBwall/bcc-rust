@@ -1,5 +1,17 @@
-//! `.eh_frame` CIE/FDE records from the exact CFI events in the shared emitter.
-//! LSB 5.0 §10.6; DWARF 5 §6.4. CFA register numbers follow AMD64 psABI §3.6.2.
+//! Call-frame information from the exact CFI events in the shared emitter:
+//! `.eh_frame` CIE/FDE records (LSB 5.0 §10.6; AMD64 psABI §3.7, §4.2.4), or,
+//! when the last `.cfi_sections` names it, the same programs in `.debug_frame`
+//! (DWARF 5 §6.4.1), which GCC and Clang write for `-g` without unwind
+//! tables. CFA register numbers follow AMD64 psABI §3.6.2.
+//!
+//! The two forms differ only in their framing, written as LLVM's assembler
+//! writes them for DWARF 5: `.eh_frame`'s CIE has id 0, version 1 and the
+//! `zR` augmentation saying an FDE's addresses are `pcrel|sdata4`, and an
+//! FDE points back to its CIE by distance; `.debug_frame`'s CIE has id
+//! `0xffffffff`, version 4, no augmentation, and an address and segment
+//! selector size, and an FDE names its CIE by section offset
+//! (`R_X86_64_32`) and its code by absolute 8-byte address
+//! (`R_X86_64_64`). The call-frame programs are the same bytes.
 
 use super::{
     Error,
@@ -8,7 +20,10 @@ use super::{
     Reloc,
     Result,
     Symbol,
-    line_table::uleb128,
+    line_table::{
+        section_symbol,
+        uleb128,
+    },
     listing::{
         number,
         split,
@@ -16,29 +31,63 @@ use super::{
 };
 use crate::util::bump::ArenaVec;
 
+const R_X86_64_64: u32 = 1;
+const R_X86_64_PC32: u32 = 2;
+const R_X86_64_32: u32 = 10;
+
 pub(super) fn generate(object: &mut Object<'_>) -> Result<()> {
-    if !object.items.iter().any(|i| matches!(i.kind, Kind::Cfi(..))) {
+    // `.cfi_sections` alone describes nothing; any other directive is
+    // checked below, even outside a procedure.
+    if !object
+        .items
+        .iter()
+        .any(|i| matches!(i.kind, Kind::Cfi(op, _) if op != ".cfi_sections"))
+    {
         return Ok(());
     }
-    if object
-        .sections
-        .iter()
-        .any(|section| section.name == ".eh_frame")
-    {
+    // As in the assembler, the last `.cfi_sections` selects the section
+    // for every procedure in the file.
+    let mut debug = false;
+    for item in &object.items {
+        if let Kind::Cfi(".cfi_sections", sections) = item.kind {
+            debug = match sections {
+                | ".debug_frame" => true,
+                | ".eh_frame" => false,
+                | _ => return Err(Error("unsupported CFI sections")),
+            };
+        }
+    }
+    let name = if debug { ".debug_frame" } else { ".eh_frame" };
+    if object.sections.iter().any(|section| section.name == name) {
         return Err(Error(
             "user section conflicts with generated unwind section",
         ));
     }
-    let section = object.section(".eh_frame", 0x7000_0001, 2, None)?;
+    // `.eh_frame` is SHT_X86_64_UNWIND and allocated; `.debug_frame` is
+    // ordinary unallocated data.
+    let section = if debug {
+        object.section(name, 1, 0, None)?
+    } else {
+        object.section(name, 0x7000_0001, 2, None)?
+    };
     object.sections[section].align = 8;
+    let cie_symbol = debug.then(|| section_symbol(object, section));
     let mut data = ArenaVec::new_in(object.arena);
-    // Version 1, augmentation zR, code alignment 1, data alignment -8,
-    // return address RIP (16), pcrel/sdata4 pointers, CFA = RSP+8, RIP at
-    // CFA-8.
-    data.extend_from_slice(&[
-        0x14, 0, 0, 0, 0, 0, 0, 0, 1, b'z', b'R', 0, 1, 0x78, 16, 1, 0x1B, 0x0C, 7, 8, 0x90, 1, 0,
-        0,
-    ]);
+    // Code alignment 1, data alignment -8, return address RIP (16), then
+    // CFA = RSP+8, RIP at CFA-8. `.eh_frame`: version 1, augmentation zR
+    // with pcrel/sdata4 pointers. `.debug_frame`: id 0xffffffff, version 4,
+    // 8-byte addresses, no segment selector.
+    if debug {
+        data.extend_from_slice(&[
+            0x14, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF, 4, 0, 8, 0, 1, 0x78, 16, 0x0C, 7, 8, 0x90, 1, 0,
+            0, 0, 0,
+        ]);
+    } else {
+        data.extend_from_slice(&[
+            0x14, 0, 0, 0, 0, 0, 0, 0, 1, b'z', b'R', 0, 1, 0x78, 16, 1, 0x1B, 0x0C, 7, 8, 0x90, 1,
+            0, 0,
+        ]);
+    }
     let mut remaining = object
         .items
         .iter()
@@ -54,6 +103,7 @@ pub(super) fn generate(object: &mut Object<'_>) -> Result<()> {
             continue;
         };
         match op {
+            | ".cfi_sections" => {},
             | ".cfi_startproc" => {
                 if active.is_some() {
                     return Err(Error("nested CFI procedure"));
@@ -65,11 +115,25 @@ pub(super) fn generate(object: &mut Object<'_>) -> Result<()> {
                 location = start;
                 record = data.len();
                 data.extend_from_slice(&[0; 4]);
-                data.extend_from_slice(
-                    &u32::try_from(record + 4)
-                        .map_err(|_| Error("unwind table too large"))?
-                        .to_le_bytes(),
-                );
+                // The CIE pointer: `.eh_frame`'s distance back to the CIE,
+                // `.debug_frame`'s offset of the CIE, relocated.
+                if let Some(cie) = cie_symbol {
+                    object.sections[section].relocs.push(Reloc {
+                        offset: data.len() as u64,
+                        symbol: cie,
+                        kind:   R_X86_64_32,
+                        named:  false,
+                        addend: 0,
+                    });
+                    data.extend_from_slice(&[0; 4]);
+                } else {
+                    data.extend_from_slice(
+                        &u32::try_from(record + 4)
+                            .map_err(|_| Error("unwind table too large"))?
+                            .to_le_bytes(),
+                    );
+                }
+                // The function's section, as its `STT_SECTION` symbol.
                 let symbol = object.symbols.len();
                 object.symbols.push(Symbol {
                     name:       "",
@@ -85,12 +149,18 @@ pub(super) fn generate(object: &mut Object<'_>) -> Result<()> {
                 object.sections[section].relocs.push(Reloc {
                     offset: data.len() as u64,
                     symbol,
-                    kind: 2,
+                    kind: if debug { R_X86_64_64 } else { R_X86_64_PC32 },
                     named: false,
                     addend: i64::try_from(start).map_err(|_| Error("function offset too large"))?,
                 });
-                data.extend_from_slice(&[0; 8]);
-                data.push(0); // z augmentation length.
+                if debug {
+                    // Initial location and address range, 8 bytes each.
+                    data.extend_from_slice(&[0; 16]);
+                } else {
+                    // Both 4 bytes, then the empty `z` augmentation data.
+                    data.extend_from_slice(&[0; 8]);
+                    data.push(0);
+                }
             },
             | ".cfi_endproc" => {
                 if active.take() != Some(item.section) {
@@ -98,10 +168,17 @@ pub(super) fn generate(object: &mut Object<'_>) -> Result<()> {
                 }
                 let length = u32::try_from(item.offset - start)
                     .map_err(|_| Error("unwind range exceeds 32 bits"))?;
-                data[record + 12..record + 16].copy_from_slice(&length.to_le_bytes());
+                if debug {
+                    data[record + 16..record + 24]
+                        .copy_from_slice(&u64::from(length).to_le_bytes());
+                } else {
+                    data[record + 12..record + 16].copy_from_slice(&length.to_le_bytes());
+                }
+                // LLVM pads a `.debug_frame` FDE to the address size, and
+                // an `.eh_frame` one to 4 bytes but the last to 8.
                 while !data
                     .len()
-                    .is_multiple_of(if remaining == 0 { 8 } else { 4 })
+                    .is_multiple_of(if debug || remaining == 0 { 8 } else { 4 })
                 {
                     data.push(0);
                 }

@@ -91,6 +91,7 @@ mod decimal;
 #[cfg(test)]
 pub(crate) use decimal::routines as decimal_routines;
 mod elementwise;
+mod exceptions;
 mod expressions;
 mod general_regs;
 mod global_registers;
@@ -444,6 +445,7 @@ impl<'u, 'a, 'tu, 'ir, 's> FunctionLowerer<'u, 'a, 'tu, 'ir, 's> {
         let _ = options;
         result?;
         lowerer.finish_body()?;
+        lowerer.seal_landings();
         let FunctionLowerer {
             unit,
             draft,
@@ -804,6 +806,13 @@ struct FunctionLowerer<'u, 'a, 'tu, 'ir, 's> {
     result:              TypeId,
     bounds:              ArenaMap<'s, usize, ssa::Var>,
     vla_tokens:          ArenaMap<'s, RegionId, ssa::Var>,
+    /// Each cleanup scope's unwinding path, made when a call in it first
+    /// needs one (`exceptions.rs`).
+    landings:            ArenaMap<'s, RegionId, exceptions::Landing>,
+    /// The landing blocks made so far, sealed when the body is done.
+    landing_blocks:      ArenaVec<'s, Block>,
+    /// The landing block that calls `abort`, once one exists.
+    terminate:           Option<Block>,
     /// The block computed gotos branch through, once one exists.
     indirect:            Option<Block>,
     /// The latest call a `musttail` attribute marks, until its `return`:

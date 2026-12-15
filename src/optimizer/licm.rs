@@ -237,7 +237,9 @@ impl<'a, 's> Hoisting<'a, 's> {
         blocks.extend_from_slice(
             &self.own[self.own_starts[position] as usize..self.own_starts[position + 1] as usize],
         );
-        if !self.has_preheader_entries(lp) {
+        // A landing block is entered only by unwind edges, which cannot
+        // go through a preheader.
+        if !self.has_preheader_entries(lp) || draft.is_landing(self.forest.header(lp)) {
             // Everything stayed, so the loop around walks these blocks too.
             if let Some(parent) = self.forest.parent(lp) {
                 self.inner[self.forest.position(parent)].extend_from_slice(&blocks);

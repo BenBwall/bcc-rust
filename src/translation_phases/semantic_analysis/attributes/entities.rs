@@ -238,6 +238,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     self.init_attribute(subject, specifier, attribute, rule == Rule::Constructor),
                 | Rule::Cleanup => self.cleanup_attribute(subject, attribute),
                 | Rule::ReturnsTwice => self.returns_twice_attribute(subject, attribute),
+                | Rule::Nothrow => self.nothrow_attribute(subject, attribute),
                 | Rule::Interrupt => self.interrupt_attribute(subject, attribute),
                 | Rule::NoCallerSaved => self.no_caller_saved_attribute(subject, attribute),
                 | Rule::Naked => self.naked_attribute(subject, attribute),
@@ -538,6 +539,21 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             self.attributes.entity(entity).returns_twice = true;
         } else {
             self.ignored(attribute);
+        }
+    }
+
+    /// GNU `nothrow` on a function: the entity's retained fact that its
+    /// calls never unwind, so lowering gives them no unwind edge under
+    /// `-fexceptions` (glibc's `__THROW` spells it). Elsewhere it is
+    /// ignored, as in GCC and Clang.
+    /// GNU extension: GCC manual, "Common Function Attributes", `nothrow`.
+    fn nothrow_attribute(&mut self, subject: Subject, attribute: WrittenAttribute<'_>) {
+        if !self.no_arguments(attribute) {
+            return;
+        }
+        if let Subject::Function { binding, .. } = subject {
+            let entity = self.entity_of(binding);
+            self.attributes.entity(entity).nothrow = true;
         }
     }
 

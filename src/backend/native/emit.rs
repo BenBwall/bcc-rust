@@ -7,7 +7,9 @@
 //! (Microsoft Learn, "x64 exception handling"). Each epilogue has the shape
 //! the Windows unwinder recognizes ("x64 prolog and epilog": `add rsp`,
 //! `pop`s, `ret`); on ELF, `.cfi_remember_state` and `.cfi_restore_state`
-//! keep the rules after an early return correct.
+//! keep the rules after an early return correct. Without unwind tables
+//! ([`Unwind`]) the directives are left out, or on ELF under `-g` go to
+//! `.debug_frame`; the instructions do not change.
 //!
 //! A Windows frame of 4096 bytes or more probes its pages through
 //! `___chkstk_ms` (MinGW) or `__chkstk` (MSVC) before moving `%rsp`
@@ -122,29 +124,50 @@ pub(crate) const MODULE_ASM_START: &str = "# Start of file scope inline assembly
 
 /// Writes one module's assembly.
 pub(crate) struct Emitter<'o, 'm, 'ir> {
-    pub(crate) module: &'m Module<'ir>,
-    pub(crate) out:    &'o mut dyn Write,
-    elf:               bool,
+    pub(crate) module:    &'m Module<'ir>,
+    pub(crate) out:       &'o mut dyn Write,
+    elf:                  bool,
     /// Whether the code is for a shared library, whose calls reach a
     /// preemptible function through its PLT stub.
-    pic:               bool,
-    target:            Target,
+    pic:                  bool,
+    target:               Target,
     /// The symbols code reaches through a `.refptr` stub on COFF, whose
     /// stubs follow the data.
-    stubs:             ArenaSet<'o, Symbol>,
+    stubs:                ArenaSet<'o, Symbol>,
     /// The next number an inline assembly `${:uid}` (GCC's `%=`) takes,
     /// unique in the listing.
-    asm_uid:           u32,
+    asm_uid:              u32,
     /// The next number a [`MInst::SjljSetjmp`]'s resume labels take, unique
     /// in the listing.
-    resume_uid:        u32,
+    resume_uid:           u32,
     /// The next number a stack protector's check label takes, unique in
     /// the listing.
-    guard_uid:         u32,
+    guard_uid:            u32,
     /// What each listing line of a function is for, when asked.
-    recorder:          Option<ListingRecorder<'o>>,
+    recorder:             Option<ListingRecorder<'o>>,
     /// The debug information `-g` asks for.
-    debug:             Option<DebugWriter<'o, 'm, 'ir>>,
+    debug:                Option<DebugWriter<'o, 'm, 'ir>>,
+    /// Where the unwind directives go, if anywhere.
+    unwind:               Unwind,
+    /// Whether `.cfi_sections .debug_frame` is written.
+    cfi_sections_written: bool,
+}
+
+/// What becomes of each function's call-frame information: the same
+/// directives, exact at every instruction, in the unwind tables or in the
+/// debug information, or none at all (`-fno-asynchronous-unwind-tables`,
+/// [`crate::target::CodeOptions::omit_unwind_tables`]). The instructions are
+/// the same in all three.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Unwind {
+    /// `.eh_frame` on ELF (LSB 5.0 §10.6; AMD64 psABI §3.7, §4.2.4), `.pdata`
+    /// and `.xdata` on COFF.
+    Tables,
+    /// ELF's `.debug_frame` (DWARF 5 §6.4), as GCC and Clang write it for
+    /// `-g` without unwind tables: `.cfi_sections .debug_frame`.
+    DebugFrame,
+    /// No directives.
+    None,
 }
 
 /// One line of a listing that a function's code wrote.
@@ -198,7 +221,31 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
             guard_uid: 0,
             recorder: None,
             debug: None,
+            unwind: Unwind::Tables,
+            cfi_sections_written: false,
         }
+    }
+
+    /// Writes the call-frame information `unwind` says, rather than the
+    /// unwind tables.
+    pub(crate) const fn unwind(&mut self, unwind: Unwind) {
+        self.unwind = unwind;
+    }
+
+    /// Writes an ELF call-frame directive, unless there are none.
+    fn cfi(&mut self, directive: fmt::Arguments<'_>) -> fmt::Result {
+        if self.elf && self.unwind != Unwind::None {
+            writeln!(self.out, "\t{directive}")?;
+        }
+        Ok(())
+    }
+
+    /// Writes a COFF unwind directive, unless there are none.
+    fn seh(&mut self, directive: fmt::Arguments<'_>) -> fmt::Result {
+        if !self.elf && self.unwind != Unwind::None {
+            writeln!(self.out, "\t{directive}")?;
+        }
+        Ok(())
     }
 
     /// Writes the debug information `debug` describes with the code.
@@ -336,14 +383,21 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
             }
             // A handler has no caller to unwind to.
             if function.entry != EntryConvention::Interrupt {
-                writeln!(self.out, "\t.cfi_startproc")?;
+                // Where LLVM selects `.debug_frame`: once, before the first
+                // procedure, so after file-scope assembly, whose own
+                // `.cfi_sections` the assembler's last one overrides.
+                if self.unwind == Unwind::DebugFrame && !self.cfi_sections_written {
+                    self.cfi_sections_written = true;
+                    writeln!(self.out, "\t.cfi_sections .debug_frame")?;
+                }
+                self.cfi(format_args!(".cfi_startproc"))?;
             }
         } else {
             self.coff_function(name, function.linkage)?;
             self.binding(name, function.linkage, function.attributes.visibility)?;
             writeln!(self.out, "\t.p2align\t{align}, 0x90")?;
             writeln!(self.out, "{name}:")?;
-            writeln!(self.out, "\t.seh_proc\t{name}")?;
+            self.seh(format_args!(".seh_proc\t{name}"))?;
         }
         if !self.elf {
             self.stubs.extend(func.indirect_symbols.iter().copied());
@@ -391,14 +445,14 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
         }
         if self.elf {
             if function.entry != EntryConvention::Interrupt {
-                writeln!(self.out, "\t.cfi_endproc")?;
+                self.cfi(format_args!(".cfi_endproc"))?;
             }
             if let Some(debug) = &mut self.debug {
                 debug.end_function(self.out, id, frame)?;
             }
             writeln!(self.out, "\t.size\t{name}, .-{name}")?;
         } else {
-            writeln!(self.out, "\t.seh_endproc")?;
+            self.seh(format_args!(".seh_endproc"))?;
         }
         // A COFF COMDAT function's tables stay in its section, so they are
         // written before the constants leave it.
@@ -655,19 +709,18 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
             if self.elf {
                 // Once `%rbp` links the frame, the CFA is 16 bytes above it.
                 if !(frame.chain && index > 0) {
-                    writeln!(self.out, "\t.cfi_def_cfa_offset {cfa}")?;
+                    self.cfi(format_args!(".cfi_def_cfa_offset {cfa}"))?;
                 }
-                writeln!(
-                    self.out,
-                    "\t.cfi_offset %{}, -{cfa}",
+                self.cfi(format_args!(
+                    ".cfi_offset %{}, -{cfa}",
                     register.name(Width::B64)
-                )?;
+                ))?;
             } else {
-                writeln!(self.out, "\t.seh_pushreg %{}", register.name(Width::B64))?;
+                self.seh(format_args!(".seh_pushreg %{}", register.name(Width::B64)))?;
             }
             if frame.chain && index == 0 {
                 writeln!(self.out, "\tmovq\t%rsp, %rbp")?;
-                writeln!(self.out, "\t.cfi_def_cfa_register %rbp")?;
+                self.cfi(format_args!(".cfi_def_cfa_register %rbp"))?;
             }
         }
         if size > 0 {
@@ -684,28 +737,28 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
                 writeln!(self.out, "\tsubq\t${size}, %rsp")?;
             }
             if !self.elf {
-                writeln!(self.out, "\t.seh_stackalloc {size}")?;
+                self.seh(format_args!(".seh_stackalloc {size}"))?;
             } else if !frame.chain {
-                writeln!(self.out, "\t.cfi_def_cfa_offset {}", frame.cfa_offset())?;
+                self.cfi(format_args!(".cfi_def_cfa_offset {}", frame.cfa_offset()))?;
             }
         }
         for &(register, offset) in &frame.saved_xmm {
             let name = register.name(Width::B64);
             writeln!(self.out, "\tmovaps\t%{name}, {offset}(%rsp)")?;
             if !self.elf {
-                writeln!(self.out, "\t.seh_savexmm %{name}, {offset}")?;
+                self.seh(format_args!(".seh_savexmm %{name}, {offset}"))?;
             }
         }
         if frame.rbp_based && !frame.chain {
             writeln!(self.out, "\tmovq\t%rsp, %rbp")?;
             if self.elf {
-                writeln!(self.out, "\t.cfi_def_cfa_register %rbp")?;
+                self.cfi(format_args!(".cfi_def_cfa_register %rbp"))?;
             } else {
-                writeln!(self.out, "\t.seh_setframe %rbp, 0")?;
+                self.seh(format_args!(".seh_setframe %rbp, 0"))?;
             }
         }
         if !self.elf {
-            writeln!(self.out, "\t.seh_endprologue")?;
+            self.seh(format_args!(".seh_endprologue"))?;
         }
         self.store_guard(frame)?;
         // The outgoing arguments start at `%rsp`; an over-aligned copy
@@ -824,7 +877,7 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
         )?;
         let size = frame.allocation();
         if self.elf {
-            writeln!(self.out, "\t.cfi_remember_state")?;
+            self.cfi(format_args!(".cfi_remember_state"))?;
         }
         let mut cfa = frame.cfa_offset();
         let (base, shift) = if frame.rbp_based {
@@ -847,25 +900,25 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
             writeln!(self.out, "\tleaq\t{size}(%rbp), %rsp")?;
             cfa -= size;
             if self.elf {
-                writeln!(self.out, "\t.cfi_def_cfa %rsp, {cfa}")?;
+                self.cfi(format_args!(".cfi_def_cfa %rsp, {cfa}"))?;
             }
         } else if size > 0 {
             writeln!(self.out, "\taddq\t${size}, %rsp")?;
             cfa -= size;
             if self.elf {
-                writeln!(self.out, "\t.cfi_def_cfa_offset {cfa}")?;
+                self.cfi(format_args!(".cfi_def_cfa_offset {cfa}"))?;
             }
         }
         for &register in frame.saved.iter().rev() {
             writeln!(self.out, "\tpopq\t%{}", register.name(Width::B64))?;
             cfa -= 8;
             if self.elf {
-                writeln!(self.out, "\t.cfi_def_cfa_offset {cfa}")?;
+                self.cfi(format_args!(".cfi_def_cfa_offset {cfa}"))?;
             }
         }
         self.leave(jump.map(|(callee, _)| callee))?;
         if self.elf {
-            writeln!(self.out, "\t.cfi_restore_state")?;
+            self.cfi(format_args!(".cfi_restore_state"))?;
         }
         Ok(())
     }
@@ -919,9 +972,9 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
         for &register in frame.saved.iter().rev() {
             writeln!(self.out, "\tpopq\t%{}", register.name(Width::B64))?;
         }
-        writeln!(self.out, "\t.cfi_def_cfa %rsp, 8")?;
+        self.cfi(format_args!(".cfi_def_cfa %rsp, 8"))?;
         self.leave(jump)?;
-        writeln!(self.out, "\t.cfi_restore_state")
+        self.cfi(format_args!(".cfi_restore_state"))
     }
 
     /// One instruction; `next` is the block laid out after this one, which

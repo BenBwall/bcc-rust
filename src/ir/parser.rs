@@ -1225,6 +1225,18 @@ impl<'t, 's> BodyParser<'_, '_, 't, '_, '_, 's> {
                 }
             },
             | Opcode::Unreachable => InstData::Unreachable,
+            | Opcode::Try => {
+                let normal = self.block_call()?;
+                self.cursor.expect(TokenKind::Comma, "`,`")?;
+                self.cursor.expect(TokenKind::Ident("unwind"), "`unwind`")?;
+                InstData::Try {
+                    dests: [normal, self.block_call()?],
+                }
+            },
+            | Opcode::LandingPad => InstData::LandingPad,
+            | Opcode::Resume => InstData::Resume {
+                exception: self.value()?,
+            },
             | _ => unreachable!("every opcode has an arm above"),
         })
     }

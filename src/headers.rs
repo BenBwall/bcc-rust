@@ -126,6 +126,10 @@ pub(crate) fn text(name: &Path) -> Option<&'static str> {
         | "stdbit.h" => include_str!("headers/stdbit.h"),
         | "stdckdint.h" => include_str!("headers/stdckdint.h"),
         | "tgmath.h" => include_str!("headers/tgmath.h"),
+        // The unwinder's interface (`_Unwind_ForcedUnwind` and the rest),
+        // which `-fexceptions` programs read (LSB Core, "Data Definitions
+        // for libgcc_s").
+        | "unwind.h" => include_str!("headers/unwind.h"),
         | "mmintrin.h" => include_str!("headers/mmintrin.h"),
         | "xmmintrin.h" => include_str!("headers/xmmintrin.h"),
         | "emmintrin.h" => include_str!("headers/emmintrin.h"),

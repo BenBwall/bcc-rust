@@ -100,6 +100,11 @@ pub(super) fn check_module<'m>(
         if !plain_symbol(function.name) {
             return Err(refuse(Some(function.name), Construct::SymbolName));
         }
+        // Without a landing pad, its call-site record and the personality,
+        // the unwinder would pass the frame and skip its cleanups.
+        if function.body.as_ref().is_some_and(Body::has_landing_pads) {
+            return Err(refuse(Some(function.name), Construct::LandingPads));
+        }
         if function.linkage == Linkage::Internal
             && let Some(name) = runtime_symbol(function.name)
         {
@@ -499,6 +504,10 @@ pub(crate) enum Construct {
     /// has none (COFF).
     /// GNU extension: GCC manual, "Common Function Attributes", ifunc.
     IndirectFunction,
+    /// A landing block, which runs cleanups while an exception unwinds
+    /// (`-fexceptions`): the back end writes no `.gcc_except_table` or
+    /// personality yet.
+    LandingPads,
     /// A `musttail` call that cannot reuse the caller's frame, which must
     /// not become an ordinary call (`isel/sibling.rs`).
     /// Clang extension: Clang Attributes Reference, `musttail`.
@@ -507,6 +516,16 @@ pub(crate) enum Construct {
 
 impl fmt::Display for Unsupported<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.construct == Construct::LandingPads {
+            f.write_str(
+                "the native back end does not emit landing pads yet; use the LLVM back end \
+                 (cleanups that run while an exception unwinds, -fexceptions)",
+            )?;
+            if let Some(function) = self.function {
+                write!(f, " (in @{function})")?;
+            }
+            return Ok(());
+        }
         if let Construct::MustTail(refusal) = self.construct {
             write!(
                 f,
@@ -566,7 +585,7 @@ impl fmt::Display for Unsupported<'_> {
                 write!(f, "the static chain of a nested function on MSVC targets")?,
             | Construct::IndirectFunction =>
                 write!(f, "an `ifunc` indirect function on a non-ELF target")?,
-            | Construct::MustTail(_) => unreachable!("written above"),
+            | Construct::MustTail(_) | Construct::LandingPads => unreachable!("written above"),
         }
         if let Some(function) = self.function {
             write!(f, " (in @{function})")?;

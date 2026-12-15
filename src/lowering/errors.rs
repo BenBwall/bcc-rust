@@ -272,6 +272,9 @@ pub(crate) enum Construct {
     /// after the call, so the call cannot end the function.
     /// C23 (N3220): §7.6.2 paragraph 4, p. 213; PDF p. 226.
     RoundedTailCall,
+    /// `__builtin_apply` in the scope of a cleanup under `-fexceptions`,
+    /// which no unwind edge would cover.
+    UnwindingApply,
 }
 
 /// The errors of one translation unit, in the `'ir` arena.
@@ -404,6 +407,8 @@ impl Construct {
             | Self::RoundedTailCall =>
                 "a `musttail` call of a function computed in the constant rounding mode `#pragma \
                  STDC FENV_ROUND` names, whose dynamic mode must be restored after the call",
+            | Self::UnwindingApply =>
+                "`__builtin_apply` in the scope of a cleanup under -fexceptions",
             | Self::StaticInitializer => "this static initializer",
             | Self::Initializer => "this initializer",
             | Self::SelectionDeclaration => "declarations in selection statements",

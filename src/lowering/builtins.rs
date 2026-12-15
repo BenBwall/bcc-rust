@@ -965,7 +965,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 Operand::Value(self.builtin_setjmp(buffer))
             },
             | CommonBuiltin::ApplyArgs | CommonBuiltin::Apply | CommonBuiltin::ApplyReturn =>
-                self.untyped_call(builtin, &items, source)?,
+                self.untyped_call(builtin, &items, e, source)?,
             // The value operand is the constant 1, which the resumed
             // `__builtin_setjmp` returns.
             | CommonBuiltin::Longjmp => {
@@ -1801,8 +1801,25 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
         &mut self,
         builtin: CommonBuiltin,
         items: &[Item],
+        e: &Expression<'_>,
         source: crate::translation_phases::SourceVectors,
     ) -> Result<Operand, LoweringError> {
+        // An untyped call may unwind, but lowering guards only calls
+        // (`exceptions.rs`): refused where a cleanup would need to run.
+        if builtin == CommonBuiltin::Apply && self.unit.context.configuration.exceptions() {
+            let region = self
+                .unit
+                .sema
+                .control
+                .expression_point(e)
+                .map(|point| point.region);
+            if self.unwind_target(region, source)?.is_some() {
+                return Err(LoweringError::unsupported(
+                    super::Construct::UnwindingApply,
+                    source,
+                ));
+            }
+        }
         if !matches!(
             self.unit.target,
             crate::target::Target::LinuxGnu | crate::target::Target::LinuxMusl

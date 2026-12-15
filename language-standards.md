@@ -144,8 +144,12 @@ feature matrix, is implemented through the batch pipeline. These limits remain:
   [2026-12-14 survey](docs/research/gcc-torture-execute-linux-2026-12-14.md)
   and the [`gcc.dg` failure record](docs/research/gcc-dg-failures-2026-12-12.md)
   have the tests and the rest of the triage):
-  - Options the command line does not accept: `-fexceptions` (cleanups
-    through `unwind.h`), `-fsplit-stack`, `-frounding-math`,
+  - Options the command line does not accept: `-fnon-call-exceptions`
+    (cleanups for a trapping instruction; `-fexceptions` itself runs
+    cleanups while an exception or forced unwind passes a call on the LLVM
+    back end and in the interpreter, and is refused on the native back end
+    where a function needs a landing pad; [the design](docs/design/c-exceptions.md)
+    has what remains), `-fsplit-stack`, `-frounding-math`,
     `-funsigned-bitfields` and `-fno-strict-aliasing`, each an "unexpected
     argument".
   - GCC 15's `counted_by` (accepted and ignored) and
@@ -3425,7 +3429,14 @@ Implemented meanings, with Clang's applicability diagnostics:
   and `void *` are accepted, as Clang does. Elsewhere it warns as ignored. A
   goto or switch case that enters the variable's scope, and an indirect goto
   that enters or leaves it, are errors, as in Clang. `longjmp` does not run
-  cleanups. For a returned structure, GCC's value semantics apply: Clang's
+  cleanups. Under `-fexceptions` the cleanups also run while an exception
+  or a forced unwind (`_Unwind_ForcedUnwind`, glibc's thread cancellation)
+  leaves a call in the scope, innermost first; calls of `nothrow`
+  functions, and under Clang's identity of `const` and `pure` ones, need
+  none, as the two compilers decide; a cleanup function that unwinds while
+  unwinding runs the outer cleanups under GCC's identity and calls `abort`
+  under Clang's (`middle-end.md`, "Cleanups while unwinding"). For a
+  returned structure, GCC's value semantics apply: Clang's
   named return value optimization lets a cleanup modify the returned copy,
   bcc's and GCC's results do not see that change.
 - `constructor`/`destructor` with an optional integer constant priority

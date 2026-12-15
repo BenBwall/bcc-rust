@@ -300,8 +300,6 @@ const IGNORED: &[&str] = &[
     "-f[no-]align-*",
     "-f[no-]allocation-dce",
     "-f[no-]allow-store-data-races",
-    "-f[no-]asynchronous-unwind-tables",
-    "-f[no-]unwind-tables",
     "-f[no-]auto-inc-dec",
     "-f[no-]avoid-store-forwarding",
     "-f[no-]bit-tests",
@@ -658,14 +656,6 @@ const WARNED: &[(&str, &str)] = &[
         "-fzero-call-used-regs=",
         "bcc does not zero registers on return",
     ),
-    (
-        "-fexceptions",
-        "bcc emits no landing pads, so cleanups do not run while an exception unwinds",
-    ),
-    (
-        "-fhandle-exceptions",
-        "bcc emits no landing pads, so cleanups do not run while an exception unwinds",
-    ),
 ];
 
 /// The treatment of a `-m` option for `target`. bcc generates baseline
@@ -1020,7 +1010,6 @@ mod tests {
             "-fvisibility-inlines-hidden",
             "-flto=auto",
             "-ffat-lto-objects",
-            "-fasynchronous-unwind-tables",
             "-fno-stack-protector",
             "-fcf-protection=none",
             "-ftree-vectorize",
@@ -1051,7 +1040,6 @@ mod tests {
             "-fstack-clash-protection",
             "-fcf-protection",
             "-fcf-protection=full",
-            "-fexceptions",
             "-ftrivial-auto-var-init=zero",
             "-march=native",
             "-march=x86-64-v3",

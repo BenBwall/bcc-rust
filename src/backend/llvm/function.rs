@@ -110,6 +110,20 @@ impl<'a, 'id, 'm> Emitter<'a, 'id, 'm, '_> {
                 _ = api.unreachable();
             }
         }
+        // A function with landing blocks gets the personality routine of C,
+        // which runs them, as Clang gives one under `-fexceptions`.
+        if body.has_landing_pads() {
+            let personality = match self.target {
+                | Target::LinuxGnu | Target::LinuxMusl => c"__gcc_personality_v0",
+                | Target::WindowsGnu => c"__gcc_personality_seh0",
+                | Target::WindowsMsvc | Target::Wasm32Unknown | Target::Wasm32Wasi =>
+                    return Err(EmitError::LandingPads {
+                        function: function.name,
+                        target:   self.target.triple(),
+                    }),
+            };
+            api.personality(self.functions[id.index()], personality);
+        }
         let mut values = ArenaVec::new_in(self.arena);
         values.resize(body.value_count(), None);
         api.position(blocks[entry.index()].ok_or(std::fmt::Error)?);
@@ -272,12 +286,21 @@ impl<'a, 'id, 'm> Emitter<'a, 'id, 'm, '_> {
             blocks: &blocks,
             slots: &slots,
             values,
+            current: std::cell::Cell::new(entry),
+            invokes: std::cell::RefCell::new({
+                let mut invokes = ArenaVec::new_in(self.arena);
+                invokes.resize(body.block_count(), None);
+                invokes
+            }),
         };
+        let mut ends = ArenaVec::new_in(self.arena);
+        ends.resize(body.block_count(), None);
         for &block in dom.reverse_post_order() {
             if duplicate[block.index()] {
                 continue;
             }
             api.position(blocks[block.index()].ok_or(std::fmt::Error)?);
+            builder.current.set(block);
             if block == entry && naked_frame > 0 {
                 // LLVM addresses a naked function's frame upwards from `%rsp`,
                 // as if the prologue it omits had moved it, and would write
@@ -327,6 +350,7 @@ impl<'a, 'id, 'm> Emitter<'a, 'id, 'm, '_> {
                     }
                 }
             }
+            ends[block.index()] = Some(api.insert_block());
         }
         for block in body.blocks() {
             if block == entry || !edges.reachable[block.index()] {
@@ -336,7 +360,20 @@ impl<'a, 'id, 'm> Emitter<'a, 'id, 'm, '_> {
                 let phi = builder.value(param)?;
                 for edge in edges.incoming(block) {
                     let arg = builder.value(body.block_call(edge.call).1[index])?;
-                    api.incoming(phi, arg, blocks[edge.pred.index()].ok_or(std::fmt::Error)?);
+                    // An unwind edge leaves the block of the `invoke`, and
+                    // any other edge the block the IR block's code ended
+                    // in, after the `invoke`'s normal destination.
+                    let unwinds = body.terminator(edge.pred).is_some_and(|terminator| {
+                        matches!(*body.inst(terminator), InstData::Try { dests: [_, unwind] }
+                            if unwind == edge.call)
+                    });
+                    let pred = if unwinds {
+                        builder.invokes.borrow()[edge.pred.index()]
+                    } else {
+                        ends[edge.pred.index()]
+                    };
+                    let pred = pred.or(blocks[edge.pred.index()]).ok_or(std::fmt::Error)?;
+                    api.incoming(phi, arg, pred);
                 }
             }
         }
@@ -629,6 +666,11 @@ struct BodyBuilder<'a, 'id, 'm, 'ir> {
     tail_result:   std::cell::Cell<Option<Val<'id>>>,
     /// The function's name, for errors.
     name:          &'m str,
+    /// The IR block being emitted.
+    current:       std::cell::Cell<Block>,
+    /// The LLVM block holding each IR block's `invoke`, which its unwind
+    /// edge leaves.
+    invokes:       std::cell::RefCell<ArenaVec<'a, Option<api::Block<'id>>>>,
 }
 
 impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
@@ -1172,6 +1214,10 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
                 branch
             },
             | InstData::Unreachable => api.unreachable(),
+            // The `invoke` went to a block of its own (`call`).
+            | InstData::Try { dests: [normal, _] } => api.jump(self.destination(normal)?),
+            | InstData::LandingPad => api.landing_pad(),
+            | InstData::Resume { exception } => api.resume(self.value(exception)?),
             // The evaluating thread's copy, as Clang computes it; a bare use
             // of the global would let LLVM reuse one thread's address in
             // another.
@@ -1642,11 +1688,30 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
                 });
             }
         }
-        let call = api.call(
-            signature_type(api, signature, self.emitter.arena),
-            function,
-            &arguments,
-        );
+        let ty = signature_type(api, signature, self.emitter.arena);
+        let block = self.current.get();
+        let call = match self
+            .body
+            .terminator(block)
+            .map(|terminator| *self.body.inst(terminator))
+        {
+            // The call a `try` guards is an `invoke`, whose normal
+            // destination takes the rest of the block.
+            | Some(InstData::Try { dests: [_, unwind] })
+                if self.body.guarded_call(block) == Some(inst) =>
+            {
+                let landing = self.destination(unwind)?;
+                let next = api.block(
+                    self.function,
+                    api.name(format_in!(self.emitter.arena, "{block}.returned")),
+                );
+                self.invokes.borrow_mut()[block.index()] = Some(api.insert_block());
+                let invoke = api.invoke(ty, function, &arguments, next, landing);
+                api.position(next);
+                invoke
+            },
+            | _ => api.call(ty, function, &arguments),
+        };
         let mut call_attributes = attributes(api, signature, self.emitter.arena);
         if signature.variadic_noundef {
             let fixed = signature

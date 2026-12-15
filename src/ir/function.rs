@@ -230,6 +230,35 @@ impl<'ir> Body<'ir> {
             })
     }
 
+    /// The call a block's `try` guards: its last `call` or
+    /// `call_indirect`, if the block ends in `try` ([`InstData::Try`]).
+    pub(crate) fn guarded_call(&self, block: Block) -> Option<Inst> {
+        let terminator = self.terminator(block)?;
+        if !matches!(self.insts[terminator], InstData::Try { .. }) {
+            return None;
+        }
+        self.blocks[block]
+            .insts
+            .iter()
+            .rev()
+            .copied()
+            .find(|&inst| {
+                matches!(
+                    self.insts[inst],
+                    InstData::Call { .. } | InstData::CallIndirect { .. }
+                )
+            })
+    }
+
+    /// Whether some block ends in `try`: whether a call of the body may
+    /// unwind into one of its landing blocks.
+    pub(crate) fn has_landing_pads(&self) -> bool {
+        self.blocks().any(|block| {
+            self.terminator(block)
+                .is_some_and(|inst| matches!(self.insts[inst], InstData::Try { .. }))
+        })
+    }
+
     /// Whether any instruction of the body has one of `opcodes`: a back
     /// end asks before it lays out a frame for `apply_args`, say.
     pub(crate) fn uses_opcode(&self, opcodes: &[super::Opcode]) -> bool {
@@ -363,6 +392,11 @@ impl<'ir> Body<'ir> {
                 }
             },
             | InstData::Return { value } => value.into_iter().for_each(visit),
+            | InstData::Resume { exception } => visit(exception),
+            | InstData::Try { dests } =>
+                for dest in dests {
+                    edge(dest, &mut visit);
+                },
             | InstData::IndirectBr { addr, dests } => {
                 visit(addr);
                 for dest in self.block_list(dests) {
@@ -376,17 +410,19 @@ impl<'ir> Body<'ir> {
             | InstData::GlobalAddr { .. }
             | InstData::FuncAddr { .. }
             | InstData::BlockAddr { .. }
+            | InstData::LandingPad
             | InstData::Unreachable => {},
         }
     }
 
     /// Calls `visit` with each edge of a terminator: the `brif` targets in
-    /// order, a `switch`'s default and then its cases, or an
-    /// `indirect_br`'s listed targets.
+    /// order, a `switch`'s default and then its cases, an `indirect_br`'s
+    /// listed targets, or a `try`'s normal edge and then its unwind edge.
     pub(crate) fn visit_destinations(&self, inst: Inst, mut visit: impl FnMut(BlockCall)) {
         match self.insts[inst] {
             | InstData::Jump { dest } => visit(dest),
-            | InstData::Brif { dests, .. } => dests.into_iter().for_each(visit),
+            | InstData::Brif { dests, .. } | InstData::Try { dests } =>
+                dests.into_iter().for_each(visit),
             | InstData::Switch { default, cases, .. } => {
                 visit(default);
                 self.switch_cases(cases).for_each(|(_, dest)| visit(dest));

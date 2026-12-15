@@ -14,8 +14,9 @@
 //! nothing more is removed, so every removal that did happen was valid on its
 //! own.
 //!
-//! What has a side effect: stores, `copy`, `fill`, calls, volatile loads and
-//! the `va_*` operations (`va_arg` advances the list). A load that is not
+//! What has a side effect: stores, `copy`, `fill`, calls, volatile loads,
+//! the `va_*` operations (`va_arg` advances the list) and `landing_pad`,
+//! which every landing block starts with. A load that is not
 //! volatile may be removed even though it could trap: a trapping load is
 //! undefined behaviour, which the program may not rely on (C99 §6.5.3.2
 //! paragraph 4, p. 79; PDF p. 91). Unused division is removable for the same
@@ -246,6 +247,7 @@ pub(super) fn has_side_effects(data: &InstData) -> bool {
             ..
         }
         | InstData::Atomic { .. }
+        | InstData::LandingPad
         | InstData::VaArgAggregate { .. }
         | InstData::DynAlloca { .. }
         | InstData::Store { .. }

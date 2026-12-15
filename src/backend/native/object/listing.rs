@@ -663,7 +663,8 @@ fn directive_operands(name: &str, args: &str) -> Result<()> {
         | ".protected"
         | ".zero"
         | ".cfi_def_cfa_offset"
-        | ".cfi_def_cfa_register" => count == 1,
+        | ".cfi_def_cfa_register"
+        | ".cfi_sections" => count == 1,
         | ".size" | ".type" | ".cfi_offset" | ".cfi_def_cfa" => count == 2,
         | ".comm" => count == 3,
         | ".p2align" => (1..=3).contains(&count),

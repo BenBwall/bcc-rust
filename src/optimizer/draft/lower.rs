@@ -130,7 +130,8 @@ impl<'s> Draft<'_, 's> {
                 }
             }
             builder.set_location(finished(data.term_location));
-            self.emit_terminator(&mut builder, &numbering, &data.term);
+            let guards_call = self.guarded_call(block).is_some();
+            self.emit_terminator(&mut builder, &numbering, &data.term, guards_call);
         }
         builder.finish();
     }
@@ -227,6 +228,7 @@ impl<'s> Draft<'_, 's> {
                     slot: numbering.slot(slot),
                 },
                 | InstData::Nullary { .. }
+                | InstData::LandingPad
                 | InstData::GlobalAddr { .. }
                 | InstData::FuncAddr { .. }
                 | InstData::BlockAddr { .. } => original,
@@ -315,6 +317,8 @@ impl<'s> Draft<'_, 's> {
                 | InstData::Switch { .. }
                 | InstData::Return { .. }
                 | InstData::IndirectBr { .. }
+                | InstData::Try { .. }
+                | InstData::Resume { .. }
                 | InstData::Unreachable => unreachable!("terminators are not in a block's list"),
             }
         };
@@ -332,6 +336,7 @@ impl<'s> Draft<'_, 's> {
         builder: &mut FunctionBuilder<'_, '_>,
         numbering: &Numbering<'_>,
         term: &Term<'_>,
+        guards_call: bool,
     ) {
         let map = |value: Value| numbering.value(self.resolve(value));
         let edge_args = |edge: &Edge<'_>| self.mapped(&edge.args, &map);
@@ -382,6 +387,14 @@ impl<'s> Draft<'_, 's> {
                 builder.indirect_br(map(*addr), &lowered);
             },
             | Term::Unreachable => builder.unreachable(),
+            | Term::Resume(value) => builder.resume(map(*value)),
+            | Term::Try { normal, unwind } if guards_call => builder.try_call(
+                (numbering.block(normal.target), &edge_args(normal)),
+                (numbering.block(unwind.target), &edge_args(unwind)),
+            ),
+            // The call was inlined or removed: nothing is left to unwind.
+            | Term::Try { normal, .. } =>
+                builder.jump(numbering.block(normal.target), &edge_args(normal)),
         }
     }
 

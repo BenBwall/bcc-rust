@@ -360,6 +360,7 @@ fn verify_function_into<'m, 's>(
         scratch,
         errors,
         positions,
+        ordinary_targets: None,
     };
     if !verifier.structure() {
         return;
@@ -591,15 +592,18 @@ impl Profile {
 }
 
 struct Verifier<'a, 'm, 'ir, 's> {
-    module:    &'m Module<'ir>,
-    body:      &'m Body<'ir>,
-    name:      &'m str,
-    signature: Signature<'ir>,
-    profile:   Profile,
-    scratch:   &'s Bump,
-    errors:    &'a mut ArenaVec<'s, VerifierError<'m>>,
+    module:           &'m Module<'ir>,
+    body:             &'m Body<'ir>,
+    name:             &'m str,
+    signature:        Signature<'ir>,
+    profile:          Profile,
+    scratch:          &'s Bump,
+    errors:           &'a mut ArenaVec<'s, VerifierError<'m>>,
     /// Where each placed instruction is: its block and index there.
-    positions: ArenaVec<'s, Option<(Block, usize)>>,
+    positions:        ArenaVec<'s, Option<(Block, usize)>>,
+    /// Whether an edge other than an unwind edge enters each block, once a
+    /// `landing_pad` asked.
+    ordinary_targets: Option<ArenaVec<'s, bool>>,
 }
 
 impl Verifier<'_, '_, '_, '_> {
@@ -1113,6 +1117,9 @@ impl Verifier<'_, '_, '_, '_> {
                 }
             },
             | InstData::Unreachable => {},
+            | InstData::Try { dests } => checker.try_edges(dests),
+            | InstData::LandingPad => checker.landing_pad(),
+            | InstData::Resume { exception } => checker.operand(0, exception, Type::Ptr),
         }
     }
 
@@ -1120,36 +1127,100 @@ impl Verifier<'_, '_, '_, '_> {
     /// definition: a parameter of a dominating block, or a result defined
     /// earlier in the same block or in a dominating block. A branch argument
     /// is used at its terminator. Uses in unreachable blocks are not checked.
+    ///
+    /// A block that ends in `try` counts as two nodes of the graph: its head,
+    /// up to the guarded call, and its tail, from that call on. The unwind
+    /// edge leaves the head, since a call that unwinds defines nothing, and
+    /// the normal edge the tail; so a value the call or a later instruction
+    /// defines is not available along the unwind edge, and the unwind edge's
+    /// arguments are used before the call.
     fn dominance(&mut self) {
         let body = self.body;
-        let cfg = ControlFlowGraph::compute(body, self.scratch);
-        let tree = DominatorTree::compute(body, &cfg, self.scratch);
-        for &block in tree.reverse_post_order() {
-            for (index, &inst) in body.block_insts(block).iter().enumerate() {
+        let split = UnwindSplit::compute(body, self.scratch);
+        let tree = DominatorTree::from_cfg(&split.cfg, self.scratch);
+        for &node in tree.reverse_post_order() {
+            if node.index() >= body.block_count() {
+                continue;
+            }
+            let block = node;
+            let insts = body.block_insts(block);
+            for (index, &inst) in insts.iter().enumerate() {
                 let mut undominated = None;
-                body.visit_operands(inst, |value| {
+                let mut check = |value: Value, at: usize| {
                     if undominated.is_some() || value.index() >= body.value_count() {
                         return;
                     }
+                    let use_node = split.node(block, at);
                     let dominated = match body.value_def(value) {
-                        | ValueDef::Param(def_block, _) => tree.dominates(def_block, block),
+                        | ValueDef::Param(def_block, _) => tree.dominates(def_block, use_node),
                         | ValueDef::Result(def_inst) =>
                             match self.positions.get(def_inst.index()).copied().flatten() {
                                 | Some((def_block, def_index)) if def_block == block =>
-                                    def_index < index,
-                                | Some((def_block, _)) => tree.dominates(def_block, block),
+                                    def_index < at,
+                                | Some((def_block, def_index)) =>
+                                    tree.dominates(split.node(def_block, def_index), use_node),
                                 | None => false,
                             },
                     };
                     if !dominated {
                         undominated = Some(value);
                     }
-                });
+                };
+                if let InstData::Try {
+                    dests: [normal, unwind],
+                } = *body.inst(inst)
+                {
+                    for &value in body.block_call(normal).1 {
+                        check(value, index);
+                    }
+                    let call = split.guarded(block).unwrap_or(index);
+                    for &value in body.block_call(unwind).1 {
+                        check(value, call);
+                    }
+                } else {
+                    body.visit_operands(inst, |value| check(value, index));
+                }
                 if let Some(value) = undominated {
                     self.error(Location::Inst(inst), VerifierErrorKind::NotDominated(value));
                 }
             }
         }
+    }
+
+    /// Whether an edge other than an unwind edge enters each block, by
+    /// block index.
+    fn ordinary_targets(&mut self) -> &[bool] {
+        let body = self.body;
+        let scratch = self.scratch;
+        self.ordinary_targets.get_or_insert_with(|| {
+            let mut targets = ArenaVec::with_capacity_in(body.block_count(), scratch);
+            targets.resize(body.block_count(), false);
+            for source in body.blocks() {
+                let Some(terminator) = body.terminator(source) else {
+                    continue;
+                };
+                let mut mark = |call| {
+                    let target = body.block_call(call).0;
+                    if let Some(entry) = targets.get_mut(target.index()) {
+                        *entry = true;
+                    }
+                };
+                match *body.inst(terminator) {
+                    | InstData::Try { dests: [normal, _] } => mark(normal),
+                    | _ => body.visit_destinations(terminator, mark),
+                }
+            }
+            targets
+        })
+    }
+
+    /// Whether `block` is a landing block: whether it starts with
+    /// `landing_pad`.
+    fn is_landing(&self, block: Block) -> bool {
+        self.body
+            .block_insts(block)
+            .first()
+            .is_some_and(|&inst| matches!(self.body.inst(inst), InstData::LandingPad))
     }
 
     fn error(&mut self, location: Location, kind: VerifierErrorKind) {
@@ -1158,6 +1229,80 @@ impl Verifier<'_, '_, '_, '_> {
             location,
             kind,
         });
+    }
+}
+
+/// The control-flow graph of a body in which each block that ends in `try`
+/// is two nodes: the block itself, up to its guarded call, and a tail node
+/// (numbered after the blocks) from that call on. The block's unwind edge
+/// leaves the block, and its normal edge the tail.
+struct UnwindSplit<'s> {
+    cfg:     ControlFlowGraph<'s>,
+    /// For each block, the index of its guarded call and its tail node.
+    guarded: ArenaVec<'s, Option<(usize, Block)>>,
+}
+
+impl<'s> UnwindSplit<'s> {
+    fn compute(body: &Body<'_>, scratch: &'s Bump) -> Self {
+        let blocks = body.block_count();
+        let mut guarded = ArenaVec::with_capacity_in(blocks, scratch);
+        let mut tails = blocks;
+        for block in body.blocks() {
+            let call = body.guarded_call(block).and_then(|call| {
+                body.block_insts(block)
+                    .iter()
+                    .position(|&inst| inst == call)
+            });
+            guarded.push(call.map(|index| {
+                tails += 1;
+                (index, Block::new(tails - 1))
+            }));
+        }
+        let mut owners = ArenaVec::with_capacity_in(tails - blocks, scratch);
+        owners.extend(
+            body.blocks()
+                .filter(|block| guarded[block.index()].is_some()),
+        );
+        let cfg = ControlFlowGraph::from_successors(tails, scratch, |node, add| {
+            if node.index() >= blocks {
+                // A tail continues on the normal edge.
+                let block = owners[node.index() - blocks];
+                if let Some(InstData::Try { dests: [normal, _] }) =
+                    body.terminator(block).map(|inst| *body.inst(inst))
+                {
+                    add(body.block_call(normal).0);
+                }
+                return;
+            }
+            let Some(terminator) = body.terminator(node) else {
+                return;
+            };
+            match (*body.inst(terminator), guarded[node.index()]) {
+                | (InstData::Try { dests: [_, unwind] }, Some((_, tail))) => {
+                    add(tail);
+                    add(body.block_call(unwind).0);
+                },
+                | _ => body.visit_destinations(terminator, |call| add(body.block_call(call).0)),
+            }
+        });
+        Self { cfg, guarded }
+    }
+
+    /// The node an instruction at `index` of `block` belongs to.
+    fn node(&self, block: Block, index: usize) -> Block {
+        match self.guarded.get(block.index()).copied().flatten() {
+            | Some((call, tail)) if index >= call => tail,
+            | _ => block,
+        }
+    }
+
+    /// The index of `block`'s guarded call, if it ends in `try`.
+    fn guarded(&self, block: Block) -> Option<usize> {
+        self.guarded
+            .get(block.index())
+            .copied()
+            .flatten()
+            .map(|(call, _)| call)
     }
 }
 
@@ -1385,6 +1530,75 @@ impl InstChecker<'_, '_, '_, '_, '_> {
                 | Some(_) => {},
                 | None => _ = seen.insert(target, dest),
             }
+        }
+    }
+
+    /// Checks a `try`: the block has a call for it to guard, which comes
+    /// last before the `try` in a pre-ABI body (ABI lowering may then add
+    /// what unpacks the call's result, which cannot unwind); the normal edge
+    /// goes to an ordinary block and the unwind edge to a landing block.
+    fn try_edges(&mut self, dests: [BlockCall; 2]) {
+        let body = self.verifier.body;
+        let Some((block, index)) = self.verifier.positions[self.inst.index()] else {
+            return;
+        };
+        match body.guarded_call(block) {
+            | None => self.report(VerifierErrorKind::Unwind(
+                "`try` ends a block without a call",
+            )),
+            | Some(call) => {
+                let insts = body.block_insts(block);
+                let after =
+                    &insts[insts.iter().position(|&inst| inst == call).unwrap_or(0) + 1..index];
+                if self.verifier.profile == Profile::PreAbi && !after.is_empty()
+                    || after
+                        .iter()
+                        .any(|&inst| matches!(body.inst(inst), InstData::Apply { .. }))
+                {
+                    self.report(VerifierErrorKind::Unwind(
+                        "an instruction between the guarded call and `try` may unwind or is not \
+                         allowed before ABI lowering",
+                    ));
+                }
+            },
+        }
+        let [normal, unwind] = dests;
+        for (dest, landing) in [(normal, false), (unwind, true)] {
+            let target = body.block_call(dest).0;
+            if target.index() < body.block_count() && self.verifier.is_landing(target) != landing {
+                self.report(VerifierErrorKind::Unwind(if landing {
+                    "the unwind edge of `try` goes to a block that does not start with \
+                     `landing_pad`"
+                } else {
+                    "the normal edge of `try` goes to a landing block"
+                }));
+            }
+        }
+        self.edges(&dests);
+    }
+
+    /// Checks a `landing_pad`: the first instruction of a block that only
+    /// unwind edges reach.
+    fn landing_pad(&mut self) {
+        let body = self.verifier.body;
+        let Some((block, index)) = self.verifier.positions[self.inst.index()] else {
+            return;
+        };
+        if index != 0 {
+            self.report(VerifierErrorKind::Unwind(
+                "`landing_pad` is not the first instruction of its block",
+            ));
+            return;
+        }
+        if body.labels().any(|(_, labeled)| labeled == block) {
+            self.report(VerifierErrorKind::Unwind("a landing block has a label"));
+        }
+        let entered =
+            Some(block) == body.entry_block() || self.verifier.ordinary_targets()[block.index()];
+        if entered {
+            self.report(VerifierErrorKind::Unwind(
+                "an edge other than an unwind edge enters a landing block",
+            ));
         }
     }
 
@@ -1683,6 +1897,8 @@ pub(crate) enum VerifierErrorKind {
     },
     /// A use is not dominated by the value's definition.
     NotDominated(Value),
+    /// A `try`, `landing_pad` or `resume` breaks the rule named.
+    Unwind(&'static str),
     NotAllowedInProfile {
         opcode:  Opcode,
         profile: Profile,
@@ -1938,6 +2154,7 @@ impl fmt::Display for VerifierErrorKind {
             ),
             | Self::NotDominated(value) =>
                 write!(f, "the use of {value} is not dominated by its definition"),
+            | Self::Unwind(rule) => write!(f, "invalid unwind edge: {rule}"),
             | Self::NotAllowedInProfile { opcode, profile } =>
                 write!(f, "{opcode} is not allowed in the {profile:?} profile"),
             | Self::ParamAbi { index, problem } => write!(

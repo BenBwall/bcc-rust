@@ -172,6 +172,10 @@ impl Codegen<'_, '_, '_, '_, '_> {
             | InstData::Switch { .. }
             | InstData::Return { .. }
             | InstData::IndirectBr { .. }
+            // `compile` refuses a function with landing blocks.
+            | InstData::Try { .. }
+            | InstData::LandingPad
+            | InstData::Resume { .. }
             | InstData::Unreachable => {},
         }
     }

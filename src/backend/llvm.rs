@@ -314,6 +314,17 @@ pub(crate) enum EmitError<'m> {
     NotAbiLowered,
     #[error("the input module does not verify as bcc IR")]
     InvalidIr,
+    /// A landing block on a target whose exceptions LLVM does not unwind
+    /// through `landingpad`: MSVC's funclets, or WebAssembly without its
+    /// exception-handling proposal, where Clang drops the cleanups.
+    #[error(
+        "@{function} runs cleanups while an exception unwinds (-fexceptions), which bcc does not \
+         support on {target}"
+    )]
+    LandingPads {
+        function: &'m str,
+        target:   &'static str,
+    },
     /// A module whose rounding mode may change holds a `bf16` value, whose
     /// conversions LLVM 23 miscompiles in a `strictfp` function.
     #[error(

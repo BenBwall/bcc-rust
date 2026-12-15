@@ -1,0 +1,332 @@
+//! Cleanups that run while an exception or forced unwind passes through the
+//! frame, under `-fexceptions`. A call that may unwind, made in the scope
+//! of a variable whose `cleanup` attribute calls a function, ends its block
+//! with `try`: the normal edge continues with the call's result, and the
+//! unwind edge goes to the landing block of the innermost such scope.
+//!
+//! Each scope with a cleanup has one landing block, made when the first call
+//! in it needs one, and one cleanup block after it:
+//!
+//! ```text
+//! landing(k):            cleanup(k)(e: ptr):
+//!     e = landing_pad        call f_k(&x_k)       ; guarded, see below
+//!     jump cleanup(k)(e)     jump cleanup(k-1)(e) ; or `resume e` for the
+//!                                                 ; outermost scope
+//! ```
+//!
+//! so a call in scope `k` runs the cleanups of `k` and of every scope around
+//! it, innermost first, as leaving the scopes normally does, and then lets
+//! the unwinding go on. The stack of variable length arrays and `alloca`
+//! needs no code: the unwinder restores the stack pointer from the frame's
+//! call-frame information.
+//!
+//! A cleanup function that itself unwinds while unwinding is where the two
+//! compilers part: GCC covers the call with the landing block of the scopes
+//! around it, so their cleanups run and the new unwinding goes on, and
+//! Clang with a landing block that calls `abort`, as it does for a C++
+//! destructor that throws while unwinding. A cleanup function called on a
+//! normal exit is guarded by the scopes around it under both.
+//!
+//! Which calls may unwind: every call, except of a function declared
+//! `nothrow` (glibc's `__THROW`), and, under Clang's rules, `const` or
+//! `pure`, which Clang marks `nounwind` and GCC does not. `leaf` and
+//! `returns_twice` functions may unwind under both. Library calls lowering
+//! makes for its own operations (`memcpy` for a copy, the helpers of wide
+//! arithmetic) never unwind. A `musttail` call in a cleanup's scope is
+//! refused before it gets here (`statements.rs`).
+//!
+//! GNU extension: GCC manual, "Common Variable Attributes", `cleanup` ("If
+//! `-fexceptions` is enabled, then `cleanup_function` is run during the stack
+//! unwinding that happens during the processing of the exception"), and
+//! "Code Gen Options", `-fexceptions`; Itanium C++ ABI, "Exception
+//! Handling", level I (a landing pad runs a frame's cleanups and resumes
+//! with `_Unwind_Resume`).
+
+use super::{
+    FunctionLowerer,
+    LoweringError,
+    errors::RuntimeCaller,
+    ssa::{
+        Op,
+        Terminator,
+    },
+};
+use crate::{
+    configuration::CompilerIdentity,
+    ir::{
+        Block,
+        InstData,
+        Signature,
+        Type,
+        Value,
+    },
+    translation_phases::{
+        SourceVectors,
+        parsing::syntax::Expression,
+        semantic_analysis::{
+            CleanupKind,
+            RegionId,
+        },
+    },
+    util::bump::ArenaVec,
+};
+
+/// The blocks of one cleanup scope's unwinding path.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Landing {
+    /// The landing block calls in the scope unwind to.
+    pad:     Block,
+    /// The block that runs the scope's cleanup with the exception object
+    /// it takes, then those of the scopes around it.
+    cleanup: Block,
+}
+
+impl FunctionLowerer<'_, '_, '_, '_, '_> {
+    /// Ends the block after a call just pushed, the call expression
+    /// `expression` to the function `callee` names (if it names one), with
+    /// `try` when the call may unwind in the scope of a cleanup; returns
+    /// the call's result where the code goes on.
+    pub(super) fn unwind_call(
+        &mut self,
+        result: Option<Value>,
+        expression: &Expression<'_>,
+        callee: Option<usize>,
+    ) -> Result<Option<Value>, LoweringError> {
+        if !self.unit.context.configuration.exceptions()
+            || callee.is_some_and(|binding| !self.may_unwind(binding))
+        {
+            return Ok(result);
+        }
+        let region = self
+            .unit
+            .sema
+            .control
+            .expression_point(expression)
+            .map(|point| point.region);
+        match self.unwind_target(region, expression.source_vectors)? {
+            | Some(landing) => Ok(self.guard_call(result, landing)),
+            | None => Ok(result),
+        }
+    }
+
+    /// Whether a call of the function `binding` may unwind: whether it is
+    /// declared neither `nothrow` nor, under Clang's rules, `const` or
+    /// `pure`.
+    pub(super) fn may_unwind(&self, binding: usize) -> bool {
+        let clang = self.unit.context.configuration.compiler_identity() != CompilerIdentity::Gcc;
+        !self
+            .unit
+            .sema
+            .entity_attributes(binding)
+            .is_some_and(|attributes| attributes.nothrow || (clang && attributes.pure))
+    }
+
+    /// Ends the current block, whose last instruction is a call with
+    /// `result`, with `try` to a new block and to `landing`, and continues
+    /// in the new block, where the result is its parameter.
+    pub(super) fn guard_call(&mut self, result: Option<Value>, landing: Block) -> Option<Value> {
+        let types: &[Type] = match result {
+            | Some(value) => &[self.draft.value_type(value)],
+            | None => &[],
+        };
+        let next = self.draft.create_block(types);
+        let normal = self.draft.edge(next, result.as_slice());
+        let unwind = self.draft.edge(landing, &[]);
+        self.draft.terminate(Terminator::Try([normal, unwind]));
+        self.draft.seal(next);
+        self.draft.switch_to(next);
+        self.draft.block_params(next).first().copied()
+    }
+
+    /// The landing block a call that may unwind in `region` goes to: that
+    /// of the innermost scope around it whose cleanup calls a function, or
+    /// none outside every such scope.
+    pub(super) fn unwind_target(
+        &mut self,
+        region: Option<RegionId>,
+        source: SourceVectors,
+    ) -> Result<Option<Block>, LoweringError> {
+        Ok(self
+            .cleanup_scope(region)
+            .map(|scope| self.landing(scope, source))
+            .transpose()?
+            .map(|landing| landing.pad))
+    }
+
+    /// The innermost region around `region`, itself included, whose cleanup
+    /// calls a function.
+    fn cleanup_scope(&self, region: Option<RegionId>) -> Option<RegionId> {
+        let regions = self.unit.sema.control.regions;
+        let mut cleanup = regions[region?.0].nearest_cleanup;
+        while let Some(scope) = cleanup {
+            let fact = regions[scope.0];
+            if matches!(fact.cleanup, CleanupKind::Call { .. }) {
+                return Some(scope);
+            }
+            cleanup = regions[fact.parent?.0].nearest_cleanup;
+        }
+        None
+    }
+
+    /// The innermost cleanup scope around `scope`, not itself: the scope a
+    /// call of `scope`'s cleanup function is made in.
+    pub(super) fn outer_cleanup_scope(&self, scope: RegionId) -> Option<RegionId> {
+        let parent = self.unit.sema.control.regions[scope.0].parent?;
+        self.cleanup_scope(Some(parent))
+    }
+
+    /// The unwinding path of the cleanup scope `scope`, made on first use,
+    /// with those of the scopes around it (see the module docs). The paths
+    /// are made outermost first, in a loop rather than by recursion, since
+    /// scopes nest as deep as blocks do.
+    fn landing(
+        &mut self,
+        scope: RegionId,
+        source: SourceVectors,
+    ) -> Result<Landing, LoweringError> {
+        let mut missing = ArenaVec::new_in(self.scratch);
+        let mut next = Some(scope);
+        while let Some(scope) = next
+            && !self.landings.contains_key(&scope)
+        {
+            missing.push(scope);
+            next = self.outer_cleanup_scope(scope);
+        }
+        while let Some(scope) = missing.pop() {
+            let outer = self
+                .outer_cleanup_scope(scope)
+                .and_then(|outer| self.landings.get(&outer).copied());
+            self.make_landing(scope, outer, source)?;
+        }
+        self.landings
+            .get(&scope)
+            .copied()
+            .ok_or_else(|| LoweringError::missing("a cleanup scope has no landing block", source))
+    }
+
+    /// Makes the unwinding path of `scope`, whose cleanup's path goes on
+    /// to `outer`'s.
+    fn make_landing(
+        &mut self,
+        scope: RegionId,
+        outer: Option<Landing>,
+        source: SourceVectors,
+    ) -> Result<(), LoweringError> {
+        let CleanupKind::Call { variable, function } =
+            self.unit.sema.control.regions[scope.0].cleanup
+        else {
+            return Err(LoweringError::missing(
+                "a cleanup scope calls no function",
+                source,
+            ));
+        };
+        let current = self.draft.current();
+        let pad = self.draft.create_block(&[]);
+        let cleanup = self.draft.create_block(&[Type::Ptr]);
+        _ = self.landings.insert(scope, Landing { pad, cleanup });
+        // The cleanup blocks of the scopes inside gain edges as calls there
+        // need theirs.
+        self.landing_blocks.push(pad);
+        self.landing_blocks.push(cleanup);
+
+        self.draft.switch_to(pad);
+        let exception = self
+            .draft
+            .push(Op::Inst(InstData::LandingPad), Some(Type::Ptr))
+            .expect("`landing_pad` has a result");
+        self.draft.jump(cleanup, &[exception]);
+
+        self.draft.switch_to(cleanup);
+        let exception = self.draft.block_params(cleanup)[0];
+        // A cleanup function that unwinds: see the module docs.
+        let unwind = match self.unit.context.configuration.compiler_identity() {
+            | CompilerIdentity::Gcc => Unwind::Into(outer.map(|outer| outer.pad)),
+            | _ => Unwind::Terminate,
+        };
+        self.call_cleanup(variable.0, function.0, unwind, source)?;
+        match outer {
+            | Some(outer) => self.draft.jump(outer.cleanup, &[exception]),
+            | None => self.draft.terminate(Terminator::Resume(exception)),
+        }
+        self.draft.switch_to(current);
+        Ok(())
+    }
+
+    /// The landing block Clang's rules send a cleanup function that unwinds
+    /// while unwinding to: it calls `abort`, as Clang's terminate landing
+    /// pad does in C.
+    fn terminate_landing(&mut self, source: SourceVectors) -> Result<Block, LoweringError> {
+        if let Some(block) = self.terminate {
+            return Ok(block);
+        }
+        let abort = self.unit.runtime_function(
+            "abort",
+            Signature {
+                params:           &[],
+                aggregates:       &[],
+                noundef:          &[],
+                result:           None,
+                variadic:         false,
+                variadic_fixed:   None,
+                extensions:       &[],
+                result_extension: None,
+                result_noundef:   false,
+                variadic_noundef: false,
+                chain:            false,
+            },
+            RuntimeCaller::Operation("a cleanup that unwinds while unwinding"),
+            source,
+        )?;
+        let current = self.draft.current();
+        let block = self.draft.create_block(&[]);
+        self.terminate = Some(block);
+        self.landing_blocks.push(block);
+        self.draft.switch_to(block);
+        _ = self
+            .draft
+            .push(Op::Inst(InstData::LandingPad), Some(Type::Ptr));
+        _ = self.call_runtime(abort, &[], None);
+        self.draft.terminate(Terminator::Unreachable);
+        self.draft.switch_to(current);
+        Ok(block)
+    }
+
+    /// Guards a cleanup function's call just pushed, of the function
+    /// `function`, as `unwind` says.
+    pub(super) fn unwind_cleanup_call(
+        &mut self,
+        function: usize,
+        unwind: Unwind,
+        source: SourceVectors,
+    ) -> Result<(), LoweringError> {
+        if !self.unit.context.configuration.exceptions() || !self.may_unwind(function) {
+            return Ok(());
+        }
+        let landing = match unwind {
+            | Unwind::Into(landing) => landing,
+            | Unwind::Terminate => Some(self.terminate_landing(source)?),
+        };
+        if let Some(landing) = landing {
+            _ = self.guard_call(None, landing);
+        }
+        Ok(())
+    }
+
+    /// Seals the landing and cleanup blocks, whose predecessors are all
+    /// known once the body is lowered.
+    pub(super) fn seal_landings(&mut self) {
+        for index in 0..self.landing_blocks.len() {
+            let block = self.landing_blocks[index];
+            self.draft.seal(block);
+        }
+    }
+}
+
+/// Where a cleanup function's call unwinds to.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Unwind {
+    /// The landing block of the scopes around it, if any.
+    Into(Option<Block>),
+    /// A landing block that calls `abort` (Clang's rule while unwinding).
+    Terminate,
+}

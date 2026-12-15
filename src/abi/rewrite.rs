@@ -481,6 +481,13 @@ impl<'a> Rewriter<'a, '_, '_, '_> {
             } => self
                 .builder
                 .brif(cond, old.block_call(then), old.block_call(otherwise)),
+            // What unpacks the guarded call's result went after the call,
+            // before the `try`; none of it unwinds.
+            | InstData::Try {
+                dests: [normal, unwind],
+            } => self
+                .builder
+                .try_call(old.block_call(normal), old.block_call(unwind)),
             | InstData::Switch {
                 value,
                 default,

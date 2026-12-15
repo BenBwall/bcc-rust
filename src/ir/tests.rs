@@ -18,6 +18,7 @@ mod stack;
 mod static_chains;
 mod symbols;
 mod text;
+mod unwind;
 mod verifier;
 
 use super::*;

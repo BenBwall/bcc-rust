@@ -79,8 +79,11 @@ use llvm_sys::{
         LLVMBuildIndirectBr,
         LLVMBuildInsertElement,
         LLVMBuildInsertValue,
+        LLVMBuildInvoke2,
+        LLVMBuildLandingPad,
         LLVMBuildLoad2,
         LLVMBuildPhi,
+        LLVMBuildResume,
         LLVMBuildRet,
         LLVMBuildRetVoid,
         LLVMBuildSelect,
@@ -124,6 +127,7 @@ use llvm_sys::{
         LLVMGetEnumAttributeKindForName,
         LLVMGetFirstFunction,
         LLVMGetInlineAsm,
+        LLVMGetInsertBlock,
         LLVMGetIntrinsicDeclaration,
         LLVMGetNamedFunction,
         LLVMGetNamedGlobalAlias,
@@ -149,6 +153,7 @@ use llvm_sys::{
         LLVMPositionBuilderAtEnd,
         LLVMPrintModuleToString,
         LLVMSetAlignment,
+        LLVMSetCleanup,
         LLVMSetDLLStorageClass,
         LLVMSetDataLayout,
         LLVMSetExact,
@@ -160,6 +165,7 @@ use llvm_sys::{
         LLVMSetNUW,
         LLVMSetOperand,
         LLVMSetOrdering,
+        LLVMSetPersonalityFn,
         LLVMSetSection,
         LLVMSetTarget,
         LLVMSetThreadLocalMode,
@@ -1540,6 +1546,94 @@ impl<'id> Session<'id> {
         )
     }
 
+    /// An `invoke` of `function` of type `ty`: a call that goes on at `then`
+    /// when it returns and at the landing pad `unwind` when it unwinds.
+    pub(super) fn invoke(
+        &self,
+        ty: Ty<'id>,
+        function: Val<'id>,
+        args: &[Val<'id>],
+        then: Block<'id>,
+        unwind: Block<'id>,
+    ) -> Val<'id> {
+        // SAFETY: As for `call`; both blocks belong to the function being
+        // built in this live session.
+        Val(
+            unsafe {
+                LLVMBuildInvoke2(
+                    self.builder,
+                    ty.0,
+                    function.0,
+                    args.as_ptr().cast::<LLVMValueRef>().cast_mut(),
+                    count(args.len()),
+                    then.0,
+                    unwind.0,
+                    c"".as_ptr(),
+                )
+            },
+            PhantomData,
+        )
+    }
+
+    /// The type of what a landing pad gives: the exception object and the
+    /// selector, `{ ptr, i32 }`.
+    fn landing_type(&self) -> Ty<'id> {
+        self.structure(&[self.ty(Type::Ptr), self.ty(Type::I32)], false)
+    }
+
+    /// A `landingpad { ptr, i32 } cleanup` at the start of the block, and
+    /// the exception object it gives.
+    pub(super) fn landing_pad(&self) -> Val<'id> {
+        // SAFETY: The builder is positioned in a landing block of a
+        // function with a personality; a cleanup landing pad has no clause.
+        let pad = unsafe {
+            LLVMBuildLandingPad(
+                self.builder,
+                self.landing_type().0,
+                ptr::null_mut(),
+                0,
+                c"".as_ptr(),
+            )
+        };
+        // SAFETY: `pad` is the landing pad just built.
+        unsafe {
+            LLVMSetCleanup(pad, 1);
+        }
+        self.extract_value(Val(pad, PhantomData), 0)
+    }
+
+    /// `resume` of the exception object `exception`, with a zero selector,
+    /// which cleanups do not read.
+    pub(super) fn resume(&self, exception: Val<'id>) -> Val<'id> {
+        let ty = self.landing_type();
+        let pair = self.insert_value(self.poison(ty), exception, 0);
+        let pair = self.insert_value(pair, self.bits(Type::I32, 0), 1);
+        // SAFETY: The operand has the landing pad's type.
+        Val(
+            unsafe { LLVMBuildResume(self.builder, pair.0) },
+            PhantomData,
+        )
+    }
+
+    /// Gives `function` the personality routine `name`, a C function the
+    /// unwinder calls, declared `i32 (...)` as Clang declares it on first
+    /// use.
+    pub(super) fn personality(&self, function: Val<'id>, name: &CStr) {
+        let routine = self
+            .named_function(name)
+            .unwrap_or_else(|| self.function(name, self.signature(self.ty(Type::I32), &[], true)));
+        // SAFETY: Both are functions of this live module.
+        unsafe {
+            LLVMSetPersonalityFn(function.0, routine.0);
+        }
+    }
+
+    /// The block the builder is appending to.
+    pub(super) fn insert_block(&self) -> Block<'id> {
+        // SAFETY: The builder of this live session is positioned in a block.
+        Block(unsafe { LLVMGetInsertBlock(self.builder) }, PhantomData)
+    }
+
     /// An AT&T inline assembly callee of type `ty` with LLVM's template and
     /// constraint syntax.
     pub(super) fn inline_asm(
@@ -1744,7 +1838,12 @@ impl<'id> Session<'id> {
             let mut inst = unsafe { llvm_sys::core::LLVMGetFirstInstruction(block) };
             while !inst.is_null() {
                 // SAFETY: `inst` is a live instruction of the block.
-                if !unsafe { llvm_sys::core::LLVMIsACallInst(inst) }.is_null() {
+                // An `invoke` is a call too (`function.rs`, a guarded call).
+                // SAFETY: `inst` is a live instruction of the block.
+                let call = !unsafe { llvm_sys::core::LLVMIsACallInst(inst) }.is_null()
+                    // SAFETY: As above.
+                    || !unsafe { llvm_sys::core::LLVMIsAInvokeInst(inst) }.is_null();
+                if call {
                     // SAFETY: A live call instruction; the function index
                     // addresses its function attributes.
                     unsafe {
@@ -1848,6 +1947,20 @@ impl<'id> Session<'id> {
         }
         if hardening.profile && !no_instrument {
             self.string_attribute(function, "instrument-function-entry-inlined", "mcount");
+        }
+    }
+
+    /// Leaves a defined function's unwind table out when the options ask
+    /// ([`CodeOptions::omit_unwind_tables`]): the function is `nounwind`
+    /// without `uwtable`, as Clang marks every C function under
+    /// `-fno-asynchronous-unwind-tables`, so LLVM writes neither an
+    /// `.eh_frame` FDE nor Win64's `.pdata` and `.xdata` for it, and puts
+    /// its call-frame information in `.debug_frame` when the module has
+    /// debug information. Otherwise no definition is `nounwind`, and LLVM
+    /// writes every function's table, exact at each instruction.
+    pub(super) fn unwinding(&self, function: Val<'id>) {
+        if self.code.omit_unwind_tables {
+            self.attribute(function, u32::MAX, "nounwind", 0, None, false);
         }
     }
 

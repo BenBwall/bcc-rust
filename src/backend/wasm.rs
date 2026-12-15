@@ -25,7 +25,8 @@
 //! WebAssembly 2.0 and supported by every engine Clang targets by default.
 //!
 //! Refused with a diagnostic: `setjmp`/`longjmp` and other functions that
-//! return twice (they need the exception-handling proposal), inline and
+//! return twice, and cleanups that run while an exception unwinds
+//! (`-fexceptions`; both need the exception-handling proposal), inline and
 //! file-scope assembly, `__builtin_return_address`, the x87 format, and an
 //! atomic compare-exchange of an object without a lock-free size (1, 2, 4
 //! or 8 bytes).
@@ -136,6 +137,20 @@ pub(crate) fn compile<'a>(
             return Err(WasmError::Unsupported {
                 function:  Some(function.name),
                 construct: "an `ifunc` indirect function",
+            });
+        }
+        // A cleanup that runs while an exception unwinds needs the
+        // exception-handling proposal, which this back end does not emit;
+        // dropping the landing block would skip the cleanup silently.
+        if let Some((_, function)) = module.functions().find(|(_, function)| {
+            function
+                .body
+                .as_ref()
+                .is_some_and(crate::ir::Body::has_landing_pads)
+        }) {
+            return Err(WasmError::Unsupported {
+                function:  Some(function.name),
+                construct: "a cleanup that runs while an exception unwinds (`-fexceptions`)",
             });
         }
     }
