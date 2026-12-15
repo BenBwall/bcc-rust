@@ -147,6 +147,8 @@ class Program:
         self.features = set(features)
         self.options = list(options)
         self.round = 1
+        # Libraries only the reference compilers link.
+        self.external_link = []
 
     def bcc_options(self):
         if self.round >= 2:
@@ -2643,10 +2645,12 @@ class ComposeGenerator(ShapeGenerator):
             options.append("-std=gnu23")
         if self.exceptions:
             options.append("-fexceptions")
-        if self.fenv_used:
-            options.append("-lm")
         program = Program(self.seed, "\n".join(body) + "\n", self.features, options)
         program.round = 3
+        # bcc links the math library itself; GCC and Clang need it named.
+        # (Naming it made bcc's native back end leave out libatomic, a
+        # finding of this round's, so bcc's arms do not get it.)
+        program.external_link = ["-lm"] if self.fenv_used else []
         return program
 
     # ------------------------------------------------------------- the tree
@@ -2939,7 +2943,9 @@ class ComposeGenerator(ShapeGenerator):
     def leaf_atomic(self, ctx):
         self.need("atomic", "r3-atomic")
         self.include("stdatomic.h")
-        kind = self.r.choice(["scalar", "packed", "complex", "packed"])
+        # The interpreter computes complex products only to nearest, and an
+        # exact sum of opposite signs is -0 rounding downward.
+        kind = self.r.choice(["scalar", "packed", "packed"] + ([] if ctx.mode_safe else ["complex"]))
         lines = ["{"]
         if kind == "scalar":
             t = self.r.choice(["unsigned", "unsigned long long", "unsigned char", "unsigned short"])
@@ -2982,7 +2988,7 @@ class ComposeGenerator(ShapeGenerator):
                 f"mix ((unsigned long long) atomic_exchange (&{target}, {k}));",
             ]))
             lines.append(f"  mix ((unsigned long long) {target});")
-        if kind == "packed" and self.r.random() < 0.5:
+        if kind == "packed" and not ctx.mode_safe and self.r.random() < 0.5:
             self.need("complex")
             # A 16-byte one would crash GCC's code: libatomic's cmpxchg16b
             # needs the alignment the packed member lacks.
@@ -3277,6 +3283,7 @@ class Runner:
         # GCC calls libatomic for an atomic structure and floating compound
         # assignment; bcc and Clang add it themselves.
         link = ["-latomic"] if "atomic" in program.features else []
+        link = link + program.external_link
         options = program.gcc_options() + [level, "-w", "-fno-builtin-printf"] + list(extra) \
             + link
         if compiler == "gcc14":
@@ -3364,7 +3371,8 @@ class Runner:
             if ref is None:
                 continue
             status, stdout, stderr, stage = ref
-            if any(l.startswith("objsize ") and not l.endswith(" 0") for l in stdout.splitlines()):
+            if program.round == 1 and any(l.startswith("objsize ") and not l.endswith(" 0")
+                                          for l in stdout.splitlines()):
                 record["findings"].append({"identity": identity, "arm": "ref",
                                            "kind": "objsize-unsound", "status": str(status),
                                            "stdout": stdout[-400:], "expected": "",
@@ -3382,6 +3390,7 @@ class Runner:
                 arms.pop("A0", None)
             raised = {}
             wasm = {}
+            optimized = None
             for arm, flags in arms.items():
                 interpret = "--interpret" in flags
                 extra = ["-DSWEEP_FLAGS"] if "flags" in program.features and not interpret else []
@@ -3390,7 +3399,17 @@ class Runner:
                 if arm in WASM_ARMS and program.wasm() == "self":
                     wasm[arm] = got
                     continue
-                self.compare(record, identity, arm, ref, got, keep_objsize=True)
+                if arm == "I1":
+                    optimized = got
+                # How precise an object size is depends on what ran before
+                # the queries were answered (a pointer kept in a stack slot
+                # without the optimizer is unknown): the third round
+                # compares the exact answers of arms with bcc's optimizer
+                # with I1's, and those without with the reference's.
+                same_sizes = optimized if program.round == 3 and "--opt=bcc" in flags \
+                    else None
+                self.compare(record, identity, arm, ref, got, keep_objsize=True,
+                             same_sizes=same_sizes)
                 if extra and got[3] == "run":
                     raised[arm] = flags_line(got[1])
             if len(wasm) == 2:
@@ -3478,7 +3497,8 @@ class Runner:
                                            "stdout": f"{flags_line(got[1])} vs B0 {native}",
                                            "expected": "", "stderr": ""})
 
-    def compare(self, record, identity, arm, ref, got, keep_objsize, external=False):
+    def compare(self, record, identity, arm, ref, got, keep_objsize, external=False,
+                same_sizes=None):
         status, stdout, stderr, stage = got
         record["arms"][f"{identity}-{arm}"] = [str(status), stdout[-200:]]
         if not external and crashed(status, stderr):
@@ -3496,10 +3516,16 @@ class Runner:
             same = checksum_lines(stdout, False) == checksum_lines(ref[1], False)
             fenv = [l for l in stdout.splitlines() if l.startswith("fenv ")] != \
                 [l for l in ref[1].splitlines() if l.startswith("fenv ")]
+            sizes = [l for l in stdout.splitlines() if l.startswith("objsize ")]
             if not same or str(status) != str(ref[0]):
                 kind = "mismatch"
+            elif fenv:
+                kind = "fenv"
+            elif same_sizes is not None and same_sizes[3] == "run" and sizes == \
+                    [l for l in same_sizes[1].splitlines() if l.startswith("objsize ")]:
+                return
             else:
-                kind = "fenv" if fenv else "objsize-exact"
+                kind = "objsize-exact"
         else:
             return
         record["findings"].append({"identity": identity, "arm": arm, "kind": kind,

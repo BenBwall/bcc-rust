@@ -210,6 +210,9 @@ class RoundThreeTests(unittest.TestCase):
             self.assertEqual("-frounding-math" in program.identity_options("gcc"),
                              "fenv" in program.features)
             self.assertIsNone(program.wasm())
+            # bcc links the math library itself.
+            self.assertNotIn("-lm", options)
+            self.assertEqual(program.external_link == ["-lm"], "fenv" in program.features)
 
     def test_a_rounding_pragma_names_a_direction_that_stays_an_identifier(self):
         for seed in self.SEEDS:
@@ -271,7 +274,8 @@ class RoundThreeTests(unittest.TestCase):
                     exe = Path(directory) / f"p{seed}-{compiler}"
                     build = subprocess.run(
                         [compiler, "-w", str(source), "-o", str(exe)] + extra
-                        + program.gcc_options() + ["-latomic"], capture_output=True, text=True)
+                        + program.gcc_options() + program.external_link + ["-latomic"],
+                        capture_output=True, text=True)
                     self.assertEqual(build.returncode, 0, f"seed {seed}: {build.stderr[-2000:]}")
                     result = subprocess.run([str(exe)], capture_output=True, text=True,
                                             timeout=60)
