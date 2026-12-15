@@ -2597,10 +2597,16 @@ class ComposeGenerator(ShapeGenerator):
         self.r = random.Random(seed * 104729 + 3)
         self.only = only
         self.exceptions = self.r.random() < 0.55
+        # The unwind-table options (exceptions keep every table whatever they
+        # say) and -funsigned-bitfields, which only GCC's identity honours.
         self.options = self.r.choices(
             [[], ["-fstack-protector-strong"], ["-fPIC"], ["-fno-optimize-sibling-calls"],
-             ["-fwrapv"], ["-g"]],
-            [10, 2, 1, 2, 1, 1])[0]
+             ["-fwrapv"], ["-g"], ["-fno-asynchronous-unwind-tables"],
+             ["-fno-asynchronous-unwind-tables", "-fno-unwind-tables"],
+             ["-funwind-tables", "-fno-asynchronous-unwind-tables"], ["-funsigned-bitfields"]],
+            [10, 2, 1, 2, 1, 1, 1, 1, 1, 1])[0]
+        if "-funsigned-bitfields" in self.options:
+            self.need("unsigned-bitfields")
         self.objsize_id = 0
         self.throws = 0
         self.guards = 0
@@ -3451,7 +3457,8 @@ class Runner:
                     record["findings"].append({"identity": identity, "arm": "emit-ir",
                                                "kind": "crash", "status": str(status),
                                                "stderr": tail(stderr)})
-        if program.round >= 2 and len(references) == 2:
+        if program.round >= 2 and len(references) == 2 \
+                and "unsigned-bitfields" not in program.features:
             (gs, go), (cs, co) = references["gcc"], references["clang"]
             if (str(gs), checksum_lines(go, program.round == 2)) != \
                     (str(cs), checksum_lines(co, program.round == 2)):
