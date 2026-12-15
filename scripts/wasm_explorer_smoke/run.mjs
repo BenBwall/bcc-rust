@@ -294,6 +294,33 @@ for (const [name, expected] of Object.entries(lessons)) {
   assert.doesNotMatch(report, /^== positions 0$/m, name);
 }
 
+// The explorer folds floating constants with bcc's software library, which
+// computes the same on every host and depends on no register of the one it
+// runs on: the default mode, and a constant one (#pragma STDC FENV_ROUND)
+// too, as the native compiler folds them (tests/integration/fenv_round.rs).
+const floating = compile(`double third = 1.0 / 3.0;
+float tenth = 0.1;
+#pragma STDC FENV_ROUND FE_UPWARD
+double up = 1.0 / 3.0;
+#pragma STDC FENV_ROUND FE_DOWNWARD
+float low = 2.0 / 3.0;
+double quotient(double a, double b) { return a / b; }
+`);
+assert.doesNotMatch(floating, /== diagnostic error/, floating);
+for (const [name, bytes] of [["third", "555555555555d53f"], ["tenth", "cdcccc3d"],
+  ["up", "565555555555d53f"], ["low", "aaaa2a3f"]]) {
+  assert.match(floating, new RegExp(`^global @${name} external .* = bytes "${bytes}"$`, "m"), name);
+}
+// The quotient runs in the constant mode, which WebAssembly cannot.
+assert.match(floating, /^    set_rounding v\d+$/m, floating);
+const directed = compileWasm(`double quotient(double a, double b) {
+#pragma STDC FENV_ROUND FE_UPWARD
+  return a / b;
+}
+int main(void) { return quotient(1, 3) > 0; }
+`, false);
+assert.match(directed, /== diagnostic error\n[^]*WebAssembly rounds to nearest only/, directed);
+
 const errors = compile("int main(void) { return 1 +; }\n");
 assert.match(errors, /== diagnostic error\nerror: expected an expression/);
 assert.doesNotMatch(errors, /== ir\n/);

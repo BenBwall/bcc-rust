@@ -70,7 +70,7 @@ impl Expander<'_, '_, '_, '_> {
             return;
         }
         let mut tokens = ArenaVec::new_in(self.scratch);
-        self.expand_pragma_line(pragma.source_vectors, |_, token| tokens.push(token));
+        _ = self.expand_pragma_line(pragma.source_vectors, |_, token| tokens.push(token));
         // TCC reads `(`, the kind, `,`, one narrow string literal and `)`,
         // and nothing after them.
         let operands = match *tokens.as_slice() {

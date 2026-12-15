@@ -12,6 +12,7 @@ mod inline_asm;
 mod intrinsics;
 mod labels;
 mod noundef;
+mod rounding;
 mod scalar_builtins;
 mod stack;
 mod static_chains;

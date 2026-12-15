@@ -1187,19 +1187,25 @@ impl<'tu> Parser<'_, 'tu, '_> {
         Some(compound)
     }
 
-    /// Places each `#pragma STDC FENV_ACCESS` between this compound
-    /// statement's braces, from output token `first` to before `end`, that
-    /// no compound statement nested in it took, and records the state the
-    /// statement sets: the last pragma before its first item, or `ON` when a
-    /// misplaced one asks for it, so that the program keeps the access it
-    /// asked for from the statement's start. A pragma that stands later is
-    /// misplaced; semantic analysis reports it as Clang does.
-    /// C99: §7.6.1 paragraph 2, p. 187; PDF p. 199.
+    /// Places each `#pragma STDC FENV_ACCESS` and `FENV_ROUND` between this
+    /// compound statement's braces, from output token `first` to before
+    /// `end`, that no compound statement nested in it took, and records the
+    /// state the statement sets: for each pragma the last one before its
+    /// first item, and for the access `ON` when a misplaced one asks for it,
+    /// so that the program keeps the access it asked for from the
+    /// statement's start. A pragma that stands later is misplaced; semantic
+    /// analysis reports it as Clang does.
+    /// C99: §7.6.1 paragraph 2, p. 187; PDF p. 199. C23 (N3220): §7.6.2
+    /// paragraph 2, p. 213; PDF p. 226.
     fn place_fenv_pragmas(&mut self, first: usize, end: usize, compound: &'tu Statement<'tu>) {
-        use crate::translation_phases::pragma_fenv::FenvPlacement;
+        use crate::translation_phases::pragma_fenv::{
+            FenvBlock,
+            FenvPlacement,
+            FenvPragmaKind,
+        };
         let pragmas = &mut self.context.fenv_pragmas;
         let begin = pragmas.partition_point(|pragma| pragma.position < first);
-        let mut state = None;
+        let mut block = FenvBlock::default();
         let mut misplaced_on = false;
         for pragma in pragmas[begin..]
             .iter_mut()
@@ -1208,22 +1214,28 @@ impl<'tu> Parser<'_, 'tu, '_> {
             if pragma.placement != FenvPlacement::FileScope {
                 continue;
             }
-            if pragma.position == first {
-                pragma.placement = FenvPlacement::BlockStart;
-                state = Some(pragma.on);
+            let at_start = pragma.position == first;
+            pragma.placement = if at_start {
+                FenvPlacement::BlockStart
             } else {
-                pragma.placement = FenvPlacement::BlockMisplaced;
-                misplaced_on |= pragma.on;
+                FenvPlacement::BlockMisplaced
+            };
+            match pragma.kind {
+                | FenvPragmaKind::Access(on) if at_start => block.access = Some(on),
+                | FenvPragmaKind::Access(on) => misplaced_on |= on,
+                | FenvPragmaKind::Round(direction) if at_start => block.round = Some(direction),
+                | FenvPragmaKind::Round(_) => {},
             }
         }
-        if let Some(on) = state
+        block.access = block
+            .access
             .map(|on| on || misplaced_on)
-            .or(misplaced_on.then_some(true))
-        {
+            .or(misplaced_on.then_some(true));
+        if block != FenvBlock::default() {
             _ = self
                 .context
                 .fenv_blocks
-                .insert(std::ptr::from_ref(compound).addr(), on);
+                .insert(std::ptr::from_ref(compound).addr(), block);
         }
     }
 

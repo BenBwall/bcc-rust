@@ -453,11 +453,17 @@ impl DefaultHost<'_> {
         {
             // The binary environment, where the interpreter keeps it for
             // a glibc target; elsewhere, and for C23's decimal mode, the
-            // call stops the program by name.
-            if !matches!(self.target, Target::WindowsGnu | Target::WindowsMsvc)
-                && let Some(result) = fenv::call(call, memory)
-            {
-                return result;
+            // call stops the program by name, saying why on a host that
+            // keeps no environment.
+            if !matches!(self.target, Target::WindowsGnu | Target::WindowsMsvc) {
+                if let Some(result) = fenv::call(call, memory) {
+                    return result;
+                }
+                if !super::floating_environment::host_keeps_environment() {
+                    return Err(Fault::Unsupported(Unsupported::HostFloatingEnvironment(
+                        index,
+                    )));
+                }
             }
             return Err(Fault::Unsupported(Unsupported::FloatingEnvironment(index)));
         }
@@ -546,7 +552,10 @@ impl DefaultHost<'_> {
         if let Some(result) = self.strings(call, memory) {
             return result;
         }
-        if quad::FUNCTIONS.contains(&call.name)
+        // The binary128 model computes these in the program's mode but for
+        // the conversions to and from text, whose decimal rounding it
+        // computes to nearest only.
+        if matches!(call.name, "strtof128" | "strfromf128")
             && let Err(fault) =
                 super::floating_environment::unmodelled("a __float128 library function")
         {

@@ -97,6 +97,11 @@ impl DefaultHost<'_> {
         if args.iter().any(|value| value.is_poison()) {
             return Err(UbKind::PoisonInHostCall.into());
         }
+        // The program's mode, which the binary128 model rounds in (the
+        // caller refused the text conversions outside to nearest).
+        let _mode = crate::backend::interpreter::floating_environment::modelled(
+            "a __float128 library function",
+        );
         let quad = |index: usize| match args.get(index) {
             | Some(RuntimeValue::F128(bits)) => Ok(Binary128::from_bits(*bits)),
             | _ => Err(Fault::from(UbKind::SignatureMismatch)),
@@ -122,7 +127,16 @@ impl DefaultHost<'_> {
             | "floorf128" => quad(0)?.round_integral(Integral::Floor),
             | "truncf128" => quad(0)?.round_integral(Integral::Truncate),
             | "roundf128" => quad(0)?.round_half_away(),
-            | "rintf128" | "nearbyintf128" => quad(0)?.round_integral(Integral::HalfEven),
+            // In the program's mode, as glibc's `rintf128` and
+            // `nearbyintf128` round (C99 §7.12.9.3-§7.12.9.4).
+            | "rintf128" | "nearbyintf128" => quad(0)?.round_integral(
+                match crate::backend::interpreter::floating_environment::rounding_control() {
+                    | 0 => Integral::HalfEven,
+                    | 1 => Integral::Floor,
+                    | 2 => Integral::Ceil,
+                    | _ => Integral::Truncate,
+                },
+            ),
             | "fmodf128" => quad(0)?.rem(quad(1)?),
             | "fmaxf128" | "fminf128" =>
                 minimum_maximum(call.name == "fminf128", quad(0)?, quad(1)?),

@@ -10,9 +10,11 @@ use super::value::{
     Format,
     QUIET,
     Soft,
+    SoftRounding,
     Value,
     raise,
     round,
+    rounding,
 };
 
 /// The four basic operations.
@@ -105,8 +107,9 @@ fn add(left: Soft, right: Soft, format: Format) -> Soft {
         | (Value::Zero, Value::Zero) => {
             if left.negative != right.negative {
                 raise();
+                return Soft::zero(rounding() == SoftRounding::Downward);
             }
-            Soft::zero(left.negative && right.negative)
+            Soft::zero(left.negative)
         },
         // An infinity, or a nonzero value plus zero, is unchanged.
         | (Value::Infinity, _) | (_, Value::Zero) => left,
@@ -154,7 +157,7 @@ fn add(left: Soft, right: Soft, format: Format) -> Soft {
                 // nearest (C99 Annex F.8.2, p. 460; PDF p. 472), and
                 // negative downward, so it depends on the mode.
                 raise();
-                Soft::zero(false)
+                Soft::zero(rounding() == SoftRounding::Downward)
             } else {
                 // The true difference lies strictly between this one and
                 // the next integer below it.

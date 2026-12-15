@@ -876,6 +876,12 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
                     | Opcode::Bswap => self.intrinsic("llvm.bswap", &[arg], &[api.ty(ty)]),
                     | Opcode::StackRestore =>
                         self.intrinsic("llvm.stackrestore", &[arg], &[api.ty(Type::Ptr)]),
+                    // A constant rounding mode's bracket, as LLVM installs
+                    // a mode (Clang emits none; `lowering/static_rounding.rs`).
+                    // LLVM keeps one mode: a state split between the x87
+                    // control word and MXCSR comes back as the x87 one.
+                    | Opcode::SetRounding | Opcode::RestoreRounding =>
+                        self.intrinsic("llvm.set.rounding", &[arg], &[]),
                     // GCC's builtin non-local jumps, as Clang emits them.
                     | Opcode::SjljSetjmp => self.sjlj_setjmp(arg),
                     | Opcode::SjljLongjmp => self.sjlj_longjmp(arg),
@@ -1193,7 +1199,7 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
                 ..
             } => self.intrinsic("llvm.x86.rdtsc", &[], &[]),
             | InstData::Nullary {
-                opcode: Opcode::GetRounding,
+                opcode: Opcode::GetRounding | Opcode::SaveRounding,
                 ..
             } => self.intrinsic("llvm.get.rounding", &[], &[]),
             | InstData::IndirectBr { addr, dests } => {

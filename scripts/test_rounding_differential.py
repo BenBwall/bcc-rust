@@ -49,6 +49,59 @@ class GeneratorTests(unittest.TestCase):
             self.assertIn(mode, source)
         self.assertEqual(source.count("static void case"), 10)
 
+    def test_round_programs_start_each_case_with_a_constant_mode(self):
+        source = harness.Program(4, 60, "round").source()
+        self.assertTrue(source.startswith("#pragma STDC FENV_ACCESS ON\n"))
+        self.assertEqual(source.count("#pragma STDC FENV_ROUND "), source.count("static void case"))
+        for direction in harness.ROUND_DIRECTIONS:
+            self.assertIn(f"#pragma STDC FENV_ROUND {direction}\n", source)
+            self.assertIn(f"#undef {direction}\n", source)
+        # A static initializer would round in the constant mode during
+        # translation, which the emulation cannot.
+        self.assertNotRegex(source, r"static const [a-z_0-9 ]+ r =")
+        self.assertIn("static const int modes[] = { M_TONEAREST", source)
+
+    def test_the_emulation_brackets_what_clang_rounds_in_the_constant_mode(self):
+        for seed in range(1, 4):
+            plain = harness.Program(seed, 80, "round").source()
+            emulated = harness.Program(seed, 80, "round", emulate=True).source()
+            gcc = harness.Program(seed, 80, "round", identity="gcc", emulate=True).source()
+            self.assertNotIn("FENV_ROUND", emulated)
+            self.assertNotIn("#undef", emulated)
+            # The same cases, with the mode installed around some of them.
+            self.assertEqual(emulated.count("static void case"), plain.count("static void case"))
+            self.assertEqual(emulated.count("fesetround(FE_"),
+                             emulated.count("    fesetround(saved);"))
+            self.assertGreater(emulated.count("fesetround(saved)"), 0)
+            # Never around a dynamic one, a comparison or `sqrt`.
+            for case in emulated.split("static void case")[1:]:
+                case = case.split("\n}\n")[0]
+                if "fesetround(saved)" in case:
+                    self.assertNotIn("FE_DYNAMIC", case)
+                    self.assertNotIn(" < ", case)
+                    self.assertNotIn("sqrt", case)
+            # GCC ignores the pragma: no mode is installed.
+            self.assertNotIn("fesetround(saved)", gcc)
+
+    def test_types_add_software_cases_that_print_no_flags(self):
+        source = "".join(harness.Program(seed, 200, "pragma", types=("f128", "f16", "bf16")).source()
+                         for seed in (1, 2))
+        for text in ("__float128 r", "_Float16 r", "__bf16 r", "sqrtf128(", "Q)",
+                     "((_Float16) ", "((__bf16) "):
+            self.assertIn(text, source)
+        for case in source.split("static void case")[1:]:
+            case = case.split("\n}\n")[0]
+            if any(name in case for name in ("__float128", "_Float16", "__bf16", "Q)")):
+                self.assertNotIn("fetestexcept", case, case)
+        self.assertNotIn("__float128", harness.Program(1, 200, "pragma").source())
+
+    def test_clangs_own_pragma_build_is_counted_apart(self):
+        _, _, against = harness.judge(
+            {"I0": ["0 0 1 20", "1 0 2 20"]},
+            {"clang-O0": ["0 0 1 20", "1 0 2 20"], "clang-pragma-O0": ["0 0 1 20", "1 0 3 20"]})
+        self.assertEqual(against["clang-pragma-O0 agrees"], 1)
+        self.assertEqual(against["clang-pragma-O0 differs"], 1)
+
     @unittest.skipUnless(shutil.which("cc"), "needs a C compiler")
     def test_programs_compile_with_the_host_compiler(self):
         with tempfile.TemporaryDirectory() as directory:

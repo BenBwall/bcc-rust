@@ -467,7 +467,8 @@ fn x86(inst: MInst) -> (Vec<(Reg, Access)>, Flags) {
         },
         | MInst::X87Load { mem, .. }
         | MInst::X87Store { mem, .. }
-        | MInst::X87ControlWord { mem, .. } => {
+        | MInst::X87ControlWord { mem, .. }
+        | MInst::Mxcsr { mem, .. } => {
             at.mem(mem);
             Flags::Untouched
         },
@@ -895,6 +896,7 @@ fn forms() -> Vec<MInst> {
         X87Pop => [MInst::X87Pop],
         X87Compare => [false, true].map(|signaling| MInst::X87Compare { signaling }),
         X87ControlWord => [true, false].map(|store| MInst::X87ControlWord { store, mem: mem() }),
+        Mxcsr => [true, false].map(|store| MInst::Mxcsr { store, mem: mem() }),
         Ret => [MInst::Ret { uses: PRegSet::of(&[PReg::Rax, PReg::Rdx, PReg::Xmm0]) }],
         TailCall => [Callee::Symbol(SymbolRef::Runtime("memcpy")), Callee::Reg(v())].map(|callee| {
             MInst::TailCall { callee, uses: PRegSet::of(&[PReg::Rdi, PReg::Rax]) }

@@ -314,6 +314,11 @@ pub(crate) enum Unsupported {
     /// binary types.
     /// C99: §7.6, p. 187; PDF p. 199.
     FloatingEnvironment(u8),
+    /// A function of the floating-point environment, by its index in the
+    /// host's list, on a host where the interpreter does not keep the
+    /// environment: it computes with the processor's own floating unit, so
+    /// only on x86-64 (`floating_environment.rs`).
+    HostFloatingEnvironment(u8),
     /// An operation the interpreter computes only to nearest, run while the
     /// program's rounding mode is another (`floating_environment.rs`).
     /// C99: §7.6.3, pp. 193-194; PDF pp. 205-206.
@@ -325,6 +330,12 @@ pub(crate) enum Unsupported {
     /// `feenableexcept`, `FE_NOMASK_ENV` or another request to trap on a
     /// floating exception, which would raise `SIGFPE`.
     FloatingTrap,
+    /// A constant rounding mode other than to nearest
+    /// (`#pragma STDC FENV_ROUND`), where the interpreter does not keep the
+    /// program's floating environment: on a host other than x86-64, such
+    /// as the explorer's WebAssembly build.
+    /// C23 (N3220): §7.6.2 paragraph 4, p. 213; PDF p. 226.
+    ConstantRounding,
 }
 
 impl fmt::Display for Unsupported {
@@ -381,9 +392,25 @@ impl fmt::Display for Unsupported {
                     "the floating exception flags after {operation}, whose flags the interpreter \
                      does not model; compile it with -o instead"
                 ),
+            | Self::ConstantRounding =>
+                "a constant rounding mode other than to nearest (#pragma STDC FENV_ROUND), which \
+                 the interpreter computes in only on an x86-64 host, with that processor's \
+                 floating unit; on this host it computes to nearest only, so compile it with -o \
+                 instead",
             | Self::FloatingTrap =>
                 "a floating exception that traps (feenableexcept), which raises SIGFPE; compile it \
                  with -o instead",
+            | Self::HostFloatingEnvironment(index) =>
+                return write!(
+                    f,
+                    "{}, of the floating-point environment, which the interpreter keeps only on \
+                     an x86-64 host, computing with that processor's floating unit; on this host \
+                     it computes to nearest only, so compile it with -o instead",
+                    super::host::FLOATING_ENVIRONMENT
+                        .get(usize::from(*index))
+                        .copied()
+                        .unwrap_or("a function")
+                ),
             | Self::FloatingEnvironment(index) =>
                 return write!(
                     f,

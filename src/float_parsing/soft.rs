@@ -75,6 +75,11 @@ use value::{
     Value,
     X87,
 };
+pub(crate) use value::{
+    RoundingScope,
+    SoftRounding,
+    take_rounded_to_nearest,
+};
 
 /// Watches the operations computed from [`Self::start`] to
 /// [`Self::finish`] for a raised IEC 60559 exception. Watches nest: an
@@ -85,6 +90,9 @@ pub(crate) struct ExceptionWatch {
 
 impl ExceptionWatch {
     pub(crate) fn start() -> Self {
+        // A rounding to nearest noted before the watch is not its own
+        // ([`take_rounded_to_nearest`]).
+        _ = take_rounded_to_nearest();
         Self {
             outer: value::take_raised(),
         }
@@ -104,6 +112,21 @@ impl ExceptionWatch {
 /// raises, such as an inexact conversion of an integer.
 pub(crate) fn raise_exception() {
     value::raise();
+}
+
+/// Notes an inexact result that an operation computed outside this library
+/// rounded to nearest (a conversion of an integer wider than 64 bits, a
+/// binary128 or half-precision operation): its exception, and, where another
+/// direction is installed ([`RoundingScope`]), that the value is not the
+/// one that direction gives ([`take_rounded_to_nearest`]).
+pub(crate) fn raise_rounded_to_nearest() {
+    value::raise();
+    value::note_rounded_to_nearest();
+}
+
+/// The direction the library rounds in on this thread.
+pub(crate) fn soft_rounding() -> SoftRounding {
+    value::rounding()
 }
 
 /// `sizeof(long double)` on x86-64 Linux.

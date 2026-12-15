@@ -1,6 +1,7 @@
 //! Unpacked floating values and the one rounding step every operation ends
-//! with: the exact result, rounded to nearest with ties to even, in one of
-//! the three binary formats the bridge computes in. Every operation also
+//! with: the exact result, rounded in one of the three binary formats the
+//! bridge computes in, to nearest with ties to even unless a constant
+//! rounding mode is installed ([`RoundingScope`]). Every operation also
 //! notes whether it raised an IEC 60559 exception ([`raise`]), so the
 //! compiler can tell a fold that depends on the rounding mode or raises a
 //! flag from one that does not.
@@ -24,6 +25,109 @@ pub(super) fn raise() {
 /// Whether an exception was raised since the last call, which clears it.
 pub(super) fn take_raised() -> bool {
     RAISED.replace(false)
+}
+
+/// An IEC 60559 rounding direction the library rounds in.
+/// C99: §F.7.3 paragraph 1, p. 449; PDF p. 461. C23 (N3220): §7.6.2
+/// paragraph 4, p. 213; PDF p. 226 (a constant mode during translation).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum SoftRounding {
+    ToNearest,
+    Downward,
+    Upward,
+    TowardZero,
+}
+
+impl SoftRounding {
+    /// Whether a value of the sign `negative`, cut below its last kept bit
+    /// (odd when `odd`) where the first dropped bit is `half` and any
+    /// other is `sticky`, rounds away from zero by one unit.
+    /// IEC 60559's directed rounding: C99 Annex F.7.3, p. 449; PDF p. 461.
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "The four bits a rounding decision reads."
+    )]
+    pub(crate) const fn rounds_up(
+        self,
+        negative: bool,
+        half: bool,
+        sticky: bool,
+        odd: bool,
+    ) -> bool {
+        let inexact = half || sticky;
+        match self {
+            | Self::ToNearest => half && (sticky || odd),
+            | Self::TowardZero => false,
+            | Self::Upward => inexact && !negative,
+            | Self::Downward => inexact && negative,
+        }
+    }
+
+    /// Whether a value of the sign `negative` beyond the format's range
+    /// rounds to infinity rather than to the greatest finite value.
+    pub(crate) const fn overflows_to_infinity(self, negative: bool) -> bool {
+        match self {
+            | Self::ToNearest => true,
+            | Self::TowardZero => false,
+            | Self::Upward => !negative,
+            | Self::Downward => negative,
+        }
+    }
+
+    /// The sign of an exact zero sum of operands of opposite signs: `-0`
+    /// downward, `+0` otherwise.
+    pub(crate) const fn zero_sum_is_negative(self) -> bool {
+        matches!(self, Self::Downward)
+    }
+}
+
+std::thread_local! {
+    /// The direction [`round`] rounds in.
+    static ROUNDING: Cell<SoftRounding> = const { Cell::new(SoftRounding::ToNearest) };
+    /// Whether a value was rounded to nearest by code outside this library
+    /// while [`ROUNDING`] named another direction, since
+    /// [`take_rounded_to_nearest`] last cleared it.
+    static ROUNDED_TO_NEAREST: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The direction the library rounds in.
+pub(super) fn rounding() -> SoftRounding {
+    ROUNDING.get()
+}
+
+/// Installs a rounding direction for the library on this thread until the
+/// value is dropped, which gives the previous one back: semantic analysis
+/// folds in the constant mode `#pragma STDC FENV_ROUND` names.
+pub(crate) struct RoundingScope {
+    previous: SoftRounding,
+}
+
+impl RoundingScope {
+    pub(crate) fn install(direction: SoftRounding) -> Self {
+        Self {
+            previous: ROUNDING.replace(direction),
+        }
+    }
+}
+
+impl Drop for RoundingScope {
+    fn drop(&mut self) {
+        ROUNDING.set(self.previous);
+    }
+}
+
+/// Notes that code outside the library rounded a value to nearest, which
+/// is wrong when another direction is installed.
+pub(super) fn note_rounded_to_nearest() {
+    if ROUNDING.get() != SoftRounding::ToNearest {
+        ROUNDED_TO_NEAREST.set(true);
+    }
+}
+
+/// Whether [`note_rounded_to_nearest`] noted a value since the last call,
+/// which clears it.
+pub(crate) fn take_rounded_to_nearest() -> bool {
+    ROUNDED_TO_NEAREST.replace(false)
 }
 
 /// A binary floating format: IEEE binary32 and binary64 with a hidden
@@ -349,11 +453,14 @@ fn fraction_mask(format: Format) -> u64 {
 }
 
 /// Rounds `significand × 2^exponent`, plus a nonzero amount below its last
-/// bit when `sticky` is set, to nearest with ties to even in `format`,
-/// gradually underflowing to subnormals and overflowing to infinity. With
-/// `sticky`, the significand must carry at least two bits below the
-/// format's precision, so the rounding decision is exact.
-/// IEC 60559 rounding: C99 Annex F.7.2, p. 456; PDF p. 468.
+/// bit when `sticky` is set, in `format`, to nearest with ties to even or
+/// in the installed direction ([`rounding`]), gradually underflowing to
+/// subnormals and overflowing to infinity, or to the greatest finite value
+/// where the direction rounds toward zero. With `sticky`, the significand
+/// must carry at least two bits below the format's precision, so the
+/// rounding decision is exact.
+/// IEC 60559 rounding: C99 Annex F.7.2, p. 456; PDF p. 468; overflow,
+/// IEC 60559:2008 §7.4.
 pub(super) fn round(
     negative: bool,
     significand: u128,
@@ -389,12 +496,15 @@ pub(super) fn round(
         } else {
             significand & ((1_u128 << shift) - 1)
         };
-        let up = if shift > 128 {
-            false
-        } else {
-            rest > half || (rest == half && (sticky || kept & 1 != 0))
+        let inexact = rest != 0 || sticky;
+        let up = match rounding() {
+            | SoftRounding::ToNearest =>
+                shift <= 128 && (rest > half || (rest == half && (sticky || kept & 1 != 0))),
+            | SoftRounding::TowardZero => false,
+            | SoftRounding::Upward => inexact && !negative,
+            | SoftRounding::Downward => inexact && negative,
         };
-        if rest != 0 || sticky {
+        if inexact {
             raise();
         }
         kept += u128::from(up);
@@ -406,7 +516,22 @@ pub(super) fn round(
     let magnitude = quantum + length - 1;
     if magnitude > format.max_exponent {
         raise();
-        return Soft::infinity(negative);
+        let infinite = match rounding() {
+            | SoftRounding::ToNearest => true,
+            | SoftRounding::TowardZero => false,
+            | SoftRounding::Upward => !negative,
+            | SoftRounding::Downward => negative,
+        };
+        if infinite {
+            return Soft::infinity(negative);
+        }
+        return Soft {
+            negative,
+            value: Value::Finite {
+                exponent:    format.max_exponent,
+                significand: !0_u64 << (64 - format.precision),
+            },
+        };
     }
     Soft {
         negative,

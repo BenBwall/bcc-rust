@@ -35,6 +35,7 @@ mod driver_cli;
 mod excessive_alignment;
 mod explorer;
 mod extension_marks;
+mod fenv_round;
 mod file_scope_asm;
 mod fortify_glibc;
 mod freestanding_cli;

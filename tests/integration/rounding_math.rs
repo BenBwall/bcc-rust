@@ -401,8 +401,12 @@ int main(void) {
 
     /// What `source` prints in each of [`ARMS`] under `flags`, with the arm.
     fn run_arms(flags: &[&str], source: &str) -> Vec<(String, String)> {
+        // Tests with the same flags run in parallel: each program gets a
+        // name of its own.
+        static PROGRAMS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let mut printed = Vec::new();
-        for (index, arm) in ARMS.iter().enumerate() {
+        for arm in ARMS {
+            let index = PROGRAMS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let path = std::env::temp_dir().join(format!(
                 "rounding-math-{}-{}-{index}",
                 std::process::id(),
@@ -557,6 +561,138 @@ int main(void) {
         }
     }
 
+    /// The types the interpreter computes in software round in the
+    /// program's mode, as libgcc's routines read it from MXCSR: `__float128`
+    /// arithmetic, its conversions, `sqrtf128` and `rintf128`, `_Float16`
+    /// conversions, and the `long double` functions whose result no mode
+    /// changes (`floorl`, `fmodl`). The values are GCC 13's and every arm's.
+    const SOFTWARE: &str = r#"#include <fenv.h>
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+#pragma STDC FENV_ACCESS ON
+__float128 sqrtf128(__float128);
+__float128 rintf128(__float128);
+static volatile __float128 one = 1, three = 3, big = 0x1p16000Q;
+static volatile double tenth = 0.1;
+static volatile long long most = 0x7fffffffffffffffLL;
+static volatile long double wide = -2.5L;
+static void quad(__float128 x) {
+    unsigned char b[16];
+    memcpy(b, &x, 16);
+    for (int i = 15; i >= 0; i--) printf("%02x", b[i]);
+    printf(" ");
+}
+int main(void) {
+    static const int modes[] = { FE_TONEAREST, FE_UPWARD, FE_DOWNWARD, FE_TOWARDZERO };
+    for (int m = 0; m < 4; m++) {
+        fesetround(modes[m]);
+        quad(one / three);
+        quad(one - three / three);
+        quad(big * big);
+        quad((__float128) most * 3);
+        quad(sqrtf128(three));
+        quad(rintf128(three / 2 + 1));
+        _Float16 h = (_Float16) (one / three), g = (_Float16) tenth, k = (_Float16) most;
+        printf("%a %a %La %a %a %a %La %La\n", (double) (one / three), (double) (float) (one / three),
+               (long double) (one / three), (double) h, (double) g, (double) k, floorl(wide),
+               fmodl(wide, 2));
+    }
+    fesetround(FE_TONEAREST);
+    return 0;
+}
+"#;
+
+    #[test]
+    fn software_types_compute_in_the_programs_mode() {
+        if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            return;
+        }
+        let expected = "\
+3ffd5555555555555555555555555555 00000000000000000000000000000000 7fff0000000000000000000000000000 \
+                        403f7ffffffffffffffd000000000000 3fffbb67ae8584caa73b25742d7078b8 \
+                        40000000000000000000000000000000 0x1.5555555555555p-2 0x1.555556p-2 \
+                        0xa.aaaaaaaaaaaaaabp-5 0x1.554p-2 0x1.998p-4 inf -0xcp-2 -0x8p-4
+3ffd5555555555555555555555555556 00000000000000000000000000000000 7fff0000000000000000000000000000 \
+                        403f7ffffffffffffffd000000000000 3fffbb67ae8584caa73b25742d7078b9 \
+                        40008000000000000000000000000000 0x1.5555555555556p-2 0x1.555556p-2 \
+                        0xa.aaaaaaaaaaaaaabp-5 0x1.558p-2 0x1.99cp-4 inf -0xcp-2 -0x8p-4
+3ffd5555555555555555555555555555 80000000000000000000000000000000 7ffeffffffffffffffffffffffffffff \
+                        403f7ffffffffffffffd000000000000 3fffbb67ae8584caa73b25742d7078b8 \
+                        40000000000000000000000000000000 0x1.5555555555555p-2 0x1.555554p-2 \
+                        0xa.aaaaaaaaaaaaaaap-5 0x1.554p-2 0x1.998p-4 0x1.ffcp+15 -0xcp-2 -0x8p-4
+3ffd5555555555555555555555555555 00000000000000000000000000000000 7ffeffffffffffffffffffffffffffff \
+                        403f7ffffffffffffffd000000000000 3fffbb67ae8584caa73b25742d7078b8 \
+                        40000000000000000000000000000000 0x1.5555555555555p-2 0x1.555554p-2 \
+                        0xa.aaaaaaaaaaaaaaap-5 0x1.554p-2 0x1.998p-4 0x1.ffcp+15 -0xcp-2 -0x8p-4
+";
+        assert_every_arm(&[], SOFTWARE, expected);
+        // `__bf16`, which the LLVM back end refuses in strict code, in the
+        // interpreter and the native back end alike.
+        let source = "#include <fenv.h>\n#include <stdio.h>\n#pragma STDC FENV_ACCESS ON\nstatic \
+                      volatile double tenth = 0.1;\nint main(void) {\n  fesetround(FE_UPWARD);\n  \
+                      printf(\"%a \", (double) (__bf16) tenth);\n  fesetround(FE_DOWNWARD);\n  \
+                      printf(\"%a\\n\", (double) (__bf16) tenth);\n  return 0;\n}\n";
+        for (index, arm) in ARMS.iter().enumerate() {
+            if arm.contains(&"llvm") {
+                continue;
+            }
+            let path = std::env::temp_dir()
+                .join(format!("rounding-math-bf16-{}-{index}", std::process::id()));
+            let mut arguments = arm.to_vec();
+            let interpret = arm.contains(&"--interpret");
+            if !interpret {
+                arguments.extend(["-o", path.to_str().unwrap(), "-lm"]);
+            }
+            let output = bcc(&arguments, source);
+            assert!(
+                output.status.success(),
+                "{arguments:?}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let printed = if interpret {
+                output.stdout
+            } else {
+                let run = Command::new(&path).output().unwrap();
+                std::fs::remove_file(&path).unwrap();
+                run.stdout
+            };
+            assert_eq!(
+                String::from_utf8(printed).unwrap(),
+                "0x1.9ap-4 0x1.98p-4\n",
+                "{arguments:?}"
+            );
+        }
+    }
+
+    /// GCC's identity rounds a `_Float16` product's `float` excess as it
+    /// lowers it; where the mode may change, an inexact one rounds at run
+    /// time, in the program's mode, and only an exact one folds.
+    #[test]
+    fn an_inexact_half_rounding_waits_for_the_programs_mode() {
+        let source = "_Float16 tiny(void) { _Float16 r = ((_Float16) -0x1p-19f) * ((_Float16) \
+                      -0x1.8p-11f); return r; }\n_Float16 exact(void) { _Float16 r = ((_Float16) \
+                      0x1p-2f) * ((_Float16) 0x1p-3f); return r; }\n";
+        for flags in [
+            &["--compiler-identity=gcc", "-frounding-math"][..],
+            &["--compiler-identity=gcc"],
+        ] {
+            let mut arguments = flags.to_vec();
+            arguments.push("--emit=ir");
+            let text = stdout(&arguments, source);
+            let rounding = flags.contains(&"-frounding-math");
+            assert_eq!(
+                function(&text, "tiny").contains("fptrunc.f16"),
+                rounding,
+                "{flags:?}: {text}"
+            );
+            assert!(
+                function(&text, "exact").contains("fconst.f16 0x2800"),
+                "{flags:?}: {text}"
+            );
+        }
+    }
+
     /// What the interpreter cannot compute in another mode it refuses by
     /// name, and it cannot report the flags after it; a trap is refused
     /// too.
@@ -575,8 +711,15 @@ int main(void) {
                 "the floating exception flags after __float128 arithmetic",
             ),
             (
-                "fesetround(FE_DOWNWARD); volatile __float128 q = 1; q = q / 3;",
-                "__float128 arithmetic in a rounding mode other than to nearest",
+                "fesetround(FE_DOWNWARD); volatile __float128 q = 1; q = q / 3; return \
+                 fetestexcept(FE_INEXACT);",
+                "the floating exception flags after __float128 arithmetic",
+            ),
+            (
+                "int strfromf128(char *, unsigned long, const char *, __float128); \
+                 fesetround(FE_DOWNWARD); volatile __float128 q = 1; char text[64]; \
+                 strfromf128(text, sizeof text, \"%a\", q);",
+                "a __float128 library function in a rounding mode other than to nearest",
             ),
             (
                 "feenableexcept(FE_INVALID);",
@@ -584,8 +727,9 @@ int main(void) {
             ),
         ] {
             let source = format!(
-                "#define _GNU_SOURCE\n#include <fenv.h>\n#include <math.h>\nint main(void) {{ \
-                 {body} feclearexcept(FE_ALL_EXCEPT); return fetestexcept(FE_ALL_EXCEPT); }}\n"
+                "#define _GNU_SOURCE\n#include <fenv.h>\n#include <math.h>\n#include \
+                 <stdlib.h>\nint main(void) {{ {body} feclearexcept(FE_ALL_EXCEPT); return \
+                 fetestexcept(FE_ALL_EXCEPT); }}\n"
             );
             let output = bcc(&["--interpret"], &source);
             let stderr = String::from_utf8_lossy(&output.stderr);

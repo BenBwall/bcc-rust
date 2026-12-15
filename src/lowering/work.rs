@@ -61,6 +61,9 @@ pub(super) enum Task<'tu> {
 
     /// Leave a block's debug scope for the one around it.
     RestoreDebugScope(crate::ir::DebugScope),
+    /// Leave a block's constant rounding mode for the one around it
+    /// (`static_rounding.rs`).
+    RestoreStaticRounding(Option<crate::translation_phases::pragma_fenv::RoundingDirection>),
     /// Close a block's scope for the variables' slots and return to this
     /// one around it.
     CloseSlotScope(u32),

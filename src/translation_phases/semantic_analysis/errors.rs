@@ -1115,6 +1115,17 @@ pub(crate) enum SemanticErrorKind {
     /// first item of a compound statement, which Clang refuses.
     /// C99: §7.6.1 paragraph 2, p. 187; PDF p. 199.
     MisplacedFenvAccess,
+    /// A `#pragma STDC FENV_ROUND` after the first item of a compound
+    /// statement or inside an external declaration, which Clang refuses.
+    /// C23 (N3220): §7.6.2 paragraph 2, p. 213; PDF p. 226.
+    MisplacedFenvRound,
+    /// A constant evaluated during translation in a constant rounding mode
+    /// other than to nearest, which rounds a value bcc computes only to
+    /// nearest: a `__float128`, `_Float16` or `__bf16` value, or an integer
+    /// wider than 64 bits converted to a floating type. bcc refuses it
+    /// rather than fold it in the wrong mode.
+    /// C23 (N3220): §7.6.2 paragraph 4, p. 213; PDF p. 226.
+    FenvRoundUnmodelled,
     InvalidModeAttribute,
     /// A `transparent_union` attribute ignored, as Clang warns: it names no
     /// union definition, or the union has no member, a floating or vector
@@ -1435,7 +1446,8 @@ impl SemanticErrorKind {
             | Self::ReverseStorageExtended => "an x87 extended value in reverse byte order",
             | Self::StorageOrderPunning => "this member has another storage order",
             | Self::StorageOrderConversion => "the pointed-to storage orders differ",
-            | Self::MisplacedFenvAccess => "misplaced pragma",
+            | Self::MisplacedFenvAccess | Self::MisplacedFenvRound => "misplaced pragma",
+            | Self::FenvRoundUnmodelled => "rounds in the constant mode",
             | Self::InvalidModeAttribute => "invalid scalar machine mode",
             | Self::IgnoredTransparentUnion => "this union cannot be made transparent",
             | Self::UselessAlignment | Self::UselessGccAlignment =>
@@ -1897,6 +1909,7 @@ impl SemanticErrorKind {
                     | crate::configuration::DiagnosticGroup::DllAttributeOnRedeclaration
                     | crate::configuration::DiagnosticGroup::InconsistentDllimport
                     | crate::configuration::DiagnosticGroup::UnknownStdcPragma
+                    | crate::configuration::DiagnosticGroup::IgnoredPragmas
                     | crate::configuration::DiagnosticGroup::UnknownEscapeSequence
                     | crate::configuration::DiagnosticGroup::InvalidSourceEncoding
                     | crate::configuration::DiagnosticGroup::UnknownPragmas
@@ -2364,6 +2377,19 @@ impl SemanticErrorKind {
                 "'#pragma STDC FENV_ACCESS' can only appear at file scope or at the start of a \
                  compound statement",
                 "C99 §7.6.1p2: the pragma shall occur outside external declarations or before \
+                 all explicit declarations and statements inside a compound statement",
+            ),
+            | Self::FenvRoundUnmodelled => (
+                "bcc cannot evaluate this constant in the rounding mode '#pragma STDC FENV_ROUND' \
+                 sets",
+                "it computes with a `__float128`, `_Float16` or `__bf16` value or an integer \
+                 wider than 64 bits, which bcc evaluates during translation only to nearest; \
+                 C23 §7.6.2p4 requires the constant mode",
+            ),
+            | Self::MisplacedFenvRound => (
+                "'#pragma STDC FENV_ROUND' can only appear at file scope or at the start of a \
+                 compound statement",
+                "C23 §7.6.2p2: the pragma shall occur outside external declarations or before \
                  all explicit declarations and statements inside a compound statement",
             ),
             | Self::StorageOrderConversion => (

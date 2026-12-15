@@ -107,13 +107,19 @@ impl Wide {
 
 impl Binary128 {
     /// The binary128 value nearest `magnitude × 2^exponent` with the given
-    /// sign, to nearest with ties to even. A nonzero bit below the rounding
-    /// position may stand for any nonzero remainder (a sticky bit).
-    /// C99: §5.2.4.2.2 paragraph 7, p. 24; PDF p. 36 (`FLT_ROUNDS` 1).
+    /// sign, to nearest with ties to even, or in the direction the software
+    /// floating library has installed ([`crate::float_parsing::RoundingScope`];
+    /// the interpreter installs the program's mode, which libgcc's routines
+    /// read from MXCSR). A nonzero bit below the rounding position may stand
+    /// for any nonzero remainder (a sticky bit). Past the range a direction
+    /// toward zero gives the greatest finite value.
+    /// C99: §5.2.4.2.2 paragraph 7, p. 24; PDF p. 36 (`FLT_ROUNDS`); §F.7.3
+    /// paragraph 1, p. 449; PDF p. 461.
     pub(super) fn rounded(negative: bool, exponent: i32, magnitude: Wide) -> Self {
         if magnitude.is_zero() {
             return Self::zero(negative);
         }
+        let direction = crate::float_parsing::soft_rounding();
         // The leading bit's exponent.
         let leading = exponent + 255 - magnitude.leading_zeros() as i32;
         let mut quantum = (leading - FRACTION_BITS as i32).max(MIN_QUANTUM);
@@ -125,7 +131,7 @@ impl Binary128 {
             let kept = magnitude.above(shift);
             let half = shift <= 256 && magnitude.bit(shift - 1);
             let sticky = magnitude.any_below((shift - 1).min(256));
-            kept + u128::from(half && (sticky || kept & 1 != 0))
+            kept + u128::from(direction.rounds_up(negative, half, sticky, kept & 1 != 0))
         };
         if significand == HIDDEN_BIT << 1 {
             significand >>= 1;
@@ -135,7 +141,10 @@ impl Binary128 {
             return Self::zero(negative);
         }
         if quantum + FRACTION_BITS as i32 > BIAS {
-            return Self::infinity(negative);
+            if direction.overflows_to_infinity(negative) {
+                return Self::infinity(negative);
+            }
+            return Self::from_parts(negative, MAX_BIASED - 1, HIDDEN_BIT - 1);
         }
         let biased = if significand & HIDDEN_BIT == 0 {
             0
