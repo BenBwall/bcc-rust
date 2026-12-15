@@ -453,11 +453,17 @@ impl DefaultHost<'_> {
         {
             // The binary environment, where the interpreter keeps it for
             // a glibc target; elsewhere, and for C23's decimal mode, the
-            // call stops the program by name.
-            if !matches!(self.target, Target::WindowsGnu | Target::WindowsMsvc)
-                && let Some(result) = fenv::call(call, memory)
-            {
-                return result;
+            // call stops the program by name, saying why on a host that
+            // keeps no environment.
+            if !matches!(self.target, Target::WindowsGnu | Target::WindowsMsvc) {
+                if let Some(result) = fenv::call(call, memory) {
+                    return result;
+                }
+                if !super::floating_environment::host_keeps_environment() {
+                    return Err(Fault::Unsupported(Unsupported::HostFloatingEnvironment(
+                        index,
+                    )));
+                }
             }
             return Err(Fault::Unsupported(Unsupported::FloatingEnvironment(index)));
         }

@@ -5826,9 +5826,20 @@ NaN choices and the x87 unit's included, with no model to keep in step, and
 glibc's math functions then compute in the program's mode as the native
 program's do. The cost is one register load and store around each
 operation, only for programs that can see their environment, and that the
-host must be x86-64: elsewhere, and in the explorer's WebAssembly build,
-the environment is not kept and the `<fenv.h>` functions stop the program
-by name as before. The compiler's own floating arithmetic never runs in the
+host must be x86-64. Elsewhere (an AArch64 host, say) the environment is not
+kept: a `<fenv.h>` function stops the program by name and says why ("which
+the interpreter keeps only on an x86-64 host, computing with that
+processor's floating unit; on this host it computes to nearest only",
+`Unsupported::HostFloatingEnvironment`), as does a constant rounding mode
+other than to nearest (`ConstantRounding`); a program that never changes
+the mode computes to nearest, without flags, as on x86-64. The explorer's
+WebAssembly build has no interpreter (it is part of the `native` feature):
+the page runs the modules bcc's WebAssembly back end makes, whose WASI C
+library has no `<fenv.h>`, and the explorer folds floating constants with
+the same software library as the native compiler, so they depend on no
+register of the browser's host; `scripts/wasm_explorer_smoke/run.mjs`
+checks folds in the default mode and in constant ones, and the refusal of
+a constant mode for WebAssembly. The compiler's own floating arithmetic never runs in the
 program's mode: each block restores the host's registers, and every
 compilation installs the default environment for its thread
 (`util/host_floating.rs`, used by `with_compilation_stack`), so a library

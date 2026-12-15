@@ -166,6 +166,16 @@ const fn supported() -> bool {
     cfg!(all(target_arch = "x86_64", feature = "native"))
 }
 
+/// Whether this host keeps a program's environment at all; elsewhere the
+/// `<fenv.h>` functions and constant rounding modes stop the program by
+/// name, saying so, and every operation runs to nearest without flags,
+/// whatever the host's own registers hold (the compiler installs the
+/// default environment, `util/host_floating.rs`, on x86-64, the only
+/// host with registers it could inherit).
+pub(crate) const fn host_keeps_environment() -> bool {
+    supported()
+}
+
 /// Whether `module`'s program can see its floating environment.
 fn observes(module: &Module<'_>) -> bool {
     module.floating_environment_access()
@@ -484,3 +494,6 @@ fn remainder_flags(a: RuntimeValue, b: RuntimeValue) -> u8 {
         | _ => 0,
     }
 }
+
+#[cfg(test)]
+mod tests;
