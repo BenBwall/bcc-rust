@@ -2994,6 +2994,12 @@ class ComposeGenerator(ShapeGenerator):
                 f"mix ((unsigned long long) __atomic_fetch_or (&{plain}, {k}, __ATOMIC_SEQ_CST));",
                 f"mix ((unsigned long long) __atomic_sub_fetch (&{plain}, {k}, __ATOMIC_ACQ_REL));",
                 f"mix ((unsigned long long) __atomic_exchange_n (&{plain}, {k}, __ATOMIC_RELAXED));",
+                f"mix ((unsigned long long) __sync_fetch_and_add (&{plain}, {k}));",
+                f"mix ((unsigned long long) __sync_nand_and_fetch (&{plain}, {k}));",
+                f"mix ((unsigned long long) __sync_bool_compare_and_swap (&{plain}, {plain}, {k}));",
+                f"mix ((unsigned long long) __sync_bool_compare_and_swap (&{plain}, {k}, {k + 1}));",
+                f"mix ((unsigned long long) __sync_val_compare_and_swap (&{plain}, {k}, {k + 2}));",
+                f"mix ((unsigned long long) __sync_lock_test_and_set (&{plain}, {k}));",
                 f"mix ((unsigned long long) atomic_exchange (&{target}, {k}));",
             ]))
             lines.append(f"  mix ((unsigned long long) {target});")
@@ -3530,7 +3536,8 @@ class Runner:
             kind = "crash"
         elif stage == "compile" and not external and any(m in stderr for m in REFUSALS):
             # Refused by name, like the interpreter's unsupported features.
-            message = next(l for l in stderr.splitlines() if any(m in l for m in REFUSALS))
+            lines = [l for l in stderr.splitlines() if any(m in l for m in REFUSALS)]
+            message = next((l for l in lines if "error" in l), lines[0])
             record.setdefault("refusals", []).append({"identity": identity, "arm": arm,
                                                       "message": message[-300:]})
             return
