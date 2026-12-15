@@ -274,6 +274,10 @@ impl<'a> MFunction<'a> {
             if let Some(last) = data.insts.last_mut() {
                 match last {
                     | MInst::Jmp { target } => *target = map(*target),
+                    | MInst::Try { normal, unwind } => {
+                        *normal = map(*normal);
+                        *unwind = map(*unwind);
+                    },
                     | MInst::Jcc {
                         taken, not_taken, ..
                     } => {
@@ -1394,9 +1398,25 @@ pub(crate) enum MInst {
         /// keeps every value live across the call where a second return
         /// finds it.
         returns_twice: bool,
+        /// Whether the call may unwind into its block's landing pad: the
+        /// block ends in [`MInst::Try`], whose `unwind` block the call-site
+        /// table names for this call's return address.
+        guarded:       bool,
     },
     Jmp {
         target: MBlock,
+    },
+    /// The end of a block whose guarded call ([`MInst::Call`] with
+    /// `guarded`) returned: `jmp normal`. If the call unwinds instead, the
+    /// personality routine enters `unwind`, the landing pad, with the
+    /// callee-saved registers and `%rsp` as they were at the call, the
+    /// exception object in `%rax` and the selector in `%rdx`, and every
+    /// other register unknown (Itanium C++ ABI, "Exception Handling",
+    /// §1.6.4, `_UA_CLEANUP_PHASE`; AMD64 psABI §3.7). Nothing between the
+    /// call and this jump runs on that path.
+    Try {
+        normal: MBlock,
+        unwind: MBlock,
     },
     Jcc {
         cond:      Cond,
@@ -1860,6 +1880,7 @@ impl MInst {
             | Self::X87Compare { .. }
             | Self::Mfence
             | Self::Jmp { .. }
+            | Self::Try { .. }
             | Self::Jcc { .. }
             | Self::Ud2
             | Self::Int3 => {},
@@ -1871,6 +1892,7 @@ impl MInst {
     pub(crate) fn successors(&self) -> impl Iterator<Item = MBlock> {
         let (first, second) = match *self {
             | Self::Jmp { target } => (Some(target), None),
+            | Self::Try { normal, unwind } => (Some(normal), Some(unwind)),
             | Self::Jcc {
                 taken, not_taken, ..
             } => (Some(taken), Some(not_taken)),

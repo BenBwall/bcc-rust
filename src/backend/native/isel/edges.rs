@@ -79,6 +79,10 @@ impl Selector<'_, '_, '_> {
             | InstData::Return { value } => self.ret(value),
             | InstData::IndirectBr { addr, dests } => self.indirect_branch(addr, dests),
             | InstData::Unreachable => self.emit(MInst::Ud2),
+            | InstData::Try {
+                dests: [normal, unwind],
+            } => self.try_edges(normal, unwind),
+            | InstData::Resume { exception } => self.resume(exception),
             | _ => return Err(Construct::Opcode(data.opcode())),
         }
         Ok(())
@@ -197,7 +201,7 @@ impl Selector<'_, '_, '_> {
     /// Where a branch goes for an edge: the target itself, or a new block
     /// for the edge's copies, recorded in `pending` to fill after the
     /// branch.
-    fn edge_target(
+    pub(super) fn edge_target(
         &mut self,
         dest: BlockCall,
         pending: &mut ArenaVec<'_, (MBlock, BlockCall)>,

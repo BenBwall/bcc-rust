@@ -1,9 +1,10 @@
 //! Cleanups that run while an exception unwinds (`middle-end.md`, "Cleanups
 //! while unwinding"): under `-fexceptions` a call that may unwind in the
 //! scope of a `cleanup` variable gets a landing block, which the LLVM back
-//! end emits as `invoke` and `landingpad` and the interpreter runs under
-//! `_Unwind_ForcedUnwind`; the native and WebAssembly back ends refuse it by
-//! name.
+//! end emits as `invoke` and `landingpad`, the native back end as a landing
+//! pad its call-site table names, and the interpreter runs under
+//! `_Unwind_ForcedUnwind`; Windows on the native back end, MSVC and
+//! WebAssembly refuse it by name.
 //!
 //! The compile-only checks read no header and name their target, so they run
 //! on every host; the programs run on an x86-64 Linux host.
@@ -164,16 +165,28 @@ int f(int a) {
 
     #[test]
     fn back_ends_without_landing_pads_refuse_them_by_name() {
-        let native = refused(
-            &[LINUX, "-fexceptions", "--backend=native", "--emit=asm"],
+        for windows in [
+            "--target=x86_64-w64-windows-gnu",
+            "--target=x86_64-pc-windows-msvc",
+        ] {
+            let native = refused(
+                &[windows, "-fexceptions", "--backend=native", "--emit=asm"],
+                SCOPES,
+            );
+            assert!(
+                native.contains("the native back end does not emit landing pads for Windows"),
+                "{windows}: {native}"
+            );
+        }
+        let wasm = refused(
+            &[
+                "--target=wasm32-unknown-unknown",
+                "-fexceptions",
+                "--emit=wat",
+            ],
             SCOPES,
         );
-        assert!(
-            native.contains(
-                "the native back end does not emit landing pads yet; use the LLVM back end"
-            ),
-            "{native}"
-        );
+        assert!(wasm.contains("while an exception unwinds"), "{wasm}");
         let msvc = refused(
             &[
                 "--target=x86_64-pc-windows-msvc",
@@ -332,6 +345,14 @@ int main(void) {
             &["--llvm-opt=O2"],
             &["--opt=bcc", "--llvm-opt=O2", "--compiler-identity=gcc"],
             &["--llvm-opt=O0", "-fstack-protector-all"],
+            &["--backend=native"],
+            &["--backend=native", "--opt=bcc"],
+            &["--backend=native", "--native-object"],
+            &["--backend=native", "--opt=bcc", "--native-object"],
+            &["--backend=native", "--opt=bcc", "-fstack-protector-all"],
+            &["--backend=native", "-fPIC"],
+            &["--backend=native", "-fno-pie", "-no-pie"],
+            &["--backend=native", "-fno-omit-frame-pointer"],
         ] {
             let printed = run(&[arm, &["-fexceptions"]].concat(), FORCED);
             assert_eq!(printed, FORCED_OUTPUT, "{arm:?}");
@@ -403,10 +424,103 @@ int main(void) {
         // The handlers are `cleanup` variables, not glibc's `setjmp` buffers.
         let ir = String::from_utf8(ir.stdout).unwrap();
         assert!(ir.contains("landing_pad"), "{ir}");
-        for arm in [&["--llvm-opt=O0"][..], &["--opt=bcc", "--llvm-opt=O2"]] {
+        for arm in [
+            &["--llvm-opt=O0"][..],
+            &["--opt=bcc", "--llvm-opt=O2"],
+            &["--backend=native"],
+            &["--backend=native", "--opt=bcc", "--native-object"],
+        ] {
             let printed = run(&[arm, &["-fexceptions", "-lpthread"]].concat(), THREADS);
             assert_eq!(
                 printed, "cleanup inner\ncleanup outer\nexit 7\ncleanup cancelled\ncancel 1\n",
+                "{arm:?}"
+            );
+        }
+    }
+
+    /// A C++ exception thrown through C frames the native back end compiled
+    /// runs their cleanups on its way to the C++ handler: C++'s personality
+    /// raises it, `__gcc_personality_v0` runs each C frame's landing pad, and
+    /// `_Unwind_Resume` goes on to the `catch`.
+    const C_FRAMES: &str = r#"
+#include <stdio.h>
+static void note(int *p) { printf("cleanup %d\n", *p); }
+void c_frame(int depth, void (*callback)(int)) {
+    int x __attribute__((cleanup(note))) = depth;
+    if (depth == 0)
+        callback(42);
+    else
+        c_frame(depth - 1, callback);
+    printf("returned %d\n", depth);
+}
+"#;
+
+    const CXX_MAIN: &str = r#"
+#include <cstdio>
+extern "C" void c_frame(int, void (*)(int));
+static void thrower(int value) { throw value; }
+int main() {
+    try {
+        c_frame(2, thrower);
+    } catch (int value) {
+        std::printf("caught %d\n", value);
+    }
+    return 0;
+}
+"#;
+
+    #[test]
+    fn a_cxx_exception_runs_the_cleanups_of_native_c_frames() {
+        if !host() {
+            return;
+        }
+        if Command::new("g++").arg("--version").output().is_err() {
+            eprintln!("skipping: needs g++");
+            return;
+        }
+        for arm in [
+            &["--backend=native"][..],
+            &["--backend=native", "--opt=bcc", "--native-object"],
+            &[
+                "--backend=native",
+                "-fstack-protector-all",
+                "--native-object",
+            ],
+        ] {
+            let object = temporary("c-frames.o");
+            let built = Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
+                .args(["-w", LINUX, "-fexceptions", "-c"])
+                .args(arm)
+                .args(["--input", C_FRAMES, "-o", object.to_str().unwrap()])
+                .output()
+                .unwrap();
+            assert!(
+                built.status.success(),
+                "{arm:?}: {}",
+                String::from_utf8_lossy(&built.stderr)
+            );
+            let main = temporary("main.cpp");
+            let executable = temporary("cxx.exe");
+            std::fs::write(&main, CXX_MAIN).unwrap();
+            let linked = Command::new("g++")
+                .arg(&main)
+                .arg(&object)
+                .arg("-o")
+                .arg(&executable)
+                .output()
+                .unwrap();
+            assert!(
+                linked.status.success(),
+                "{}",
+                String::from_utf8_lossy(&linked.stderr)
+            );
+            let output = run_native(&mut Command::new(&executable)).unwrap();
+            for path in [&object, &main, &executable] {
+                std::fs::remove_file(path).unwrap();
+            }
+            assert_eq!(
+                String::from_utf8(output.stdout).unwrap(),
+                "cleanup 0\ncleanup 1\ncleanup 2\ncaught 42\n",
                 "{arm:?}"
             );
         }

@@ -6,6 +6,7 @@ mod debug_info;
 mod end_to_end;
 mod frame;
 mod inline_asm;
+mod landing_pads;
 mod listing;
 mod machine_entry;
 pub(crate) mod object;

@@ -10,6 +10,7 @@ use super::{
     Section,
     Symbol,
     encoder,
+    line_table::uleb128,
     listing,
 };
 use crate::util::bump::ArenaVec;
@@ -112,6 +113,19 @@ impl<'a> Object<'a> {
                 | Kind::Align { align, max, .. } => padding(item.offset, *align, *max),
                 | Kind::Zero(count) => *count,
                 | Kind::Bytes(bytes) => bytes.len() as u64,
+                // A label ahead has the previous pass's offset, as a branch
+                // target does; a size change moves what follows, so the
+                // passes go on until no size changes (MC's `relaxLEB`).
+                | Kind::Uleb128 { symbol, base, len } => {
+                    let distance = symbols[*symbol]
+                        .value
+                        .checked_sub(symbols[*base].value)
+                        .unwrap_or(0);
+                    let size = uleb128_len(distance);
+                    changed |= size != *len;
+                    *len = size;
+                    u64::from(size)
+                },
                 | Kind::Code(code) => u64::from(code.len),
                 | Kind::Value(width, _) | Kind::CoffValue(width, _, _) => u64::from(*width),
                 | Kind::Branch {
@@ -172,6 +186,26 @@ impl<'a> Object<'a> {
                     }
                     let start = usize::try_from(offset).map_err(|_| Error("section too large"))?;
                     self.sections[section].data[start..start + bytes.len()].copy_from_slice(bytes);
+                },
+                | &Kind::Uleb128 { symbol, base, len } => {
+                    let (symbol, base) = (self.symbols[symbol], self.symbols[base]);
+                    if symbol.section.is_none() || symbol.section != base.section {
+                        return Err(Error("label difference outside one section"));
+                    }
+                    if self.sections[section].kind == 8 {
+                        return Err(Error("data in a NOBITS section"));
+                    }
+                    let distance = symbol
+                        .value
+                        .checked_sub(base.value)
+                        .ok_or(Error("negative .uleb128 difference"))?;
+                    let mut bytes = ArenaVec::new_in(self.arena);
+                    uleb128(&mut bytes, distance);
+                    if bytes.len() != usize::from(len) {
+                        return Err(Error("unstable .uleb128 layout"));
+                    }
+                    let start = usize::try_from(offset).map_err(|_| Error("section too large"))?;
+                    self.sections[section].data[start..start + bytes.len()].copy_from_slice(&bytes);
                 },
                 | Kind::Code(code) => {
                     if self.sections[section].kind == 8 {
@@ -450,6 +484,12 @@ impl<'a> Object<'a> {
         });
         Ok(id)
     }
+}
+
+/// The bytes `value` takes as a ULEB128 (DWARF 5 §7.6).
+fn uleb128_len(value: u64) -> u8 {
+    let bits = 64 - value.leading_zeros();
+    u8::try_from(bits.div_ceil(7).max(1)).expect("a u64 takes at most 10 bytes")
 }
 
 /// The padding an alignment item at `offset` emits: up to the next multiple

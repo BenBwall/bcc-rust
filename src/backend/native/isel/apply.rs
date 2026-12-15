@@ -192,6 +192,7 @@ impl Selector<'_, '_, '_> {
             uses,
             clobbers: self.conv.caller_saved,
             returns_twice: false,
+            guarded: false,
         });
         let result = self.apply_slot(apply::RESULT_SIZE);
         let at = |offset: u32| Mem::new(Base::Frame(FrameObject::Slot(result)), word(offset));
