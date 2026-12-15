@@ -191,7 +191,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         let under_aligned = below_size
             && matches!(
                 builtin.operation,
-                O::Load | O::Store | O::Exchange | O::Compare | O::Init
+                O::Load | O::Store | O::Exchange | O::Compare | O::ValueCompare | O::Init
             );
         if builtin.generic && !inline_generic
             || aggregate

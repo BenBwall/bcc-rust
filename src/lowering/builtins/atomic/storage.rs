@@ -5,6 +5,7 @@ use super::{
     AtomicBuiltin,
     BuiltinCallFacts,
     Expression,
+    F,
     FunctionLowerer,
     InstData,
     InstFlags,
@@ -62,11 +63,8 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                     .operand
             });
         }
-        let desired_index = if builtin.operation == O::Compare {
-            2
-        } else {
-            1
-        };
+        let compare = matches!(builtin.operation, O::Compare | O::ValueCompare);
+        let desired_index = if compare { 2 } else { 1 };
         let desired = if builtin.generic {
             self.value(items[desired_index], source)?
         } else {
@@ -75,7 +73,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         let operation = match builtin.operation {
             | O::Store => A::StoreBytes,
             | O::Exchange => A::ExchangeBytes,
-            | O::Compare => A::CompareExchangeBytes,
+            | O::Compare | O::ValueCompare => A::CompareExchangeBytes,
             | O::Init => {
                 _ = self.draft.push(
                     self.memory_op(InstData::MemoryRange {
@@ -107,6 +105,19 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 self.fresh_object(layout.size, align, source)?
             };
             (Some(output), [address, desired, output, size], M::Relaxed)
+        } else if builtin.family == F::Sync {
+            // `__sync_bool_compare_and_swap` and `__sync_val_compare_and_swap`
+            // take the expected value itself, which the operation compares
+            // from a buffer and replaces there with the value it found, so
+            // the buffer ends holding the object's old value either way.
+            // GNU extension: GCC manual, "Legacy `__sync` Built-in Functions
+            // for Atomic Memory Access".
+            let expected = self.atomic_buffer_address(items[1], layout.size, source)?;
+            (
+                Some(expected),
+                [address, expected, desired, size],
+                M::SeqCst,
+            )
         } else {
             let expected = self.value(items[1], source)?;
             let failure = instance.operands[builtin.count - 1]
@@ -122,7 +133,11 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             align,
             volatile,
         );
-        Ok(if operation == A::CompareExchangeBytes {
+        Ok(if builtin.operation == O::ValueCompare {
+            let value_type = self.unit.sema.types.non_atomic(object).unqualified();
+            self.atomic_buffer_item(output.expect("expected buffer"), value_type, source)?
+                .operand
+        } else if operation == A::CompareExchangeBytes {
             Operand::Value(result.expect("compare result"))
         } else if !builtin.generic && operation == A::ExchangeBytes {
             let value_type = self.unit.sema.types.non_atomic(object).unqualified();
