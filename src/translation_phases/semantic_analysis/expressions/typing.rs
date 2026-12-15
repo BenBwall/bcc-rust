@@ -1871,7 +1871,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     })
             } else {
                 operand.integer.map(|v| {
-                    if self.truth_type(target) || self.converts_as_bool(target) {
+                    if self.converts_by_truth(target) {
                         Integer::int(i128::from(!v.is_zero())).cast(1, false)
                     } else {
                         self.wide.convert(v, bits, signed)
@@ -1892,7 +1892,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             && let Some(value) = self.floating_value(operand)
             && self.integer_type(target).is_some()
         {
-            info.integer = if self.truth_type(target) || self.converts_as_bool(target) {
+            info.integer = if self.converts_by_truth(target) {
                 Some(Integer::int(i128::from(value.truth())).cast(1, false))
             } else {
                 self.saturated_float_cast(target, FloatTokenType::LongDouble(value.real), None)
