@@ -108,11 +108,10 @@ fn a_function_with_landing_pads_names_its_personality_and_call_sites() {
         table.contains(":\n\t.byte\t255\n\t.byte\t255\n\t.byte\t1\n\t.uleb128\t.LLSDACSE"),
         "{table}"
     );
-    // `may_unwind`, `quiet` and `may_unwind`, `cleanup` and `_Unwind_Resume`:
-    // four records, two of them to the pad.
-    let records = table[..table.find(".LLSDACSE").map_or(0, |at| at + 1)].len();
-    assert!(records > 0);
-    assert_eq!(table.matches("-.LEHF").count(), 4 + 2, "{table}");
+    // `may_unwind`, `quiet`, `may_unwind`, `cleanup` and `_Unwind_Resume`:
+    // a record each, the two guarded ones to the pad.
+    assert_eq!(table.matches("\t.uleb128\t.LEHB").count(), 5, "{table}");
+    assert_eq!(table.matches("\t.uleb128\t.LBB").count(), 2, "{table}");
     assert!(text.contains("DW.ref.__gcc_personality_v0:\n\t.quad\t__gcc_personality_v0"));
     assert!(text.contains(",\"awG\",@progbits,DW.ref.__gcc_personality_v0,comdat"));
 }
@@ -237,6 +236,93 @@ fn direct_objects_with_landing_pads_equal_the_assemblers() {
         }
     }
     assert_eq!(compared, 10);
+}
+
+/// Every call-site record covers one call instruction and nothing else:
+/// its start label is right before the call and its end label right after
+/// it, so no other instruction (a load outside the cleanup's scope that a
+/// signal handler unwinds from, a spill reload) ever maps to a pad. Checked
+/// on the cleanup shapes, a loop whose exit path `--opt=bcc` lays out
+/// between two guarded calls, and every fixture, in every option set; the
+/// direct objects encode the same records ([`equivalent`]).
+#[test]
+fn every_call_site_record_covers_one_call_alone() {
+    let mut records = 0;
+    let fixtures = PROGRAMS
+        .iter()
+        .map(|program| program.source)
+        .chain(LOWERING_PROGRAMS.iter().map(|program| program.source));
+    let sources = [CLEANUPS, LOOP_EXIT].into_iter().chain(fixtures);
+    for source in sources {
+        for optimize in [false, true] {
+            for code in codes() {
+                let Some(text) = listing(source, optimize, code, true) else {
+                    continue;
+                };
+                records += check_records(&text);
+                if source == LOOP_EXIT || source == CLEANUPS {
+                    equivalent(&text).unwrap();
+                }
+            }
+        }
+    }
+    assert!(records > 100, "only {records} records");
+}
+
+/// A loop whose exit leaves the cleanup's scope and reads through a
+/// pointer outside it, between two calls into the same pad.
+const LOOP_EXIT: &str = "
+extern void g(int);
+extern void bump(int *);
+int f(int x, int *q) {
+    int s = 0;
+    while (1) {
+        {
+            int c __attribute__((cleanup(bump))) = x + 4;
+            g(1);
+            if (x) break;
+            g(2);
+        }
+    }
+    s = *q;
+    return s + x;
+}
+";
+
+/// Checks [`every_call_site_record_covers_one_call_alone`] on one listing;
+/// returns how many records it holds.
+fn check_records(text: &str) -> usize {
+    let lines: Vec<&str> = text.lines().collect();
+    let position = |label: &str| {
+        lines
+            .iter()
+            .position(|line| *line == format!("{label}:"))
+            .unwrap_or_else(|| panic!("no label {label}\n{text}"))
+    };
+    let mut records = 0;
+    for (at, line) in lines.iter().enumerate() {
+        let Some(start) = line.strip_prefix("\t.uleb128\t.LEHB") else {
+            continue;
+        };
+        let start = start.split('-').next().unwrap();
+        let length = lines[at + 1].strip_prefix("\t.uleb128\t.LEHE").unwrap();
+        let end = length.split('-').next().unwrap();
+        assert_eq!(start, end, "a record spans several calls\n{text}");
+        let begin = position(&format!(".LEHB{start}"));
+        let finish = position(&format!(".LEHE{end}"));
+        // The call, after the prefixes of the TLS sequence.
+        let covered = &lines[begin + 1..finish];
+        let call = covered.last().copied().unwrap_or("");
+        assert!(call.starts_with("\tcallq"), "{covered:?}\n{text}");
+        assert!(
+            covered[..covered.len() - 1]
+                .iter()
+                .all(|line| matches!(line.trim(), "data16" | "rex64") || line.contains("@TLS")),
+            "{covered:?}\n{text}"
+        );
+        records += 1;
+    }
+    records
 }
 
 /// The relocation models, the stack protector and a frame pointer.

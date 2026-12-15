@@ -15,15 +15,19 @@
 //! in GCC's `libgcc/unwind-c.c`; Itanium C++ ABI, "Exception Handling",
 //! level I): no landing-pad base (0xff, so pads are relative to the
 //! function's start), no type table (0xff: C catches nothing), call sites
-//! in ULEB128 (0x01), the table's length, then one record per range of
-//! calls: start and length, the landing pad or 0 for none, and action 0
-//! (cleanup), each a ULEB128. Each call gets labels around it, and
-//! consecutive calls with the same pad share a record, as in GCC's and
-//! Clang's tables. A call with no pad (one no `try` guards, a library call
-//! of the back end's own, `_Unwind_Resume`) gets a record with pad 0, as
-//! both compilers write them; `__gcc_personality_v0` continues unwinding
-//! for it as for an address no record covers. The table follows the
-//! function in `.gcc_except_table`, or in a COMDAT function's group.
+//! in ULEB128 (0x01), the table's length, then one record per call: start
+//! and length, the landing pad or 0 for none, and action 0 (cleanup), each
+//! a ULEB128. Each call gets labels around it, and its record covers the
+//! call instruction alone, never the code laid out between two calls:
+//! GCC and Clang merge the calls of a region into one record, but a trap
+//! in such a range under `-fnon-call-exceptions` (whose signal frame's
+//! address the unwinder does not step back) would enter the pad from code
+//! that may belong to no cleanup's scope. A call with no pad (one no `try`
+//! guards, a library call of the back end's own, `_Unwind_Resume`) gets a
+//! record with pad 0, as both compilers write them; `__gcc_personality_v0`
+//! continues unwinding for it as for an address no record covers. The table
+//! follows the function in `.gcc_except_table`, or in a COMDAT function's
+//! group.
 
 use super::{
     Emitter,
@@ -108,19 +112,16 @@ impl Emitter<'_, '_, '_> {
             self.out,
             "\t.uleb128\t.LLSDACSE{index}-.LLSDACSB{index}\n.LLSDACSB{index}:"
         )?;
-        let mut first = 0;
-        while first < self.call_sites.len() {
-            let pad = self.call_sites[first];
-            let mut last = first;
-            while self.call_sites.get(last + 1) == Some(&pad) {
-                last += 1;
-            }
-            let start = CallLabel(id, first, 'B');
+        // One record per call, covering the call alone: a record over the
+        // code between two calls would send a trap there (a signal frame's
+        // address, which the unwinder does not step back) into the pad.
+        for (call, &pad) in self.call_sites.iter().enumerate() {
+            let start = CallLabel(id, call, 'B');
             writeln!(
                 self.out,
                 "\t.uleb128\t{start}-{}\n\t.uleb128\t{}-{start}",
                 FunctionStart(id),
-                CallLabel(id, last, 'E')
+                CallLabel(id, call, 'E')
             )?;
             match pad {
                 | Some(pad) => writeln!(
@@ -132,7 +133,6 @@ impl Emitter<'_, '_, '_> {
                 | None => writeln!(self.out, "\t.byte\t0")?,
             }
             writeln!(self.out, "\t.byte\t0")?;
-            first = last + 1;
         }
         writeln!(self.out, ".LLSDACSE{index}:")
     }

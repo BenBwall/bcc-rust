@@ -2210,9 +2210,14 @@ and Clang 23.1.5 choose. Every call of the function, whether a `try` guards
 it or not, gets labels around it; after the code, `.gcc_except_table` (a
 COMDAT function's own group) holds the LSDA as `parse_lsda_header` reads it
 in libgcc's `unwind-c.c`: `0xff` (no landing-pad base), `0xff` (no type
-table), `0x01` (ULEB128 call sites), the table's length, and per run of
-consecutive calls with the same pad (`.uleb128` start and length from the
-function's label, the pad or 0, action 0). A call with pad 0 is one the
+table), `0x01` (ULEB128 call sites), the table's length, and per call
+(`.uleb128` start and length from the function's label, the pad or 0,
+action 0). A record covers its call instruction alone: GCC and Clang
+merge a region's calls into one record over the code between them, but
+under `-fnon-call-exceptions` a trap in that code (whose address the
+unwinder takes as it is from the signal frame) would enter the pad from
+code outside the cleanup's scope, so no address but a call's is ever in
+a record. A call with pad 0 is one the
 personality unwinds through, as it does for an address no record covers;
 GCC and Clang write records for such calls too. `DW.ref.__gcc_personality_v0`
 is a hidden weak 8-byte word in `.data.DW.ref.__gcc_personality_v0`, a

@@ -111,10 +111,7 @@ pub(super) fn check_module<'m>(
             // An interrupt handler has no call-frame information to name a
             // personality in.
             if function.entry == EntryConvention::Interrupt {
-                return Err(refuse(
-                    Some(function.name),
-                    Construct::LandingPadsWithoutTables,
-                ));
+                return Err(refuse(Some(function.name), Construct::HandlerLandingPads));
             }
         }
         if function.linkage == Linkage::Internal
@@ -520,10 +517,11 @@ pub(crate) enum Construct {
     /// (`-fexceptions`), on Windows: the back end writes landing pads into
     /// ELF's `.gcc_except_table` only, not an SEH handler.
     LandingPads,
-    /// A landing block in a function without unwind tables (an interrupt
-    /// handler, or `-fno-asynchronous-unwind-tables` on IR that has landing
-    /// blocks): with no call-frame information the unwinder could not find
-    /// the pad.
+    /// A landing block in an interrupt handler, which has no call-frame
+    /// information for the unwinder to find the pad by.
+    HandlerLandingPads,
+    /// A landing block in IR compiled without unwind tables, which only a
+    /// library caller can ask for: `-fexceptions` keeps the tables.
     LandingPadsWithoutTables,
     /// A `musttail` call that cannot reuse the caller's frame, which must
     /// not become an ordinary call (`isel/sibling.rs`).
@@ -602,11 +600,12 @@ impl fmt::Display for Unsupported<'_> {
                 write!(f, "the static chain of a nested function on MSVC targets")?,
             | Construct::IndirectFunction =>
                 write!(f, "an `ifunc` indirect function on a non-ELF target")?,
-            | Construct::LandingPadsWithoutTables => write!(
+            | Construct::HandlerLandingPads => write!(
                 f,
-                "a landing pad in a function without unwind tables (an interrupt handler, or \
-                 -fno-asynchronous-unwind-tables)"
+                "a landing pad in an interrupt handler, which has no unwind table"
             )?,
+            | Construct::LandingPadsWithoutTables =>
+                write!(f, "a landing pad in code without unwind tables")?,
             | Construct::MustTail(_) | Construct::LandingPads => unreachable!("written above"),
         }
         if let Some(function) = self.function {

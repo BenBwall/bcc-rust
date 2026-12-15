@@ -659,4 +659,95 @@ int main() {
             );
         }
     }
+
+    /// A load outside every cleanup's scope that faults under
+    /// `-fnon-call-exceptions`, laid out by `--opt=bcc` between two calls
+    /// that unwind into the same pad: the signal handler's forced unwind
+    /// must pass the frame without running the cleanup a second time, as
+    /// under GCC and Clang. Each call-site record covers its call alone.
+    const TRAP_BETWEEN_CALLS: &str = r#"
+#include <unwind.h>
+#include <stdlib.h>
+#include <stdio.h>
+#include <signal.h>
+volatile int cnt;
+static _Unwind_Reason_Code stop(int v, _Unwind_Action a, _Unwind_Exception_Class c,
+                                struct _Unwind_Exception *e, struct _Unwind_Context *x, void *p) {
+    if (a & _UA_END_OF_STACK) { printf("eos cnt=%d\n", cnt); fflush(stdout); exit(3); }
+    return _URC_NO_REASON;
+}
+static void force_unwind(void) {
+    struct _Unwind_Exception *e = calloc(1, sizeof *e);
+    _Unwind_ForcedUnwind(e, stop, 0);
+    abort();
+}
+static void onsig(int s) { (void) s; force_unwind(); }
+static void bump(int *p) { cnt = cnt * 10 + *p; }
+__attribute__((noinline)) void g(int x) { cnt += x * 0; }
+int *volatile nul;
+__attribute__((noinline)) int f(int x, int *q) {
+    int s = 0;
+    while (1) {
+        {
+            int c __attribute__((cleanup(bump))) = x + 4;
+            g(1);
+            if (x) break;
+            g(2);
+        }
+    }
+    s = *q;
+    s += x;
+    return s;
+}
+int main(void) { signal(SIGSEGV, onsig); f(1, nul); return 1; }
+"#;
+
+    #[test]
+    fn a_trap_between_two_guarded_calls_enters_no_pad() {
+        if !host() {
+            return;
+        }
+        let source = TRAP_BETWEEN_CALLS;
+        for identity in ["--compiler-identity=clang", "--compiler-identity=gcc"] {
+            for arm in [
+                &["--backend=native"][..],
+                &["--backend=native", "--opt=bcc"],
+                &["--backend=native", "--native-object"],
+                &["--backend=native", "--opt=bcc", "--native-object"],
+                &["--backend=native", "--opt=bcc", "-fstack-protector-all"],
+                &["--backend=native", "--opt=bcc", "-fPIC"],
+                &["--backend=native", "--opt=bcc", "-fno-pie", "-no-pie"],
+                &["--backend=native", "--opt=bcc", "-fno-omit-frame-pointer"],
+            ] {
+                let executable = temporary("trap.exe");
+                let built = Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
+                    .args([
+                        "-w",
+                        LINUX,
+                        identity,
+                        "-fexceptions",
+                        "-fnon-call-exceptions",
+                    ])
+                    .args(arm)
+                    .args(["--input", source, "-o", executable.to_str().unwrap()])
+                    .output()
+                    .unwrap();
+                assert!(
+                    built.status.success(),
+                    "{identity} {arm:?}: {}",
+                    String::from_utf8_lossy(&built.stderr)
+                );
+                let output = run_native(&mut Command::new(&executable)).unwrap();
+                std::fs::remove_file(&executable).unwrap();
+                assert_eq!(
+                    (
+                        output.status.code(),
+                        String::from_utf8(output.stdout).unwrap()
+                    ),
+                    (Some(3), "eos cnt=5\n".to_owned()),
+                    "{identity} {arm:?}"
+                );
+            }
+        }
+    }
 }
