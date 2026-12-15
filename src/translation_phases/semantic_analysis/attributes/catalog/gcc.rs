@@ -153,7 +153,10 @@ pub(super) const ACCEPTED: &[(&str, &str)] = &[
         "noreturn",
         "a `noreturn` function (`attributes.rs`, `emission/noreturn.rs`)",
     ),
-    ("nothrow", "C has no exceptions bcc unwinds"),
+    (
+        "nothrow",
+        "its calls get no unwind edge under -fexceptions (`lowering/exceptions.rs`)",
+    ),
     ("optimize", "an optimization-level hint"),
     (
         "pure",

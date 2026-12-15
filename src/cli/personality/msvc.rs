@@ -475,6 +475,10 @@ pub(super) fn plan(invocation: &Invocation) -> Result<Plan, MainError> {
     // `cl` always writes the tables.
     if clang_cl {
         common.extend(state.unwind_tables(&common, target).map(OsString::from));
+        // clang-cl's `/EHs` and `/EHa` give C code `-fexceptions`.
+        if state.exceptions.enabled() {
+            common.push("-fexceptions".into());
+        }
     }
     if let Some(option) = state.inlining.option() {
         common.push(option.into());
@@ -1765,10 +1769,10 @@ impl State {
         true
     }
 
-    /// Reads clang-cl's exception handling switch `option` for the unwind
-    /// tables (`unwind_tables`), which bcc otherwise ignores, as C has no
-    /// exceptions of its own to handle; refuses a `/EH` value clang-cl
-    /// refuses. Returns whether the option was refused.
+    /// Reads clang-cl's exception handling switch `option`, which keeps the
+    /// unwind tables (`unwind_tables`) and gives C code `-fexceptions`;
+    /// refuses a `/EH` value clang-cl refuses. Returns whether the option
+    /// was refused.
     fn exception_switch(&mut self, invocation: &Invocation, option: &str) -> bool {
         let Err(value) = self.exceptions.read(option) else {
             return false;

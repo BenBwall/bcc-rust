@@ -316,6 +316,15 @@ pub(super) fn emit<'s>(
                 builder.ret(value);
             },
             | Some(Terminator::Unreachable) | None => builder.unreachable(),
+            | Some(Terminator::Try([normal, unwind])) => {
+                let normal_args = edge_args(normal)?;
+                let unwind_args = edge_args(unwind)?;
+                builder.try_call(
+                    (target_of(normal), &normal_args),
+                    (target_of(unwind), &unwind_args),
+                );
+            },
+            | Some(Terminator::Resume(exception)) => builder.resume(map(*exception, &values)?),
         }
     }
     for declared in &draft.declared {
@@ -386,6 +395,7 @@ fn undefined_uses<'s>(draft: &Draft<'s>, order: &[Block]) -> ArenaVec<'s, (bool,
             | Terminator::Brif(value, _)
             | Terminator::Switch { value, .. }
             | Terminator::IndirectBr(value, _)
+            | Terminator::Resume(value)
             | Terminator::Return(Some(value)) => mark(value),
             | _ => {},
         }

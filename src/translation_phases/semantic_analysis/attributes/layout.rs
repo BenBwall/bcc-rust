@@ -439,7 +439,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 | Some("SI") => Some(32),
                 // TCC's word is `int` (`TOK_MODE_word` in `tccgen.c`).
                 | Some("word") if tcc => Some(32),
-                | Some("DI" | "word" | "pointer") => Some(64),
+                // `unwind_word`, the unwinder's word (`<unwind.h>`'s
+                // `_Unwind_Word`), is the target's word: GCC's
+                // `targetm.unwind_word_mode`, Clang's `getUnwindWordWidth`.
+                | Some("DI" | "word" | "pointer" | "unwind_word") => Some(64),
                 | Some("TI") => Some(128),
                 | _ => None,
             };

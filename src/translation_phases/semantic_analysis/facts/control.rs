@@ -39,13 +39,9 @@ pub(crate) struct ControlFacts<'tu> {
     pub(crate) switches: &'tu [SwitchFacts<'tu>],
     pub(in crate::translation_phases::semantic_analysis) statement_indices:
         ArenaMap<'tu, usize, StatementId>,
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "Retained executed-expression points for the semantic interface."
-        )
-    )]
+    /// The region each executed expression runs in, by expression
+    /// identity: lowering reads a call's to find the cleanups it unwinds
+    /// through (`lowering/exceptions.rs`).
     pub(in crate::translation_phases::semantic_analysis) expression_points:
         ArenaMap<'tu, usize, ControlPoint>,
     pub(in crate::translation_phases::semantic_analysis) vla_regions:
@@ -76,13 +72,7 @@ impl<'tu> ControlFacts<'tu> {
             .map(|id| &self.statements[id.0])
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "Retained executed-expression point query inspected by interface tests."
-        )
-    )]
+    /// The region `expression` runs in.
     pub(crate) fn expression_point(&self, expression: &Expression<'_>) -> Option<ControlPoint> {
         self.expression_points
             .get(&std::ptr::from_ref(expression).addr())
