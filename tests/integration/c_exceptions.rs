@@ -313,6 +313,8 @@ int f(int *q, int n) { int v = *q / n; { int x __attribute__((cleanup(h))) = 0; 
             "return q[1];",
             "return n / *q;",
             "return (int) (n * 1.5);",
+            "__builtin_memcpy(&n, q, sizeof n); return n;",
+            "return __atomic_load_n(q, __ATOMIC_RELAXED);",
         ] {
             let inside = format!(
                 "void h(int *); void g(void);

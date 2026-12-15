@@ -75,7 +75,9 @@ use crate::{
             ExpressionType,
             UnaryOperator,
         },
+        preprocessing::KeywordTokenType,
         semantic_analysis::{
+            Callee,
             CleanupKind,
             ExpressionInfo,
             RegionId,
@@ -367,7 +369,9 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
     /// an access through a pointer or a subscript, an integer division or
     /// remainder by anything but a constant other than 0 and -1, and, under
     /// `-ftrapping-math` (the default), any operation on a floating value,
-    /// conversions included, which a floating operand stands for here.
+    /// conversions included, which a floating operand stands for here; and,
+    /// since lowering expands them without a call, a builtin given a pointer
+    /// and the `va_list` operations.
     /// GNU extension: GCC manual, "Code Gen Options", `-fnon-call-exceptions`.
     pub(super) fn check_trap_in_cleanup_scope(
         &mut self,
@@ -446,6 +450,36 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             | E::Cast {
                 operand_expression, ..
             } => trapping_math && floating(self.info(operand_expression)?.ty),
+            // A builtin lowering expands, such as `__builtin_memcpy` or an
+            // atomic, reads and writes through its pointer arguments with no
+            // call to guard; an ordinary call is guarded, and a trap in its
+            // callee unwinds to the call.
+            | E::Call { arguments, .. }
+                if matches!(
+                    self.unit
+                        .sema
+                        .call_facts(expression)
+                        .map(|call| call.callee),
+                    Some(Callee::Builtin { .. })
+                ) =>
+            {
+                let mut pointer = false;
+                for &argument in &arguments {
+                    pointer |= matches!(
+                        repr(&self.unit.sema.types, self.info(argument)?.ty),
+                        Ok(Repr::Pointer)
+                    );
+                }
+                pointer
+            },
+            // The `va_list` operations read and write through the list.
+            | E::Builtin(builtin) => matches!(
+                builtin.keyword,
+                KeywordTokenType::BuiltinVaArg
+                    | KeywordTokenType::BuiltinVaCopy
+                    | KeywordTokenType::BuiltinVaStart
+                    | KeywordTokenType::BuiltinVaEnd
+            ),
             | _ => false,
         })
     }
