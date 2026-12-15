@@ -571,7 +571,11 @@ int main(void) {
                         std::fs::remove_file(&path).unwrap();
                         run.stdout
                     };
-                    assert_eq!(String::from_utf8(printed).unwrap(), expected, "{arguments:?}");
+                    assert_eq!(
+                        String::from_utf8(printed).unwrap(),
+                        expected,
+                        "{arguments:?}"
+                    );
                 }
             }
         }
