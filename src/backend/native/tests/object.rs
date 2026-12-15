@@ -1672,8 +1672,6 @@ fn every_instruction_form_encodes_as_the_assembler_does() {
             Base,
             MInst,
             Operand,
-            PReg,
-            Reg,
             VectorForm,
             VectorOp,
         },
@@ -1691,13 +1689,14 @@ fn every_instruction_form_encodes_as_the_assembler_does() {
                 }
                 | MInst::Store { dst: mem, .. }
                 | MInst::Lea { addr: mem, .. } => !framed(&mem),
-                | MInst::InlineAsm { .. } => false,
-                // The table's samples include forms the selector never
+                // The direct writer refuses inline assembly by name. The
+                // table's samples also include forms the selector never
                 // makes: a multiplication by a constant becomes `Imul3`, a
                 // shift or a `lea`; the scalar, AES and carry-less
                 // multiplication intrinsics are 16 bytes wide, so never
                 // VEX.256 (`isel/vector.rs`); and the scalar square roots
                 // are always SSE.
+                | MInst::InlineAsm { .. }
                 | MInst::Alu {
                     op: AluOp::Imul,
                     src: Operand::Imm(_),
@@ -1781,67 +1780,72 @@ fn every_instruction_form_encodes_as_the_assembler_does() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     equivalent(&text).unwrap();
+}
 
-    /// `inst` with each virtual register replaced by a physical one of the
-    /// class its place takes, the general registers from `%r8` on (which
-    /// need a REX prefix) and back round, never `%rsp` or `%rbp`.
-    fn physical(mut inst: MInst) -> MInst {
-        let mut vector = Vec::new();
-        let mut take = |reg: &Reg| vector.push(*reg);
-        match &inst {
-            | MInst::XMov { dst, src, .. } | MInst::XAlu { dst, src, .. } => {
-                take(dst);
-                if let Operand::Reg(src) = src {
-                    take(src);
-                }
-            },
-            | MInst::Move128 { reg, .. } | MInst::VectorMove { reg, .. } => take(reg),
-            | MInst::XStore { src, .. }
-            | MInst::FloatToInt { src, .. }
-            | MInst::MovGx { src, .. } => take(src),
-            | MInst::XZero { dst } | MInst::IntToFloat { dst, .. } => take(dst),
-            | MInst::Ucomi { lhs, rhs, .. } | MInst::StringCompare { lhs, rhs, .. } => {
-                take(lhs);
-                take(rhs);
-            },
-            | MInst::FloatToFloat { dst, src, .. } | MInst::Vector { dst, src, .. } => {
-                take(dst);
+/// `inst` with each virtual register replaced by a physical one of the
+/// class its place takes, the general registers from `%r8` on (which
+/// need a REX prefix) and back round, never `%rsp` or `%rbp`.
+fn physical(mut inst: crate::backend::native::mir::MInst) -> crate::backend::native::mir::MInst {
+    use crate::backend::native::mir::{
+        MInst,
+        Operand,
+        PReg,
+        Reg,
+    };
+    let mut vector = Vec::new();
+    let mut take = |reg: &Reg| vector.push(*reg);
+    match &inst {
+        | MInst::XMov { dst, src, .. } | MInst::XAlu { dst, src, .. } => {
+            take(dst);
+            if let Operand::Reg(src) = src {
                 take(src);
-            },
-            | _ => {},
-        }
-        let general = [
-            PReg::R8,
-            PReg::R11,
-            PReg::Rbx,
-            PReg::R14,
-            PReg::Rsi,
-            PReg::R9,
-            PReg::Rdi,
-            PReg::R13,
-            PReg::Rax,
-            PReg::R12,
-            PReg::Rcx,
-        ];
-        let xmm = [PReg::Xmm9, PReg::Xmm3, PReg::Xmm14, PReg::Xmm0];
-        let mut assigned: Vec<(Reg, PReg)> = Vec::new();
-        let (mut g, mut x) = (0, 0);
-        inst.visit_registers(|reg, _| {
-            if !matches!(reg, Reg::Virt(_)) {
-                return;
             }
-            let register = if let Some(&(_, register)) = assigned.iter().find(|(v, _)| v == reg) {
-                register
-            } else if vector.contains(reg) {
-                x += 1;
-                xmm[(x - 1) % xmm.len()]
-            } else {
-                g += 1;
-                general[(g - 1) % general.len()]
-            };
-            assigned.push((*reg, register));
-            *reg = Reg::Phys(register);
-        });
-        inst
+        },
+        | MInst::Move128 { reg, .. } | MInst::VectorMove { reg, .. } => take(reg),
+        | MInst::XStore { src, .. } | MInst::FloatToInt { src, .. } | MInst::MovGx { src, .. } =>
+            take(src),
+        | MInst::XZero { dst } | MInst::IntToFloat { dst, .. } => take(dst),
+        | MInst::Ucomi { lhs, rhs, .. } | MInst::StringCompare { lhs, rhs, .. } => {
+            take(lhs);
+            take(rhs);
+        },
+        | MInst::FloatToFloat { dst, src, .. } | MInst::Vector { dst, src, .. } => {
+            take(dst);
+            take(src);
+        },
+        | _ => {},
     }
+    let general = [
+        PReg::R8,
+        PReg::R11,
+        PReg::Rbx,
+        PReg::R14,
+        PReg::Rsi,
+        PReg::R9,
+        PReg::Rdi,
+        PReg::R13,
+        PReg::Rax,
+        PReg::R12,
+        PReg::Rcx,
+    ];
+    let xmm = [PReg::Xmm9, PReg::Xmm3, PReg::Xmm14, PReg::Xmm0];
+    let mut assigned: Vec<(Reg, PReg)> = Vec::new();
+    let (mut g, mut x) = (0, 0);
+    inst.visit_registers(|reg, _| {
+        if !matches!(reg, Reg::Virt(_)) {
+            return;
+        }
+        let register = if let Some(&(_, register)) = assigned.iter().find(|(v, _)| v == reg) {
+            register
+        } else if vector.contains(reg) {
+            x += 1;
+            xmm[(x - 1) % xmm.len()]
+        } else {
+            g += 1;
+            general[(g - 1) % general.len()]
+        };
+        assigned.push((*reg, register));
+        *reg = Reg::Phys(register);
+    });
+    inst
 }

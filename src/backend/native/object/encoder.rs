@@ -239,35 +239,10 @@ pub(super) fn instruction<'a>(name: &str, args: &'a str) -> Result<Code<'a>> {
             a,
         )?,
         | "flds" | "fldl" | "fldt" | "filds" | "fildl" | "fildll" | "fstps" | "fstpl" | "fstpt"
-        | "fistps" | "fistpl" | "fistpll" | "fnstcw" | "fldcw" => {
-            let (opcode, ext) = match name {
-                | "flds" => (0xD9, 0),
-                | "fldl" => (0xDD, 0),
-                | "fldt" => (0xDB, 5),
-                | "filds" => (0xDF, 0),
-                | "fildl" => (0xDB, 0),
-                | "fildll" => (0xDF, 5),
-                | "fstps" => (0xD9, 3),
-                | "fstpl" => (0xDD, 3),
-                | "fstpt" => (0xDB, 7),
-                | "fistps" => (0xDF, 3),
-                | "fistpl" => (0xDB, 3),
-                | "fistpll" => (0xDF, 7),
-                | "fnstcw" => (0xD9, 7),
-                | _ => (0xD9, 5),
-            };
-            code.rm(&[], false, false, &[opcode], ext, a)?;
+        | "fistps" | "fistpl" | "fistpll" | "fnstcw" | "fldcw" | "stmxcsr" | "ldmxcsr" => {
+            let (opcode, ext) = memory_only(name);
+            code.rm(&[], false, false, opcode, ext, a)?;
         },
-        // The MXCSR store and load of a rounding-mode bracket: `0F AE /3`
-        // and `0F AE /2` (SDM Vol. 2B, "STMXCSR", "LDMXCSR").
-        | "stmxcsr" | "ldmxcsr" => code.rm(
-            &[],
-            false,
-            false,
-            &[0x0F, 0xAE],
-            if name == "stmxcsr" { 3 } else { 2 },
-            a,
-        )?,
         | "fadd" | "fsub" | "fmul" | "fdiv" => {
             let source = a.st()?;
             let dest = b.st()?;
@@ -1353,6 +1328,32 @@ fn register(text: &str) -> Result<Register> {
         }
     }
     Err(Error("unknown register"))
+}
+
+/// The opcode and `/digit` of an instruction whose one operand is memory:
+/// the x87 loads and stores, the control-word store and load, and the MXCSR
+/// store and load of a rounding-mode bracket (SDM Vol. 2A, "FLD", "FST/FSTP",
+/// "FILD", "FIST/FISTP", "FSTCW/FNSTCW", "FLDCW"; Vol. 2B, "STMXCSR",
+/// "LDMXCSR").
+fn memory_only(name: &str) -> (&'static [u8], u8) {
+    match name {
+        | "flds" => (&[0xD9], 0),
+        | "fldl" => (&[0xDD], 0),
+        | "fldt" => (&[0xDB], 5),
+        | "filds" => (&[0xDF], 0),
+        | "fildl" => (&[0xDB], 0),
+        | "fildll" => (&[0xDF], 5),
+        | "fstps" => (&[0xD9], 3),
+        | "fstpl" => (&[0xDD], 3),
+        | "fstpt" => (&[0xDB], 7),
+        | "fistps" => (&[0xDF], 3),
+        | "fistpl" => (&[0xDB], 3),
+        | "fistpll" => (&[0xDF], 7),
+        | "fnstcw" => (&[0xD9], 7),
+        | "stmxcsr" => (&[0x0F, 0xAE], 3),
+        | "ldmxcsr" => (&[0x0F, 0xAE], 2),
+        | _ => (&[0xD9], 5),
+    }
 }
 
 fn width(name: &str) -> Result<u8> {
