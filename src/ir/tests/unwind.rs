@@ -151,7 +151,7 @@ fn the_landing_pad_is_a_pointer_and_resume_takes_one() {
     let text = CLEANUP.replace("    resume v5\n", "    resume v4\n");
     assert!(verify_text(&text).is_empty(), "{:?}", verify_text(&text));
     let text = CLEANUP.replace("    resume v5\n", "    v6 = iconst.i32 0\n    resume v6\n");
-    assert!(!verify_text(&text).is_empty());
+    assert_ne!(verify_text(&text), Vec::<String>::new());
 }
 
 /// `n` guarded calls, each in a landing block's scope of its own, all
@@ -160,8 +160,8 @@ fn the_landing_pad_is_a_pointer_and_resume_takes_one() {
 fn guarded_calls(n: usize) -> String {
     use std::fmt::Write as _;
     let mut text = String::from(
-        "function @may_unwind(i32) external\n\nfunction @cleanup() external\n\n\
-         function @user(i32) external {\nblock0(v0: i32):\n    jump block1\n",
+        "function @may_unwind(i32) external\n\nfunction @cleanup() external\n\nfunction \
+         @user(i32) external {\nblock0(v0: i32):\n    jump block1\n",
     );
     for index in 0..n {
         let block = 1 + 3 * index;
@@ -196,13 +196,17 @@ fn verifying_many_landing_blocks_is_linear() {
         assert_linear_cost,
         cost,
     };
-    assert!(verify_text(&guarded_calls(3)).is_empty(), "{:?}", verify_text(&guarded_calls(3)));
+    assert!(
+        verify_text(&guarded_calls(3)).is_empty(),
+        "{:?}",
+        verify_text(&guarded_calls(3))
+    );
     assert_linear_cost("verifying guarded calls", 8_000, |n| {
         let text = guarded_calls(n);
         let arena = Bump::new();
         let module = parse(&arena, &text);
         cost("verifying guarded calls", || {
-            assert!(verify(&module, Profile::PreAbi).is_empty());
+            assert_eq!(verify(&module, Profile::PreAbi), Vec::<String>::new());
         })
     });
 }

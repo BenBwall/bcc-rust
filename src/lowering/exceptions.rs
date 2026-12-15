@@ -36,7 +36,7 @@
 //! refused before it gets here (`statements.rs`).
 //!
 //! GNU extension: GCC manual, "Common Variable Attributes", `cleanup` ("If
-//! `-fexceptions` is enabled, then cleanup_function is run during the stack
+//! `-fexceptions` is enabled, then `cleanup_function` is run during the stack
 //! unwinding that happens during the processing of the exception"), and
 //! "Code Gen Options", `-fexceptions`; Itanium C++ ABI, "Exception
 //! Handling", level I (a landing pad runs a frame's cleanups and resumes

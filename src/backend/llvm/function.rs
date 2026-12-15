@@ -1697,7 +1697,7 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
                 let landing = self.destination(unwind)?;
                 let next = api.block(
                     self.function,
-                    api.name(&format_in!(self.emitter.arena, "{block}.returned")),
+                    api.name(format_in!(self.emitter.arena, "{block}.returned")),
                 );
                 self.invokes.borrow_mut()[block.index()] = Some(api.insert_block());
                 let invoke = api.invoke(ty, function, &arguments, next, landing);

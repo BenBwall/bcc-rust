@@ -37,7 +37,7 @@
 //! Itanium C++ ABI, "Exception Handling", level I ("Base ABI"): §1.2
 //! (`_Unwind_RaiseException`, `_Unwind_ForcedUnwind`, `_Unwind_Resume`,
 //! `_Unwind_DeleteException`), §1.4 (the stop function), §1.6 (the
-//! personality routine's actions); LSB Core, "Interfaces for libgcc_s".
+//! personality routine's actions); LSB Core, "Interfaces for `libgcc_s`".
 
 use super::{
     Machine,
@@ -174,7 +174,7 @@ impl Machine<'_, '_, '_> {
             },
             | "_Unwind_GetCFA" => {
                 let frame = self.context_frame(arg(self, 0)?)?;
-                RuntimeValue::Int(u128::from(frame.map_or(0, |index| self.frame_cfa(index))))
+                RuntimeValue::Int(u128::from(frame.map_or(0, Self::frame_cfa)))
             },
             | "_Unwind_GetIP" | "_Unwind_GetIPInfo" => {
                 let context = arg(self, 0)?;
@@ -248,7 +248,7 @@ impl Machine<'_, '_, '_> {
                 actions |= END_OF_STACK_ACTION;
             }
             let context = Context {
-                address: frame.map_or(super::machine::STACK_TOP, |index| self.frame_cfa(index)),
+                address: frame.map_or(super::machine::STACK_TOP, Self::frame_cfa),
                 frame,
             };
             let outer = self.unwind_context.replace(context);
@@ -319,7 +319,7 @@ impl Machine<'_, '_, '_> {
 
     /// The canonical frame address of frame `index`: the stack pointer its
     /// caller had, one frame above its own ([`Machine::stack_pointer`]).
-    fn frame_cfa(&self, index: usize) -> u64 {
+    const fn frame_cfa(index: usize) -> u64 {
         super::machine::STACK_TOP - super::machine::STACK_FRAME * index as u64
     }
 

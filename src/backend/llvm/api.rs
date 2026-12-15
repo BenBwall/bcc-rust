@@ -1587,16 +1587,18 @@ impl<'id> Session<'id> {
         // SAFETY: The builder is positioned in a landing block of a
         // function with a personality; a cleanup landing pad has no clause.
         let pad = unsafe {
-            let pad = LLVMBuildLandingPad(
+            LLVMBuildLandingPad(
                 self.builder,
                 self.landing_type().0,
                 ptr::null_mut(),
                 0,
                 c"".as_ptr(),
-            );
-            LLVMSetCleanup(pad, 1);
-            pad
+            )
         };
+        // SAFETY: `pad` is the landing pad just built.
+        unsafe {
+            LLVMSetCleanup(pad, 1);
+        }
         self.extract_value(Val(pad, PhantomData), 0)
     }
 
@@ -1621,7 +1623,9 @@ impl<'id> Session<'id> {
             .named_function(name)
             .unwrap_or_else(|| self.function(name, self.signature(self.ty(Type::I32), &[], true)));
         // SAFETY: Both are functions of this live module.
-        unsafe { LLVMSetPersonalityFn(function.0, routine.0) };
+        unsafe {
+            LLVMSetPersonalityFn(function.0, routine.0);
+        }
     }
 
     /// The block the builder is appending to.
@@ -1835,9 +1839,11 @@ impl<'id> Session<'id> {
             while !inst.is_null() {
                 // SAFETY: `inst` is a live instruction of the block.
                 // An `invoke` is a call too (`function.rs`, a guarded call).
-                if !unsafe { llvm_sys::core::LLVMIsACallInst(inst) }.is_null()
-                    || !unsafe { llvm_sys::core::LLVMIsAInvokeInst(inst) }.is_null()
-                {
+                // SAFETY: `inst` is a live instruction of the block.
+                let call = !unsafe { llvm_sys::core::LLVMIsACallInst(inst) }.is_null()
+                    // SAFETY: As above.
+                    || !unsafe { llvm_sys::core::LLVMIsAInvokeInst(inst) }.is_null();
+                if call {
                     // SAFETY: A live call instruction; the function index
                     // addresses its function attributes.
                     unsafe {

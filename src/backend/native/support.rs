@@ -576,7 +576,6 @@ impl fmt::Display for Unsupported<'_> {
             )?,
             | Construct::ThreadLocalSection =>
                 write!(f, "a thread-local global in a named section")?,
-            | Construct::LandingPads => unreachable!("written above"),
             | Construct::Atomic(op, ty) => write!(f, "an atomic `{op}` of {ty} values")?,
             | Construct::UnderAlignedAtomic { size, align } => write!(
                 f,
@@ -586,7 +585,7 @@ impl fmt::Display for Unsupported<'_> {
                 write!(f, "the static chain of a nested function on MSVC targets")?,
             | Construct::IndirectFunction =>
                 write!(f, "an `ifunc` indirect function on a non-ELF target")?,
-            | Construct::MustTail(_) => unreachable!("written above"),
+            | Construct::MustTail(_) | Construct::LandingPads => unreachable!("written above"),
         }
         if let Some(function) = self.function {
             write!(f, " (in @{function})")?;

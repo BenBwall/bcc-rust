@@ -475,10 +475,6 @@ pub(super) fn plan(invocation: &Invocation) -> Result<Plan, MainError> {
     // `cl` always writes the tables.
     if clang_cl {
         common.extend(state.unwind_tables(&common, target).map(OsString::from));
-        // clang-cl's `/EHs` and `/EHa` give C code `-fexceptions`.
-        if state.exceptions.enabled() {
-            common.push("-fexceptions".into());
-        }
     }
     if let Some(option) = state.inlining.option() {
         common.push(option.into());
@@ -1786,17 +1782,20 @@ impl State {
     }
 
     /// The option that makes bcc keep the unwind tables, given bcc's
-    /// `options`, exactly when clang-cl's driver would.
+    /// `options`, exactly when clang-cl's driver would, and `-fexceptions`,
+    /// which clang-cl's `/EHs` and `/EHa` give C code.
     fn unwind_tables(
         &self,
         options: &[OsString],
         target: crate::target::Target,
-    ) -> Option<&'static str> {
+    ) -> impl Iterator<Item = &'static str> + use<> {
         UnwindTables::of(
             options.iter().filter_map(|option| option.to_str()),
             self.exceptions.enabled(),
         )
         .correction(Driver::Clang, target)
+        .into_iter()
+        .chain(self.exceptions.enabled().then_some("-fexceptions"))
     }
 
     /// Refuses clang-cl's last `/openmp` flag if it asks for OpenMP, which

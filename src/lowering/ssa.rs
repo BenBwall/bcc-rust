@@ -677,10 +677,9 @@ impl<'s> Terminator<'s> {
     pub(super) fn edges(&self) -> impl Iterator<Item = &Edge<'s>> {
         let (first, rest): (&[Edge<'s>], &[(i128, Edge<'s>)]) = match self {
             | Self::Jump(edge) => (std::slice::from_ref(edge), &[]),
-            | Self::Brif(_, edges) => (edges, &[]),
+            | Self::Brif(_, edges) | Self::Try(edges) => (edges, &[]),
             | Self::IndirectBr(_, edges) => (edges, &[]),
             | Self::Switch { default, cases, .. } => (std::slice::from_ref(default), cases),
-            | Self::Try(edges) => (edges, &[]),
             | Self::Return(_) | Self::Unreachable | Self::Resume(_) => (&[], &[]),
         };
         first.iter().chain(rest.iter().map(|(_, edge)| edge))

@@ -88,7 +88,10 @@ int f(int a) {
         // The first `g` is outside every scope, the other two in one each;
         // `quiet` is `nothrow` and `pure_` `pure`, which Clang's rules let
         // unwind no more than `nothrow`.
-        assert!(ir.contains("block0(v0: i32):\n    call @g()\n    v1"), "{ir}");
+        assert!(
+            ir.contains("block0(v0: i32):\n    call @g()\n    v1"),
+            "{ir}"
+        );
         assert_eq!(ir.matches("call @g()\n    try block").count(), 2, "{ir}");
         assert!(ir.contains("call @quiet(v0)\n    v6"), "{ir}");
         assert!(ir.contains("call @pure_(v0)\n    v7"), "{ir}");
@@ -100,7 +103,12 @@ int f(int a) {
         assert!(ir.contains("call @h(v10)\n    return"), "{ir}");
         // Under GCC's rules a `pure` callee may unwind.
         let gcc = compiled(
-            &[LINUX, "-fexceptions", "--compiler-identity=gcc", "--emit=ir"],
+            &[
+                LINUX,
+                "-fexceptions",
+                "--compiler-identity=gcc",
+                "--emit=ir",
+            ],
             SCOPES,
         );
         assert!(gcc.contains("call @pure_(v0)\n    try block"), "{gcc}");
@@ -116,7 +124,12 @@ int f(int a) {
         let clang = compiled(&[LINUX, "-fexceptions", "--emit=ir"], SCOPES);
         assert!(clang.contains("call @abort()"), "{clang}");
         let gcc = compiled(
-            &[LINUX, "-fexceptions", "--compiler-identity=gcc", "--emit=ir"],
+            &[
+                LINUX,
+                "-fexceptions",
+                "--compiler-identity=gcc",
+                "--emit=ir",
+            ],
             SCOPES,
         );
         assert!(!gcc.contains("call @abort()"), "{gcc}");
@@ -130,10 +143,17 @@ int f(int a) {
             "{llvm}"
         );
         assert!(llvm.contains("invoke void @g()"), "{llvm}");
-        assert!(llvm.contains("landingpad { ptr, i32 }\n          cleanup"), "{llvm}");
+        assert!(
+            llvm.contains("landingpad { ptr, i32 }\n          cleanup"),
+            "{llvm}"
+        );
         assert!(llvm.contains("resume { ptr, i32 }"), "{llvm}");
         let mingw = compiled(
-            &["--target=x86_64-w64-windows-gnu", "-fexceptions", "--emit=llvm"],
+            &[
+                "--target=x86_64-w64-windows-gnu",
+                "-fexceptions",
+                "--emit=llvm",
+            ],
             SCOPES,
         );
         assert!(
@@ -149,14 +169,23 @@ int f(int a) {
             SCOPES,
         );
         assert!(
-            native.contains("the native back end does not emit landing pads yet; use the LLVM back end"),
+            native.contains(
+                "the native back end does not emit landing pads yet; use the LLVM back end"
+            ),
             "{native}"
         );
         let msvc = refused(
-            &["--target=x86_64-pc-windows-msvc", "-fexceptions", "--emit=llvm"],
+            &[
+                "--target=x86_64-pc-windows-msvc",
+                "-fexceptions",
+                "--emit=llvm",
+            ],
             SCOPES,
         );
-        assert!(msvc.contains("runs cleanups while an exception unwinds"), "{msvc}");
+        assert!(
+            msvc.contains("runs cleanups while an exception unwinds"),
+            "{msvc}"
+        );
         // An untyped call is no call lowering can guard.
         let apply = "void h(int *); void g(void);
 void *f(void *args) {
@@ -168,10 +197,13 @@ void *f(void *args) {
             untyped.contains("`__builtin_apply` in the scope of a cleanup under -fexceptions"),
             "{untyped}"
         );
-        _ = compiled(&[LINUX, "--emit=ir"], apply);
+        drop(compiled(&[LINUX, "--emit=ir"], apply));
         // A unit without a cleanup scope compiles on the native back end.
         let none = "void g(void); int f(void) { g(); return 1; }";
-        _ = compiled(&[LINUX, "-fexceptions", "--backend=native", "--emit=asm"], none);
+        drop(compiled(
+            &[LINUX, "-fexceptions", "--backend=native", "--emit=asm"],
+            none,
+        ));
     }
 
     #[test]
@@ -244,8 +276,8 @@ int main(void) {
 }
 "#;
 
-    const FORCED_OUTPUT: &str = "cleanup 10\ncleanup 0\ncleanup 11\ncleanup 1\ncleanup 12\n\
-                                 cleanup 2\nlast 42\njumped\n";
+    const FORCED_OUTPUT: &str =
+        "cleanup 10\ncleanup 0\ncleanup 11\ncleanup 1\ncleanup 12\ncleanup 2\nlast 42\njumped\n";
 
     /// The programs run on an x86-64 Linux host.
     fn host() -> bool {
@@ -372,8 +404,7 @@ int main(void) {
         for arm in [&["--llvm-opt=O0"][..], &["--opt=bcc", "--llvm-opt=O2"]] {
             let printed = run(&[arm, &["-fexceptions", "-lpthread"]].concat(), THREADS);
             assert_eq!(
-                printed,
-                "cleanup inner\ncleanup outer\nexit 7\ncleanup cancelled\ncancel 1\n",
+                printed, "cleanup inner\ncleanup outer\nexit 7\ncleanup cancelled\ncancel 1\n",
                 "{arm:?}"
             );
         }

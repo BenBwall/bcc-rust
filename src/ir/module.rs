@@ -74,7 +74,7 @@ impl<'ir> Module<'ir> {
             | InstData::Try { .. }
             | InstData::Resume { .. }
             | InstData::Unreachable => None,
-            | InstData::LandingPad => Some(Type::Ptr),
+            | InstData::LandingPad
             | InstData::DynAlloca { .. }
             | InstData::Apply { .. }
             | InstData::VaArgAggregate { .. }

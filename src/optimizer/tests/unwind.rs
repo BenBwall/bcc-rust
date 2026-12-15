@@ -311,15 +311,15 @@ fn many_landing_blocks_optimize_in_linear_time() {
     };
     let shape = |n: usize| {
         let mut text = String::from(
-            "function @may_unwind(i32) external\nfunction @cleanup(i32) external\n\n\
-             function @user(i32) external {\nblock0(v0: i32):\n    jump block1\n",
+            "function @may_unwind(i32) external\nfunction @cleanup(i32) external\n\nfunction \
+             @user(i32) external {\nblock0(v0: i32):\n    jump block1\n",
         );
         for index in 0..n {
             let block = 1 + 2 * index;
             writeln!(
                 text,
-                "block{block}:\n    call @may_unwind(v0)\n    try block{}, unwind block{}\n\
-                 block{}:\n    v{} = landing_pad\n    call @cleanup(v0)\n    resume v{}",
+                "block{block}:\n    call @may_unwind(v0)\n    try block{}, unwind \
+                 block{}\nblock{}:\n    v{} = landing_pad\n    call @cleanup(v0)\n    resume v{}",
                 block + 2,
                 block + 1,
                 block + 1,
