@@ -492,4 +492,88 @@ int main(void) {
             );
         }
     }
+
+    /// What the program reads in a constant mode's scope is the dynamic
+    /// environment: `fegetround` (C23 §7.6.5.2p3), `FLT_ROUNDS` (Clang's
+    /// `__builtin_flt_rounds`, which Clang 23 also reads the dynamic mode
+    /// with; GCC's constant 1) and the flags the bracketed operations
+    /// raise. `FENV_ACCESS` and `-frounding-math` change none of it, and
+    /// GCC's identity ignores the pragma: `1.0 / 3.0` is evaluated in the
+    /// dynamic mode there.
+    const READS: &str = r#"#include <float.h>
+int printf(const char *, ...);
+int fesetround(int);
+int fegetround(void);
+int feclearexcept(int);
+int fetestexcept(int);
+#ifdef ACCESS
+#pragma STDC FENV_ACCESS ON
+#endif
+__attribute__((noinline)) double third(void) {
+#pragma STDC FENV_ROUND FE_UPWARD
+  return 1.0 / 3.0;
+}
+__attribute__((noinline)) int rounds(void) {
+#pragma STDC FENV_ROUND FE_UPWARD
+  return FLT_ROUNDS;
+}
+int main(void) {
+  feclearexcept(0x3d);
+  double t = third();
+  printf("%a %x %d %d\n", t, fetestexcept(0x3d), fegetround(), rounds());
+  fesetround(0xc00);
+  feclearexcept(0x3d);
+  t = third();
+  printf("%a %x %d %d\n", t, fetestexcept(0x3d), fegetround(), rounds());
+  fesetround(0);
+  return 0;
+}
+"#;
+
+    #[test]
+    fn the_program_reads_the_dynamic_environment_in_a_constant_scope() {
+        if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            return;
+        }
+        for (identity, expected) in [
+            (
+                "--compiler-identity=clang",
+                "0x1.5555555555556p-2 20 0 1\n0x1.5555555555556p-2 20 3072 0\n",
+            ),
+            (
+                "--compiler-identity=gcc",
+                "0x1.5555555555555p-2 20 0 1\n0x1.5555555555555p-2 20 3072 1\n",
+            ),
+        ] {
+            for access in ["-DACCESS", "-frounding-math"] {
+                for (index, arm) in ARMS.iter().enumerate() {
+                    let path = std::env::temp_dir().join(format!(
+                        "fenv-round-reads-{}-{}-{access}-{index}",
+                        std::process::id(),
+                        &identity[20..],
+                    ));
+                    let mut arguments = vec![LINUX, "-w", identity, access];
+                    arguments.extend_from_slice(arm);
+                    let interpret = arm.contains(&"--interpret");
+                    if !interpret {
+                        arguments.extend(["-o", path.to_str().unwrap(), "-lm"]);
+                    }
+                    let output = bcc(&arguments, READS);
+                    assert!(
+                        output.status.success(),
+                        "{arguments:?}: {}",
+                        String::from_utf8_lossy(&output.stderr)
+                    );
+                    let printed = if interpret {
+                        output.stdout
+                    } else {
+                        let run = Command::new(&path).output().unwrap();
+                        std::fs::remove_file(&path).unwrap();
+                        run.stdout
+                    };
+                    assert_eq!(String::from_utf8(printed).unwrap(), expected, "{arguments:?}");
+                }
+            }
+        }
+    }
 }

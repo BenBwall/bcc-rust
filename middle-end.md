@@ -6026,6 +6026,32 @@ mode.
   other than to nearest (#pragma STDC FENV_ROUND); WebAssembly rounds to
   nearest only").
 
+**What the program reads.** In a constant mode's scope the program still
+sees the dynamic environment. `fegetround` returns "the current dynamic
+rounding direction" (C23 §7.6.5.2p3, p. 218; PDF p. 231), and is no
+function of Table 7.1. `FLT_ROUNDS` "characterizes" the rounding of
+addition and "reflects any execution-time change of rounding mode through
+the function `fesetround`" (C23 §5.2.5.3.3p23, p. 25; PDF p. 38), which
+leaves open whether a constant mode shows; Clang 23 reads the dynamic
+mode (`llvm.get.rounding`, under `-ffp-model=strict` as without), and so
+does bcc under the Clang identities, where `FLT_ROUNDS` is
+`__builtin_flt_rounds()`; GCC's `FLT_ROUNDS` is the constant 1 and its
+identity ignores the pragma. The flags the bracketed operations raise are
+the program's, as any operation's. `FENV_ACCESS` and `-frounding-math`
+change none of this: they decide whether an inexact constant expression
+is evaluated at execution time, which in a constant mode other than to
+nearest it is anyway; with either, `FE_DYNAMIC` evaluates in the dynamic
+mode, and without them in the default one (C23 §7.6.2p3), as the unit's
+other operations. A unit with a constant mode is observable as a whole,
+so its flags are kept even where `FENV_ACCESS` is off. Under the Clang
+identity, `1.0 / 3.0` upward reads `0x1.5555555555556p-2`, "inexact",
+`fegetround () == 0` and `FLT_ROUNDS == 1` after `fesetround
+(FE_TONEAREST)`, and `0x1.5555555555556p-2`, "inexact", `0xc00` and 0
+after `fesetround (FE_TOWARDZERO)`; Clang's own code gives
+`0x1.5555555555555p-2` with the same reads at `-O0` (its operation in the
+dynamic mode), and at `-O2 -frounding-math` the upward quotient folded,
+raising nothing.
+
 **Tests.** `tests/integration/fenv_round.rs` pins Clang's diagnostics and
 GCC's warning, the brackets and Clang's call set (with `-fno-math-errno`
 and `-fno-builtin`), the constants folded in the mode (static
@@ -6033,7 +6059,8 @@ initializers, their implicit conversions, floating constants, an array
 bound), the refusals, and a program run on all seven arms: each direction,
 `FE_DYNAMIC` nested in a constant scope, `fegetround` and `FLT_ROUNDS`
 inside one (the dynamic mode), `rint`, `long double`, a `break` out of a
-scope and the dynamic mode restored. `ir/tests/rounding.rs` covers the
+scope and the dynamic mode restored; and the reads above under both
+identities, with `FENV_ACCESS` and with `-frounding-math`. `ir/tests/rounding.rs` covers the
 instruction's text, verifier and LLVM form. `scripts/rounding_differential.py
 --access round` generates programs whose cases each start with a pragma of
 a random direction, under `FENV_ACCESS`, and compares bcc's arms with an
