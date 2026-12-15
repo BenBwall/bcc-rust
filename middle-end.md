@@ -6700,7 +6700,14 @@ runs the forced unwinding on thirteen compiled arms (eight native) and
 in the interpreter, glibc's thread cleanup handlers
 under `pthread_exit` and `pthread_cancel` on the native arm, and a C++
 `throw` from a `g++` unit through native C frames to its `catch`, each C
-frame's cleanup running on the way.
+frame's cleanup running on the way; a load outside every cleanup's scope
+that `--opt=bcc` lays out between two guarded calls, faulting into a
+signal handler that unwinds, runs the cleanup once, as under GCC and Clang,
+on eight native arms under both identities; and 43 shapes in a cleanup's
+scope compile or are refused as GCC 14 gives them an exception edge or
+not (a division by -1 and a floating-to-integer conversion stay refused).
+Every call-site record of the fixtures, in five option sets, covers its
+call alone (`every_call_site_record_covers_one_call_alone`).
 
 The direct objects' `.eh_frame`, `.gcc_except_table`,
 `.data.DW.ref.__gcc_personality_v0` and `.text`, and their relocations,
