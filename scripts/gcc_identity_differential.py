@@ -65,6 +65,22 @@ adds each LLVM level with and without `--opt=bcc`, and `--wasm` the
 WebAssembly back end under Node. Where the interpreter refuses a program
 by name, LLVM at O0 is the reference and the refusal is counted.
 
+With `--shapes r3` it composes the features the earlier rounds and the
+feature generators test alone (`ComposeGenerator`): floating code in
+`FENV_ACCESS` blocks and `FENV_ROUND` scopes with `fesetround` and the
+flags, cleanup scopes under `-fexceptions` unwound by
+`_Unwind_ForcedUnwind` to a guard, calls in tail position (`musttail`
+under Clang), object sizes of allocations, `alloc_size` results, VLAs and
+members, atomic scalars, packed members and complex values, and the
+second round's sections, nested inside one another through cleanup
+scopes, rounding scopes, `static inline` functions, loops with named
+`break` and `continue`, and tail calls. The rounded results and flags (the
+`fenv` line) and the object sizes (`objsize` lines, checked against the
+bytes left) are compared among bcc's arms under one identity only; the
+GCC identity, which ignores `FENV_ACCESS` as GCC does, gets
+`-frounding-math`. The native back end refuses a program with landing
+pads by name; such refusals are counted.
+
 Linux x86-64 only: the programs run on the host.
 """
 
@@ -101,6 +117,8 @@ IDENTITIES = {"gcc": ["--compiler-identity=gcc"], "clang": []}
 GCC13_LACKS = {"hardbool", "c2y"}
 GCC14_LACKS = {"c2y"}
 CLANG_IDENTITY_LACKS = {"hardbool", "floatn"}
+# Compile errors that refuse a program by name: counted, not findings.
+REFUSALS = ("does not support", "does not emit landing pads")
 # Output that means the compiler itself failed, whatever the status.
 CRASH_MARKERS = ("panicked", "internal error", "RUST_BACKTRACE", "verifier", "LLVM ERROR",
                  "Assertion", "Stack dump", "stack overflow")
@@ -131,27 +149,40 @@ class Program:
         self.round = 1
 
     def bcc_options(self):
-        if self.round == 2:
+        if self.round >= 2:
             return self.options
         std = ["-std=gnu2y"] if self.features & {"c2y", "fixed-enum"} else []
         return std + self.options
 
+    def identity_options(self, identity):
+        """bcc's options under `identity`: the GCC identity ignores `FENV_ACCESS`,
+        as GCC does, so a third-round program that changes the mode makes the
+        environment accessible with `-frounding-math` there."""
+        extra = ["-frounding-math"] if self.round == 3 and identity == "gcc" \
+            and "fenv" in self.features else []
+        return self.bcc_options() + extra
+
     def gcc_options(self):
-        if self.round == 2:
+        if self.round >= 2:
             return [o.replace("gnu23", "gnu2x") for o in self.options]
         std = ["-std=gnu2x"] if "fixed-enum" in self.features else []
         return std + self.options
 
     def identities(self):
+        if self.round == 3:
+            return ["clang", "gcc"]
         lacks = R2_CLANG_IDENTITY_LACKS if self.round == 2 else CLANG_IDENTITY_LACKS
         # The default identity first: it is what users get.
         return [i for i in ("clang", "gcc") if i == "gcc" or not self.features & lacks]
 
     def external_compilers(self, gcc14, clang):
         """(name, kind) of the reference compilers that have every feature used."""
-        lacks = {"gcc13": R2_GCC13_LACKS if self.round == 2 else GCC13_LACKS,
-                 "gcc14": R2_GCC14_LACKS if self.round == 2 else GCC14_LACKS,
-                 "clang": R2_CLANG_LACKS if self.round == 2 else CLANG_IDENTITY_LACKS}
+        if self.round == 3:
+            lacks = {"gcc13": R3_GCC13_LACKS, "gcc14": R3_GCC14_LACKS, "clang": R3_CLANG_LACKS}
+        else:
+            lacks = {"gcc13": R2_GCC13_LACKS if self.round == 2 else GCC13_LACKS,
+                     "gcc14": R2_GCC14_LACKS if self.round == 2 else GCC14_LACKS,
+                     "clang": R2_CLANG_LACKS if self.round == 2 else CLANG_IDENTITY_LACKS}
         names = ["gcc13"] + (["gcc14"] if gcc14 else []) + (["clang"] if clang else [])
         return [n for n in names if not self.features & lacks[n]]
 
@@ -2424,11 +2455,730 @@ class ShapeGenerator(Generator):
         self.functions.append("\n".join(lines))
         self.calls.append(f"{name} ({self.r.randint(0, 30)});")
 
+# ===================================================================== round 3
+# The third round composes what the earlier rounds and the feature
+# generators test one at a time: dynamic and constant rounding modes,
+# cleanups unwound by `_Unwind_ForcedUnwind`, calls in tail position,
+# object sizes, atomics and the second round's shapes. A program is a few
+# blocks; each block is a tree whose leaves are fragments and whose inner
+# nodes wrap the statements below them: a cleanup scope, a `FENV_ROUND` or
+# `FENV_ACCESS` block, a cleanup that restores the dynamic mode, a
+# `static inline` function, a loop left by a named `break` or `continue`, a
+# function reached by a tail call, and a guard that a forced unwind may
+# return to.
+#
+# Three hashes keep the comparisons apart. `h` (the `checksum` line) holds
+# only what every compiler computes alike; `hr` (the `fenv` line) the
+# results computed in a mode other than the default and the flags, which
+# only bcc's arms under one identity must agree on (Clang does not switch
+# modes for `FENV_ROUND`, GCC ignores `FENV_ACCESS` and the GCC identity
+# ignores `FENV_ROUND`); and each `objsize` line an object size beside the
+# bytes really left, which the runner checks against the contract and
+# compares among bcc's arms.
+#
+# Code that runs while the dynamic mode may be another than to nearest, or
+# in a constant mode's scope, computes no floating value outside the `fenv`
+# fragments, so no fold an arm makes or skips can change `h`.
+
+PRELUDE3_EXTRA = r"""
+static unsigned long long hr = 7;
+static void mixr (unsigned long long v) { hr = (hr ^ v) * 1099511628211ULL; }
+static void mixrf (float x) { unsigned u; memcpy (&u, &x, sizeof u); mixr (u); }
+static void mixrd (double x) { unsigned long long u; memcpy (&u, &x, sizeof u); mixr (u); }
+static void mixrld (long double x) { unsigned long long u = 0; unsigned short e = 0; memcpy (&u, &x, 8); memcpy (&e, (char *) &x + 8, 2); mixr (u); mixr (e); }
+static void cl_log (int *p) { mix (0xc1000000u ^ (unsigned) *p); }
+struct CP { int x; short y; };
+static void cl_pair (struct CP *p) { mix (0xc2000000u ^ (unsigned) (p->x * 3 + p->y)); }
+static void cl_free (char **p) { mix (0xc3000000u ^ (unsigned) (*p != 0)); free (*p); }
+"""
+
+# The C library's floating environment, declared rather than included: in a
+# unit that includes glibc's <fenv.h> the directions are numbers, which
+# `#pragma STDC FENV_ROUND` does not take. The values are glibc's x86-64.
+FENV_DECLS = r"""
+int fesetround (int);
+int fegetround (void);
+int feclearexcept (int);
+int fetestexcept (int);
+double sqrt (double);
+double rint (double);
+double nearbyint (double);
+double fma (double, double, double);
+float sqrtf (float);
+float rintf (float);
+enum { M_NEAREST = 0, M_DOWN = 0x400, M_UP = 0x800, M_ZERO = 0xc00, M_ALL = 0x3d };
+static void cl_round (int *p)
+{
+#pragma STDC FENV_ACCESS ON
+  mix (0xc4000000u ^ (unsigned) (fegetround () == *p));
+  fesetround (*p);
+}
+"""
+
+UNWIND_DECLS = r"""
+struct catcher { jmp_buf env; int armed; struct catcher *prev; };
+static struct catcher *ctop;
+static void cl_barrier (int *p) { mix (0xba000000u ^ (unsigned) *p); ctop->armed = 1; }
+static _Unwind_Reason_Code ustop (int version, _Unwind_Action actions,
+                                  _Unwind_Exception_Class cls, struct _Unwind_Exception *e,
+                                  struct _Unwind_Context *context, void *arg)
+{
+  (void) version; (void) cls; (void) e; (void) context; (void) arg;
+  if (actions & _UA_END_OF_STACK)
+    {
+      printf ("end of stack\n");
+      exit (2);
+    }
+  if (ctop && ctop->armed)
+    longjmp (ctop->env, 1);
+  return _URC_NO_REASON;
+}
+static unsigned unwinds;
+NOINLINE static void thrower (int tag)
+{
+  struct _Unwind_Exception *e = malloc (sizeof *e);
+  unwinds++;
+  memset (e, 0, sizeof *e);
+  mix (0x7e000000u ^ (unsigned) tag);
+  _Unwind_ForcedUnwind (e, ustop, 0);
+  printf ("forced unwind returned\n");
+  exit (3);
+}
+"""
+
+ROUND_DIRECTIONS3 = ("FE_UPWARD", "FE_DOWNWARD", "FE_TOWARDZERO", "FE_TONEAREST", "FE_DYNAMIC")
+DYNAMIC_MODES = ("M_UP", "M_DOWN", "M_ZERO", "M_NEAREST")
+# The second round's sections a composed program may call. In code that
+# runs in another mode only those that compute no floating value.
+R3_SECTIONS = ["aggregate", "union", "bitfield", "initializer", "complex", "wideint", "vector",
+               "atomic", "setjmp", "goto_switch", "recursion", "misc", "memory", "loops",
+               "conversion"]
+R3_MODE_SAFE_SECTIONS = ["bitfield", "wideint", "goto_switch", "loops", "setjmp"]
+R3_GCC13_LACKS = {"bitint", "c23", "c2y"}
+R3_GCC14_LACKS = {"c2y"}
+R3_CLANG_LACKS = set()
+# Prefixes of output lines that only bcc's arms under one identity compare.
+R3_PRIVATE = ("objsize ", "fenv ")
+
+
+class Context:
+    """Where a fragment stands: what encloses it decides what it may do."""
+
+    def __init__(self, **values):
+        self.depth = 0
+        self.guard = False        # inside a guard a forced unwind returns to
+        self.loops = []           # labels of enclosing loops (named under C2y)
+        self.named = False        # those labels may be named in break/continue
+        self.mode_safe = False    # the mode may be other than to nearest
+        self.round = None         # the enclosing FENV_ROUND direction
+        self.access = False       # FENV_ACCESS is on
+        self.setjmp_ok = True     # a guard (setjmp) may stand here
+        self.__dict__.update(values)
+
+    def but(self, **changes):
+        copy = Context(**self.__dict__)
+        copy.__dict__.update(changes)
+        copy.depth = self.depth + 1
+        return copy
+
+
+class ComposeGenerator(ShapeGenerator):
+    """The third round's composed programs."""
+
+    LEAVES = ["fenv", "objsize", "atomic", "tail", "section", "throw", "jump"]
+    LEAF_WEIGHTS = [5, 3, 3, 3, 3, 4, 2]
+    WRAPPERS = ["cleanup", "round", "access", "restore", "inline", "loop", "tail", "guard"]
+    WRAPPER_WEIGHTS = [4, 3, 2, 2, 3, 2, 2, 3]
+
+    def __init__(self, seed, only=None):
+        super().__init__(seed)
+        self.r = random.Random(seed * 104729 + 3)
+        self.only = only
+        self.exceptions = self.r.random() < 0.55
+        self.options = self.r.choices(
+            [[], ["-fstack-protector-strong"], ["-fPIC"], ["-fno-optimize-sibling-calls"],
+             ["-fwrapv"], ["-g"]],
+            [10, 2, 1, 2, 1, 1])[0]
+        self.objsize_id = 0
+        self.throws = 0
+        self.guards = 0
+        self.fenv_used = False
+        self.unwind_used = False
+
+    # ------------------------------------------------------------ program
+    def program(self):
+        self.include("setjmp.h")
+        blocks = []
+        for _ in range(self.r.randint(2, 4)):
+            ctx = Context(named=self.r.random() < 0.5)
+            lines = self.body(ctx, self.r.randint(1, 3))
+            name = self.name("blk")
+            self.functions.append("\n".join([f"NOINLINE static void {name} (void)", "{"]
+                                             + ["  " + l for l in lines] + ["}"]))
+            blocks.append(f"{name} ();")
+        if self.unwind_used:
+            self.include("unwind.h")
+            self.need("unwind")
+        if self.exceptions:
+            self.need("exceptions")
+        heads = [f"#include <{h}>" for h in self.includes] + [PRELUDE2, PRELUDE3_EXTRA]
+        if self.fenv_used:
+            self.need("fenv")
+            heads.append(FENV_DECLS)
+        if self.unwind_used:
+            heads.append("void exit (int);")
+            heads.append(UNWIND_DECLS)
+        body = heads + self.globals + self.functions
+        body.append("int main (void)\n{")
+        body += ["  " + c for c in self.calls + blocks]
+        body.append('  printf ("checksum %llx\\n", h);')
+        body.append('  printf ("fenv %llx\\n", hr);')
+        if self.unwind_used:
+            body.append('  printf ("unwinds %u\\n", unwinds);')
+        body.append("  return (int) (h % 97);\n}")
+        options = list(self.options)
+        if "c2y" in self.features:
+            options.append("-std=gnu2y")
+        elif "c23" in self.features:
+            options.append("-std=gnu23")
+        if self.exceptions:
+            options.append("-fexceptions")
+        if self.fenv_used:
+            options.append("-lm")
+        program = Program(self.seed, "\n".join(body) + "\n", self.features, options)
+        program.round = 3
+        return program
+
+    # ------------------------------------------------------------- the tree
+    def body(self, ctx, count):
+        lines = []
+        for _ in range(count):
+            lines += self.node(ctx)
+        return lines
+
+    def node(self, ctx):
+        if ctx.depth >= 4 or self.r.random() < 0.35 + 0.12 * ctx.depth:
+            return self.leaf(ctx)
+        names, weights = [], []
+        for name, weight in zip(self.WRAPPERS, self.WRAPPER_WEIGHTS):
+            if name == "guard" and not (self.exceptions and ctx.setjmp_ok):
+                continue
+            names.append(name)
+            weights.append(weight)
+        wrapper = self.r.choices(names, weights)[0]
+        return getattr(self, "wrap_" + wrapper)(ctx)
+
+    def leaf(self, ctx):
+        names, weights = [], []
+        for name, weight in zip(self.LEAVES, self.LEAF_WEIGHTS):
+            if name == "throw" and not ctx.guard:
+                continue
+            if name == "jump" and not ctx.loops:
+                continue
+            names.append(name)
+            weights.append(weight)
+        return getattr(self, "leaf_" + self.r.choices(names, weights)[0])(ctx)
+
+    def condition(self):
+        """A run-time condition on the volatile inputs, and its value."""
+        words = self.input_words()
+        i = self.r.randrange(len(words))
+        bit = self.r.randrange(64)
+        return f"((vin[{i}] >> {bit}) & 1)", (words[i] >> bit) & 1
+
+    # ------------------------------------------------------------ wrappers
+    def wrap_cleanup(self, ctx):
+        self.need("cleanup")
+        tag = self.r.randint(1, 999)
+        kind = self.r.choice(["int", "int", "pair", "free"])
+        if kind == "int":
+            decl = f"int cv{self.counter} __attribute__ ((cleanup (cl_log))) = {tag};"
+        elif kind == "pair":
+            decl = (f"struct CP cv{self.counter} __attribute__ ((cleanup (cl_pair))) = "
+                    f"{{ {tag}, {self.r.randint(0, 99)} }};")
+        else:
+            decl = (f"char *cv{self.counter} __attribute__ ((cleanup (cl_free))) = "
+                    f"malloc ({self.r.randint(1, 64)});")
+        self.counter += 1
+        inner = self.body(ctx.but(), self.r.randint(1, 2))
+        return ["{", "  " + decl] + ["  " + l for l in inner] + ["}"]
+
+    def wrap_round(self, ctx):
+        self.need("fenv-round")
+        self.fenv_used = True
+        direction = self.r.choice(ROUND_DIRECTIONS3)
+        inner = self.body(ctx.but(mode_safe=True, round=direction), self.r.randint(1, 2))
+        return ["{", f"#pragma STDC FENV_ROUND {direction}"] + ["  " + l for l in inner] + ["}"]
+
+    def wrap_access(self, ctx):
+        self.need("fenv-access")
+        self.fenv_used = True
+        state = self.r.choice(["ON", "ON", "OFF"])
+        pragmas = [f"#pragma STDC FENV_ACCESS {state}"]
+        round_ = ctx.round
+        if self.r.random() < 0.3:
+            round_ = self.r.choice(ROUND_DIRECTIONS3)
+            pragmas.append(f"#pragma STDC FENV_ROUND {round_}")
+            self.need("fenv-round")
+        inner = self.body(ctx.but(access=state == "ON", round=round_,
+                                  mode_safe=ctx.mode_safe or round_ is not None),
+                          self.r.randint(1, 2))
+        return ["{"] + pragmas + ["  " + l for l in inner] + ["}"]
+
+    def wrap_restore(self, ctx):
+        """A cleanup that gives the dynamic mode back, around code run in another."""
+        self.need("cleanup", "fenv-restore")
+        self.fenv_used = True
+        mode = self.r.choice(DYNAMIC_MODES)
+        name = f"rm{self.counter}"
+        self.counter += 1
+        inner = self.body(ctx.but(mode_safe=True), self.r.randint(1, 2))
+        return ["{", "#pragma STDC FENV_ACCESS ON",
+                f"  int {name} __attribute__ ((cleanup (cl_round))) = fegetround ();",
+                f"  fesetround ({mode});"] + ["  " + l for l in inner] + ["}"]
+
+    def wrap_inline(self, ctx):
+        """The statements in a `static inline` function, called (maybe in a cleanup scope)."""
+        self.need("inline")
+        name = self.name("in")
+        attribute = self.r.choice(["static inline", "static inline",
+                                   "static inline __attribute__ ((always_inline))", "static"])
+        inner_ctx = ctx.but(loops=[], setjmp_ok="always_inline" not in attribute
+                            and ctx.setjmp_ok, access=False, round=None)
+        pragmas = []
+        if ctx.access and self.r.random() < 0.7:
+            pragmas.append("#pragma STDC FENV_ACCESS ON")
+            inner_ctx.access = True
+        if self.r.random() < 0.25:
+            direction = self.r.choice(ROUND_DIRECTIONS3)
+            pragmas.append(f"#pragma STDC FENV_ROUND {direction}")
+            inner_ctx.round = direction
+            inner_ctx.mode_safe = True
+            self.need("fenv-round")
+            self.fenv_used = True
+        inner = self.body(inner_ctx, self.r.randint(1, 2))
+        self.functions.append("\n".join([f"{attribute} void {name} (int k)", "{"] + pragmas
+                                        + ["  (void) k;"] + ["  " + l for l in inner] + ["}"]))
+        call = f"{name} ({self.r.randint(0, 9)});"
+        if self.r.random() < 0.5:
+            # A call a cleanup scope guards under -fexceptions.
+            self.need("cleanup")
+            tag = self.r.randint(1, 999)
+            return ["{", f"  int gc{self.counter} __attribute__ ((cleanup (cl_log))) = {tag};",
+                    "  " + call, "}"]
+        return [call]
+
+    def wrap_loop(self, ctx):
+        label = f"L{self.counter}"
+        self.counter += 1
+        named = ctx.named and self.r.random() < 0.8
+        if named:
+            self.need("c2y")
+        bound = self.r.randint(1, 4)
+        inner = self.body(ctx.but(loops=ctx.loops + [(label, named)]), self.r.randint(1, 2))
+        head = f"{label}: " if named else ""
+        cond, _ = self.condition()
+        lines = [f"{head}for (int i{label} = 0; i{label} < {bound}; i{label}++)", "  {",
+                 f"    mix ((unsigned) i{label});"]
+        lines += ["    " + l for l in inner]
+        lines += [f"    if ({cond} && i{label} == {bound - 1}) break;", "  }"]
+        return lines
+
+    def wrap_tail(self, ctx):
+        """The statements in a function that a caller reaches by a tail call."""
+        self.need("tail")
+        callee, caller = self.name("tf"), self.name("tc")
+        kind = self.r.choice(["int", "struct", "big", "variadic"])
+        inner = self.body(ctx.but(loops=[], access=False, round=None), self.r.randint(1, 2))
+        musttail = kind != "variadic" and self.r.random() < 0.6
+        prefix = "#ifdef __clang__\n  [[clang::musttail]]\n#endif\n  " if musttail else "  "
+        if musttail:
+            self.need("musttail")
+        caller_pragma = []
+        if self.r.random() < 0.25:
+            caller_pragma = [f"#pragma STDC FENV_ROUND {self.r.choice(ROUND_DIRECTIONS3)}"]
+            self.need("fenv-round")
+            self.fenv_used = True
+        if kind == "int":
+            self.functions.append("\n".join(
+                [f"NOINLINE static unsigned {callee} (unsigned a, long long b, double d)", "{",
+                 "  mixd (d);"] + ["  " + l for l in inner] + ["  return a * 3u + (unsigned) b;", "}"]))
+            self.functions.append("\n".join(
+                [f"NOINLINE static unsigned {caller} (unsigned a, long long b, double d)", "{"]
+                + caller_pragma
+                + [f"{prefix}return {callee} (a + 1u, b - 2, d * 0.5);", "}"]))
+            return [f"mix ({caller} ({self.r.randint(0, 99)}u, {self.r.randint(-50, 50)}, "
+                    f"{self.r.randint(-8, 8)}.25));"]
+        if kind in ("struct", "big"):
+            record = self.name("TR")
+            members = "int a; short b; char c;" if kind == "struct" else \
+                "long long a; long long b; int c; double d;"
+            self.add_global(f"struct {record} {{ {members} }};")
+            self.functions.append("\n".join(
+                [f"NOINLINE static struct {record} {callee} (struct {record} s, int k)", "{"]
+                + ["  " + l for l in inner]
+                + ["  s.a += k; s.c = (__typeof__ (s.c)) (s.c ^ k);", "  return s;", "}"]))
+            forward = self.r.choice(["direct", "paren", "pointer"])
+            call = {"direct": f"{callee} (s, k + 1)", "paren": f"({callee} (s, k + 1))",
+                    "pointer": f"fp (s, k + 1)"}[forward]
+            pointer = [f"  struct {record} (*volatile fp) (struct {record}, int) = {callee};"] \
+                if forward == "pointer" else []
+            if forward == "pointer":
+                prefix = "  "
+            self.functions.append("\n".join(
+                [f"NOINLINE static struct {record} {caller} (struct {record} s, int k)", "{"]
+                + caller_pragma + pointer + [f"{prefix}return {call};", "}"]))
+            init = "{ 3, 4, 5 }" if kind == "struct" else "{ 3, 4, 5, 1.5 }"
+            return ["{", f"  struct {record} s = {init};",
+                    f"  struct {record} t = {caller} (s, {self.r.randint(0, 9)});",
+                    "  mix ((unsigned long long) t.a); mix ((unsigned long long) t.b); "
+                    "mix ((unsigned long long) t.c);", "}"]
+        self.functions.append("\n".join(
+            [f"NOINLINE static unsigned {callee} (int n, ...)", "{",
+             "  __builtin_va_list ap;", "  unsigned t = 0;", "  __builtin_va_start (ap, n);",
+             "  for (int i = 0; i < n; i++) t = t * 31u + (unsigned) __builtin_va_arg (ap, int);",
+             "  __builtin_va_end (ap);"] + ["  " + l for l in inner] + ["  return t;", "}"]))
+        self.functions.append("\n".join(
+            [f"NOINLINE static unsigned {caller} (int a)", "{"] + caller_pragma
+            + [f"  return {callee} (4, a, a + 1, 7, a * 2);", "}"]))
+        return [f"mix ({caller} ({self.r.randint(0, 99)}));"]
+
+    def wrap_guard(self, ctx):
+        """A guard a forced unwind returns to by `longjmp`: the statements run in
+        a function whose cleanup arms it."""
+        self.need("guard", "cleanup")
+        self.unwind_used = True
+        self.guards += 1
+        name = self.name("gb")
+        inner = self.body(ctx.but(guard=True, loops=[], access=False, round=None),
+                          self.r.randint(1, 3))
+        self.functions.append("\n".join(
+            [f"NOINLINE static void {name} (void)", "{",
+             f"  int b __attribute__ ((cleanup (cl_barrier))) = {self.guards};"]
+            + ["  " + l for l in inner] + ["}"]))
+        catcher = f"c{name}"
+        return ["{", f"  static struct catcher {catcher};",
+                f"  {catcher}.prev = ctop; {catcher}.armed = 0; ctop = &{catcher};",
+                f"  if (setjmp ({catcher}.env) == 0)", f"    {name} ();", "  else",
+                f"    mix (0x1a000000u + {self.guards});",
+                f"  ctop = {catcher}.prev;", "}"]
+
+    # -------------------------------------------------------------- leaves
+    def leaf_jump(self, ctx):
+        label, named = self.r.choice(ctx.loops)
+        cond, _ = self.condition()
+        what = self.r.choice(["break", "continue"])
+        if named:
+            return [f"if ({cond}) {what} {label};"]
+        if (label, named) != ctx.loops[-1]:
+            return []
+        return [f"if ({cond}) {what};"]
+
+    def leaf_section(self, ctx):
+        names = R3_MODE_SAFE_SECTIONS if ctx.mode_safe else R3_SECTIONS
+        if not ctx.setjmp_ok:
+            names = [n for n in names if n != "setjmp"]
+        if self.only:
+            names = [n for n in names if n in self.only] or names
+        before = len(self.calls)
+        getattr(self, self.r.choice(names) + "_section")()
+        calls = self.calls[before:]
+        del self.calls[before:]
+        return calls
+
+    def leaf_throw(self, ctx):
+        """A chain of functions with cleanups, ending in a call that may unwind."""
+        self.need("throw")
+        self.throws += 1
+        depth = self.r.randint(0, 3)
+        cond, _ = self.condition()
+        tag = self.throws
+        callee = None
+        for level in range(depth, -1, -1):
+            name = self.name("uw")
+            attribute = self.r.choice(["NOINLINE static", "static", "static inline",
+                                       "static inline __attribute__ ((always_inline))"])
+            variadic = self.r.random() < 0.2 and "always_inline" not in attribute
+            params = "int a, struct CP p" + (", ..." if variadic else "")
+            lines = [f"{attribute} int {name} ({params})", "{"]
+            if self.r.random() < 0.3:
+                lines.append(f"#pragma STDC FENV_ROUND {self.r.choice(ROUND_DIRECTIONS3)}")
+                self.need("fenv-round")
+                self.fenv_used = True
+            if variadic:
+                lines += ["  __builtin_va_list ap;", "  __builtin_va_start (ap, p);",
+                          "  a += __builtin_va_arg (ap, int);", "  __builtin_va_end (ap);"]
+            lines.append(f"  int u __attribute__ ((cleanup (cl_log))) = a + {level * 1000};")
+            if self.r.random() < 0.4:
+                lines.append("  struct CP q __attribute__ ((cleanup (cl_pair))) = p;")
+            if self.r.random() < 0.3:
+                lines.append("  char *m __attribute__ ((cleanup (cl_free))) = malloc (16);")
+            if self.r.random() < 0.3:
+                lines += ["  char vla[(a & 7) + 1];", "  vla[0] = (char) a;", "  mix ((unsigned) vla[0]);"]
+            if callee is None:
+                call = f"if ({cond}) thrower ({tag});"
+            else:
+                extra = ", 5" if callee[1] else ""
+                call = f"a += {callee[0]} (a + 1, p{extra});"
+            if self.r.random() < 0.4:
+                lines += ["  for (int i = 0; i < 2; i++)", "    {",
+                          f"      int w __attribute__ ((cleanup (cl_log))) = i + {level * 10};",
+                          "      if (i == 0) continue;", f"      {call}", "    }"]
+            else:
+                lines.append("  " + call)
+            lines += ["  mix ((unsigned) a);", "  return a;", "}"]
+            self.functions.append("\n".join(lines))
+            callee = (name, variadic)
+        extra = ", 5" if callee[1] else ""
+        return [f"mix ((unsigned) {callee[0]} ({self.r.randint(0, 50)}, "
+                f"(struct CP) {{ {self.r.randint(0, 9)}, {self.r.randint(0, 9)} }}{extra}));"]
+
+    def leaf_tail(self, ctx):
+        return self.wrap_tail(ctx.but(depth=9))
+
+    def leaf_atomic(self, ctx):
+        self.need("atomic", "r3-atomic")
+        self.include("stdatomic.h")
+        kind = self.r.choice(["scalar", "packed", "complex", "packed"])
+        lines = ["{"]
+        if kind == "scalar":
+            t = self.r.choice(["unsigned", "unsigned long long", "unsigned char", "unsigned short"])
+            lines.append(f"  static _Atomic {t} ax = {self.r.randint(0, 200)};")
+            lines.append(f"  static {t} ap = {self.r.randint(0, 200)};")
+            target, plain = "ax", "ap"
+        elif kind == "packed":
+            record = self.name("PK")
+            t = self.r.choice(["unsigned", "unsigned long long", "unsigned short"])
+            self.add_global(f"struct __attribute__ ((packed)) {record} {{ char c; _Atomic {t} a; "
+                            f"char d; _Atomic (float _Complex) z; char e; {t} p; }};")
+            lines.append(f"  static struct {record} pk = {{ 1, {self.r.randint(0, 200)}, 2 }};")
+            target, plain = "pk.a", "pk.p"
+            self.need("packed-atomic")
+        else:
+            lines.append("  static _Atomic (double _Complex) az;")
+            lines.append(f"  az = __builtin_complex ({self.r.randint(-4, 4)}.5, "
+                         f"{self.r.randint(-4, 4)}.25);")
+            for _ in range(self.r.randint(2, 4)):
+                lines.append("  " + self.r.choice(["az += 1.0;", "az -= __builtin_complex (0.5, 0.25);",
+                                                   "az *= 2.0;", "az = az * __builtin_complex (0.0, 1.0);",
+                                                   "az++;"]))
+            lines += ["  { double _Complex v = az; mixd (__real__ v); mixd (__imag__ v); }", "}"]
+            self.need("complex")
+            return lines
+        for _ in range(self.r.randint(3, 7)):
+            k = self.r.randint(1, 15)
+            lines.append("  " + self.r.choice([
+                f"{target} += {k};", f"{target} -= {k};", f"{target}++;", f"--{target};",
+                f"{target} |= {k};", f"{target} &= {k + 200};", f"{target} ^= {k};",
+                f"{target} *= {k % 3 + 1};",
+                f"mix ((unsigned long long) atomic_fetch_add (&{target}, {k}));",
+                f"mix ((unsigned long long) atomic_fetch_xor_explicit (&{target}, {k}, memory_order_relaxed));",
+                f"mix ((unsigned long long) atomic_fetch_and (&{target}, {k + 100}));",
+                f"mix ((unsigned long long) atomic_fetch_or_explicit (&{target}, {k}, memory_order_seq_cst));",
+                f"mix ((unsigned long long) atomic_fetch_sub_explicit (&{target}, {k}, memory_order_acq_rel));",
+                f"mix ((unsigned long long) __atomic_fetch_or (&{plain}, {k}, __ATOMIC_SEQ_CST));",
+                f"mix ((unsigned long long) __atomic_sub_fetch (&{plain}, {k}, __ATOMIC_ACQ_REL));",
+                f"mix ((unsigned long long) __atomic_exchange_n (&{plain}, {k}, __ATOMIC_RELAXED));",
+                f"mix ((unsigned long long) atomic_exchange (&{target}, {k}));",
+            ]))
+            lines.append(f"  mix ((unsigned long long) {target});")
+        if kind == "packed" and self.r.random() < 0.5:
+            self.need("complex")
+            # A 16-byte one would crash GCC's code: libatomic's cmpxchg16b
+            # needs the alignment the packed member lacks.
+            lines += ["  pk.z = __builtin_complex (1.5f, -2.0f);", "  pk.z += 0.25f;", "  pk.z *= 2.0f;",
+                      "  { float _Complex v = pk.z; mixf (__real__ v); mixf (__imag__ v); }"]
+        lines.append(f"  mix ((unsigned long long) {plain});")
+        lines.append("}")
+        return lines
+
+    def leaf_objsize(self, ctx):
+        """Object sizes of an allocation, an `alloc_size` result, a VLA or a member,
+        each printed beside the bytes really left in the object and subobject."""
+        self.need("objsize")
+        self.objsize_id += 1
+        oid = self.objsize_id
+        words = self.input_words()
+        i = self.r.randrange(len(words))
+        n = words[i] % 61 + 8
+        offset = self.r.randint(0, n - 1)
+        kind = self.r.choice(["malloc", "alloc_size", "alloc_size2", "vla", "member", "constant"])
+        lines = ["{", f"  size_t n = (size_t) (vin[{i}] % 61) + 8;"]
+        cleanup = self.r.random() < 0.4
+        if cleanup:
+            self.need("cleanup")
+        holder = "__attribute__ ((cleanup (cl_free))) " if cleanup else ""
+        whole, sub = n, n
+        if kind == "malloc":
+            lines.append(f"  char *{holder}base = malloc (n);")
+            ptr = f"base + {offset}"
+        elif kind in ("alloc_size", "alloc_size2"):
+            if kind == "alloc_size":
+                self.add_global("NOINLINE static void *osalloc (size_t n) __attribute__ ((alloc_size (1)));\n"
+                                "NOINLINE static void *osalloc (size_t n) { return malloc (n); }")
+                lines.append(f"  char *{holder}base = osalloc (n);")
+            else:
+                self.add_global("NOINLINE static void *osalloc2 (size_t a, size_t b) "
+                                "__attribute__ ((alloc_size (1, 2)));\n"
+                                "NOINLINE static void *osalloc2 (size_t a, size_t b) "
+                                "{ return malloc (a * b); }")
+                lines.append(f"  char *{holder}base = osalloc2 (n, 1);")
+            ptr = f"base + {offset}"
+        elif kind == "constant":
+            n = self.r.randint(8, 64)
+            offset = self.r.randint(0, n - 1)
+            whole = sub = n
+            self.add_global("NOINLINE static void *osalloc (size_t n) __attribute__ ((alloc_size (1)));\n"
+                            "NOINLINE static void *osalloc (size_t n) { return malloc (n); }")
+            lines.append(f"  char *{holder}base = osalloc ({n});")
+            ptr = f"base + {offset}"
+        elif kind == "vla":
+            lines += ["  char base[n];", "  memset (base, 1, n);"]
+            ptr = f"base + {offset}"
+        else:
+            record = self.name("OS")
+            length = self.r.randint(4, 24)
+            index = self.r.randint(0, length - 1)
+            self.add_global(f"struct {record} {{ int head; char arr[{length}]; int tail; }};")
+            lines.append(f"  struct {record} s; memset (&s, 0, sizeof s);")
+            ptr = f"&s.arr[{index}]"
+            lines.append(f"  size_t whole = sizeof s - __builtin_offsetof (struct {record}, arr) - {index};")
+            lines.append(f"  size_t sub = {length - index};")
+        if kind != "member":
+            if kind == "constant":
+                lines.append(f"  size_t whole = {n - offset}, sub = whole; (void) n;")
+            else:
+                lines.append(f"  size_t whole = n - {offset}, sub = whole;")
+        lines.append(f"  char *p = {ptr};")
+        lines.append("  mix ((unsigned) *p);" if kind in ("vla", "member") else "  p[0] = 1; mix ((unsigned) p[0]);")
+        for mode in range(4):
+            for builtin in ("__builtin_object_size", "__builtin_dynamic_object_size"):
+                lines.append(f'  printf ("objsize {oid} {mode}{builtin[10]} %zu %zu %zu\\n", '
+                             f"(size_t) {builtin} (p, {mode}), whole, sub);")
+        if kind in ("malloc", "alloc_size", "alloc_size2", "constant") and not cleanup:
+            lines.append("  free (base);")
+        lines.append("}")
+        return lines
+
+    def leaf_fenv(self, ctx):
+        """Floating operations in a mode, their bits and their flags into `hr`."""
+        self.need("fenv")
+        self.fenv_used = True
+        lines = ["{"]
+        if not ctx.access:
+            lines.append("#pragma STDC FENV_ACCESS ON")
+        if self.r.random() < 0.25 and ctx.round is None:
+            direction = self.r.choice(ROUND_DIRECTIONS3)
+            lines.append(f"#pragma STDC FENV_ROUND {direction}")
+            self.need("fenv-round")
+        change = self.r.random() < 0.6
+        if change:
+            lines += ["  int saved = fegetround ();",
+                      f"  fesetround ({self.r.choice(DYNAMIC_MODES)});"]
+        for _ in range(self.r.randint(1, 4)):
+            lines += ["  " + l for l in self.fenv_operation()]
+        lines.append("  mixr ((unsigned) fegetround ());")
+        if change:
+            lines.append("  fesetround (saved);")
+        lines.append("}")
+        return lines
+
+    def float_value(self, t, allow_nan=False):
+        r = self.r
+        kind = r.choice(["exact", "inexact", "inexact", "tiny", "huge", "zero"]
+                        + (["nan", "inf"] if allow_nan else []))
+        sign = "-" if r.random() < 0.3 else ""
+        if kind == "exact":
+            return f"{sign}{r.randint(0, 64)}.{r.choice(['0', '5', '25', '75'])}"
+        if kind == "inexact":
+            return sign + r.choice(["0.1", "0.2", "1.0 / 3.0", "2.0 / 3.0", "1.1", "3.14159",
+                                    "1e10 / 7.0", "0x1.fffffffffffffp-1", "16777217.0"])
+        if kind == "tiny":
+            limit = {"float": -126, "double": -1022, "long double": -16382}[t]
+            return f"{sign}0x1.8p{limit + r.randint(-3, 2)}"
+        if kind == "huge":
+            limit = {"float": 127, "double": 1023, "long double": 16383}[t]
+            return f"{sign}0x1.cp{limit - r.randint(0, 1)}"
+        if kind == "zero":
+            return f"{sign}0.0"
+        if kind == "nan":
+            return "__builtin_nan (\"\")"
+        return f"{sign}__builtin_inf ()"
+
+    def fenv_operation(self):
+        t = self.r.choice(["float", "double", "double", "long double"])
+        suffix = {"float": "f", "double": "", "long double": "L"}[t]
+        mixer = {"float": "mixrf", "double": "mixrd", "long double": "mixrld"}[t]
+        a, b = self.name("fa"), self.name("fb")
+        kind = self.r.choice(["binary", "binary", "constant", "compound", "convert", "call",
+                              "compare", "atomic", "static"])
+        x, y = self.float_value(t), self.float_value(t)
+
+        def literal(v):
+            # A constant of type t: a hexadecimal or decimal spelling with the suffix.
+            if "/" in v or "__builtin" in v:
+                return f"(({t}) ({v}))"
+            return f"{v}{suffix}" if suffix and not v.startswith("0x") else (
+                f"{v}{suffix}" if suffix else v)
+
+        decls = [f"static volatile {t} {a} = {x};", f"static volatile {t} {b} = {y};"]
+        clear = "feclearexcept (M_ALL);"
+        flags = "mixr ((unsigned) fetestexcept (M_ALL));"
+        op = self.r.choice(["+", "-", "*", "/"])
+        if kind == "binary":
+            return decls + [clear, f"{mixer} ({a} {op} {b});", flags]
+        if kind == "constant":
+            return [clear, f"{mixer} (({t}) ({literal(x)} {op} {literal(y)}));", flags]
+        if kind == "compound":
+            return decls + [f"{{ {t} c = {a}; {clear} c {op}= {b}; c {op}= {literal(y)}; {mixer} (c); {flags} }}"]
+        if kind == "convert":
+            conv = self.r.choice([
+                ("double", "float", "mixrf"), ("long double", "double", "mixrd"),
+                ("long double", "float", "mixrf"), ("long long", "double", "mixrd"),
+                ("unsigned long long", "float", "mixrf"), ("long long", "float", "mixrf"),
+                ("unsigned long long", "long double", "mixrld")])
+            src, dst, m = conv
+            if src in ("long long", "unsigned long long"):
+                value = self.r.choice(["9007199254740993", "16777217", "123456789012345679",
+                                       "-3", "1"])
+                if src.startswith("unsigned"):
+                    value = self.r.choice(["18446744073709551615", "9007199254740993",
+                                           "16777217", "3"])
+                value += "LL" if src == "long long" else "ULL"
+            else:
+                value = self.float_value(src if src != "long double" else "double")
+            return [f"static volatile {src} {a} = {value};", clear,
+                    f"{m} (({dst}) {a});", flags]
+        if kind == "call":
+            v = self.float_value("double")
+            fn = self.r.choice(["sqrt", "rint", "nearbyint", "fma", "sqrtf", "rintf"])
+            if fn == "fma":
+                return [f"static volatile double {a} = {v};", f"static volatile double {b} = {y if t == 'double' else '0.1'};",
+                        clear, f"mixrd (fma ({a}, {b}, {a}));", flags]
+            if fn.endswith("f"):
+                return [f"static volatile float {a} = {v};", clear, f"mixrf ({fn} ({a}));", flags]
+            value = v.lstrip("-") if fn == "sqrt" else v
+            return [f"static volatile double {a} = {value};", clear, f"mixrd ({fn} ({a}));", flags]
+        if kind == "compare":
+            x = self.float_value(t, allow_nan=True)
+            rel = self.r.choice(["<", "<=", ">", ">=", "==", "!="])
+            return [f"static volatile {t} {a} = {x};", f"static volatile {t} {b} = {y};", clear,
+                    f"mixr ((unsigned) ({a} {rel} {b}));", flags]
+        if kind == "atomic":
+            self.include("stdatomic.h")
+            self.need("atomic")
+            return [f"static volatile {t} {b} = {y};", f"{{ static _Atomic {t} at; at = {literal(x)};",
+                    clear, f"at {op}= {b}; at += {literal(y)}; {mixer} (at); {flags} }}"]
+        # A static initializer, evaluated during translation in the constant mode.
+        return [f"{{ static const {t} sc = {literal(x)} {op} {literal(y)}; {mixer} (sc); }}"]
+
 
 def generate(seed, shapes="r1", only=None):
     """The program of `seed`; the same seed always gives the same program."""
     if shapes == "r2":
         return ShapeGenerator(seed, only).program()
+    if shapes == "r3":
+        return ComposeGenerator(seed, only).program()
     return Generator(seed).program()
 
 
@@ -2451,8 +3201,35 @@ def crashed(status, stderr):
 
 
 def checksum_lines(stdout, keep_objsize):
+    """The lines every compiler compares; with `keep_objsize`, also those only
+    bcc's arms under one identity compare (object sizes, the third round's
+    `fenv` hash)."""
     lines = [l for l in stdout.splitlines() if not l.startswith("flags ")]
-    return "\n".join(l for l in lines if keep_objsize or not l.startswith("objsize "))
+    return "\n".join(l for l in lines if keep_objsize or not l.startswith(R3_PRIVATE))
+
+
+def objsize_unsound(stdout):
+    """The third round's `objsize ID MODE ANSWER WHOLE SUB` lines whose answer
+    breaks the contract: modes 0 and 1 answer at least the bytes left in the
+    object (0) or subobject (1), or `(size_t) -1`; modes 2 and 3 at most
+    those, or 0. `MODE` ends in `o` for `__builtin_object_size` and `d` for
+    the dynamic one; GCC's dynamic answers may be exact where the static
+    ones are bounds, and both obey the same inequality."""
+    bad = []
+    for line in stdout.splitlines():
+        parts = line.split()
+        if len(parts) != 6 or parts[0] != "objsize":
+            continue
+        mode = int(parts[2][0])
+        answer, whole, sub = (int(p) for p in parts[3:])
+        left = whole if mode in (0, 2) else sub
+        if mode < 2:
+            sound = answer == (1 << 64) - 1 or answer >= left
+        else:
+            sound = answer == 0 or answer <= left
+        if not sound:
+            bad.append(line)
+    return bad
 
 
 def flags_line(stdout):
@@ -2516,7 +3293,7 @@ class Runner:
             driver = self.clang if compiler == "clang" else self.gcc
             if compiler == "clang":
                 options = program.bcc_options() + [level, "-w", "-fno-builtin-printf"] \
-                    + list(extra)
+                    + list(extra) + link
             status, _, stderr = run([driver, str(source), "-o", str(exe)] + options)
         if status != 0:
             return status, "", stderr, "compile"
@@ -2582,7 +3359,7 @@ class Runner:
                   "findings": [], "skipped": [], "refusals": []}
         references = {}
         for identity in program.identities():
-            base = IDENTITIES[identity] + program.bcc_options()
+            base = IDENTITIES[identity] + program.identity_options(identity)
             ref, ref_arm = self.reference(record, directory, source, identity, base)
             if ref is None:
                 continue
@@ -2591,6 +3368,12 @@ class Runner:
                 record["findings"].append({"identity": identity, "arm": "ref",
                                            "kind": "objsize-unsound", "status": str(status),
                                            "stdout": stdout[-400:], "expected": "",
+                                           "stderr": ""})
+            unsound = objsize_unsound(stdout)
+            if unsound:
+                record["findings"].append({"identity": identity, "arm": "ref",
+                                           "kind": "objsize-unsound", "status": str(status),
+                                           "stdout": "\n".join(unsound)[-400:], "expected": "",
                                            "stderr": ""})
             references[identity] = (status, stdout)
             record["arms"][f"{identity}-{ref_arm}"] = [str(status), stdout]
@@ -2631,9 +3414,10 @@ class Runner:
                     record["findings"].append({"identity": identity, "arm": "emit-ir",
                                                "kind": "crash", "status": str(status),
                                                "stderr": stderr[-2000:]})
-        if program.round == 2 and len(references) == 2:
+        if program.round >= 2 and len(references) == 2:
             (gs, go), (cs, co) = references["gcc"], references["clang"]
-            if (str(gs), go) != (str(cs), co):
+            if (str(gs), checksum_lines(go, program.round == 2)) != \
+                    (str(cs), checksum_lines(co, program.round == 2)):
                 record["findings"].append({"identity": "both", "arm": "identity",
                                            "kind": "identity", "status": f"{gs} vs {cs}",
                                            "stdout": co[-400:], "expected": go[-400:],
@@ -2699,9 +3483,9 @@ class Runner:
         record["arms"][f"{identity}-{arm}"] = [str(status), stdout[-200:]]
         if not external and crashed(status, stderr):
             kind = "crash"
-        elif stage == "compile" and not external and "does not support" in stderr:
+        elif stage == "compile" and not external and any(m in stderr for m in REFUSALS):
             # Refused by name, like the interpreter's unsupported features.
-            message = next(l for l in stderr.splitlines() if "does not support" in l)
+            message = next(l for l in stderr.splitlines() if any(m in l for m in REFUSALS))
             record.setdefault("refusals", []).append({"identity": identity, "arm": arm,
                                                       "message": message[-300:]})
             return
@@ -2710,7 +3494,12 @@ class Runner:
         elif (str(status), checksum_lines(stdout, keep_objsize)) != \
                 (str(ref[0]), checksum_lines(ref[1], keep_objsize)):
             same = checksum_lines(stdout, False) == checksum_lines(ref[1], False)
-            kind = "objsize-exact" if same and str(status) == str(ref[0]) else "mismatch"
+            fenv = [l for l in stdout.splitlines() if l.startswith("fenv ")] != \
+                [l for l in ref[1].splitlines() if l.startswith("fenv ")]
+            if not same or str(status) != str(ref[0]):
+                kind = "mismatch"
+            else:
+                kind = "fenv" if fenv else "objsize-exact"
         else:
             return
         record["findings"].append({"identity": identity, "arm": arm, "kind": kind,
@@ -2735,8 +3524,8 @@ def main():
                         help="also check that --emit=ir --opt=bcc succeeds")
     parser.add_argument("--save-ir", metavar="DIR",
                         help="with --emit-ir, write each program's optimized IR to DIR")
-    parser.add_argument("--shapes", choices=["r1", "r2"], default="r1",
-                        help="the first round's program shapes, or the second's")
+    parser.add_argument("--shapes", choices=["r1", "r2", "r3"], default="r1",
+                        help="the first round's program shapes, the second's or the third's")
     parser.add_argument("--only", default="",
                         help="with --shapes r2, a comma-separated subset of its sections")
     parser.add_argument("--clang", default="",
