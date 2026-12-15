@@ -397,6 +397,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             false_value,
             true_value,
         });
+        self.types.hardbool_types = true;
         let id = self.types.tags.len();
         let tag = self.types.tu.alloc(Tag {
             name:                 None,
