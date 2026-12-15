@@ -38,6 +38,18 @@ differences are GCC's (an internal compiler error at `-O0` in 108
 programs, a checksum at `-O2` in one, the known `va_arg` crash in one) or
 Clang's (a static initializer it cannot fold).
 
+**After #527** (native landing pads, merged into this branch afterwards),
+a fifth finding: the native back end's direct object writer had no
+encoding for the MXCSR store and load of a `FENV_ROUND` bracket, so
+`--native-object` refused every unit with one, and with #527 every such
+unit with cleanups too. Fixed, with a test that runs a sample of every
+machine instruction variant through the emitter and the direct writer
+against the pinned Clang's assembler. A rerun of 6,950 composed programs
+with the native arms in both output forms (most with landing pads now),
+`unwind_differential.py` on its sixteen arms and `rounding_differential.py`
+with the direct-object arms found nothing else of bcc's
+("Native landing pads", below).
+
 ## Regression pass
 
 On `main`'s binary, before any change of this branch:
@@ -126,8 +138,9 @@ every tenth program adds `--llvm-opt=O1`, `O3`, `Os`, `Oz` and `Og`, each
 with and without `--opt=bcc`. The two identities' references must agree on
 the checksum; Clang 23 at `-O0` and `-O2` with the Clang identity's, and
 GCC 13.3 (without `_BitInt` or C2y) and GCC 14.2 (without C2y) at `-O0` and
-`-O2` with the GCC identity's. The native back end refuses a program with
-landing blocks by name; such refusals are counted, not findings. The
+`-O2` with the GCC identity's. Until #527 the native back end refused a
+program with landing blocks by name; such refusals were counted, not
+findings. The
 WebAssembly arms are not part of this round (no `<fenv.h>`, no landing
 pads).
 
@@ -262,6 +275,42 @@ which now calls both on a packed `unsigned long long` and `int` and is
 compared with Clang 23 on every back end under both identities. The same
 150 seeds with the fixed binary gave no finding of bcc's.
 
+### Fixed: the direct object writer could not encode `stmxcsr` and `ldmxcsr`
+
+A `FENV_ROUND` bracket saves and loads MXCSR and the x87 control word
+(`stmxcsr`, `ldmxcsr`, `fnstcw`, `fldcw`, #525). The native back end's
+direct object writer, which Linux uses under `--native-object` and the
+Windows targets by default (falling back to the assembler when it refuses),
+knew the x87 pair but not the MXCSR one, and stopped with "native object
+emission: missing instruction width":
+
+```text
+$ printf 'int f(double *p){\n#pragma STDC FENV_ROUND FE_UPWARD\n *p /= 3.0; return 0; }\n' > r.c
+$ bcc --backend=native --native-object -c r.c
+error: cannot build `r.o`: native object emission: missing instruction width
+```
+
+Present since #525 on `main` too; #527's test arm
+(`c_exceptions::tests::a_rounded_library_call_in_a_cleanup_scope_unwinds_on_every_arm`
+with `--backend=native --native-object`) met it on the merged tree, and the
+first round of this sweep never ran the direct writer. Fixed in
+`d3465e56d` (with `c18749078`): `0F AE /3` and `0F AE /2` (SDM Vol. 2B,
+"STMXCSR", "LDMXCSR"), in a table of the memory-only x87 and MXCSR forms.
+Tests: `backend::native::tests::object::every_instruction_form_encodes_as_the_assembler_does`
+emits the operand table's samples of every `MInst` variant (the table
+names each variant in a `match`, so a new variant does not compile until
+it has samples), one function each, and requires the direct object to
+equal the pinned Clang's; it leaves out inline assembly (refused by the
+direct writer by name) and forms the selector never makes (a
+multiplication by an immediate in two-operand form, VEX.256 forms of the
+16-byte scalar, AES and carry-less multiplication intrinsics, and VEX
+scalar square roots), and the first run of it also listed `stmxcsr` and
+`ldmxcsr` as the only reachable forms without an encoding.
+`backend::native::tests::landing_pads::direct_objects_with_rounding_brackets_and_landing_pads_equal_the_assemblers`
+compares a unit with cleanups, a `FENV_ROUND` scope, a bracketed `rint` and
+an x87 division in all five code option sets. `rounding_differential.py`
+now has direct-object arms too (`B0-obj`, `B1-obj`).
+
 ### Noted, not changed
 
 - Under the Clang identity a mode 1 or 3 object size asked in an
@@ -305,6 +354,12 @@ compared with Clang 23 on every back end under both identities. The same
   `va_arg`** in seed 121139 (run L; `movdqa` from the register save area in
   the second round's aggregate reader), the crash the 14 December record
   reduced.
+- **LLVM 23 at `-O2` takes more than ten minutes** on seed 210,562 of the
+  native rerun, for bcc's A2 arm and for Clang 23.1.5 alike (killed at
+  600 s each); `-O0`, bcc's optimizer before LLVM's (A3) and the
+  interpreter finish at once. It needs a `FENV_ROUND` scope around a call
+  in a cleanup scope, the `tc2` tail-call caller and `-fexceptions`
+  together; any one removed compiles in under a second.
 - **Clang 23.1.5 refuses** `static const double sc = -0.0 / -0.0;` (and
   other static initializers whose quotient is a NaN) with "cannot compile
   this constant l-value expression yet" (16 programs of run A, before the
@@ -377,12 +432,10 @@ each.
 
 ### Refusals by kind
 
-- The native back end refused every program with landing blocks, by name
-  ("the native back end does not emit landing pads yet; use the LLVM back
-  end"): 53% of the programs on B0 and B1, a documented limitation
-  until the open landing-pad branch lands. A program built with
-  `-fexceptions` but no cleanup that a call may unwind through compiles
-  there as before.
+- Before #527 the native back end refused every program with landing
+  blocks, by name ("the native back end does not emit landing pads yet;
+  use the LLVM back end"): 53% of the programs on B0 and B1 in runs A to
+  L. On the merged tree it refuses none of them (below).
 - On `main`, the native back end refused `__sync_val_compare_and_swap` on
   a packed member ("an atomic access of 4 bytes aligned to only 1", and of
   2 and 8 bytes) in 9 of the 150 version 8 programs: finding 4, fixed.
@@ -403,8 +456,13 @@ each.
 
 ## What the generator still does not cover
 
-- The native arms never see a program with landing blocks, about half of
-  the programs, until the native back end emits them.
+- The native back end's landing pads are exercised on ELF only (#527
+  refuses them on Windows by name), and the direct writer's encodings are
+  compared with Clang's assembler only for the instruction forms the
+  operand table samples.
+- `-fnon-call-exceptions` reaches code generation in few programs: lowering
+  refuses most of them, since nearly every cleanup scope the generator
+  writes reads through a pointer; no generated program traps.
 - WebAssembly is not part of this round, and threads are not: the atomics
   run on one thread.
 - Unwinding is only by `_Unwind_ForcedUnwind` ended by `longjmp` from the
@@ -436,6 +494,72 @@ their sources, `run-*/counts.json` the per-arm counts of the later runs
 the generator versions, `tally.py` the grouping of findings, `feat/` the
 feature generators' summaries, `torture/` the GCC torture surveys and
 `probe/` the hand-written probes and the reproducers above.
+
+## Native landing pads (after #527)
+
+`main` gained native landing pads (#527: `.gcc_except_table`, a `zPLR`
+CIE, per-call call-site records in both output forms) and a restricted
+`-fnon-call-exceptions` while this branch was open; `origin/main` was
+merged in (`3d42b1dac`) and everything below ran on the merged tree with
+finding 5 fixed (`7441cbaf7`, dev profile).
+
+Generator version 9 (`--shapes r3`) adds `-fstack-protector-all` to 15% of
+the programs and, under the GCC identity only, `-fnon-call-exceptions` to
+a quarter of those with `-fexceptions` (Clang's driver ignores the option,
+as bcc's Clang identity does). The runner gains the direct-object arms B2
+(`--backend=native --native-object`) and B3 (with `--opt=bcc`), counts a
+by-name refusal at the reference (lowering's, which every arm shares) and
+on any arm, and compares as before.
+
+| Run | Seeds | Programs |
+| --- | --- | --- |
+| N-A | 200,001-201,050 | 1,050 |
+| N-B | 210,001-210,900 (LLVM levels on every tenth) | 900 |
+| N-C | 220,001-221,050 | 1,050 |
+| N-D | 230,001-231,350 | 1,350 |
+| N-E | 240,001-241,350 | 1,350 |
+| N-F | 250,001-251,250 | 1,250 |
+
+| Arm | Clang identity | GCC identity |
+| --- | --- | --- |
+| reference | 6,950 | 6,950, of which 920 refused by name (below) |
+| I1, A0, A1, A2, A3 | 6,950 each | 6,030 each (A2 and A3 refuse about 72 more) |
+| B0, B1 (assembly), B2, B3 (direct object) | 6,950 each, none refused | 6,030 each, none refused |
+| LLVM levels, each with and without `--opt=bcc` | 90 each | 75 each |
+| Clang 23.1.5 `-O0`, `-O2` | 6,950 each | - |
+| GCC 13.3, 14.2 `-O0`, `-O2` | - | 3,135 and 4,086 each |
+
+3,850 of the programs use `-fexceptions` (now compiled by the native arms
+too), 2,697 have a guard and 2,490 a throw chain; 6,629 a `FENV_ROUND`
+scope, 5,175 packed atomics, 5,182 `musttail`, 6,193 object sizes, 5,152
+inlinable wrappers, 1,043 `-fstack-protector-all`, 364 `-fPIC`, 1,012 an
+unwind-table option. Every bcc arm agreed with the reference in every
+program; the only differences are GCC's internal compiler error (20
+programs) and the LLVM compile time above (seed 210,562).
+
+`-fnon-call-exceptions` was in 992 programs under the GCC identity:
+lowering refused 920 by name ("under -fnon-call-exceptions, an operation
+that may trap (an access through a pointer, an integer division or
+floating arithmetic) in the scope of a cleanup"), the documented rule; in
+the 72 that compile, the LLVM arms with LLVM's IR optimizer on refuse the
+option by name ("-fnon-call-exceptions needs LLVM's IR optimizer off
+(--llvm-opt=O0) or --backend=native"), and every other arm, the native
+ones included, agrees with the reference.
+
+`unwind_differential.py` (seeds 1-2,200) on its sixteen arms, eight of
+them native (B0, B1, both direct-object forms, `-fstack-protector-all`,
+`-fPIC`, `-fno-pie`, the GCC identity): all 2,200 pass on every arm, and GCC
+13.3 and Clang 23.1.5 at `-O0` and `-O2` agree. `rounding_differential.py
+--access round,pragma,option --extended` (6 seeds) and `--types f128,f16
+--access pragma,option` (6 seeds) with the direct-object arms: 60 programs,
+72,000 lines, no disagreement among the ten arms (on the merged tree
+before the fix the direct-object arms stop with "missing instruction
+width" on a `round` program, as on seed 1's).
+
+The torture survey on the merged tree before and after finding 5's fix
+(interpreter with and without `--opt=bcc`, A0, A1, B0, B1, both
+identities): no test changes its result, and the passing counts equal the
+14 December survey's.
 
 ## Torture survey
 
