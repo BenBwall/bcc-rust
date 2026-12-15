@@ -1851,6 +1851,20 @@ impl<'id> Session<'id> {
         }
     }
 
+    /// Leaves a defined function's unwind table out when the options ask
+    /// ([`CodeOptions::omit_unwind_tables`]): the function is `nounwind`
+    /// without `uwtable`, as Clang marks every C function under
+    /// `-fno-asynchronous-unwind-tables`, so LLVM writes neither an
+    /// `.eh_frame` FDE nor Win64's `.pdata` and `.xdata` for it, and puts
+    /// its call-frame information in `.debug_frame` when the module has
+    /// debug information. Otherwise no definition is `nounwind`, and LLVM
+    /// writes every function's table, exact at each instruction.
+    pub(super) fn unwinding(&self, function: Val<'id>) {
+        if self.code.omit_unwind_tables {
+            self.attribute(function, u32::MAX, "nounwind", 0, None, false);
+        }
+    }
+
     pub(super) fn string_attribute(&self, function: Val<'id>, key: &str, value: &str) {
         let key_length = u32::try_from(key.len()).expect("attribute key fits in u32");
         let value_length = u32::try_from(value.len()).expect("attribute value fits in u32");

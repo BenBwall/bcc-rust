@@ -71,14 +71,24 @@ pub(crate) struct CodeOptions {
     /// (`optimizer::mark_tail_calls`). GCC manual, "Optimize Options";
     /// Clang has the same option.
     pub(crate) sibling_calls:              Option<bool>,
-    /// Objects hold debug information. Only the link of an MSVC target reads
+    /// Objects hold debug information. The link of an MSVC target reads
     /// this, because its linker drops the information unless asked to keep
-    /// it; no code generation does.
+    /// it; the native back end writes its DWARF from it, and puts the
+    /// call-frame information in `.debug_frame` when
+    /// [`CodeOptions::omit_unwind_tables`] leaves `.eh_frame` out.
     pub(crate) debug_info:                 bool,
     /// The compiler links the code into a shared library itself (`-shared`
     /// with `-o`), whichever `-fpic`-family flag compiled it; see
     /// [`CodeOptions::interposable_definitions`].
     pub(crate) shared_library:             bool,
+    /// No function has an unwind table: `-fno-asynchronous-unwind-tables`
+    /// with neither `-funwind-tables` after it nor exceptions, as GCC and
+    /// Clang read them (GCC manual, "Code Gen Options"). ELF code then has
+    /// no `.eh_frame`, and with [`CodeOptions::debug_info`] its call-frame
+    /// information goes to `.debug_frame` for debuggers instead (DWARF 5
+    /// §6.4); Windows code has no `.pdata` or `.xdata`, as Clang leaves
+    /// them out. The instructions do not change.
+    pub(crate) omit_unwind_tables:         bool,
 }
 
 /// Which functions check a canary before they return: `-fstack-protector`

@@ -818,11 +818,14 @@ impl Parser<'_> {
         let name = value.strip_prefix("no-").unwrap_or(value);
         let enabled = name.len() == value.len();
         match name {
+            // TCC's `-f[no-]asynchronous-unwind-tables` decides whether it
+            // writes `.eh_frame`, as GCC's does.
             | "unsigned-char"
             | "signed-char"
             | "common"
             | "gnu89-inline"
-            | "dollars-in-identifiers" => self.state.options.push(text.into()),
+            | "dollars-in-identifiers"
+            | "asynchronous-unwind-tables" => self.state.options.push(text.into()),
             // TCC's `-fms-extensions` is only Microsoft's anonymous
             // structure members.
             | "ms-extensions" => self.state.options.push(
@@ -840,7 +843,6 @@ impl Parser<'_> {
                          which C leaves unspecified"
                     ));
                 },
-            | "asynchronous-unwind-tables" => {},
             | "leading-underscore" | "test-coverage" => self.treat(text)?,
             | _ =>
                 if implements_language_option(text)

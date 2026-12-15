@@ -530,9 +530,10 @@ impl Cli {
     }
 
     /// The relocation model of the last `-fpic`-family flag, the TLS model,
-    /// and the last of `-f[no-]strict-volatile-bitfields`,
+    /// the last of `-f[no-]strict-volatile-bitfields`,
     /// `-f[no-]function-sections`, `-f[no-]data-sections`,
-    /// `-f[no-]jump-tables` and `-f[no-]optimize-sibling-calls`.
+    /// `-f[no-]jump-tables` and `-f[no-]optimize-sibling-calls`, and whether
+    /// the unwind tables are left out.
     fn code_options(&self) -> CodeOptions {
         // WebAssembly has no such features: `report_x86_options_on_wasm`
         // refuses them.
@@ -579,7 +580,25 @@ impl Cli {
                 })
                 .map(|option| option == "-foptimize-sibling-calls"),
             shared_library: self.code_generation.shared,
+            omit_unwind_tables: self.omits_unwind_tables(),
         }
+    }
+
+    /// Whether the options leave the unwind tables out: the last of
+    /// `-f[no-]asynchronous-unwind-tables` is the `no-` form and no
+    /// `-funwind-tables` is the last of its pair, as both GCC and Clang
+    /// read them. Both compilers write asynchronous tables by default on
+    /// every x86-64 target, so `-fno-unwind-tables` alone changes nothing,
+    /// and `-funwind-tables` keeps tables (synchronous ones, which bcc's
+    /// asynchronous tables more than meet). The GCC and Clang personalities
+    /// add `-funwind-tables` for `-fexceptions`, under which both keep them.
+    /// GCC manual, "Code Gen Options"; Clang command line argument
+    /// reference.
+    fn omits_unwind_tables(&self) -> bool {
+        self.last_of(
+            "-fno-asynchronous-unwind-tables",
+            "-fasynchronous-unwind-tables",
+        ) && !self.last_of("-funwind-tables", "-fno-unwind-tables")
     }
 
     /// Whether the locals live in memory: `--stack-locals` or a compiler
@@ -814,36 +833,6 @@ impl Cli {
             }
         }
         failed
-    }
-
-    /// Refuses `-fno-asynchronous-unwind-tables` by name when no later
-    /// `-fasynchronous-unwind-tables` takes it back. GCC and Clang leave a
-    /// C function's `.eh_frame` out under it (Clang marks the functions
-    /// `nounwind` and drops `uwtable`), which builds rely on for size or for
-    /// linker scripts that place no such section, while both of bcc's back
-    /// ends always write call-frame information, so accepting it would not
-    /// do what it asks. GCC manual, "Code Gen Options". Returns whether it
-    /// refused it.
-    pub(super) fn report_omitted_unwind_tables(&self) -> bool {
-        use super::driver::{
-            Severity,
-            report,
-        };
-        let omitted = self.last_of(
-            "-fno-asynchronous-unwind-tables",
-            "-fasynchronous-unwind-tables",
-        );
-        if omitted {
-            report(
-                self,
-                Severity::Error,
-                format_args!(
-                    "'-fno-asynchronous-unwind-tables' is not supported: bcc always writes unwind \
-                     tables (`.eh_frame` on ELF targets), which the option asks to leave out"
-                ),
-            );
-        }
-        omitted
     }
 
     /// Reports the bit-field signedness options under any identity but
@@ -1097,12 +1086,8 @@ impl Cli {
 pub(super) fn implements_language_option(text: &str) -> bool {
     text.starts_with("-ftls-model=")
         || text.starts_with("-fdiagnostics-format=")
-        || LanguageFlag::parse(text).is_some_and(|flag| {
-            !matches!(
-                flag,
-                LanguageFlag::UnknownWarning | LanguageFlag::NoUnwindTables
-            )
-        })
+        || LanguageFlag::parse(text)
+            .is_some_and(|flag| !matches!(flag, LanguageFlag::UnknownWarning))
 }
 
 /// Whether `text` asks for a run-time check [`Cli::code_options`] gives Linux
@@ -1358,8 +1343,9 @@ enum LanguageFlag {
     /// `-f[no-]wrapv-pointer`, `-f[no-]delete-null-pointer-checks` or
     /// `-f[no-]common`, which [`Cli::code_assumptions`] reads in order, or
     /// `-f[no-]strict-volatile-bitfields`, `-f[no-]function-sections`,
-    /// `-f[no-]data-sections`, `-f[no-]jump-tables` or
-    /// `-f[no-]optimize-sibling-calls`, which [`Cli::code_options`] does.
+    /// `-f[no-]data-sections`, `-f[no-]jump-tables`,
+    /// `-f[no-]optimize-sibling-calls`, `-f[no-]asynchronous-unwind-tables`
+    /// or `-f[no-]unwind-tables`, which [`Cli::code_options`] does.
     Code,
     /// An option [`Cli::diagnostic_presentation`] reads.
     Presentation,
@@ -1367,15 +1353,8 @@ enum LanguageFlag {
     /// nothing: `-f[no-]strict-aliasing` (bcc makes no type-based aliasing
     /// assumption and its LLVM IR carries no TBAA metadata, so it never uses
     /// the permission `-fstrict-aliasing` grants), `-fno-ident` (bcc writes
-    /// no `.ident` directive) and `-fasynchronous-unwind-tables` (both
-    /// back ends describe every frame exactly at each instruction).
+    /// no `.ident` directive).
     NoEffect,
-    /// `-fno-asynchronous-unwind-tables`, which asks to leave the unwind
-    /// tables out and which bcc's own command line refuses where it is the
-    /// last of the pair ([`Cli::report_omitted_unwind_tables`]). It is not
-    /// an option bcc implements, so the personalities keep their own
-    /// treatment of it.
-    NoUnwindTables,
 }
 
 /// An option that gives up or restores several [`RelaxedFloatingPoint`]
@@ -1578,17 +1557,18 @@ impl LanguageFlag {
             | "-fno-jump-tables"
             | "-foptimize-sibling-calls"
             | "-fno-optimize-sibling-calls"
+            | "-fasynchronous-unwind-tables"
+            | "-fno-asynchronous-unwind-tables"
+            | "-funwind-tables"
+            | "-fno-unwind-tables"
             | "-masm=intel"
             | "-masm=att"
             | "-fno-omit-frame-pointer"
             | "-fomit-frame-pointer" => return Some(Self::Code),
             | _ if is_hardening_option(text) => return Some(Self::Code),
             | _ if is_diagnostic_presentation(text) => return Some(Self::Presentation),
-            | "-fstrict-aliasing"
-            | "-fno-strict-aliasing"
-            | "-fno-ident"
-            | "-fasynchronous-unwind-tables" => return Some(Self::NoEffect),
-            | "-fno-asynchronous-unwind-tables" => return Some(Self::NoUnwindTables),
+            | "-fstrict-aliasing" | "-fno-strict-aliasing" | "-fno-ident" =>
+                return Some(Self::NoEffect),
             | _ if crate::target::is_feature_option(text)
                 || text == crate::target::UNKNOWN_VECTOR_ABI
                 || text.starts_with(crate::target::LENT_FEATURES) =>
@@ -1741,7 +1721,6 @@ impl LanguageFlag {
             | Self::Code
             | Self::Presentation
             | Self::NoEffect
-            | Self::NoUnwindTables
             | Self::Builtins => configuration,
             // GCC's and Clang's `-Wall` hold `-Wimplicit` and
             // `-Wreturn-mismatch`, each in its own way.

@@ -1465,6 +1465,15 @@ fn invalid_directives_and_overflowing_differences_are_refused() {
         (".cfi_unknown", "unknown CFI"),
         (".cfi_def_cfa_offset 8", "outside procedure"),
         (
+            ".cfi_sections .debug_frame\n.cfi_def_cfa_offset 8",
+            "outside procedure",
+        ),
+        (
+            ".cfi_sections .gnu_frame\n.cfi_startproc\n.cfi_endproc",
+            "unsupported CFI sections",
+        ),
+        (".cfi_sections", "directive operands"),
+        (
             ".cfi_startproc\n.cfi_restore_state\n.cfi_endproc",
             "without remembered state",
         ),

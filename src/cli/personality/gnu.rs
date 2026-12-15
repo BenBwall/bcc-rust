@@ -44,6 +44,10 @@ use super::{
         Treatment,
         treatment,
     },
+    unwind_tables::{
+        Driver,
+        UnwindTables,
+    },
     version,
     zig,
 };
@@ -195,6 +199,7 @@ pub(super) fn plan_translated(
         unrecognized: Vec::new(),
         compiler_option_errors: Vec::new(),
         bad_standard: None,
+        exceptions: false,
         other_languages: Vec::new(),
         ignored: Vec::new(),
     };
@@ -794,6 +799,11 @@ struct State<'a> {
     /// Clang's last `-std=`, when its value is unknown: its compiler, not
     /// its driver, refuses it, so an earlier one and a query go unreported.
     bad_standard: Option<String>,
+    /// The last of `-fexceptions` and `-fno-exceptions` (or GCC's
+    /// `-f[no-]handle-exceptions`) is `-fexceptions`, under which GCC and
+    /// Clang keep the unwind tables whatever the unwind-table options say
+    /// ([`UnwindTables`]).
+    exceptions: bool,
     /// The options of other languages GCC's C compiler warns about, with
     /// the languages it names.
     other_languages: Vec<(String, &'static str)>,
@@ -2416,6 +2426,27 @@ impl State<'_> {
             self.machine.push(text.into());
             return;
         } else if known && text.starts_with("-f") {
+            // GCC's old name for `-fexceptions`, which it takes with a
+            // warning: GCC 14, `gcc/c-family/c.opt`.
+            let text = match text {
+                | "-fhandle-exceptions" | "-fno-handle-exceptions"
+                    if self.compiler == Compiler::Gcc =>
+                {
+                    self.invocation.warning(format_args!(
+                        "'-fhandle-exceptions' has been renamed '-fexceptions' (and is now on by \
+                         default)"
+                    ));
+                    if text == "-fhandle-exceptions" {
+                        "-fexceptions"
+                    } else {
+                        "-fno-exceptions"
+                    }
+                },
+                | _ => text,
+            };
+            if let "-fexceptions" | "-fno-exceptions" = text {
+                self.exceptions = text == "-fexceptions";
+            }
             let target = self
                 .target
                 .unwrap_or_else(|| host_target(self.invocation.personality));
@@ -2466,6 +2497,19 @@ impl State<'_> {
                 }
                 self.treat(&option, target);
             }
+        }
+        // Each driver's own decision about the unwind tables, which
+        // bcc's command line then follows (`unwind_tables`).
+        let driver = match self.compiler {
+            | Compiler::Gcc => Driver::Gcc,
+            | Compiler::Clang => Driver::Clang,
+        };
+        let tables = UnwindTables::of(
+            self.out.iter().filter_map(|option| option.to_str()),
+            self.exceptions,
+        );
+        if let Some(option) = tables.correction(driver, target) {
+            self.out.push(option.into());
         }
         machine
     }

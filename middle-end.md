@@ -2518,6 +2518,8 @@ bcc-rust x.c -o x.exe [-c]          emit an object through LLVM-C; link with cla
     [--opt-bisect-limit=N]          apply only the first N rewrites (implies bcc)
     [-f[no-]optimize-sibling-calls] mark calls in tail position as sibling calls
                                     (default: on with the bcc optimizer)
+    [-f[no-]asynchronous-unwind-tables|-f[no-]unwind-tables]  unwind tables,
+                                    on by default (see below)
     [--print-after-all]             each function after every pass, to stderr
     [--time-passes]                 per-pass runs, rewrites and times, to stderr
     [--llvm-opt=none|O0|O1|O2|O3|Os|Oz|Og]   LLVM pipeline and machine level; none means O0
@@ -2607,28 +2609,65 @@ rejects the position-independent ones, as Clang does. As with Clang,
 library is left to the linker to reject.
 
 Some options ask for what bcc's output already is, and the command line
-takes them, under either identity and on every target, without changing
-the module. bcc makes no type-based aliasing assumption: lowering emits no
+takes them, under either identity and on every target, without changing the
+module. bcc makes no type-based aliasing assumption: lowering emits no
 access tags ("Memory facts"), the optimizer attempts no type-based aliasing
 ("The optimizer"), and the LLVM back end attaches no `!tbaa` metadata, so
-`-fno-strict-aliasing` describes it exactly and `-fstrict-aliasing` grants
-a permission nothing uses; LLVM's own passes see no type tags under either.
+`-fno-strict-aliasing` describes it exactly and `-fstrict-aliasing` grants a
+permission nothing uses; LLVM's own passes see no type tags under either.
 `-fno-ident` asks for no `.ident` directive, which bcc never writes
-(`-fident`, which asks for one, is refused). `-fasynchronous-unwind-tables`
-asks for call-frame information exact at every instruction, which both x86
-back ends write (the native one around each epilogue too, LLVM because no
-definition is `nounwind`). `-fno-asynchronous-unwind-tables` is refused by
-name unless a later `-fasynchronous-unwind-tables` takes it back ("bcc
-always writes unwind tables"): GCC and Clang leave a C function's
-`.eh_frame` out under it (Clang marks the functions `nounwind` and drops
-`uwtable`), which builds pass it for, while bcc writes the section on both
-back ends. The driver personalities keep treating it as they did. The neighbours that change code are implemented rather
-than ignored: `-fno-strict-overflow` is `-fwrapv` plus `-fwrapv-pointer`
-(no `nsw` on signed arithmetic, no `inbounds` on pointer arithmetic), as
-GCC documents it; `-fno-delete-null-pointer-checks` marks every LLVM
-function `null_pointer_is_valid` (bcc's own optimizer derives nothing from
-a dereference about a pointer's nullness); and `-f[no-]common` decides
-whether a tentative definition becomes a common symbol.
+(`-fident`, which asks for one, is refused). The neighbours that change code
+are implemented rather than ignored: `-fno-strict-overflow` is `-fwrapv`
+plus `-fwrapv-pointer` (no `nsw` on signed arithmetic, no `inbounds` on
+pointer arithmetic), as GCC documents it; `-fno-delete-null-pointer-checks`
+marks every LLVM function `null_pointer_is_valid` (bcc's own optimizer
+derives nothing from a dereference about a pointer's nullness); and
+`-f[no-]common` decides whether a tentative definition becomes a common
+symbol.
+
+The unwind-table options are implemented, as GCC and Clang read them on
+x86-64, where both write asynchronous tables by default
+(`CodeOptions::omit_unwind_tables`). The tables are left out when the last
+of `-fasynchronous-unwind-tables` and `-fno-asynchronous-unwind-tables` is
+the `-fno-` form and no `-funwind-tables` is the last of its pair;
+`-fno-unwind-tables` alone changes nothing, and `-funwind-tables` keeps the
+tables (asynchronous ones, which meet the synchronous contract it asks
+for). The personalities pass the four options on and then make bcc decide
+as their driver does (`personality/unwind_tables.rs`, one computation for
+the GCC, Clang, zig cc, icx and clang-cl personalities): Clang's level is
+asynchronous by default on x86-64 unless the code is freestanding (the last
+of `-ffreestanding` and `-fhosted`), so the Clang-based personalities leave
+the tables out for `-ffreestanding` (clang-cl's `/clang:-ffreestanding`)
+when no unwind-table option says otherwise, and GCC's ignores
+freestanding; exceptions keep every function's table whatever the level:
+`-fexceptions` (also GCC's renamed `-fhandle-exceptions`, with GCC's
+warning), and under clang-cl `/EHs`, `/EHa` or `/GX` read as its driver
+reads them (an invalid `/EH` value is refused as there). The TCC
+personality passes on TCC's `-f[no-]asynchronous-unwind-tables`.
+`-static` and `-fno-pic` change nothing under either. What a compilation
+without tables contains, measured against GCC 13.3, GCC 14.2 and Clang
+23.1.5 with `readelf` and `objdump`:
+
+| Target | Without `-g` | With `-g` |
+| --- | --- | --- |
+| Linux | no `.eh_frame` | the same call-frame information in `.debug_frame` (DWARF 5 §6.4), for debuggers, since `DW_AT_frame_base` is `DW_OP_call_frame_cfa` |
+| Windows GNU and MSVC | no `.pdata` or `.xdata`, as Clang leaves them out (MinGW GCC's SEH tables also follow `-funwind-tables`, by its source; not measured) | the same (bcc writes no CodeView) |
+| WebAssembly | nothing changes: there are no unwind tables | nothing changes |
+
+The LLVM back end marks every definition `nounwind` and no definition
+`uwtable`, as Clang marks C functions under the option, and LLVM writes
+neither `.eh_frame` FDEs nor SEH tables, and `.debug_frame` when the module
+has debug information. The native back end leaves its `.cfi_*` and `.seh_*`
+directives out (`emit::Unwind`), or after `.cfi_sections .debug_frame`
+keeps the `.cfi_*` ones (the selector written once before the first
+function, after file-scope assembly, as LLVM writes it, so the assembler's
+last `.cfi_sections` is the compiler's), which the assembler and
+`--native-object` turn
+into `.debug_frame` (`object/unwind.rs` writes the CIE and FDEs as LLVM's
+assembler does); the instructions are byte-identical either way. Without
+tables a Win64 function cannot be unwound through, so `longjmp` out of a
+deeper frame and exceptions through it fail there, as with Clang, and on
+Linux glibc's `backtrace` stops at the first frame without one.
 
 `-fshort-wchar` makes `wchar_t` `unsigned short` (`Configuration::layout`,
 which every phase reads `wchar_t` from), with UTF-16 wide literals as on the

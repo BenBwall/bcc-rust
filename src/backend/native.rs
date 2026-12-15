@@ -80,6 +80,7 @@ use self::{
         Emitter,
         LineCounter,
         ListingRecorder,
+        Unwind,
     },
     frame::Frame,
     support::Construct,
@@ -374,6 +375,15 @@ fn emit<'m>(
         out
     };
     let mut emitter = Emitter::new(module, target, pic, out, &stubs);
+    // Without unwind tables, GCC and Clang still give a debugger the
+    // call-frame information, in `.debug_frame`; there is no DWARF on COFF.
+    if code.omit_unwind_tables {
+        emitter.unwind(if debug.is_some() {
+            Unwind::DebugFrame
+        } else {
+            Unwind::None
+        });
+    }
     if let Some(debug) = debug {
         emitter.describe(debug);
     }

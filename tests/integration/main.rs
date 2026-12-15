@@ -90,6 +90,7 @@ mod target_selection;
 mod thread_local_linkage_cli;
 mod torture_regressions;
 mod undefined_sanitizer;
+mod unwind_tables_cli;
 mod variable_records;
 mod vector_types;
 mod warning_options_cli;

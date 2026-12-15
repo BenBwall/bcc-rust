@@ -15,6 +15,7 @@ mod programs;
 mod selection;
 mod sibling_calls;
 mod switches;
+mod unwind_tables;
 
 #[test]
 fn global_reference_collection_has_linear_work() {
