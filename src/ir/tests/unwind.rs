@@ -1,0 +1,155 @@
+//! `try`, `landing_pad` and `resume`: the textual form round-trips, and the
+//! verifier keeps the unwind edge's rules: a guarded call, a landing block
+//! entered only by unwind edges and starting with `landing_pad`, and no
+//! value the call or a later instruction defines along the unwind edge.
+
+use super::*;
+
+/// A call whose unwind edge runs a cleanup and resumes, the shape lowering
+/// gives a call in the scope of a `cleanup` variable.
+pub(crate) const CLEANUP: &str = "\
+function @may_unwind(i32) -> i32 external
+
+function @cleanup(ptr) external
+
+function @user(i32) -> i32 external {
+    slot0 = stack_slot 4, align 4
+block0(v0: i32):
+    v1 = stack_addr slot0
+    v2 = call @may_unwind(v0)
+    try block1(v2), unwind block2(v1)
+block1(v3: i32):
+    call @cleanup(v1)
+    return v3
+block2(v4: ptr):
+    v5 = landing_pad
+    call @cleanup(v4)
+    resume v5
+}
+";
+
+#[test]
+fn unwind_edges_round_trip_and_verify() {
+    assert_round_trip(CLEANUP);
+    assert!(
+        verify_text(CLEANUP).is_empty(),
+        "{:?}",
+        verify_text(CLEANUP)
+    );
+}
+
+#[test]
+fn try_without_a_call_is_refused() {
+    let text = CLEANUP.replace("    v2 = call @may_unwind(v0)\n", "    v2 = iconst.i32 1\n");
+    let errors = verify_text(&text);
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("`try` ends a block without a call")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn an_instruction_after_the_guarded_call_is_refused_before_abi_lowering() {
+    let text = CLEANUP.replace(
+        "    try block1(v2)",
+        "    store.i32 v0, v1, align 4\n    try block1(v2)",
+    );
+    let errors = verify_text(&text);
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("between the guarded call and `try`")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn the_unwind_edge_needs_a_landing_block() {
+    let text = CLEANUP.replace("    v5 = landing_pad\n", "    v5 = null\n");
+    let errors = verify_text(&text);
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("does not start with `landing_pad`")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn only_unwind_edges_enter_a_landing_block() {
+    let text = CLEANUP.replace(
+        "try block1(v2), unwind block2(v1)",
+        "try block2(v1), unwind block2(v1)",
+    );
+    let errors = verify_text(&text);
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("the normal edge of `try` goes to a landing block")),
+        "{errors:?}"
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("an edge other than an unwind edge enters a landing block")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn landing_pad_starts_its_block() {
+    let text = CLEANUP.replace(
+        "    v5 = landing_pad\n    call @cleanup(v4)\n",
+        "    call @cleanup(v4)\n    v5 = landing_pad\n",
+    );
+    let errors = verify_text(&text);
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("not the first instruction of its block")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn the_call_result_is_not_available_along_the_unwind_edge() {
+    // As an unwind argument, used where the call has not returned.
+    let text = CLEANUP
+        .replace("unwind block2(v1)", "unwind block2(v1, v2)")
+        .replace("block2(v4: ptr):", "block2(v4: ptr, v6: i32):");
+    let errors = verify_text(&text);
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("the use of v2 is not dominated")),
+        "{errors:?}"
+    );
+    // In the landing block, which the call's block dominates.
+    let text = CLEANUP.replace(
+        "    resume v5\n",
+        "    v6 = iadd.i32 v2, v2\n    resume v5\n",
+    );
+    let errors = verify_text(&text);
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("the use of v2 is not dominated")),
+        "{errors:?}"
+    );
+    // Below the normal edge, the only way into its block, it is defined.
+    let text = CLEANUP.replace(
+        "    return v3\n",
+        "    v6 = iadd.i32 v2, v3\n    return v6\n",
+    );
+    assert!(verify_text(&text).is_empty(), "{:?}", verify_text(&text));
+}
+
+#[test]
+fn the_landing_pad_is_a_pointer_and_resume_takes_one() {
+    let text = CLEANUP.replace("    resume v5\n", "    resume v4\n");
+    assert!(verify_text(&text).is_empty(), "{:?}", verify_text(&text));
+    let text = CLEANUP.replace("    resume v5\n", "    v6 = iconst.i32 0\n    resume v6\n");
+    assert!(!verify_text(&text).is_empty());
+}
