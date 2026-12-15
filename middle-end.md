@@ -1478,7 +1478,10 @@ Clang emits it; the library routines are sequentially consistent, which
 every requested order allows. GCC 13 and 14 instead issue the
 `lock`-prefixed instruction on the misaligned address, which x86 executes
 atomically only with a bus lock (a split lock, which recent kernels may
-trap).
+trap). The legacy `__sync_bool_compare_and_swap` and
+`__sync_val_compare_and_swap`, which take the expected value itself, compare
+from a buffer holding it with the generic `__atomic_compare_exchange`; the
+buffer ends holding the value the object had, which the second returns.
 `tests/fixtures/programs/atomic_packed.c` checks them against Clang (GCC 13
 and 14 crash on its `double _Complex` member).
 C11: §6.5.16.2 paragraph 3 and footnote 113, pp. 103-104; PDF pp. 121-122.
