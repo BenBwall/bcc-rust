@@ -711,7 +711,7 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
         // instruction that rounds (`static_rounding.rs`).
         let saved = self
             .static_rounding
-            .and_then(|direction| direction.flt_rounds())
+            .and_then(crate::translation_phases::pragma_fenv::RoundingDirection::flt_rounds)
             .map(|mode| self.install_rounding(mode));
         _ = self.call_runtime(function, &[object, a[0], a[1], b[0], b[1]], None);
         if let Some(saved) = saved {
