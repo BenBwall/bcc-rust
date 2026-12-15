@@ -93,7 +93,7 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
         callee: Option<usize>,
     ) -> Result<Option<Value>, LoweringError> {
         if !self.unit.context.configuration.exceptions()
-            || callee.is_some_and(|binding| !self.may_unwind(binding))
+            || callee.is_some_and(|binding| !self.may_unwind(expression, binding))
         {
             return Ok(result);
         }
@@ -109,10 +109,21 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
         }
     }
 
-    /// Whether a call of the function `binding` may unwind: whether it is
-    /// declared neither `nothrow` nor, under Clang's rules, `const` or
-    /// `pure`.
-    pub(super) fn may_unwind(&self, binding: usize) -> bool {
+    /// Whether the call `call` of the function `binding` may unwind:
+    /// whether, where the call is made, the function is declared neither
+    /// `nothrow` nor, under Clang's rules, `const` or `pure`. A declaration
+    /// after the call does not change it, as Clang still guards the call.
+    pub(super) fn may_unwind(&self, call: &Expression<'_>, binding: usize) -> bool {
+        let clang = self.unit.context.configuration.compiler_identity() != CompilerIdentity::Gcc;
+        if let Some(pure) = self.unit.sema.unwinding_call(call) {
+            return !(clang && pure);
+        }
+        self.function_may_unwind(binding)
+    }
+
+    /// Whether the function `binding` may unwind as its declarations say:
+    /// none says `nothrow` nor, under Clang's rules, `const` or `pure`.
+    pub(super) fn function_may_unwind(&self, binding: usize) -> bool {
         let clang = self.unit.context.configuration.compiler_identity() != CompilerIdentity::Gcc;
         !self
             .unit
@@ -299,7 +310,7 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
         unwind: Unwind,
         source: SourceVectors,
     ) -> Result<(), LoweringError> {
-        if !self.unit.context.configuration.exceptions() || !self.may_unwind(function) {
+        if !self.unit.context.configuration.exceptions() || !self.function_may_unwind(function) {
             return Ok(());
         }
         let landing = match unwind {

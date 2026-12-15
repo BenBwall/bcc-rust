@@ -305,6 +305,12 @@ pub(crate) struct Function<'ir> {
     /// spill slot of its own. C99: §7.13.2.1 paragraph 4, p. 244; PDF p.
     /// 256.
     pub(crate) returns_twice:      bool,
+    /// No call of the function unwinds (GNU `nothrow`, and `const` or
+    /// `pure` under Clang's rules), recorded only under `-fexceptions`,
+    /// where it matters: the inliner gives a copied call of it no unwind
+    /// edge, and the LLVM back end marks it `nounwind`, as Clang does.
+    /// GNU extension: GCC manual, "Common Function Attributes", `nothrow`.
+    pub(crate) nothrow:            bool,
     /// The function has an `apply_args` and its C definition no prototype
     /// (an old-style `()` or identifier list), so a correct call may pass
     /// it arguments the signature does not name, in registers only the

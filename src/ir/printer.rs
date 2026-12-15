@@ -245,6 +245,9 @@ impl<'ir> Module<'ir> {
             if function.returns_twice {
                 f.write_str(" returns_twice")?;
             }
+            if function.nothrow {
+                f.write_str(" nothrow")?;
+            }
             if function.unprototyped {
                 f.write_str(" unprototyped")?;
             }

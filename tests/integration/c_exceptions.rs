@@ -221,6 +221,70 @@ void *f(void *args) {
         ));
     }
 
+    /// A `nothrow` that a later declaration adds leaves the calls before it
+    /// guarded, as Clang guards them; the calls after it get no edge.
+    #[test]
+    fn a_later_nothrow_leaves_earlier_calls_guarded() {
+        let source = "
+void h(int *);
+void q(void);
+void before(void) { int x __attribute__((cleanup(h))) = 0; q(); }
+void q(void) __attribute__((nothrow));
+void after(void) { int x __attribute__((cleanup(h))) = 0; q(); }
+";
+        for identity in ["--compiler-identity=clang", "--compiler-identity=gcc"] {
+            let ir = compiled(&[LINUX, identity, "-fexceptions", "--emit=ir"], source);
+            let before =
+                &ir[ir.find("function @before").unwrap()..ir.find("function @after").unwrap()];
+            let after = &ir[ir.find("function @after").unwrap()..];
+            assert!(
+                before.contains("call @q()\n    try block"),
+                "{identity}: {before}"
+            );
+            assert!(
+                !after.contains("call @q()\n    try block"),
+                "{identity}: {after}"
+            );
+            // The function's own flag, which the inliner and LLVM read, is
+            // its declarations' together.
+            assert!(ir.contains("function @q() external nothrow"), "{ir}");
+        }
+        // Without the option no function is flagged.
+        let plain = compiled(&[LINUX, "--emit=ir"], source);
+        assert!(!plain.contains("nothrow"), "{plain}");
+    }
+
+    /// A copy of a callee inlined at a guarded call gives its own calls the
+    /// site's landing block, but not those of a `nothrow` function, and
+    /// LLVM marks a `nothrow` function `nounwind`, as Clang does.
+    #[test]
+    fn nothrow_calls_stay_unguarded_in_inlined_copies_and_nounwind_in_llvm() {
+        let source = "
+void h(int *);
+void g(void);
+void quiet(void) __attribute__((nothrow));
+static inline void both(void) { quiet(); g(); }
+void f(void) { int x __attribute__((cleanup(h))) = 0; both(); }
+";
+        let ir = compiled(&[LINUX, "-fexceptions", "--opt=bcc", "--emit=ir"], source);
+        let f = &ir[ir.find("function @f").unwrap()..];
+        assert!(!f.contains("call @both"), "{f}");
+        assert!(f.contains("call @g()\n    try block"), "{f}");
+        assert!(!f.contains("call @quiet()\n    try block"), "{f}");
+        let llvm = compiled(&[LINUX, "-fexceptions", "--emit=llvm"], source);
+        let quiet = llvm
+            .lines()
+            .find(|line| line.starts_with("declare") && line.contains("@quiet"))
+            .unwrap();
+        let group = quiet.rsplit('#').next().unwrap().trim();
+        assert!(
+            llvm.lines()
+                .any(|line| line.starts_with(&format!("attributes #{group} "))
+                    && line.contains("nounwind")),
+            "{llvm}"
+        );
+    }
+
     #[test]
     fn exceptions_define_their_macro_where_the_compilers_do() {
         let probe = "#ifdef __EXCEPTIONS\nyes\n#else\nno\n#endif\n";

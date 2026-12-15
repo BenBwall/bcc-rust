@@ -127,6 +127,7 @@ pub(super) fn run(
             call,
             body,
             own_stack: false,
+            nothrow: &graph.nothrow,
         });
         size = grown;
     }
@@ -167,6 +168,16 @@ pub(super) struct Site<'b> {
     /// Whether the copy releases the stack it allocates where the call
     /// would have returned: a stack save before it and a restore after.
     pub(super) own_stack: bool,
+    /// Each function's [`crate::ir::Function::nothrow`], whose copied calls
+    /// get no unwind edge.
+    pub(super) nothrow:   &'b [bool],
+}
+
+/// Each function's [`crate::ir::Function::nothrow`], by its index.
+pub(super) fn nothrow_functions<'s>(module: &Module<'_>, scratch: &'s Bump) -> ArenaVec<'s, bool> {
+    let mut nothrow = ArenaVec::with_capacity_in(module.functions().count(), scratch);
+    nothrow.extend(module.functions().map(|(_, function)| function.nothrow));
+    nothrow
 }
 
 /// Expands `sites`, which hold each block's calls together and in program
@@ -360,13 +371,16 @@ impl<'s> Splitting<'s> {
                 }
                 if let Some(landing) = &landing
                     && Some(old) != guarded
-                    && matches!(
-                        body.inst(old),
-                        InstData::Call { .. } | InstData::CallIndirect { .. }
-                    )
+                    && match *body.inst(old) {
+                        | InstData::Call { func, .. } => !site.nothrow[func.index()],
+                        | InstData::CallIndirect { .. } => true,
+                        | _ => false,
+                    }
                 {
                     // The copied call may unwind: it ends its block with a
-                    // `try` into the call site's landing block.
+                    // `try` into the call site's landing block, unless its
+                    // callee is `nothrow`, which lowering gives no edge
+                    // either.
                     let next = draft.add_block();
                     draft.block_mut(new_block).term = Term::Try {
                         normal: Edge {
@@ -664,6 +678,8 @@ fn split_landing_block(draft: &mut Draft<'_, '_>, block: Block, pad: Inst) -> Bl
 /// expanded. Removing calls cannot introduce a new recursive component.
 pub(super) struct CallGraph<'s> {
     pub(super) order: ArenaVec<'s, FuncId>,
+    /// [`nothrow_functions`].
+    nothrow:          ArenaVec<'s, bool>,
     recursive:        ArenaVec<'s, bool>,
     unsafe_frame:     ArenaVec<'s, bool>,
 }
@@ -782,6 +798,7 @@ impl<'s> CallGraph<'s> {
         }
         Self {
             order,
+            nothrow: nothrow_functions(module, scratch),
             recursive,
             unsafe_frame,
         }

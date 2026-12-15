@@ -64,6 +64,7 @@ use crate::{
     },
     translation_phases::{
         SourceVectors,
+        parsing::syntax::Expression,
         preprocessing::{
             LiteralEncoding,
             StringTokenType,
@@ -555,6 +556,33 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             let entity = self.entity_of(binding);
             self.attributes.entity(entity).nothrow = true;
         }
+    }
+
+    /// Records a direct call of the function `callee` names, if any, made
+    /// while no declaration of it so far says `nothrow`: lowering guards it
+    /// under `-fexceptions` even if a later declaration adds `nothrow`, as
+    /// Clang does for the calls before that declaration. Whether one says
+    /// `pure` or `const` by then goes with it, for Clang's rules.
+    /// GNU extension: GCC manual, "Common Function Attributes", `nothrow`.
+    pub(in crate::translation_phases::semantic_analysis) fn note_unwinding_call(
+        &mut self,
+        call: &'tu Expression<'tu>,
+        callee: Option<usize>,
+    ) {
+        let Some(callee) =
+            callee.filter(|&binding| self.bindings[binding].kind == BindingKind::Function)
+        else {
+            return;
+        };
+        let entity = self.entity_of(callee);
+        let attributes = self.attributes.entities.get(&entity);
+        if attributes.is_some_and(|attributes| attributes.nothrow) {
+            return;
+        }
+        let pure = attributes.is_some_and(|attributes| attributes.pure);
+        _ = self
+            .unwinding_calls
+            .insert(std::ptr::from_ref(call).addr(), pure);
     }
 
     /// Whether a declaration of function `binding` says `returns_twice`.

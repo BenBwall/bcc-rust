@@ -284,6 +284,7 @@ fn expand_always_inline(
     // Copying a body moves no function's address to where it was not, so
     // one answer serves every step.
     let indirect_returns_twice = module.returns_twice_escapes();
+    let nothrow = inline::nothrow_functions(module, scratch);
     let mut steps = ArenaVec::new_in(scratch);
     let mut step_of = ArenaVec::new_in(scratch);
     step_of.resize(ids.len(), None);
@@ -308,7 +309,14 @@ fn expand_always_inline(
     for at in 0..steps.len() {
         let step = &steps[at];
         let (callee, external) = (step.callee, step.external);
-        expand_steps(module, callee, &steps[..at], 0, &step_of, &function_scratch);
+        expand_steps(
+            module,
+            callee,
+            &steps[..at],
+            0,
+            (&step_of, &nothrow),
+            &function_scratch,
+        );
         function_scratch.reset();
         let body = module
             .function(callee)
@@ -339,7 +347,7 @@ fn expand_always_inline(
             user,
             &steps[from..],
             from,
-            &step_of,
+            (&step_of, &nothrow),
             &function_scratch,
         );
         function_scratch.reset();
@@ -420,7 +428,7 @@ fn expand_steps(
     user: FuncId,
     steps: &[Step],
     first: usize,
-    step_of: &[Option<usize>],
+    (step_of, nothrow): (&[Option<usize>], &[bool]),
     scratch: &Bump,
 ) {
     let expanded = |data: &InstData| {
@@ -467,6 +475,7 @@ fn expand_steps(
                             .as_ref()
                             .expect("a step has a body"),
                         own_stack: step.own_stack,
+                        nothrow,
                     });
                 }
             }

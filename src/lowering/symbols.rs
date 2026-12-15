@@ -18,7 +18,10 @@ use super::{
     },
 };
 use crate::{
-    configuration::DefaultVisibility,
+    configuration::{
+        CompilerIdentity,
+        DefaultVisibility,
+    },
     ir::{
         Align,
         DllStorage as IrDllStorage,
@@ -47,6 +50,19 @@ use crate::{
 };
 
 impl Unit<'_, '_, '_> {
+    /// Whether, under `-fexceptions`, no call of the function `binding`
+    /// unwinds as its declarations say: GNU `nothrow`, or `const` or `pure`
+    /// under Clang's rules ([`crate::ir::Function::nothrow`]). Without the
+    /// option nothing unwinds into a landing pad, and the flag is left off.
+    pub(super) fn nothrow(&self, binding: usize) -> bool {
+        let clang = self.context.configuration.compiler_identity() != CompilerIdentity::Gcc;
+        self.context.configuration.exceptions()
+            && self
+                .sema
+                .entity_attributes(binding)
+                .is_some_and(|attributes| attributes.nothrow || (clang && attributes.pure))
+    }
+
     /// The IR linkage of the entity `binding` declares: internal for C
     /// internal linkage, weak for a `weak` external entity, selectany for a
     /// Microsoft `selectany` object this unit defines and for an inline
@@ -208,8 +224,8 @@ impl Unit<'_, '_, '_> {
     }
 
     /// Gives a newly declared symbol its entity's section, retention,
-    /// visibility and, for a function, code alignment and returns-twice
-    /// fact.
+    /// visibility and, for a function, code alignment and its returns-twice
+    /// and `nothrow` facts.
     pub(super) fn symbol_attributes(&mut self, binding: usize, symbol: Symbol) {
         if let Symbol::Function(func) = symbol {
             self.module.function_mut(func).returns_twice = self
@@ -217,6 +233,7 @@ impl Unit<'_, '_, '_> {
                 .entity(binding)
                 .expect(super::ENTITY_FACTS)
                 .returns_twice;
+            self.module.function_mut(func).nothrow = self.nothrow(binding);
         }
         let Some(&attributes) = self.sema.entity_attributes(binding) else {
             return;

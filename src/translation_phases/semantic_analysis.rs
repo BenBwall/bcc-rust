@@ -369,6 +369,7 @@ pub(crate) fn analyze<'tu>(
         control: analyzer.control.retain(analyzer.types.tu),
         effects: analyzer.effects.retain(),
         expression_actions: analyzer.expression_actions,
+        unwinding_calls: analyzer.unwinding_calls,
         symbols,
         function_extensions: analyzer.function_extensions,
         assembly: AssemblyFacts {
@@ -2522,6 +2523,10 @@ struct Analyzer<'a, 'tu, 's> {
     expressions:              ArenaVec<'tu, ExpressionInfo<'tu>>,
     effects:                  effects::EffectBuilder<'tu, 's>,
     expression_actions:       ArenaMap<'tu, usize, BoundSiteFacts<'tu>>,
+    /// The direct calls made before any declaration of their callee said
+    /// `nothrow`, by expression address, with whether one had said `pure`
+    /// or `const` by then (`expressions.rs`, `note_unwinding_call`).
+    unwinding_calls:          ArenaMap<'tu, usize, bool>,
     binding_bounds:           ArenaMap<'tu, usize, &'tu [usize]>,
     next_parameter:           usize,
     function_controls:        ArenaMap<'s, usize, (FunctionControl, Option<RegionId>)>,
