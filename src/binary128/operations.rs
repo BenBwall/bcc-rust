@@ -218,8 +218,10 @@ fn add(a: Binary128, b: Binary128, subtract: bool) -> Binary128 {
         | (Class::Infinite, _) => Binary128::infinity(a_negative),
         | (_, Class::Infinite) => Binary128::infinity(b_negative),
         // C99 Annex F.8.3: `-0 + -0` is the only sum of zeros that is `-0`
-        // when rounding to nearest.
-        | (Class::Zero, Class::Zero) => Binary128::zero(a_negative && b_negative),
+        // when rounding to nearest; downward `+0 + -0` is `-0` too.
+        | (Class::Zero, Class::Zero) if a_negative != b_negative =>
+            Binary128::zero(crate::float_parsing::soft_rounding().zero_sum_is_negative()),
+        | (Class::Zero, Class::Zero) => Binary128::zero(a_negative),
         | (Class::Zero, _) => b.with_sign(b_negative),
         | (_, Class::Zero) => a,
         | (
@@ -256,8 +258,11 @@ fn add(a: Binary128, b: Binary128, subtract: bool) -> Binary128 {
                     | Ordering::Greater => (high.1, high_magnitude - low_magnitude),
                     | Ordering::Less => (low.1, low_magnitude - high_magnitude),
                     // An exact zero difference is +0 when rounding to
-                    // nearest (IEC 60559 §6.3).
-                    | Ordering::Equal => return Binary128::zero(false),
+                    // nearest and -0 downward (IEC 60559 §6.3).
+                    | Ordering::Equal =>
+                        return Binary128::zero(
+                            crate::float_parsing::soft_rounding().zero_sum_is_negative(),
+                        ),
                 }
             };
             Binary128::rounded(negative, exponent, Wide::new(magnitude))

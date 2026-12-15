@@ -3,9 +3,12 @@
 //!
 //! Every operation hands [`round`] its exact result, or one whose discarded
 //! low bits are summarized by a sticky bit below the rounding position.
-//! Rounding is to nearest, ties to even, at the format's precision; a
-//! magnitude below the smallest normal is first denormalized, so a denormal
-//! result is rounded once at its own, smaller precision.
+//! Rounding is to nearest, ties to even, at the format's precision, or in
+//! the direction the software floating library has installed (the
+//! interpreter's `_Float16`, `__bf16` and `__float128` conversions in the
+//! program's mode); a magnitude below the smallest normal is first
+//! denormalized, so a denormal result is rounded once at its own, smaller
+//! precision.
 
 use super::{
     BIAS,
@@ -87,11 +90,17 @@ pub(super) enum Rounded {
     Infinite,
 }
 
-/// Rounds `magnitude × 2^exponent` into `format`, to nearest with ties to
-/// even. A nonzero bit below the rounding position may stand for any
-/// nonzero remainder (a sticky bit).
-/// C99: §5.2.4.2.2 paragraph 7, p. 24; PDF p. 36 (`FLT_ROUNDS` 1).
-pub(super) fn round(format: Binary, exponent: i32, magnitude: u128) -> Rounded {
+/// Rounds `magnitude × 2^exponent`, of the sign `negative` says, into
+/// `format`, to nearest with ties to even, or in the direction the software
+/// floating library has installed ([`crate::float_parsing::RoundingScope`];
+/// the interpreter installs the program's mode for the `_Float16`,
+/// `__bf16` and `__float128` conversions it computes here). A nonzero bit
+/// below the rounding position may stand for any nonzero remainder (a
+/// sticky bit). Past the format's range a direction toward zero gives the
+/// greatest finite value.
+/// C99: §5.2.4.2.2 paragraph 7, p. 24; PDF p. 36 (`FLT_ROUNDS`); §F.7.3
+/// paragraph 1, p. 449; PDF p. 461.
+pub(super) fn round(format: Binary, negative: bool, exponent: i32, magnitude: u128) -> Rounded {
     if magnitude == 0 {
         return Rounded::Zero;
     }
@@ -116,7 +125,8 @@ pub(super) fn round(format: Binary, exponent: i32, magnitude: u128) -> Rounded {
             )
         },
     };
-    if half && (sticky || significand & 1 != 0) {
+    let direction = crate::float_parsing::soft_rounding();
+    if direction.rounds_up(negative, half, sticky, significand & 1 != 0) {
         significand += 1;
         if significand == 1 << precision {
             significand >>= 1;
@@ -126,7 +136,14 @@ pub(super) fn round(format: Binary, exponent: i32, magnitude: u128) -> Rounded {
     if significand == 0 {
         Rounded::Zero
     } else if quantum + precision - 1 > format.max_exponent {
-        Rounded::Infinite
+        if direction.overflows_to_infinity(negative) {
+            Rounded::Infinite
+        } else {
+            Rounded::Finite {
+                quantum:     format.max_exponent - (precision - 1),
+                significand: (1 << precision) - 1,
+            }
+        }
     } else {
         #[expect(
             clippy::cast_possible_truncation,
@@ -143,7 +160,7 @@ pub(super) fn round(format: Binary, exponent: i32, magnitude: u128) -> Rounded {
 impl X87 {
     /// The x87 value nearest `magnitude × 2^exponent` with the given sign.
     pub(crate) fn rounded(negative: bool, exponent: i32, magnitude: u128) -> Self {
-        match round(Binary::EXTENDED, exponent, magnitude) {
+        match round(Binary::EXTENDED, negative, exponent, magnitude) {
             | Rounded::Zero => Self::zero(negative),
             | Rounded::Infinite => Self::infinity(negative),
             | Rounded::Finite {
@@ -284,7 +301,12 @@ impl X87 {
             } => encode(
                 format,
                 self.is_negative(),
-                round(format, exponent, u128::from(significand)),
+                round(
+                    format,
+                    self.is_negative(),
+                    exponent,
+                    u128::from(significand),
+                ),
             ),
         }
     }
@@ -322,7 +344,11 @@ pub(crate) fn nearest_binary(single: bool, negative: bool, exponent: i32, magnit
 /// C99: §6.3.1.4 paragraph 2, pp. 43-44; PDF pp. 55-56; §6.3.1.5 paragraph
 /// 2, p. 44; PDF p. 56.
 pub(crate) fn nearest(format: Binary, negative: bool, exponent: i32, magnitude: u128) -> u64 {
-    encode(format, negative, round(format, exponent, magnitude))
+    encode(
+        format,
+        negative,
+        round(format, negative, exponent, magnitude),
+    )
 }
 
 /// The IEEE `format` encoding of a rounded magnitude with the given sign.

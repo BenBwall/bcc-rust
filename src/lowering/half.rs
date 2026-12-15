@@ -159,11 +159,18 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
     /// An `f32` rounded to the 16-bit type `ty`; a constant rounds here, and
     /// a constant NaN keeps its payload's top and its signaling, as GCC and
     /// Clang fold it (`(_Float16) __builtin_nansf16 ("3")` is `0x7c03`).
+    /// Where the rounding mode may change (`Module::dynamic_rounding`) only
+    /// an exact constant folds; an inexact one rounds at run time in the
+    /// program's mode, as every other conversion there.
+    /// C99: §F.7.4 paragraph 2, p. 449; PDF p. 461.
     pub(super) fn round_single(&mut self, value: Value, ty: Type) -> Value {
         match (self.single_constant(value), ty.half_format()) {
             | (Some(single), Some(format)) if single.is_nan() =>
                 self.fconst(ty, u128::from(format.narrow_nan_f32(single.to_bits()))),
-            | (Some(single), Some(format)) => self.fconst(ty, u128::from(format.round_f32(single))),
+            | (Some(single), Some(format))
+                if !self.unit.module.dynamic_rounding()
+                    || format.widen(format.round_f32(single)).to_bits() == single.to_bits() =>
+                self.fconst(ty, u128::from(format.round_f32(single))),
             | _ => self.convert(Opcode::Fptrunc, ty, value),
         }
     }

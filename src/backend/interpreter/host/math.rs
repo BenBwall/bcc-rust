@@ -55,12 +55,15 @@ pub(super) fn call(
     // One guard for every name the table and glibc's aliases resolve, by
     // the precision the function computes in: the x87 functions compute
     // glibc's algorithms on the x87 model, to nearest, and keep no flags
-    // (`floating_environment.rs`); `float` and `double` run in the host's
-    // C library in the program's environment.
+    // (`floating_environment.rs`), but for those whose result no mode
+    // changes; `float` and `double` run in the host's C library in the
+    // program's environment.
     let precision = glibc_lgamma(call.name, long_double)
         .map(|(precision, _)| precision)
         .or_else(|| lookup(call.name, long_double).map(|(_, precision)| precision))?;
-    if let Err(fault) = environment_guard(precision) {
+    let independent = lookup(call.name, long_double)
+        .is_some_and(|(operation, _)| operation.independent_of_mode());
+    if let Err(fault) = environment_guard(precision, independent) {
         return Some(Err(fault));
     }
     if let Some((precision, reentrant)) = glibc_lgamma(call.name, long_double) {
@@ -94,10 +97,17 @@ pub(super) fn call(
 /// Refuses, where the interpreter keeps the program's floating environment
 /// and its mode is not to nearest, a math function that computes in
 /// `precision` on a model that rounds to nearest only (the x87 functions),
-/// and notes that it cannot report the flags after one.
-fn environment_guard(precision: Type) -> Result<(), Fault> {
+/// unless its result is `independent` of the mode, and notes that it cannot
+/// report the flags after one.
+fn environment_guard(precision: Type, independent: bool) -> Result<(), Fault> {
     match precision {
         | Type::F32 | Type::F64 => Ok(()),
+        | _ if independent => {
+            drop(crate::backend::interpreter::floating_environment::modelled(
+                "a long double math function",
+            ));
+            Ok(())
+        },
         | _ => crate::backend::interpreter::floating_environment::unmodelled(
             "a long double math function",
         ),
@@ -552,6 +562,40 @@ enum Operation {
     Nan,
     Nexttoward,
     Fma,
+}
+
+impl Operation {
+    /// Whether the function's result is the same in every rounding mode:
+    /// it rounds nothing (`floor`, `fabs`, `frexp`, `fmod`, `nextafter`),
+    /// or rounds in a direction of its own (`round`, `lround`). C99:
+    /// §7.12.9-§7.12.12, pp. 232-239; PDF pp. 244-251; §F.9.6-§F.9.9,
+    /// pp. 463-466; PDF pp. 475-478.
+    const fn independent_of_mode(self) -> bool {
+        matches!(
+            self,
+            Self::Fabs
+                | Self::Ceil
+                | Self::Floor
+                | Self::Round
+                | Self::Roundeven
+                | Self::Trunc
+                | Self::Fmod
+                | Self::Remainder
+                | Self::Remquo
+                | Self::Copysign
+                | Self::Nextafter
+                | Self::Nexttoward
+                | Self::Fmax
+                | Self::Fmin
+                | Self::Frexp
+                | Self::Ilogb
+                | Self::Logb
+                | Self::Modf
+                | Self::Lround
+                | Self::Llround
+                | Self::Nan
+        )
+    }
 }
 
 fn single(
@@ -1162,13 +1206,17 @@ mod tests {
             .map(String::from),
         );
         let mut refused = 0;
+        let mut computed = 0;
         for name in &names {
-            let Some(precision) = ({
+            let Some((precision, independent)) = ({
                 let mut buffer = [0; 32];
                 let name = floatn_alias(name, &mut buffer).unwrap_or(name);
+                let independent = lookup(name, Type::F80)
+                    .is_some_and(|(operation, _)| operation.independent_of_mode());
                 glibc_lgamma(name, Type::F80)
                     .map(|(precision, _)| precision)
                     .or_else(|| lookup(name, Type::F80).map(|(_, precision)| precision))
+                    .map(|precision| (precision, independent))
             }) else {
                 continue;
             };
@@ -1184,10 +1232,16 @@ mod tests {
                 outcome,
                 Some(Err(Fault::Unsupported(Unsupported::RoundingMode(_))))
             );
-            assert_eq!(stopped, precision == Type::F80, "{name}: {precision}");
+            // A function whose result no mode changes runs on.
+            assert_eq!(
+                stopped,
+                precision == Type::F80 && !independent,
+                "{name}: {precision}"
+            );
             refused += usize::from(stopped);
+            computed += usize::from(precision == Type::F80 && independent);
         }
-        assert!(refused > 100, "{refused}");
+        assert!(refused > 100 && computed > 20, "{refused} {computed}");
     }
 
     /// glibc's `_Float128` functions the interpreter does not compute stop

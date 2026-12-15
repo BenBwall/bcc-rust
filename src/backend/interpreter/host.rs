@@ -552,7 +552,10 @@ impl DefaultHost<'_> {
         if let Some(result) = self.strings(call, memory) {
             return result;
         }
-        if quad::FUNCTIONS.contains(&call.name)
+        // The binary128 model computes these in the program's mode but for
+        // the conversions to and from text, whose decimal rounding it
+        // computes to nearest only.
+        if matches!(call.name, "strtof128" | "strfromf128")
             && let Err(fault) =
                 super::floating_environment::unmodelled("a __float128 library function")
         {

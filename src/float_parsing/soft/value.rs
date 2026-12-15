@@ -38,6 +38,49 @@ pub(crate) enum SoftRounding {
     TowardZero,
 }
 
+impl SoftRounding {
+    /// Whether a value of the sign `negative`, cut below its last kept bit
+    /// (odd when `odd`) where the first dropped bit is `half` and any
+    /// other is `sticky`, rounds away from zero by one unit.
+    /// IEC 60559's directed rounding: C99 Annex F.7.3, p. 449; PDF p. 461.
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "The four bits a rounding decision reads."
+    )]
+    pub(crate) const fn rounds_up(
+        self,
+        negative: bool,
+        half: bool,
+        sticky: bool,
+        odd: bool,
+    ) -> bool {
+        let inexact = half || sticky;
+        match self {
+            | Self::ToNearest => half && (sticky || odd),
+            | Self::TowardZero => false,
+            | Self::Upward => inexact && !negative,
+            | Self::Downward => inexact && negative,
+        }
+    }
+
+    /// Whether a value of the sign `negative` beyond the format's range
+    /// rounds to infinity rather than to the greatest finite value.
+    pub(crate) const fn overflows_to_infinity(self, negative: bool) -> bool {
+        match self {
+            | Self::ToNearest => true,
+            | Self::TowardZero => false,
+            | Self::Upward => !negative,
+            | Self::Downward => negative,
+        }
+    }
+
+    /// The sign of an exact zero sum of operands of opposite signs: `-0`
+    /// downward, `+0` otherwise.
+    pub(crate) const fn zero_sum_is_negative(self) -> bool {
+        matches!(self, Self::Downward)
+    }
+}
+
 std::thread_local! {
     /// The direction [`round`] rounds in.
     static ROUNDING: Cell<SoftRounding> = const { Cell::new(SoftRounding::ToNearest) };

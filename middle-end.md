@@ -5789,8 +5789,8 @@ truncating control word), in every mode, as C requires. Conversions of
 128-bit integers, `__float128` arithmetic and `_Float16` conversions call
 libgcc's soft-float routines, which read the mode from MXCSR and raise
 their flags (`FP_INIT_ROUNDMODE`, `__sfp_handle_exceptions`); the
-differential below does not cover them, since the interpreter refuses
-them outside the default mode. `fma`,
+differential's `--types` cases cover them (see "Software types in a
+directed mode" below). `fma`,
 `sqrt`, `rint`, `nearbyint`, `lrint` and the rest are calls of the C
 library, which follows the mode where C asks (`rint`, `nearbyint`, `lrint`
 and `llrint` use it; `round`, `floor`, `ceil` and `trunc` do not).
@@ -5848,21 +5848,27 @@ program that does not see its environment, nor into any host arithmetic
 of the compiler; its test runs a compilation from a thread set to round
 upward.
 
-What the interpreter cannot compute in another mode it refuses by name in
-a mode other than to nearest, and notes that it cannot report the flags
-after it: `__float128` arithmetic and rounding conversions, `_Float16` and
-`__bf16` rounding conversions (their software models round to nearest), the
-x87 `long double` math functions (glibc's algorithms on the x87 model), the
-`__float128` and complex library routines, `scanf`'s floating conversions
-and the SSE vector instructions. Reading the flags after one
+What the interpreter computes in software it computes in the program's
+mode, but does not report the flags of: `__float128` arithmetic and
+conversions, `sqrtf128`, `rintf128`, `nearbyintf128` and the other
+`__float128` functions but the text conversions, and `_Float16` and
+`__bf16` conversions (see "Software types in a directed mode" below). What
+it cannot compute in another mode it refuses by name in a mode other than
+to nearest, and notes that it cannot report the flags after it: the x87
+`long double` math functions whose result the mode changes (glibc's
+algorithms on the x87 model, to nearest; `floorl`, `fmodl`, `frexpl` and the
+others whose result no mode changes run on), `strtof128` and `strfromf128`,
+the complex library routines, `scanf`'s floating conversions and the SSE
+vector instructions. Reading the flags after either
 (`fetestexcept`, `fegetexceptflag`, `fegetenv`, `feholdexcept`) stops the
 program by name until it clears all flags or sets a new environment. A
 request to trap (`feenableexcept` of an exception, `FE_NOMASK_ENV`, an
 environment with an exception unmasked) stops it too, since the trap would
 raise `SIGFPE`. Every name the math table and glibc's aliases resolve
 (`lgammal_r`, `expf64x`, the `__builtin_` spellings) passes one guard keyed
-on the precision it computes in (`host/math.rs`, `environment_guard`), and a
-test walks the whole table and every alias spelling. `printf` raises
+on the precision it computes in and on whether the mode changes its result
+(`host/math.rs`, `environment_guard`, `Operation::independent_of_mode`), and
+a test walks the whole table and every alias spelling. `printf` raises
 "invalid" for a signaling NaN, as glibc's NaN test does.
 
 A signal handler starts in the initial environment (to nearest, no flag;
@@ -6090,6 +6096,58 @@ build of the pragma programs (`clang-pragma-O0`) differs from bcc on 682
 of the 7,200 lines, each an operation it computes in the dynamic mode.
 Under the GCC identity, which ignores the pragma, the 7,200 lines match
 its emulation, the program without the pragma, as in the dynamic run.
+
+## Software types in a directed mode (2026-12-15)
+
+The interpreter computes `__float128`, `_Float16` and `__bf16` in software
+(`binary128`, `half_precision`, and the x87 module's rounding core they
+narrow through), as libgcc's soft-float routines compute them, which read
+the rounding mode from MXCSR (`FP_INIT_ROUNDMODE` in libgcc's
+`config/i386/sfp-machine.h`) and so follow `fesetround` in compiled code.
+Both rounding cores (`Binary128::rounded`, `x87::conversion::round`) round
+in the direction the software floating library has installed
+(`float_parsing::RoundingScope`, `SoftRounding::rounds_up`): to nearest
+with ties to even, or a directed mode, an overflow toward zero giving the
+greatest finite value; an exact zero sum of opposite signs is `-0`
+downward. Where the interpreter keeps the program's environment
+(`floating_environment.rs`), each such operation and conversion runs with
+the program's mode installed (`type_rounding`, `conversion_rounding`), as
+do the `__float128` functions it implements (`rintf128` and
+`nearbyintf128` round to an integer in the mode), so the values are
+libgcc's and glibc's in every mode. Their flags are not modelled: reading
+the flags after one stops the program by name, as before, until it clears
+them. Still refused in a mode other than to nearest: `strtof128` and
+`strfromf128` (their decimal rounding is computed to nearest), the x87
+`long double` math functions whose result depends on the mode, the
+complex routines, `scanf` and the SSE vector instructions. Semantic
+analysis still refuses a `__float128`, `_Float16` or `__bf16` constant it
+would fold in a constant rounding mode other than to nearest, since those
+folds raise no flags it can tell an exact one by. The new cases also found
+that lowering folded GCC's `_Float16` excess (`round_single`, `half.rs`)
+to nearest where the mode may change; there an inexact one now rounds at
+run time, and only an exact one folds.
+
+**Verification.** `scripts/rounding_differential.py --types f128,f16[,bf16]`
+adds cases in these types: the four operations and `sqrtf128`, compound
+assignment, conversions to and from every other floating type and the
+integers of 8 to 64 bits, and comparisons, on operands of every class,
+printing 0 for their flags. The LLVM arms are left out of programs with
+`__bf16`, which bcc refuses there by name (LLVM 23 miscompiles `bf16`
+conversions in strict code). `tests/integration/rounding_math.rs`
+(`software_types_compute_in_the_programs_mode`) pins a program's results in
+the four modes on every arm, equal to GCC 13's. On 2026-12-15, with the
+pinned Clang 23.1.5 as the Clang reference, `--types f128,f16 --access
+pragma,option` for 6 seeds of 300 cases under both identities (24 programs,
+28,800 lines) gave no disagreement among the eight arms; 28,304 lines match
+both references, 140 Clang's only, 132 GCC's only, 208 Clang's where GCC's
+levels disagree and 16 neither, the categories of the dynamic-mode run
+above. With `bf16` too, 4 seeds (16 programs, 19,200 lines) gave no
+disagreement among the interpreter and native arms; Clang 23 stops on
+`__bf16` in strict code ("Do not know how to soft promote this operator's
+operand"), so GCC is the only reference: 19,024 lines match it at both
+levels, 112 fall where its `-O0` and `-O2` disagree, and 64 differ only in
+the flags of a constant conversion to an integer that GCC folds raising
+nothing.
 
 ## Sibling calls (2026-12-13)
 

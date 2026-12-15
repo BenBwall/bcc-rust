@@ -76,8 +76,10 @@ impl Machine<'_, '_, '_> {
                         return Ok(None);
                     },
                     | _ if opcode.is_int_binary() => int_binary(opcode, ty, flags, a, b)?,
-                    | _ => super::floating_environment::check_type(ty)
-                        .map(|()| float_binary(opcode, ty, a, b))?,
+                    | _ => {
+                        let _mode = super::floating_environment::type_rounding(ty);
+                        float_binary(opcode, ty, a, b)
+                    },
                 }
             },
             | InstData::Atomic {
@@ -280,12 +282,12 @@ impl Machine<'_, '_, '_> {
                             RuntimeValue::Ptr(self.memory.pointer_from_address(truncate_u64(bits))),
                         | _ => RuntimeValue::Poison,
                     },
-                    | _ => super::floating_environment::check_conversion(
-                        opcode,
-                        body.value_type(arg),
-                        ty,
-                    )
-                    .map(|()| convert(opcode, body.value_type(arg), ty, value))?,
+                    | _ => {
+                        let from = body.value_type(arg);
+                        let _mode =
+                            super::floating_environment::conversion_rounding(opcode, from, ty);
+                        convert(opcode, from, ty, value)
+                    },
                 }
             },
             | InstData::IntCompare {
@@ -306,7 +308,7 @@ impl Machine<'_, '_, '_> {
                 ty,
                 [self.value(a), self.value(b)],
                 |a, b| float_compare(cond, ty, a, b),
-            )?,
+            ),
             | InstData::Select {
                 args: [cond, a, b], ..
             } => match self.value(cond) {

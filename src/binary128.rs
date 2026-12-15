@@ -1,6 +1,8 @@
 //! IEEE binary128 values: conversion from decimal or hexadecimal floating
 //! spellings, and arithmetic computed in software, bit for bit as libgcc's
-//! soft-float routines compute it on x86-64 in the default rounding mode.
+//! soft-float routines compute it on x86-64: to nearest, or in the
+//! direction the software floating library has installed
+//! (`float_parsing::RoundingScope`), as libgcc reads the mode from MXCSR.
 //!
 //! Conversion reads a spelling, builds an exact integer significand, and
 //! rounds it into the binary128 carrier; arena-backed integer limbs hold

@@ -83,6 +83,18 @@ class GeneratorTests(unittest.TestCase):
             # GCC ignores the pragma: no mode is installed.
             self.assertNotIn("fesetround(saved)", gcc)
 
+    def test_types_add_software_cases_that_print_no_flags(self):
+        source = "".join(harness.Program(seed, 200, "pragma", types=("f128", "f16", "bf16")).source()
+                         for seed in (1, 2))
+        for text in ("__float128 r", "_Float16 r", "__bf16 r", "sqrtf128(", "Q)",
+                     "((_Float16) ", "((__bf16) "):
+            self.assertIn(text, source)
+        for case in source.split("static void case")[1:]:
+            case = case.split("\n}\n")[0]
+            if any(name in case for name in ("__float128", "_Float16", "__bf16", "Q)")):
+                self.assertNotIn("fetestexcept", case, case)
+        self.assertNotIn("__float128", harness.Program(1, 200, "pragma").source())
+
     def test_clangs_own_pragma_build_is_counted_apart(self):
         _, _, against = harness.judge(
             {"I0": ["0 0 1 20", "1 0 2 20"]},
