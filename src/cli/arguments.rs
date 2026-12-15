@@ -28,6 +28,7 @@ use clap::{
 
 use super::{
     Cli,
+    code_generation::BackEnd,
     warning_options,
 };
 use crate::{
@@ -416,6 +417,21 @@ impl Cli {
             .with_diagnostic_presentation(presentation)
             .with_max_nesting_depth(self.max_nesting_depth)
             .with_cl_warnings(self.cl_warnings())
+            .with_non_call_exceptions(self.non_call_exceptions())
+    }
+
+    /// Whether `-fnon-call-exceptions` is in effect: the last of it and its
+    /// `-fno-` form asks, and the code is not for LLVM under Clang's
+    /// identity, where it is ignored as Clang's driver ignores it
+    /// (`clang-ignored.list`; Clang 23 accepts it silently and passes it no
+    /// further). The native back end and the interpreter honour it under
+    /// both identities, and LLVM under GCC's while its IR optimizer is off
+    /// ([`Self::non_call_exceptions_conflict`]).
+    fn non_call_exceptions(&self) -> bool {
+        self.last_of("-fnon-call-exceptions", "-fno-non-call-exceptions")
+            && !(self.code_generation.backend == BackEnd::Llvm
+                && !self.code_generation.interpret
+                && CompilerIdentity::from(self.compiler_identity) != CompilerIdentity::Gcc)
     }
 
     /// `cl`'s warning level and numbered warnings, as the `cl` personality
@@ -602,6 +618,26 @@ impl Cli {
             "-fasynchronous-unwind-tables",
         ) && !self.last_of("-funwind-tables", "-fno-unwind-tables")
             && !self.last_of("-fexceptions", "-fno-exceptions")
+            && !self.non_call_exceptions()
+    }
+
+    /// Why `-fnon-call-exceptions` cannot be honoured with the selected back
+    /// end, if it cannot: LLVM's IR optimizer marks a function whose only
+    /// unwinding would be a trapping instruction `nounwind`, and then drops
+    /// the landing pads of its callers, as Clang's `-O2` code shows, and
+    /// WebAssembly has no unwinding from a trap.
+    pub(super) fn non_call_exceptions_conflict(&self) -> Option<&'static str> {
+        if !self.non_call_exceptions() {
+            return None;
+        }
+        if self.target.is_wasm() {
+            return Some("-fnon-call-exceptions is not supported for WebAssembly targets");
+        }
+        self.code_generation.llvm_optimizes().then_some(
+            "-fnon-call-exceptions needs LLVM's IR optimizer off (--llvm-opt=O0) or \
+             --backend=native: LLVM infers nounwind for a function whose only unwinding is a \
+             trapping instruction and drops its callers' cleanups",
+        )
     }
 
     /// Whether the locals live in memory: `--stack-locals` or a compiler
@@ -1305,6 +1341,8 @@ enum LanguageFlag {
     RoundingMath(bool),
     /// `-fexceptions` (true) or `-fno-exceptions`.
     Exceptions(bool),
+    /// `-fnon-call-exceptions` (true) or `-fno-non-call-exceptions`.
+    NonCallExceptions(bool),
     /// `--general-regs-only`, which GCC's `-mgeneral-regs-only` maps to.
     GeneralRegsOnly,
     /// `--user-interrupts`, which `-muintr` maps to.
@@ -1501,6 +1539,8 @@ impl LanguageFlag {
             | "-fno-rounding-math" => return Some(Self::RoundingMath(false)),
             | "-fexceptions" => return Some(Self::Exceptions(true)),
             | "-fno-exceptions" => return Some(Self::Exceptions(false)),
+            | "-fnon-call-exceptions" => return Some(Self::NonCallExceptions(true)),
+            | "-fno-non-call-exceptions" => return Some(Self::NonCallExceptions(false)),
             | "--general-regs-only" => return Some(Self::GeneralRegsOnly),
             | "--user-interrupts" => return Some(Self::UserInterrupts),
             | "-fno-honor-nans" | "-fhonor-nans" =>
@@ -1802,6 +1842,7 @@ impl LanguageFlag {
             | Self::SignalingNans(enabled) => configuration.with_signaling_nans(enabled),
             | Self::RoundingMath(enabled) => configuration.with_rounding_math(enabled),
             | Self::Exceptions(enabled) => configuration.with_exceptions(enabled),
+            | Self::NonCallExceptions(enabled) => configuration.with_non_call_exceptions(enabled),
             | Self::GeneralRegsOnly => configuration.with_general_regs_only(true),
             | Self::UserInterrupts => configuration.with_user_interrupts(true),
             | Self::FloatingPointGroup(group, relaxed) => group.apply(configuration, relaxed),

@@ -12,6 +12,9 @@
 //! since an address names the target; the allocator keeps every value live
 //! across them in one place instead.
 //!
+//! A landing pad's edge is never split: it leaves from the guarded call,
+//! and the allocator keeps every value live along it in one place.
+//!
 //! After the rewrite, most of these blocks (and the selector's edge blocks
 //! whose copies coalescing removed) hold nothing but a `jmp`. Branches to
 //! them go straight to their target, and blocks no branch reaches any more
@@ -79,6 +82,16 @@ pub(super) fn split_critical_edges<'a>(func: &mut MFunction<'a>, arena: &'a Bump
                     not_taken,
                 };
             },
+            // A landing pad's edge leaves from the guarded call, where no
+            // move can go, and every value live along it keeps one
+            // location; only the normal edge is split.
+            | Some(&MInst::Try { normal, unwind }) => {
+                let normal = split(block, normal, func);
+                *func.blocks[block]
+                    .insts
+                    .last_mut()
+                    .expect("the block ends in the branch") = MInst::Try { normal, unwind };
+            },
             // A table entry names its block, so the entries of an edge
             // can name a block made for it.
             | Some(&MInst::JmpTable { table, .. }) =>
@@ -120,6 +133,12 @@ pub(super) fn thread_jumps<'a>(func: &mut MFunction<'a>, arena: &'a Bump) {
             addressed[block.index()] = true;
         }
     }
+    // A landing pad's address is in the call-site table.
+    for data in &func.blocks {
+        if let Some(&MInst::Try { unwind, .. }) = data.insts.last() {
+            addressed[unwind.index()] = true;
+        }
+    }
     let mut forward = ArenaVec::with_capacity_in(blocks, arena);
     forward.extend((0..blocks).map(MBlock::new));
     for block in 0..blocks {
@@ -149,6 +168,11 @@ pub(super) fn thread_jumps<'a>(func: &mut MFunction<'a>, arena: &'a Bump) {
             | MInst::Jmp { target } =>
                 *last = MInst::Jmp {
                     target: destination(target),
+                },
+            | MInst::Try { normal, unwind } =>
+                *last = MInst::Try {
+                    normal: destination(normal),
+                    unwind,
                 },
             | MInst::Jcc {
                 cond,

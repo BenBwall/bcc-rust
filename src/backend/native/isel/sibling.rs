@@ -88,6 +88,9 @@ pub(crate) enum SiblingRefusal {
     /// An indirect call with a static chain, or a guard with no register
     /// left for its check.
     Registers,
+    /// The call may unwind into a landing pad of the calling function,
+    /// whose cleanups run after it.
+    Guarded,
 }
 
 impl SiblingRefusal {
@@ -107,6 +110,7 @@ impl SiblingRefusal {
             | Self::Result => "the result does not come back as the calling function's own",
             | Self::Registers =>
                 "the call needs more of %r10, %r11 and %rax than a sibling call leaves",
+            | Self::Guarded => "the call may unwind into a cleanup of the calling function",
         }
     }
 }

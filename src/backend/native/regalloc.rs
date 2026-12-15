@@ -288,6 +288,16 @@ fn loop_depths<'a>(func: &MFunction<'_>, arena: &'a Bump) -> ArenaVec<'a, u32> {
 
 /// Marks the intervals live into a block that an indirect jump reaches:
 /// such an edge cannot be split, so the value keeps one location.
+///
+/// So do the intervals live into a landing pad. Its edge leaves from the
+/// guarded call rather than from the end of the block (`MInst::Try`), so
+/// no move may change where such a value lives between the two, and the
+/// pad cannot start with moves either: the personality enters it with
+/// the exception object in `%rax`, which its first instruction reads. Live
+/// across the call, the value meets every caller-saved register's clobber
+/// there, so its one location is a callee-saved register, which the
+/// unwinder restores from the frame's call-frame information, or a spill
+/// slot.
 fn mark_unsplittable(
     func: &MFunction<'_>,
     liveness: &Liveness<'_>,
@@ -295,11 +305,14 @@ fn mark_unsplittable(
     intervals: &mut [intervals::Interval<'_>],
 ) {
     for block in &func.blocks {
-        if let Some(&MInst::JmpIndirect { dests, .. }) = block.insts.last() {
-            for &target in &func.indirect[dests as usize] {
-                for &vreg in liveness.live_in(target.index()) {
-                    intervals[rep[vreg.index()].index()].unsplittable = true;
-                }
+        let targets: &[MBlock] = match block.insts.last() {
+            | Some(&MInst::JmpIndirect { dests, .. }) => &func.indirect[dests as usize],
+            | Some(MInst::Try { unwind, .. }) => core::slice::from_ref(unwind),
+            | _ => continue,
+        };
+        for &target in targets {
+            for &vreg in liveness.live_in(target.index()) {
+                intervals[rep[vreg.index()].index()].unsplittable = true;
             }
         }
     }

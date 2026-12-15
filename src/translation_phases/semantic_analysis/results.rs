@@ -54,6 +54,9 @@ pub(crate) struct SemanticTranslationUnit<'tu> {
     pub(crate) control:                 super::ControlFacts<'tu>,
     pub(crate) effects:                 super::EffectFacts<'tu>,
     pub(super) expression_actions:      ArenaMap<'tu, usize, BoundSiteFacts<'tu>>,
+    /// The direct calls made before any declaration of their callee said
+    /// `nothrow`, with whether one had said `pure` or `const` by then.
+    pub(super) unwinding_calls:         ArenaMap<'tu, usize, bool>,
     /// Validated entity attributes, aliases, constructors, destructors and
     /// attribute capability refusals.
     pub(crate) symbols:                 super::SymbolFacts<'tu>,
@@ -623,6 +626,17 @@ impl<'tu> SemanticTranslationUnit<'tu> {
             .correspondence
             .entity_of(binding, self.bindings[binding]);
         self.symbols.entity(entity)
+    }
+
+    /// For a direct call made before any declaration of its callee said
+    /// `nothrow`, whether one had said `pure` or `const` by then; `None`
+    /// for a call made after one said `nothrow`, and for any other call.
+    /// A later declaration's `nothrow` leaves the earlier calls' unwind
+    /// edges alone, as Clang guards them.
+    pub(crate) fn unwinding_call(&self, call: &Expression<'_>) -> Option<bool> {
+        self.unwinding_calls
+            .get(&std::ptr::from_ref(call).addr())
+            .copied()
     }
 
     pub(crate) fn expression_actions(

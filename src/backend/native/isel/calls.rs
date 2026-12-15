@@ -42,6 +42,7 @@
 
 use super::{
     Selector,
+    SiblingRefusal,
     ValueKind,
     class_of,
     is_pair,
@@ -86,6 +87,7 @@ use crate::{
         ResultRegisters,
         Signature,
         Symbol,
+        TailCall,
         Type,
         Value,
     },
@@ -543,7 +545,13 @@ impl<'a> Selector<'a, '_, '_> {
     /// it (`sibling.rs`), and none for a `musttail` call it cannot make.
     pub(super) fn call(&mut self, inst: Inst, data: InstData) -> Result<(), Construct> {
         let body = self.body;
-        if data.tail_call().is_marked() && self.sibling_call(inst, data)? {
+        // A call a `try` guards returns to the cleanups after it, so it is
+        // never in tail position (`mark_tail_calls` leaves it alone).
+        let guarded = body.guarded_call(self.ir_block) == Some(inst);
+        if guarded && data.tail_call() == TailCall::MustTail {
+            return Err(Construct::MustTail(SiblingRefusal::Guarded));
+        }
+        if !guarded && data.tail_call().is_marked() && self.sibling_call(inst, data)? {
             return Ok(());
         }
         let (callee, signature, args) = match data {
@@ -570,6 +578,9 @@ impl<'a> Selector<'a, '_, '_> {
             sret,
         } = self.call_arguments(signature, args)?;
         self.chained_call_sequence(callee, &passed, signature.variadic, chain, false);
+        if guarded {
+            self.mark_guarded();
+        }
         self.after_call(inst, data, signature, area, sret);
         Ok(())
     }
@@ -1004,6 +1015,7 @@ impl<'a> Selector<'a, '_, '_> {
             uses,
             clobbers: self.conv.caller_saved,
             returns_twice: false,
+            guarded: false,
         });
     }
 

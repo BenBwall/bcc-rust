@@ -27,6 +27,7 @@ use crate::{
     ir::{
         AtomicOp,
         Body,
+        EntryConvention,
         Function,
         GlobalId,
         GlobalInit,
@@ -100,10 +101,18 @@ pub(super) fn check_module<'m>(
         if !plain_symbol(function.name) {
             return Err(refuse(Some(function.name), Construct::SymbolName));
         }
-        // Without a landing pad, its call-site record and the personality,
+        // Windows unwinds through SEH tables, whose handler (MinGW's
+        // `__gcc_personality_seh0`) the back end does not write; without it
         // the unwinder would pass the frame and skip its cleanups.
         if function.body.as_ref().is_some_and(Body::has_landing_pads) {
-            return Err(refuse(Some(function.name), Construct::LandingPads));
+            if !matches!(target, Target::LinuxGnu | Target::LinuxMusl) {
+                return Err(refuse(Some(function.name), Construct::LandingPads));
+            }
+            // An interrupt handler has no call-frame information to name a
+            // personality in.
+            if function.entry == EntryConvention::Interrupt {
+                return Err(refuse(Some(function.name), Construct::HandlerLandingPads));
+            }
         }
         if function.linkage == Linkage::Internal
             && let Some(name) = runtime_symbol(function.name)
@@ -505,9 +514,15 @@ pub(crate) enum Construct {
     /// GNU extension: GCC manual, "Common Function Attributes", ifunc.
     IndirectFunction,
     /// A landing block, which runs cleanups while an exception unwinds
-    /// (`-fexceptions`): the back end writes no `.gcc_except_table` or
-    /// personality yet.
+    /// (`-fexceptions`), on Windows: the back end writes landing pads into
+    /// ELF's `.gcc_except_table` only, not an SEH handler.
     LandingPads,
+    /// A landing block in an interrupt handler, which has no call-frame
+    /// information for the unwinder to find the pad by.
+    HandlerLandingPads,
+    /// A landing block in IR compiled without unwind tables, which only a
+    /// library caller can ask for: `-fexceptions` keeps the tables.
+    LandingPadsWithoutTables,
     /// A `musttail` call that cannot reuse the caller's frame, which must
     /// not become an ordinary call (`isel/sibling.rs`).
     /// Clang extension: Clang Attributes Reference, `musttail`.
@@ -518,8 +533,8 @@ impl fmt::Display for Unsupported<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.construct == Construct::LandingPads {
             f.write_str(
-                "the native back end does not emit landing pads yet; use the LLVM back end \
-                 (cleanups that run while an exception unwinds, -fexceptions)",
+                "the native back end does not emit landing pads for Windows (an SEH handler that \
+                 runs cleanups while an exception unwinds, -fexceptions); use the LLVM back end",
             )?;
             if let Some(function) = self.function {
                 write!(f, " (in @{function})")?;
@@ -585,6 +600,12 @@ impl fmt::Display for Unsupported<'_> {
                 write!(f, "the static chain of a nested function on MSVC targets")?,
             | Construct::IndirectFunction =>
                 write!(f, "an `ifunc` indirect function on a non-ELF target")?,
+            | Construct::HandlerLandingPads => write!(
+                f,
+                "a landing pad in an interrupt handler, which has no unwind table"
+            )?,
+            | Construct::LandingPadsWithoutTables =>
+                write!(f, "a landing pad in code without unwind tables")?,
             | Construct::MustTail(_) | Construct::LandingPads => unreachable!("written above"),
         }
         if let Some(function) = self.function {

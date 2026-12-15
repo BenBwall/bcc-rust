@@ -328,6 +328,8 @@ fn lower_unit<'tu, 'ir>(
     unit.module
         .set_general_regs_only(context.configuration.general_regs_only());
     unit.module
+        .set_non_call_exceptions(context.configuration.non_call_exceptions());
+    unit.module
         .set_user_interrupts(context.configuration.user_interrupts());
     let plain_inline = options.plain_inline && unit.lower_plain_inline_bodies();
     let functions = unit.declare_items(syntax, &mut errors);

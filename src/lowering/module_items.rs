@@ -715,6 +715,7 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
             .sema
             .entity_attributes(binding)
             .is_some_and(|attributes| attributes.returns_twice);
+        self.module.function_mut(func).nothrow = self.nothrow(binding);
         _ = self.private_bodies.insert(identity, func);
         Ok(Some(func))
     }
@@ -755,6 +756,7 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
             .sema
             .entity_attributes(binding)
             .is_some_and(|attributes| attributes.returns_twice);
+        self.module.function_mut(func).nothrow = self.nothrow(binding);
         Ok(Some(func))
     }
 

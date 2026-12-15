@@ -12,7 +12,9 @@ sometimes variadically, sometimes through an `always_inline` or small
 `static` function the optimizers inline, from frames with a variable
 length array or an `alloca` block. Each cleanup prints its variable, so
 the output is the log of the cleanups in the order they ran, normal exits
-included.
+included. Frames also keep a dozen values live across a call, pass an
+over-aligned structure by value (which realigns the caller's stack), nest
+scopes eight deep, and the call that unwinds passes stack arguments.
 
 The thrower unwinds in one of three ways:
 
@@ -29,11 +31,14 @@ The stop function prints nothing per frame: how many frames it sees
 depends on inlining. The reference is the host GCC's build at `-O0`; GCC
 at `-O2` and the pinned Clang at `-O0` and `-O2` are oracles too, and bcc's
 LLVM arm (each optimizer setting, both identities, with and without the
-stack protector) and its interpreter (with and without `--opt=bcc`) must
-print what the reference prints and exit with its status.
+stack protector), its native arm (with and without `--opt=bcc`, through
+the bundled assembler and as direct objects, with the stack protector,
+`-fPIC`, `-fno-pie` and GCC's identity) and its interpreter (with and
+without `--opt=bcc`) must print what the reference prints and exit with its
+status.
 
     python3 scripts/unwind_differential.py --bcc <bcc-rust> --output <dir> \\
-        --count 2000 --seed 1 [--clang <clang>]
+        --count 2000 --seed 1 [--clang <clang>] [--arms B0,B1,...]
 
 Linux x86-64 only: the programs run on the host.
 """
@@ -64,6 +69,14 @@ ARMS = {
     "A0-ssp": ["--llvm-opt=O0", "-fstack-protector-all"],
     "I0": ["--interpret"],
     "I1": ["--interpret", "--opt=bcc"],
+    "B0": ["--backend=native"],
+    "B1": ["--backend=native", "--opt=bcc"],
+    "B0-obj": ["--backend=native", "--native-object"],
+    "B1-obj": ["--backend=native", "--opt=bcc", "--native-object"],
+    "B1-ssp": ["--backend=native", "--opt=bcc", "-fstack-protector-all"],
+    "B1-pic": ["--backend=native", "--opt=bcc", "-fPIC"],
+    "B0-nopie": ["--backend=native", "-fno-pie", "-no-pie"],
+    "B1-gcc": ["--backend=native", "--compiler-identity=gcc", "--opt=bcc"],
 }
 
 PRELUDE = """\
@@ -76,6 +89,7 @@ PRELUDE = """\
 
 struct P { int x, y; };
 struct S { long a, b, c; };
+struct Q { long q[4]; } __attribute__((aligned(32)));
 
 static jmp_buf env;
 static int barrier_done;
@@ -90,6 +104,8 @@ static void cl_barrier(int *p) { note(9, *p); barrier_done = 1; }
 
 static struct P make_p(int a) { struct P p = { a, a + 1 }; return p; }
 static struct S make_s(long a) { struct S s = { a, a * 2, a * 3 }; return s; }
+/* A stack argument aligned to 32 bytes: its caller realigns `%rsp`. */
+static __attribute__((noinline)) long qsum(struct Q q) { return q.q[0] + q.q[3]; }
 static long vsum(int n, ...) {
     va_list ap;
     long t = 0;
@@ -156,7 +172,8 @@ class Program:
         """Statements before or after the call: cleanups that run normally,
         possibly left early."""
         pad = " " * indent
-        shape = self.random.choice(["none", "block", "loop", "goto", "vla", "alloca"])
+        shape = self.random.choice(["none", "block", "loop", "goto", "vla", "alloca", "live",
+                                    "aligned"])
         self.facts["shapes"].append(shape)
         if shape == "block":
             return [f"{pad}{{", f"{pad}    {self.cleanup_decl(value + ' + 100')}", f"{pad}}}"]
@@ -180,6 +197,20 @@ class Program:
             return [f"{pad}char {name}[({value}) % 7 + 2];",
                     f"{pad}{name}[0] = 1; {name}[1] = (char) {value};",
                     f"{pad}note(6, {name}[0] + {name}[1]);"]
+        if shape == "live":
+            # Many values live across a call that may unwind: the
+            # allocator keeps them in callee-saved registers and slots.
+            label = self.fresh()
+            names = [f"k{label}_{i}" for i in range(12)]
+            lines = [f"{pad}long {name} = (long) ({value}) * {i + 3} + {i};"
+                     for i, name in enumerate(names)]
+            lines.append(f"{pad}note(8, (long) vsum(2, (long) {value}, 1L));")
+            lines.append(f"{pad}note(8, {' + '.join(names)});")
+            return lines
+        if shape == "aligned":
+            label = self.fresh()
+            return [f"{pad}struct Q q{label} = {{{{ {value}, 1, 2, 3 }}}};",
+                    f"{pad}note(10, qsum(q{label}));"]
         if shape == "alloca":
             name = f"m{self.fresh()}"
             return [f"{pad}char *{name} = __builtin_alloca(({value}) % 64 + 8);",
@@ -190,7 +221,8 @@ class Program:
     def call(self, level, depth):
         """The call of the next function down the chain from `level`."""
         if level == depth:
-            return "thrower();"
+            # Stack arguments at the guarded call.
+            return "thrower(a, 1, 2, 3, 4, 5, 6, 7, 8);"
         kind = self.random.choice(["plain", "plain", "struct", "result"])
         callee = f"f{level + 1}"
         if self.variadic[level + 1]:
@@ -218,7 +250,7 @@ class Program:
                       "    for (int k = 0; k < n; k++) a += (int) va_arg(ap, long);",
                       "    va_end(ap);"]
         lines += self.filler(4, "a")
-        nesting = self.random.randint(0, 3)
+        nesting = 8 if self.random.random() < 0.1 else self.random.randint(0, 3)
         indent = 4
         for _ in range(nesting):
             for _ in range(self.random.randint(1, 2)):
@@ -248,16 +280,18 @@ class Program:
         parts = [PRELUDE, STOP % ending]
         if self.facts["mode"] == "raise":
             thrower = """\
-static void thrower(void) {
+static void thrower(long a, long b, long c, long d, long e1, long f, long g, long h, long i) {
     struct _Unwind_Exception *e = calloc(1, sizeof *e);
+    note(11, a + b + c + d + e1 + f + g + h + i);
     printf("raise %d\\n", (int) _Unwind_RaiseException(e));
     free(e);
 }
 """
         else:
             thrower = """\
-static void thrower(void) {
+static void thrower(long a, long b, long c, long d, long e1, long f, long g, long h, long i) {
     struct _Unwind_Exception *e = calloc(1, sizeof *e);
+    note(11, a + b + c + d + e1 + f + g + h + i);
     _Unwind_ForcedUnwind(e, stop, 0);
     printf("forced unwind returned\\n");
     exit(3);
@@ -310,19 +344,20 @@ def outcome(executable):
     return f"exit {code}\n{out}"
 
 
-def one(bcc, clang, directory, seed):
-    """The row of `seed`: what the oracles and arms printed. A finished row
-    is kept in its directory, so a run stopped midway resumes there."""
+def one(bcc, clang, directory, seed, arms=None):
+    """The row of `seed`: what the oracles and `arms` (all if `None`)
+    printed. A finished row is kept in its directory, so a run stopped midway
+    resumes there."""
     work = directory / f"seed-{seed}"
     done = work / "row.json"
     if done.exists():
         return json.loads(done.read_text())
-    row = check(bcc, clang, work, seed)
+    row = check(bcc, clang, work, seed, arms)
     done.write_text(json.dumps(row) + "\n")
     return row
 
 
-def check(bcc, clang, work, seed):
+def check(bcc, clang, work, seed, arms=None):
     program = Program(seed)
     work.mkdir(parents=True, exist_ok=True)
     source = work / "unwind.c"
@@ -345,6 +380,8 @@ def check(bcc, clang, work, seed):
     for name, output in outputs.items():
         row["oracles"][name] = "agree" if output == reference else "disagree"
     for arm, options in ARMS.items():
+        if arms is not None and arm not in arms:
+            continue
         if "--interpret" in options:
             code, out, err = run([bcc, str(source), f"--target={TARGET}", "-fexceptions",
                                   *options])
@@ -376,11 +413,20 @@ def main():
     parser.add_argument("--count", type=int, default=200)
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--jobs", type=int, default=2)
+    parser.add_argument("--arms", help="comma-separated arms to run (default: all of "
+                        + ",".join(ARMS) + ")")
     args = parser.parse_args()
+    arms = None
+    if args.arms:
+        arms = args.arms.split(",")
+        unknown = [arm for arm in arms if arm not in ARMS]
+        if unknown:
+            parser.error(f"unknown arms: {unknown}")
     args.output.mkdir(parents=True, exist_ok=True)
     seeds = range(args.seed, args.seed + args.count)
     with ThreadPoolExecutor(args.jobs) as pool:
-        rows = list(pool.map(lambda seed: one(args.bcc, args.clang, args.output, seed), seeds))
+        rows = list(pool.map(lambda seed: one(args.bcc, args.clang, args.output, seed, arms),
+                             seeds))
     with open(args.output / "results.jsonl", "w") as out:
         for row in rows:
             out.write(json.dumps(row) + "\n")

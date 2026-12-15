@@ -95,6 +95,9 @@ LANGUAGE_FLAGS = {"-fgnu89-inline", "-fno-gnu89-inline", "-w", "--suppress-warni
                   # Floating and layout semantics bcc implements under GCC's
                   # spelling (middle-end.md, "Command line").
                   "-fsignaling-nans", "-fno-signaling-nans", "-fexceptions", "-fno-exceptions",
+                  # Since 2026-12-15: refused for a trap in a cleanup's scope,
+                  # and ignored on LLVM under Clang's identity, as by Clang.
+                  "-fnon-call-exceptions", "-fno-non-call-exceptions",
                   # Dynamic rounding modes, since 2026-12-14.
                   "-frounding-math", "-fno-rounding-math",
                   "-fexcess-precision=standard", "-fexcess-precision=fast",
