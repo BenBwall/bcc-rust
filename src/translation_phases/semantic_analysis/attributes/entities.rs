@@ -546,10 +546,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// GNU `nothrow` on a function: the entity's retained fact that its
     /// calls never unwind, so lowering gives them no unwind edge under
     /// `-fexceptions` (glibc's `__THROW` spells it). Elsewhere it is
-    /// ignored, as in GCC and Clang.
+    /// ignored, as in GCC and Clang. Without `-fexceptions` nothing reads
+    /// the fact, and it is not kept: glibc marks almost every function it
+    /// declares, each of which would otherwise get an attribute record.
     /// GNU extension: GCC manual, "Common Function Attributes", `nothrow`.
     fn nothrow_attribute(&mut self, subject: Subject, attribute: WrittenAttribute<'_>) {
-        if !self.no_arguments(attribute) {
+        if !self.no_arguments(attribute) || !self.context.configuration.exceptions() {
             return;
         }
         if let Subject::Function { binding, .. } = subject {
@@ -574,12 +576,17 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// under `-fexceptions` even if a later declaration adds `nothrow`, as
     /// Clang does for the calls before that declaration. Whether one says
     /// `pure` or `const` by then goes with it, for Clang's rules.
+    /// Only lowering under `-fexceptions` reads the record, so without the
+    /// option none is made.
     /// GNU extension: GCC manual, "Common Function Attributes", `nothrow`.
     pub(in crate::translation_phases::semantic_analysis) fn note_unwinding_call(
         &mut self,
         call: &'tu Expression<'tu>,
         callee: Option<usize>,
     ) {
+        if !self.context.configuration.exceptions() {
+            return;
+        }
         let Some(callee) =
             callee.filter(|&binding| self.bindings[binding].kind == BindingKind::Function)
         else {
