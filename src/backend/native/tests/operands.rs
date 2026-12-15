@@ -384,8 +384,11 @@ fn x86(inst: MInst) -> (Vec<(Reg, Access)>, Flags) {
             }
             Flags::Written
         },
-        // `mfence` orders memory accesses and touches no register.
+        // `mfence` orders memory accesses and touches no register. `Try` is
+        // the `jmp` after a guarded call; the landing pad's registers are
+        // the call's.
         | MInst::Jmp { .. }
+        | MInst::Try { .. }
         | MInst::X87Arith { .. }
         | MInst::X87Pop
         | MInst::Ud2
@@ -778,13 +781,17 @@ fn forms() -> Vec<MInst> {
             Callee::Reg(v()),
             Callee::TlsGetAddr { symbol: SymbolRef::Runtime("tls"), model: DynamicTls::General },
             Callee::TlsGetAddr { symbol: SymbolRef::Runtime("tls"), model: DynamicTls::Local },
-        ].into_iter().flat_map(|callee| [false, true].map(|returns_twice| MInst::Call {
-            callee,
-            uses: PRegSet::of(&[PReg::Rdi, PReg::Rsi, PReg::Xmm0]),
-            clobbers: PRegSet::of(&[PReg::Rax, PReg::Rcx, PReg::R11, PReg::Xmm0, PReg::Xmm15]),
-            returns_twice,
-        })).collect::<Vec<_>>(),
+        ].into_iter().flat_map(|callee| [(false, false), (true, false), (false, true)].map(
+            |(returns_twice, guarded)| MInst::Call {
+                callee,
+                uses: PRegSet::of(&[PReg::Rdi, PReg::Rsi, PReg::Xmm0]),
+                clobbers: PRegSet::of(&[PReg::Rax, PReg::Rcx, PReg::R11, PReg::Xmm0, PReg::Xmm15]),
+                returns_twice,
+                guarded,
+            },
+        )).collect::<Vec<_>>(),
         Jmp => [MInst::Jmp { target: MBlock::new(1) }],
+        Try => [MInst::Try { normal: MBlock::new(1), unwind: MBlock::new(2) }],
         Jcc => conds.map(|cond| MInst::Jcc {
             cond,
             taken: MBlock::new(1),

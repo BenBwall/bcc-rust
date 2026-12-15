@@ -29,6 +29,11 @@
 //!   i, s)` became `d(r)` must find that address in `r`. Writing a new value of
 //!   `b` or `i` makes every address of the old one stale.
 //!
+//! The unwind edge of a block that ends in `Try` leaves from its guarded
+//! call, not from the block's end: its landing pad starts from the state
+//! right after the call, so a move between the call and the `Try` that
+//! the pad would depend on is caught.
+//!
 //! At a join the facts of the predecessors intersect. The facts only
 //! shrink, so the forward dataflow over the blocks reaches a fixed point;
 //! a last pass then checks every instruction against the state before it.
@@ -118,6 +123,7 @@ pub(crate) fn check<'a>(
         values: ArenaVec::new_in(arena),
         operands: ArenaVec::new_in(arena),
         pairs: ArenaVec::new_in(arena),
+        unwound: ArenaVec::new_in(arena),
     };
     let blocks = func.blocks.len();
     let mut entry: ArenaVec<'_, Option<ArenaVec<'_, Fact>>> =
@@ -142,13 +148,23 @@ pub(crate) fn check<'a>(
                 .as_ref()
                 .expect("queued blocks are reached"),
         );
+        checker.unwound.clear();
         checker.block(block, false)?;
+        let pad = match func.blocks[block.index()].insts.last() {
+            | Some(&MInst::Try { unwind, .. }) => Some(unwind),
+            | _ => None,
+        };
         for successor in func.successors(block) {
+            let state = if pad == Some(successor) {
+                &checker.unwound
+            } else {
+                &checker.state
+            };
             let changed = match &mut entry[successor.index()] {
-                | Some(facts) => meet(facts, &checker.state),
+                | Some(facts) => meet(facts, state),
                 | slot @ None => {
-                    let mut facts = ArenaVec::with_capacity_in(checker.state.len(), arena);
-                    facts.extend_from_slice(&checker.state);
+                    let mut facts = ArenaVec::with_capacity_in(state.len(), arena);
+                    facts.extend_from_slice(state);
                     *slot = Some(facts);
                     true
                 },
@@ -289,6 +305,9 @@ struct Checker<'f, 'a> {
     operands: ArenaVec<'a, (Reg, Role)>,
     /// Program register, rewritten register and role, per operand.
     pairs:    ArenaVec<'a, (Reg, PReg, Role)>,
+    /// The facts right after the block's guarded call, which its landing
+    /// pad starts from.
+    unwound:  ArenaVec<'a, Fact>,
 }
 
 impl<'a> Checker<'_, 'a> {
@@ -343,6 +362,10 @@ impl<'a> Checker<'_, 'a> {
                         .any(|&(_, vreg)| depends_on(value, Value::Virt(vreg)))
                 });
                 deaths = &deaths[dying..];
+            }
+            if matches!(inst, MInst::Call { guarded: true, .. }) {
+                self.unwound.clear();
+                self.unwound.extend_from_slice(&self.state);
             }
         }
         if next != original.len() {

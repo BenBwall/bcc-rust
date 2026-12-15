@@ -181,6 +181,7 @@ impl<'ir> Module<'ir> {
             attributes: SymbolAttributes::default(),
             align: None,
             returns_twice: false,
+            nothrow: false,
             unprototyped: false,
             inlining: InlineControl::Default,
             no_stack_protector: false,
@@ -490,6 +491,20 @@ impl<'ir> Module<'ir> {
             .then_some(data)
     }
 
+    /// Lets the module's trapping instructions unwind
+    /// (`-fnon-call-exceptions`).
+    pub(crate) const fn set_non_call_exceptions(&mut self, enabled: bool) {
+        self.non_call_exceptions = enabled;
+    }
+
+    /// Whether a trapping instruction of the module may unwind. Lowering
+    /// refuses one in a cleanup's scope, so no landing block is ever its
+    /// destination; the inliner keeps it there by copying no callee into
+    /// a call a `try` guards.
+    pub(crate) const fn non_call_exceptions(&self) -> bool {
+        self.non_call_exceptions
+    }
+
     /// Keeps the module's code to general registers (`-mgeneral-regs-only`).
     pub(crate) const fn set_general_regs_only(&mut self, enabled: bool) {
         self.general_regs_only = enabled;
@@ -583,6 +598,7 @@ impl<'ir> Module<'ir> {
             dynamic_rounding: false,
             preemptible: false,
             general_regs_only: false,
+            non_call_exceptions: false,
             user_interrupts: false,
             fast_math: crate::configuration::FastMathFlags::NONE,
             inline_asm: Table::new_in(arena),

@@ -45,13 +45,21 @@
 use super::{
     FunctionLowerer,
     LoweringError,
-    errors::RuntimeCaller,
+    errors::{
+        Construct,
+        RuntimeCaller,
+    },
     ssa::{
         Op,
         Terminator,
     },
+    types::{
+        Repr,
+        repr,
+    },
 };
 use crate::{
+    builtins::BuiltinOperation,
     configuration::CompilerIdentity,
     ir::{
         Block,
@@ -62,10 +70,22 @@ use crate::{
     },
     translation_phases::{
         SourceVectors,
-        parsing::syntax::Expression,
+        parsing::syntax::{
+            BinaryOperator,
+            Expression,
+            ExpressionType,
+            UnaryOperator,
+        },
+        preprocessing::KeywordTokenType,
         semantic_analysis::{
+            ArrayBound,
+            Callee,
             CleanupKind,
+            ConversionKind,
+            ExpressionInfo,
             RegionId,
+            TypeId,
+            TypeKind,
         },
     },
     util::bump::ArenaVec,
@@ -93,7 +113,7 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
         callee: Option<usize>,
     ) -> Result<Option<Value>, LoweringError> {
         if !self.unit.context.configuration.exceptions()
-            || callee.is_some_and(|binding| !self.may_unwind(binding))
+            || callee.is_some_and(|binding| !self.may_unwind(expression, binding))
         {
             return Ok(result);
         }
@@ -109,10 +129,21 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
         }
     }
 
-    /// Whether a call of the function `binding` may unwind: whether it is
-    /// declared neither `nothrow` nor, under Clang's rules, `const` or
-    /// `pure`.
-    pub(super) fn may_unwind(&self, binding: usize) -> bool {
+    /// Whether the call `call` of the function `binding` may unwind:
+    /// whether, where the call is made, the function is declared neither
+    /// `nothrow` nor, under Clang's rules, `const` or `pure`. A declaration
+    /// after the call does not change it, as Clang still guards the call.
+    pub(super) fn may_unwind(&self, call: &Expression<'_>, binding: usize) -> bool {
+        let clang = self.unit.context.configuration.compiler_identity() != CompilerIdentity::Gcc;
+        if let Some(pure) = self.unit.sema.unwinding_call(call) {
+            return !(clang && pure);
+        }
+        self.function_may_unwind(binding)
+    }
+
+    /// Whether the function `binding` may unwind as its declarations say:
+    /// none says `nothrow` nor, under Clang's rules, `const` or `pure`.
+    pub(super) fn function_may_unwind(&self, binding: usize) -> bool {
         let clang = self.unit.context.configuration.compiler_identity() != CompilerIdentity::Gcc;
         !self
             .unit
@@ -299,7 +330,7 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
         unwind: Unwind,
         source: SourceVectors,
     ) -> Result<(), LoweringError> {
-        if !self.unit.context.configuration.exceptions() || !self.may_unwind(function) {
+        if !self.unit.context.configuration.exceptions() || !self.function_may_unwind(function) {
             return Ok(());
         }
         let landing = match unwind {
@@ -329,4 +360,246 @@ pub(super) enum Unwind {
     Into(Option<Block>),
     /// A landing block that calls `abort` (Clang's rule while unwinding).
     Terminate,
+}
+
+impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
+    /// Under `-fnon-call-exceptions`, refuses an operation of `expression`
+    /// that may trap, in the scope of a cleanup. GCC gives such an operation
+    /// an exception edge to the scope's landing pad, so that a signal
+    /// handler that unwinds from the trap runs the cleanup; bcc refuses it by
+    /// name instead, so its landing pads are only ever entered from calls,
+    /// and a trap outside every cleanup's scope needs nothing but the exact
+    /// call-frame information every function already has. What may trap
+    /// follows GCC 14's `tree_could_trap_p` and `operation_could_trap_p`, as
+    /// its `-fdump-tree-cfg-eh` shows the edges ([`Self::may_trap`]).
+    /// GNU extension: GCC manual, "Code Gen Options", `-fnon-call-exceptions`.
+    pub(super) fn check_trap_in_cleanup_scope(
+        &mut self,
+        expression: &'tu Expression<'tu>,
+        info: &ExpressionInfo<'tu>,
+    ) -> Result<(), LoweringError> {
+        let configuration = self.unit.context.configuration;
+        if !configuration.non_call_exceptions() || !self.may_trap(expression, info)? {
+            return Ok(());
+        }
+        let region = self
+            .unit
+            .sema
+            .control
+            .expression_point(expression)
+            .map(|point| point.region);
+        if self.cleanup_scope(region).is_some() {
+            return Err(LoweringError::unsupported(
+                Construct::TrappingInCleanupScope,
+                expression.source_vectors,
+            ));
+        }
+        Ok(())
+    }
+
+    /// Whether evaluating `expression` itself, not its operands, may trap
+    /// ([`Self::check_trap_in_cleanup_scope`]), as GCC 14 decides it:
+    ///
+    /// - an access through a pointer (`*p`, `p->m`), or a subscript unless its
+    ///   base is an array object and its index a constant within the array
+    ///   (`a[1]` of `int a[4]` does not trap; `a[i]` and `a[5]` may);
+    /// - an integer division or remainder by anything but a constant other than
+    ///   0, and here also by -1, whose quotient of the least integer traps on
+    ///   x86 (GCC gives that no edge);
+    /// - under `-ftrapping-math` (the default), floating `+`, `-`, `*`, `/` and
+    ///   increments, and conversions to, from or between floating types,
+    ///   explicit or implicit, but not negation, a constant, or a move; here
+    ///   also a conversion from floating to integer, which raises invalid for a
+    ///   NaN (GCC gives that no edge);
+    /// - `<`, `<=`, `>` and `>=` of floating values unless
+    ///   `-ffinite-math-only`, and `==`, `!=` and truth tests only under
+    ///   `-fsignaling-nans`;
+    /// - a builtin given a pointer, which lowering may expand without a call
+    ///   (`__builtin_memcpy`, an atomic), an outer frame's or return address,
+    ///   which reads up the frame chain, and the `va_list` operations.
+    fn may_trap(
+        &self,
+        expression: &'tu Expression<'tu>,
+        info: &ExpressionInfo<'tu>,
+    ) -> Result<bool, LoweringError> {
+        use BinaryOperator as B;
+        use ExpressionType as E;
+        let types = &self.unit.sema.types;
+        let floating = |ty| match repr(types, ty) {
+            | Ok(Repr::Float { .. }) => true,
+            | Ok(Repr::Complex { component }) => component.is_float(),
+            | _ => false,
+        };
+        let configuration = self.unit.context.configuration;
+        let trapping_math = !configuration.no_trapping_math();
+        let ordered = trapping_math && !configuration.finite_math_only();
+        let signaling = configuration.signaling_nans();
+        // A run-time conversion between different arithmetic types of which
+        // one is floating (a cast to `void` computes nothing); a constant is
+        // converted at compile time.
+        let arithmetic = |ty| {
+            matches!(
+                repr(types, ty),
+                Ok(Repr::Int { .. } | Repr::Bool | Repr::Float { .. } | Repr::Complex { .. })
+            )
+        };
+        let converts = |from: TypeId, to: TypeId| {
+            trapping_math
+                && (floating(from) || floating(to))
+                && arithmetic(from)
+                && arithmetic(to)
+                && repr(types, from).ok() != repr(types, to).ok()
+        };
+        let mut from = info.ty;
+        for conversion in self.conversions(expression) {
+            if matches!(
+                conversion.kind,
+                ConversionKind::Arithmetic
+                    | ConversionKind::Assignment
+                    | ConversionKind::DefaultArgument
+            ) && converts(from, conversion.ty)
+            {
+                return Ok(true);
+            }
+            from = conversion.ty;
+        }
+        let operand = |e: &'tu Expression<'tu>| self.info(e).map(|info| floating(info.ty));
+        Ok(match expression.kind {
+            | E::Unary {
+                operator: UnaryOperator::Indirection,
+                ..
+            }
+            | E::IndirectMember { .. } => true,
+            | E::Binary {
+                operator: B::Subscript,
+                left_expression,
+                right_expression,
+            } =>
+                !self.in_bounds(left_expression, right_expression)?
+                    && !self.in_bounds(right_expression, left_expression)?,
+            | E::Binary {
+                operator: B::Division | B::Modulo | B::DivisionAssignment | B::ModuloAssignment,
+                left_expression,
+                right_expression,
+            } => {
+                let divisor = self.info(right_expression)?;
+                if floating(divisor.ty) || operand(left_expression)? {
+                    trapping_math
+                } else {
+                    !divisor
+                        .integer
+                        .is_some_and(|value| !value.is_zero() && value.value != -1)
+                }
+            },
+            | E::Binary {
+                operator:
+                    B::Addition
+                    | B::Subtraction
+                    | B::Multiplication
+                    | B::AdditionAssignment
+                    | B::SubtractionAssignment
+                    | B::MultiplicationAssignment,
+                left_expression,
+                right_expression,
+            } =>
+                trapping_math
+                    && (floating(info.ty)
+                        || operand(left_expression)?
+                        || operand(right_expression)?),
+            | E::Binary {
+                operator: B::LessThan | B::GreaterThan | B::LessThanOrEqual | B::GreaterThanOrEqual,
+                left_expression,
+                right_expression,
+            } => ordered && (operand(left_expression)? || operand(right_expression)?),
+            | E::Binary {
+                operator: B::Equal | B::NotEqual,
+                left_expression,
+                right_expression,
+            } => signaling && (operand(left_expression)? || operand(right_expression)?),
+            | E::Unary {
+                operator:
+                    UnaryOperator::PreIncrement
+                    | UnaryOperator::PreDecrement
+                    | UnaryOperator::PostIncrement
+                    | UnaryOperator::PostDecrement,
+                operand_expression,
+            } => trapping_math && operand(operand_expression)?,
+            | E::Unary {
+                operator: UnaryOperator::LogicalNot,
+                operand_expression,
+            } => signaling && operand(operand_expression)?,
+            | E::Cast {
+                operand_expression, ..
+            } => converts(self.info(operand_expression)?.ty, info.ty),
+            // An outer frame's address reads up the chain of saved frame
+            // pointers, which may end anywhere.
+            | E::Call { .. }
+                if let Some(Callee::Builtin {
+                    instance: Some(instance),
+                    ..
+                }) = self
+                    .unit
+                    .sema
+                    .call_facts(expression)
+                    .map(|call| call.callee)
+                    && matches!(instance.operation, BuiltinOperation::Address(_)) =>
+            {
+                let level = match instance
+                    .operands
+                    .first()
+                    .and_then(|operand| operand.expression)
+                {
+                    | Some(level) => self.info(level)?.integer.map(|level| level.value),
+                    | None => None,
+                };
+                level != Some(0)
+            },
+            // A builtin lowering expands, such as `__builtin_memcpy` or an
+            // atomic, reads and writes through its pointer arguments with no
+            // call to guard; an ordinary call is guarded, and a trap in its
+            // callee unwinds to the call.
+            | E::Call { arguments, .. }
+                if matches!(
+                    self.unit
+                        .sema
+                        .call_facts(expression)
+                        .map(|call| call.callee),
+                    Some(Callee::Builtin { .. })
+                ) =>
+            {
+                let mut pointer = false;
+                for &argument in &arguments {
+                    pointer |= matches!(repr(types, self.info(argument)?.ty), Ok(Repr::Pointer));
+                }
+                pointer
+            },
+            // The `va_list` operations read and write through the list.
+            | E::Builtin(builtin) => matches!(
+                builtin.keyword,
+                KeywordTokenType::BuiltinVaArg
+                    | KeywordTokenType::BuiltinVaCopy
+                    | KeywordTokenType::BuiltinVaStart
+                    | KeywordTokenType::BuiltinVaEnd
+            ),
+            | _ => false,
+        })
+    }
+
+    /// Whether `base[index]` reads an array object at a constant index
+    /// within it, which cannot fault (GCC's `in_array_bounds_p`). The base's
+    /// own evaluation is checked on its own: `p->a[1]` traps at `->`.
+    fn in_bounds(
+        &self,
+        base: &'tu Expression<'tu>,
+        index: &'tu Expression<'tu>,
+    ) -> Result<bool, LoweringError> {
+        let types = &self.unit.sema.types;
+        let base_type = types.non_atomic(self.info(base)?.ty.unqualified());
+        let TypeKind::Array(_, ArrayBound::Constant(length)) = types.kind(base_type) else {
+            return Ok(false);
+        };
+        Ok(self.info(index)?.integer.is_some_and(|value| {
+            value.wide.is_none() && (0..i128::from(length)).contains(&value.value)
+        }))
+    }
 }

@@ -45,6 +45,8 @@
 //! through a `.refptr` stub. `used` needs nothing, since every symbol is
 //! emitted.
 
+mod exceptions;
+
 use std::{
     cell::Cell,
     fmt::{
@@ -123,6 +125,11 @@ pub(crate) const INLINE_ASM_START: &str = "#APP";
 pub(crate) const MODULE_ASM_START: &str = "# Start of file scope inline assembly";
 
 /// Writes one module's assembly.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "The object format, the relocation model, the personality's encoding and what the \
+              unit has written so far are independent facts."
+)]
 pub(crate) struct Emitter<'o, 'm, 'ir> {
     pub(crate) module:    &'m Module<'ir>,
     pub(crate) out:       &'o mut dyn Write,
@@ -151,6 +158,16 @@ pub(crate) struct Emitter<'o, 'm, 'ir> {
     unwind:               Unwind,
     /// Whether `.cfi_sections .debug_frame` is written.
     cfi_sections_written: bool,
+    /// Whether a function's CIE reaches the personality through
+    /// `DW.ref.__gcc_personality_v0` (position-independent code), rather
+    /// than by its absolute address (`-fno-pic`).
+    indirect_personality: bool,
+    /// Whether a function named the personality, so the unit defines
+    /// `DW.ref.__gcc_personality_v0` if it is reached through that.
+    personality_named:    bool,
+    /// The landing pad of each call of the function being written, if it
+    /// has landing pads, in order (`emit/exceptions.rs`).
+    call_sites:           ArenaVec<'o, Option<MBlock>>,
 }
 
 /// What becomes of each function's call-frame information: the same
@@ -223,7 +240,16 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
             debug: None,
             unwind: Unwind::Tables,
             cfi_sections_written: false,
+            indirect_personality: true,
+            personality_named: false,
+            call_sites: ArenaVec::new_in(arena),
         }
+    }
+
+    /// Names the personality by its absolute address (`-fno-pic`) rather
+    /// than through `DW.ref.__gcc_personality_v0`.
+    pub(crate) const fn absolute_personality(&mut self) {
+        self.indirect_personality = false;
     }
 
     /// Writes the call-frame information `unwind` says, rather than the
@@ -352,6 +378,9 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
         let function = self.module.function(id);
         let name = Name(function.name);
         let align = function.align.map_or(4, |align| align.log2().max(4));
+        // The support check and `native::emit` refuse landing pads where
+        // there are no ELF unwind tables to name them in.
+        let pads = self.elf && exceptions::has_landing_pads(func);
         match function.attributes.section {
             | _ if function.linkage.comdat() => self.comdat_section(
                 function.attributes.section,
@@ -377,6 +406,9 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
             writeln!(self.out, "\t.p2align\t{align}, 0x90")?;
             writeln!(self.out, "\t.type\t{name},@function")?;
             writeln!(self.out, "{name}:")?;
+            if pads {
+                self.function_start(id)?;
+            }
             if let Some(debug) = &mut self.debug {
                 let in_text = function.attributes.section.is_none() && !function.linkage.comdat();
                 debug.begin_function(self.out, id, in_text)?;
@@ -391,6 +423,9 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
                     writeln!(self.out, "\t.cfi_sections .debug_frame")?;
                 }
                 self.cfi(format_args!(".cfi_startproc"))?;
+                if pads {
+                    self.begin_landing_pads(id)?;
+                }
             }
         } else {
             self.coff_function(name, function.linkage)?;
@@ -433,10 +468,22 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
                     debug.instruction(self.out, id, source, index > 0 && position == 0)?;
                 }
                 let from = self.written();
+                let call = pads && matches!(inst, MInst::Call { .. });
+                if call {
+                    self.call_site_start(id)?;
+                }
                 if let MInst::InlineAsm { index, .. } = *inst {
                     self.inline_asm(&func.asm[index as usize], id, frame)?;
                 } else {
                     self.instruction(id, inst, frame, next)?;
+                }
+                if call {
+                    let pad = match (inst, block.insts.last()) {
+                        | (MInst::Call { guarded: true, .. }, Some(&MInst::Try { unwind, .. })) =>
+                            Some(unwind),
+                        | _ => None,
+                    };
+                    self.call_site_end(id, pad)?;
                 }
                 if let Some(&source) = block.sources.get(position) {
                     self.record(from, id, source);
@@ -480,10 +527,13 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
                 )?;
             }
         }
-        if after_code {
-            return Ok(());
+        if !after_code {
+            self.jump_tables(id, func)?;
         }
-        self.jump_tables(id, func)
+        if pads {
+            self.exception_table(id, name, function.linkage.comdat())?;
+        }
+        Ok(())
     }
 
     /// The jump tables of `func`, each entry the distance of its block from
@@ -1377,7 +1427,7 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
                 reg(src, width),
                 at(Operand::Mem(mem), width)
             ),
-            | MInst::Jmp { target } =>
+            | MInst::Jmp { target } | MInst::Try { normal: target, .. } =>
                 if Some(target) == next {
                     Ok(())
                 } else {
@@ -1662,6 +1712,7 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
             self.exports()?;
         }
         if self.elf {
+            self.personality_reference()?;
             // Trampolines run on the stack, which the module then needs
             // executable, as GCC marks it.
             let stack = if self.module.uses_trampolines() {

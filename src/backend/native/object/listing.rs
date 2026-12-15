@@ -235,6 +235,21 @@ pub(super) fn parse<'a>(text: &'a str, arena: &'a Bump) -> Result<Object<'a>> {
                     continue;
                 },
                 | ".loc" => Kind::Loc(loc(args, &object.files, &mut is_stmt)?),
+                // The distance between two labels of one section, which
+                // layout resolves (a call-site record's offsets).
+                | ".uleb128" if number(args).is_err() => {
+                    let difference = expression(args)?;
+                    let (Some(symbol), Some(base), 0) =
+                        (difference.symbol, difference.subtract, difference.addend)
+                    else {
+                        return Err(Error("unsupported .uleb128 expression"));
+                    };
+                    Kind::Uleb128 {
+                        symbol: object.symbol(symbol),
+                        base:   object.symbol(base),
+                        len:    1,
+                    }
+                },
                 | ".uleb128" | ".sleb128" => {
                     let mut bytes = ArenaVec::new_in(arena);
                     if name == ".uleb128" {
@@ -665,7 +680,8 @@ fn directive_operands(name: &str, args: &str) -> Result<()> {
         | ".cfi_def_cfa_offset"
         | ".cfi_def_cfa_register"
         | ".cfi_sections" => count == 1,
-        | ".size" | ".type" | ".cfi_offset" | ".cfi_def_cfa" => count == 2,
+        | ".size" | ".type" | ".cfi_offset" | ".cfi_def_cfa" | ".cfi_personality" | ".cfi_lsda" =>
+            count == 2,
         | ".comm" => count == 3,
         | ".p2align" => (1..=3).contains(&count),
         | ".section" => (1..=5).contains(&count),

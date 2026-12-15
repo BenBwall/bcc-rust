@@ -2655,7 +2655,8 @@ the tables out for `-ffreestanding` (clang-cl's `/clang:-ffreestanding`)
 when no unwind-table option says otherwise, and GCC's ignores
 freestanding; exceptions keep every function's table whatever the level:
 `-fexceptions` (also GCC's renamed `-fhandle-exceptions`, with GCC's
-warning), and under clang-cl `/EHs`, `/EHa` or `/GX` read as its driver
+warning), GCC's `-fnon-call-exceptions`, which implies it, and under
+clang-cl `/EHs`, `/EHa` or `/GX` read as its driver
 reads them (an invalid `/EH` value is refused as there). The TCC
 personality passes on TCC's `-f[no-]asynchronous-unwind-tables`.
 `-static` and `-fno-pic` change nothing under either. What a compilation
@@ -3023,7 +3024,7 @@ lowering maps them without reading attribute tokens (`lowering/symbols.rs`,
 `lowering/cleanup.rs`):
 
 - **Textual form.** Function headers end in
-  `linkage [align N] [returns_twice] [unprototyped] [noinline|alwaysinline] [inline_copy_of @name] [interrupt|preserve_registers|naked] [target "+f,-g,arch=cpu,tune=cpu"] [hidden|protected] [section "name"] [used] [alias @target]`,
+  `linkage [align N] [returns_twice] [nothrow] [unprototyped] [noinline|alwaysinline] [inline_copy_of @name] [interrupt|preserve_registers|naked] [target "+f,-g,arch=cpu,tune=cpu"] [hidden|protected] [section "name"] [used] [alias @target]`,
   global headers in `linkage [thread_local] [constant] size N, align N
   [hidden|protected] [section "name"] [used] [alias @target]`. Module lines `constructor @f priority N` and
   `destructor @f priority N` follow the globals. The verifier checks alias
@@ -6416,8 +6417,10 @@ when an exception or a forced unwind passes through it: glibc's
 `pthread_cleanup_push` expands to such a variable when the compiler defines
 `__EXCEPTIONS`, and `pthread_exit` and `pthread_cancel` unwind the thread
 with `_Unwind_ForcedUnwind`. This is steps 1 to 3 of
-[the design note](docs/design/c-exceptions.md), with the interpreter; the
-native back end refuses such a function by name.
+[the design note](docs/design/c-exceptions.md), with the interpreter, and
+since the second PR steps 4 and 5: the native back end's landing pads on
+ELF ([below](#native-landing-pads-2026-12-15)) and
+`-fnon-call-exceptions`.
 
 **IR.** A call that may unwind is the last instruction of its block, which
 ends in `try`:
@@ -6498,7 +6501,16 @@ call, `landing_pad`'s place, memory facts and promotion across the edges.
 **Lowering** (`lowering/exceptions.rs`). With `-fexceptions`, a call
 expression in the scope of a variable whose `cleanup` attribute calls a
 function ends its block with `try`, unless the callee is declared `nothrow`
-(glibc's `__THROW`), or, under Clang's rules, `const` or `pure`: GCC 13.3
+(glibc's `__THROW`), or, under Clang's rules, `const` or `pure`, by a
+declaration before the call: semantic analysis records each direct call
+made while no declaration so far said `nothrow`
+(`SemanticTranslationUnit::unwinding_call`), so a `nothrow` that a later
+redeclaration adds leaves the earlier calls guarded, as Clang guards them.
+The function's IR flag `nothrow` (printed after `returns_twice`, set only
+under `-fexceptions`) is its declarations' together: the inliner gives a
+copied call of such a function no `try` at a guarded site, as lowering gives
+its calls none, and the LLVM back end marks it `nounwind`, as Clang marks
+`nothrow` functions and, under its rules, `const` and `pure` ones. GCC 13.3
 and 14.2 make a call-site record for a `const` or `pure` callee and Clang
 23 marks them `nounwind`; both make one for `leaf` and `returns_twice`
 callees, and for every call through a pointer. Semantic analysis records
@@ -6545,12 +6557,9 @@ may end the unwind by `longjmp` or `exit`. `_Unwind_RaiseException` returns
 function entered (an exit or signal handler, a `qsort` comparison) is
 refused by name, and so are threads.
 
-**Native and WebAssembly back ends.** A function with landing blocks is
-refused by name ("the native back end does not emit landing pads yet; use
-the LLVM back end"; WebAssembly needs its exception-handling proposal, and
-Clang silently drops the cleanups there); a unit without one compiles as
-before. The native back end's LSDA, second CIE and landing-pad register
-allocation are steps 4 and 5 of the design note.
+**WebAssembly back end.** A function with landing blocks is refused by
+name (WebAssembly needs its exception-handling proposal, and Clang silently
+drops the cleanups there); a unit without one compiles as before.
 
 **Verification** (2026-12-15, dev-profile binary). `gcc.dg`'s
 `cleanup-5.c`, `cleanup-12.c` and `cleanup-13.c` pass in the interpreter
@@ -6588,3 +6597,144 @@ identities passes exactly the tests it passed on 2026-12-14, and
 Itanium C++ ABI, "Exception Handling", level I; LSB Core, "Interfaces for
 libgcc_s"; GNU extension: GCC manual, "Common Variable Attributes",
 `cleanup`, and "Code Gen Options", `-fexceptions`.
+
+## Native landing pads (2026-12-15)
+
+Steps 4 and 5 of [the design note](docs/design/c-exceptions.md): the native
+back end runs a function's landing blocks when an exception or forced unwind
+passes through it, on the ELF targets, in both of its output forms, and
+honours GCC's `-fnon-call-exceptions`. The design is in
+[docs/design/native-backend.md](docs/design/native-backend.md), "Landing
+pads"; in short:
+
+- **Selection** (`isel/unwind.rs`). The guarded call is an ordinary
+  `MInst::Call` flagged `guarded`, and `try` becomes the terminator
+  `MInst::Try { normal, unwind }`, a `jmp` to the normal edge (through a block
+  for its copies). The unwind block is the landing block itself, whose
+  `landing_pad` copies `%rax` first, or, when the landing block has
+  parameters, a pad of its own per edge that copies `%rax` before the edge's
+  parallel copy and then jumps there. `resume` is a call of `_Unwind_Resume`
+  (through the PLT under `-fpic`) and `ud2`.
+- **Register allocation.** The unwind edge leaves from the call, not from the
+  block's end, so every value live into a pad keeps one location for its
+  whole life (`mark_unsplittable`, as across a computed `goto`): no move can
+  fall between the call and the pad, and the pad starts with no move. Live
+  across the call, such a value meets every caller-saved clobber, so that
+  location is a callee-saved register, which the unwinder restores from the
+  call-frame information, or a spill slot. Only a `try`'s normal edge is
+  split; jump threading keeps the pads. The allocation checker starts each
+  pad from the state right after its guarded call.
+- **Tables** (`emit/exceptions.rs`). A function with a pad gets
+  `.cfi_personality 0x9b, DW.ref.__gcc_personality_v0` and `.cfi_lsda 0x1b`
+  (`0x3, __gcc_personality_v0` and `0x3` under `-fno-pic`), labels around
+  every call, and after its code an LSDA in `.gcc_except_table` (its COMDAT
+  group for a COMDAT function): no landing-pad base, no type table, ULEB128
+  call sites, one record per call covering that call alone, pad 0 for calls
+  no `try` guards, as GCC and Clang write them. `DW.ref.__gcc_personality_v0`
+  is defined once, hidden and weak, in a COMDAT group of its own name.
+  Functions without a pad keep the plain `zR` CIE and their listings byte for
+  byte.
+- **Direct objects** (`object/unwind.rs`, `object/layout.rs`). The writer
+  groups FDEs by CIE as LLVM's assembler does, plain first, writes the `zPLR`
+  CIE and each FDE's LSDA pointer with their relocations, and lays out
+  `.uleb128 a-b` label differences, whose sizes join branch relaxation.
+- **Refusals.** Windows (an SEH handler, `__gcc_personality_seh0`), a pad in
+  an interrupt handler or without unwind tables, and a `musttail` call a
+  `try` guards are refused by name.
+
+**`-fnon-call-exceptions`.** GCC's option (which implies `-fexceptions`)
+lets an instruction that may trap unwind: a signal handler may unwind from a
+faulting load through the kernel's signal frame. GCC gives each such
+instruction in a cleanup's scope an exception edge to the scope's landing
+pad. bcc's scheme, which needs no new IR: lowering refuses by name an
+operation that may trap in the scope of a cleanup
+(`check_trap_in_cleanup_scope`), following GCC 14's `tree_could_trap_p` and
+`operation_could_trap_p` as its `-fdump-tree-cfg-eh` shows them: an access
+through a pointer, a subscript unless of an array object at a constant
+index within it, an integer division or remainder by anything but a
+nonzero constant, and under `-ftrapping-math` floating `+`, `-`, `*`, `/`,
+increments and conversions to, from or between floating types (implicit
+ones included), and the ordered comparisons unless `-ffinite-math-only`
+(`==` and `!=` only under `-fsignaling-nans`), a builtin given a pointer
+(lowering may expand it without a call), an outer frame's or return
+address, and the `va_list` operations. A constant, a move, a negation of a
+floating value and `a[1]` of `int a[4]` compile, as under GCC. Stricter than
+GCC, where x86 can trap: a division by -1 and a floating-to-integer
+conversion stay refused. The inliner copies no callee into a call a `try`
+guards (`Module::non_call_exceptions`), and each call-site record covers
+its call instruction alone (`emit/exceptions.rs`).
+
+Soundness: after lowering no instruction that may trap lies in a
+cleanup's scope. The optimizer can only move one *into* a scope, which
+changes nothing a trap at its source position would have run, or inline
+one there, which the rule forbids. And whatever lands in a pad's range of
+code (spill reloads, moves, an inlined cleanup, code outside every scope
+that block layout places between two guarded calls) is never in a
+call-site record, since a record covers nothing but its call: a trap there
+finds no record, so the personality unwinds through the frame without
+entering a pad (the unwinder takes a signal frame's address as it is, so a
+record wider than its call would catch the trap). Every trap therefore
+unwinds through frames that need no landing pad for it: the faulting
+frame's exact call-frame information gets the unwinder through it, and its
+callers' calls are guarded as before.
+
+The native back end and the interpreter honour the option under both
+identities. The LLVM back end honours it under GCC's identity only while LLVM's IR optimizer is off (`--llvm-opt=O0` or
+`--llvm-codegen-only`), since LLVM marks a function whose only unwinding
+would be a trap `nounwind` and drops its callers' landing pads; at higher
+levels it is refused by name, and under Clang's identity it is ignored, as
+Clang's driver ignores it (`clang-ignored.list`; Clang 23.1.5 accepts it
+silently and passes nothing on). GNU extension: GCC manual, "Code Gen
+Options", `-fnon-call-exceptions`.
+
+**Verification** (2026-12-15, dev-profile binary). `gcc.dg`'s seven
+cleanup tests, through `run_gcc_dg_execute.py` under both identities:
+`cleanup-5.c`, `cleanup-12.c` and `cleanup-13.c` pass on A0, A1 (`--opt=bcc
+--llvm-opt=O2 --llvm-codegen-only`), B0, B1 and in the interpreter with and
+without `--opt=bcc`; `cleanup-8.c` to `cleanup-11.c`, now with
+`-fnon-call-exceptions` applied, pass on A0, A1, B0 and B1, and the
+interpreter stops at their null-pointer store (it models no signals). With
+LLVM's IR optimizer on, GCC's identity refuses the option by name and
+Clang's ignores it, and `cleanup-8.c` then aborts as it does built by Clang
+23.1.5 at `-O2`. `scripts/unwind_differential.py` generated 2,200 programs
+(seeds 1-2,200) with the new shapes; GCC 13.3 and Clang 23.1.5 at `-O0` and
+`-O2` printed the same for all, and so did the eight native arms (B0, B1,
+each as direct objects, B1 with `-fstack-protector-all`, with `-fPIC` and
+under GCC's identity, B0 with `-fno-pie`) on every seed, and the eight LLVM
+and interpreter arms on seeds 1-400. `tests/integration/c_exceptions.rs`
+runs the forced unwinding on thirteen compiled arms (eight native) and
+in the interpreter, glibc's thread cleanup handlers
+under `pthread_exit` and `pthread_cancel` on the native arm, and a C++
+`throw` from a `g++` unit through native C frames to its `catch`, each C
+frame's cleanup running on the way; a load outside every cleanup's scope
+that `--opt=bcc` lays out between two guarded calls, faulting into a
+signal handler that unwinds, runs the cleanup once, as under GCC and Clang,
+on eight native arms under both identities; and 43 shapes in a cleanup's
+scope compile or are refused as GCC 14 gives them an exception edge or
+not (a division by -1 and a floating-to-integer conversion stay refused).
+Every call-site record of the fixtures, in five option sets, covers its
+call alone (`every_call_site_record_covers_one_call_alone`).
+
+The direct objects' `.eh_frame`, `.gcc_except_table`,
+`.data.DW.ref.__gcc_personality_v0` and `.text`, and their relocations,
+equal those the pinned clang assembles from the same listing (with `-g`,
+`.debug_line` and `.debug_info` too); `llvm-dwarfdump --eh-frame` and
+`llvm-readobj --unwind` decode the `zPLR` CIE, and GNU `ld` and `ld.lld`
+link the objects as PIE, non-PIE and static executables, with and without
+`--gc-sections`, which keep `.gcc_except_table` and run. Without
+`-fexceptions`, the native listings and direct objects of every program
+fixture, with and without `--opt=bcc` under both identities, are
+byte-identical to `main`'s (1,416 outputs), and with `-fexceptions` a unit
+without a cleanup gives the same bytes as without (1,384). The torture
+`execute` survey on B0 and B1 under both identities gives each test the
+outcome it has with `main`, except `20101011-1.c`, whose
+`-fnon-call-exceptions` the runner now applies: `main` refuses it, and it
+passes here. `gcc_identity_differential.py` (1,000 seeds of each shape)
+finds only GCC 14's own two `-O2` disagreements that `main` shows, and
+`tail_call_differential.py` (seeds 1-60 `--deep`, 1,000-1,299 and 200 of
+`struct-result`) finds nothing.
+
+Itanium C++ ABI, "Exception Handling", level I and the LSDA layout of
+`__gcc_personality_v0` (GCC's `libgcc/unwind-c.c`); LSB 5.0 §10.6.1,
+"Call Frame Information"; GNU extension: GCC manual, "Code Gen Options",
+`-fexceptions` and `-fnon-call-exceptions`.

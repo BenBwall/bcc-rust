@@ -38,6 +38,27 @@ fn unwind_edges_round_trip_and_verify() {
     );
 }
 
+/// A function no call of which unwinds carries `nothrow` after its other
+/// keywords, which the text keeps.
+#[test]
+fn nothrow_functions_round_trip() {
+    let text = CLEANUP.replace(
+        "function @cleanup(ptr) external",
+        "function @cleanup(ptr) external returns_twice nothrow hidden",
+    );
+    assert_round_trip(&text);
+    let arena = Bump::new();
+    let module = parse_module(&arena, &text).unwrap();
+    let Some(Symbol::Function(cleanup)) = module.symbol("cleanup") else {
+        panic!("no @cleanup");
+    };
+    assert!(module.function(cleanup).nothrow);
+    let Some(Symbol::Function(may_unwind)) = module.symbol("may_unwind") else {
+        panic!("no @may_unwind");
+    };
+    assert!(!module.function(may_unwind).nothrow);
+}
+
 #[test]
 fn try_without_a_call_is_refused() {
     let text = CLEANUP.replace("    v2 = call @may_unwind(v0)\n", "    v2 = iconst.i32 1\n");

@@ -510,6 +510,19 @@ impl CodeGeneration {
         )
     }
 
+    /// Whether LLVM's IR optimizer runs: the LLVM back end at a level above
+    /// `O0`, for code, not for the interpreter, and not just its code
+    /// generator (`--llvm-codegen-only`).
+    pub(super) fn llvm_optimizes(&self) -> bool {
+        self.backend == BackEnd::Llvm
+            && !self.interpret
+            && !self.llvm_codegen_only
+            && self
+                .llvm_opt
+                .or(self.optimization)
+                .is_some_and(LlvmOpt::enabled)
+    }
+
     /// The debug level the options ask for, 0 for none.
     pub(super) fn debug_level(&self) -> u8 {
         let level = self.debug_level.unwrap_or(0);

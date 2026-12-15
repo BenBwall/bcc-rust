@@ -28,7 +28,8 @@
 //! register pairs in `isel/wide.rs`; `f80` through
 //! the x87 unit in `isel/x87.rs`; `f128` through runtime routines in
 //! `isel/quad.rs`; dynamic stack allocation in `isel/stack.rs`; GCC's
-//! untyped calls in `isel/apply.rs`; inline
+//! untyped calls in `isel/apply.rs`; landing pads and `resume` in
+//! `isel/unwind.rs`; inline
 //! assembly in `isel/asm.rs`; atomic operations in `isel/atomic.rs`; the
 //! named x86 instructions in `isel/vector.rs`.
 //!
@@ -55,6 +56,7 @@ mod sibling;
 pub(crate) use sibling::SiblingRefusal;
 mod stack;
 pub(in crate::backend::native) mod switch;
+mod unwind;
 mod vector;
 mod wide;
 mod x87;
@@ -1114,11 +1116,14 @@ impl<'a, 'm, 'ir> Selector<'a, 'm, 'ir> {
                     addr: Mem::new(Base::Label(label.as_u32()), 0),
                 });
             },
+            | InstData::LandingPad => self.landing_pad(),
             | InstData::Jump { .. }
             | InstData::Brif { .. }
             | InstData::Switch { .. }
             | InstData::Return { .. }
             | InstData::IndirectBr { .. }
+            | InstData::Try { .. }
+            | InstData::Resume { .. }
             | InstData::Unreachable => self.terminator(data)?,
             | _ => return Err(Construct::Opcode(opcode)),
         }

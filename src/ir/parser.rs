@@ -162,6 +162,7 @@ fn declare_items<'t>(
                 module.function_mut(func).returns_twice = header.returns_twice
                     || (header.linkage != Linkage::Internal
                         && crate::builtins::returns_twice(name.text_name(scratch)?));
+                module.function_mut(func).nothrow = header.nothrow;
                 module.function_mut(func).unprototyped = header.unprototyped;
                 module.function_mut(func).inlining = header.inlining;
                 module.function_mut(func).no_stack_protector = header.no_stack_protector;
@@ -581,7 +582,7 @@ fn parse_relocation_target<'t>(
 }
 
 /// `function @name(params) [-> ty] linkage [align N] [returns_twice]
-/// [unprototyped] [noinline | alwaysinline] [inline_copy_of @name]
+/// [nothrow] [unprototyped] [noinline | alwaysinline] [inline_copy_of @name]
 /// [interrupt | preserve_registers | naked] [target "+f,-g,arch=cpu,tune=cpu"]`
 /// and its symbol attributes, up to the body.
 fn parse_function_header<'t, 's>(
@@ -598,6 +599,7 @@ fn parse_function_header<'t, 's>(
         None
     };
     let returns_twice = cursor.eat(TokenKind::Ident("returns_twice"));
+    let nothrow = cursor.eat(TokenKind::Ident("nothrow"));
     let unprototyped = cursor.eat(TokenKind::Ident("unprototyped"));
     let inlining = [InlineControl::Never, InlineControl::Always]
         .into_iter()
@@ -643,6 +645,7 @@ fn parse_function_header<'t, 's>(
         linkage,
         align,
         returns_twice,
+        nothrow,
         unprototyped,
         inlining,
         no_stack_protector,
@@ -683,6 +686,7 @@ struct FunctionHeader<'t, 's> {
     linkage:            Linkage,
     align:              Option<Align>,
     returns_twice:      bool,
+    nothrow:            bool,
     unprototyped:       bool,
     inlining:           InlineControl,
     no_stack_protector: bool,

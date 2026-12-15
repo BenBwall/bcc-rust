@@ -154,6 +154,13 @@ enum Kind<'a> {
     /// Bytes written as they are: `.ascii`, `.asciz`, `.uleb128` and
     /// `.sleb128`.
     Bytes(&'a [u8]),
+    /// `.uleb128 symbol-base` for two labels of one section, in the `len`
+    /// bytes the last layout pass found it takes.
+    Uleb128 {
+        symbol: usize,
+        base:   usize,
+        len:    u8,
+    },
     Branch {
         condition: Option<u8>,
         target:    usize,

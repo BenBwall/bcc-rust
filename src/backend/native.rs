@@ -357,6 +357,23 @@ fn emit<'m>(
     let stubs = Bump::new();
     let references = support::GlobalReferences::collect(module, &stubs);
     support::check_module(module, target, &references)?;
+    // The personality finds a landing pad through the frame's unwind
+    // table, so a unit with landing pads keeps its tables, as
+    // `-fexceptions` does on the command line.
+    if code.omit_unwind_tables
+        && let Some((_, function)) = module.functions().find(|(_, function)| {
+            function
+                .body
+                .as_ref()
+                .is_some_and(crate::ir::Body::has_landing_pads)
+        })
+    {
+        return Err(Unsupported {
+            function:  Some(function.name),
+            construct: Construct::LandingPadsWithoutTables,
+        }
+        .into());
+    }
     let conv = CallConv::of(target);
     // DWARF on ELF only: CodeView, which Windows debuggers read, is not
     // written.
@@ -376,6 +393,9 @@ fn emit<'m>(
         out
     };
     let mut emitter = Emitter::new(module, target, pic, out, &stubs);
+    if code.relocation(target) == Relocation::Static {
+        emitter.absolute_personality();
+    }
     // Without unwind tables, GCC and Clang still give a debugger the
     // call-frame information, in `.debug_frame`; there is no DWARF on COFF.
     if code.omit_unwind_tables {

@@ -212,6 +212,10 @@ pub(crate) enum Construct {
     /// lacks.
     Attribute(UnsupportedAttribute),
     StructuredExceptionHandling,
+    /// Under `-fnon-call-exceptions`, an operation that may trap (an access
+    /// through a pointer, an integer division, floating arithmetic) in the
+    /// scope of a cleanup, which would need a landing pad for the trap.
+    TrappingInCleanupScope,
     /// A `goto` from a nested function to a label of a function around
     /// it on a Windows target, whose `longjmp` unwinds through structured
     /// exception handling, or on WebAssembly, whose code cannot restore
@@ -389,6 +393,9 @@ impl Construct {
             | Self::AssemblerLabel => "assembler labels",
             | Self::Attribute(attribute) => attribute.description(),
             | Self::StructuredExceptionHandling => "structured exception handling",
+            | Self::TrappingInCleanupScope =>
+                "under -fnon-call-exceptions, an operation that may trap (an access through a \
+                 pointer, an integer division or floating arithmetic) in the scope of a cleanup",
             | Self::NonLocalGotoTarget =>
                 "a jump out of a nested function on Windows and WebAssembly targets",
             | Self::NestedChainTarget => "nested functions on x86_64-pc-windows-msvc",

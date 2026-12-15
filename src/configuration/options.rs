@@ -960,9 +960,28 @@ impl CompilerConfiguration {
         self
     }
 
-    /// Whether `-fexceptions` is in effect.
+    /// Whether `-fexceptions` is in effect, or `-fnon-call-exceptions`,
+    /// which implies it.
     pub(crate) const fn exceptions(self) -> bool {
-        self.exceptions
+        self.exceptions || self.non_call_exceptions
+    }
+
+    /// Lets an instruction that may trap (a load or store through a
+    /// pointer, an integer division, floating arithmetic) unwind as a call
+    /// does, so that a signal handler may unwind from it, as GCC's
+    /// `-fnon-call-exceptions` does; it implies `-fexceptions`. bcc refuses
+    /// such an instruction in a cleanup's scope (`lowering/exceptions.rs`),
+    /// so that the frame needs no landing pad for it, and does not inline
+    /// at a call a cleanup guards. GNU extension: GCC manual, "Code Gen
+    /// Options", `-fnon-call-exceptions`.
+    pub(crate) const fn with_non_call_exceptions(mut self, enabled: bool) -> Self {
+        self.non_call_exceptions = enabled;
+        self
+    }
+
+    /// Whether `-fnon-call-exceptions` is in effect.
+    pub(crate) const fn non_call_exceptions(self) -> bool {
+        self.non_call_exceptions
     }
 
     /// Keeps generated code to general registers, as GCC's
@@ -1388,6 +1407,7 @@ impl CompilerConfiguration {
             signaling_nans: false,
             rounding_math: false,
             exceptions: false,
+            non_call_exceptions: false,
             general_regs_only: false,
             user_interrupts: false,
             suppress_warnings: false,

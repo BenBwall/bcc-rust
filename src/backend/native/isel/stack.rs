@@ -94,6 +94,7 @@ impl Selector<'_, '_, '_> {
                 uses:          PRegSet::of(&[PReg::Rax]),
                 clobbers:      PRegSet::of(&[PReg::R10, PReg::R11]),
                 returns_twice: false,
+                guarded:       false,
             });
         }
         let rsp = Reg::Phys(PReg::Rsp);

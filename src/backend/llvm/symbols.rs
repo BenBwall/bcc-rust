@@ -73,6 +73,11 @@ pub(super) fn declare<'id, 'a, 'm>(
         if module.returns_twice(id) {
             function::returns_twice(api, value, false);
         }
+        // A `nothrow` function (or, under Clang's rules, a `const` or `pure`
+        // one) never unwinds, as Clang marks it.
+        if function.nothrow {
+            api.attribute(value, FUNCTION_INDEX, "nounwind", 0, None, false);
+        }
         // GNU `noinline`/`noipa` and `always_inline`, as Clang marks them.
         // GCC never copies a function with an untyped call or return into
         // another, whatever it is marked, nor lets one that took its
