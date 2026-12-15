@@ -308,34 +308,77 @@ int f(int *q, int n) { int v = *q / n; { int x __attribute__((cleanup(h))) = 0; 
         // It implies -fexceptions.
         let ir = compiled(&[LINUX, gcc, option, "--emit=ir"], outside);
         assert!(ir.contains("landing_pad"), "{ir}");
-        for trapping in [
-            "return *q;",
-            "return q[1];",
-            "return n / *q;",
-            "return (int) (n * 1.5);",
-            "__builtin_memcpy(&n, q, sizeof n); return n;",
-            "return __atomic_load_n(q, __ATOMIC_RELAXED);",
-        ] {
-            let inside = format!(
+        // What GCC 14 gives an exception edge to (`-fdump-tree-cfg-eh` at
+        // -O2 marks the statement `[LP 1]`) is refused; what it does not is
+        // accepted, except a floating-to-integer conversion and a division
+        // by -1, which can trap on x86 and stay refused.
+        let shapes: &[(&str, bool)] = &[
+            ("return *q;", true),
+            ("*q = 5; return 0;", true),
+            ("return s->a;", true),
+            ("s->a = 1; return 0;", true),
+            ("return q[1];", true),
+            ("return a[n];", true),
+            ("return a[5];", true),
+            ("return ga[n];", true),
+            ("return \"abc\"[n];", true),
+            ("return n / m;", true),
+            ("return n % m;", true),
+            ("return n / 0;", true),
+            ("return n / -1;", true),
+            ("return n / 3;", false),
+            ("return n % 7;", false),
+            ("return a[1];", false),
+            ("return ga[2];", false),
+            ("double x = 1.0; (void) x; return 0;", false),
+            ("double x = d; e = x; return 0;", false),
+            ("float f = 2; return f > 1;", true),
+            ("return d < 1.0;", true),
+            ("return d == 1.0;", false),
+            ("return d != 1.0;", false),
+            ("if (d) return 1; return 0;", false),
+            ("e = -d; return 0;", false),
+            ("e = __builtin_fabs(d); return 0;", false),
+            ("e = d + 1.0; return 0;", true),
+            ("e = d * d; return 0;", true),
+            ("e = d / d; return 0;", true),
+            ("e = d; e++; return 0;", true),
+            ("e += 2.0; return 0;", true),
+            ("e = n; return 0;", true),
+            ("e = fl; return 0;", true),
+            ("fl = d; return 0;", true),
+            ("return (int) (n * 1.5);", true),
+            ("return (int) d;", true),
+            ("return (int) d2i;", true),
+            ("__builtin_memcpy(&n, q, sizeof n); return n;", true),
+            ("return __atomic_load_n(q, __ATOMIC_RELAXED);", true),
+            ("return (int) (long) __builtin_frame_address(1);", true),
+            ("return (int) (long) __builtin_return_address(0);", false),
+            ("return __builtin_expect(n, 1);", false),
+            ("return n + m * 3;", false),
+        ];
+        for &(body, traps) in shapes {
+            let source = format!(
                 "void h(int *); void g(void);
-int f(int *q, int n) {{ int x __attribute__((cleanup(h))) = 0; g(); {trapping} }}"
+struct S {{ int a; }}; int ga[4]; double e; float fl; double d2i;
+int f(int *q, struct S *s, int n, int m, double d) {{
+    int guard __attribute__((cleanup(h))) = 0;
+    int a[4] = {{ 0 }};
+    g();
+    {body}
+}}"
             );
-            let error = refused(
-                &[LINUX, gcc, option, "--backend=native", "--emit=asm"],
-                &inside,
-            );
-            assert!(
-                error.contains("under -fnon-call-exceptions, an operation that may trap"),
-                "{trapping}: {error}"
-            );
+            let args = [LINUX, gcc, option, "--backend=native", "--emit=asm"];
+            if traps {
+                let error = refused(&args, &source);
+                assert!(
+                    error.contains("under -fnon-call-exceptions, an operation that may trap"),
+                    "{body}: {error}"
+                );
+            } else {
+                drop(compiled(&args, &source));
+            }
         }
-        // A division by a constant other than 0 and -1 does not trap.
-        let constant = "void h(int *); void g(void);
-int f(int n) { int x __attribute__((cleanup(h))) = 0; g(); return n / 3; }";
-        drop(compiled(
-            &[LINUX, gcc, option, "--backend=native", "--emit=asm"],
-            constant,
-        ));
         let inlined = "void h(int *); void g(void);
 static inline int deref(int *q) { return *q; }
 int f(int *q) { int x __attribute__((cleanup(h))) = 0; return deref(q); }";

@@ -6623,7 +6623,7 @@ pads"; in short:
   (`0x3, __gcc_personality_v0` and `0x3` under `-fno-pic`), labels around
   every call, and after its code an LSDA in `.gcc_except_table` (its COMDAT
   group for a COMDAT function): no landing-pad base, no type table, ULEB128
-  call sites, one record per run of calls with the same pad, pad 0 for calls
+  call sites, one record per call covering that call alone, pad 0 for calls
   no `try` guards, as GCC and Clang write them. `DW.ref.__gcc_personality_v0`
   is defined once, hidden and weak, in a COMDAT group of its own name.
   Functions without a pad keep the plain `zR` CIE and their listings byte for
@@ -6641,20 +6641,39 @@ lets an instruction that may trap unwind: a signal handler may unwind from a
 faulting load through the kernel's signal frame. GCC gives each such
 instruction in a cleanup's scope an exception edge to the scope's landing
 pad. bcc's scheme, which needs no new IR: lowering refuses by name an
-operation that may trap in the scope of a cleanup (an access through a
-pointer or a subscript, an integer division or remainder by anything but a
-constant other than 0 and -1, and under `-ftrapping-math` anything on a
-floating value, as GCC's `tree_could_trap_p` counts them;
-`check_trap_in_cleanup_scope`), and the inliner copies no callee into a call
-a `try` guards (`Module::non_call_exceptions`). Soundness: after lowering no
-instruction that may trap lies in a cleanup's scope; the optimizer can only
-move one *into* a scope, which changes nothing a trap at its source position
-would have run, or inline one there, which the rule forbids, so every trap
-unwinds through frames that need no landing pad for it: the faulting frame's
-exact call-frame information gets the unwinder through it, and its callers'
-calls are guarded as before. The native back end and the interpreter honour
-the option under both identities. The LLVM back end honours it under GCC's
-identity only while LLVM's IR optimizer is off (`--llvm-opt=O0` or
+operation that may trap in the scope of a cleanup
+(`check_trap_in_cleanup_scope`), following GCC 14's `tree_could_trap_p` and
+`operation_could_trap_p` as its `-fdump-tree-cfg-eh` shows them: an access
+through a pointer, a subscript unless of an array object at a constant
+index within it, an integer division or remainder by anything but a
+nonzero constant, and under `-ftrapping-math` floating `+`, `-`, `*`, `/`,
+increments and conversions to, from or between floating types (implicit
+ones included), and the ordered comparisons unless `-ffinite-math-only`
+(`==` and `!=` only under `-fsignaling-nans`), a builtin given a pointer
+(lowering may expand it without a call), an outer frame's or return
+address, and the `va_list` operations. A constant, a move, a negation of a
+floating value and `a[1]` of `int a[4]` compile, as under GCC. Stricter than
+GCC, where x86 can trap: a division by -1 and a floating-to-integer
+conversion stay refused. The inliner copies no callee into a call a `try`
+guards (`Module::non_call_exceptions`), and each call-site record covers
+its call instruction alone (`emit/exceptions.rs`).
+
+Soundness: after lowering no instruction that may trap lies in a
+cleanup's scope. The optimizer can only move one *into* a scope, which
+changes nothing a trap at its source position would have run, or inline
+one there, which the rule forbids. And whatever lands in a pad's range of
+code (spill reloads, moves, an inlined cleanup, code outside every scope
+that block layout places between two guarded calls) is never in a
+call-site record, since a record covers nothing but its call: a trap there
+finds no record, so the personality unwinds through the frame without
+entering a pad (the unwinder takes a signal frame's address as it is, so a
+record wider than its call would catch the trap). Every trap therefore
+unwinds through frames that need no landing pad for it: the faulting
+frame's exact call-frame information gets the unwinder through it, and its
+callers' calls are guarded as before.
+
+The native back end and the interpreter honour the option under both
+identities. The LLVM back end honours it under GCC's identity only while LLVM's IR optimizer is off (`--llvm-opt=O0` or
 `--llvm-codegen-only`), since LLVM marks a function whose only unwinding
 would be a trap `nounwind` and drops its callers' landing pads; at higher
 levels it is refused by name, and under Clang's identity it is ignored, as
