@@ -9,6 +9,7 @@ use super::{
     FunctionLowerer,
     LoweringError,
     Task,
+    exceptions::Unwind,
     ssa::Op,
 };
 use crate::{
@@ -429,8 +430,17 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                     let save = self.draft.use_var(token);
                     self.restore_stack(save);
                 },
-                | CleanupKind::Call { variable, function } =>
-                    self.call_cleanup(variable.0, function.0, source)?,
+                | CleanupKind::Call { variable, function } => {
+                    // A cleanup function that unwinds runs the cleanups
+                    // of the scopes around it (`exceptions.rs`).
+                    let outer = self.outer_cleanup_scope(region);
+                    let landing = if self.unit.context.configuration.exceptions() {
+                        self.unwind_target(outer, source)?
+                    } else {
+                        None
+                    };
+                    self.call_cleanup(variable.0, function.0, Unwind::Into(landing), source)?;
+                },
                 | CleanupKind::None => {
                     return Err(LoweringError::missing(
                         "a cleanup link selects a region without cleanup",

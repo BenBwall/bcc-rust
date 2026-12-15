@@ -71,7 +71,10 @@ impl<'ir> Module<'ir> {
             | InstData::Switch { .. }
             | InstData::Return { .. }
             | InstData::IndirectBr { .. }
+            | InstData::Try { .. }
+            | InstData::Resume { .. }
             | InstData::Unreachable => None,
+            | InstData::LandingPad
             | InstData::DynAlloca { .. }
             | InstData::Apply { .. }
             | InstData::VaArgAggregate { .. }

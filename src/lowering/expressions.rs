@@ -3092,6 +3092,14 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         if musttail {
             self.musttail = Some((self.draft.current(), self.draft.current_len() - 1, value));
         }
+        // Under `-fexceptions`, a call in a cleanup's scope that may unwind
+        // ends its block with `try` (`exceptions.rs`); a `musttail` call
+        // there was refused.
+        let value = if musttail {
+            value
+        } else {
+            self.unwind_call(value, info.expression, direct)?
+        };
         // Only a pointer result is an allocation: semantic analysis keeps
         // `alloc_size` only on functions that return one, and a call whose
         // value is anything else (through a cast function type, say) gets

@@ -30,6 +30,7 @@ use crate::{
         VariablePlace,
     },
     util::bump::{
+        ArenaSet,
         ArenaVec,
         Bump,
     },
@@ -173,6 +174,8 @@ pub(super) struct Site<'b> {
 /// ([`Splitting`]), so the cost is linear in the block and the copies.
 pub(super) fn expand_sites(draft: &mut Draft<'_, '_>, sites: &[Site<'_>]) {
     let mut open: Option<(Block, Splitting<'_>)> = None;
+    // The landing blocks split for copies so far (`Landing::of`).
+    let mut split = ArenaSet::with_hasher_in(rustc_hash::FxBuildHasher, draft.scratch);
     for site in sites {
         if open.as_ref().is_none_or(|&(block, _)| block != site.block) {
             if let Some((_, splitting)) = open.take() {
@@ -181,7 +184,7 @@ pub(super) fn expand_sites(draft: &mut Draft<'_, '_>, sites: &[Site<'_>]) {
             open = Some((site.block, Splitting::begin(draft, site.block)));
         }
         if let Some((_, splitting)) = &mut open {
-            splitting.expand(draft, site);
+            splitting.expand(draft, site, &mut split);
         }
     }
     if let Some((_, splitting)) = open {
@@ -228,7 +231,12 @@ impl<'s> Splitting<'s> {
     /// definitions before remapping operands (layout need not be dominance
     /// order), and joins every return in a continuation, which takes the
     /// block's terminator and becomes the current block.
-    fn expand(&mut self, draft: &mut Draft<'_, 's>, site: &Site<'_>) {
+    fn expand(
+        &mut self,
+        draft: &mut Draft<'_, 's>,
+        site: &Site<'_>,
+        split: &mut ArenaSet<'s, Block>,
+    ) {
         let scratch = draft.scratch;
         let (block, body, call) = (self.current, site.body, site.call);
         draft
@@ -265,13 +273,27 @@ impl<'s> Splitting<'s> {
             draft.set_location(inst, call_location);
             save.expect("a stack save has a result")
         });
+        // A call a `try` guards unwinds into its landing block: so does
+        // every call of the copy, and the copy's `resume`s continue there.
+        let landing = (site.position + 1 == self.insts.len())
+            .then(|| match &draft.block(block).term {
+                | Term::Try { unwind, .. } => Some(unwind.clone()),
+                | _ => None,
+            })
+            .flatten()
+            .map(|unwind| Landing::of(draft, unwind, split));
         let continuation = draft.add_block();
         if let Some(result) = draft.inst_result(call) {
             let param = draft.add_block_param(continuation, draft.value_type(result));
             draft.replace(result, param);
         }
-        draft.block_mut(continuation).term =
-            std::mem::replace(&mut draft.block_mut(block).term, Term::Unreachable);
+        let term = match std::mem::replace(&mut draft.block_mut(block).term, Term::Unreachable) {
+            // The copy of the guarded call returns where the call would
+            // have; a `try` after an earlier call guards a later one.
+            | Term::Try { normal, .. } if landing.is_some() => Term::Jump(normal),
+            | term => term,
+        };
+        draft.block_mut(continuation).term = term;
         draft.block_mut(continuation).term_location = draft.block(block).term_location;
         draft.remove_inst(call);
         if let Some(save) = save {
@@ -310,14 +332,18 @@ impl<'s> Splitting<'s> {
         }
         let mut instructions = ArenaVec::new_in(scratch);
         instructions.resize(body.inst_count(), None);
+        // The block of the copy that ends as each callee block does: its
+        // copy, or the last piece of it when calls split it.
+        let mut ends = ArenaVec::with_capacity_in(body.block_count(), scratch);
         for old_block in body.blocks() {
-            let new_block = blocks[old_block.index()];
+            let mut new_block = blocks[old_block.index()];
             if old_block != entry {
                 for &param in body.block_params(old_block) {
                     values[param.index()] =
                         Some(draft.add_block_param(new_block, body.value_type(param)));
                 }
             }
+            let guarded = body.guarded_call(old_block);
             for &old in body.block_insts(old_block) {
                 if body.inst(old).is_terminator() {
                     continue;
@@ -332,7 +358,28 @@ impl<'s> Splitting<'s> {
                 if let Some(value) = body.inst_result(old) {
                     values[value.index()] = result;
                 }
+                if let Some(landing) = &landing
+                    && Some(old) != guarded
+                    && matches!(
+                        body.inst(old),
+                        InstData::Call { .. } | InstData::CallIndirect { .. }
+                    )
+                {
+                    // The copied call may unwind: it ends its block with a
+                    // `try` into the call site's landing block.
+                    let next = draft.add_block();
+                    draft.block_mut(new_block).term = Term::Try {
+                        normal: Edge {
+                            target: next,
+                            args:   ArenaVec::new_in(scratch),
+                        },
+                        unwind: landing.unwind.clone(),
+                    };
+                    draft.block_mut(new_block).term_location = location;
+                    new_block = next;
+                }
             }
+            ends.push(new_block);
         }
         for declared in body.declared_variables() {
             let place = match declared.place {
@@ -379,9 +426,13 @@ impl<'s> Splitting<'s> {
             let old_term = body
                 .terminator(old_block)
                 .expect("verified callee has terminators");
-            draft.block_mut(blocks[old_block.index()]).term =
-                remap_term(body, old_term, &blocks, &map, continuation, scratch);
-            draft.block_mut(blocks[old_block.index()]).term_location =
+            let end = ends[old_block.index()];
+            let term = remap_term(body, old_term, &blocks, &map, continuation, scratch);
+            draft.block_mut(end).term = match (term, &landing) {
+                | (Term::Resume(exception), Some(landing)) => landing.resume(draft, exception),
+                | (term, _) => term,
+            };
+            draft.block_mut(end).term_location =
                 draft.inlined_location(body.inst_location(old_term), call_location);
         }
         draft.block_mut(block).term = Term::Jump(Edge {
@@ -470,8 +521,143 @@ fn remap_term<'s>(
             })
         },
         | InstData::Unreachable => Term::Unreachable,
+        | InstData::Try { dests } => Term::Try {
+            normal: edge(dests[0]),
+            unwind: edge(dests[1]),
+        },
+        | InstData::Resume { exception } => Term::Resume(map(exception)),
         | _ => unreachable!("verified block ends in a terminator"),
     }
+}
+
+/// Where a copy expanded at a call that a `try` guards unwinds to: the
+/// call site's unwind edge, for the copied calls, and the block its landing
+/// block jumps to, for the copied `resume`s, as LLVM's inliner sends an
+/// inlined `resume` to the caller's landing pad. The landing block of the
+/// site is split first into a new landing block that holds only its
+/// `landing_pad` and a `jump` to the old one, which takes the exception
+/// object as a parameter.
+struct Landing<'s> {
+    /// The call site's unwind edge.
+    unwind:    Edge<'s>,
+    /// What the landing block's `jump` names: its target and arguments, in
+    /// terms of the landing block's parameters and its exception.
+    next:      Edge<'s>,
+    /// The landing block's parameters, which the site's unwind edge fills.
+    params:    ArenaVec<'s, Value>,
+    /// The landing block's exception object.
+    exception: Value,
+}
+
+impl<'s> Landing<'s> {
+    /// The landing of the site whose unwind edge is `unwind`, after
+    /// splitting its landing block, unless an earlier copy did (`split`
+    /// holds those): code after the landing block, even the block it jumps
+    /// to, may read its `landing_pad` directly, which a copied `resume`
+    /// would not define.
+    fn of(
+        draft: &mut Draft<'_, 's>,
+        mut unwind: Edge<'s>,
+        split: &mut ArenaSet<'s, Block>,
+    ) -> Self {
+        let block = unwind.target;
+        if !split.contains(&block) {
+            let pad = draft
+                .block(block)
+                .insts
+                .iter()
+                .copied()
+                .find(|&inst| !draft.is_removed(inst))
+                .expect("a landing block starts with `landing_pad`");
+            unwind.target = split_landing_block(draft, block, pad);
+            _ = split.insert(unwind.target);
+        }
+        let scratch = draft.scratch;
+        let landing = unwind.target;
+        let Term::Jump(next) = &draft.block(landing).term else {
+            unreachable!("the landing block jumps on")
+        };
+        let mut args = ArenaVec::with_capacity_in(next.args.len(), scratch);
+        args.extend(next.args.iter().map(|&arg| draft.resolve(arg)));
+        let next = Edge {
+            target: next.target,
+            args,
+        };
+        let mut params = ArenaVec::new_in(scratch);
+        params.extend_from_slice(&draft.block(landing).params);
+        let exception = draft
+            .block(landing)
+            .insts
+            .iter()
+            .copied()
+            .find(|&inst| !draft.is_removed(inst))
+            .and_then(|inst| draft.inst_result(inst))
+            .expect("`landing_pad` has a result");
+        Self {
+            unwind,
+            next,
+            params,
+            exception,
+        }
+    }
+
+    /// A copied `resume` of `exception`: a jump where the landing block
+    /// goes, with the site's unwind arguments for its parameters.
+    fn resume(&self, draft: &Draft<'_, 's>, exception: Value) -> Term<'s> {
+        let mut args = ArenaVec::with_capacity_in(self.next.args.len(), draft.scratch);
+        args.extend(self.next.args.iter().map(|&arg| {
+            if arg == self.exception {
+                exception
+            } else if let Some(position) = self.params.iter().position(|&param| param == arg) {
+                draft.resolve(self.unwind.args[position])
+            } else {
+                arg
+            }
+        }));
+        Term::Jump(Edge {
+            target: self.next.target,
+            args,
+        })
+    }
+}
+
+/// Makes the landing block `block`, whose `landing_pad` is `pad`, an
+/// ordinary block that takes the exception object as a new last
+/// parameter, and sends every unwind edge into it to a new landing block
+/// that only passes its parameters and exception object on.
+fn split_landing_block(draft: &mut Draft<'_, '_>, block: Block, pad: Inst) -> Block {
+    let scratch = draft.scratch;
+    let landing = draft.add_block();
+    let mut args = ArenaVec::new_in(scratch);
+    for index in 0..draft.block(block).params.len() {
+        let ty = draft.value_type(draft.block(block).params[index]);
+        args.push(draft.add_block_param(landing, ty));
+    }
+    let exception = draft
+        .add_inst(landing, 0, InstData::LandingPad, Some(Type::Ptr))
+        .expect("`landing_pad` has a result");
+    args.push(exception);
+    let old = draft.inst_result(pad).expect("`landing_pad` has a result");
+    let param = draft.add_block_param(block, Type::Ptr);
+    draft.replace(old, param);
+    draft.remove_inst(pad);
+    draft.block_mut(block).insts.retain(|&inst| inst != pad);
+    draft.block_mut(landing).term = Term::Jump(Edge {
+        target: block,
+        args,
+    });
+    for source in 0..draft.block_count() {
+        let source = Block::new(source);
+        if !draft.block(source).alive {
+            continue;
+        }
+        if let Term::Try { unwind, .. } = &mut draft.block_mut(source).term
+            && unwind.target == block
+        {
+            unwind.target = landing;
+        }
+    }
+    landing
 }
 
 /// Original module call graph: SCC membership stays valid while calls are

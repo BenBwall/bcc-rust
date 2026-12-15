@@ -241,6 +241,9 @@ pub(crate) struct CompilerConfiguration {
     signaling_nans: bool,
     /// The program may run under any rounding mode (`-frounding-math`).
     rounding_math: bool,
+    /// Cleanups run while an exception or forced unwind passes through a
+    /// frame (`-fexceptions`).
+    exceptions: bool,
     /// `-mgeneral-regs-only`.
     general_regs_only: bool,
     /// `-muintr`.

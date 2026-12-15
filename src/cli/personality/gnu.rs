@@ -802,7 +802,7 @@ struct State<'a> {
     /// The last of `-fexceptions` and `-fno-exceptions` (or GCC's
     /// `-f[no-]handle-exceptions`) is `-fexceptions`, under which GCC and
     /// Clang keep the unwind tables whatever the unwind-table options say
-    /// ([`UnwindTables`]).
+    /// ([`UnwindTables`]), and which bcc's command line gets.
     exceptions: bool,
     /// The options of other languages GCC's C compiler warns about, with
     /// the languages it names.
@@ -2444,8 +2444,11 @@ impl State<'_> {
                 },
                 | _ => text,
             };
+            // bcc's own `-fexceptions`, which the last of the pair decides
+            // (`finish`).
             if let "-fexceptions" | "-fno-exceptions" = text {
                 self.exceptions = text == "-fexceptions";
+                return;
             }
             let target = self
                 .target
@@ -2497,6 +2500,9 @@ impl State<'_> {
                 }
                 self.treat(&option, target);
             }
+        }
+        if self.exceptions {
+            self.out.push("-fexceptions".into());
         }
         // Each driver's own decision about the unwind tables, which
         // bcc's command line then follows (`unwind_tables`).

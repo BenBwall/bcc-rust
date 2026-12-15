@@ -31,7 +31,7 @@ impl Verifier<'_, '_, '_, '_> {
                     | InstData::Intrinsic { args, .. } =>
                         self.pool_list(inst, EntityKind::ValueList, args.0, 1, 1),
                     | InstData::Jump { dest } => self.pool_edge(inst, dest),
-                    | InstData::Brif { dests, .. } => {
+                    | InstData::Brif { dests, .. } | InstData::Try { dests } => {
                         let first = self.pool_edge(inst, dests[0]);
                         let second = self.pool_edge(inst, dests[1]);
                         first && second

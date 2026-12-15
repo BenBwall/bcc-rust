@@ -110,6 +110,9 @@ pub(crate) struct EntityAttributes<'tu> {
     /// Lowering marks the IR function, which the optimizer and back ends
     /// read. C99: §7.13.2.1 paragraph 4, p. 244; PDF p. 256.
     pub(crate) returns_twice:         bool,
+    /// GNU `nothrow`: the function's calls never unwind, so they get no
+    /// unwind edge under `-fexceptions`.
+    pub(crate) nothrow:               bool,
     /// GNU `nonnull`: zero-based parameter positions, or None when absent.
     /// An empty slice applies to every pointer parameter. These facts are
     /// diagnostic only.

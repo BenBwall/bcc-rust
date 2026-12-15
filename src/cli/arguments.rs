@@ -591,7 +591,9 @@ impl Cli {
     /// every x86-64 target, so `-fno-unwind-tables` alone changes nothing,
     /// and `-funwind-tables` keeps tables (synchronous ones, which bcc's
     /// asynchronous tables more than meet). The GCC and Clang personalities
-    /// add `-funwind-tables` for `-fexceptions`, under which both keep them.
+    /// add `-funwind-tables` for `-fexceptions`, under which both keep them,
+    /// and bcc's own `-fexceptions` keeps them too: without a table the
+    /// unwinder could not run a function's landing pads.
     /// GCC manual, "Code Gen Options"; Clang command line argument
     /// reference.
     fn omits_unwind_tables(&self) -> bool {
@@ -599,6 +601,7 @@ impl Cli {
             "-fno-asynchronous-unwind-tables",
             "-fasynchronous-unwind-tables",
         ) && !self.last_of("-funwind-tables", "-fno-unwind-tables")
+            && !self.last_of("-fexceptions", "-fno-exceptions")
     }
 
     /// Whether the locals live in memory: `--stack-locals` or a compiler
@@ -1300,6 +1303,8 @@ enum LanguageFlag {
     SignalingNans(bool),
     /// `-frounding-math` (true) or `-fno-rounding-math`.
     RoundingMath(bool),
+    /// `-fexceptions` (true) or `-fno-exceptions`.
+    Exceptions(bool),
     /// `--general-regs-only`, which GCC's `-mgeneral-regs-only` maps to.
     GeneralRegsOnly,
     /// `--user-interrupts`, which `-muintr` maps to.
@@ -1494,6 +1499,8 @@ impl LanguageFlag {
             | "-fno-signaling-nans" => return Some(Self::SignalingNans(false)),
             | "-frounding-math" => return Some(Self::RoundingMath(true)),
             | "-fno-rounding-math" => return Some(Self::RoundingMath(false)),
+            | "-fexceptions" => return Some(Self::Exceptions(true)),
+            | "-fno-exceptions" => return Some(Self::Exceptions(false)),
             | "--general-regs-only" => return Some(Self::GeneralRegsOnly),
             | "--user-interrupts" => return Some(Self::UserInterrupts),
             | "-fno-honor-nans" | "-fhonor-nans" =>
@@ -1794,6 +1801,7 @@ impl LanguageFlag {
                 configuration.with_relaxed_floating_point(option, relaxed),
             | Self::SignalingNans(enabled) => configuration.with_signaling_nans(enabled),
             | Self::RoundingMath(enabled) => configuration.with_rounding_math(enabled),
+            | Self::Exceptions(enabled) => configuration.with_exceptions(enabled),
             | Self::GeneralRegsOnly => configuration.with_general_regs_only(true),
             | Self::UserInterrupts => configuration.with_user_interrupts(true),
             | Self::FloatingPointGroup(group, relaxed) => group.apply(configuration, relaxed),

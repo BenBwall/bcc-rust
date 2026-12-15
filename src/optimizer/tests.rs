@@ -32,6 +32,7 @@ mod sroa;
 mod ssa_pipeline;
 mod tail_calls;
 mod thread;
+mod unwind;
 
 use super::*;
 use crate::ir::{

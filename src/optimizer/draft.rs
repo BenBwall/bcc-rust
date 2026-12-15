@@ -194,6 +194,16 @@ pub(super) enum Term<'s> {
         dests: ArenaVec<'s, Edge<'s>>,
     },
     Unreachable,
+    /// A `try` after the block's last instruction, a call that may
+    /// unwind: the normal edge, taken when it returns, and the unwind edge
+    /// to a landing block. No pass redirects the unwind edge or puts an
+    /// instruction after the call.
+    Try {
+        normal: Edge<'s>,
+        unwind: Edge<'s>,
+    },
+    /// A `resume` of the exception object.
+    Resume(Value),
 }
 
 /// A branch edge: a target and the arguments for its parameters.
@@ -1063,6 +1073,36 @@ impl<'b, 's> Draft<'b, 's> {
             .map(|(index, _)| Block::new(index))
     }
 
+    /// The call a block's `try` guards: the last instruction before it, if
+    /// the block ends in `try` and that instruction is a call still there.
+    pub(super) fn guarded_call(&self, block: Block) -> Option<Inst> {
+        let data = self.block(block);
+        if !matches!(data.term, Term::Try { .. }) {
+            return None;
+        }
+        data.insts
+            .iter()
+            .rev()
+            .copied()
+            .find(|&inst| !self.is_removed(inst))
+            .filter(|&inst| {
+                matches!(
+                    self.inst(inst),
+                    InstData::Call { .. } | InstData::CallIndirect { .. }
+                )
+            })
+    }
+
+    /// Whether `block` is a landing block: whether its first instruction
+    /// is `landing_pad`.
+    pub(super) fn is_landing(&self, block: Block) -> bool {
+        self.block(block)
+            .insts
+            .iter()
+            .find(|&&inst| !self.is_removed(inst))
+            .is_some_and(|&inst| matches!(self.inst(inst), InstData::LandingPad))
+    }
+
     /// Whether two edges go to one block with the same arguments, after
     /// replacement.
     pub(super) fn same_edge(&self, a: &Edge<'_>, b: &Edge<'_>) -> bool {
@@ -1077,7 +1117,8 @@ impl<'b, 's> Draft<'b, 's> {
 
 impl<'s> Term<'s> {
     /// The terminator's edges: a `brif`'s in order, a `switch`'s default and
-    /// then its cases, or an `indirect_br`'s listed edges.
+    /// then its cases, an `indirect_br`'s listed edges, or a `try`'s normal
+    /// edge and then its unwind edge.
     pub(super) fn edges(&self) -> impl Iterator<Item = &Edge<'s>> {
         type Cases<'a, 's> = &'a [(u128, Edge<'s>)];
         type Listed<'a, 's> = &'a [Edge<'s>];
@@ -1093,7 +1134,8 @@ impl<'s> Term<'s> {
             } => (Some(then), Some(otherwise), &[], &[]),
             | Self::Switch { default, cases, .. } => (Some(default), None, cases, &[]),
             | Self::IndirectBr { dests, .. } => (None, None, &[], dests),
-            | Self::Return(_) | Self::Unreachable => (None, None, &[], &[]),
+            | Self::Try { normal, unwind } => (Some(normal), Some(unwind), &[], &[]),
+            | Self::Return(_) | Self::Unreachable | Self::Resume(_) => (None, None, &[], &[]),
         };
         first
             .into_iter()
@@ -1115,7 +1157,8 @@ impl<'s> Term<'s> {
                 | Some(case) => cases.get(case).map(|(_, edge)| edge),
             },
             | Self::IndirectBr { dests, .. } => dests.get(index),
-            | Self::Return(_) | Self::Unreachable => None,
+            | Self::Try { normal, unwind } => [normal, unwind].get(index).copied(),
+            | Self::Return(_) | Self::Unreachable | Self::Resume(_) => None,
         }
     }
 
@@ -1131,7 +1174,8 @@ impl<'s> Term<'s> {
                 | Some(case) => cases.get_mut(case).map(|(_, edge)| edge),
             },
             | Self::IndirectBr { dests, .. } => dests.get_mut(index),
-            | Self::Return(_) | Self::Unreachable => None,
+            | Self::Try { normal, unwind } => [normal, unwind].into_iter().nth(index),
+            | Self::Return(_) | Self::Unreachable | Self::Resume(_) => None,
         }
     }
 
@@ -1151,7 +1195,9 @@ impl<'s> Term<'s> {
             } => (Some(then), Some(otherwise), &mut [], &mut []),
             | Self::Switch { default, cases, .. } => (Some(default), None, cases, &mut []),
             | Self::IndirectBr { dests, .. } => (None, None, &mut [], dests),
-            | Self::Return(_) | Self::Unreachable => (None, None, &mut [], &mut []),
+            | Self::Try { normal, unwind } => (Some(normal), Some(unwind), &mut [], &mut []),
+            | Self::Return(_) | Self::Unreachable | Self::Resume(_) =>
+                (None, None, &mut [], &mut []),
         };
         first
             .into_iter()
@@ -1168,8 +1214,9 @@ impl<'s> Term<'s> {
             | Self::Brif { cond: value, .. }
             | Self::Switch { value, .. }
             | Self::IndirectBr { addr: value, .. }
+            | Self::Resume(value)
             | Self::Return(Some(value)) => visit(value),
-            | Self::Jump(_) | Self::Return(None) | Self::Unreachable => {},
+            | Self::Jump(_) | Self::Return(None) | Self::Unreachable | Self::Try { .. } => {},
         }
     }
 }
@@ -1222,6 +1269,13 @@ fn lift_terminator<'s>(body: &Body<'_>, terminator: Inst, scratch: &'s Bump) -> 
             }
         },
         | InstData::Unreachable => Term::Unreachable,
+        | InstData::Try {
+            dests: [normal, unwind],
+        } => Term::Try {
+            normal: lift_edge(body, normal, scratch),
+            unwind: lift_edge(body, unwind, scratch),
+        },
+        | InstData::Resume { exception } => Term::Resume(exception),
         | _ => unreachable!("a block's last instruction is a terminator"),
     }
 }

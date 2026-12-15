@@ -101,6 +101,9 @@ pub(in crate::translation_phases::semantic_analysis) enum Rule {
     /// GNU `returns_twice`: an entity fact that lowering projects onto the
     /// IR function, as the external-symbol contract does for `setjmp`.
     ReturnsTwice,
+    /// GNU `nothrow`: an entity fact that gives the function's calls no
+    /// unwind edge under `-fexceptions`.
+    Nothrow,
     Nonnull,
     /// GNU `format`: the format a call's arguments follow, which
     /// `format.rs` checks.
@@ -393,6 +396,7 @@ fn gnu(name: &str) -> Option<Rule> {
         | "weakref" => Rule::Weakref,
         | "naked" => Rule::Naked,
         | "returns_twice" => Rule::ReturnsTwice,
+        | "nothrow" => Rule::Nothrow,
         | "nonnull" => Rule::Nonnull,
         | "format" => Rule::Format,
         | "format_arg" => Rule::FormatArg,
@@ -524,7 +528,6 @@ fn gnu(name: &str) -> Option<Rule> {
         | "nonstring"
         | "noplt"
         | "noreturn"
-        | "nothrow"
         | "not_tail_called"
         | "nouwtable"
         | "null_terminated_string_arg"

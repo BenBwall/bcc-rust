@@ -181,6 +181,12 @@ pub(super) enum Terminator<'s> {
     /// address the value is. GNU extension: GCC "Labels as Values".
     IndirectBr(Value, ArenaVec<'s, Edge<'s>>),
     Unreachable,
+    /// After a call that may unwind: on at the first edge when it returns,
+    /// to the landing block of the second when it unwinds
+    /// (`exceptions.rs`).
+    Try([Edge<'s>; 2]),
+    /// Unwinding goes on with the exception object.
+    Resume(Value),
 }
 
 /// A branch to a block with arguments for its parameters.
@@ -671,10 +677,10 @@ impl<'s> Terminator<'s> {
     pub(super) fn edges(&self) -> impl Iterator<Item = &Edge<'s>> {
         let (first, rest): (&[Edge<'s>], &[(i128, Edge<'s>)]) = match self {
             | Self::Jump(edge) => (std::slice::from_ref(edge), &[]),
-            | Self::Brif(_, edges) => (edges, &[]),
+            | Self::Brif(_, edges) | Self::Try(edges) => (edges, &[]),
             | Self::IndirectBr(_, edges) => (edges, &[]),
             | Self::Switch { default, cases, .. } => (std::slice::from_ref(default), cases),
-            | Self::Return(_) | Self::Unreachable => (&[], &[]),
+            | Self::Return(_) | Self::Unreachable | Self::Resume(_) => (&[], &[]),
         };
         first.iter().chain(rest.iter().map(|(_, edge)| edge))
     }
@@ -683,10 +689,10 @@ impl<'s> Terminator<'s> {
     pub(super) fn edge_count(&self) -> usize {
         match self {
             | Self::Jump(_) => 1,
-            | Self::Brif(..) => 2,
+            | Self::Brif(..) | Self::Try(_) => 2,
             | Self::IndirectBr(_, edges) => edges.len(),
             | Self::Switch { cases, .. } => 1 + cases.len(),
-            | Self::Return(_) | Self::Unreachable => 0,
+            | Self::Return(_) | Self::Unreachable | Self::Resume(_) => 0,
         }
     }
 
@@ -695,13 +701,13 @@ impl<'s> Terminator<'s> {
     pub(super) fn edge(&self, index: usize) -> Option<&Edge<'s>> {
         match self {
             | Self::Jump(edge) => (index == 0).then_some(edge),
-            | Self::Brif(_, edges) => edges.get(index),
+            | Self::Brif(_, edges) | Self::Try(edges) => edges.get(index),
             | Self::IndirectBr(_, edges) => edges.get(index),
             | Self::Switch { default, cases, .. } => match index.checked_sub(1) {
                 | None => Some(default),
                 | Some(case) => cases.get(case).map(|(_, edge)| edge),
             },
-            | Self::Return(_) | Self::Unreachable => None,
+            | Self::Return(_) | Self::Unreachable | Self::Resume(_) => None,
         }
     }
 
@@ -709,7 +715,7 @@ impl<'s> Terminator<'s> {
         let index = index as usize;
         match self {
             | Self::Jump(edge) if index == 0 => edge,
-            | Self::Brif(_, edges) => &mut edges[index],
+            | Self::Brif(_, edges) | Self::Try(edges) => &mut edges[index],
             | Self::IndirectBr(_, edges) => &mut edges[index],
             | Self::Switch { default, .. } if index == 0 => default,
             | Self::Switch { cases, .. } => &mut cases[index - 1].1,

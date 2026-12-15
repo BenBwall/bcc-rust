@@ -94,7 +94,7 @@ LANGUAGE_FLAGS = {"-fgnu89-inline", "-fno-gnu89-inline", "-w", "--suppress-warni
                   "-fsso-struct=native",
                   # Floating and layout semantics bcc implements under GCC's
                   # spelling (middle-end.md, "Command line").
-                  "-fsignaling-nans", "-fno-signaling-nans",
+                  "-fsignaling-nans", "-fno-signaling-nans", "-fexceptions", "-fno-exceptions",
                   # Dynamic rounding modes, since 2026-12-14.
                   "-frounding-math", "-fno-rounding-math",
                   "-fexcess-precision=standard", "-fexcess-precision=fast",

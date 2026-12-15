@@ -7,7 +7,8 @@
 //! analysis rejects them), and a goto may enter one only from the
 //! variable's own initializer. `vla.rs` walks a transition's left regions
 //! innermost first, interleaving VLA releases, and asks this file for each
-//! call. The call's result is discarded.
+//! call. The call's result is discarded. Under `-fexceptions` the call is
+//! guarded by the cleanups of the scopes around it (`exceptions.rs`).
 //! GNU extension: GCC manual, "Common Variable Attributes", cleanup.
 //! <https://gcc.gnu.org/onlinedocs/gcc/Common-Variable-Attributes.html>
 //! C99: §6.2.4p5, p. 32; PDF p. 44 (an automatic object's lifetime ends when
@@ -17,6 +18,7 @@ use super::{
     FunctionLowerer,
     Local,
     LoweringError,
+    exceptions::Unwind,
     module_items::at,
     ssa::Op,
 };
@@ -38,6 +40,7 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
         &mut self,
         variable: usize,
         function: usize,
+        unwind: Unwind,
         source: SourceVectors,
     ) -> Result<(), LoweringError> {
         let address = match self.local(variable, source)? {
@@ -73,6 +76,6 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
         let args = self.scratch.alloc_slice_copy(&args);
         self.save_receiver(source)?;
         _ = self.draft.push(Op::Call(func, args), signature.result);
-        Ok(())
+        self.unwind_cleanup_call(function, unwind, source)
     }
 }

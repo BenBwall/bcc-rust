@@ -656,14 +656,6 @@ const WARNED: &[(&str, &str)] = &[
         "-fzero-call-used-regs=",
         "bcc does not zero registers on return",
     ),
-    (
-        "-fexceptions",
-        "bcc emits no landing pads, so cleanups do not run while an exception unwinds",
-    ),
-    (
-        "-fhandle-exceptions",
-        "bcc emits no landing pads, so cleanups do not run while an exception unwinds",
-    ),
 ];
 
 /// The treatment of a `-m` option for `target`. bcc generates baseline
@@ -1048,7 +1040,6 @@ mod tests {
             "-fstack-clash-protection",
             "-fcf-protection",
             "-fcf-protection=full",
-            "-fexceptions",
             "-ftrivial-auto-var-init=zero",
             "-march=native",
             "-march=x86-64-v3",

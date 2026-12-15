@@ -231,6 +231,29 @@ pub(crate) enum InstData {
         dests: BlockList,
     },
     Unreachable,
+    /// `try normal, unwind dest`: ends a block whose last call (`call` or
+    /// `call_indirect`) may unwind. When that call returns, control goes on
+    /// at the first edge, which may pass the call's result; when an
+    /// exception or forced unwind leaves the callee, at the second, a
+    /// landing block that starts with `landing_pad`. The unwind edge's
+    /// arguments are values available before the call. No other
+    /// instruction may unwind between the call and the `try`.
+    /// GNU extension: GCC manual, "Code Gen Options", `-fexceptions`;
+    /// Itanium C++ ABI, "Exception Handling", level I (the base unwinder
+    /// that runs a frame's landing pad).
+    Try {
+        dests: [BlockCall; 2],
+    },
+    /// `landing_pad`, a `ptr`: the exception object (an
+    /// `_Unwind_Exception *`) that unwinding into this block carries. The
+    /// first instruction of a landing block and nowhere else (LLVM's
+    /// `landingpad ... cleanup`).
+    LandingPad,
+    /// `resume exception`: continues unwinding the caller's frames with
+    /// the exception object a `landing_pad` gave (`_Unwind_Resume`).
+    Resume {
+        exception: Value,
+    },
 }
 
 /// Whether a call may or must be a sibling call, one that reuses its
@@ -315,6 +338,9 @@ impl InstData {
             | Self::Return { .. } => Opcode::Return,
             | Self::IndirectBr { .. } => Opcode::IndirectBr,
             | Self::Unreachable => Opcode::Unreachable,
+            | Self::Try { .. } => Opcode::Try,
+            | Self::LandingPad => Opcode::LandingPad,
+            | Self::Resume { .. } => Opcode::Resume,
         }
     }
 
@@ -571,6 +597,12 @@ named! {
         Return = "return",
         IndirectBr = "indirect_br",
         Unreachable = "unreachable",
+        /// See [`InstData::Try`].
+        Try = "try",
+        /// See [`InstData::LandingPad`].
+        LandingPad = "landing_pad",
+        /// See [`InstData::Resume`].
+        Resume = "resume",
     }
 }
 
@@ -584,6 +616,8 @@ impl Opcode {
                 | Self::Return
                 | Self::IndirectBr
                 | Self::Unreachable
+                | Self::Try
+                | Self::Resume
         )
     }
 
@@ -698,6 +732,9 @@ impl Opcode {
                 | Self::Return
                 | Self::IndirectBr
                 | Self::Unreachable
+                | Self::Try
+                | Self::LandingPad
+                | Self::Resume
                 | Self::Trap
                 | Self::ReadTimestamp
                 | Self::GetRounding

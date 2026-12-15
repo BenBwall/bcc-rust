@@ -1765,10 +1765,10 @@ impl State {
         true
     }
 
-    /// Reads clang-cl's exception handling switch `option` for the unwind
-    /// tables (`unwind_tables`), which bcc otherwise ignores, as C has no
-    /// exceptions of its own to handle; refuses a `/EH` value clang-cl
-    /// refuses. Returns whether the option was refused.
+    /// Reads clang-cl's exception handling switch `option`, which keeps the
+    /// unwind tables (`unwind_tables`) and gives C code `-fexceptions`;
+    /// refuses a `/EH` value clang-cl refuses. Returns whether the option
+    /// was refused.
     fn exception_switch(&mut self, invocation: &Invocation, option: &str) -> bool {
         let Err(value) = self.exceptions.read(option) else {
             return false;
@@ -1782,17 +1782,20 @@ impl State {
     }
 
     /// The option that makes bcc keep the unwind tables, given bcc's
-    /// `options`, exactly when clang-cl's driver would.
+    /// `options`, exactly when clang-cl's driver would, and `-fexceptions`,
+    /// which clang-cl's `/EHs` and `/EHa` give C code.
     fn unwind_tables(
         &self,
         options: &[OsString],
         target: crate::target::Target,
-    ) -> Option<&'static str> {
+    ) -> impl Iterator<Item = &'static str> + use<> {
         UnwindTables::of(
             options.iter().filter_map(|option| option.to_str()),
             self.exceptions.enabled(),
         )
         .correction(Driver::Clang, target)
+        .into_iter()
+        .chain(self.exceptions.enabled().then_some("-fexceptions"))
     }
 
     /// Refuses clang-cl's last `/openmp` flag if it asks for OpenMP, which

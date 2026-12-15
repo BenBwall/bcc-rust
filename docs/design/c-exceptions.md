@@ -1,14 +1,33 @@
 # `-fexceptions` for C: cleanups during unwinding
 
-Status: design only, nothing implemented (2026-12-14). bcc ignores
-`-fexceptions` with a warning under the GCC and Clang personalities ("bcc
-emits no landing pads, so cleanups do not run while an exception unwinds"),
-keeping every function's unwind table as both compilers do then
-(`middle-end.md`, "Command line"). An exception or forced unwind can pass
-*through* a bcc frame, since its call-frame information is exact at every
-instruction, but nothing of the frame runs on the way: no
-`__attribute__((cleanup))` handler, no VLA or `alloca` restore (none is
-needed, as the CFA rule restores `%rsp`).
+Status (2026-12-15): steps 1 to 3 are implemented, with the interpreter
+(`middle-end.md`, "Cleanups while unwinding"): the IR has `try`,
+`landing_pad` and `resume`, every optimizer pass carries the unwind edge,
+lowering guards each call that may unwind in a cleanup's scope, the LLVM
+back end emits `invoke`, `landingpad ... cleanup` and `resume` with
+`__gcc_personality_v0` (`__gcc_personality_seh0` on MinGW), and the
+interpreter runs landing blocks under `_Unwind_ForcedUnwind`.
+`cleanup-5.c`, `cleanup-12.c` and `cleanup-13.c` pass on the LLVM arm and in
+the interpreter. What remains: steps 4 and 5 (the native back end refuses a
+function with a landing block by name, and `-fnon-call-exceptions` is still
+refused, so `cleanup-8.c` to `cleanup-11.c` fail), landing pads on the MSVC
+target (funclets) and on WebAssembly, both refused by name, and
+`__GCC_HAVE_DWARF2_CFI_ASM`.
+
+One deviation from the plan below: the IR has no `invoke` instruction. A
+call that may unwind stays an ordinary `call` or `call_indirect`, the last
+instruction of its block, and the edges are the terminator `try normal,
+unwind landing` after it, so the code that reads calls (ABI lowering, the
+call graph, every back end's call sequence) is unchanged and only what
+reads terminators learns the new one.
+
+Before this (2026-12-14), bcc ignored `-fexceptions` with a warning under
+the GCC and Clang personalities, keeping every function's unwind table as
+both compilers do then (`middle-end.md`, "Command line"). An exception or
+forced unwind could pass *through* a bcc frame, since its call-frame
+information is exact at every instruction, but nothing of the frame ran on
+the way: no `__attribute__((cleanup))` handler, no VLA or `alloca` restore
+(none is needed, as the CFA rule restores `%rsp`).
 
 ## What the tests need
 

@@ -265,6 +265,12 @@ pub(crate) enum Unsupported {
     /// Inline assembly, whose machine code the interpreter cannot run.
     /// GNU extension: GCC manual, "Extended Asm".
     InlineAsm,
+    /// Unwinding past a frame a C library function entered (an exit or
+    /// signal handler, a `qsort` comparison), whose own frames the
+    /// interpreter does not model; an `_Unwind_Context` other than the
+    /// one the stop function was given; or a `resume` of an exception
+    /// the unwinder did not unwind by force (`unwind.rs`).
+    Unwinding,
     /// A `longjmp` out of a function `qsort` or `bsearch` called, or out of
     /// an exit handler or destructor.
     CallbackEscape,
@@ -337,6 +343,9 @@ impl fmt::Display for Unsupported {
                 "inline assembly, which only compiled code can run; compile it with -o instead",
             | Self::CallbackEscape =>
                 "a longjmp out of a qsort or bsearch comparison or an exit handler",
+            | Self::Unwinding =>
+                "unwinding past a C library caller, an unknown _Unwind_Context, or a resume of an \
+                 exception not unwound by force",
             | Self::HostExitHandler => "an exit handler the program does not define",
             | Self::HostSignalHandler => "a signal handler the program does not define",
             | Self::StopSignal => "a raised signal that stops the process",

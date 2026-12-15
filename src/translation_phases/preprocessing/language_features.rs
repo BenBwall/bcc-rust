@@ -1335,6 +1335,15 @@ pub(super) fn with_identity_macros<'a>(
     if matches!(identity, CompilerIdentity::Gcc | CompilerIdentity::Clang) {
         write_fast_math_macros(configuration, identity, &mut out);
     }
+    // `-fexceptions`, as GCC defines it and Clang does for every target but
+    // the MSVC one, whose exceptions are not the Itanium ABI's (GCC's
+    // `c-family/c-cppbuiltin.cc`, Clang's `InitPreprocessor.cpp`).
+    if configuration.exceptions()
+        && matches!(identity, CompilerIdentity::Gcc | CompilerIdentity::Clang)
+        && configuration.target() != crate::target::Target::WindowsMsvc
+    {
+        out.push_str("#define __EXCEPTIONS 1\n");
+    }
     // The relocation model `-fpic` and its family select, as Clang spells
     // it (GCC manual, "Code Gen Options").
     let relocation = configuration

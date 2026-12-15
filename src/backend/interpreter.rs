@@ -37,7 +37,8 @@
 //!   `va_arg`, `va_copy` and `va_end`; `nonlocal.rs` `setjmp` and `longjmp`;
 //!   `apply.rs` GCC's untyped calls (`apply_args`, `apply`, `apply_return`);
 //!   `callbacks.rs` `qsort` and `bsearch`, which call back into the program;
-//!   `signals.rs` `raise` and `abort`, which enter the program's handlers.
+//!   `signals.rs` `raise` and `abort`, which enter the program's handlers;
+//!   `unwind.rs` the unwinder's forced unwinding, which runs landing blocks.
 //!   `main.rs` supplies writable arguments for hosted C entry; `startup.rs`
 //!   runs indirect functions' resolvers before it and orders and runs
 //!   constructors and destructors around it, and `exit.rs` the exit functions
@@ -70,6 +71,7 @@ mod main;
 mod nonlocal;
 pub(crate) mod signals;
 mod startup;
+mod unwind;
 mod varargs;
 
 // Semantics of values
@@ -350,6 +352,11 @@ struct Machine<'m, 'ir, 'a> {
     /// While a C library function runs a comparison function: the frame
     /// depth its frame returns to, then the value it returned.
     callback:       Option<callbacks::Callback>,
+    /// The exception object a landing block's `landing_pad` gives, while
+    /// the unwinder transfers to it (`unwind.rs`).
+    landing:        Option<RuntimeValue>,
+    /// The `_Unwind_Context` of the stop function being called.
+    unwind_context: Option<unwind::Context>,
     /// The exit handlers and how the program is ending.
     exit:           exit::Exit<'a>,
 }

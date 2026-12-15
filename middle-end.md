@@ -844,10 +844,15 @@ switch value, default block(args), [case_value: block(args), ...]
 indirect_br addr, [block(args), ...]
 return [value]
 unreachable
+try block(args), unwind block(args)
+resume exception
 ```
 
 `indirect_br` continues at the listed edge whose target block's label has
 the address `addr`; see [Labels as values and computed goto](#labels-as-values-and-computed-goto-2026-10-14).
+`try` follows a call that may unwind, `resume` continues unwinding, and a
+landing block starts with `v = landing_pad`; see
+[Cleanups while unwinding](#cleanups-while-unwinding-fexceptions-2026-12-15).
 
 Two edges from one terminator to the same block must pass the same arguments;
 lowering and passes split such an edge with a forwarding block. That keeps the
@@ -1106,7 +1111,13 @@ on every parsed test input. It checks:
 - each edge passes as many arguments as the target has parameters, with matching
   types, and duplicate edges to one block pass identical arguments;
 - every use is dominated by its definition (dominators from the iterative
-  Cooper-Harvey-Kennedy algorithm);
+  Cooper-Harvey-Kennedy algorithm), where the unwind edge of a `try` leaves
+  its block before the guarded call, so nothing the call or a later
+  instruction defines is available along it;
+- a `try` guards a call (pre-ABI, the instruction right before it), its
+  normal edge goes to an ordinary block and its unwind edge to a landing
+  block, which starts with `landing_pad`, has no label, and only unwind
+  edges enter;
 - labels name distinct blocks other than the entry; `block_addr` names an
   existing label; an `indirect_br` lists distinct labeled blocks; a label
   relocation names a label of a defined function;
@@ -4162,7 +4173,8 @@ each call to the receiver, the function resumes with every value as it was
 at the call, its objects in memory as the nested function left them, and
 its stack position, so `alloca` storage and variable length arrays live at
 the call stay; no cleanup runs, in the nested function or the definer, as
-GCC runs none without `-fexceptions`. A nested function that jumps out is
+GCC runs none without `-fexceptions` (bcc runs none with it either: the jump
+is a `longjmp`, not an unwind). A nested function that jumps out is
 `noinline`: expanded into its caller, its writes would reach the label as
 values the `longjmp` skips, which no edge shows. `_setjmp` is a
 `returns_twice` call; LLVM's `llvm.eh.sjlj.setjmp`, which
@@ -6116,3 +6128,183 @@ with `-fno-optimize-sibling-calls` everywhere.
 
 GNU extension: GCC manual, "Optimize Options", `-foptimize-sibling-calls`.
 Clang extension: Clang Attributes Reference, `musttail`.
+
+## Cleanups while unwinding: `-fexceptions` (2026-12-15)
+
+Under `-fexceptions` a C frame runs the cleanups of its `cleanup` variables
+when an exception or a forced unwind passes through it: glibc's
+`pthread_cleanup_push` expands to such a variable when the compiler defines
+`__EXCEPTIONS`, and `pthread_exit` and `pthread_cancel` unwind the thread
+with `_Unwind_ForcedUnwind`. This is steps 1 to 3 of
+[the design note](docs/design/c-exceptions.md), with the interpreter; the
+native back end refuses such a function by name.
+
+**IR.** A call that may unwind is the last instruction of its block, which
+ends in `try`:
+
+```text
+    v2 = call @may_unwind(v0)
+    try block1(v2), unwind block2(v1)
+block1(v3: i32):            ; the call returned v3
+    ...
+block2(v4: ptr):            ; the call unwound
+    v5 = landing_pad        ; the `_Unwind_Exception *`
+    call @cleanup(v4)
+    resume v5               ; `_Unwind_Resume`
+```
+
+The design note's `invoke` would be one instruction holding the call and
+both edges. bcc keeps the call an ordinary `call` or `call_indirect` and adds
+the edges as a terminator of their own, because some forty places read calls
+(ABI lowering's argument and result rewriting, the call graph, symbol
+reachability, every back end's call sequence, the interpreter's frames) and
+all of them keep working unchanged; only what reads terminators learns the
+new one. The normal edge may pass the call's result, which is defined there
+as any result is; the unwind edge's arguments are values defined before the
+call. `try` fits the 16-byte record as `brif` does (two block calls);
+`landing_pad` and `resume` are formats of their own, so every exhaustive
+match names them. `Body::guarded_call` finds a block's guarded call. Before
+ABI lowering nothing may come between the call and `try`; ABI lowering may
+put the call's result unpacking there (none of it unwinds), which the LLVM
+back end moves to the `invoke`'s normal destination. A landing block's
+predecessors are all unwind edges, so its `landing_pad` maps onto LLVM's
+`landingpad` one to one.
+
+**Verifier.** Dominance is computed on a graph where each block ending in
+`try` is two nodes, its head up to the guarded call and its tail from the
+call on: the unwind edge leaves the head and the normal edge the tail, so a
+value the call or a later instruction of the block defines is available
+below the normal edge only (in its arguments, or in blocks the normal
+destination dominates when it is the block's only way in), and the unwind
+edge's arguments are used before the call.
+
+**Optimizer.** Every pass works on functions with landing blocks; none
+skips them. The draft keeps the guarded call in the block's instructions
+and `Term::Try` for the edges, so passes that reason about calls see it
+where it was:
+
+- `inline` copies `try`, `landing_pad` and `resume` from a callee. At a
+  call that a `try` guards, every call of the copy that may unwind ends its
+  block with a `try` into the site's landing block, and each `resume` of the
+  copy becomes a jump to where the site's landing block goes, with the
+  exception object for its `landing_pad` (the landing block is first split
+  into a `landing_pad` and a jump when it does more, as LLVM's inliner sends
+  an inlined `resume` to the caller's landing pad). The copy's return ends
+  the `try`: the call is gone. `always_inline` expansion shares this.
+- `sccp` makes both edges of `try` executable once its block is; the call's
+  result and `landing_pad` are overdefined.
+- `dce` never removes a call or `landing_pad`; draft lowering turns a `try`
+  whose call is gone into a `jump`.
+- `simplify-cfg` threads the normal edge like any other; a landing block is
+  never empty, so nothing threads through it, and no block is merged into a
+  predecessor ending in `try`.
+- `licm` makes no preheader for a landing block (unwind edges cannot be
+  redirected), and neither it nor `gvn` moves or merges `landing_pad`, which
+  is not pure.
+- `gvn` sees the guarded call as the barrier it is, so a fact from before
+  the call reaches neither edge; `promote` passes a promoted slot's value on
+  the unwind edge as on any edge, the value before the call (nothing after
+  it in the block); `sroa` sees the call's operands as it does any call's.
+- `fold`, `combine` and `known-bits` decide no `try` and read no fact from
+  its edges. The object-size and constant-query closures treat it like any
+  terminator. `mark_tail_calls` never marks a guarded call, which a `try`
+  rather than a `return` follows.
+
+`optimizer/tests/unwind.rs` runs every pass alone and then the default
+pipeline over a program whose cleanups record into a global and must exit
+with the same status in the interpreter, and checks inlining into a guarded
+call, `landing_pad`'s place, memory facts and promotion across the edges.
+
+**Lowering** (`lowering/exceptions.rs`). With `-fexceptions`, a call
+expression in the scope of a variable whose `cleanup` attribute calls a
+function ends its block with `try`, unless the callee is declared `nothrow`
+(glibc's `__THROW`), or, under Clang's rules, `const` or `pure`: GCC 13.3
+and 14.2 make a call-site record for a `const` or `pure` callee and Clang
+23 marks them `nounwind`; both make one for `leaf` and `returns_twice`
+callees, and for every call through a pointer. Semantic analysis records
+each expression's control region, so the innermost cleanup scope is found
+from the call's. Each cleanup scope has one landing block, made when a call
+in it first needs one, which jumps with the exception object to a block that
+calls the scope's cleanup function and goes on to the next scope out, the
+outermost resuming. A cleanup function's own call on a normal exit is
+guarded by the scopes around it; on the unwinding path GCC guards it the
+same way (its landing pad runs the outer cleanups and the new unwinding
+goes on) and Clang with a landing block that calls `abort`, which bcc
+follows per identity. The stack of variable length arrays and `alloca`
+blocks needs no code on the unwinding path. Calls lowering makes for its
+own operations get no edge. `-fexceptions` defines `__EXCEPTIONS` except on
+the MSVC target, as both compilers do, and keeps every function's unwind
+table (`cli/arguments.rs`). bcc embeds Clang 23's `<unwind.h>`, with the
+`unwind_word` mode it uses.
+
+**LLVM back end.** A guarded call is an `invoke`; the rest of its block
+goes to a new block, the `invoke`'s normal destination, so phi operands of
+the normal edge come from there and those of the unwind edge from the
+`invoke`'s block. `landing_pad` is `landingpad { ptr, i32 } cleanup` and
+its first field; `resume` rebuilds the pair with a zero selector, which a
+cleanup-only `__gcc_personality_v0` never reads. A function with landing
+blocks gets `personality ptr @__gcc_personality_v0` on ELF and
+`@__gcc_personality_seh0` on MinGW, as Clang gives; the MSVC target, whose
+Clang C code uses funclets (`cleanuppad`), and WebAssembly are refused by
+name. No function is `nounwind` unless unwind tables are omitted, which
+`-fexceptions` never lets happen.
+
+**Interpreter** (`backend/interpreter/unwind.rs`). The machine runs the
+Itanium base ABI's forced unwinding over its frames: `_Unwind_ForcedUnwind`
+calls the program's stop function for each frame from its caller out
+(`_UA_FORCE_UNWIND | _UA_CLEANUP_PHASE`), and a frame stopped at a guarded
+call continues at its landing block, its `resume` starting the walk again
+at its own frame as `_Unwind_Resume` does. After the entry function's frame
+the stop function is called once more with `_UA_END_OF_STACK`, standing for
+the C library's startup frames, so a program that unwinds past `main` sees
+fewer frames than on the machine (four with glibc 2.39). A stop function
+may end the unwind by `longjmp` or `exit`. `_Unwind_RaiseException` returns
+`_URC_END_OF_STACK`, as libgcc does when only C frames are on the stack.
+`_Unwind_DeleteException`, `_Unwind_GetCFA`, `_Unwind_GetIP` and
+`_Unwind_GetIPInfo` are provided; unwinding past a frame a C library
+function entered (an exit or signal handler, a `qsort` comparison) is
+refused by name, and so are threads.
+
+**Native and WebAssembly back ends.** A function with landing blocks is
+refused by name ("the native back end does not emit landing pads yet; use
+the LLVM back end"; WebAssembly needs its exception-handling proposal, and
+Clang silently drops the cleanups there); a unit without one compiles as
+before. The native back end's LSDA, second CIE and landing-pad register
+allocation are steps 4 and 5 of the design note.
+
+**Verification** (2026-12-15, dev-profile binary). `gcc.dg`'s
+`cleanup-5.c`, `cleanup-12.c` and `cleanup-13.c` pass in the interpreter
+with and without `--opt=bcc` and on A0 and A1, and on the LLVM arm at
+`--llvm-opt=O2` too; B0 and B1 refuse them by name. `cleanup-13.c` compiles
+its fallback, since bcc defines no `__GCC_HAVE_DWARF2_CFI_ASM`.
+`cleanup-8.c` to `cleanup-11.c` ask for `-fnon-call-exceptions`, which bcc
+refuses: a signal handler unwinds through the faulting function, which
+LLVM's IR optimizer may mark `nounwind` without the option and then drop
+the caller's landing pad. With the option dropped they pass on A0 and A1
+(where LLVM's IR optimizer does not run), and the interpreter stops at the
+fault or at `sysconf` and `sigemptyset`, which it does not model.
+
+`scripts/unwind_differential.py` generated 2,200 programs (seeds 1-2,200):
+chains of up to five functions with nested cleanup scopes, loops left by
+`break` and `continue`, scopes left by `goto`, variable length arrays and
+`alloca`, structure arguments and results, variadic and inlined callees,
+unwound by `_Unwind_ForcedUnwind` (ended by `longjmp`, by `exit` in the
+stop function, or by `exit` in a cleanup) or by `_Unwind_RaiseException`.
+GCC 13.3 at `-O0` and `-O2` and Clang 23.1.5 at `-O0` and `-O2` all printed
+the same; so did all eight bcc arms (A0, A1, A2, A3, A1 under GCC's
+identity, A0 with `-fstack-protector-all`, and the interpreter with and
+without `--opt=bcc`). `tests/integration/c_exceptions.rs` also runs
+glibc's `pthread_cleanup_push` handlers under `pthread_exit` and
+`pthread_cancel`. Without `-fexceptions`, `--opt=bcc` IR, LLVM IR with and
+without the optimizer and native assembly of every program fixture under
+both identities are byte-identical to `main`'s (1,770 outputs), and with
+`-fexceptions` a unit without a cleanup compiles to the same bytes as
+without (1,730). The GCC torture `execute` survey on A1 and B1 under both
+identities passes exactly the tests it passed on 2026-12-14, and
+`gcc_identity_differential.py` (1,000 seeds of each shape) and
+`tail_call_differential.py` (seeds 1-60 `--deep`, 1,000-1,299 and 200 of
+`struct-result`) find nothing in bcc.
+
+Itanium C++ ABI, "Exception Handling", level I; LSB Core, "Interfaces for
+libgcc_s"; GNU extension: GCC manual, "Common Variable Attributes",
+`cleanup`, and "Code Gen Options", `-fexceptions`.

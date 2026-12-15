@@ -949,6 +949,22 @@ impl CompilerConfiguration {
         self.rounding_math
     }
 
+    /// Makes every call that may unwind in the scope of a variable with a
+    /// `cleanup` attribute run its cleanups when an exception or forced
+    /// unwind leaves the call, as GCC's and Clang's `-fexceptions` do in C
+    /// (`lowering/exceptions.rs`), and predefines `__EXCEPTIONS` on the
+    /// targets whose compilers do. Off by default in C.
+    /// GNU extension: GCC manual, "Code Gen Options", `-fexceptions`.
+    pub(crate) const fn with_exceptions(mut self, enabled: bool) -> Self {
+        self.exceptions = enabled;
+        self
+    }
+
+    /// Whether `-fexceptions` is in effect.
+    pub(crate) const fn exceptions(self) -> bool {
+        self.exceptions
+    }
+
     /// Keeps generated code to general registers, as GCC's
     /// `-mgeneral-regs-only` does; floating values are then refused
     /// (`lowering/general_regs.rs`). GNU extension: GCC manual, "x86 Options".
@@ -1371,6 +1387,7 @@ impl CompilerConfiguration {
             fast_math_saved: 0,
             signaling_nans: false,
             rounding_math: false,
+            exceptions: false,
             general_regs_only: false,
             user_interrupts: false,
             suppress_warnings: false,

@@ -598,6 +598,26 @@ impl FunctionBuilder<'_, '_> {
         });
     }
 
+    /// Ends the block after its last call with `try`: on to `normal` when
+    /// the call returns, to the landing block `unwind` when it unwinds
+    /// ([`InstData::Try`]).
+    pub(crate) fn try_call(
+        &mut self,
+        (normal, normal_args): (Block, &[Value]),
+        (unwind, unwind_args): (Block, &[Value]),
+    ) {
+        let dests = [
+            self.block_call(normal, normal_args),
+            self.block_call(unwind, unwind_args),
+        ];
+        _ = self.insert(InstData::Try { dests });
+    }
+
+    /// Continues unwinding with `exception` ([`InstData::Resume`]).
+    pub(crate) fn resume(&mut self, exception: Value) {
+        _ = self.insert(InstData::Resume { exception });
+    }
+
     pub(crate) fn ret(&mut self, value: Option<Value>) {
         _ = self.insert(InstData::Return { value });
     }

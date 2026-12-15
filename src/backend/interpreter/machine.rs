@@ -133,6 +133,9 @@ pub(super) enum HostCaller {
     Qsort,
     /// `bsearch`, calling its comparison function.
     Bsearch,
+    /// The unwinder, calling a stop function or an exception's cleanup
+    /// (`unwind.rs`).
+    Unwinder,
     /// The C library's signal trampoline, calling a handler: the same for
     /// every `raise` and `abort` that delivers a signal.
     Signal,
@@ -140,7 +143,7 @@ pub(super) enum HostCaller {
 
 impl HostCaller {
     /// How many there are: the first numbers of the return sites.
-    const COUNT: u64 = Self::Signal as u64 + 1;
+    pub(super) const COUNT: u64 = Self::Signal as u64 + 1;
 }
 
 /// The first return address, above every address memory hands out. The gap
@@ -154,8 +157,8 @@ const RETURN_SITE_SPACING: u64 = 16;
 /// The stack pointer before the first frame ([`Machine::stack_pointer`]),
 /// and how far each frame lowers it. The frames the depth limit allows
 /// stay far above the return sites.
-const STACK_TOP: u64 = 0xFFFF_FFFF_FFFF_F000;
-const STACK_FRAME: u64 = 0x1000;
+pub(super) const STACK_TOP: u64 = 0xFFFF_FFFF_FFFF_F000;
+pub(super) const STACK_FRAME: u64 = 0x1000;
 
 impl<'m, 'ir> Machine<'m, 'ir, '_> {
     /// Calls `entry` with `args` as `caller` does: checks them against its
@@ -297,6 +300,9 @@ impl<'m, 'ir> Machine<'m, 'ir, '_> {
             }
             self.push_frame(func, result, None)?;
             return Ok(None);
+        }
+        if super::unwind::FUNCTIONS.contains(&callee.name) {
+            return self.unwinder_call(callee.name, result, host);
         }
         if let Some(contract) = crate::builtins::external_contract(callee.name) {
             let call_result = self.module.function_signature(func).result;
@@ -1154,6 +1160,8 @@ impl<'m, 'ir, 'a> Machine<'m, 'ir, 'a> {
             activations: 0,
             timestamp: 0,
             callback: None,
+            landing: None,
+            unwind_context: None,
             exit: super::exit::Exit::new_in(arena),
         })
     }

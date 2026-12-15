@@ -395,7 +395,16 @@ impl<'ir> Module<'ir> {
                         write!(f, " {}", display_int(bits, ty))
                     }
                 },
-                | InstData::Nullary { .. } | InstData::Unreachable => Ok(()),
+                | InstData::Nullary { .. } | InstData::Unreachable | InstData::LandingPad => Ok(()),
+                | InstData::Resume { exception } => write!(f, " {exception}"),
+                | InstData::Try {
+                    dests: [normal, unwind],
+                } => write!(
+                    f,
+                    " {}, unwind {}",
+                    display_block_call(body, normal),
+                    display_block_call(body, unwind)
+                ),
                 | InstData::StackAddr { slot } => write!(f, " {slot}"),
                 | InstData::GlobalAddr { global } =>
                     write!(f, " {}", self.display_global_name(global)),
