@@ -3612,9 +3612,6 @@ def main():
     with open(output / "results.jsonl", "a") as log, ThreadPoolExecutor(args.jobs) as pool:
         for record in pool.map(runner.one, seeds):
             counts["programs"] += 1
-            if counts["programs"] % 50 == 0:
-                # A chunk stopped early still says how far it got.
-                print(f"progress {counts['programs']} through seed {record['seed']}", flush=True)
             counts["skipped"] += len(record["skipped"])
             for refusal in record.get("refusals", []):
                 counts[f"refused {refusal['identity']}"] += 1
@@ -3627,6 +3624,12 @@ def main():
             if record["findings"] or record["skipped"] or record.get("refusals"):
                 log.write(json.dumps(record) + "\n")
                 log.flush()
+            if counts["programs"] % 50 == 0:
+                # A chunk stopped early still says how far it got, and what
+                # it counted up to there.
+                print(f"progress {counts['programs']} through seed {record['seed']}", flush=True)
+                (output / "counts.json").write_text(json.dumps(counts, indent=1) + "\n")
+    (output / "counts.json").write_text(json.dumps(counts, indent=1) + "\n")
     for key in sorted(counts):
         print(f"{key}: {counts[key]}")
     return 1 if any(k.startswith("finding") for k in counts) else 0
