@@ -558,6 +558,17 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
     }
 
+    /// What analysis keeps of a direct call once its callee is known: the
+    /// machine-entry check and the record `note_unwinding_call` makes.
+    pub(in crate::translation_phases::semantic_analysis) fn note_direct_call(
+        &mut self,
+        call: &'tu Expression<'tu>,
+        callee: Option<usize>,
+    ) {
+        self.check_machine_entry_call(call, callee);
+        self.note_unwinding_call(call, callee);
+    }
+
     /// Records a direct call of the function `callee` names, if any, made
     /// while no declaration of it so far says `nothrow`: lowering guards it
     /// under `-fexceptions` even if a later declaration adds `nothrow`, as

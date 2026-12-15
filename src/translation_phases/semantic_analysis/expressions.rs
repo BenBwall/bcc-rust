@@ -517,8 +517,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 // GNU vector builtins retain constraints through parentheses.
                 let vector_callee = self.selected_designator(function_expression);
                 let callee = self.expression_info(vector_callee).binding;
-                self.check_machine_entry_call(e, callee);
-                self.note_unwinding_call(e, callee);
+                self.note_direct_call(e, callee);
                 let intrinsic = self
                     .expression_info(vector_callee)
                     .binding
