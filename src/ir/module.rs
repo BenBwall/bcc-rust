@@ -690,8 +690,16 @@ impl<'ir> Module<'ir> {
     /// a value (`func_addr`) or a global's relocation, so any indirect call
     /// in the module may reach it. Back ends and the inliner then treat
     /// every indirect call as returning twice; modules without such an
-    /// address keep ordinary indirect calls.
+    /// address keep ordinary indirect calls. A module that declares no
+    /// function returning twice answers without reading its bodies.
     pub(crate) fn returns_twice_escapes(&self) -> bool {
+        if !self
+            .functions
+            .iter()
+            .any(|(_, function)| function.returns_twice)
+        {
+            return false;
+        }
         let escapes = |func| self.returns_twice(func);
         self.globals.iter().any(|(_, global)| {
             matches!(global.init, Some(GlobalInit::Bytes { relocations, .. })
