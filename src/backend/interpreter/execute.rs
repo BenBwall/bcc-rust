@@ -234,7 +234,7 @@ impl Machine<'_, '_, '_> {
                     },
                     // A constant rounding mode's bracket
                     // (`lowering/static_rounding.rs`).
-                    | Opcode::SetRounding => {
+                    | Opcode::SetRounding | Opcode::RestoreRounding => {
                         let RuntimeValue::Int(mode) = value else {
                             return Err(UbKind::PoisonInHostCall.into());
                         };
@@ -379,8 +379,10 @@ impl Machine<'_, '_, '_> {
             // A counter that increases with every read, as the time-stamp
             // counter does; its values say nothing about real time.
             // The program's rounding mode, as `FLT_ROUNDS` gives it.
+            // The interpreter keeps one mode, which `save_rounding` saves
+            // as `FLT_ROUNDS` numbers it.
             | InstData::Nullary {
-                opcode: Opcode::GetRounding,
+                opcode: Opcode::GetRounding | Opcode::SaveRounding,
                 ..
             } => RuntimeValue::int(
                 Type::I32,

@@ -4,7 +4,8 @@
 //! reports every one it takes as not supported), and GCC's warning under
 //! the GCC identity, which ignores it. In its scope lowering brackets each
 //! rounding operation and the library calls Clang computes in the mode
-//! with `get_rounding` and `set_rounding`; constants evaluated during
+//! with `save_rounding`, `set_rounding` and `restore_rounding`; constants
+//! evaluated during
 //! translation, floating constants included, round in the mode.
 //!
 //! The compile-only checks name their target and read no header, so they
@@ -201,8 +202,8 @@ double outside(double a, double b) { return a / b; }
         let product = function(&text, "product");
         assert!(
             product.contains(
-                "    v2 = get_rounding\n    v3 = iconst.i32 2\n    set_rounding v3\n    v4 = \
-                 fmul.f64 v0, v1\n    set_rounding v2\n"
+                "    v2 = save_rounding\n    v3 = iconst.i32 2\n    set_rounding v3\n    v4 = \
+                 fmul.f64 v0, v1\n    restore_rounding v2\n"
             ),
             "{text}"
         );
@@ -218,7 +219,10 @@ double outside(double a, double b) { return a / b; }
         // brackets in its mode, which the dynamic one need not be.
         assert_eq!(brackets(function(&text, "nested"), 2), 1, "{text}");
         assert_eq!(brackets(function(&text, "nested"), 1), 1, "{text}");
-        assert_eq!(function(&text, "nested").matches("get_rounding").count(), 2);
+        assert_eq!(
+            function(&text, "nested").matches("save_rounding").count(),
+            2
+        );
         // `rint`, `fma` and `__builtin_rint` are Clang's constrained
         // intrinsics; `sqrt`, which sets `errno`, is a plain call to it.
         let calls = function(&text, "calls");
@@ -373,15 +377,71 @@ double big = 0x7fffffffffffffffLL;
     /// Every arm: the interpreter with and without bcc's optimizer, LLVM
     /// at `-O0` and `-O2` with and without it, and the native back end with
     /// and without it.
-    const ARMS: [&[&str]; 7] = [
+    const ARMS: [&[&str]; 8] = [
         &["--interpret"],
         &["--interpret", "--opt=bcc"],
         &["--backend", "llvm", "--opt=none", "--llvm-opt=O0"],
         &["--backend", "llvm", "--opt=bcc", "--llvm-opt=O2"],
         &["--backend", "llvm", "--opt=none", "--llvm-opt=O2"],
+        &[
+            "--backend",
+            "llvm",
+            "--opt=none",
+            "--llvm-opt=O2",
+            "--llvm-codegen-only",
+        ],
         &["--backend", "native", "--opt=none"],
         &["--backend", "native", "--opt=bcc"],
     ];
+
+    /// What `source` prints on each arm `arms` keeps, under `flags`, with
+    /// the arm's arguments.
+    fn run_arms(
+        flags: &[&str],
+        source: &str,
+        arms: impl Fn(&[&str]) -> bool,
+    ) -> Vec<(String, String)> {
+        static PROGRAMS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let mut printed = Vec::new();
+        for arm in ARMS.iter().filter(|arm| arms(arm)) {
+            let index = PROGRAMS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let path =
+                std::env::temp_dir().join(format!("fenv-round-arm-{}-{index}", std::process::id()));
+            let mut arguments = vec![LINUX, "-w"];
+            arguments.extend_from_slice(flags);
+            arguments.extend_from_slice(arm);
+            let interpret = arm.contains(&"--interpret");
+            if !interpret {
+                arguments.extend(["-o", path.to_str().unwrap(), "-lm"]);
+            }
+            let output = bcc(&arguments, source);
+            assert!(
+                output.status.success(),
+                "{arguments:?}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let stdout = if interpret {
+                output.stdout
+            } else {
+                let run = Command::new(&path).output().unwrap();
+                std::fs::remove_file(&path).unwrap();
+                run.stdout
+            };
+            printed.push((format!("{arguments:?}"), String::from_utf8(stdout).unwrap()));
+        }
+        printed
+    }
+
+    /// Whether every arm `arms` keeps printed `expected`.
+    fn assert_arms(flags: &[&str], source: &str, arms: impl Fn(&[&str]) -> bool, expected: &str) {
+        for (what, printed) in run_arms(flags, source, arms) {
+            assert_eq!(printed, expected, "{what}");
+        }
+    }
+
+    const fn every(_: &[&str]) -> bool {
+        true
+    }
 
     /// The constant modes at run time, with glibc's `<fenv.h>` values
     /// spelled out (the header's macros would make the pragma one Clang
@@ -579,5 +639,230 @@ int main(void) {
                 }
             }
         }
+    }
+
+    /// A math function reads the rounding mode and raises flags, so where
+    /// the environment is observable none is moved out of its bracket or
+    /// removed when unused, on LLVM either, which a `memory(none)`
+    /// declaration under `-fno-math-errno` would let it do; with
+    /// `FENV_ACCESS` alone as with a constant mode.
+    #[test]
+    fn math_calls_stay_where_the_environment_is_observable() {
+        if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            return;
+        }
+        let branch = "#include <fenv.h>\n#include <math.h>\n#include <stdio.h>\n#undef \
+                      FE_UPWARD\n#pragma STDC FENV_ACCESS ON\nvolatile int flag;\nvolatile double \
+                      x = 0.25;\nvoid f(double v) {\n#pragma STDC FENV_ROUND FE_UPWARD\n  long a \
+                      = lrint(v);\n  if (flag) puts(\"side\");\n  printf(\"%ld %d\\n\", a, \
+                      fegetround());\n}\nint main(void) { fesetround(FE_DOWNWARD); f(x); return \
+                      0; }\n";
+        assert_arms(&["-fno-math-errno"], branch, every, "1 1024\n");
+        for scope in ["#pragma STDC FENV_ROUND FE_UPWARD", ""] {
+            let unused = format!(
+                "#include <fenv.h>\n#include <math.h>\n#include <stdio.h>\n#undef \
+                 FE_UPWARD\n#pragma STDC FENV_ACCESS ON\nvolatile double x = 0.3;\nvoid f(double \
+                 v) {{\n{scope}\n  feclearexcept(FE_ALL_EXCEPT);\n  (void) lrint(v);\n  (void) \
+                 llrint(v);\n  printf(\"%d\\n\", !!fetestexcept(FE_INEXACT));\n}}\nint main(void) \
+                 {{ f(x); return 0; }}\n"
+            );
+            assert_arms(&["-fno-math-errno"], &unused, every, "1\n");
+        }
+        // The declaration loses `memory(none)` there, and keeps it elsewhere.
+        let llvm = stdout(
+            &[LINUX, "-w", "-fno-math-errno", "--emit=llvm"],
+            "double sqrt(double);\ndouble f(double x) { return sqrt(x); }\n",
+        );
+        assert!(llvm.contains("memory(none)"), "{llvm}");
+        let llvm = stdout(
+            &[LINUX, "-w", "-fno-math-errno", "--emit=llvm"],
+            "double sqrt(double);\n#pragma STDC FENV_ACCESS ON\ndouble f(double x) { return \
+             sqrt(x); }\n",
+        );
+        assert!(!llvm.contains("memory(none)"), "{llvm}");
+    }
+
+    /// Only the C library's function is computed in the constant mode: a
+    /// declaration whose `__asm__` label names the program's own function
+    /// calls that one in the dynamic mode, as Clang 23 calls `@own`, and a
+    /// `longjmp` out of it leaves the dynamic mode installed.
+    #[test]
+    fn the_programs_own_functions_run_in_the_dynamic_mode() {
+        let source = "double own(double v) { return v; }\nextern double rint(double) \
+                      __asm__(\"own\");\nextern double nearbyint(double);\ndouble \
+                      nearbyint(double v) { return v; }\ndouble f(double v) {\n#pragma STDC \
+                      FENV_ROUND FE_UPWARD\n  return rint(v) + nearbyint(v);\n}\n";
+        let text = stdout(&[LINUX, "-w", "--emit=ir"], source);
+        let body = function(&text, "f");
+        assert!(
+            !bracketed_call(body, "own") && !bracketed_call(body, "nearbyint"),
+            "{body}"
+        );
+        if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            return;
+        }
+        let jump = "#include <fenv.h>\n#include <setjmp.h>\n#include <stdio.h>\n#undef \
+                    FE_UPWARD\n#pragma STDC FENV_ACCESS ON\njmp_buf jump;\ndouble own(double v) { \
+                    longjmp(jump, 1); }\nextern double rint(double) __asm__(\"own\");\nstatic \
+                    double f(double v) {\n#pragma STDC FENV_ROUND FE_UPWARD\n  return \
+                    rint(v);\n}\nint main(void) {\n  fesetround(FE_DOWNWARD);\n  if (setjmp(jump) \
+                    == 0) f(0.25);\n  printf(\"%d\\n\", fegetround());\n  return 0;\n}\n";
+        assert_arms(&[], jump, every, "1024\n");
+    }
+
+    /// A call the mode brackets cannot end its function: `musttail` on one
+    /// is refused by name, and bcc's optimizer marks no such call `tail`.
+    #[test]
+    fn a_bracketed_call_is_no_tail_call() {
+        let refused = bcc(
+            &[LINUX, "-w", "--emit=ir"],
+            "double rint(double);\ndouble f(double v) {\n#pragma STDC FENV_ROUND FE_UPWARD\n  \
+             __attribute__((musttail)) return rint(v);\n}\n",
+        );
+        assert!(!refused.status.success());
+        assert!(
+            String::from_utf8_lossy(&refused.stderr)
+                .contains("a `musttail` call of a function computed in the constant rounding mode"),
+            "{}",
+            String::from_utf8_lossy(&refused.stderr)
+        );
+        let text = stdout(
+            &[LINUX, "-w", "--opt=bcc", "--emit=ir"],
+            "double rint(double);\ndouble f(double v) {\n#pragma STDC FENV_ROUND FE_UPWARD\n  \
+             return rint(v);\n}\ndouble g(double v) { return rint(v); }\n",
+        );
+        assert!(
+            function(&text, "f").contains("= call @rint") && !function(&text, "f").contains("tail"),
+            "{text}"
+        );
+        assert!(function(&text, "g").contains("tail call @rint"), "{text}");
+    }
+
+    /// Every conversion a static initializer makes rounds in the constant
+    /// mode, from `__float128`, `_Float16`, `__bf16` and integers of up to
+    /// 128 bits as from the standard types: Clang 23.1.5's bits.
+    #[test]
+    fn static_conversions_round_in_the_constant_mode() {
+        let source = "#pragma STDC FENV_ROUND FE_UPWARD\nstatic double d = \
+                      0x1.00000000000008p+0Q;\nstatic long double ld = \
+                      0x1.0000000000000001p+0Q;\nstatic _Float16 h = \
+                      0x1.5555555555555555555555555555p-2Q;\nstatic float big = (((__int128) 1 << \
+                      120) + 0x123456789);\nstatic __float128 q = (((__int128) 1 << 120) + \
+                      0x123456789);\nstatic __bf16 b = 0x1.5555555555555p-2;\n#pragma STDC \
+                      FENV_ROUND FE_DOWNWARD\nstatic float negative = (-((__int128) 1 << 120) - \
+                      0x123456789);\nstatic _Float16 low = 0x1.5555555555555p-2;\nint keep(void) \
+                      { return d + ld + h + big + q + b + negative + low > 0; }\n";
+        let text = stdout(&[LINUX, "-w", "--emit=ir"], source);
+        for (name, bytes) in [
+            ("d", "010000000000f03f"),
+            ("ld", "0100000000000080ff3f"),
+            ("h", "5635"),
+            ("big", "0100807b"),
+            ("q", "68452301000000000000000000007740"),
+            ("b", "ab3e"),
+            ("negative", "010080fb"),
+            ("low", "5535"),
+        ] {
+            let line = text
+                .lines()
+                .find(|line| line.starts_with(&format!("global @{name} ")))
+                .unwrap_or_else(|| panic!("no {name}: {text}"));
+            assert!(line.contains(&format!("bytes \"{bytes}")), "{name}: {line}");
+        }
+    }
+
+    /// A `constexpr` object's initializer is evaluated during translation:
+    /// in the constant mode, and in the default one under `FENV_ACCESS`.
+    #[test]
+    fn constexpr_initializers_fold_during_translation() {
+        for (pragma, bytes) in [
+            ("#pragma STDC FENV_ROUND FE_UPWARD", "565555555555d53f"),
+            ("#pragma STDC FENV_ACCESS ON", "555555555555d53f"),
+        ] {
+            let source = format!(
+                "double f(void) {{\n{pragma}\n  constexpr double d = 1.0 / 3.0;\n  static const \
+                 double s = d;\n  return s;\n}}\n"
+            );
+            let text = stdout(&[LINUX, "-w", "--emit=ir"], &source);
+            assert!(
+                text.contains(&format!("bytes \"{bytes}\"")),
+                "{pragma}: {text}"
+            );
+        }
+    }
+
+    /// `rintl`, `nearbyintl`, `lrintl` and `llrintl` round to an integer in
+    /// the constant mode on every arm, the interpreter's x87 model too.
+    #[test]
+    fn long_double_rounding_to_integers_follows_the_mode() {
+        if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            return;
+        }
+        let source = "int printf(const char *, ...);\nlong double rintl(long double);\nlong \
+                      double nearbyintl(long double);\nlong lrintl(long double);\nlong long \
+                      llrintl(long double);\nvolatile long double x = 0.25L;\nint main(void) \
+                      {\n#pragma STDC FENV_ROUND FE_UPWARD\n  printf(\"%La %La %ld %lld\\n\", \
+                      rintl(x), nearbyintl(-x), lrintl(x), llrintl(x));\n  return 0;\n}\n";
+        assert_arms(&["-fno-math-errno"], source, every, "0x8p-3 -0x0p+0 1 1\n");
+    }
+
+    /// The x87 control word's and MXCSR's rounding fields are saved and
+    /// restored apart on the native back end: a program can set them to two
+    /// modes with inline assembly. LLVM's `llvm.get.rounding` and
+    /// `llvm.set.rounding` keep one mode.
+    #[test]
+    fn the_native_back_end_restores_each_rounding_field() {
+        if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            return;
+        }
+        let source =
+            "#include <fenv.h>\n#include <stdio.h>\n#undef FE_UPWARD\nstatic unsigned short \
+             cw(void) { unsigned short x; __asm__ volatile (\"fnstcw %0\" : \"=m\"(x)); return x; \
+             }\nstatic unsigned mx(void) { unsigned x; __asm__ volatile (\"stmxcsr %0\" : \
+             \"=m\"(x)); return x; }\nstatic void mxset(unsigned x) { __asm__ volatile (\"ldmxcsr \
+             %0\" :: \"m\"(x)); }\nstatic double f(double a, double b) {\n#pragma STDC FENV_ROUND \
+             FE_UPWARD\n  return a + b;\n}\nint main(void) {\n  fesetround(FE_DOWNWARD);\n  \
+             mxset(mx() | 0x6000);\n  printf(\"%a %u %u\\n\", f(1, 0x1p-53), (cw() >> 10) & 3, \
+             (mx() >> 13) & 3);\n  return 0;\n}\n";
+        assert_arms(
+            &[],
+            source,
+            |arm| arm.contains(&"native"),
+            "0x1.0000000000001p+0 1 3\n",
+        );
+    }
+
+    /// A constant `##` formed is read in the constant mode from the text of
+    /// the tokens pasted, and a constant out of range in the mode is
+    /// reported in it: upward, `1e-500` is the least subnormal and no
+    /// warning, downward zero and one.
+    #[test]
+    fn pasted_and_tiny_constants_follow_the_mode() {
+        let source = "#define CAT(a, b) a##b\n#pragma STDC FENV_ROUND FE_DOWNWARD\ndouble c = \
+                      CAT(0., 1);\ndouble low = 1e-500;\n#pragma STDC FENV_ROUND \
+                      FE_UPWARD\ndouble high = 1e-500;\nint keep(void) { return c + low + high > \
+                      0; }\n";
+        let output = bcc(&[LINUX, "--emit=ir", "-Wno-unknown-pragmas"], source);
+        let text = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stderr}");
+        for (name, value) in [
+            ("c", "bytes \"999999999999b93f\""),
+            ("low", "zero"),
+            ("high", "bytes \"0100000000000000\""),
+        ] {
+            assert!(
+                text.contains(&format!(
+                    "global @{name} external size 8, align 8 = {value}"
+                )),
+                "{name}: {text}"
+            );
+        }
+        assert_eq!(
+            stderr.matches("floating constant is too small").count(),
+            1,
+            "{stderr}"
+        );
+        assert!(stderr.contains(":4:"), "{stderr}");
     }
 }

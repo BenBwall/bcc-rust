@@ -61,6 +61,8 @@ impl<'tu> Context<'tu> {
             code_assumptions: crate::target::CodeAssumptions::default(),
             fenv_access: false,
             fenv_round: false,
+            fenv_round_directed: false,
+            deferred_float_ranges: crate::util::bump::ArenaSet::with_hasher_in(FxBuildHasher, tu),
             fenv_pragmas: ArenaVec::new_in(tu),
             fenv_blocks: ArenaMap::with_hasher_in(FxBuildHasher, tu),
             fenv_functions: ArenaMap::with_hasher_in(FxBuildHasher, tu),

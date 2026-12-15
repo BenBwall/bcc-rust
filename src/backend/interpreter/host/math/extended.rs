@@ -128,8 +128,8 @@ pub(super) fn extended(
         | Operation::Floor => float(0)?.round_integral(Integral::Floor),
         | Operation::Trunc => float(0)?.round_integral(Integral::Truncate),
         | Operation::Round => round(float(0)?),
-        | Operation::Rint | Operation::Nearbyint | Operation::Roundeven =>
-            float(0)?.round_integral(Integral::HalfEven),
+        | Operation::Rint | Operation::Nearbyint => float(0)?.round_integral(program_mode()),
+        | Operation::Roundeven => float(0)?.round_integral(Integral::HalfEven),
         | Operation::Fmod => float(0)?.rem(float(1)?),
         | Operation::Remainder => float(0)?.remainder(float(1)?),
         | Operation::Remquo => {
@@ -194,8 +194,8 @@ pub(super) fn extended(
                 | None => X87::infinity(false),
             }
         },
-        | Operation::Lrint => return integer(long, Integral::HalfEven),
-        | Operation::Llrint => return integer(Type::I64, Integral::HalfEven),
+        | Operation::Lrint => return integer(long, program_mode()),
+        | Operation::Llrint => return integer(Type::I64, program_mode()),
         | Operation::Lround =>
             return Ok(RuntimeValue::int(
                 long,
@@ -277,4 +277,18 @@ pub(super) fn next_toward_extended(
         )),
         | _ => unreachable!("checked above"),
     })
+}
+
+/// The rounding to an integer the program's mode makes, as `frndint` and
+/// `fistp` under the x87 control word round for glibc's `rintl`,
+/// `nearbyintl`, `lrintl` and `llrintl` (to nearest where the interpreter
+/// keeps no environment).
+/// C99: §7.12.9.3-§7.12.9.5, pp. 232-233; PDF pp. 244-245.
+fn program_mode() -> Integral {
+    match crate::backend::interpreter::floating_environment::rounding_control() {
+        | 0 => Integral::HalfEven,
+        | 1 => Integral::Floor,
+        | 2 => Integral::Ceil,
+        | _ => Integral::Truncate,
+    }
 }

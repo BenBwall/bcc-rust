@@ -278,7 +278,8 @@ fn memory_write(
             ..
         } => MemoryWrite::At(location(draft, origin(addr), ty)),
         | InstData::Nullary {
-            opcode: Opcode::DebugTrap | Opcode::ReadTimestamp | Opcode::GetRounding,
+            opcode:
+                Opcode::DebugTrap | Opcode::ReadTimestamp | Opcode::GetRounding | Opcode::SaveRounding,
             ..
         }
         | InstData::Atomic { .. }
@@ -296,6 +297,7 @@ fn memory_write(
                 | Opcode::VaEnd
                 | Opcode::StackRestore
                 | Opcode::SetRounding
+                | Opcode::RestoreRounding
                 | Opcode::SjljSetjmp
                 | Opcode::SjljLongjmp
                 | Opcode::ApplyReturn,

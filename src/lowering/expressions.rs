@@ -3015,17 +3015,23 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             | None => None,
         };
         self.save_receiver(source)?;
-        let saved_rounding = match (direct, info.expression.kind) {
+        let rounding = match (direct, info.expression.kind) {
             | (
                 Some(binding),
                 ExpressionType::Call {
                     function_expression,
                     ..
                 },
-            ) if !musttail => self.constant_mode_of_call(binding, function_expression),
+            ) => self.constant_mode_of_call(binding, function_expression),
             | _ => None,
+        };
+        if rounding.is_some() && musttail {
+            return Err(LoweringError::unsupported(
+                Construct::RoundedTailCall,
+                source,
+            ));
         }
-        .map(|mode| self.install_rounding(mode));
+        let saved_rounding = rounding.map(|mode| self.install_rounding(mode));
         let value = match (direct, callee_value) {
             | (direct, callee_value) if let Some(chain) = explicit_chain => {
                 let address = match (direct, callee_value) {

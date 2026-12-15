@@ -565,15 +565,21 @@ enum Operation {
 }
 
 impl Operation {
-    /// Whether the function's result is the same in every rounding mode:
-    /// it rounds nothing (`floor`, `fabs`, `frexp`, `fmod`, `nextafter`),
-    /// or rounds in a direction of its own (`round`, `lround`). C99:
+    /// Whether the x87 model computes the function in every rounding mode:
+    /// its result is the same in every mode, as it rounds nothing (`floor`,
+    /// `fabs`, `frexp`, `fmod`, `nextafter`) or rounds in a direction of its
+    /// own (`round`, `lround`), or it rounds to an integer in the program's
+    /// mode (`rint`, `nearbyint`, `lrint`, `llrint`). C99:
     /// §7.12.9-§7.12.12, pp. 232-239; PDF pp. 244-251; §F.9.6-§F.9.9,
     /// pp. 463-466; PDF pp. 475-478.
     const fn independent_of_mode(self) -> bool {
         matches!(
             self,
-            Self::Fabs
+            Self::Rint
+                | Self::Nearbyint
+                | Self::Lrint
+                | Self::Llrint
+                | Self::Fabs
                 | Self::Ceil
                 | Self::Floor
                 | Self::Round

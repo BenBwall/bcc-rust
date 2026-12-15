@@ -2598,7 +2598,12 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
                     .stored_float_bits(self.context, info.expression, info.ty, part, component)
             };
             let binary128 = |part| {
-                SemanticTranslationUnit::stored_binary128_bits(self.context, part, component)
+                SemanticTranslationUnit::stored_binary128_bits(
+                    self.context,
+                    info.expression,
+                    part,
+                    component,
+                )
             };
             let real = match (info.floating(), integer) {
                 // A decimal value converts to the real part with one
@@ -2663,7 +2668,12 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
                 | _ if let Some(value) = info.decimal() =>
                     crate::translation_phases::semantic_analysis::decimal_float_bits(value, float),
                 | _ if let Some(folded) = info.binary128() =>
-                    SemanticTranslationUnit::stored_binary128_bits(context, folded.real, float),
+                    SemanticTranslationUnit::stored_binary128_bits(
+                        context,
+                        info.expression,
+                        folded.real,
+                        float,
+                    ),
                 | (Some(folded), _) => self.sema.stored_float_bits(
                     context,
                     info.expression,

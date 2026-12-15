@@ -492,6 +492,17 @@ named! {
         /// removes it, nor moves a floating operation across it.
         /// C23 (N3220): §7.6.2 paragraph 4, p. 213; PDF p. 226.
         SetRounding = "set_rounding",
+        /// `save_rounding`, an `i32`: the rounding state the next
+        /// `restore_rounding` of it installs again, in a back end's own
+        /// encoding: on x86-64 the x87 control word's and MXCSR's rounding
+        /// fields apart, which a program can set to two modes; LLVM's
+        /// `llvm.get.rounding` elsewhere. A constant rounding mode's bracket
+        /// saves the dynamic state with it (`lowering/static_rounding.rs`).
+        SaveRounding = "save_rounding",
+        /// `restore_rounding state`: installs a state `save_rounding`
+        /// returned, and changes nothing else of the environment (the
+        /// flags stay as the operations raised them).
+        RestoreRounding = "restore_rounding",
         /// A breakpoint trap after which execution may continue
         /// (Microsoft's `__debugbreak`, LLVM's `llvm.debugtrap`).
         DebugTrap = "debug_trap",
@@ -711,6 +722,8 @@ impl Opcode {
                 | Self::ReadTimestamp
                 | Self::GetRounding
                 | Self::SetRounding
+                | Self::SaveRounding
+                | Self::RestoreRounding
                 | Self::DebugTrap
         )
     }

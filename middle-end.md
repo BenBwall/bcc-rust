@@ -5857,7 +5857,8 @@ it cannot compute in another mode it refuses by name in a mode other than
 to nearest, and notes that it cannot report the flags after it: the x87
 `long double` math functions whose result the mode changes (glibc's
 algorithms on the x87 model, to nearest; `floorl`, `fmodl`, `frexpl` and the
-others whose result no mode changes run on), `strtof128` and `strfromf128`,
+others whose result no mode changes run on, and `rintl`, `nearbyintl`,
+`lrintl` and `llrintl` round in the program's mode), `strtof128` and `strfromf128`,
 the complex library routines, `scanf`'s floating conversions and the SSE
 vector instructions. Reading the flags after either
 (`fetestexcept`, `fegetexceptflag`, `fegetenv`, `feholdexcept`) stops the
@@ -5987,57 +5988,88 @@ mode.
   nearest, a floating operation evaluated at execution time folds only
   exactly, as under `FENV_ACCESS`, and runs at execution time in the mode;
   what is evaluated during translation (a static initializer, a constant
-  context, a floating constant of a standard type, re-read from its
-  spelling) is computed by the software floating library in the mode
+  context, a `constexpr` initializer, a floating constant of a standard
+  type, re-read from its spelling, or from the text of the tokens `##`
+  pasted) is computed by the software floating library in the mode
   (`float_parsing::RoundingScope`: `round` rounds in the installed
   direction, an overflow toward zero gives the greatest finite value, an
   exact zero sum is `-0` downward). The conversion of a static
   initializer to its object's format, which lowering computes, rounds in
   the mode the initializer was analysed in (`Context::fenv_initializers`,
-  `stored_float_bits`); an integer of up to 64 bits rounds through the x87
-  format. What the library computes only to nearest (`__float128`,
-  `_Float16` and `__bf16` values, integers wider than 64 bits) is refused
-  by name during translation ("bcc cannot evaluate this constant in the
-  rounding mode '#pragma STDC FENV_ROUND' sets").
+  `stored_float_bits`, `stored_binary128_bits`, `stored_integer_float_bits`),
+  from every floating type and integers of up to 128 bits, through the
+  binary128 and x87 rounding cores, which take the direction too; a sweep
+  of every source and destination type among the standard types,
+  `__float128`, `_Float16`, `__bf16` and the integers under each directed
+  mode (157 initializers each) gives Clang 23.1.5's bits. An operation
+  semantic analysis folds only to nearest (`__float128`, `_Float16` and
+  `__bf16` arithmetic, a `_BitInt` wider than 128 bits) is refused by name
+  during translation ("bcc cannot evaluate this constant in the rounding
+  mode '#pragma STDC FENV_ROUND' sets"). After a pragma naming a mode
+  other than to nearest, the range diagnostic of a standard floating
+  constant waits for semantic analysis, which gives it for the value in
+  the mode it converts in (`Context::deferred_float_ranges`): upward,
+  `1e-500` is the least subnormal, with no warning, as in Clang.
 - *Lowering* (`lowering/static_rounding.rs`) brackets each instruction that
   rounds in the scope (`fadd`, `fsub`, `fmul`, `fdiv`, `fptrunc`,
   `sitofp`, `uitofp`) and each call of Clang's functions above by their
   standard or `__builtin_` name (not under `-fno-builtin` for the plain
-  name):
+  name). Only the C library's function is bracketed: one whose `__asm__`
+  label names another symbol, as Clang 23 calls it plainly, or one this
+  unit defines is the program's, which runs in the dynamic mode (C23
+  §7.6.2p4), so a `longjmp` out of it cannot leave the constant mode
+  installed:
 
   ```text
-  v1 = get_rounding
+  v1 = save_rounding
   v2 = iconst.i32 2
   set_rounding v2
   v3 = fdiv.f64 v0, v4
-  set_rounding v1
+  restore_rounding v1
   ```
 
   `set_rounding` installs a mode numbered as `FLT_ROUNDS` numbers it, like
-  `llvm.set.rounding`; it writes the floating environment, so no pass
-  removes or moves it or a floating operation across it. The dynamic mode
+  `llvm.set.rounding`; `save_rounding` and `restore_rounding` save and give
+  back the dynamic state in a back end's own encoding. They write the
+  floating environment, so no pass removes or moves them or a floating
+  operation across them. The dynamic mode
   comes back after every operation, so every exit from the scope (`goto`,
   `break`, `return`, `longjmp`) leaves with it, a call in the scope runs in
   it, and a call that changes it changes what the next bracket restores;
   this is C23's own note (§7.6.2p5) with one bracket per operation. A
-  `musttail` call is not bracketed. `FE_TONEAREST` is bracketed too, since
+  bracketed call cannot end the function, since the restore follows it:
+  `musttail` on one is refused by name ("a `musttail` call of a function
+  computed in the constant rounding mode"), where Clang 23 drops the
+  marker, and the tail-call pass never marks one `tail`. `FE_TONEAREST` is bracketed too, since
   under `FENV_ACCESS` the dynamic mode may be another. The unit's
   floating environment is observable (`Module::floating_environment_access`
   and `dynamic_rounding`), so the optimizer keeps every operation as for
   `FENV_ACCESS` and lowering folds no inexact conversion.
 - *LLVM:* `llvm.set.rounding` and `llvm.get.rounding` around the
   constrained operation, which takes `round.dynamic` as everywhere in such
-  a module. *Native:* `set_rounding` stores the x87 control word and MXCSR,
-  replaces their rounding fields (bits 10-11 and 13-14) and loads them
-  (`isel/x87.rs`, `Selector::set_rounding`, with `stmxcsr` and `ldmxcsr`,
-  `MInst::Mxcsr`), as glibc's `fesetround` does; libgcc's soft-float
-  routines read MXCSR, so `__float128` operations follow the mode.
+  a module. LLVM keeps one mode, so a state a program split between the x87
+  control word and MXCSR with inline assembly comes back as the x87 one.
+  In a module whose environment is observable the math functions are not
+  declared `memory(none)` under `-fno-math-errno` (`symbols.rs`,
+  `math_without_errno`): they read the mode and raise flags, so LLVM must
+  neither remove an unused call nor move one out of its bracket or across
+  `fesetround`; this holds under `FENV_ACCESS` alone too. bcc's own
+  optimizer treats every call as writing memory. *Native:* `set_rounding`
+  stores the x87 control word and MXCSR, replaces their rounding fields
+  (bits 10-11 and 13-14) and loads them (`isel/x87.rs`,
+  `Selector::set_rounding`, with `stmxcsr` and `ldmxcsr`, `MInst::Mxcsr`),
+  as glibc's `fesetround` does, and `save_rounding` and `restore_rounding`
+  keep the two fields apart; libgcc's soft-float routines read MXCSR, so
+  `__float128` operations follow the mode.
   *Interpreter:* `set_rounding` sets the kept environment's mode, which the
   host-FPU path computes in (`floating_environment::set_flt_rounds`); where
   the environment is not kept (a host other than x86-64, the explorer's
   WebAssembly build) only to nearest can be installed, and another mode
-  stops the program by name. What the interpreter refuses in a mode other
-  than to nearest it refuses in a constant one as in a dynamic one.
+  stops the program by name; `save_rounding` and `restore_rounding` save
+  its one mode. `rintl`, `nearbyintl`, `lrintl` and `llrintl` round to an
+  integer in the program's mode on the x87 model. What the interpreter
+  refuses in a mode other than to nearest it refuses in a constant one as
+  in a dynamic one.
   *WebAssembly:* rounds to nearest only; a constant mode other than to
   nearest is refused by name at compile time ("a constant rounding mode
   other than to nearest (#pragma STDC FENV_ROUND); WebAssembly rounds to

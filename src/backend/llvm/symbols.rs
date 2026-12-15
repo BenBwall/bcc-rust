@@ -535,14 +535,23 @@ fn floating_point<'id>(api: &Session<'id>, function: Val<'id>, module: &Module<'
 /// LLVM may treat a call as an operation: compute `sqrt` with an
 /// instruction, hoist, vectorize or remove it. Not where the program
 /// takes the function's name for its own (`-fno-builtin`, a freestanding
-/// program).
+/// program), nor where the floating environment is observable
+/// (`Module::floating_environment_access`: `FENV_ACCESS`, a constant
+/// rounding mode, `-frounding-math`): there a math function reads the
+/// rounding mode and raises flags, so LLVM must neither remove an unused
+/// call nor move one across `llvm.set.rounding` or `fesetround`.
+/// C99: §7.6.1 paragraph 2, p. 187; PDF p. 199; §F.9 paragraph 6,
+/// pp. 454-455; PDF pp. 466-467.
 fn math_without_errno<'id>(
     api: &Session<'id>,
     function: Val<'id>,
     module: &Module<'_>,
     name: &str,
 ) {
-    if !module.fast_math().no_math_errno || !crate::builtins::computes_without_errno(name) {
+    if !module.fast_math().no_math_errno
+        || !crate::builtins::computes_without_errno(name)
+        || module.floating_environment_access()
+    {
         return;
     }
     let builtin = match module.library_builtins() {

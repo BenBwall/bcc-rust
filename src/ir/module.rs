@@ -55,6 +55,7 @@ impl<'ir> Module<'ir> {
                     | Opcode::VaEnd
                     | Opcode::StackRestore
                     | Opcode::SetRounding
+                    | Opcode::RestoreRounding
                     | Opcode::SjljLongjmp
                     | Opcode::ApplyReturn
                     | Opcode::Assume,

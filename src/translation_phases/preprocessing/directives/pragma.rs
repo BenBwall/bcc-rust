@@ -763,8 +763,10 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
         };
         match kind {
             | FenvPragmaKind::Access(on) => self.context.fenv_access |= on,
-            | FenvPragmaKind::Round(direction) =>
-                self.context.fenv_round |= direction.constant().is_some(),
+            | FenvPragmaKind::Round(direction) => {
+                self.context.fenv_round |= direction.constant().is_some();
+                self.context.fenv_round_directed |= direction.directed().is_some();
+            },
         }
         let source = self.context.retain_token_source(source);
         self.context.fenv_pragmas.push(FenvPragma {

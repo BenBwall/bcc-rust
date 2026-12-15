@@ -173,6 +173,15 @@ pub(crate) struct Context<'tu> {
     /// Whether a `#pragma STDC FENV_ROUND` names a constant mode, so that
     /// lowering brackets operations (`lowering/static_rounding.rs`).
     pub(crate) fenv_round: bool,
+    /// Whether such a pragma naming a mode other than to nearest has been
+    /// read: from then on a standard floating constant out of its type's
+    /// range to nearest is reported by semantic analysis, which knows the
+    /// mode it is converted in ([`Self::deferred_float_ranges`]).
+    pub(crate) fenv_round_directed: bool,
+    /// The places (source file and offset of their first spelling) of the
+    /// floating constants whose range diagnostic waits for semantic
+    /// analysis.
+    pub(crate) deferred_float_ranges: crate::util::bump::ArenaSet<'tu, (u32, usize)>,
     /// Each `#pragma STDC FENV_ACCESS` and `FENV_ROUND`, in order, placed
     /// by the parser.
     pub(crate) fenv_pragmas: ArenaVec<'tu, super::pragma_fenv::FenvPragma>,

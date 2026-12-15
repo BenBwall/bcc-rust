@@ -611,6 +611,112 @@ impl Selector<'_, '_, '_> {
         });
     }
 
+    /// `save_rounding`: the x87 control word's rounding control in bits 0-1
+    /// and MXCSR's in bits 2-3, read apart, since inline assembly can set
+    /// them to two modes, and `restore_rounding` gives each back its own.
+    /// Intel SDM Vol. 1, §8.1.5.3 and §10.2.3.
+    pub(super) fn save_rounding(&mut self, dst: Reg) {
+        let word = self.scratch(SAVED_CONTROL);
+        self.emit(MInst::X87ControlWord {
+            store: true,
+            mem:   word,
+        });
+        self.emit(MInst::Extend {
+            signed: false,
+            from: Width::B16,
+            to: Width::B32,
+            dst,
+            src: Operand::Mem(word),
+        });
+        self.emit(MInst::Shift {
+            op: ShiftOp::Shr,
+            width: Width::B32,
+            dst,
+            amount: ShiftAmount::Imm(10),
+        });
+        self.emit(MInst::Alu {
+            op: AluOp::And,
+            width: Width::B32,
+            dst,
+            src: Operand::Imm(3),
+        });
+        let csr = self.scratch(SAVED_MXCSR);
+        self.emit(MInst::Mxcsr {
+            store: true,
+            mem:   csr,
+        });
+        let sse = self.vreg();
+        self.emit(MInst::Mov {
+            width: Width::B32,
+            dst:   sse,
+            src:   Operand::Mem(csr),
+        });
+        // Bits 13-14 to bits 2-3.
+        self.emit(MInst::Shift {
+            op:     ShiftOp::Shr,
+            width:  Width::B32,
+            dst:    sse,
+            amount: ShiftAmount::Imm(11),
+        });
+        self.emit(MInst::Alu {
+            op:    AluOp::And,
+            width: Width::B32,
+            dst:   sse,
+            src:   Operand::Imm(0xC),
+        });
+        self.emit(MInst::Alu {
+            op: AluOp::Or,
+            width: Width::B32,
+            dst,
+            src: Operand::Reg(sse),
+        });
+    }
+
+    /// `restore_rounding state`: the rounding fields [`Self::save_rounding`]
+    /// read, each into its own register.
+    pub(super) fn restore_rounding(&mut self, state: Value) {
+        let state = self.reg(state);
+        let x87 = self.vreg();
+        self.emit(MInst::Mov {
+            width: Width::B32,
+            dst:   x87,
+            src:   Operand::Reg(state),
+        });
+        self.emit(MInst::Alu {
+            op:    AluOp::And,
+            width: Width::B32,
+            dst:   x87,
+            src:   Operand::Imm(3),
+        });
+        let word = self.scratch(SAVED_CONTROL);
+        self.replace_rounding_bits(x87, word, Width::B16, 10, |store, mem| {
+            MInst::X87ControlWord { store, mem }
+        });
+        let sse = self.vreg();
+        self.emit(MInst::Mov {
+            width: Width::B32,
+            dst:   sse,
+            src:   Operand::Reg(state),
+        });
+        self.emit(MInst::Shift {
+            op:     ShiftOp::Shr,
+            width:  Width::B32,
+            dst:    sse,
+            amount: ShiftAmount::Imm(2),
+        });
+        self.emit(MInst::Alu {
+            op:    AluOp::And,
+            width: Width::B32,
+            dst:   sse,
+            src:   Operand::Imm(3),
+        });
+        let csr = self.scratch(SAVED_MXCSR);
+        self.replace_rounding_bits(sse, csr, Width::B32, 13, |store, mem| MInst::Mxcsr {
+            store,
+            mem,
+        });
+    }
+
     /// Stores a control register to `mem` with `access`, replaces its two
     /// rounding bits at `shift` with `control`, and loads it back.
     fn replace_rounding_bits(

@@ -72,8 +72,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// environment is accessible here and the operation is evaluated at
     /// execution time ([`Self::translation_time`]).
     /// C99: §F.7.4 paragraph 2, p. 449; PDF p. 461.
+    ///
+    /// A `constexpr` object's initializer is a constant expression the
+    /// translation evaluates (C23 §6.7.2p5-6), in a constant rounding mode
+    /// if one is named, as Clang 23 evaluates it, and in the default mode
+    /// under `FENV_ACCESS`, as every required constant.
     pub(super) fn dynamic_floating(&self) -> bool {
         (self.fenv_access || self.directed_rounding().is_some())
+            && self.underspecified == 0
             && (!self.translation_time() || self.runtime_array_bound())
     }
 
@@ -180,6 +186,17 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         e: &'tu Expression<'tu>,
         value: FloatTokenType,
     ) -> FloatTokenType {
+        let value = self.convert_directed_constant(e, value);
+        self.report_deferred_range(e, value);
+        value
+    }
+
+    /// [`Self::directed_constant`]'s conversion.
+    fn convert_directed_constant(
+        &mut self,
+        e: &'tu Expression<'tu>,
+        value: FloatTokenType,
+    ) -> FloatTokenType {
         use FloatTokenType as F;
         if self.directed_rounding().is_none()
             || !matches!(
@@ -200,6 +217,54 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         })
     }
 
+    /// Reports the standard floating constant `e`, whose value is `value`,
+    /// out of its type's range, where the preprocessor left that to
+    /// semantic analysis after a constant rounding mode other than to
+    /// nearest (`Context::deferred_float_ranges`): a nonzero constant that
+    /// became zero, or one that became infinity, in the mode it was
+    /// converted in (upward, `1e-500` is the least subnormal, as Clang 23
+    /// reads it without a warning).
+    /// C99: §6.4.4 paragraph 2, p. 54; PDF p. 66.
+    #[inline(never)]
+    fn report_deferred_range(&mut self, e: &'tu Expression<'tu>, value: FloatTokenType) {
+        use FloatTokenType as F;
+        if !self.context.fenv_round_directed {
+            return;
+        }
+        let Some(vector) = self.context.get_source_vectors(e.source_vectors).first() else {
+            return;
+        };
+        if !self
+            .context
+            .deferred_float_ranges
+            .contains(&(vector.source_file_index, vector.range().start))
+        {
+            return;
+        }
+        let (zero, infinite) = match value {
+            | F::Float(v) | F::ImaginaryFloat(v) => (v == 0.0, v.is_infinite()),
+            | F::Double(v) | F::ImaginaryDouble(v) => (v.get() == 0.0, v.get().is_infinite()),
+            | F::LongDouble(v) | F::ImaginaryLongDouble(v) => (v.is_zero(), v.is_infinite()),
+            | _ => return,
+        };
+        let error = if infinite {
+            crate::float_parsing::FloatRangeError::Overflow
+        } else if zero {
+            crate::float_parsing::FloatRangeError::Underflow
+        } else {
+            return;
+        };
+        self.context.preprocessor_error(
+            crate::translation_phases::preprocessing::PreprocessorError {
+                error_type:     crate::translation_phases::preprocessing::PreprocessorErrorType::FloatConstantOutOfRange {
+                    type_name: value.type_name(),
+                    error,
+                },
+                source_vectors: e.source_vectors,
+            },
+        );
+    }
+
     /// [`Self::directed_constant`]'s conversion, in the installed mode;
     /// `None` where bcc cannot convert the spelling.
     #[inline(never)]
@@ -208,19 +273,43 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         e: &'tu Expression<'tu>,
         value: FloatTokenType,
     ) -> Option<FloatTokenType> {
-        use FloatTokenType as F;
-        let spelling = self.context.source_spelling(e.source_vectors)?;
         // The spelling without digit separators or an imaginary suffix,
-        // ending in its type suffix and a NUL.
+        // ending in its type suffix and a NUL: a token `##` formed is the
+        // text of the tokens pasted, in order.
         let mut text = crate::util::bump::ArenaString::new_in(self.scratch);
-        for c in spelling
-            .chars()
-            .filter(|&c| !matches!(c, '\'' | 'i' | 'I' | 'j' | 'J'))
-        {
-            text.push(c);
+        for vector in self.context.get_source_vectors(e.source_vectors) {
+            let spelling = self
+                .context
+                .source_text(vector.source_file_index)?
+                .get(vector.range())?;
+            for c in spelling
+                .chars()
+                .filter(|&c| !matches!(c, '\'' | 'i' | 'I' | 'j' | 'J'))
+            {
+                text.push(c);
+            }
         }
         text.push('\0');
-        let layout = &self.types.target;
+        // The spelling read to nearest must give the constant's own value,
+        // or it is not the constant's.
+        let nearest = {
+            let _nearest = RoundingScope::install(SoftRounding::ToNearest);
+            Self::convert_spelling(&text, value, &self.types.target)
+        };
+        if nearest != Some(value) {
+            return None;
+        }
+        Self::convert_spelling(&text, value, &self.types.target)
+    }
+
+    /// The constant `value` is converted from `text` in the installed
+    /// direction; `None` where bcc cannot read it.
+    fn convert_spelling(
+        text: &str,
+        value: FloatTokenType,
+        layout: &crate::target::TargetLayout,
+    ) -> Option<FloatTokenType> {
+        use FloatTokenType as F;
         let parsed =
             |result: Result<FloatTokenType, crate::float_parsing::ParseFloatError>| match result {
                 | Ok(token) | Err(crate::float_parsing::ParseFloatError::OutOfRange(token, _)) =>
@@ -232,19 +321,19 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 None
             } else if layout.long_double_is_double() {
                 parsed(
-                    crate::float_parsing::string_to_binary64_long_double(&text).map(F::LongDouble),
+                    crate::float_parsing::string_to_binary64_long_double(text).map(F::LongDouble),
                 )
             } else {
-                parsed(crate::float_parsing::string_to_long_double(&text).map(F::LongDouble))
+                parsed(crate::float_parsing::string_to_long_double(text).map(F::LongDouble))
             }
         };
         let double = || {
             parsed(
-                crate::float_parsing::string_to_double(&text)
+                crate::float_parsing::string_to_double(text)
                     .map(|value| F::Double(crate::util::packed::Packed::new(value))),
             )
         };
-        let float = || parsed(crate::float_parsing::string_to_float(&text).map(F::Float));
+        let float = || parsed(crate::float_parsing::string_to_float(text).map(F::Float));
         Some(match (value, long_double, double, float) {
             | (F::Float(_), _, _, float) => float()?,
             | (F::ImaginaryFloat(_), _, _, float) => match float()? {

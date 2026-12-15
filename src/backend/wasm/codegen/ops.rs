@@ -200,7 +200,7 @@ impl Codegen<'_, '_, '_, '_, '_> {
                 self.refuse("__builtin_return_address (WebAssembly code has no addresses)"),
             | Opcode::ReadTimestamp => self.refuse("reading the time-stamp counter"),
             // WebAssembly rounds to nearest only.
-            | Opcode::GetRounding => {
+            | Opcode::GetRounding | Opcode::SaveRounding => {
                 self.emit(Instr::I32Const(1));
                 self.store_result(result);
             },
@@ -591,11 +591,11 @@ impl Codegen<'_, '_, '_, '_, '_> {
                 });
                 return;
             },
-            | Opcode::VaEnd | Opcode::Assume => return,
             // WebAssembly rounds to nearest only: a bracket restores the
-            // mode `get_rounding` read, which is to nearest, and installs a
-            // constant one only for a mode other than to nearest
+            // state `save_rounding` read, which is to nearest, and installs
+            // a constant one only for a mode other than to nearest
             // (`lowering/static_rounding.rs`), which is refused by name.
+            | Opcode::VaEnd | Opcode::Assume | Opcode::RestoreRounding => return,
             | Opcode::SetRounding => {
                 if self.constant(arg).is_some_and(|mode| mode != 1) {
                     self.refuse(

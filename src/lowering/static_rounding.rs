@@ -7,10 +7,11 @@
 //! mode installed, the operation run, and the dynamic mode installed again
 //!
 //! ```text
-//! v1 = get_rounding
-//! set_rounding 2
-//! v3 = fadd.f64 v0, v2
-//! set_rounding v1
+//! v1 = save_rounding
+//! v2 = iconst.i32 2
+//! set_rounding v2
+//! v3 = fadd.f64 v0, v4
+//! restore_rounding v1
 //! ```
 //!
 //! as C23's own note describes the implementation with `fesetround`. Each
@@ -108,15 +109,22 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
     /// Installs constant mode `mode` and returns the dynamic mode it
     /// replaced, for [`Self::restore_rounding`].
     pub(super) fn install_rounding(&mut self, mode: u8) -> Value {
-        let saved = self.nullary_unbracketed(Opcode::GetRounding, Type::I32);
+        let saved = self.nullary_unbracketed(Opcode::SaveRounding, Type::I32);
         let mode = self.iconst(Type::I32, i128::from(mode));
         self.set_rounding(mode);
         saved
     }
 
-    /// Installs the dynamic mode `saved` again.
+    /// Installs the dynamic state `saved` again.
     pub(super) fn restore_rounding(&mut self, saved: Value) {
-        self.set_rounding(saved);
+        _ = self.draft.push(
+            super::ssa::Op::Inst(InstData::Unary {
+                opcode: Opcode::RestoreRounding,
+                ty:     Type::I32,
+                arg:    saved,
+            }),
+            None,
+        );
     }
 
     fn set_rounding(&mut self, mode: Value) {
@@ -172,13 +180,37 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
             (CLANG_ROUNDED.contains(&base) || CLANG_ROUNDED_WITHOUT_ERRNO.contains(&base))
                 .then_some(base)
         })?;
-        let library = builtin
-            || data.linkage == crate::translation_phases::semantic_analysis::Linkage::External
-                && match self.unit.module.library_builtins() {
+        // The C library's function itself: by its own symbol (an `__asm__`
+        // label naming another one makes the program's function of it, as
+        // Clang 23 calls `@own` plainly), not defined in this unit, and a
+        // builtin by the options. The bracket installs the mode for the
+        // callee alone, so a function that could jump out of it (`longjmp`)
+        // must not be one of the program's (C23 §7.6.2p4: any other
+        // function sees the dynamic mode).
+        let symbol_of = |binding| {
+            self.unit
+                .sema
+                .symbol_name(binding, self.unit.context)
+                .map(|symbol| symbol.trim_end_matches('\0'))
+        };
+        let own = match symbol_of(binding) {
+            | Some(symbol) =>
+                (symbol != name && symbol != spelled)
+                    || self.unit.sema.functions.iter().any(|record| {
+                        record
+                            .binding
+                            .is_some_and(|defined| symbol_of(defined) == Some(symbol))
+                    }),
+            | None => !builtin,
+        };
+        let library = !own
+            && data.linkage == crate::translation_phases::semantic_analysis::Linkage::External
+            && (builtin
+                || match self.unit.module.library_builtins() {
                     | LibraryBuiltins::All => true,
                     | LibraryBuiltins::None => false,
                     | LibraryBuiltins::Except(names) => !names.contains(&name),
-                };
+                });
         let rounded = CLANG_ROUNDED.contains(&base)
             || self.unit.module.fast_math().no_math_errno
                 && CLANG_ROUNDED_WITHOUT_ERRNO.contains(&base);

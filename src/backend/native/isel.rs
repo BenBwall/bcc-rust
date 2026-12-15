@@ -908,6 +908,11 @@ impl<'a, 'm, 'ir> Selector<'a, 'm, 'ir> {
                 ..
             } => self.set_rounding(arg),
             | InstData::Unary {
+                opcode: Opcode::RestoreRounding,
+                arg,
+                ..
+            } => self.restore_rounding(arg),
+            | InstData::Unary {
                 opcode: Opcode::SjljSetjmp,
                 arg,
                 ..
@@ -1061,6 +1066,13 @@ impl<'a, 'm, 'ir> Selector<'a, 'm, 'ir> {
             } => {
                 let dst = self.result_reg(result);
                 self.flt_rounds(dst);
+            },
+            | InstData::Nullary {
+                opcode: Opcode::SaveRounding,
+                ..
+            } => {
+                let dst = self.result_reg(result);
+                self.save_rounding(dst);
             },
             // GNU extension: GCC manual, "Getting the Return or Frame
             // Address of a Function", level 0.

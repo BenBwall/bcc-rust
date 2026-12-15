@@ -954,11 +954,12 @@ impl<'t, 's> BodyParser<'_, '_, 't, '_, '_, 's> {
                     ty,
                     arg: self.value()?,
                 },
-            | Opcode::SjljSetjmp | Opcode::SetRounding => InstData::Unary {
-                opcode,
-                ty: Type::I32,
-                arg: self.value()?,
-            },
+            | Opcode::SjljSetjmp | Opcode::SetRounding | Opcode::RestoreRounding =>
+                InstData::Unary {
+                    opcode,
+                    ty: Type::I32,
+                    arg: self.value()?,
+                },
             | Opcode::Assume => InstData::Unary {
                 opcode,
                 ty: Type::I1,
@@ -1052,7 +1053,7 @@ impl<'t, 's> BodyParser<'_, '_, 't, '_, '_, 's> {
                 opcode,
                 ty: Type::I64,
             },
-            | Opcode::GetRounding => InstData::Nullary {
+            | Opcode::GetRounding | Opcode::SaveRounding => InstData::Nullary {
                 opcode,
                 ty: Type::I32,
             },
