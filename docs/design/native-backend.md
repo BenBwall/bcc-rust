@@ -2154,6 +2154,94 @@ that machine's noise; the table neither helps nor hurts this interpreter
 measurably, whose eleven cases a chain predicts well. No other program of
 `benches/c` changes.
 
+### Landing pads (2026-12-15)
+
+Under `-fexceptions` a call in the scope of a `cleanup` variable ends its IR
+block with `try normal(args), unwind landing(args)` (`middle-end.md`,
+"Cleanups while unwinding"). On the ELF targets the back end gives such a
+call a landing pad that `__gcc_personality_v0` enters while an exception or a
+forced unwind passes through the frame; Windows, whose unwinder needs an SEH
+handler (`__gcc_personality_seh0` in an `UNW_FLAG_EHANDLER` record), is
+refused by name, as are a pad in an interrupt handler (no call-frame
+information) and IR with pads compiled without unwind tables.
+
+**Entry state.** The personality installs the pad's context as the unwinder
+recovered it for the call site (Itanium C++ ABI, "Exception Handling",
+§1.6.4; AMD64 psABI §3.7): `%rsp` is its value at the call, outgoing
+argument area and `alloca` blocks included; the callee-saved registers hold
+their values at the call, restored from the frame's CFI; `%rax` holds the
+exception object and `%rdx` the selector (`__builtin_eh_return_data_regno`
+0 and 1); every other register is unknown. The CFA rule at the pad is the
+body's, as for any block (the layout keeps it after an epilogue's
+`.cfi_restore_state`).
+
+**Machine IR.** `MInst::Call` has a `guarded` flag, and `MInst::Try {
+normal, unwind }` ends the block: the `jmp` to the normal edge (through a
+block for its copies, as for a `brif`), with the pad as a second successor.
+Whatever follows the guarded call in its block (moves of its results, ABI
+result stores) runs on the normal path only. The pad is the landing block
+itself when it has no parameters, where `landing_pad` is `mov %rax, v`;
+otherwise each unwind edge gets a pad of its own that copies `%rax` into the
+`landing_pad`'s register before the edge's parallel copy (which could reuse
+`%rax`) and jumps to the landing block, whose `landing_pad` emits nothing.
+
+**Allocation.** Liveness sees the unwind edge leave from the end of the
+block, but the machine takes it at the call. Every value live into a pad is
+therefore marked *unsplittable*, as a value live across a computed `goto`
+is: one location for its whole life, so no split move falls between the
+call and the end of the block, and none is needed on the edge (whose
+predecessor has two successors and whose pad may have several
+predecessors, so it is not split). Live across the guarded call, the value
+meets the clobber of every caller-saved register there, so its location is a
+callee-saved register or its spill slot, both of which hold at the pad what
+they held at the call. `%rax` read first in a pad is a fixed range from the
+block's start, as an incoming argument is in the entry block. Critical-edge
+splitting splits only the normal edge, and jump threading keeps every pad
+(its address is in the table). The symbolic checker starts each pad from
+its state right after the guarded call rather than at the block's end, so a
+move the pad would depend on between the two is a checker error.
+
+**Tables** (`emit/exceptions.rs`). After `.cfi_startproc`, a function with a
+pad names `__gcc_personality_v0` and its LSDA, `.cfi_personality 0x9b,
+DW.ref.__gcc_personality_v0` and `.cfi_lsda 0x1b, .LLSDA<f>` for
+position-independent code (the default PIE and `-fpic`), `.cfi_personality
+0x3, __gcc_personality_v0` and `.cfi_lsda 0x3` under `-fno-pic`, as GCC 14.2
+and Clang 23.1.5 choose. Every call of the function, whether a `try` guards
+it or not, gets labels around it; after the code, `.gcc_except_table` (a
+COMDAT function's own group) holds the LSDA as `parse_lsda_header` reads it
+in libgcc's `unwind-c.c`: `0xff` (no landing-pad base), `0xff` (no type
+table), `0x01` (ULEB128 call sites), the table's length, and per run of
+consecutive calls with the same pad (`.uleb128` start and length from the
+function's label, the pad or 0, action 0). A call with pad 0 is one the
+personality unwinds through, as it does for an address no record covers;
+GCC and Clang write records for such calls too. `DW.ref.__gcc_personality_v0`
+is a hidden weak 8-byte word in `.data.DW.ref.__gcc_personality_v0`, a
+COMDAT group of its own name, written once per unit, as Clang writes it.
+`resume` is `callq _Unwind_Resume` (through the PLT under `-fpic`), whose
+record has pad 0, then `ud2`; `%rsp` is the call site's, so the call is
+aligned. The stack protector's check stays on the returns: a pad ends in
+`_Unwind_Resume`, which does not return, as in GCC's and Clang's code.
+
+**Direct objects** (`object/unwind.rs`, `object/layout.rs`). The listing's
+`.cfi_personality` and `.cfi_lsda` make a procedure's CIE `zPLR`: version 1,
+augmentation data length 7, the personality's encoding and 4-byte pointer
+(`R_X86_64_PC32` against `DW.ref.__gcc_personality_v0`, or `R_X86_64_32`
+against `__gcc_personality_v0`), the LSDA's encoding and the FDEs'
+(`0x1b`), the initial rules, padded to 4 bytes; each FDE's augmentation data
+is 4 bytes of LSDA pointer (`R_X86_64_PC32` or `R_X86_64_32` against
+`.gcc_except_table` plus the LSDA's offset). As LLVM's assembler orders them
+(`MCDwarfFrameEmitter::Emit` sorts FDEs by CIE, stably), the plain CIE and
+its FDEs come first, then the `zPLR` CIE and the rest, and the last FDE is
+padded to 8 bytes. `.uleb128 a-b` of two labels of one section is a layout
+item whose size each relaxation pass recomputes, as MC's LEB fragments are.
+LSB 5.0 §10.6.1, "The Common Information Entry Format" and "The Frame
+Description Entry Format".
+
+**`-fnon-call-exceptions`** needs nothing more here: lowering refuses an
+operation that may trap in a cleanup's scope, so no pad is ever entered
+from one, and a trap elsewhere unwinds through the frame by its exact
+call-frame information (`middle-end.md`, "Native landing pads").
+
 ## Machine entries
 
 `Function::entry` chooses a function's prologue and epilogue; `frame.rs` has the

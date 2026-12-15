@@ -8,11 +8,16 @@ back end emits `invoke`, `landingpad ... cleanup` and `resume` with
 `__gcc_personality_v0` (`__gcc_personality_seh0` on MinGW), and the
 interpreter runs landing blocks under `_Unwind_ForcedUnwind`.
 `cleanup-5.c`, `cleanup-12.c` and `cleanup-13.c` pass on the LLVM arm and in
-the interpreter. What remains: steps 4 and 5 (the native back end refuses a
-function with a landing block by name, and `-fnon-call-exceptions` is still
-refused, so `cleanup-8.c` to `cleanup-11.c` fail), landing pads on the MSVC
-target (funclets) and on WebAssembly, both refused by name, and
-`__GCC_HAVE_DWARF2_CFI_ASM`.
+the interpreter. Steps 4 and 5 followed (`middle-end.md`, "Native landing
+pads"): the native back end writes landing pads, the LSDA, the `zPLR` CIE
+and `resume` on ELF, in assembly text and in direct objects, and
+`-fnon-call-exceptions` is honoured with a narrower scheme than point 5
+below: an operation that may trap in a cleanup's scope is refused by name
+instead of getting an exception edge, which the four `gcc.dg` tests do not
+need (their faulting functions have no cleanup). What remains: landing pads
+on Windows (SEH handlers on MinGW, funclets on MSVC) and on WebAssembly,
+refused by name; exception edges for trapping operations inside cleanup
+scopes; and `__GCC_HAVE_DWARF2_CFI_ASM`.
 
 One deviation from the plan below: the IR has no `invoke` instruction. A
 call that may unwind stays an ordinary `call` or `call_indirect`, the last
