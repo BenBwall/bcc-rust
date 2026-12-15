@@ -125,6 +125,11 @@ pub(crate) const INLINE_ASM_START: &str = "#APP";
 pub(crate) const MODULE_ASM_START: &str = "# Start of file scope inline assembly";
 
 /// Writes one module's assembly.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "The object format, the relocation model, the personality's encoding and what the \
+              unit has written so far are independent facts."
+)]
 pub(crate) struct Emitter<'o, 'm, 'ir> {
     pub(crate) module:    &'m Module<'ir>,
     pub(crate) out:       &'o mut dyn Write,

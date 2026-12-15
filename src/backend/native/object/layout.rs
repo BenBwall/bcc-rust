@@ -117,10 +117,7 @@ impl<'a> Object<'a> {
                 // target does; a size change moves what follows, so the
                 // passes go on until no size changes (MC's `relaxLEB`).
                 | Kind::Uleb128 { symbol, base, len } => {
-                    let distance = symbols[*symbol]
-                        .value
-                        .checked_sub(symbols[*base].value)
-                        .unwrap_or(0);
+                    let distance = symbols[*symbol].value.saturating_sub(symbols[*base].value);
                     let size = uleb128_len(distance);
                     changed |= size != *len;
                     *len = size;
