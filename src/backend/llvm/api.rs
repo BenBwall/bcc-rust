@@ -1834,7 +1834,10 @@ impl<'id> Session<'id> {
             let mut inst = unsafe { llvm_sys::core::LLVMGetFirstInstruction(block) };
             while !inst.is_null() {
                 // SAFETY: `inst` is a live instruction of the block.
-                if !unsafe { llvm_sys::core::LLVMIsACallInst(inst) }.is_null() {
+                // An `invoke` is a call too (`function.rs`, a guarded call).
+                if !unsafe { llvm_sys::core::LLVMIsACallInst(inst) }.is_null()
+                    || !unsafe { llvm_sys::core::LLVMIsAInvokeInst(inst) }.is_null()
+                {
                     // SAFETY: A live call instruction; the function index
                     // addresses its function attributes.
                     unsafe {
