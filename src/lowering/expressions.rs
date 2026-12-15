@@ -3114,8 +3114,13 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         }
         // Under `-fexceptions`, a call in a cleanup's scope that may unwind
         // ends its block with `try` (`exceptions.rs`); a `musttail` call
-        // there was refused.
-        let value = if musttail {
+        // there was refused. A call in a constant mode's bracket is the C
+        // library's `fma`, `rint` or another math function by its standard
+        // name, which GCC and Clang know as builtins that do not unwind
+        // (Clang marks the call `nounwind` unless `-fno-builtin`, which
+        // also stops the bracket), so it gets no `try`, and the bracket's
+        // restore follows it in its block.
+        let value = if musttail || saved_rounding.is_some() {
             value
         } else {
             self.unwind_call(value, info.expression, direct)?

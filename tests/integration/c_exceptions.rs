@@ -326,6 +326,13 @@ int main(void) {
         if !host() {
             return;
         }
+        assert_every_arm(FORCED, FORCED_OUTPUT, FORCED_OUTPUT);
+    }
+
+    /// What `source` prints under `-fexceptions` on the LLVM arms, with and
+    /// without bcc's optimizer, and in the interpreter: `expected`, and
+    /// `gcc` under the GCC identity.
+    fn assert_every_arm(source: &str, expected: &str, gcc: &str) {
         for arm in [
             &["--llvm-opt=O0"][..],
             &["--opt=bcc"],
@@ -333,23 +340,102 @@ int main(void) {
             &["--opt=bcc", "--llvm-opt=O2", "--compiler-identity=gcc"],
             &["--llvm-opt=O0", "-fstack-protector-all"],
         ] {
-            let printed = run(&[arm, &["-fexceptions"]].concat(), FORCED);
-            assert_eq!(printed, FORCED_OUTPUT, "{arm:?}");
+            let printed = run(&[arm, &["-fexceptions"]].concat(), source);
+            let expected = if arm.contains(&"--compiler-identity=gcc") {
+                gcc
+            } else {
+                expected
+            };
+            assert_eq!(printed, expected, "{arm:?}");
         }
         for arm in [&["--interpret"][..], &["--interpret", "--opt=bcc"]] {
             let output = Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
                 .args(["-w", LINUX, "-fexceptions"])
                 .args(arm)
-                .args(["--input", FORCED])
+                .args(["--input", source])
                 .output()
                 .unwrap();
             assert_eq!(
                 String::from_utf8(output.stdout).unwrap(),
-                FORCED_OUTPUT,
+                expected,
                 "{arm:?}: {}",
                 String::from_utf8_lossy(&output.stderr)
             );
         }
+    }
+
+    /// A library call computed in a constant rounding mode (`#pragma STDC
+    /// FENV_ROUND`) in a cleanup's scope: `rint` is a builtin that does not
+    /// unwind, so it gets no landing block and its bracket closes after it
+    /// (lowering made the bracket's restore follow the guarded call, which
+    /// the verifier refused), while the call that unwinds by force still
+    /// runs the cleanups. Upward, `rint (2.5)` is 3 and `3 + 1.0 / 3` is
+    /// `0x1.aaaaaaaaaaaabp+1`; the GCC identity ignores the pragma, so
+    /// there `rint (2.5)` rounds to even and the sum is not printed.
+    const ROUNDED: &str = r#"
+#include <unwind.h>
+#include <setjmp.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+double rint(double);
+static jmp_buf env;
+static int done;
+static volatile double x = 2.5, three = 3.0;
+static _Unwind_Reason_Code stop(int version, _Unwind_Action actions,
+                                _Unwind_Exception_Class c, struct _Unwind_Exception *e,
+                                struct _Unwind_Context *context, void *argument) {
+    if (actions & _UA_END_OF_STACK)
+        abort();
+    if (done)
+        longjmp(env, 1);
+    return _URC_NO_REASON;
+}
+static void h(int *p) { printf("cleanup %d\n", *p); }
+static void last(int *p) { printf("last %d\n", *p); done = 1; }
+static void unwind(void) {
+    struct _Unwind_Exception *e = malloc(sizeof *e);
+    memset(e, 0, sizeof *e);
+    _Unwind_ForcedUnwind(e, stop, 0);
+    abort();
+}
+static double f(int n) {
+#pragma STDC FENV_ROUND FE_UPWARD
+    int a __attribute__((cleanup(h))) = n;
+    double r = rint(x);
+    printf("rint %g\n", r);
+#ifdef __clang__
+    printf("sum %a\n", r + 1.0 / three);
+#endif
+    if (n == 0)
+        unwind();
+    return r + f(n - 1);
+}
+static void barrier(void) {
+    int z __attribute__((cleanup(last))) = 42;
+    f(1);
+}
+int main(void) {
+    if (setjmp(env) == 0)
+        barrier();
+    else
+        printf("jumped\n");
+    return 0;
+}
+"#;
+
+    #[test]
+    fn a_rounded_library_call_in_a_cleanup_scope_unwinds_on_every_arm() {
+        if !host() {
+            return;
+        }
+        let cleanups = "cleanup 0\ncleanup 1\nlast 42\njumped\n";
+        let sum = "sum 0x1.aaaaaaaaaaaabp+1\n";
+        assert_every_arm(
+            ROUNDED,
+            &format!("rint 3\n{sum}rint 3\n{sum}{cleanups}"),
+            &format!("rint 2\nrint 2\n{cleanups}"),
+        );
     }
 
     /// glibc's `pthread_cleanup_push` is a `cleanup` variable when the
