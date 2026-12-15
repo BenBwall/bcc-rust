@@ -83,6 +83,17 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             && (!self.translation_time() || self.runtime_array_bound())
     }
 
+    /// Whether the floating environment can matter anywhere in the unit:
+    /// under `-frounding-math`, or where a `#pragma STDC FENV_ACCESS` or
+    /// `FENV_ROUND` was read. Without either no place is dynamic and no
+    /// constant rounding mode is installed, so [`Self::drop_dynamic_value`]
+    /// has nothing to do and an expression need not watch the exceptions
+    /// its folding raises.
+    /// C99: §7.6.1 paragraph 2, p. 187; PDF p. 199.
+    pub(super) fn floating_environment_in_play(&self) -> bool {
+        self.context.configuration.rounding_math() || !self.context.fenv_pragmas.is_empty()
+    }
+
     /// The constant rounding mode `#pragma STDC FENV_ROUND` sets where
     /// analysis stands, unless it is to nearest or `FE_DYNAMIC`.
     /// C23 (N3220): §7.6.2 paragraph 3, p. 213; PDF p. 226.
