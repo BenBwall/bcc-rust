@@ -153,3 +153,56 @@ fn the_landing_pad_is_a_pointer_and_resume_takes_one() {
     let text = CLEANUP.replace("    resume v5\n", "    v6 = iconst.i32 0\n    resume v6\n");
     assert!(!verify_text(&text).is_empty());
 }
+
+/// `n` guarded calls, each in a landing block's scope of its own, all
+/// unwinding through one chain of cleanups: the verifier's split graph and
+/// its landing-block checks cost the size of the function.
+fn guarded_calls(n: usize) -> String {
+    use std::fmt::Write as _;
+    let mut text = String::from(
+        "function @may_unwind(i32) external\n\nfunction @cleanup() external\n\n\
+         function @user(i32) external {\nblock0(v0: i32):\n    jump block1\n",
+    );
+    for index in 0..n {
+        let block = 1 + 3 * index;
+        writeln!(
+            text,
+            "block{block}:\n    call @may_unwind(v0)\n    try block{}, unwind block{}\n\
+             block{}:\n    v{} = landing_pad\n    call @cleanup()\n    jump block{}(v{})",
+            block + 3,
+            block + 1,
+            block + 1,
+            2 * index + 1,
+            block + 2,
+            2 * index + 1,
+        )
+        .unwrap();
+        writeln!(
+            text,
+            "block{}(v{}: ptr):\n    resume v{}",
+            block + 2,
+            2 * index + 2,
+            2 * index + 2
+        )
+        .unwrap();
+    }
+    writeln!(text, "block{}:\n    return\n}}", 1 + 3 * n).unwrap();
+    text
+}
+
+#[test]
+fn verifying_many_landing_blocks_is_linear() {
+    use crate::test_support::processor_time::{
+        assert_linear_cost,
+        cost,
+    };
+    assert!(verify_text(&guarded_calls(3)).is_empty(), "{:?}", verify_text(&guarded_calls(3)));
+    assert_linear_cost("verifying guarded calls", 8_000, |n| {
+        let text = guarded_calls(n);
+        let arena = Bump::new();
+        let module = parse(&arena, &text);
+        cost("verifying guarded calls", || {
+            assert!(verify(&module, Profile::PreAbi).is_empty());
+        })
+    });
+}

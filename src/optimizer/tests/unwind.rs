@@ -298,3 +298,46 @@ block2:
     assert!(user.contains("call @may_unwind(v"), "{user}");
     assert!(user.contains("try block"), "{user}");
 }
+
+/// The default pipeline over `n` guarded calls, each with a landing block
+/// of its own: every pass costs the size of the function.
+#[test]
+fn many_landing_blocks_optimize_in_linear_time() {
+    use std::fmt::Write as _;
+
+    use crate::test_support::processor_time::{
+        assert_linear_cost,
+        cost,
+    };
+    let shape = |n: usize| {
+        let mut text = String::from(
+            "function @may_unwind(i32) external\nfunction @cleanup(i32) external\n\n\
+             function @user(i32) external {\nblock0(v0: i32):\n    jump block1\n",
+        );
+        for index in 0..n {
+            let block = 1 + 2 * index;
+            writeln!(
+                text,
+                "block{block}:\n    call @may_unwind(v0)\n    try block{}, unwind block{}\n\
+                 block{}:\n    v{} = landing_pad\n    call @cleanup(v0)\n    resume v{}",
+                block + 2,
+                block + 1,
+                block + 1,
+                index + 1,
+                index + 1,
+            )
+            .unwrap();
+        }
+        writeln!(text, "block{}:\n    return\n}}", 1 + 2 * n).unwrap();
+        text
+    };
+    assert_linear_cost("the default pipeline", 4_000, |n| {
+        let text = shape(n);
+        cost("the default pipeline", || {
+            let arena = Bump::new();
+            let scratch = Bump::new();
+            let mut module = parse(&arena, &text);
+            _ = optimize(&mut module, &OptimizerOptions::default(), &scratch);
+        })
+    });
+}
