@@ -2854,8 +2854,11 @@ class ComposeGenerator(ShapeGenerator):
         self.unwind_used = True
         self.guards += 1
         name = self.name("gb")
-        inner = self.body(ctx.but(guard=True, loops=[], access=False, round=None),
-                          self.r.randint(1, 3))
+        inner_ctx = ctx.but(guard=True, loops=[], access=False, round=None)
+        inner = self.body(inner_ctx, self.r.randint(1, 3))
+        if self.r.random() < 0.7:
+            # Most guards see an unwind, from somewhere in what they run.
+            inner += self.leaf_throw(inner_ctx)
         self.functions.append("\n".join(
             [f"NOINLINE static void {name} (void)", "{",
              f"  int b __attribute__ ((cleanup (cl_barrier))) = {self.guards};"]
@@ -3175,7 +3178,11 @@ class ComposeGenerator(ShapeGenerator):
             self.need("atomic")
             return [f"static volatile {t} {b} = {y};", f"{{ static _Atomic {t} at; at = {literal(x)};",
                     clear, f"at {op}= {b}; at += {literal(y)}; {mixer} (at); {flags} }}"]
-        # A static initializer, evaluated during translation in the constant mode.
+        # A static initializer, evaluated during translation in the constant
+        # mode: of finite operands whose result Clang can fold (no NaN, no
+        # division by zero, which it refuses to fold, and no overflow).
+        x, y = (self.r.choice(["1.0", "0.1", "1.0 / 3.0", "-2.5", "3.0", "0x1.8p-3"])
+                for _ in range(2))
         return [f"{{ static const {t} sc = {literal(x)} {op} {literal(y)}; {mixer} (sc); }}"]
 
 
@@ -3196,6 +3203,17 @@ def run(command, timeout=60, cwd=None):
         return result.returncode, result.stdout, result.stderr
     except subprocess.TimeoutExpired:
         return "timeout", "", ""
+
+
+def tail(stderr):
+    """What a record keeps of a compiler's standard error: the panic or first
+    error line, then the end."""
+    lines = stderr.splitlines()
+    at = next((i for i, l in enumerate(lines)
+               if "panicked" in l or "internal error" in l or "error" in l), None)
+    first = "\n".join(lines[at:at + 3]) if at is not None else ""
+    return (first[:400] + "\n...\n" + stderr[-1600:]) if first and first not in stderr[-1600:] \
+        else stderr[-2000:]
 
 
 def crashed(status, stderr):
@@ -3330,7 +3348,7 @@ class Runner:
         status, stdout, stderr, stage = ref
         if crashed(status, stderr):
             record["findings"].append({"identity": identity, "arm": "ref", "kind": "crash",
-                                       "status": str(status), "stderr": stderr[-2000:]})
+                                       "status": str(status), "stderr": tail(stderr)})
             return None, None
         refused = next((l for l in stderr.splitlines() if "unsupported by the interpreter" in l),
                        None)
@@ -3341,7 +3359,7 @@ class Runner:
                 record["findings"].append({"identity": identity, "arm": "ref",
                                            "kind": "interpreter-ub", "status": str(status),
                                            "stdout": stdout[-400:], "expected": "",
-                                           "stderr": stderr[-2000:]})
+                                           "stderr": tail(stderr)})
             fallback = self.compile_and_run(directory, f"{identity}-A0ref", source,
                                             base + ARMS["A0"], False)
             if fallback[3] != "run" or crashed(fallback[0], fallback[2]) \
@@ -3432,7 +3450,7 @@ class Runner:
                 if status != 0 or crashed(status, stderr):
                     record["findings"].append({"identity": identity, "arm": "emit-ir",
                                                "kind": "crash", "status": str(status),
-                                               "stderr": stderr[-2000:]})
+                                               "stderr": tail(stderr)})
         if program.round >= 2 and len(references) == 2:
             (gs, go), (cs, co) = references["gcc"], references["clang"]
             if (str(gs), checksum_lines(go, program.round == 2)) != \
@@ -3530,7 +3548,7 @@ class Runner:
             return
         record["findings"].append({"identity": identity, "arm": arm, "kind": kind,
                                    "status": str(status), "stdout": stdout[-400:],
-                                   "expected": ref[1][-400:], "stderr": stderr[-2000:]})
+                                   "expected": ref[1][-400:], "stderr": tail(stderr)})
 
 
 def main():
