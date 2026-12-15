@@ -424,9 +424,6 @@ fn quiet(
     numbers: &[bool],
     report: &mut OptimizationReport,
 ) -> bool {
-    if draft.inst_constant(inst).is_some() {
-        return false;
-    }
     let data = *draft.inst(inst);
     let InstData::FloatCompare {
         cond,
@@ -437,7 +434,8 @@ fn quiet(
     else {
         return false;
     };
-    if !draft.raises_where_moved(&data)
+    if draft.inst_constant(inst).is_some()
+        || !draft.raises_where_moved(&data)
         || draft.keeps_floating_environment(&data)
         || !args.iter().all(|&arg| is_number(draft, arg, numbers))
         || !report.allow()

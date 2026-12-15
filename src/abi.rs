@@ -198,7 +198,9 @@ fn lower_abi_with_function_scratch<'ir>(
 /// Refuses a `musttail` call whose lowered form would leave work behind it
 /// in its caller ([`rewrite::tail_call_kept`]), before the module changes:
 /// such a call cannot reuse the caller's frame, and `musttail` admits no
-/// ordinary call in its place.
+/// ordinary call in its place. A marked call is always the instruction
+/// before its block's `return` (the verifier's `TailCallPosition`), so only
+/// that instruction of each block is read.
 /// Clang extension: Clang Attributes Reference, `musttail`.
 fn check_musttail_calls<'ir>(
     module: &Module<'ir>,
@@ -211,7 +213,7 @@ fn check_musttail_calls<'ir>(
         };
         let own = plans[function.signature.index()];
         for block in body.blocks() {
-            for &inst in body.block_insts(block) {
+            if let &[.., inst, _] = body.block_insts(block) {
                 let (sig, args) = match *body.inst(inst) {
                     | InstData::Call {
                         func,
