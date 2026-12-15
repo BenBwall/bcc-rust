@@ -1,5 +1,6 @@
 //! Reports OS peak memory use for each pipeline stage. Each sample runs in a
-//! separate process because OS peak counters cannot be reset.
+//! separate process because OS peak counters cannot be reset. The arenas'
+//! high-water marks follow, the back half's over the `benches/c` programs.
 
 #[cfg(windows)]
 use std::mem::size_of;
@@ -178,5 +179,27 @@ fn main() -> ExitCode {
             mebibytes(usage.peak_committed)
         );
     }
+    // The back half's arenas, over `--opt=bcc --backend=native -S` of each
+    // `benches/c` program: the most any one program needed.
+    let back = bcc_rust::back_half_arena_usage();
+    println!();
+    println!(
+        "| input | IR arena high water (KiB) | lowering scratch (KiB) | optimizer scratch (KiB) | \
+         optimizer function scratch (KiB) | ABI scratch (KiB) | ABI function scratch (KiB) | \
+         native back end peak commit (MiB) | native listing (KiB) |"
+    );
+    println!("|---|---:|---:|---:|---:|---:|---:|---:|---:|");
+    println!(
+        "| benches/c programs (largest) | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | \
+         {:.1} |",
+        mebibytes(back.ir) * 1024.0,
+        mebibytes(back.lowering_scratch) * 1024.0,
+        mebibytes(back.optimizer_scratch) * 1024.0,
+        mebibytes(back.optimizer_function_scratch) * 1024.0,
+        mebibytes(back.abi_scratch) * 1024.0,
+        mebibytes(back.abi_function_scratch) * 1024.0,
+        mebibytes(back.native_commit),
+        mebibytes(back.listing) * 1024.0,
+    );
     ExitCode::SUCCESS
 }
