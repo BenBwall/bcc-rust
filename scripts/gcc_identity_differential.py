@@ -104,7 +104,11 @@ ARMS = {
     "A3": ["--opt=bcc", "--llvm-opt=O2"],
     "B0": ["--backend=native"],
     "B1": ["--opt=bcc", "--backend=native"],
+    # The native back end's direct object writer (`--arms` adds them).
+    "B2": ["--backend=native", "--native-object"],
+    "B3": ["--opt=bcc", "--backend=native", "--native-object"],
 }
+DEFAULT_ARMS = ["I1", "A0", "A1", "A2", "A3", "B0", "B1"]
 REFERENCE = ["--interpret"]
 # The options matrix, on every --matrix-every'th program: each LLVM
 # pipeline level bcc exposes, with and without bcc's optimizer.
@@ -118,7 +122,8 @@ GCC13_LACKS = {"hardbool", "c2y"}
 GCC14_LACKS = {"c2y"}
 CLANG_IDENTITY_LACKS = {"hardbool", "floatn"}
 # Compile errors that refuse a program by name: counted, not findings.
-REFUSALS = ("does not support", "does not emit landing pads")
+REFUSALS = ("does not support", "does not emit landing pads", "not yet supported by",
+            "-fnon-call-exceptions needs")
 # Output that means the compiler itself failed, whatever the status.
 CRASH_MARKERS = ("panicked", "internal error", "RUST_BACKTRACE", "verifier", "LLVM ERROR",
                  "Assertion", "Stack dump", "stack overflow")
@@ -162,6 +167,10 @@ class Program:
         environment accessible with `-frounding-math` there."""
         extra = ["-frounding-math"] if self.round == 3 and identity == "gcc" \
             and "fenv" in self.features else []
+        # GCC's -fnon-call-exceptions, which Clang's driver ignores; programs
+        # it refuses by name are counted.
+        if self.round == 3 and identity == "gcc" and "non-call" in self.features:
+            extra.append("-fnon-call-exceptions")
         return self.bcc_options() + extra
 
     def gcc_options(self):
@@ -2605,6 +2614,8 @@ class ComposeGenerator(ShapeGenerator):
              ["-fno-asynchronous-unwind-tables", "-fno-unwind-tables"],
              ["-funwind-tables", "-fno-asynchronous-unwind-tables"], ["-funsigned-bitfields"]],
             [10, 2, 1, 2, 1, 1, 1, 1, 1, 1])[0]
+        if self.r.random() < 0.15:
+            self.options = self.options + ["-fstack-protector-all"]
         if "-funsigned-bitfields" in self.options:
             self.need("unsigned-bitfields")
         self.objsize_id = 0
@@ -2629,6 +2640,8 @@ class ComposeGenerator(ShapeGenerator):
             self.need("unwind")
         if self.exceptions:
             self.need("exceptions")
+            if self.r.random() < 0.25:
+                self.need("non-call")
         heads = [f"#include <{h}>" for h in self.includes] + [PRELUDE2, PRELUDE3_EXTRA]
         if self.fenv_used:
             self.need("fenv")
@@ -3362,6 +3375,13 @@ class Runner:
             record["findings"].append({"identity": identity, "arm": "ref", "kind": "crash",
                                        "status": str(status), "stderr": tail(stderr)})
             return None, None
+        if status != 0 and "checksum" not in stdout and any(m in stderr for m in REFUSALS):
+            # Refused by name during translation, which every arm shares.
+            lines = [l for l in stderr.splitlines() if any(m in l for m in REFUSALS)]
+            record["refusals"].append({"identity": identity, "arm": "ref",
+                                       "message": next((l for l in lines if "error" in l),
+                                                       lines[0])[-300:]})
+            return None, None
         refused = next((l for l in stderr.splitlines() if "unsupported by the interpreter" in l),
                        None)
         if refused or "undefined behaviour" in stderr:
@@ -3572,7 +3592,7 @@ def main():
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--count", type=int, default=100)
     parser.add_argument("--jobs", type=int, default=2)
-    parser.add_argument("--arms", default=",".join(ARMS),
+    parser.add_argument("--arms", default=",".join(DEFAULT_ARMS),
                         help="comma-separated subset of " + ",".join(ARMS))
     parser.add_argument("--passes", action="append", default=[],
                         help="add an interpreter arm with this --passes list (repeatable)")

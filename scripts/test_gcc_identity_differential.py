@@ -187,7 +187,7 @@ class RoundThreeTests(unittest.TestCase):
         features = set()
         for seed in self.SEEDS:
             features |= harness.generate(seed, "r3").features
-        for feature in ("fenv", "fenv-round", "fenv-access", "fenv-restore", "cleanup",
+        for feature in ("fenv", "fenv-round", "fenv-access", "fenv-restore", "cleanup", "non-call",
                         "exceptions", "guard", "throw", "unwind", "tail", "musttail", "inline",
                         "objsize", "r3-atomic", "packed-atomic", "complex", "c2y", "bitint",
                         "setjmp"):
@@ -210,6 +210,12 @@ class RoundThreeTests(unittest.TestCase):
             self.assertEqual("-frounding-math" in program.identity_options("gcc"),
                              "fenv" in program.features)
             self.assertIsNone(program.wasm())
+            # GCC's -fnon-call-exceptions, under its identity only.
+            self.assertEqual("-fnon-call-exceptions" in program.identity_options("gcc"),
+                             "non-call" in program.features)
+            self.assertNotIn("-fnon-call-exceptions", program.identity_options("clang"))
+            if "non-call" in program.features:
+                self.assertIn("exceptions", program.features)
             # bcc links the math library itself.
             self.assertNotIn("-lm", options)
             self.assertEqual(program.external_link == ["-lm"], "fenv" in program.features)
