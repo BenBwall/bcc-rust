@@ -268,11 +268,7 @@ fn encode_object(
 /// refuses to infer. The tests' WSL runner, which links with WSL's own
 /// clang, appends the same list.
 pub(super) fn libraries(text: &str) -> &'static [&'static str] {
-    // Lowering's `__atomic_is_lock_free` call is the program's to link, as
-    // with GCC and Clang: the program passes `-latomic` or defines it.
-    let atomic = text
-        .match_indices("\tcallq\t__atomic_")
-        .any(|(at, _)| !text[at..].starts_with("\tcallq\t__atomic_is_lock_free"));
+    let atomic = needs_atomic_runtime(text);
     let stack = text.contains(".note.GNU-stack,\"x\"");
     match (atomic, stack) {
         | (true, true) => &["-latomic", EXECUTABLE_STACK],
@@ -280,6 +276,16 @@ pub(super) fn libraries(text: &str) -> &'static [&'static str] {
         | (false, true) => &[EXECUTABLE_STACK],
         | (false, false) => &[],
     }
+}
+
+/// Whether the listing `text` calls one of libatomic's routines, which an
+/// executable linking it, in one step or in a later link of its object,
+/// links `-latomic` for. Lowering's `__atomic_is_lock_free` call is the
+/// program's to link, as with GCC and Clang: the program passes `-latomic`
+/// or defines it.
+pub(crate) fn needs_atomic_runtime(text: &str) -> bool {
+    text.match_indices("\tcallq\t__atomic_")
+        .any(|(at, _)| !text[at..].starts_with("\tcallq\t__atomic_is_lock_free"))
 }
 
 /// A listing the encoder refused that the assembler then failed to build. A

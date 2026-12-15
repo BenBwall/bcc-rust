@@ -2285,7 +2285,8 @@ block0(v0: ptr, v1: i32, v2: i8, v3: i64, v4: i16, v5: f64):
 }
 
 /// `i128` and byte-buffer operations call libatomic, with C's order
-/// constants; the driver then links `-latomic`.
+/// constants; the driver then links `-latomic`, also when it links the
+/// object in a later step.
 #[test]
 fn wide_and_buffer_atomics_call_libatomic() {
     let ir = "abi lowered
@@ -2320,7 +2321,14 @@ block0(v0: ptr, v1: ptr):
             );
         }
         assert!(!text.contains("cmpxchg16b"), "{text}");
+        // Linked in one step or as an object linked later, it needs
+        // libatomic.
+        assert!(crate::backend::native::needs_atomic_runtime(&text));
     }
+    // `__atomic_is_lock_free` is the program's to link, as in GCC and Clang.
+    assert!(!crate::backend::native::needs_atomic_runtime(
+        "\tcallq\t__atomic_is_lock_free\n"
+    ));
 }
 
 #[test]
