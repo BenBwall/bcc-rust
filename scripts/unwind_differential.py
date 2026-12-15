@@ -311,8 +311,19 @@ def outcome(executable):
 
 
 def one(bcc, clang, directory, seed):
-    program = Program(seed)
+    """The row of `seed`: what the oracles and arms printed. A finished row
+    is kept in its directory, so a run stopped midway resumes there."""
     work = directory / f"seed-{seed}"
+    done = work / "row.json"
+    if done.exists():
+        return json.loads(done.read_text())
+    row = check(bcc, clang, work, seed)
+    done.write_text(json.dumps(row) + "\n")
+    return row
+
+
+def check(bcc, clang, work, seed):
+    program = Program(seed)
     work.mkdir(parents=True, exist_ok=True)
     source = work / "unwind.c"
     source.write_text(program.source())
