@@ -2043,11 +2043,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             // A `__builtin_constant_p` evaluates nothing of its operand, so
             // its own mark says whether it is answered late; a late query
             // in its operand is computed only for an outer query that is.
-            let query = self.constant_query_call(info.expression);
+            // Whether this is such a call is asked only of a parent of one.
+            let expression = info.expression;
+            let mut query = None;
             let mut take = |child: &'tu Expression<'tu>| {
                 let child = record(child);
                 info.runtime_query |= child.is_some_and(|child| child.runtime_query);
-                info.late_query |= !query && child.is_some_and(|child| child.late_query);
+                info.late_query |= child.is_some_and(|child| child.late_query)
+                    && !*query.get_or_insert_with(|| self.constant_query_call(expression));
                 info.assoc_barrier |= child.is_some_and(|child| child.assoc_barrier);
             };
             // A folded `__builtin_expect` never evaluates its expected
