@@ -95,6 +95,8 @@ impl<'c, 'tu, 's> Analyzer<'c, 'tu, 's> {
             translation_nans: 0,
             runtime_floor: None,
             fenv_access: false,
+            static_rounding: None,
+            soft_rounding: None,
             array_bound_typing: false,
             constant_site: super::exceptional_constants::ConstantSite::default(),
             expression_depth: 0,

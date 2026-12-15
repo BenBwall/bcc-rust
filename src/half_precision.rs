@@ -1,8 +1,9 @@
 //! IEEE binary16 (`_Float16`) and bfloat16 (`__bf16`) values computed in
-//! software: exact widening, and narrowing rounded once to nearest with
-//! ties to even, bit for bit as libgcc's `__truncsfhf2`, `__truncdfhf2`,
-//! `__truncxfhf2`, `__trunctfhf2` and their bfloat16 counterparts give it on
-//! x86-64.
+//! software: exact widening, and narrowing rounded once, to nearest with
+//! ties to even or in the direction the software floating library has
+//! installed (the x87 rounding core's), bit for bit as libgcc's
+//! `__truncsfhf2`, `__truncdfhf2`, `__truncxfhf2`, `__trunctfhf2` and their
+//! bfloat16 counterparts give it on x86-64.
 //!
 //! Neither format computes on its own: GCC and Clang on x86-64 evaluate their
 //! arithmetic in binary32 and round the result, so the only operations here

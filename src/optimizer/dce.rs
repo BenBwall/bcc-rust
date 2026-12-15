@@ -239,7 +239,11 @@ pub(super) fn has_side_effects(data: &InstData) -> bool {
     match *data {
         | InstData::Nullary {
             opcode:
-                Opcode::StackSave | Opcode::DebugTrap | Opcode::ReadTimestamp | Opcode::GetRounding,
+                Opcode::StackSave
+                | Opcode::DebugTrap
+                | Opcode::ReadTimestamp
+                | Opcode::GetRounding
+                | Opcode::SaveRounding,
             ..
         }
         | InstData::Atomic { .. }
@@ -259,6 +263,8 @@ pub(super) fn has_side_effects(data: &InstData) -> bool {
                 | Opcode::VaArg
                 | Opcode::VaEnd
                 | Opcode::StackRestore
+                | Opcode::SetRounding
+                | Opcode::RestoreRounding
                 | Opcode::SjljSetjmp
                 | Opcode::SjljLongjmp
                 | Opcode::ApplyReturn

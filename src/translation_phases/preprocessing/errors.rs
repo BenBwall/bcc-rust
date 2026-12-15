@@ -521,6 +521,10 @@ pub(crate) enum PreprocessorErrorType<'tu> {
     IgnoredPragma(&'tu str),
     /// C99: §6.10.6 paragraph 2, p. 159; PDF p. 171.
     UnknownPragmaSTDCArgument(&'tu str),
+    /// A `#pragma STDC FENV_ROUND` that Clang ignores or reports, or one
+    /// naming a direction bcc cannot compute in.
+    /// C23 (N3220): §7.6.2 paragraphs 1-3, p. 213; PDF p. 226.
+    FenvRound(FenvRoundProblem),
     // C99: `#pragma once` is an implementation-defined pragma, §6.10.6
     // paragraph 1, p. 159; PDF p. 171.
     ExtraTokensAfterPragmaOnce(PreprocessorTokenType),
@@ -1481,6 +1485,41 @@ impl PreprocessorErrorType<'_> {
             ))
             .label("expected an on-off switch")
             .note("C99 §6.10.6p2: each standard pragma takes an on-off switch"),
+            | Self::FenvRound(problem) => match problem {
+                | FenvRoundProblem::NotSupported =>
+                    new("pragma STDC FENV_ROUND is not supported [-Wunknown-pragmas]")
+                        .option_suffix()
+                        .label("Clang's warning; bcc computes in the mode the pragma names")
+                        .note(
+                            "C23 §7.6.2p4: operators, conversions and floating constants in its \
+                             scope round in that mode",
+                        ),
+                | FenvRoundProblem::ExpectedIdentifier =>
+                    new("expected identifier in '#pragma FENV_ROUND' - ignored [-Wignored-pragmas]")
+                        .option_suffix()
+                        .label("the direction is macro-replaced first, as Clang does")
+                        .note(
+                            "C23 §7.6.2p3: the direction is a rounding direction macro's name or \
+                             `FE_DYNAMIC`",
+                        ),
+                | FenvRoundProblem::InvalidMode => new("invalid or unsupported rounding mode in \
+                                                        '#pragma STDC FENV_ROUND' - ignored \
+                                                        [-Wignored-pragmas]")
+                .option_suffix()
+                .label("not a rounding direction"),
+                | FenvRoundProblem::ExtraTokens => new("extra tokens at end of '#pragma STDC \
+                                                        FENV_ROUND' - ignored [-Wignored-pragmas]")
+                .option_suffix()
+                .label("the pragma names one direction"),
+                | FenvRoundProblem::TiesAway =>
+                    new("rounding to nearest with ties away from zero is not supported")
+                        .label("`FE_TONEARESTFROMZERO`")
+                        .note(
+                            "C23 §F.3p10: roundTiesToAway is optional, and the processors bcc \
+                             compiles for have no such mode; Clang accepts the pragma but cannot \
+                             compute in it either",
+                        ),
+            },
             | Self::PragmaOnceInNonHeader =>
                 new("`#pragma once` in main file").label("only affects files that are included"),
             | Self::StringizedTrailingBackslash =>
@@ -2150,6 +2189,7 @@ impl GetSeverity for PreprocessorError<'_> {
             | PreprocessorErrorType::HashHashAtVaOptBoundary
             | PreprocessorErrorType::ErrorDirective(..)
             | PreprocessorErrorType::PragmaMessage { error: true, .. }
+            | PreprocessorErrorType::FenvRound(FenvRoundProblem::TiesAway)
             | PreprocessorErrorType::PragmaDiagnostic(
                 PragmaDiagnosticProblem::ExpectedString
                 | PragmaDiagnosticProblem::GccMissingArgument
@@ -2195,6 +2235,12 @@ impl GetSeverity for PreprocessorError<'_> {
             | PreprocessorErrorType::UnknownEscapeSequence(_)
             | PreprocessorErrorType::IllegalCharacterEncoding { prefixed: false, .. }
             | PreprocessorErrorType::UnknownPragmaSTDCArgument(..)
+            | PreprocessorErrorType::FenvRound(
+                FenvRoundProblem::NotSupported
+                | FenvRoundProblem::ExpectedIdentifier
+                | FenvRoundProblem::InvalidMode
+                | FenvRoundProblem::ExtraTokens,
+            )
             | PreprocessorErrorType::ExtraTokensAfterPragmaOnce(..)
             | PreprocessorErrorType::ExtraTokensAfterPragmaOperator
             | PreprocessorErrorType::ExtraTokensAfterIncludeDirective
@@ -2224,6 +2270,26 @@ impl Display for PreprocessorErrorType<'_> {
         let arena = Bump::new();
         f.write_str(self.explain_in(&arena, None).message)
     }
+}
+
+/// What a `#pragma STDC FENV_ROUND` reports under Clang's rules: Clang
+/// 23's own diagnostics, of which it gives `NotSupported` for every pragma
+/// it takes, and bcc's refusal of `FE_TONEARESTFROMZERO`.
+/// C23 (N3220): §7.6.2 paragraphs 1-3, p. 213; PDF p. 226.
+/// Clang: `clang/lib/Parse/ParsePragma.cpp`, `PragmaFEnvRoundHandler`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FenvRoundProblem {
+    /// Clang's warning that the pragma is not supported, which it gives for
+    /// every pragma it takes.
+    NotSupported,
+    /// The direction is missing or, once macro-replaced, no identifier.
+    ExpectedIdentifier,
+    /// The direction names no rounding direction.
+    InvalidMode,
+    /// Tokens follow the direction.
+    ExtraTokens,
+    /// `FE_TONEARESTFROMZERO`, which bcc refuses.
+    TiesAway,
 }
 
 /// How a diagnostic pragma went wrong, each in its compiler's terms.

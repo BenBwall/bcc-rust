@@ -825,7 +825,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let precision = self.floating_precision(scalar)?;
         let half = scalar.real_type().half_format();
         // Narrowing may round; the binary128 library keeps no flags.
-        crate::float_parsing::raise_exception();
+        crate::float_parsing::raise_rounded_to_nearest();
         let convert = |component: Binary128| match (half, precision) {
             | (Some(format), _) => Some(LongDouble::from_double(f64::from(
                 format.widen(format.round_binary128(component)),
@@ -882,7 +882,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         };
         // The binary128 library keeps no flags: every operation may raise
         // one, so none folds where the environment is accessible.
-        crate::float_parsing::raise_exception();
+        crate::float_parsing::raise_rounded_to_nearest();
         let real = operation(left.real, right.real);
         Some(match (domains, op) {
             | (0, _) => Binary128Value::real(real),
@@ -960,7 +960,17 @@ impl Analyzer<'_, '_, '_> {
         use crate::ir::Type;
         let bits = self.wide.float_bits(integer, ty)?;
         if !integer_exact(integer, ty) {
-            crate::float_parsing::raise_exception();
+            // In a constant rounding mode (`floating_environment.rs`) an
+            // integer of 64 bits rounds to `float` or `double` in it.
+            let direction = crate::float_parsing::soft_rounding();
+            if direction != crate::float_parsing::SoftRounding::ToNearest
+                && matches!(ty, Type::F32 | Type::F64)
+                && let Some(value) = directed_integer(integer, ty, direction)
+            {
+                crate::float_parsing::raise_exception();
+                return Some(value);
+            }
+            crate::float_parsing::raise_rounded_to_nearest();
         }
         let narrow = |bits: u128| u32::try_from(bits).ok();
         Some(match ty {
@@ -984,9 +994,16 @@ impl SemanticTranslationUnit<'_> {
     /// keeps it.
     /// C99: §6.7.8 paragraph 11, p. 126; PDF p. 138; §F.3 paragraph 1,
     /// pp. 445-447; PDF pp. 457-459.
+    ///
+    /// An initializer semantic analysis evaluated in a constant rounding
+    /// mode other than to nearest (`expression`, recorded in
+    /// [`Context::fenv_initializers`]) converts in that mode; a conversion
+    /// to `_Float16` or `__bf16` there that is inexact is refused (`None`).
+    /// C23 (N3220): §7.6.2 paragraph 4, p. 213; PDF p. 226.
     pub(crate) fn stored_float_bits(
         &self,
         context: &Context<'_>,
+        expression: &crate::translation_phases::parsing::syntax::Expression<'_>,
         from: TypeId,
         part: LongDouble,
         ty: crate::ir::Type,
@@ -997,7 +1014,40 @@ impl SemanticTranslationUnit<'_> {
         } else {
             quieted_nan(part, gcc_nans(context))
         };
+        let part = match initializer_rounding(context, expression) {
+            | Some(direction) if !part.is_nan() => directed_part(part, ty, direction)?,
+            | _ => part,
+        };
         crate::float_parsing::bits::constant_bits(&part, ty)
+    }
+
+    /// The bits of the folded integer `value` that the initializer
+    /// `expression` stores in an object of the floating format `ty`
+    /// ([`Self::integer_float_bits`]), rounded in the constant rounding
+    /// mode it was evaluated in, if any: by the binary128 or x87 rounding
+    /// core in that direction; `None` for a `_BitInt` wider than 128 bits,
+    /// which is refused rather than rounded to nearest.
+    /// C23 (N3220): §7.6.2 paragraph 4, p. 213; PDF p. 226.
+    pub(crate) fn stored_integer_float_bits(
+        &self,
+        context: &Context<'_>,
+        expression: &crate::translation_phases::parsing::syntax::Expression<'_>,
+        value: Integer,
+        ty: crate::ir::Type,
+    ) -> Option<u128> {
+        match initializer_rounding(context, expression) {
+            | Some(direction) if ty == crate::ir::Type::F128 && !integer_exact(value, ty) => {
+                let (negative, magnitude) = integer_magnitude(value)?;
+                let _mode = crate::float_parsing::RoundingScope::install(direction);
+                Some(Binary128::from_integer(negative, magnitude).to_bits())
+            },
+            | Some(direction) if !integer_exact(value, ty) =>
+                crate::float_parsing::bits::constant_bits(
+                    &directed_integer(value, ty, direction)?,
+                    ty,
+                ),
+            | _ => self.integer_float_bits(value, ty),
+        }
     }
 
     /// The bits of `part`, a part of a folded binary128 constant, that an
@@ -1005,8 +1055,14 @@ impl SemanticTranslationUnit<'_> {
     /// [`Self::stored_float_bits`] converts a standard one.
     /// C99: §6.7.8 paragraph 11, p. 126; PDF p. 138; §F.3 paragraph 1,
     /// pp. 445-447; PDF pp. 457-459.
+    ///
+    /// The initializer `expression` converts in the constant rounding mode
+    /// it was analysed in, if any ([`Context::fenv_initializers`]): the
+    /// binary128 and x87 rounding cores take the installed direction.
+    /// C23 (N3220): §7.6.2 paragraph 4, p. 213; PDF p. 226.
     pub(crate) fn stored_binary128_bits(
         context: &Context<'_>,
+        expression: &crate::translation_phases::parsing::syntax::Expression<'_>,
         part: Binary128,
         ty: crate::ir::Type,
     ) -> Option<u128> {
@@ -1015,6 +1071,8 @@ impl SemanticTranslationUnit<'_> {
         } else {
             quieted_binary128(part, gcc_nans(context))
         };
+        let _mode = initializer_rounding(context, expression)
+            .map(crate::float_parsing::RoundingScope::install);
         crate::float_parsing::bits::binary128_bits(part, ty)
     }
 }
@@ -1023,7 +1081,85 @@ impl SemanticTranslationUnit<'_> {
 /// C99: §6.3.1.5 paragraph 2, p. 44; PDF p. 56; §6.3.1.6, p. 44; PDF p. 56.
 /// Whether the integer `integer` converts to the floating format `ty`
 /// exactly; see [`crate::float_parsing::bits::integer_is_exact`].
-fn integer_exact(integer: Integer, ty: crate::ir::Type) -> bool {
+/// The direction the static initializer `expression` was evaluated in, if
+/// a `#pragma STDC FENV_ROUND` set one other than to nearest there.
+fn initializer_rounding(
+    context: &Context<'_>,
+    expression: &crate::translation_phases::parsing::syntax::Expression<'_>,
+) -> Option<crate::float_parsing::SoftRounding> {
+    use crate::{
+        float_parsing::SoftRounding,
+        translation_phases::pragma_fenv::RoundingDirection,
+    };
+    Some(
+        match *context
+            .fenv_initializers
+            .get(&std::ptr::from_ref(expression).addr())?
+        {
+            | RoundingDirection::Downward => SoftRounding::Downward,
+            | RoundingDirection::Upward => SoftRounding::Upward,
+            | RoundingDirection::TowardZero => SoftRounding::TowardZero,
+            | RoundingDirection::Dynamic | RoundingDirection::ToNearest => return None,
+        },
+    )
+}
+
+/// The integer `value`, inexact in the format `ty`, rounded to it in
+/// `direction`, through the x87 format; `None` for one wider than 128
+/// bits.
+fn directed_integer(
+    value: Integer,
+    ty: crate::ir::Type,
+    direction: crate::float_parsing::SoftRounding,
+) -> Option<LongDouble> {
+    let (negative, magnitude) = integer_magnitude(value)?;
+    // Rounded to the x87 format in the same direction first: rounding twice
+    // in one direction rounds as once.
+    let wide = {
+        let _mode = crate::float_parsing::RoundingScope::install(direction);
+        X87::from_integer(negative, magnitude)
+    };
+    directed_part(LongDouble::from_x87(wide), ty, direction)
+}
+
+/// The sign and magnitude of a folded integer of at most 128 bits.
+fn integer_magnitude(value: Integer) -> Option<(bool, u128)> {
+    if value.wide.is_some() {
+        return None;
+    }
+    let negative = value.signed && value.value < 0;
+    Some((
+        negative,
+        if negative {
+            value.value.unsigned_abs()
+        } else {
+            value.value.cast_unsigned()
+        },
+    ))
+}
+
+/// `part` rounded to the format `ty` in `direction` by the software
+/// library and the x87 rounding core.
+fn directed_part(
+    part: LongDouble,
+    ty: crate::ir::Type,
+    direction: crate::float_parsing::SoftRounding,
+) -> Option<LongDouble> {
+    use crate::ir::Type;
+    let _scope = crate::float_parsing::RoundingScope::install(direction);
+    match ty {
+        | Type::F32 => Some(part.arithmetic(part, 4, 1)),
+        | Type::F64 => Some(part.arithmetic(part, 4, 2)),
+        | Type::F16 | Type::BF16 => {
+            let format = ty.half_format()?;
+            let bits = format.round_x87(part.to_x87());
+            Some(LongDouble::from_double(f64::from(format.widen(bits))))
+        },
+        | _ => Some(part),
+    }
+}
+
+pub(super) fn integer_exact(integer: Integer, ty: crate::ir::Type) -> bool {
     if integer.wide.is_some() {
         return false;
     }
@@ -1166,7 +1302,7 @@ pub(super) fn round_half(value: LongDouble, format: HalfFormat) -> LongDouble {
         });
     // A conversion that changes the value raises "inexact" (Annex F.3).
     if rounded.compare(value) != 0 {
-        crate::float_parsing::raise_exception();
+        crate::float_parsing::raise_rounded_to_nearest();
     }
     rounded
 }

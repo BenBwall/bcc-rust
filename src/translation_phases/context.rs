@@ -170,10 +170,31 @@ pub(crate) struct Context<'tu> {
     /// ([`Self::fenv_pragmas`]).
     /// C99: §7.6.1 paragraph 2, p. 187; PDF p. 199.
     pub(crate) fenv_access: bool,
-    /// Each `#pragma STDC FENV_ACCESS`, in order, placed by the parser.
+    /// Whether a `#pragma STDC FENV_ROUND` names a constant mode, so that
+    /// lowering brackets operations (`lowering/static_rounding.rs`).
+    pub(crate) fenv_round: bool,
+    /// Whether such a pragma naming a mode other than to nearest has been
+    /// read: from then on a standard floating constant out of its type's
+    /// range to nearest is reported by semantic analysis, which knows the
+    /// mode it is converted in ([`Self::deferred_float_ranges`]).
+    pub(crate) fenv_round_directed: bool,
+    /// The places (source file and offset of their first spelling) of the
+    /// floating constants whose range diagnostic waits for semantic
+    /// analysis.
+    pub(crate) deferred_float_ranges: crate::util::bump::ArenaSet<'tu, (u32, usize)>,
+    /// Each `#pragma STDC FENV_ACCESS` and `FENV_ROUND`, in order, placed
+    /// by the parser.
     pub(crate) fenv_pragmas: ArenaVec<'tu, super::pragma_fenv::FenvPragma>,
     /// The state each compound statement with such a pragma sets.
     pub(crate) fenv_blocks: super::pragma_fenv::FenvBlocks<'tu>,
+    /// The rounding direction a file-scope `#pragma STDC FENV_ROUND` sets
+    /// for each function definition in its scope, by the address of the
+    /// definition's syntax node; semantic analysis records it for lowering.
+    pub(crate) fenv_functions: ArenaMap<'tu, usize, super::pragma_fenv::RoundingDirection>,
+    /// The expressions of static initializers semantic analysis evaluated
+    /// in the scope of such a pragma, by address, with its direction:
+    /// lowering converts their values to the objects' formats in it.
+    pub(crate) fenv_initializers: ArenaMap<'tu, usize, super::pragma_fenv::RoundingDirection>,
     /// The source is already preprocessed (GCC's `-fpreprocessed`): no
     /// macro is replaced, and only line markers, `#pragma`, `#ident` and
     /// `#sccs` take effect; `#define` and `#undef` are read but, with

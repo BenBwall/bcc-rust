@@ -1495,12 +1495,10 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
                 "\t{}\t%st(1), %st",
                 if signaling { "fcomip" } else { "fucomip" }
             ),
-            | MInst::X87ControlWord { store, mem } => writeln!(
-                out,
-                "\t{}\t{}",
-                if store { "fnstcw" } else { "fldcw" },
-                at(Operand::Mem(mem), Width::B16)
-            ),
+            | MInst::X87ControlWord { store, mem } | MInst::Mxcsr { store, mem } => {
+                let (mnemonic, width) = control_register(inst, store);
+                writeln!(out, "\t{mnemonic}\t{}", at(Operand::Mem(mem), width))
+            },
             | MInst::Ret { .. } => match frame.entry {
                 // Control running off a naked body has no epilogue to return
                 // through, and GCC ends it the same way.
@@ -2329,5 +2327,16 @@ impl fmt::Display for Op<'_, '_, '_> {
                 }
             },
         }
+    }
+}
+
+/// The mnemonic and memory width of a store (`store`) or load of the x87
+/// control word or MXCSR.
+const fn control_register(inst: &MInst, store: bool) -> (&'static str, Width) {
+    match (inst, store) {
+        | (MInst::X87ControlWord { .. }, true) => ("fnstcw", Width::B16),
+        | (MInst::X87ControlWord { .. }, false) => ("fldcw", Width::B16),
+        | (_, true) => ("stmxcsr", Width::B32),
+        | (_, false) => ("ldmxcsr", Width::B32),
     }
 }

@@ -271,6 +271,11 @@ pub(crate) enum Construct {
     /// `__builtin_call_with_static_chain` of a call lowering makes another
     /// way: one to a function using `__builtin_va_arg_pack`, or `musttail`.
     StaticChainCall,
+    /// A `musttail` call of a library function a constant rounding mode
+    /// brackets (`static_rounding.rs`): the dynamic mode must come back
+    /// after the call, so the call cannot end the function.
+    /// C23 (N3220): §7.6.2 paragraph 4, p. 213; PDF p. 226.
+    RoundedTailCall,
     /// `__builtin_apply` in the scope of a cleanup under `-fexceptions`,
     /// which no unwind edge would cover.
     UnwindingApply,
@@ -406,6 +411,9 @@ impl Construct {
                 "__builtin_frame_address and __builtin_return_address above level 65535",
             | Self::Builtin => "this builtin",
             | Self::StaticChainCall => "`__builtin_call_with_static_chain` of this call",
+            | Self::RoundedTailCall =>
+                "a `musttail` call of a function computed in the constant rounding mode `#pragma \
+                 STDC FENV_ROUND` names, whose dynamic mode must be restored after the call",
             | Self::UnwindingApply =>
                 "`__builtin_apply` in the scope of a cleanup under -fexceptions",
             | Self::StaticInitializer => "this static initializer",

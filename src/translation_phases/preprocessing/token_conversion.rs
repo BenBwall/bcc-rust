@@ -1695,6 +1695,32 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
                 }
             },
             | Err(ParseFloatError::OutOfRange(kind, error)) => {
+                // After a constant rounding mode other than to nearest,
+                // a standard constant's range depends on the mode it is
+                // converted in, which semantic analysis knows.
+                if self.context.fenv_round_directed
+                    && matches!(
+                        kind,
+                        FloatTokenType::Float(_)
+                            | FloatTokenType::Double(_)
+                            | FloatTokenType::LongDouble(_)
+                            | FloatTokenType::ImaginaryFloat(_)
+                            | FloatTokenType::ImaginaryDouble(_)
+                            | FloatTokenType::ImaginaryLongDouble(_)
+                    )
+                    && let Some(place) = self
+                        .context
+                        .get_source_vectors(token.source_vectors)
+                        .first()
+                        .map(|vector| (vector.source_file_index, vector.range().start))
+                {
+                    _ = self.context.deferred_float_ranges.insert(place);
+                    return Token {
+                        kind:           TokenType::Float(kind),
+                        source_vectors: token.source_vectors,
+                        contents:       token.contents,
+                    };
+                }
                 self.context.preprocessor_error(PreprocessorError {
                     error_type:     PreprocessorErrorType::FloatConstantOutOfRange {
                         type_name: kind.type_name(),

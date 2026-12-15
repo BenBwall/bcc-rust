@@ -894,6 +894,10 @@ impl Verifier<'_, '_, '_, '_> {
                     checker.require(ty == Type::I1, ty);
                     checker.operand(0, arg, Type::I1);
                 },
+                | Opcode::SetRounding | Opcode::RestoreRounding => {
+                    checker.require(ty == Type::I32, ty);
+                    checker.operand(0, arg, Type::I32);
+                },
                 | _ if opcode.is_conversion() => {
                     if let Some(from) = checker.value_type(arg)
                         && !conversion_is_legal(opcode, from, ty)
@@ -943,7 +947,8 @@ impl Verifier<'_, '_, '_, '_> {
             | InstData::Nullary { ty, .. } => checker.require(
                 matches!(opcode, Opcode::Trap | Opcode::DebugTrap)
                     || (opcode == Opcode::ReadTimestamp && ty == Type::I64)
-                    || (opcode == Opcode::GetRounding && ty == Type::I32)
+                    || (matches!(opcode, Opcode::GetRounding | Opcode::SaveRounding)
+                        && ty == Type::I32)
                     || (matches!(
                         opcode,
                         Opcode::StackSave

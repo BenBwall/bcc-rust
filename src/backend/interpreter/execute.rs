@@ -76,8 +76,10 @@ impl Machine<'_, '_, '_> {
                         return Ok(None);
                     },
                     | _ if opcode.is_int_binary() => int_binary(opcode, ty, flags, a, b)?,
-                    | _ => super::floating_environment::check_type(ty)
-                        .map(|()| float_binary(opcode, ty, a, b))?,
+                    | _ => {
+                        let _mode = super::floating_environment::type_rounding(ty);
+                        float_binary(opcode, ty, a, b)
+                    },
                 }
             },
             | InstData::Atomic {
@@ -230,6 +232,15 @@ impl Machine<'_, '_, '_> {
                         self.release_dynamic(position);
                         return Ok(None);
                     },
+                    // A constant rounding mode's bracket
+                    // (`lowering/static_rounding.rs`).
+                    | Opcode::SetRounding | Opcode::RestoreRounding => {
+                        let RuntimeValue::Int(mode) = value else {
+                            return Err(UbKind::PoisonInHostCall.into());
+                        };
+                        super::floating_environment::set_flt_rounds(mode)?;
+                        return Ok(None);
+                    },
                     | Opcode::SjljSetjmp => {
                         self.save_builtin_environment(value)?;
                         RuntimeValue::int(ty, 0)
@@ -271,12 +282,12 @@ impl Machine<'_, '_, '_> {
                             RuntimeValue::Ptr(self.memory.pointer_from_address(truncate_u64(bits))),
                         | _ => RuntimeValue::Poison,
                     },
-                    | _ => super::floating_environment::check_conversion(
-                        opcode,
-                        body.value_type(arg),
-                        ty,
-                    )
-                    .map(|()| convert(opcode, body.value_type(arg), ty, value))?,
+                    | _ => {
+                        let from = body.value_type(arg);
+                        let _mode =
+                            super::floating_environment::conversion_rounding(opcode, from, ty);
+                        convert(opcode, from, ty, value)
+                    },
                 }
             },
             | InstData::IntCompare {
@@ -297,7 +308,7 @@ impl Machine<'_, '_, '_> {
                 ty,
                 [self.value(a), self.value(b)],
                 |a, b| float_compare(cond, ty, a, b),
-            )?,
+            ),
             | InstData::Select {
                 args: [cond, a, b], ..
             } => match self.value(cond) {
@@ -368,8 +379,10 @@ impl Machine<'_, '_, '_> {
             // A counter that increases with every read, as the time-stamp
             // counter does; its values say nothing about real time.
             // The program's rounding mode, as `FLT_ROUNDS` gives it.
+            // The interpreter keeps one mode, which `save_rounding` saves
+            // as `FLT_ROUNDS` numbers it.
             | InstData::Nullary {
-                opcode: Opcode::GetRounding,
+                opcode: Opcode::GetRounding | Opcode::SaveRounding,
                 ..
             } => RuntimeValue::int(
                 Type::I32,

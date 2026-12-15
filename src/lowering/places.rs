@@ -652,8 +652,20 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
 // Instructions
 
 impl FunctionLowerer<'_, '_, '_, '_, '_> {
-    /// Appends an instruction with a result of type `ty`.
-    pub(super) fn inst(&mut self, mut inst: InstData, ty: Type) -> Value {
+    /// Appends an instruction with a result of type `ty`; one that rounds
+    /// in the scope of a constant rounding mode runs in it
+    /// (`static_rounding.rs`).
+    pub(super) fn inst(&mut self, inst: InstData, ty: Type) -> Value {
+        if let Some(mode) = self.constant_mode_of(&inst) {
+            let saved = self.install_rounding(mode);
+            let value = self.plain_inst(inst, ty);
+            self.restore_rounding(saved);
+            return value;
+        }
+        self.plain_inst(inst, ty)
+    }
+
+    fn plain_inst(&mut self, mut inst: InstData, ty: Type) -> Value {
         self.align_memory(&mut inst);
         let alignment = self.instruction_alignment(inst);
         let value = self

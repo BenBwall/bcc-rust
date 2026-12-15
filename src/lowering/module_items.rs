@@ -2597,10 +2597,15 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
             // (§6.7.8p11), which quiets a signaling NaN.
             let stored = |part| {
                 self.sema
-                    .stored_float_bits(self.context, info.ty, part, component)
+                    .stored_float_bits(self.context, info.expression, info.ty, part, component)
             };
             let binary128 = |part| {
-                SemanticTranslationUnit::stored_binary128_bits(self.context, part, component)
+                SemanticTranslationUnit::stored_binary128_bits(
+                    self.context,
+                    info.expression,
+                    part,
+                    component,
+                )
             };
             let real = match (info.floating(), integer) {
                 // A decimal value converts to the real part with one
@@ -2611,7 +2616,12 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
                     ),
                 | _ if let Some(value) = info.binary128() => binary128(value.real),
                 | (Some(value), _) => stored(value.real),
-                | (_, Some(value)) => self.sema.integer_float_bits(value, component),
+                | (_, Some(value)) => self.sema.stored_integer_float_bits(
+                    self.context,
+                    info.expression,
+                    value,
+                    component,
+                ),
                 | _ => None,
             }
             .ok_or_else(unsupported)?;
@@ -2660,11 +2670,22 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
                 | _ if let Some(value) = info.decimal() =>
                     crate::translation_phases::semantic_analysis::decimal_float_bits(value, float),
                 | _ if let Some(folded) = info.binary128() =>
-                    SemanticTranslationUnit::stored_binary128_bits(context, folded.real, float),
-                | (Some(folded), _) =>
+                    SemanticTranslationUnit::stored_binary128_bits(
+                        context,
+                        info.expression,
+                        folded.real,
+                        float,
+                    ),
+                | (Some(folded), _) => self.sema.stored_float_bits(
+                    context,
+                    info.expression,
+                    info.ty,
+                    folded.real,
+                    float,
+                ),
+                | (None, Some(value)) =>
                     self.sema
-                        .stored_float_bits(context, info.ty, folded.real, float),
-                | (None, Some(value)) => self.sema.integer_float_bits(value, float),
+                        .stored_integer_float_bits(context, info.expression, value, float),
                 | (None, None) => None,
             }
             .ok_or_else(unsupported)?;

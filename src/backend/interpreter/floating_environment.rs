@@ -88,6 +88,10 @@ use super::{
     value::RuntimeValue,
 };
 use crate::{
+    float_parsing::{
+        RoundingScope,
+        SoftRounding,
+    },
     ir::{
         Module,
         Opcode,
@@ -166,6 +170,16 @@ const fn supported() -> bool {
     cfg!(all(target_arch = "x86_64", feature = "native"))
 }
 
+/// Whether this host keeps a program's environment at all; elsewhere the
+/// `<fenv.h>` functions and constant rounding modes stop the program by
+/// name, saying so, and every operation runs to nearest without flags,
+/// whatever the host's own registers hold (the compiler installs the
+/// default environment, `util/host_floating.rs`, on x86-64, the only
+/// host with registers it could inherit).
+pub(crate) const fn host_keeps_environment() -> bool {
+    supported()
+}
+
 /// Whether `module`'s program can see its floating environment.
 fn observes(module: &Module<'_>) -> bool {
     module.floating_environment_access()
@@ -218,6 +232,31 @@ pub(crate) fn flt_rounds() -> u8 {
     }
 }
 
+/// Installs the rounding mode `mode`, numbered as [`flt_rounds`] numbers
+/// it, as `set_rounding` does (a constant rounding mode's bracket,
+/// `lowering/static_rounding.rs`). Where the environment is not kept (a
+/// host other than x86-64, such as the explorer's WebAssembly build) only
+/// to nearest can be installed; another mode stops the program by name.
+/// C23 (N3220): §7.6.2 paragraph 4, p. 213; PDF p. 226.
+pub(crate) fn set_flt_rounds(mode: u128) -> Result<(), Fault> {
+    let rounding = match mode {
+        | 0 => 3,
+        | 1 => 0,
+        | 2 => 2,
+        | 3 => 1,
+        | _ => return Err(Fault::Unsupported(Unsupported::ConstantRounding)),
+    };
+    match STATE.get() {
+        | Some(mut state) => {
+            state.rounding = rounding;
+            STATE.set(Some(state));
+            Ok(())
+        },
+        | None if rounding == 0 => Ok(()),
+        | None => Err(Fault::Unsupported(Unsupported::ConstantRounding)),
+    }
+}
+
 /// Raises "invalid" for `value` if it is a signaling NaN, as glibc's
 /// `printf` does when it tests the value it formats.
 pub(crate) fn raise_for_signaling(value: RuntimeValue) {
@@ -252,41 +291,60 @@ pub(crate) fn unmodelled(operation: &'static str) -> Result<(), Fault> {
     }
 }
 
-/// Refuses an operation on values of `ty` where the interpreter's model of
-/// the type rounds to nearest only: `__float128`, `_Float16` and `__bf16`.
-pub(crate) fn check_type(ty: Type) -> Result<(), Fault> {
+/// The program's mode for an operation on values of `ty` that the
+/// interpreter computes in software (`__float128`, `_Float16` and
+/// `__bf16`, whose binary128 and x87 rounding cores take the direction
+/// the software floating library installs): installed until the value is
+/// dropped, where the mode is not to nearest. The operation's flags are
+/// not modelled, which reading them afterwards refuses ([`unmodelled`]).
+/// libgcc's soft-float routines, which compiled code calls, read the mode
+/// from MXCSR (`FP_INIT_ROUNDMODE` in `config/i386/sfp-machine.h`).
+/// C99: §7.6.3, pp. 193-194; PDF pp. 205-206.
+pub(crate) fn type_rounding(ty: Type) -> Option<RoundingScope> {
     match ty {
-        | Type::F128 => unmodelled("__float128 arithmetic"),
-        | Type::F16 | Type::BF16 => unmodelled("_Float16 and __bf16 conversions"),
-        | _ => Ok(()),
+        | Type::F128 => modelled("__float128 arithmetic"),
+        | Type::F16 | Type::BF16 => modelled("_Float16 and __bf16 conversions"),
+        | _ => None,
     }
 }
 
-/// Refuses a conversion from `from` to `to` that rounds in a model that
-/// rounds to nearest only: to `_Float16` or `__bf16`, and to or from
-/// `__float128` but for a widening, which is exact. Its flags are not
-/// modelled either.
-pub(crate) fn check_conversion(opcode: Opcode, from: Type, to: Type) -> Result<(), Fault> {
+/// [`type_rounding`] for a conversion from `from` to `to` that involves
+/// `__float128`, `_Float16` or `__bf16`, in either direction.
+pub(crate) fn conversion_rounding(opcode: Opcode, from: Type, to: Type) -> Option<RoundingScope> {
     if !from.is_float() && !to.is_float() || opcode == Opcode::Bitcast {
-        return Ok(());
+        return None;
     }
-    let exact = matches!(opcode, Opcode::Fpext | Opcode::Fptosi | Opcode::Fptoui);
     if to == Type::F128 || from == Type::F128 {
-        return unmodelled(if exact {
-            "a __float128 conversion"
-        } else {
-            "a __float128 conversion that rounds"
-        })
-        .or_else(|fault| if exact { Ok(()) } else { Err(fault) });
+        return modelled("a __float128 conversion");
     }
     if [from, to]
         .iter()
         .any(|ty| matches!(ty, Type::F16 | Type::BF16))
     {
-        return unmodelled("a _Float16 or __bf16 conversion")
-            .or_else(|fault| if exact { Ok(()) } else { Err(fault) });
+        return modelled("a _Float16 or __bf16 conversion");
     }
-    Ok(())
+    None
+}
+
+/// Notes that `operation` ran, whose flags the interpreter does not model,
+/// and installs the program's mode for the software model that computes it
+/// in, unless that is to nearest.
+pub(crate) fn modelled(operation: &'static str) -> Option<RoundingScope> {
+    let mut state = STATE.get()?;
+    state.unknown = Some(operation);
+    STATE.set(Some(state));
+    Some(RoundingScope::install(match state.rounding {
+        | 0 => return None,
+        | 1 => SoftRounding::Downward,
+        | 2 => SoftRounding::Upward,
+        | _ => SoftRounding::TowardZero,
+    }))
+}
+
+/// The x86 rounding control of the kept environment's mode, 0 to nearest
+/// where none is kept.
+pub(crate) fn rounding_control() -> u8 {
+    STATE.get().map_or(0, |state| state.rounding)
 }
 
 /// Runs `call`, a call of the host's C library, in the program's
@@ -337,12 +395,13 @@ pub(crate) fn compare(
     ty: Type,
     [a, b]: [RuntimeValue; 2],
     result: impl FnOnce(RuntimeValue, RuntimeValue) -> RuntimeValue,
-) -> Result<RuntimeValue, Fault> {
-    check_type(ty)?;
+) -> RuntimeValue {
+    // A comparison rounds nothing; only its flags go unmodelled.
+    drop(type_rounding(ty));
     if STATE.get().is_some() {
         compare_flags(signaling, a, b);
     }
-    Ok(result(a, b))
+    result(a, b)
 }
 
 /// The flags of a comparison of `a` with `b`; see [`compare`].
@@ -459,3 +518,6 @@ fn remainder_flags(a: RuntimeValue, b: RuntimeValue) -> u8 {
         | _ => 0,
     }
 }
+
+#[cfg(test)]
+mod tests;

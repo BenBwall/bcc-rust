@@ -190,6 +190,7 @@ impl<'a> MFunction<'a> {
                                 | MInst::X87Pop
                                 | MInst::X87Compare { .. }
                                 | MInst::X87ControlWord { .. }
+                                | MInst::Mxcsr { .. }
                         )
                 })
     }
@@ -1630,6 +1631,12 @@ pub(crate) enum MInst {
         store: bool,
         mem:   Mem,
     },
+    /// `stmxcsr` (`store`) or `ldmxcsr` of SSE's control and status
+    /// register (`set_rounding`).
+    Mxcsr {
+        store: bool,
+        mem:   Mem,
+    },
     /// Returns, after the epilogue; reads the result registers.
     Ret {
         uses: PRegSet,
@@ -1842,7 +1849,8 @@ impl MInst {
             },
             | Self::X87Load { mem, .. }
             | Self::X87Store { mem, .. }
-            | Self::X87ControlWord { mem, .. } => memory(mem, &mut visit),
+            | Self::X87ControlWord { mem, .. }
+            | Self::Mxcsr { mem, .. } => memory(mem, &mut visit),
             | Self::Ret { uses } =>
                 for register in uses.iter() {
                     phys(register, Role::Use, &mut visit);
@@ -1978,7 +1986,8 @@ impl MInst {
             | Self::VectorMove { mem, .. }
             | Self::X87Load { mem, .. }
             | Self::X87Store { mem, .. }
-            | Self::X87ControlWord { mem, .. } => Some(mem),
+            | Self::X87ControlWord { mem, .. }
+            | Self::Mxcsr { mem, .. } => Some(mem),
             | _ => None,
         }
     }

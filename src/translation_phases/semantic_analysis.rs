@@ -303,12 +303,24 @@ pub(crate) fn analyze<'tu>(
         analyzer.functions.emission.root_end =
             unit.root_ends().get(index).copied().unwrap_or(usize::MAX);
         analyzer.fenv_access = analyzer.file_fenv_access(analyzer.functions.emission.root_end);
+        let round = analyzer.file_fenv_round(analyzer.functions.emission.root_end);
+        analyzer.set_static_rounding(round);
+        if let Some(direction) = round
+            && let ExternalDeclaration::FunctionDefinition(definition)
+            | ExternalDeclaration::RecoveredFunctionDefinition(definition) = root
+        {
+            _ = analyzer
+                .context
+                .fenv_functions
+                .insert(std::ptr::from_ref(definition).addr(), direction);
+        }
         analyzer.work.push(Work::Root(root));
         while let Some(work) = analyzer.work.pop() {
             analyzer.step(work);
         }
     }
     analyzer.assert_balanced();
+    analyzer.set_static_rounding(None);
     analyzer.finish_translation_unit();
     analyzer.check_late_register_clobbers();
     let mut symbols = analyzer.finish_attributes();
@@ -794,6 +806,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 },
             | Work::LeaveRuntimeNans(previous) => self.runtime_floor = previous,
             | Work::RestoreFenvAccess(previous) => self.fenv_access = previous,
+            | Work::RestoreFenvRound(previous) => self.set_static_rounding(previous),
             | Work::ArrayBoundTyping(typing) => self.array_bound_typing = typing,
             | Work::DropCompletedChecks(completion) => self.drop_completed_checks(completion),
             | Work::LeaveExtension => self.extension_declarations -= 1,
@@ -2171,6 +2184,9 @@ enum Work<'tu, 's> {
     /// Leaves a compound statement that set the floating environment's
     /// access, restoring the enclosing state ([`Analyzer::fenv_access`]).
     RestoreFenvAccess(bool),
+    /// Leaves a compound statement that set a constant rounding mode,
+    /// restoring the enclosing one ([`Analyzer::static_rounding`]).
+    RestoreFenvRound(Option<crate::translation_phases::pragma_fenv::RoundingDirection>),
     /// Leaves a declaration or function definition marked `__extension__`.
     LeaveExtension,
     /// Enters a context requiring a constant.
@@ -2464,6 +2480,13 @@ struct Analyzer<'a, 'tu, 's> {
     /// Whether `#pragma STDC FENV_ACCESS ON` is in effect where analysis
     /// stands, or `-frounding-math` was given ([`Self::dynamic_floating`]).
     fenv_access:              bool,
+    /// The direction `#pragma STDC FENV_ROUND` sets where analysis stands,
+    /// if one does ([`Self::directed_rounding`]).
+    static_rounding:          Option<crate::translation_phases::pragma_fenv::RoundingDirection>,
+    /// The software floating library's rounding direction while
+    /// [`Self::static_rounding`] names a constant mode other than to
+    /// nearest, so that constants fold in it.
+    soft_rounding:            Option<crate::float_parsing::RoundingScope>,
     /// Whether the expression being typed is (in) an array bound, which a
     /// function evaluates at execution time where the environment is
     /// accessible ([`Self::dynamic_floating`]).

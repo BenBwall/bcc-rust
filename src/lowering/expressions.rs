@@ -3016,6 +3016,23 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             | None => None,
         };
         self.save_receiver(source)?;
+        let rounding = match (direct, info.expression.kind) {
+            | (
+                Some(binding),
+                ExpressionType::Call {
+                    function_expression,
+                    ..
+                },
+            ) => self.constant_mode_of_call(binding, function_expression),
+            | _ => None,
+        };
+        if rounding.is_some() && musttail {
+            return Err(LoweringError::unsupported(
+                Construct::RoundedTailCall,
+                source,
+            ));
+        }
+        let saved_rounding = rounding.map(|mode| self.install_rounding(mode));
         let value = match (direct, callee_value) {
             | (direct, callee_value) if let Some(chain) = explicit_chain => {
                 let address = match (direct, callee_value) {
@@ -3090,6 +3107,9 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 .push(Op::CallIndirect(sig, pointer, args), result),
             | (None, None) => unreachable!("an indirect callee was popped"),
         };
+        if let Some(saved) = saved_rounding {
+            self.restore_rounding(saved);
+        }
         if musttail {
             self.musttail = Some((self.draft.current(), self.draft.current_len() - 1, value));
         }

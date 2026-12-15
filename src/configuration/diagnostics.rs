@@ -199,6 +199,7 @@ impl CompilerConfiguration {
         // Clang's `-Wpragmas` holds `-Wunknown-pragmas`; GCC's stands alone.
         if group == DiagnosticGroup::Pragmas && clang {
             self.warning_options[DiagnosticGroup::UnknownPragmas as usize].apply(option, clang);
+            self.warning_options[DiagnosticGroup::IgnoredPragmas as usize].apply(option, clang);
         }
         let children: &[DiagnosticGroup] = match group {
             | DiagnosticGroup::PointerToIntCast => &[
@@ -1344,6 +1345,9 @@ diagnostic_groups! {
     /// The members of `-Wunknown-pragmas` that report by default: an
     /// unknown `STDC` pragma, and Clang's malformed diagnostic pragmas.
     UnknownStdcPragma => Some("unknown-pragmas"), Warning, false;
+    /// Clang: a pragma it knows, malformed, which it ignores
+    /// (`#pragma STDC FENV_ROUND 3`); part of its `-Wpragmas`.
+    IgnoredPragmas => Some("ignored-pragmas"), Warning, false;
     /// GCC: a pragma it knows, used wrongly. In Clang the parent of
     /// `-Wunknown-pragmas`.
     Pragmas => Some("pragmas"), Warning, false;

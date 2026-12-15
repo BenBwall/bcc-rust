@@ -156,7 +156,14 @@ impl TranslationError<'_> {
                 | P::IllegalCharacterEncoding {
                     prefixed: false, ..
                 } => Some(G::InvalidSourceEncoding),
-                | P::UnknownPragmaSTDCArgument(_) => Some(G::UnknownStdcPragma),
+                | P::UnknownPragmaSTDCArgument(_)
+                | P::FenvRound(super::preprocessing::FenvRoundProblem::NotSupported) =>
+                    Some(G::UnknownStdcPragma),
+                | P::FenvRound(
+                    super::preprocessing::FenvRoundProblem::ExpectedIdentifier
+                    | super::preprocessing::FenvRoundProblem::InvalidMode
+                    | super::preprocessing::FenvRoundProblem::ExtraTokens,
+                ) => Some(G::IgnoredPragmas),
                 | P::ForcedSignedPromotion { .. } | P::ForcedUnsignedPromotion { .. } =>
                     Some(G::ConstantPromotion),
                 | _ => None,
