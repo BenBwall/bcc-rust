@@ -6387,3 +6387,48 @@ levels it is refused by name, and under Clang's identity it is ignored, as
 Clang's driver ignores it (`clang-ignored.list`; Clang 23.1.5 accepts it
 silently and passes nothing on). GNU extension: GCC manual, "Code Gen
 Options", `-fnon-call-exceptions`.
+
+**Verification** (2026-12-15, dev-profile binary). `gcc.dg`'s seven
+cleanup tests, through `run_gcc_dg_execute.py` under both identities:
+`cleanup-5.c`, `cleanup-12.c` and `cleanup-13.c` pass on A0, A1 (`--opt=bcc
+--llvm-opt=O2 --llvm-codegen-only`), B0, B1 and in the interpreter with and
+without `--opt=bcc`; `cleanup-8.c` to `cleanup-11.c`, now with
+`-fnon-call-exceptions` applied, pass on A0, A1, B0 and B1, and the
+interpreter stops at their null-pointer store (it models no signals). With
+LLVM's IR optimizer on, GCC's identity refuses the option by name and
+Clang's ignores it, and `cleanup-8.c` then aborts as it does built by Clang
+23.1.5 at `-O2`. `scripts/unwind_differential.py` generated 2,200 programs
+(seeds 1-2,200) with the new shapes; GCC 13.3 and Clang 23.1.5 at `-O0` and
+`-O2` printed the same for all, and so did the eight native arms (B0, B1,
+each as direct objects, B1 with `-fstack-protector-all`, with `-fPIC` and
+under GCC's identity, B0 with `-fno-pie`) on every seed, and the eight LLVM
+and interpreter arms on seeds 1-400. `tests/integration/c_exceptions.rs`
+runs the forced unwinding on thirteen compiled arms (eight native) and
+in the interpreter, glibc's thread cleanup handlers
+under `pthread_exit` and `pthread_cancel` on the native arm, and a C++
+`throw` from a `g++` unit through native C frames to its `catch`, each C
+frame's cleanup running on the way.
+
+The direct objects' `.eh_frame`, `.gcc_except_table`,
+`.data.DW.ref.__gcc_personality_v0` and `.text`, and their relocations,
+equal those the pinned clang assembles from the same listing (with `-g`,
+`.debug_line` and `.debug_info` too); `llvm-dwarfdump --eh-frame` and
+`llvm-readobj --unwind` decode the `zPLR` CIE, and GNU `ld` and `ld.lld`
+link the objects as PIE, non-PIE and static executables, with and without
+`--gc-sections`, which keep `.gcc_except_table` and run. Without
+`-fexceptions`, the native listings and direct objects of every program
+fixture, with and without `--opt=bcc` under both identities, are
+byte-identical to `main`'s (1,416 outputs), and with `-fexceptions` a unit
+without a cleanup gives the same bytes as without (1,384). The torture
+`execute` survey on B0 and B1 under both identities gives each test the
+outcome it has with `main`, except `20101011-1.c`, whose
+`-fnon-call-exceptions` the runner now applies: `main` refuses it, and it
+passes here. `gcc_identity_differential.py` (1,000 seeds of each shape)
+finds only GCC 14's own two `-O2` disagreements that `main` shows, and
+`tail_call_differential.py` (seeds 1-60 `--deep`, 1,000-1,299 and 200 of
+`struct-result`) finds nothing.
+
+Itanium C++ ABI, "Exception Handling", level I and the LSDA layout of
+`__gcc_personality_v0` (GCC's `libgcc/unwind-c.c`); LSB 5.0 §10.6.1,
+"Call Frame Information"; GNU extension: GCC manual, "Code Gen Options",
+`-fexceptions` and `-fnon-call-exceptions`.
