@@ -183,6 +183,9 @@ pub(crate) enum Construct {
     /// not implement: x87, MMX and register pairs, `__int128`, aggregates in
     /// registers, or an immediate address with an offset.
     InlineAssemblyOperand,
+    /// An object aligned to more than 2^31 bytes, as a GNU vector of 8 GiB
+    /// or more is, which the IR's alignment cannot hold.
+    ExcessiveAlignment,
     /// A conversion between a `_BitInt` wider than 128 bits and a decimal
     /// floating type, which GCC computes with libgcc's `__bid_*bitint*`
     /// routines and bcc has no lowering for.
@@ -378,6 +381,7 @@ impl Construct {
             | Self::InlineAssembly => "MSVC inline assembly",
             | Self::InlineAssemblyOperand =>
                 "inline assembly operands of this register class or type",
+            | Self::ExcessiveAlignment => "an object aligned to more than 2^31 bytes",
             | Self::WideBitIntDecimal =>
                 "a conversion between a _BitInt wider than 128 bits and a decimal floating type",
             | Self::FloatingWithoutSse => "floating-point values under -mgeneral-regs-only",

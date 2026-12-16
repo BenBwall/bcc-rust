@@ -298,12 +298,18 @@ pub(super) fn variable_alignment(
 /// The language producer includes variable arrays and declaration overrides.
 /// C11: §6.7.5p6, p. 127; PDF p. 145.
 pub(super) fn storage_alignment(types: &Types<'_>, ty: TypeId) -> Result<Align, LoweringErrorKind> {
-    types
+    let bytes = types
         .storage_alignment(ty)
-        .and_then(Align::from_bytes)
         .ok_or(LoweringErrorKind::MissingFact(
             "an object has no storage alignment",
-        ))
+        ))?;
+    // A vector is aligned to its size, which may pass what the IR (and
+    // `LLVMSetAlignment`, a `u32`) can say: `vector_size (1LL << 33)`.
+    Align::from_bytes(bytes).ok_or(if bytes.is_power_of_two() {
+        LoweringErrorKind::Unsupported(Construct::ExcessiveAlignment)
+    } else {
+        LoweringErrorKind::MissingFact("an object has no storage alignment")
+    })
 }
 
 /// A subobject at a byte offset has the common divisor of the base guarantee

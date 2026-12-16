@@ -414,3 +414,14 @@ fn wide_bit_int_decimal_conversions_are_refused_by_name() {
         );
     }
 }
+
+/// A GNU vector of 8 GiB is aligned to its size, past the 2^31 bytes the
+/// IR's alignment holds: refused by name rather than as a missing fact.
+#[test]
+fn vectors_aligned_past_the_ir_are_refused_by_name() {
+    let message = refusal("typedef __attribute__((vector_size(1LL << 33))) int v;\nv g;");
+    assert_eq!(
+        message,
+        "not yet supported by lowering: an object aligned to more than 2^31 bytes"
+    );
+}
