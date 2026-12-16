@@ -529,7 +529,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 | _ => Err(SemanticErrorKind::BitIntWidthTooLarge),
             }
         } else {
-            let pattern = value.value.cast_unsigned() & (u128::MAX >> (128 - value.bits));
+            // The width's own type may be wider than 128 bits
+            // (`_BitInt((_BitInt(1000))1)`), whose value fits in 128 then.
+            let mask = u128::MAX
+                .checked_shr(128_u32.saturating_sub(value.bits))
+                .unwrap_or(0);
+            let pattern = value.value.cast_unsigned() & mask;
             #[expect(
                 clippy::cast_possible_truncation,
                 reason = "Clang reads the low 64 bits of a wider width."
