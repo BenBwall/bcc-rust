@@ -203,7 +203,9 @@ pub(crate) use parser::{
     parse_module,
 };
 pub(crate) use split_stack::{
+    LARGE_FRAME,
     SplitStackRefusal,
+    ifunc_resolvers,
     split_stack,
 };
 pub(crate) use types::Type;

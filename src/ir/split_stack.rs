@@ -15,9 +15,16 @@
 
 use super::{
     Body,
+    Entity,
     EntryConvention,
     Function,
+    Module,
     Opcode,
+    Symbol,
+};
+use crate::util::bump::{
+    ArenaVec,
+    Bump,
 };
 
 /// Whether `function`, defined by `body`, checks the stack limit under
@@ -60,6 +67,25 @@ pub(crate) fn split_stack(
     Ok(true)
 }
 
+/// Which functions of `module`, by `FuncId` index, resolve a GNU indirect
+/// function (`ifunc`), which the back ends give no stack-limit check, as
+/// if they had `no_split_stack`: in a static executable glibc runs the
+/// resolvers of its `IRELATIVE` relocations before it sets up the thread
+/// pointer, so the check's read of `%fs:0x70` would fault (GCC 13 writes
+/// the check there anyway). A resolver runs once on the stack it is called
+/// on, as code without split stacks does.
+/// GNU extension: GCC manual, "Common Function Attributes", ifunc.
+pub(crate) fn ifunc_resolvers<'a>(module: &Module<'_>, arena: &'a Bump) -> ArenaVec<'a, bool> {
+    let mut resolvers = ArenaVec::new_in(arena);
+    resolvers.resize(module.functions().count(), false);
+    for (_, function) in module.functions() {
+        if let Some(Symbol::Function(resolver)) = function.attributes.ifunc {
+            resolvers[resolver.index()] = true;
+        }
+    }
+    resolvers
+}
+
 /// Why a function cannot run on split stacks.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum SplitStackRefusal {
@@ -81,7 +107,20 @@ pub(crate) enum SplitStackRefusal {
     /// end, which hands out `__morestack_allocate_stack_space`'s block,
     /// aligned to 16 bytes, unrounded.
     AlignedAllocation(u64),
+    /// A frame whose stack objects take this many bytes, at least
+    /// [`LARGE_FRAME`], on the LLVM back end: LLVM 23 compares the stack
+    /// pointer less the frame through a 32-bit displacement, which wraps
+    /// for a frame of 2 GiB or more, so the check would never call
+    /// `__morestack` (GCC uses `movabsq` there). The native back end
+    /// refuses any frame that large.
+    LargeFrame(u64),
 }
+
+/// The bytes of stack objects from which the LLVM back end refuses a
+/// split-stack function: half the 2 GiB its check can reach, leaving LLVM's
+/// spills, saves and outgoing arguments, which bcc does not know before
+/// LLVM lays out the frame, a margin.
+pub(crate) const LARGE_FRAME: u64 = 1 << 30;
 
 impl core::fmt::Display for SplitStackRefusal {
     /// What the refused function is, for a diagnostic.
@@ -104,6 +143,11 @@ impl core::fmt::Display for SplitStackRefusal {
             | Self::NestedVariadic => f.write_str(
                 "a nested function that reads variable arguments, whose static chain and %al \
                  would both need %rax across __morestack",
+            ),
+            | Self::LargeFrame(bytes) => write!(
+                f,
+                "a frame with {bytes} bytes of stack objects, 1 GiB or more, whose stack-limit \
+                 check LLVM writes with a 32-bit displacement that may wrap"
             ),
             | Self::AlignedAllocation(align) => write!(
                 f,

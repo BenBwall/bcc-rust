@@ -54,6 +54,7 @@ pub(super) fn declare<'id, 'a, 'm>(
     arena: &'a Bump,
 ) -> Result<(ArenaVec<'a, Val<'id>>, ArenaVec<'a, Val<'id>>), EmitError<'m>> {
     let mut functions = ArenaVec::new_in(arena);
+    let resolvers = crate::ir::ifunc_resolvers(module, arena);
     for (id, function) in module.functions() {
         let signature = module.signature(function.signature);
         let ty = function::signature_type(api, signature, arena);
@@ -120,6 +121,7 @@ pub(super) fn declare<'id, 'a, 'm>(
             api.hardening(value, guarded, function.no_sanitize, function.no_instrument);
             if let Some(body) = &function.body
                 && api.split_stack()
+                && !resolvers[id.index()]
             {
                 // Only glibc keeps the stack limit the check reads; the
                 // command line refuses the option for the other targets.
@@ -419,9 +421,12 @@ fn null_pointer_validity<'id>(api: &Session<'id>, function: Val<'id>, module: &M
 /// `__morestack`, and LLVM marks the object with `.note.GNU-split-stack`
 /// (and `.note.GNU-no-split-stack` if a definition lacks the check). A
 /// function no back end can give split stacks is refused
-/// ([`crate::ir::split_stack`]), and so are two LLVM 23 cannot: a variadic
-/// one, whose prologue it reports as a fatal error, and one with a dynamic
-/// allocation aligned above 16 bytes, which it places at the unrounded
+/// ([`crate::ir::split_stack`]), and so are three LLVM 23 cannot: a
+/// variadic one, whose prologue it reports as a fatal error, one whose
+/// stack objects take 1 GiB or more, whose check's 32-bit displacement
+/// would wrap once LLVM adds its own spills (`LARGE_FRAME`), and one with
+/// a dynamic allocation aligned above 16 bytes, which it places at the
+/// unrounded
 /// address `__morestack_allocate_stack_space` returns when the segment is
 /// full (`X86TargetLowering::LowerDYNAMIC_STACKALLOC`).
 /// GNU extension: GCC manual, "Code Gen Options", `-fsplit-stack`.
@@ -440,9 +445,14 @@ fn split_stack<'m>(
                 | _ => None,
             })
     };
+    // The stack objects bcc knows of, each at its alignment.
+    let objects = body.stack_slots().fold(0_u64, |end, (_, slot)| {
+        end.next_multiple_of(slot.align.bytes()) + u64::from(slot.size)
+    });
     let refusal = match crate::ir::split_stack(function, body) {
         | Ok(false) => return Ok(false),
         | Ok(true) if variadic => SplitStackRefusal::Variadic,
+        | Ok(true) if objects >= crate::ir::LARGE_FRAME => SplitStackRefusal::LargeFrame(objects),
         | Ok(true) => match aligned() {
             | Some(align) => SplitStackRefusal::AlignedAllocation(align),
             | None => return Ok(true),
