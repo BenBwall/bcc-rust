@@ -87,6 +87,21 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let spec = inferred_specifiers(d.declaration_specifiers);
         let keyword = inference_keyword(spec.type_specifiers).expect("an inferred declaration");
         let name = init.declarator.identifier();
+        // GCC stops reading the declaration at its first fault, or after
+        // reporting its second declarator: the declarators past that bind
+        // their names silently, unanalyzed.
+        if self.context.configuration.compiler_identity().rules() == RuleSet::Gcc
+            && index > 0
+            && !(index == 1 && self.first_declarator_infers(d))
+        {
+            self.work.push(Work::DeclarationDeclarator(
+                init.declarator,
+                spec,
+                self.types.unknown(),
+                init.initializer.is_some(),
+            ));
+            return;
+        }
         if let Some((fault, previous)) = self.declaration_fault(d, index, keyword) {
             self.error(
                 SemanticErrorKind::InvalidInference(fault),
@@ -158,6 +173,18 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// The fault in an inferred declaration that is visible before its
     /// initializer is analyzed, with the earlier declaration it conflicts
     /// with.
+    /// Whether the first declarator of the inferred declaration `d` is one
+    /// GCC accepts: a plain identifier with an expression initializer.
+    fn first_declarator_infers(&self, d: &'tu Declaration<'tu>) -> bool {
+        let first = d.init_declarators[0];
+        let mut derivations = ArenaVec::new_in(self.scratch);
+        derivations_of(first.declarator, &mut derivations);
+        derivations.is_empty()
+            && first.initializer.is_some_and(|initializer| {
+                matches!(initializer.kind, InitializerType::AssignmentExpression(_))
+            })
+    }
+
     fn declaration_fault(
         &mut self,
         d: &'tu Declaration<'tu>,
@@ -182,16 +209,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         // GCC stops reading the declaration at its first fault, or at the
         // comma after its first declarator (`c_parser_declaration_or_fndef`),
         // so it reports the second declarator only after a valid first one.
+        // (`infer_declarator` binds the later ones silently.)
         if rules == RuleSet::Gcc && index > 0 {
-            let first = d.init_declarators[0];
-            let mut derivations = ArenaVec::new_in(self.scratch);
-            derivations_of(first.declarator, &mut derivations);
-            let first_valid = derivations.is_empty()
-                && first.initializer.is_some_and(|initializer| {
-                    matches!(initializer.kind, InitializerType::AssignmentExpression(_))
-                });
-            return (index == 1 && first_valid)
-                .then_some((InferenceFault::MultipleDeclarators, None));
+            return Some((InferenceFault::MultipleDeclarators, None));
         }
         let mut derivations = ArenaVec::new_in(self.scratch);
         derivations_of(init.declarator, &mut derivations);

@@ -1289,6 +1289,7 @@ pinned by the `.args` sidecars.
 | `InvalidFunctionDefinition` | [function-declarator](sema3-function-declarator.c) |
 | `FunctionDefinitionStorage` | [function-storage](sema3-function-storage.c) |
 | `NestedFunctionStorage` | [nested-function-storage](sema-nested-function-storage.c) |
+| `InvalidInference` | [GCC's later declarators](sema-auto-type-later-declarators-gcc.c): GCC reports a second declarator of `__auto_type` after a valid first one, and an uninitialized first one, and reads no further, as bcc does; it once analyzed a declarator past the fault as valid and stopped on its missing initializer. Checked 16 December 2026 against GCC 13.3: the same lines. |
 | `NestedFunctionInParameter` | [GCC's rules](sema-nested-function-in-parameter-gcc.c): a named refusal of GCC's noncompile/pr30552-4.c, whose nested body semantic analysis would enter before the enclosing function's, though numbered after it (an assertion once stopped it); [Clang's](sema-nested-function-in-parameter-clang.c), whose parser rejects both definitions |
 | `IncompleteFunctionReturn` | [function-return](sema3-function-return.c) |
 | `InvalidDefinitionParameterList` | [parameter-list](sema3-parameter-list.c) |
