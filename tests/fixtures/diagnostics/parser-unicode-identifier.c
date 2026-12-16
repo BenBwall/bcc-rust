@@ -1,1 +1,1 @@
-struct S { const λ; };
+int n = sizeof (const λ);

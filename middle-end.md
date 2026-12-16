@@ -1170,7 +1170,17 @@ calls the same way. A plain inline-only body (without inline assembly,
 builtin, Clang's `isTriviallyRecursive`) is lowered too, as a copy named
 `name.inline` that nothing calls: LLVM emits it as the external function's
 `available_externally` body, so LLVM's inliner can expand it at O1 and above
-as Clang's does and drops it at O0, while the other back ends drop it.
+as Clang's does and drops it at O0. Under `--opt=bcc` the copy is lowered on
+every back end, and bcc's inliner expands a call of the external function
+from the copy's body, under its usual size budget, as LLVM expands an
+`available_externally` body (a recursive copy is not expanded); the call
+stays a call of the external function wherever it is not expanded. The
+interpreter and the native back end then drop the copies
+(`resolve_inline_copies`), and so does the LLVM back end when its own
+pipeline does not optimize (`--llvm-codegen-only`, or O0), where Clang
+would emit no such body. So a program whose inline-only functions have no
+external definition links with the optimizer on as with GCC and Clang at
+`-O2` (`gcc.dg/pr48837`), and fails to link without it as at their `-O0`.
 Lowering refuses nothing for these bodies: if the unit does not lower with
 them it is lowered again without. A GNU `weak` inline definition is a weak
 definition, emitted where it is referenced, as Clang gives it weak linkage

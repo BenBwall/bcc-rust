@@ -139,7 +139,10 @@ use std::fmt;
 #[cfg(not(target_family = "wasm"))]
 use std::time::Instant;
 
-pub(crate) use always_inline::resolve_inline_copies;
+pub(crate) use always_inline::{
+    drop_plain_inline_copies,
+    resolve_inline_copies,
+};
 pub(crate) use constant_query::resolve_constant_queries;
 use draft::Draft;
 pub(crate) use object_size::resolve_object_sizes;

@@ -22,6 +22,10 @@ top-level `set additional_flags ...` or `lappend additional_flags ...`
 (compare-fp-3.x adds -fno-trapping-math), after the source's own; the other
 Tcl in `.x` files (skips, expected failures, conditional flags) is recorded
 as unapplied. Without it no `.x` file is read.
+--implemented-options also passes every GCC `-f` option bcc implements
+(scripts/gcc_survey_options.list, which a unit test of bcc's keeps equal to
+its option table), not only those named below; without it a count stays
+comparable with the surveys before 2026-12-16.
 """
 
 import argparse
@@ -110,6 +114,24 @@ LANGUAGE_FLAGS = {"-fgnu89-inline", "-fno-gnu89-inline", "-w", "--suppress-warni
                   # Sibling calls, on both back ends since 2026-12-13, at every
                   # optimization level the option is given.
                   "-foptimize-sibling-calls", "-fno-optimize-sibling-calls"}
+# Every GCC `-f` option bcc implements, one spelling a line; a line starting
+# with `!` is an option the runners never pass (`#` starts a comment).
+# `the_survey_option_list_matches_the_options_bcc_implements` in
+# src/cli/tests.rs fails when bcc's option table and this list differ.
+IMPLEMENTED_OPTIONS = Path(__file__).with_name("gcc_survey_options.list")
+
+
+def implemented_options(path=IMPLEMENTED_OPTIONS):
+    """The options of `path` the runners pass with --implemented-options."""
+    entries = (line.split("#", 1)[0].strip() for line in path.read_text(encoding="utf-8").splitlines())
+    return {entry for entry in entries if entry and not entry.startswith("!")}
+
+
+def use_implemented_options():
+    """Pass every implemented option from now on (--implemented-options)."""
+    LANGUAGE_FLAGS.update(implemented_options())
+
+
 # GCC machine options whose effect bcc's own command line spells otherwise
 # (its GCC personality maps them the same way): passed in bcc's spelling.
 GCC_SPELLINGS = {"-mgeneral-regs-only": "--general-regs-only", "-muintr": "--user-interrupts"}
@@ -317,7 +339,11 @@ def main():
                         help="Allow --output outside this worktree's target/")
     parser.add_argument("--x-file-options", action="store_true",
                         help="Apply the additional_flags a source's .x file sets unconditionally")
+    parser.add_argument("--implemented-options", action="store_true",
+                        help="Pass every GCC -f option bcc implements (gcc_survey_options.list)")
     args = parser.parse_args()
+    if args.implemented_options:
+        use_implemented_options()
     if args.arms:
         unknown = [arm for arm in args.arms.split(",") if arm not in ARMS]
         if unknown:
@@ -357,6 +383,7 @@ def main():
         "arms": ARMS, "bcc_options": args.bcc_option, "jobs": args.jobs, "timeout_seconds": args.timeout,
         "match": args.match, "limit": args.limit, "host": platform.platform(),
         **({"x_file_options": True} if args.x_file_options else {}),
+        **({"implemented_options": True} if args.implemented_options else {}),
         "python_version": platform.python_version(),
         "git_head": invoke(["git", "rev-parse", "HEAD"], args.timeout, environment, ROOT)["stdout"].strip(),
         "git_status": invoke(["git", "status", "--short"], args.timeout, environment, ROOT)["stdout"],

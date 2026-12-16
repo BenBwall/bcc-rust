@@ -27,6 +27,7 @@ use crate::{
                 DeclarationSpecifiers,
                 Declarator,
                 DirectDeclarator,
+                StructDeclaration,
             },
             syntax::{
                 FunctionDefinition,
@@ -114,6 +115,37 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 });
                 self.implicit_int_at(SemanticErrorKind::ImplicitIntTypeName, site, None);
             },
+        }
+    }
+
+    /// Reports a member declaration whose qualifiers or attributes name no
+    /// type, as a declaration's: GCC at each named member, Clang once, and
+    /// an unnamed bit-field as a type name. A member declaring nothing is
+    /// reported as such instead.
+    /// C89: §3.5.2, p. 60; PDF p. 74; C99: §6.7.2p2, p. 99; PDF p. 111.
+    pub(super) fn implicit_member_type(&mut self, member: StructDeclaration<'tu>) {
+        if !member.implicit_int {
+            return;
+        }
+        let each = self.context.configuration.diagnostic_format() == DiagnosticFormat::Gcc;
+        for d in member.struct_declarator_list.as_slice() {
+            match d.declarator.and_then(Declarator::identifier) {
+                | Some(name) => self.implicit_int(SemanticErrorKind::ImplicitInt, name),
+                // GCC words an unnamed bit-field as a type name; the others
+                // as an unnamed declaration.
+                | None => self.implicit_int_at(
+                    if each {
+                        SemanticErrorKind::ImplicitIntTypeName
+                    } else {
+                        SemanticErrorKind::ImplicitInt
+                    },
+                    d.source_vectors,
+                    None,
+                ),
+            }
+            if !each {
+                break;
+            }
         }
     }
 

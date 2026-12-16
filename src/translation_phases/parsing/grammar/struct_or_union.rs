@@ -225,6 +225,7 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
                     type_qualifiers: TypeQualifiers::empty(),
                     type_specifiers: TypeSpecifiers::Empty,
                     type_after_attributes: false,
+                    implicit_int: false,
                     struct_declarator_list: ArenaList::empty(),
                     source_vectors: assertion.source_vectors,
                 });
@@ -693,6 +694,7 @@ impl<'tu, 'p> Record<'tu, 'p> {
             type_qualifiers: specifiers.type_qualifiers,
             type_specifiers: specifiers.type_specifiers,
             type_after_attributes: specifiers.type_after_attributes,
+            implicit_int: specifiers.implicit_int,
             struct_declarator_list: start,
             source_vectors,
         });

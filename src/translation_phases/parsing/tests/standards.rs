@@ -127,6 +127,80 @@ fn implicit_int_is_parsed_in_every_revision() {
     }
 }
 
+/// C89 implies `int` for a member written with qualifiers or attributes
+/// only, as for a declaration, in every revision: semantic analysis
+/// reports it. A typedef name after the qualifiers is the member's type,
+/// so `const T;` declares nothing; a bare identifier is no member.
+/// C89: §3.5.2, p. 60; PDF p. 74.
+#[test]
+fn members_without_a_type_specifier_are_implicit_int() {
+    let source = "struct s { const a; volatile *p, b : 2; const : 3; __attribute__((unused)) c; \
+                  union { const d; }; }; typedef int T; struct t { const T; const T : 2; };";
+    for standard in [CStandard::C89, CStandard::C99, CStandard::C23] {
+        with_parse_configuration(source, mode(standard, ExtensionPolicy::Warn), |p| {
+            // C89's anonymous union and `const T;` are warnings only.
+            assert!(
+                p.errors
+                    .iter()
+                    .all(|e| e.severity() != ErrorSeverity::Error),
+                "{:?}",
+                p.errors
+            );
+            let members = |index| {
+                let TypeSpecifiers::StructOrUnion(record) =
+                    declaration(p, index).declaration_specifiers.type_specifiers
+                else {
+                    panic!("a structure");
+                };
+                record
+                    .struct_declaration_list
+                    .expect("a member list")
+                    .as_slice()
+            };
+            let implicit: Vec<_> = members(0)
+                .iter()
+                .map(|member| {
+                    (
+                        member.implicit_int,
+                        member.type_specifiers == TypeSpecifiers::Int,
+                    )
+                })
+                .collect();
+            assert_eq!(
+                implicit,
+                [
+                    (true, true),
+                    (true, true),
+                    (true, true),
+                    (true, true),
+                    (false, false)
+                ]
+            );
+            for member in members(2) {
+                assert!(!member.implicit_int);
+                assert!(matches!(
+                    member.type_specifiers,
+                    TypeSpecifiers::TypedefName(_)
+                ));
+            }
+        });
+    }
+    for source in [
+        "struct s { a; };",
+        "struct s { const };",
+        "struct s { const = 1; };",
+    ] {
+        with_parse_configuration(source, mode(CStandard::C89, ExtensionPolicy::Warn), |p| {
+            assert!(
+                p.errors
+                    .iter()
+                    .any(|e| e.severity() == ErrorSeverity::Error),
+                "{source}"
+            );
+        });
+    }
+}
+
 #[test]
 fn c11_and_c17_syntax_and_reserved_older_spellings() {
     let source = "_Thread_local static int t; _Alignas(int) _Alignas(16) int x; _Atomic(int *) a; \

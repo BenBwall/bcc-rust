@@ -911,6 +911,83 @@ fn unnamed_implicit_int_parameters_are_reported() {
     }
 }
 
+/// A member written with qualifiers only is C89's implicit int: silent in
+/// C89, `-Wimplicit-int` from C99, which GCC reports at each named member
+/// and at an unnamed bit-field as a type name, and Clang once per member
+/// declaration and as an error no option controls in C23.
+/// C89: §3.5.2, p. 60; PDF p. 74; C99: §6.7.2p2, p. 99; PDF p. 111.
+#[test]
+fn implicit_int_members_are_reported_as_declarations_are() {
+    use SemanticErrorKind::{
+        ImplicitInt,
+        ImplicitIntTypeName,
+        TypeSpecifierRequired,
+    };
+
+    use crate::configuration::{
+        CompilerConfiguration,
+        CompilerIdentity,
+        DiagnosticFormat,
+        ExtensionPolicy,
+    };
+    let cases: [(
+        CStandard,
+        CompilerIdentity,
+        DiagnosticFormat,
+        &[SemanticErrorKind],
+    ); 4] = [
+        (
+            CStandard::C89,
+            CompilerIdentity::Gcc,
+            DiagnosticFormat::Gcc,
+            &[],
+        ),
+        (
+            CStandard::C17,
+            CompilerIdentity::Gcc,
+            DiagnosticFormat::Gcc,
+            &[ImplicitInt, ImplicitInt, ImplicitIntTypeName, ImplicitInt],
+        ),
+        (
+            CStandard::C17,
+            CompilerIdentity::Clang,
+            DiagnosticFormat::Clang,
+            &[ImplicitInt, ImplicitInt, ImplicitInt],
+        ),
+        (
+            CStandard::C23,
+            CompilerIdentity::Clang,
+            DiagnosticFormat::Clang,
+            &[
+                TypeSpecifierRequired,
+                TypeSpecifierRequired,
+                TypeSpecifierRequired,
+            ],
+        ),
+    ];
+    for (standard, identity, format, expected) in cases {
+        let configuration = CompilerConfiguration::new(standard, ExtensionPolicy::Allow)
+            .with_gnu_extensions(true)
+            .with_compiler_identity(identity)
+            .with_diagnostic_format(format);
+        with_configuration(
+            "struct s { const a, *b; volatile : 3; union { const c; }; } v = { 1, 0, { 2 } };",
+            configuration,
+            |context, _| {
+                let kinds: Vec<_> = context
+                    .take_pending_errors()
+                    .iter()
+                    .map(|error| match error {
+                        | TranslationError::Semantic(error) => error.kind,
+                        | other => panic!("{other:?}"),
+                    })
+                    .collect();
+                assert_eq!(kinds, expected, "{standard:?} {identity:?}");
+            },
+        );
+    }
+}
+
 /// An undeclared identifier-list parameter is silent in C89 and, under
 /// Clang's rules, an error from C99 in strict and GNU modes alike
 /// (`-Wimplicit-int`), whatever the pedantic policy.

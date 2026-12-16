@@ -35,6 +35,7 @@ use crate::{
     },
     optimizer::{
         OptimizerOptions,
+        drop_plain_inline_copies,
         mark_tail_calls,
         optimize,
         resolve_constant_queries,
@@ -169,8 +170,11 @@ fn lower_diagnosed<'tu, 'ir>(
     let copies = control.copies;
     let mut scratch = Bump::new();
     let target = context.configuration.target();
-    let mut options =
-        crate::lowering::LoweringOptions::default_for_build(copies == InlineCopies::Keep);
+    // bcc's optimizer expands calls into the plain inline-only bodies too
+    // (`optimizer::inline`), as LLVM's optimizing pipeline does.
+    let mut options = crate::lowering::LoweringOptions::default_for_build(
+        copies == InlineCopies::Keep || optimizer.is_some(),
+    );
     options.retain_locals = control.retain_locals;
     options.late_constant_queries = optimizer.is_some();
     #[cfg(feature = "recursive-lowering-study")]
@@ -209,9 +213,16 @@ fn lower_diagnosed<'tu, 'ir>(
         scratch.reset();
         _ = optimize(&mut module, options, &scratch);
     }
-    if copies == InlineCopies::Resolve {
-        scratch.reset();
-        resolve_inline_copies(&mut module, &scratch);
+    match copies {
+        | InlineCopies::Resolve => {
+            scratch.reset();
+            resolve_inline_copies(&mut module, &scratch);
+        },
+        | InlineCopies::KeepAlwaysInline => {
+            scratch.reset();
+            drop_plain_inline_copies(&mut module, &scratch);
+        },
+        | InlineCopies::Keep => {},
     }
     // A constant query can guard an object-size check, so it closes first.
     scratch.reset();
