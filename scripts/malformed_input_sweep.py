@@ -1093,23 +1093,25 @@ ARROW = re.compile(r"^\s*--> (?P<file>.*?):(?P<line>\d+):(?P<col>\d+)$")
 
 
 def diagnostics(stderr):
-    """(severity, text, file, line) for each diagnostic of `stderr`, in
+    """(severity, text, file, line, column) for each diagnostic of `stderr`, in
     either of bcc's formats: `file:line:col: error: text` (the GCC and Clang
     personalities) or `error: text` with a ` --> file:line:col` line below
-    (bcc's own); file and line are None for a diagnostic without a place."""
+    (bcc's own); file, line and column are None for a diagnostic without a
+    place."""
     lines = stderr.splitlines()
     found = []
     for i, line in enumerate(lines):
         match = HEADLINE.match(line)
         if not match:
             continue
-        file, number = match.group("file"), match.group("line")
+        file, number, column = match.group("file"), match.group("line"), match.group("col")
         if file is None and i + 1 < len(lines):
             arrow = ARROW.match(lines[i + 1])
             if arrow:
-                file, number = arrow.group("file"), arrow.group("line")
+                file, number, column = arrow.group("file"), arrow.group("line"), arrow.group("col")
         found.append((match.group("sev"), match.group("text"), file,
-                      None if number is None else int(number)))
+                      None if number is None else int(number),
+                      None if column is None else int(column)))
     return found
 
 
@@ -1121,10 +1123,10 @@ def diagnostic_quality(stderr, input_name, input_lines):
     problems = []
     seen = Counter()
     errors = 0
-    for severity, text, file, line in diagnostics(stderr):
+    for severity, text, file, line, column in diagnostics(stderr):
         if severity == "note":
             continue
-        seen[(severity, text, file, line)] += 1
+        seen[(severity, text, file, line, column)] += 1
         if "error" not in severity:
             continue
         errors += 1
@@ -1133,9 +1135,10 @@ def diagnostic_quality(stderr, input_name, input_lines):
                 problems.append(("no-location", text[:200]))
         elif file == input_name and input_lines is not None and line > input_lines + 1:
             problems.append(("outside-input", f"{file}:{line}: {text[:200]}"))
-    for (severity, text, file, line), count in seen.items():
+    for (severity, text, file, line, column), count in seen.items():
         if count > 1:
-            problems.append(("duplicate", f"{count}x {file}:{line}: {severity}: {text[:160]}"))
+            problems.append(("duplicate",
+                             f"{count}x {file}:{line}:{column}: {severity}: {text[:160]}"))
     if errors > 50:
         problems.append(("cascade", f"{errors} errors"))
     return problems

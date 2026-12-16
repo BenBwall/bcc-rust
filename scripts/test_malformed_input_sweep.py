@@ -150,11 +150,13 @@ class ClassifierTests(unittest.TestCase):
                   "input.c:5:1: warning: unused [-Wunused]\n"
                   "error: no place\n")
         self.assertEqual(sweep.diagnostics(stderr), [
-            ("error", "expected `;`", "input.c", 3),
-            ("warning", "unused [-Wunused]", "input.c", 5),
-            ("error", "no place", None, None)])
+            ("error", "expected `;`", "input.c", 3, 4),
+            ("warning", "unused [-Wunused]", "input.c", 5, 1),
+            ("error", "no place", None, None, None)])
 
     def test_quality_problems(self):
+        apart = "error: a\n --> input.c:1:1\nerror: a\n --> input.c:1:5\n"
+        self.assertEqual(sweep.diagnostic_quality(apart, "input.c", 3), [])
         twice = "error: a\n --> input.c:1:1\nerror: a\n --> input.c:1:1\n"
         self.assertEqual([p[0] for p in sweep.diagnostic_quality(twice, "input.c", 3)],
                          ["duplicate"])
