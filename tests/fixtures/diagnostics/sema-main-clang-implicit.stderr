@@ -1,0 +1,17 @@
+error: type specifier missing, defaults to `int`: `main` [-Wimplicit-int]
+ --> sema-main-clang-implicit.c:4:1
+  |
+4 | main;
+  | ^^^^ no type specifier
+  |
+  = note: C99 §6.7.2p2: each declaration gives at least one type specifier; C89 defaulted to `int`
+
+warning: variable named 'main' with external linkage has undefined behavior [-Wmain]
+ --> sema-main-clang-implicit.c:4:1
+  |
+4 | main;
+  | ^^^^ nonportable declaration of main
+  |
+  = note: C99 §5.1.2.2.1p1: hosted main returns int and accepts no parameters or int and char **, or an implementation-defined form
+
+1 error and 1 warning generated.
