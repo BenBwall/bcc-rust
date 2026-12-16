@@ -11,6 +11,10 @@
 //! 16-byte aligned, so the block starts aligned to 16; an alignment above 16
 //! allocates `align - 16` extra bytes and rounds the address up within them,
 //! never down into the outgoing arguments a callee may write.
+//! Under `-fsplit-stack` a checked function's allocation compares the
+//! lowered `%rsp` with the stack segment's limit first and, past it, takes
+//! the block from libgcc's `__morestack_allocate_stack_space`, leaving `%rsp`
+//! where it was ([`crate::backend::native::mir::Callee::SplitStackAllocate`]).
 //! `stack_save` reads `%rsp`; `stack_restore` writes it back, releasing
 //! every later allocation (C99 §6.2.4p6, p. 32; PDF p. 44).
 //!

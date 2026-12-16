@@ -10,7 +10,7 @@
 //! function the check cannot be given is refused by name, on both back ends,
 //! rather than compiled without one.
 //! GNU extension: GCC manual, "Code Gen Options", `-fsplit-stack`, and
-//! "Common Function Attributes", `no_split_stack`; GCC wiki, "SplitStacks"
+//! "Common Function Attributes", `no_split_stack`; GCC wiki, split stacks
 //! (<https://gcc.gnu.org/wiki/SplitStacks>).
 
 use super::{

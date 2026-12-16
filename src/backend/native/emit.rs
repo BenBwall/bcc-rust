@@ -137,6 +137,16 @@ const STACK_LIMIT: u32 = 0x70;
 /// it sets (GCC's `SPLIT_STACK_AVAILABLE`, LLVM's `kSplitStackAvailable`).
 const SPLIT_STACK_AVAILABLE: u32 = 256;
 
+/// Whether `-fsplit-stack` applies, and whether the unit has a function
+/// written with its stack-limit check and one without, which the object's
+/// notes say (`Emitter::split_stack_notes`).
+#[derive(Clone, Copy, Default)]
+struct SplitNotes {
+    on:        bool,
+    checked:   bool,
+    unchecked: bool,
+}
+
 /// Writes one module's assembly.
 #[expect(
     clippy::struct_excessive_bools,
@@ -166,10 +176,8 @@ pub(crate) struct Emitter<'o, 'm, 'ir> {
     /// The next number a split-stack check's or allocation's labels take,
     /// unique in the listing.
     split_uid:            u32,
-    /// Whether `-fsplit-stack` applies, then whether a function was written
-    /// with its stack-limit check and whether one without, which the
-    /// object's notes say (`split_stack_notes`).
-    split_stack:          (bool, bool, bool),
+    /// What `-fsplit-stack` asks and what the unit's functions did.
+    split_stack:          SplitNotes,
     /// What each listing line of a function is for, when asked.
     recorder:             Option<ListingRecorder<'o>>,
     /// The debug information `-g` asks for.
@@ -257,7 +265,7 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
             resume_uid: 0,
             guard_uid: 0,
             split_uid: 0,
-            split_stack: (false, false, false),
+            split_stack: SplitNotes::default(),
             recorder: None,
             debug: None,
             unwind: Unwind::Tables,
@@ -277,7 +285,7 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
     /// Writes the code of `-fsplit-stack`: each function's stack-limit
     /// check and the object's notes.
     pub(crate) const fn split_stack(&mut self) {
-        self.split_stack.0 = true;
+        self.split_stack.on = true;
     }
 
     /// Writes the call-frame information `unwind` says, rather than the
@@ -469,11 +477,11 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
             debug.prologue(self.out, !frame.writes_prologue())?;
         }
         let from = self.written();
-        if self.split_stack.0 {
+        if self.split_stack.on {
             if func.split_stack.is_some() {
-                self.split_stack.1 = true;
+                self.split_stack.checked = true;
             } else {
-                self.split_stack.2 = true;
+                self.split_stack.unchecked = true;
             }
         }
         if function.entry == EntryConvention::Interrupt {
@@ -840,12 +848,36 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
         }
     }
 
+    /// A dynamic allocation under `-fsplit-stack`
+    /// ([`Callee::SplitStackAllocate`]): the new `%rsp` against the limit at
+    /// `%fs:0x70`, as the prologue's check compares it, and past it a block
+    /// from libgcc's `__morestack_allocate_stack_space`, which is hidden in
+    /// libgcc's archive, so the call binds locally.
+    fn split_stack_allocate(&mut self, frame: &Frame<'_>) -> fmt::Result {
+        let uid = self.split_uid;
+        self.split_uid += 1;
+        let (_, above) = frame.address(FrameObject::OutgoingEnd);
+        writeln!(self.out, "\tmovq\t%rsp, %rax\n\tsubq\t%rdi, %rax")?;
+        writeln!(
+            self.out,
+            "\tcmpq\t%fs:{STACK_LIMIT}, %rax\n\tjb\t.LMSA{uid}"
+        )?;
+        writeln!(self.out, "\tmovq\t%rax, %rsp\n\tleaq\t{above}(%rsp), %rax")?;
+        writeln!(self.out, "\tjmp\t.LMSD{uid}\n.LMSA{uid}:")?;
+        writeln!(
+            self.out,
+            "\tcallq\t__morestack_allocate_stack_space\n.LMSD{uid}:"
+        )
+    }
+
     /// The notes that tell the linker this object's code checks the stack
     /// limit (`.note.GNU-split-stack`), and that some does not
     /// (`.note.GNU-no-split-stack`), so that it adjusts the check of a
     /// function that calls code without one, as LLVM writes them.
     fn split_stack_notes(&mut self) -> fmt::Result {
-        let (_, checked, unchecked) = self.split_stack;
+        let SplitNotes {
+            checked, unchecked, ..
+        } = self.split_stack;
         if checked {
             writeln!(self.out, "\t.section\t.note.GNU-split-stack,\"\",@progbits")?;
             if unchecked {
@@ -1360,22 +1392,7 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
                     "\tleaq\t{}@TLSLD(%rip), %rdi\n\tcallq\t__tls_get_addr@PLT",
                     symbol_name(self.module, symbol)
                 ),
-                // The new `%rsp` against the limit at `%fs:0x70`, as the
-                // prologue's check compares it; the routine is hidden in
-                // libgcc's archive, so the call binds locally.
-                | Callee::SplitStackAllocate => {
-                    let uid = self.split_uid;
-                    self.split_uid += 1;
-                    let (_, above) = frame.address(FrameObject::OutgoingEnd);
-                    writeln!(out, "\tmovq\t%rsp, %rax\n\tsubq\t%rdi, %rax")?;
-                    writeln!(out, "\tcmpq\t%fs:{STACK_LIMIT}, %rax\n\tjb\t.LMSA{uid}")?;
-                    writeln!(out, "\tmovq\t%rax, %rsp\n\tleaq\t{above}(%rsp), %rax")?;
-                    writeln!(out, "\tjmp\t.LMSD{uid}\n.LMSA{uid}:")?;
-                    writeln!(
-                        out,
-                        "\tcallq\t__morestack_allocate_stack_space\n.LMSD{uid}:"
-                    )
-                },
+                | Callee::SplitStackAllocate => self.split_stack_allocate(frame),
             },
             | MInst::XMov { width, dst, src } => match src {
                 | Operand::Reg(src) =>
