@@ -1038,7 +1038,11 @@ impl Context<'_> {
             .take_while(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
             .count();
         let length = word.max(1);
-        let column = vector.column - source_offset(offset - index);
+        // Columns count characters: a byte the text holds as U+FFFD (an
+        // invalid UTF-8 byte) is three bytes but one column.
+        let column = vector
+            .column
+            .saturating_sub(source_offset(text[index..offset].chars().count()));
         self.create_retained_source_vectors(
             SourcePosition {
                 index,

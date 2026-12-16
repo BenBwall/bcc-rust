@@ -13,7 +13,10 @@ conventions (`ms_abi`), which Clang rejects there and bcc's back ends refuse
 by name instead.
 
 Deprecated, unavailable and discarded declarations (2026-12-12):
-`sema-deprecated-gcc` and `-clang` pin `-Wdeprecated-declarations` for
+`sema-deprecated-invalid-byte-gcc` pins GCC's place after a byte that is no
+UTF-8 earlier on the line (one column, three bytes of text; checked against
+GCC 13.3 on 16 December 2026). `sema-deprecated-gcc` and `-clang` pin
+`-Wdeprecated-declarations` for
 functions, objects, typedefs, tags, members and enumerators in the GNU, C23
 and `gnu::` spellings, with and without a message: each compiler's place (the
 name in Clang; GCC's `input_location`, the first token of the line its lexer
