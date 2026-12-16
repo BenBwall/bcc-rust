@@ -1097,8 +1097,14 @@ impl Context<'_> {
     }
 
     /// Copies a preprocessor-arena range into the retained arena; other
-    /// ranges are returned unchanged.
-    pub(super) fn retain_preprocessor_range(
+    /// ranges are returned unchanged. A directive's place that outlives
+    /// preprocessing (a `#pragma` the parser or later phases apply) is kept
+    /// here rather than with [`Self::retain_token_source`]: the parser-token
+    /// arena holds the output tokens' ranges in order, so that a construct's
+    /// tokens merge into one range, and a range copied between two of them
+    /// would make every construct around the directive copy its pieces
+    /// instead, quadratic in their nesting.
+    pub(crate) fn retain_preprocessor_range(
         &mut self,
         source_vectors: SourceVectors,
     ) -> SourceVectors {

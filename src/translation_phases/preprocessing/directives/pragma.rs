@@ -742,7 +742,7 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
         } else {
             _ = self.expand_pragma_line(source, |_, token| operands.push(operand(token)));
         }
-        let source = self.context.retain_token_source(source);
+        let source = self.context.retain_preprocessor_range(source);
         self.context.pack_pragmas.push(PackPragma {
             position: self.context.preprocessed_tokens,
             operands: operands.leak(),
@@ -768,7 +768,7 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
                 self.context.fenv_round_directed |= direction.directed().is_some();
             },
         }
-        let source = self.context.retain_token_source(source);
+        let source = self.context.retain_preprocessor_range(source);
         self.context.fenv_pragmas.push(FenvPragma {
             position: self.context.preprocessed_tokens,
             kind,

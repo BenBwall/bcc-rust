@@ -838,4 +838,50 @@ void f(int x, unsigned v)                  {{
         }
         panic!("16,384 levels against 4,096 took {times:?} of processor time");
     }
+
+    /// A `#pragma STDC FENV_ACCESS` or `#pragma pack` deep inside nested
+    /// blocks or parentheses kept its place among the output tokens'
+    /// provenance, which broke the order that lets each enclosing construct
+    /// merge its tokens' ranges into one, so each copied its pieces: 8,000
+    /// levels took 1.3 GiB (found by the malformed-input sweep in a program
+    /// that includes itself from inside a block). The pragmas' places are
+    /// now kept apart: 16,000 levels against 4,000 within eight times the
+    /// processor time, in 300 MiB.
+    #[test]
+    fn pragmas_deep_in_nested_constructs_stay_linear() {
+        let fenv = |levels: usize| {
+            format!(
+                "void f(void) {}\n#pragma STDC FENV_ACCESS ON\n{}\n",
+                "{ ".repeat(levels),
+                "}".repeat(levels)
+            )
+        };
+        let pack = |levels: usize| {
+            format!(
+                "int x = {}\n#pragma pack(1)\n1{};\n",
+                "(".repeat(levels),
+                ")".repeat(levels)
+            )
+        };
+        let budget = Budget {
+            megabytes: 300,
+            seconds:   HANG_GUARD,
+        };
+        let args = ["-fsyntax-only"];
+        for source in [&fenv as &dyn Fn(usize) -> String, &pack] {
+            let mut times = Vec::new();
+            for _ in 0..2 {
+                let (_, _, reference) = run_child(&source(4_000), &args, false, budget);
+                let (_, _, measured) = run_child(&source(16_000), &args, false, budget);
+                if measured < reference * 8 {
+                    break;
+                }
+                times.push((measured, reference));
+            }
+            assert!(
+                times.len() < 2,
+                "16,000 levels against 4,000 took {times:?}"
+            );
+        }
+    }
 }
