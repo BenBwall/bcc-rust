@@ -1116,7 +1116,8 @@ def diagnostics(stderr):
 def diagnostic_quality(stderr, input_name, input_lines):
     """Problems with the diagnostics of a rejected input: errors without a
     location or with one past its end, identical diagnostics printed twice,
-    cascades."""
+    cascades. `input_lines` is None for an input whose `#line` directives
+    renumber it, where no line is past its end."""
     problems = []
     seen = Counter()
     errors = 0
@@ -1130,7 +1131,7 @@ def diagnostic_quality(stderr, input_name, input_lines):
         if file is None:
             if "too many errors" not in text:
                 problems.append(("no-location", text[:200]))
-        elif file == input_name and line > input_lines + 1:
+        elif file == input_name and input_lines is not None and line > input_lines + 1:
             problems.append(("outside-input", f"{file}:{line}: {text[:200]}"))
     for (severity, text, file, line), count in seen.items():
         if count > 1:
@@ -1199,7 +1200,8 @@ class Runner:
                         self.run_mode(case, mode, identity, standard, workdir, record)
                 if (sema.status != 0 and not case.personality
                         and seed % self.quality_every == 0):
-                    lines = case.data.count(b"\n") + 1
+                    renumbered = re.search(rb"(?m)^[ \t]*#[ \t]*(line\b|[0-9])", case.data)
+                    lines = None if renumbered else case.data.count(b"\n") + 1
                     for problem in diagnostic_quality(sema.stderr, "input.c", lines):
                         record["quality"].append({"identity": identity, "problem": problem[0],
                                                   "line": problem[1]})

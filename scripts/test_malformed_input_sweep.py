@@ -161,6 +161,7 @@ class ClassifierTests(unittest.TestCase):
         outside = "error: a\n --> input.c:9:1\n"
         self.assertEqual([p[0] for p in sweep.diagnostic_quality(outside, "input.c", 3)],
                          ["outside-input"])
+        self.assertEqual(sweep.diagnostic_quality(outside, "input.c", None), [])
         cascade = "".join(f"error: e{i}\n --> input.c:1:{i}\n" for i in range(60))
         self.assertEqual([p[0] for p in sweep.diagnostic_quality(cascade, "input.c", 3)],
                          ["cascade"])
