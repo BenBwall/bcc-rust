@@ -799,12 +799,22 @@ void f(int x, unsigned v)                  {{
     /// diagnostic quoting the whole line, so 4,096 levels took 10 s and
     /// 1 GiB (found by the malformed-input sweep at 2^18 levels, past any
     /// cap). The suffixes are a loop, not nesting, so `--max-nesting-depth`
-    /// does not bound them; one error is reported, as Clang reports, and
+    /// does not bound them; one error per declarator is reported, as Clang
+    /// reports, also where arrays alternate with the functions, and
     /// the cost is linear: 16,384 levels against 4,096 within eight times
     /// the processor time, in 200 MiB.
     #[test]
     fn functions_returning_functions_report_once_in_linear_time() {
-        let source = |levels: usize| format!("int p{};\n", "(void)".repeat(levels));
+        // Functions returning functions, and functions and arrays of them
+        // alternating.
+        let source = |levels: usize| {
+            format!(
+                "int p{};\nint q{};\nint r{};\n",
+                "(void)".repeat(levels),
+                "(void)[1]".repeat(levels / 2),
+                "[1](void)".repeat(levels / 2)
+            )
+        };
         let budget = Budget {
             megabytes: 200,
             seconds:   HANG_GUARD,
@@ -819,7 +829,7 @@ void f(int x, unsigned v)                  {{
                 "{many}"
             );
             for messages in [&few, &many] {
-                assert_eq!(messages.matches("error:").count(), 1, "{messages}");
+                assert_eq!(messages.matches("error:").count(), 3, "{messages}");
             }
             if measured < reference * 8 {
                 return;

@@ -571,7 +571,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         parameter: bool,
         fold_bounds: bool,
     ) {
-        let base = self.take_type();
+        let mut base = self.take_type();
         match *direct {
             | DirectDeclarator::Parenthesized(p) =>
                 self.work
@@ -587,7 +587,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 } else if !parameter && is_pointer {
                     self.error(SemanticErrorKind::InvalidStarBound, source, None, None);
                 }
+                // As for a function's result below, an element that is a
+                // function whose result already failed reports nothing more.
                 if matches!(
+                    self.types.nodes[base.index],
+                    TypeKind::Function { result, .. } if self.types.unanalyzed(result)
+                ) {
+                    base = self.types.unknown();
+                } else if matches!(
                     self.types.nodes[base.index],
                     TypeKind::Scalar(Scalar::Void) | TypeKind::Function { .. }
                 ) || matches!(self.types.nodes[base.index],TypeKind::Tag(id) if !self.types.tags[id].complete.get() && !self.types.tags[id].tainted.get())
@@ -597,6 +604,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     )
                 {
                     self.error(SemanticErrorKind::InvalidDerivedType, source, None, None);
+                    if matches!(self.types.nodes[base.index], TypeKind::Function { .. }) {
+                        base = self.types.unknown();
+                    }
                 }
                 // §6.7.2.1p2 forbids such elements; GCC accepts them.
                 if let TypeKind::Tag(id) = self.types.nodes[base.index]
@@ -661,6 +671,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 // rather than one per level of a deep nest.
                 let base = match self.types.nodes[base.index] {
                     | TypeKind::Function { result, .. } if self.types.unanalyzed(result) => result,
+                    | TypeKind::Array(..) if self.types.unanalyzed(base) => self.types.unknown(),
                     | TypeKind::Array(..) | TypeKind::Function { .. } => {
                         self.error(SemanticErrorKind::InvalidDerivedType, source, None, None);
                         self.types.unknown()
