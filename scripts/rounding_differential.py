@@ -51,6 +51,7 @@ counted apart. Every bcc arm must print the same:
     A3  --opt=bcc --llvm-opt=O2
     B0  --backend=native
     B1  --opt=bcc --backend=native
+    B0-obj, B1-obj  B0 and B1 through the direct object writer
 
 under both identities (`--identities`). The references are `gcc
 -frounding-math` at `-O0` and `-O2` and `clang -ffp-model=strict` at `-O0`
@@ -95,6 +96,8 @@ ARMS = {
     "A3": ["--opt=bcc", "--llvm-opt=O2"],
     "B0": ["--backend=native"],
     "B1": ["--opt=bcc", "--backend=native"],
+    "B0-obj": ["--backend=native", "--native-object"],
+    "B1-obj": ["--opt=bcc", "--backend=native", "--native-object"],
 }
 REFERENCES = {
     "gcc-O0": ["gcc", "-O0", "-frounding-math"],

@@ -1,10 +1,10 @@
 /* `_Atomic` members of a packed structure, below the alignment of their
    size: an integer, `long double`, `float _Complex`, `double _Complex` and
    a structure, read, written and updated in place, and the integer through
-   <stdatomic.h>, and the read-modify-write builtins on an `_Atomic`
-   member, a plain one and a pointer. Compilers access them through
-   libatomic's generic routines, and Clang updates them by a loop of its
-   generic compare-exchange. */
+   <stdatomic.h>, and the read-modify-write and legacy compare-and-swap
+   builtins on an `_Atomic` member, a plain one and a pointer. Compilers
+   access them through libatomic's generic routines, and Clang updates them
+   by a loop of its generic compare-exchange. */
 #include <stdatomic.h>
 #include <stdio.h>
 
@@ -92,6 +92,15 @@ int main(void) {
   unsigned long long m2 = __sync_fetch_and_add(&p.mask, 1);
   unsigned long long m3 = __sync_and_and_fetch(&p.mask, 0xfffffull);
   printf("mask %llx %llx %llx %llx\n", m1, m2, m3, p.mask);
+  /* The legacy compare-and-swap builtins take the expected value itself. */
+  int s1 = __sync_bool_compare_and_swap(&p.mask, 0xf0100ull, 5);
+  int s2 = __sync_bool_compare_and_swap(&p.mask, 0xf0100ull, 6);
+  unsigned long long s3 =
+      __sync_val_compare_and_swap(&p.mask, 5, 0x123456789ull);
+  unsigned long long s4 = __sync_val_compare_and_swap(&p.mask, 5, 7);
+  int s5 = __sync_val_compare_and_swap(&p.plain, p.plain, -2);
+  printf("sync %d %d %llx %llx %d %llx %d\n", s1, s2, s3, s4, s5, p.mask,
+         p.plain);
   p.cursor = values;
   int *c1 = atomic_fetch_add(&p.cursor, 3);
   int *c2 = atomic_fetch_sub_explicit(&p.cursor, 1, memory_order_release);

@@ -172,6 +172,129 @@ class RoundTwoTests(unittest.TestCase):
         self.run_sanitized("clang", range(1, 25))
 
 
+class RoundThreeTests(unittest.TestCase):
+    """The third round's composed programs (`--shapes r3`)."""
+
+    SEEDS = range(1, 151)
+
+    def test_a_seed_always_gives_the_same_program(self):
+        for seed in (1, 17, 4242):
+            first, second = harness.generate(seed, "r3"), harness.generate(seed, "r3")
+            self.assertEqual(first.source, second.source)
+            self.assertEqual(first.options, second.options)
+
+    def test_every_fragment_and_wrapper_occurs(self):
+        features = set()
+        for seed in self.SEEDS:
+            features |= harness.generate(seed, "r3").features
+        for feature in ("fenv", "fenv-round", "fenv-access", "fenv-restore", "cleanup", "non-call",
+                        "exceptions", "guard", "throw", "unwind", "tail", "musttail", "inline",
+                        "objsize", "r3-atomic", "packed-atomic", "complex", "c2y", "bitint",
+                        "setjmp"):
+            self.assertIn(feature, features)
+
+    def test_options_and_compilers_follow_the_features(self):
+        for seed in self.SEEDS:
+            program = harness.generate(seed, "r3")
+            options = program.bcc_options()
+            self.assertEqual("-fexceptions" in options, "exceptions" in program.features)
+            if "throw" in program.features:
+                self.assertIn("-fexceptions", options)
+            self.assertEqual("-std=gnu2y" in options, "c2y" in program.features)
+            compilers = program.external_compilers("gcc-14", "clang")
+            self.assertEqual("gcc14" in compilers, "c2y" not in program.features)
+            self.assertIn("clang", compilers)
+            self.assertEqual(program.identities(), ["clang", "gcc"])
+            # GCC's identity ignores FENV_ACCESS, as GCC does.
+            self.assertNotIn("-frounding-math", program.identity_options("clang"))
+            self.assertEqual("-frounding-math" in program.identity_options("gcc"),
+                             "fenv" in program.features)
+            self.assertIsNone(program.wasm())
+            # GCC's -fnon-call-exceptions, under its identity only.
+            self.assertEqual("-fnon-call-exceptions" in program.identity_options("gcc"),
+                             "non-call" in program.features)
+            self.assertNotIn("-fnon-call-exceptions", program.identity_options("clang"))
+            if "non-call" in program.features:
+                self.assertIn("exceptions", program.features)
+            # bcc links the math library itself.
+            self.assertNotIn("-lm", options)
+            self.assertEqual(program.external_link == ["-lm"], "fenv" in program.features)
+
+    def test_a_rounding_pragma_names_a_direction_that_stays_an_identifier(self):
+        for seed in self.SEEDS:
+            source = harness.generate(seed, "r3").source
+            self.assertNotIn("<fenv.h>", source)
+            for line in source.splitlines():
+                if "FENV_ROUND" in line:
+                    self.assertIn(line.split()[-1], harness.ROUND_DIRECTIONS3)
+
+    def test_object_sizes_are_checked_against_the_bytes_left(self):
+        unknown = (1 << 64) - 1
+        output = "\n".join([
+            "checksum 1",
+            "objsize 1 0o 40 40 40",        # exact
+            f"objsize 1 0d {unknown} 40 9",  # unknown
+            "objsize 1 1o 9 40 9",           # the subobject's
+            "objsize 1 2o 0 40 9",           # unknown minimum
+            "objsize 1 3d 9 40 9",
+            "objsize 2 0o 39 40 40",         # too few for a maximum
+            "objsize 2 1d 8 40 9",           # too few for the subobject
+            "objsize 2 2o 41 40 40",         # too many for a minimum
+            "objsize 2 3o 10 40 9",
+        ])
+        self.assertEqual([l.split()[2] for l in harness.objsize_unsound(output)],
+                         ["0o", "1d", "2o", "3o"])
+
+    def test_fenv_and_object_size_lines_stay_among_bccs_arms(self):
+        runner = harness.Runner("bcc", ".", [], None, None, [], False)
+
+        def kinds(ref, got, keep, external=False):
+            record = {"arms": {}, "findings": []}
+            runner.compare(record, "clang", "A2", (0, ref, "", "run"), (0, got, "", "run"),
+                           keep, external)
+            return [finding["kind"] for finding in record["findings"]]
+
+        ref = "checksum 1\nfenv 2\nobjsize 1 0o 8 8 8\n"
+        self.assertEqual(kinds(ref, "checksum 1\nfenv 3\nobjsize 1 0o 8 8 8\n", True), ["fenv"])
+        self.assertEqual(kinds(ref, "checksum 1\nfenv 2\nobjsize 1 0o 9 8 8\n", True),
+                         ["objsize-exact"])
+        self.assertEqual(kinds(ref, "checksum 1\nfenv 3\n", False, True), [])
+        self.assertEqual(kinds(ref, "checksum 2\nfenv 2\n", False, True), ["mismatch"])
+
+    @unittest.skipUnless(shutil.which("clang") and shutil.which("gcc"), "needs host compilers")
+    def test_programs_run_clean_and_alike_under_clang_and_gcc(self):
+        """The programs without C2y's named loops, under the undefined behaviour
+        sanitizer with the host Clang, print the checksum the host GCC's do."""
+        ran = 0
+        with tempfile.TemporaryDirectory() as directory:
+            for seed in range(1, 41):
+                program = harness.generate(seed, "r3")
+                if program.features & {"c2y", "bitint"}:
+                    continue
+                source = Path(directory) / f"p{seed}.c"
+                source.write_text(program.source)
+                outputs = []
+                for compiler, extra in (("clang", ["-fsanitize=undefined",
+                                                   "-fno-sanitize-recover=all"]),
+                                        ("gcc", ["-O2"])):
+                    exe = Path(directory) / f"p{seed}-{compiler}"
+                    build = subprocess.run(
+                        [compiler, "-w", str(source), "-o", str(exe)] + extra
+                        + program.gcc_options() + program.external_link + ["-latomic"],
+                        capture_output=True, text=True)
+                    self.assertEqual(build.returncode, 0, f"seed {seed}: {build.stderr[-2000:]}")
+                    result = subprocess.run([str(exe)], capture_output=True, text=True,
+                                            timeout=60)
+                    self.assertEqual(result.stderr, "", f"seed {seed} {compiler}")
+                    self.assertRegex(result.stdout, r"checksum [0-9a-f]+\nfenv [0-9a-f]+\n",
+                                     f"seed {seed}")
+                    outputs.append((result.returncode,
+                                    harness.checksum_lines(result.stdout, False)))
+                self.assertEqual(outputs[0], outputs[1], f"seed {seed}")
+                ran += 1
+        self.assertGreater(ran, 5)
+
+
 class ComparisonTests(unittest.TestCase):
     def setUp(self):
         self.runner = harness.Runner("bcc", ".", [], None, None, [], False)

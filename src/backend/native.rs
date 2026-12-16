@@ -66,6 +66,7 @@ pub(crate) use driver::{
     assemble,
     build,
     build_object,
+    needs_atomic_runtime,
     object_writer,
 };
 pub(crate) use emit::ListingLine;

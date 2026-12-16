@@ -1478,7 +1478,10 @@ Clang emits it; the library routines are sequentially consistent, which
 every requested order allows. GCC 13 and 14 instead issue the
 `lock`-prefixed instruction on the misaligned address, which x86 executes
 atomically only with a bus lock (a split lock, which recent kernels may
-trap).
+trap). The legacy `__sync_bool_compare_and_swap` and
+`__sync_val_compare_and_swap`, which take the expected value itself, compare
+from a buffer holding it with the generic `__atomic_compare_exchange`; the
+buffer ends holding the value the object had, which the second returns.
 `tests/fixtures/programs/atomic_packed.c` checks them against Clang (GCC 13
 and 14 crash on its `double _Complex` member).
 C11: §6.5.16.2 paragraph 3 and footnote 113, pp. 103-104; PDF pp. 121-122.
@@ -6064,9 +6067,12 @@ mode.
   `1e-500` is the least subnormal, with no warning, as in Clang.
 - *Lowering* (`lowering/static_rounding.rs`) brackets each instruction that
   rounds in the scope (`fadd`, `fsub`, `fmul`, `fdiv`, `fptrunc`,
-  `sitofp`, `uitofp`) and each call of Clang's functions above by their
+  `sitofp`, `uitofp`), the call of libgcc's routine that computes a
+  complex `*` or `/` (`__muldc3` and its relatives, which compute in the
+  mode installed), and each call of Clang's functions above by their
   standard or `__builtin_` name (not under `-fno-builtin` for the plain
-  name). Only the C library's function is bracketed: one whose `__asm__`
+  name); such a library call never unwinds, so under `-fexceptions` it
+  gets no `try`. Only the C library's function is bracketed: one whose `__asm__`
   label names another symbol, as Clang 23 calls it plainly, or one this
   unit defines is the program's, which runs in the dynamic mode (C23
   §7.6.2p4), so a `longjmp` out of it cannot leave the constant mode

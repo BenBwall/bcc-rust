@@ -215,6 +215,10 @@ mod tests {
             &["-O2"],
             &["--backend=native"],
             &["--backend=native", "--opt=bcc"],
+            // A library makes the driver link the object in a later step,
+            // which must add libatomic as the one-step link does.
+            &["--backend=native", "-lm"],
+            &["-O0", "-lm"],
         ] {
             let executable = temporary("atomic.exe");
             let built = bcc(&[

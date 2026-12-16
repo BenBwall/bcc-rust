@@ -633,7 +633,7 @@ const COUNTS: [u8; 9] = [0, 1, 31, 32, 33, 63, 64, 65, 255];
 /// Samples of every form the selector emits: each variant with each
 /// operation, width it selects at, kind of source operand, and implicit
 /// register, every register a distinct virtual one.
-fn forms() -> Vec<MInst> {
+pub(super) fn forms() -> Vec<MInst> {
     let next = Cell::new(0);
     let v = || {
         next.set(next.get() + 1);

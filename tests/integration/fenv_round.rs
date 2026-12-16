@@ -174,6 +174,10 @@ double calls(double d) {
   return rint(d) + sqrt(d) + fma(d, d, d) + __builtin_rint(d);
 }
 double outside(double a, double b) { return a / b; }
+double _Complex complex_product(double _Complex a, double _Complex b) {
+#pragma STDC FENV_ROUND FE_DOWNWARD
+  return a * b / b;
+}
 ";
 
     /// How many brackets installing `mode` `body` has.
@@ -234,6 +238,13 @@ double outside(double a, double b) { return a / b; }
         assert!(
             !function(&text, "outside").contains("set_rounding"),
             "{text}"
+        );
+        // Complex `*` and `/` call libgcc's routines, which compute in the
+        // mode installed.
+        let complex = function(&text, "complex_product");
+        assert!(
+            bracketed_call(complex, "__muldc3") && bracketed_call(complex, "__divdc3"),
+            "{complex}"
         );
         // Under `-fno-math-errno` Clang computes `sqrt` in the mode too, and
         // `-fno-builtin` leaves `rint` the program's own; `__builtin_rint`
@@ -551,6 +562,49 @@ int main(void) {
                 "{arguments:?}"
             );
         }
+    }
+
+    /// Complex `*` and `/` in a constant mode's scope: libgcc's `__muldc3`
+    /// and `__divdc3` run with the mode installed (they ran in the dynamic
+    /// mode), and give what they give called after `fesetround` (glibc
+    /// 2.43, GCC 13's libgcc). The interpreter computes them only to
+    /// nearest and refuses them by name in another mode.
+    const COMPLEX: &str = r#"int printf(const char *, ...);
+__attribute__((noinline)) double _Complex product(double _Complex a, double _Complex b) {
+#pragma STDC FENV_ROUND FE_UPWARD
+  return a * b;
+}
+__attribute__((noinline)) double _Complex quotient(double _Complex a, double _Complex b) {
+#pragma STDC FENV_ROUND FE_DOWNWARD
+  return a / b;
+}
+int main(void) {
+  volatile double p = 0.1, q = 0.3, r = 1.0 / 3, s = 0.7;
+  double _Complex x = __builtin_complex(p, q), y = __builtin_complex(r, s);
+  double _Complex m = product(x, y), d = quotient(x, y);
+  printf("%a %a %a %a\n", __real__ m, __imag__ m, __real__ d, __imag__ d);
+  return 0;
+}
+"#;
+
+    #[test]
+    fn complex_products_and_quotients_run_in_the_constant_mode() {
+        if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            return;
+        }
+        assert_arms(
+            &[],
+            COMPLEX,
+            |arm| !arm.contains(&"--interpret"),
+            "-0x1.69d0369d0369cp-3 0x1.5c28f5c28f5c3p-3 0x1.9e8571182212p-2 0x1.98d7c7375d37fp-5\n",
+        );
+        let refused = bcc(&[LINUX, "-w", "--interpret"], COMPLEX);
+        assert!(
+            String::from_utf8_lossy(&refused.stderr)
+                .contains("rounding mode other than to nearest"),
+            "{}",
+            String::from_utf8_lossy(&refused.stderr)
+        );
     }
 
     /// What the program reads in a constant mode's scope is the dynamic

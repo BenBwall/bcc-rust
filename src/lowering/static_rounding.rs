@@ -2,7 +2,8 @@
 //! scope of a pragma that names a constant mode
 //! ([`FunctionLowerer::static_rounding`]), each instruction that rounds (a
 //! floating `+`, `-`, `*` or `/`, and a conversion to a floating type that
-//! may round) and each call of a library function Clang computes in the
+//! may round), each call of libgcc's complex `*` and `/` routines
+//! (`complex.rs`) and each call of a library function Clang computes in the
 //! constant mode runs bracketed: the dynamic mode is read, the constant
 //! mode installed, the operation run, and the dynamic mode installed again
 //!

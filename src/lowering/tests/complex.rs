@@ -476,3 +476,51 @@ fn atomic_objects_larger_than_their_value_are_written_from_a_copy() {
         Termination::Returned(Some(RuntimeValue::Int(13)))
     );
 }
+
+/// The legacy compare-and-swap builtins on a member below the alignment of
+/// its size take the expected value itself, which the byte operation
+/// compares from a buffer that ends holding the old value.
+#[test]
+fn legacy_compare_and_swap_of_a_packed_member_compares_a_value() {
+    let text = lowered(
+        "struct __attribute__((packed)) P { char tag; unsigned long long m; int i; } p = { 1, 7, \
+         3 };\nint main(void) { int a = __sync_bool_compare_and_swap(&p.m, 7, 9); int b = \
+         __sync_bool_compare_and_swap(&p.m, 7, 11); unsigned long long c = \
+         __sync_val_compare_and_swap(&p.m, 9, 1ull << 40); int d = \
+         __sync_val_compare_and_swap(&p.i, 4, 5); return a * 1000 + b * 100 + (int)c * 10 + \
+         (int)(p.m >> 40) + d + p.i; }",
+    );
+    assert!(text.contains("compare_exchange_bytes"), "{text}");
+    let arena = Bump::new();
+    let module = parse_module(&arena, &text).unwrap();
+    let execution = Bump::new();
+    let mut host = DefaultHost::new_in(&execution);
+    let outcome = run(&module, "main", &[], &mut host).unwrap();
+    // 1000 (swapped) + 0 + 90 (old 9) + 1 (2^40 stored) + 3 (old) + 3.
+    assert_eq!(
+        outcome.termination,
+        Termination::Returned(Some(RuntimeValue::Int(1097)))
+    );
+}
+
+#[test]
+fn complex_products_and_quotients_run_in_a_constant_mode() {
+    // libgcc's routines compute in the mode installed, so in a constant
+    // mode's scope each call is bracketed like an instruction that rounds.
+    let text = functions(&lowered(
+        "double _Complex f(double _Complex a, double _Complex b) {\n#pragma STDC FENV_ROUND \
+         FE_UPWARD\nreturn a * b / b;\n}\ndouble _Complex g(double _Complex a, double _Complex b) \
+         { return a * b; }",
+    ));
+    let lines = text.lines().collect::<Vec<_>>();
+    for routine in ["__muldc3", "__divdc3"] {
+        let call = lines
+            .iter()
+            .position(|line| line.contains(&format!("call @{routine}(")))
+            .unwrap_or_else(|| panic!("no call of {routine}: {text}"));
+        assert!(lines[call - 1].contains("set_rounding"), "{text}");
+        assert!(lines[call + 1].contains("restore_rounding"), "{text}");
+    }
+    // Outside a constant mode's scope the call is a plain one.
+    assert_eq!(text.matches("set_rounding").count(), 2, "{text}");
+}

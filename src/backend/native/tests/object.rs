@@ -1649,3 +1649,203 @@ fn missing_objdump_explicitly_skips_optional_disassembly() {
             .is_none()
     );
 }
+
+/// Every machine instruction form the native back end emits encodes as the
+/// pinned clang assembles it: the operand table's samples of each
+/// [`MInst`](crate::backend::native::mir::MInst) variant (which name every
+/// variant, so that a new one has samples before it compiles) go through
+/// the emitter, one function each, and the direct writer's object must
+/// equal the assembler's. The rounding-mode saves and loads of `FENV_ROUND`
+/// brackets (`stmxcsr`, `ldmxcsr`) once had no encoding, so an object with
+/// one failed to build. Inline assembly, which the direct writer refuses
+/// by name, and the frame-relative samples, which need a frame's spill
+/// slots, are left out.
+#[test]
+fn every_instruction_form_encodes_as_the_assembler_does() {
+    use crate::backend::native::{
+        conv::CallConv,
+        emit::Emitter,
+        frame::Frame,
+        isel,
+        mir::{
+            AluOp,
+            Base,
+            MInst,
+            Operand,
+            VectorForm,
+            VectorOp,
+        },
+        regalloc,
+    };
+    let forms: Vec<MInst> = super::operands::forms()
+        .into_iter()
+        .filter(|inst| {
+            let framed =
+                |mem: &crate::backend::native::mir::Mem| matches!(mem.base, Base::Frame(_));
+            match *inst {
+                | MInst::Mov {
+                    src: Operand::Mem(mem),
+                    ..
+                }
+                | MInst::Store { dst: mem, .. }
+                | MInst::Lea { addr: mem, .. } => !framed(&mem),
+                // The direct writer refuses inline assembly by name. The
+                // table's samples also include forms the selector never
+                // makes: a multiplication by a constant becomes `Imul3`, a
+                // shift or a `lea`; the scalar, AES and carry-less
+                // multiplication intrinsics are 16 bytes wide, so never
+                // VEX.256 (`isel/vector.rs`); and the scalar square roots
+                // are always SSE.
+                | MInst::InlineAsm { .. }
+                | MInst::Alu {
+                    op: AluOp::Imul,
+                    src: Operand::Imm(_),
+                    ..
+                } => false,
+                | MInst::Vector { op, form, .. } => !matches!(
+                    (op, form),
+                    (
+                        VectorOp::AesEnc
+                            | VectorOp::AesEncLast
+                            | VectorOp::AesDec
+                            | VectorOp::AesDecLast
+                            | VectorOp::AesImc
+                            | VectorOp::AesKeygenAssist
+                            | VectorOp::Pclmulqdq
+                            | VectorOp::RoundSs
+                            | VectorOp::RoundSd
+                            | VectorOp::SqrtSs
+                            | VectorOp::SqrtSd,
+                        VectorForm::Vex256
+                    ) | (VectorOp::SqrtSs | VectorOp::SqrtSd, VectorForm::Vex128)
+                ),
+                | _ => true,
+            }
+        })
+        .collect();
+    let mut ir = String::from("abi lowered\n");
+    for index in 0..forms.len() {
+        writeln!(
+            ir,
+            "function @f{index}(i8) external {{\nblock0(v0: i8):\n    brif v0, block1, \
+             block2\nblock1:\n    return\nblock2:\n    return\n}}"
+        )
+        .unwrap();
+    }
+    let arena = Bump::new();
+    let module = parse_module(&arena, &ir).unwrap();
+    let target = Target::LinuxGnu;
+    let conv = CallConv::of(target);
+    let mut text = String::new();
+    let mut failures = Vec::new();
+    for ((id, function), inst) in module.functions().zip(&forms) {
+        let scratch = Bump::new();
+        let mut one = String::new();
+        let mut emitter = Emitter::new(&module, target, false, &mut one, &scratch);
+        emitter.header().unwrap();
+        let body = function.body.as_ref().unwrap();
+        let mut func = isel::select(
+            &module,
+            function,
+            body,
+            target,
+            isel::SelectOptions {
+                pic:                    false,
+                tls_model:              crate::target::TlsModel::default(),
+                indirect_returns_twice: false,
+                track_sources:          false,
+                keep_frame_pointer:     false,
+                stack_protector:        crate::target::StackProtector::Off,
+                avx:                    true,
+                jump_tables:            true,
+            },
+            &scratch,
+        )
+        .unwrap();
+        let allocation = regalloc::allocate(&mut func, conv, &scratch);
+        regalloc::rewrite(&mut func, &allocation, &scratch);
+        func.blocks[0].insts.insert(0, physical(*inst));
+        let frame = Frame::layout(&func, &allocation, conv, &scratch).unwrap();
+        emitter.function(id, &func, &frame, &scratch).unwrap();
+        drop(emitter);
+        if let Err(error) = crate::backend::native::object::encode(&one, &scratch) {
+            let code = one
+                .lines()
+                .filter(|line| line.starts_with('\t') && !line.starts_with("\t."))
+                .collect::<Vec<_>>()
+                .join(" | ");
+            failures.push(format!("{inst:?}: {error}: {code}"));
+        }
+        text.push_str(&one);
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    equivalent(&text).unwrap();
+}
+
+/// `inst` with each virtual register replaced by a physical one of the
+/// class its place takes, the general registers from `%r8` on (which
+/// need a REX prefix) and back round, never `%rsp` or `%rbp`.
+fn physical(mut inst: crate::backend::native::mir::MInst) -> crate::backend::native::mir::MInst {
+    use crate::backend::native::mir::{
+        MInst,
+        Operand,
+        PReg,
+        Reg,
+    };
+    let mut vector = Vec::new();
+    let mut take = |reg: &Reg| vector.push(*reg);
+    match &inst {
+        | MInst::XMov { dst, src, .. } | MInst::XAlu { dst, src, .. } => {
+            take(dst);
+            if let Operand::Reg(src) = src {
+                take(src);
+            }
+        },
+        | MInst::Move128 { reg, .. } | MInst::VectorMove { reg, .. } => take(reg),
+        | MInst::XStore { src, .. } | MInst::FloatToInt { src, .. } | MInst::MovGx { src, .. } =>
+            take(src),
+        | MInst::XZero { dst } | MInst::IntToFloat { dst, .. } => take(dst),
+        | MInst::Ucomi { lhs, rhs, .. } | MInst::StringCompare { lhs, rhs, .. } => {
+            take(lhs);
+            take(rhs);
+        },
+        | MInst::FloatToFloat { dst, src, .. } | MInst::Vector { dst, src, .. } => {
+            take(dst);
+            take(src);
+        },
+        | _ => {},
+    }
+    let general = [
+        PReg::R8,
+        PReg::R11,
+        PReg::Rbx,
+        PReg::R14,
+        PReg::Rsi,
+        PReg::R9,
+        PReg::Rdi,
+        PReg::R13,
+        PReg::Rax,
+        PReg::R12,
+        PReg::Rcx,
+    ];
+    let xmm = [PReg::Xmm9, PReg::Xmm3, PReg::Xmm14, PReg::Xmm0];
+    let mut assigned: Vec<(Reg, PReg)> = Vec::new();
+    let (mut g, mut x) = (0, 0);
+    inst.visit_registers(|reg, _| {
+        if !matches!(reg, Reg::Virt(_)) {
+            return;
+        }
+        let register = if let Some(&(_, register)) = assigned.iter().find(|(v, _)| v == reg) {
+            register
+        } else if vector.contains(reg) {
+            x += 1;
+            xmm[(x - 1) % xmm.len()]
+        } else {
+            g += 1;
+            general[(g - 1) % general.len()]
+        };
+        assigned.push((*reg, register));
+        *reg = Reg::Phys(register);
+    });
+    inst
+}

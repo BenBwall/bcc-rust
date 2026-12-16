@@ -163,6 +163,11 @@ pub(super) fn prepare<'ir>(
                     code.hardening,
                 )
                 .map_err(failure)?;
+                // An object the driver links in a later step (beside `-lm`
+                // or other inputs) needs libatomic as the one-step link
+                // gives it.
+                atomic_runtime = options.output_kind() == OutputKind::Object
+                    && native::needs_atomic_runtime(&text);
             } else if diagnosed.call_diagnostics.is_empty() {
                 llvm::compile_module(
                     module,
@@ -192,7 +197,7 @@ pub(super) fn prepare<'ir>(
                     return Err(Failure::Calls(diagnostics));
                 }
             }
-            atomic_runtime = options.backend == BackEnd::Llvm
+            atomic_runtime |= options.backend == BackEnd::Llvm
                 && options.output_kind() == OutputKind::Object
                 && llvm::needs_atomic_runtime(module);
             executable_stack =

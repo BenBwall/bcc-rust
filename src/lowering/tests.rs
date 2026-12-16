@@ -14,6 +14,7 @@ mod complex;
 mod correspondence;
 mod effects;
 mod entities;
+mod exceptions;
 mod extensions;
 mod floats;
 mod fortify;
