@@ -500,6 +500,48 @@ fn recursive_include_reports_limit_once_and_preserves_surviving_input() {
     );
 }
 
+/// An `#include` whose extra tokens run to the end of its file, with no
+/// newline, still reads the header: as an ordinary include (the preprocessor
+/// once popped the includer first and panicked on the empty stack), and as a
+/// file that includes itself, whose nesting the limit still stops (a first
+/// repair that let the includer go first never deepened the stack, and the
+/// self-inclusion ran forever).
+#[test]
+fn include_tails_ending_the_file_keep_the_includer() {
+    let headers = TempDir::new("directive");
+    headers.write("plain.h", "from_header\n");
+    headers.write("loop.h", "header_before\n#include \"loop.h\" x");
+    with_directive_tokens_at_path(
+        "caller_before\n#include \"plain.h\" x",
+        &headers.join("main.c"),
+        |tokens, context| {
+            let spellings: Vec<_> = tokens
+                .iter()
+                .map(|token| context.string_cache.at(token.contents))
+                .collect();
+            assert_eq!(spellings, ["caller_before", "from_header"]);
+            let errors = context.take_pending_errors();
+            assert_eq!(errors.len(), 1, "{errors:#?}");
+        },
+    );
+    with_directive_tokens_at_path(
+        "#include \"loop.h\" x",
+        &headers.join("main.c"),
+        |tokens, context| {
+            assert_eq!(tokens.len(), 200, "one token from each included file");
+            let errors = context.take_pending_errors();
+            assert_eq!(
+                errors
+                    .iter()
+                    .filter(|error| error.to_string().contains("include nesting"))
+                    .count(),
+                1,
+                "{errors:#?}"
+            );
+        },
+    );
+}
+
 #[test]
 fn include_nesting_supports_at_least_fifteen_header_levels() {
     let headers = TempDir::new("directive");

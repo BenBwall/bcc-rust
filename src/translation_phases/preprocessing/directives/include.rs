@@ -144,7 +144,7 @@ impl<'tu, 'x> Expander<'_, 'tu, '_, 'x> {
                 error_type: PreprocessorErrorType::ExtraTokensAfterIncludeDirective,
                 source_vectors,
             });
-            if !self.current_is_newline {
+            if !self.current_is_newline && !self.discard_tail_ending_the_file() {
                 self.skip_and_expand_until_newline();
             }
         } else if !self.current_is_newline
@@ -162,6 +162,7 @@ impl<'tu, 'x> Expander<'_, 'tu, '_, 'x> {
                     "parsing include directive",
                 )
                 .is_none()
+            && !self.discard_tail_ending_the_file()
         {
             self.skip_and_expand_until_newline();
         }
@@ -1104,6 +1105,60 @@ impl<'tu, 'x> Expander<'_, 'tu, '_, 'x> {
     /// Inspect the active expansion frames and the including file without
     /// advancing them; reading through the file's end here could enter its
     /// parent's next line before the include frame is pushed.
+    /// Discards the rest of an `#include` line that runs to the end of its
+    /// source file without a newline, leaving the frames it read exhausted
+    /// rather than popped, and returns whether it did. Reading past the
+    /// end would pop the includer's frame before the header's is pushed,
+    /// so a file that includes itself would never grow the nesting the
+    /// limit counts (C99 §6.10.2p6), and the header would have no includer
+    /// to return to.
+    fn discard_tail_ending_the_file(&mut self) -> bool {
+        let ignored = self.context.ignore_tokenizer_errors();
+        self.context.set_ignore_tokenizer_errors(true);
+        let discarded = self.discard_tail_ending_the_file_quietly();
+        self.context.set_ignore_tokenizer_errors(ignored);
+        discarded
+    }
+
+    fn discard_tail_ending_the_file_quietly(&mut self) -> bool {
+        let top = self.tokenizer_stack.len();
+        let mut exhausted = ArenaVec::new_in(self.scratch);
+        for index in (0..top).rev() {
+            let mut tokenizer = if index + 1 == top {
+                self.tokenizer.clone()
+            } else {
+                self.tokenizer_stack[index].tokenizer.clone()
+            };
+            while let Some(token) = tokenizer.next_item(self.context) {
+                // A newline of a replacement list ends that expansion only.
+                if token.kind == PreprocessorTokenType::Newline
+                    && matches!(
+                        self.tokenizer_stack[index].frame_type,
+                        TokenizerFrameType::SourceFile { .. }
+                    )
+                {
+                    return false;
+                }
+            }
+            exhausted.push((index, tokenizer));
+            if matches!(
+                self.tokenizer_stack[index].frame_type,
+                TokenizerFrameType::SourceFile { .. }
+            ) {
+                for (index, tokenizer) in exhausted {
+                    if index + 1 == top {
+                        self.tokenizer = tokenizer;
+                    } else {
+                        self.tokenizer_stack[index].tokenizer = tokenizer;
+                    }
+                }
+                self.current_is_newline = true;
+                return true;
+            }
+        }
+        false
+    }
+
     fn include_tail_is_empty(&mut self) -> bool {
         let ignored = self.context.ignore_tokenizer_errors();
         self.context.set_ignore_tokenizer_errors(true);
