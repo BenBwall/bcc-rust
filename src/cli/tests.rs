@@ -368,6 +368,7 @@ fn a_value_that_starts_with_a_dash_stays_a_value() {
 #[expect(
     clippy::disallowed_types,
     clippy::disallowed_macros,
+    clippy::disallowed_methods,
     reason = "The test collects option spellings with std strings and vectors."
 )]
 fn the_survey_option_list_matches_the_options_bcc_implements() {
