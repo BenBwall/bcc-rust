@@ -1430,7 +1430,25 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
 }
 
 impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
+    /// An object size as the target's `size_t`: the answer is computed in
+    /// 64 bits, and a target with 32-bit pointers (WebAssembly) takes its
+    /// low half, where `(size_t) -1` stays the unknown answer.
+    /// GNU extension: GCC manual, "Object Size Checking".
     pub(super) fn emit_object_size(
+        &mut self,
+        size: crate::translation_phases::semantic_analysis::ObjectSize<'tu>,
+        pointer: Option<Value>,
+        source: crate::translation_phases::SourceVectors,
+    ) -> Result<Value, LoweringError> {
+        let value = self.object_size_i64(size, pointer, source)?;
+        Ok(if self.unit.sema.types.target.pointer.size == 4 {
+            self.convert(Opcode::Trunc, Type::I32, value)
+        } else {
+            value
+        })
+    }
+
+    fn object_size_i64(
         &mut self,
         size: crate::translation_phases::semantic_analysis::ObjectSize<'tu>,
         pointer: Option<Value>,
@@ -1480,13 +1498,18 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 let left = self.choose(within, remainder, zero);
                 return Ok(self.capped(left, cap));
             },
-            | ObjectSize::Incoming { binding, offset } => (
-                *self.incoming_sizes.get(&binding).ok_or_else(|| {
+            | ObjectSize::Incoming { binding, offset } => {
+                let size = *self.incoming_sizes.get(&binding).ok_or_else(|| {
                     LoweringError::missing("incoming object size is not retained", source)
-                })?,
-                offset,
-                None,
-            ),
+                })?;
+                // The hidden argument is a `size_t`.
+                let size = if self.unit.sema.types.target.pointer.size == 4 {
+                    self.convert(Opcode::Zext, Type::I64, size)
+                } else {
+                    size
+                };
+                (size, offset, None)
+            },
             | ObjectSize::Unknown => return Ok(self.iconst(Type::I64, i128::from(u64::MAX))),
             | ObjectSize::Deferred {
                 mode,
