@@ -988,35 +988,66 @@ class Outcome:
         self.timed_out = timed_out
 
 
-def execute(command, timeout, cwd, stderr_limit=1 << 20):
+PAGE_KB = os.sysconf("SC_PAGE_SIZE") // 1024 if hasattr(os, "sysconf") else 4
+
+
+def resident_kb(pid):
+    """The resident size of process `pid` in KiB, or 0 once it is gone."""
+    try:
+        with open(f"/proc/{pid}/statm") as statm:
+            return int(statm.read().split()[1]) * PAGE_KB
+    except (OSError, IndexError, ValueError):
+        return 0
+
+
+def execute(command, timeout, cwd, rss_cap_kb=None, stderr_limit=1 << 20):
     """Run `command` with its output discarded and its error stream kept
-    (up to `stderr_limit` bytes); the peak resident size comes from wait4."""
+    (up to `stderr_limit` bytes). A watchdog kills it after `timeout`
+    seconds or once its resident size passes `rss_cap_kb`: bcc reserves its
+    arenas and stack as address space, so no rlimit can bound it. The peak
+    resident size comes from wait4."""
     with tempfile.TemporaryFile(dir=cwd) as err:
         start = time.monotonic()
         process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                   stderr=err, cwd=cwd, start_new_session=True)
+                                   stderr=err, cwd=cwd, start_new_session=True,
+                                   env=dict(os.environ, RUST_BACKTRACE="1"))
         timed_out = threading.Event()
+        over_memory = threading.Event()
+        finished = threading.Event()
 
-        def kill():
-            timed_out.set()
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+        def watch():
+            deadline = start + timeout
+            while not finished.wait(0.025):
+                if time.monotonic() > deadline:
+                    timed_out.set()
+                elif rss_cap_kb and resident_kb(process.pid) > rss_cap_kb:
+                    over_memory.set()
+                else:
+                    continue
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                return
 
-        timer = threading.Timer(timeout, kill)
-        timer.start()
+        watchdog = threading.Thread(target=watch, daemon=True)
+        watchdog.start()
         try:
             _, status, usage = os.wait4(process.pid, 0)
         finally:
-            timer.cancel()
+            finished.set()
+            watchdog.join()
         process.returncode = os.waitstatus_to_exitcode(status)
         seconds = time.monotonic() - start
         err.seek(0)
         stderr = err.read(stderr_limit).decode("utf-8", "replace")
-    return Outcome(process.returncode, stderr, seconds, usage.ru_maxrss, timed_out.is_set())
+    rss_kb = usage.ru_maxrss
+    if over_memory.is_set():
+        rss_kb = max(rss_kb, rss_cap_kb + 1)
+    return Outcome(process.returncode, stderr, seconds, rss_kb, timed_out.is_set())
 
 
+BCC_FRAME = re.compile(r"^\s*\d+: (\S*bcc_rust::\S*)$", re.MULTILINE)
 PANIC_AT = re.compile(r"panicked at ([^\n]*?):(\d+):\d+:?\n?([^\n]*)")
 
 
@@ -1039,6 +1070,13 @@ def finding_key(kind, outcome, mode):
     error line without its numbers, or the kind and mode."""
     match = PANIC_AT.search(outcome.stderr)
     if match:
+        if match.group(1).startswith("/rustc/"):
+            # A panic inside the standard library: the first frame of bcc's
+            # own in the backtrace says where.
+            frame = BCC_FRAME.search(outcome.stderr, match.end())
+            where = (re.sub(r"[<>]|::\{closure#\d+\}", "", frame.group(1)) if frame
+                     else match.group(1).split("/library/")[-1])
+            return f"panic {where}: {match.group(3).strip()[:80]}"
         return f"panic {match.group(1)}:{match.group(2)}"
     for line in outcome.stderr.splitlines():
         if any(marker in line for marker in CRASH_MARKERS):
@@ -1103,7 +1141,7 @@ def diagnostic_quality(stderr, input_name, input_lines):
 
 
 class Runner:
-    def __init__(self, bcc, output, files, builtins, timeout=10, rss_cap_mb=1024,
+    def __init__(self, bcc, output, files, builtins, timeout=10, rss_cap_mb=600,
                  identities=IDENTITIES, quality_every=20):
         self.bcc = bcc
         self.output = output
@@ -1176,7 +1214,7 @@ class Runner:
 
     def run_mode(self, case, mode, identity, standard, workdir, record):
         command = self.command(case, mode, identity, standard, workdir)
-        outcome = execute(command, self.timeout, workdir)
+        outcome = execute(command, self.timeout, workdir, self.rss_cap_kb)
         record["runs"][f"{mode} {identity}"] += 1
         kind = finding_kind(outcome, self.rss_cap_kb)
         if kind:
@@ -1235,7 +1273,7 @@ def reducer_predicate(bcc, args, key, timeout, rss_cap_kb):
         with tempfile.TemporaryDirectory(prefix="mis-reduce-") as workdir:
             (Path(workdir) / "input.c").write_bytes(data)
             command = [bcc] + [a if a != "{input}" else "input.c" for a in args]
-            outcome = execute(command, timeout, workdir)
+            outcome = execute(command, timeout, workdir, rss_cap_kb)
             kind = finding_kind(outcome, rss_cap_kb)
             return kind is not None and finding_key(kind, outcome, "reduce").split(" ")[0] == \
                 key.split(" ")[0] and (key.startswith(("timeout", "memory", "signal")) or
@@ -1373,7 +1411,7 @@ def main():
         p.add_argument("--output", required=True)
         p.add_argument("--jobs", type=int, default=2)
         p.add_argument("--timeout", type=float, default=10)
-        p.add_argument("--rss-cap-mb", type=int, default=1024)
+        p.add_argument("--rss-cap-mb", type=int, default=600)
     run.add_argument("--corpus", required=True)
     run.add_argument("--seed", type=int, default=1)
     run.add_argument("--count", type=int, default=1000)
@@ -1385,7 +1423,7 @@ def main():
     reduce.add_argument("--input", required=True)
     reduce.add_argument("--key", required=True)
     reduce.add_argument("--timeout", type=float, default=20)
-    reduce.add_argument("--rss-cap-mb", type=int, default=1024)
+    reduce.add_argument("--rss-cap-mb", type=int, default=600)
     reduce.add_argument("args", nargs=argparse.REMAINDER,
                         help="after --: bcc's arguments, with input.c as the input")
     show = sub.add_parser("print", help="print the input of a seed")
