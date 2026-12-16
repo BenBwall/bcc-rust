@@ -84,7 +84,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         mut ty: TypeId,
         declaration: DeclaredAlignment<'tu>,
     ) -> TypeId {
-        if !self.context.configuration.hardbool() {
+        if !self.hardbool_written {
             return ty;
         }
         let mut lists =
@@ -126,7 +126,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         specifiers: Option<&'tu SpecifierExtension<'tu>>,
         declarator: Declarator<'tu>,
     ) {
-        if !self.context.configuration.hardbool() {
+        if !self.hardbool_written {
             return;
         }
         let site = declarator
@@ -149,7 +149,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         attributes: Option<&'tu SpecifierExtension<'tu>>,
         site: SourceVectors,
     ) {
-        if !self.context.configuration.hardbool() {
+        if !self.hardbool_written {
             return;
         }
         let mut chain = attributes;
