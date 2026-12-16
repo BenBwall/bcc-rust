@@ -1,1 +1,1 @@
-struct S { const value; };
+int n = sizeof (const);
