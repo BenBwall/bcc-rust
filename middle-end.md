@@ -4920,8 +4920,13 @@ GCC's own builds, linked by ld.bfd, have no such adjustment.
 
 **Which functions** (`ir::split_stack`, on both back ends): every
 definition, except one with GNU `no_split_stack` (`Function::no_split_stack`,
-`no_split_stack` in the IR text) and a naked one, whose assembly body runs on
-whatever stack it is entered on, as LLVM writes it. Refused by name, on both
+`no_split_stack` in the IR text), a naked one, whose assembly body runs on
+whatever stack it is entered on, as LLVM writes it, and the resolver of a
+GNU `ifunc` (`ir::ifunc_resolvers`): in a static executable glibc runs
+`IRELATIVE` resolvers before it sets up the thread pointer, so reading
+`%fs:0x70` would fault, as it does in GCC 13's static builds. Each counts
+as code without split stacks, so the unit carries
+`.note.GNU-no-split-stack`. Refused by name, on both
 back ends: an interrupt handler and a `no_caller_saved_registers` function,
 whose `%r10` and `%r11` the check changes before the prologue could save
 them (GCC 13 and LLVM 23 both write the check there anyway), and a function
@@ -4936,7 +4941,14 @@ pointer the call runs with. GCC's `split-*` tests also declare
   address `__morestack_allocate_stack_space` returns when the segment is
   full, so `symbols::split_stack` refuses both by name ("@down: -fsplit-stack
   cannot be given to a variadic function, which LLVM 23 cannot give a
-  stack-limit check with the LLVM back end"). `-fcf-protection` beside it is
+  stack-limit check with the LLVM back end"). LLVM compares `%rsp` less the
+  frame through a 32-bit displacement, which wraps for a frame of 2 GiB or
+  more (the pinned Clang writes `lea 0x3fffffe8(%rsp),%r11` for a 3 GiB
+  frame, a check that never fires; GCC uses `movabsq`). bcc cannot know
+  LLVM's final frame when it builds the IR, so it refuses a function whose
+  stack objects alone take 1 GiB or more (`ir::LARGE_FRAME`), leaving LLVM's
+  spills and saves the other gigabyte. The native back end refuses any
+  frame of 2 GiB or more, split stacks or not. `-fcf-protection` beside it is
   refused on the command line: LLVM writes no `endbr64` where `__morestack`
   calls back into the function, where GCC does, and LLD cannot find a check
   behind `endbr64` to adjust it.
@@ -4960,17 +4972,34 @@ pointer the call runs with. GCC's `split-*` tests also declare
   `%gs:40` there with nothing to call), and WebAssembly has no machine
   stack to check (Clang 23 ignores the option).
 
-What the run time gives (GCC 13 and bcc alike): a `longjmp` out of deeper
-segments back to the first works, but the limit stays the deepest segment's,
-so a program that then grows the stack again overflows the first one; GCC's
-build of the same program crashes the same way.
+What the run time gives, the same for GCC 13 and bcc (each reproduced with
+both):
+
+- A `longjmp` out of deeper segments back to the first works, but the limit
+  stays the deepest segment's, so a program that then grows the stack again
+  overflows the first one.
+- libgcc assumes 16,000 bytes below a new thread's first frame
+  (`__stack_split_initialize`), so a thread created at `PTHREAD_STACK_MIN`
+  (16 KiB) can overflow before its first check fires.
+- A `-static` executable that creates threads crashes, and signal handlers
+  that run during a recursion crossing segments can overflow the segment
+  they interrupt.
+- Inside a shared library under lazy binding, the dynamic loader's resolver
+  runs on whatever room is left below the limit and can overflow it where a
+  recursion crosses segments (`-Wl,-z,now` avoids it).
+- A dynamic allocation in a loop that does not fit the segment takes a
+  fresh block from `__morestack_allocate_stack_space` each iteration, kept
+  until the segment is released (with LLD; gold widens such a function's
+  check, since it calls the libgcc routine, so the allocation fits).
 
 `tests/integration/split_stack.rs` runs `tests/fixtures/programs/
 split_stack_growth.c` (large frames, stack arguments, memory results,
 variable arguments, `alloca` and VLAs, an allocation aligned to 64 bytes,
 sibling calls, nested functions, `longjmp`, `qsort` calling back, and
 `pthread_exit`'s forced unwind running cleanups across segments, each in a
-64 KiB thread) on the LLVM back end and on the native one with both object
+64 KiB thread; each kind counts the calls that entered it on a fresh
+segment, from the limit at the call and at the entry, and must count at
+least one) on the LLVM back end and on the native one with both object
 writers, without and with bcc's optimizer, `-fstack-protector-all` and
 `-fPIC`; GCC 13's `-fsplit-stack` build of it passes with gold or LLD and,
 linked by ld.bfd, crashes in `pthread_exit`'s unwinder, which then runs on a

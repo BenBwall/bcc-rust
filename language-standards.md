@@ -35,8 +35,8 @@ feature matrix, is implemented through the batch pipeline. These limits remain:
 - `-fsplit-stack` and GNU `no_split_stack` work on `x86_64-unknown-linux-gnu`
   alone, and refuse by name a handler, a `no_caller_saved_registers`
   function and `__builtin_apply` on both back ends, and on the LLVM back end
-  a variadic function, an allocation aligned above 16 bytes and
-  `-fcf-protection` beside the option (see
+  a variadic function, a frame of 1 GiB or more of stack objects, an
+  allocation aligned above 16 bytes and `-fcf-protection` beside the option (see
   [middle-end.md](middle-end.md), "Split stacks"); the interpreter takes the
   option on any target.
 - Integer constants are limited to 64-bit magnitudes, except `wb` and `uwb`

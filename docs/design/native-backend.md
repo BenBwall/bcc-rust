@@ -2340,7 +2340,7 @@ by name: its static chain and `%al` would both need `%rax`.
   LLVM's is not. `__builtin_apply` is refused by name instead.
 - **Notes.** A unit with a checked function ends with
   `.section .note.GNU-split-stack,"",@progbits`, and, if it also defines a
-  function without the check (`no_split_stack`, naked), with
+  function without the check (`no_split_stack`, naked, an `ifunc` resolver), with
   `.note.GNU-no-split-stack`, as LLVM writes them; the linker then expects
   no check in that unit's functions.
 - **Objects.** The direct ELF writer encodes the sequences as the pinned
