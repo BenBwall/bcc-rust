@@ -282,7 +282,10 @@ fn quoted_strings_use_c_escapes() {
 #[test]
 fn lines_too_long_to_print_are_not_quoted() {
     for (length, quoted) in [(4000, true), (5000, false)] {
-        let text = format!("int x = {};\nint y \"abc\";\n", "1+".repeat(length / 2) + "1");
+        let text = format!(
+            "int x = {};\nint y \"abc\";\n",
+            "1+".repeat(length / 2) + "1"
+        );
         with_context(&text, |context, file| {
             let long = span(context, file, &text, "int x");
             let short = span(context, file, &text, "\"abc\"");
