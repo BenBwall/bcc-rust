@@ -1072,6 +1072,7 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
         let mut separator_reported = false;
         if !consume {
             loop {
+                let start = self.cursor.consumed;
                 let Some(argument) = self.parse_expression(
                     ExpressionMode::AssignmentExpression,
                     ExpressionBoundary::Argument,
@@ -1098,7 +1099,11 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
                 // boundary (for example a label after a malformed
                 // initializer). Avoid retrying the boundary as another call
                 // argument.
+                // An argument that read nothing (an identifier before `:`,
+                // which the argument takes for a label in `c ? f(b : d)`)
+                // would be parsed again at the same token forever.
                 if let Some(token) = token
+                    && self.cursor.consumed > start
                     && is_expression_operand_starter(token.kind)
                     && !self.at_strong_boundary(e, token)
                 {

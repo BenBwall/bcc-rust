@@ -567,6 +567,25 @@ fn missing_call_argument_comma_preserves_later_arguments() {
     });
 }
 
+/// An identifier before `:` in a call's argument, as in `c ? f(b : d)`,
+/// is no operand to the argument, which takes it for a label: the call
+/// parsed another argument at the same token, forever, keeping one each
+/// time until memory ran out (found by the malformed-input sweep). The call
+/// now ends there with a few errors.
+#[test]
+fn an_argument_that_reads_nothing_ends_the_call() {
+    for source in [
+        "void f(void) { 1 ? a(b : c); } int ok;",
+        "void f(void) { x ? g(1, y : z) : 0; } int ok;",
+        "n{?a(b:",
+    ] {
+        with_parse(source, |parsed| {
+            let errors = parser_errors(parsed).count();
+            assert!((1..=8).contains(&errors), "{source}: {:#?}", parsed.errors);
+        });
+    }
+}
+
 /// A run of arguments without separators reports the first missing `,`
 /// only, and still keeps every argument.
 #[test]
