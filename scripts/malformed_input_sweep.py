@@ -69,9 +69,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# What makes a run a finding (besides a signal, a timeout and memory).
+# What makes a run a finding (besides a signal, a timeout and memory). A
+# failed LLVM assertion aborts, which the signal reports: `--tokens` prints
+# the input's string literals, which may well say "Assertion".
 CRASH_MARKERS = ("panicked at", "internal error", "RUST_BACKTRACE", "verifier",
-                 "LLVM ERROR", "Assertion", "Stack dump", "stack overflow",
+                 "LLVM ERROR", "Stack dump", "stack overflow",
                  "has overflowed its stack", "memory allocation of")
 
 STANDARDS = ("c89", "c99", "c11", "c17", "c23", "c2y",
