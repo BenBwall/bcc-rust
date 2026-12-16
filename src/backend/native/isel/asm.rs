@@ -525,7 +525,8 @@ impl Selector<'_, '_, '_> {
     /// addresses directly (`%rip`-relative), which needs no register.
     fn direct_memory(&self, value: Value) -> Option<Mem> {
         match self.kind(value) {
-            | ValueKind::Addr(AddrBase::Slot(slot), disp) if disp.unsigned_abs() < MAX_DIRECT.unsigned_abs() =>
+            | ValueKind::Addr(AddrBase::Slot(slot), disp)
+                if disp.unsigned_abs() < MAX_DIRECT.unsigned_abs() =>
                 Some(Mem::new(
                     Base::Frame(FrameObject::Slot(slot)),
                     i32::try_from(disp).ok()?,

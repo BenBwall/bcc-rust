@@ -256,7 +256,8 @@ impl Selector<'_, '_, '_> {
     /// The memory operand addressing `value`.
     pub(super) fn address(&mut self, value: Value) -> Mem {
         match self.kind(value) {
-            | ValueKind::Addr(AddrBase::Slot(slot), disp) if disp.unsigned_abs() < MAX_DISP.unsigned_abs() =>
+            | ValueKind::Addr(AddrBase::Slot(slot), disp)
+                if disp.unsigned_abs() < MAX_DISP.unsigned_abs() =>
                 return Mem::new(
                     Base::Frame(FrameObject::Slot(slot)),
                     i32::try_from(disp).expect("the displacement was bounded"),
