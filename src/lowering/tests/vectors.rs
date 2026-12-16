@@ -178,6 +178,31 @@ fn avx_lets_vectors_and_their_wrappers_travel_whole() {
     }
 }
 
+/// A variadic function's named vector of 32 bytes, and a record that would
+/// travel whole, go in memory under Clang's rules even with AVX: LLVM's
+/// convention (`CC_X86_64_C`'s `CCIfNotVarArg`) keeps them on the stack, as
+/// `clang -mavx -S` passes them. Its result still travels whole, and a
+/// function that is not variadic keeps its YMM argument.
+#[test]
+fn variadic_functions_keep_32_byte_vector_arguments_in_memory_under_clang() {
+    use crate::configuration::CompilerIdentity;
+    let types = "typedef int V __attribute__((vector_size(32))); ";
+    for (declaration, wide) in [
+        ("void f(V x, ...) { (void)&x; }", false),
+        (
+            "void f(int k, struct { V v; } x, ...) { (void)k; (void)&x; }",
+            false,
+        ),
+        ("V f(int k, ...) { V r = { k }; return r; }", true),
+        ("void f(V x) { (void)&x; }", true),
+    ] {
+        let source = format!("{types}{declaration}");
+        let text = lower_with(&source, with_options(CompilerIdentity::Clang, &["-mavx2"]))
+            .expect("lowers");
+        assert_eq!(text.contains(", wide"), wide, "{declaration}\n{text}");
+    }
+}
+
 /// With AVX both compilers return 32 bytes in a register of their own, and
 /// Clang 64 bytes in two; on Windows Clang's are the only ones measured.
 #[test]

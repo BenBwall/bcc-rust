@@ -1347,6 +1347,20 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
         scratch: &'s Bump,
     ) -> Result<Signature<'s>, LoweringErrorKind> {
         let types = &self.sema.types;
+        // LLVM keeps every vector argument of 32 bytes or more of a variadic
+        // function on the stack, named ones too (`CC_X86_64_C` assigns YMM
+        // registers under `CCIfNotVarArg`), and Clang passes them so; GCC's
+        // named ones in YMM are refused ([`Self::check_foreign_vectors`]).
+        // So under Clang's rules such a parameter, or a record that would
+        // travel whole, goes in memory, as without AVX.
+        let vectors = if variadic && self.rules() == crate::configuration::RuleSet::Clang {
+            VectorAvx {
+                arguments: false,
+                ..vectors
+            }
+        } else {
+            vectors
+        };
         let mut params = ArenaVec::new_in(scratch);
         let mut aggregates = ArenaVec::new_in(scratch);
         let mut extensions = ArenaVec::new_in(scratch);

@@ -4032,7 +4032,10 @@ A 64-byte result is `whole 64` for Clang, which LLVM splits over YMM0 and YMM1,
 and memory for GCC. `__int128` lanes stay in memory for both. A named
 vector in a variadic function is on the stack for Clang, since LLVM's
 `CC_X86_64_C` says `CCIfNotVarArg`, and in YMM for GCC, which bcc can't write,
-so GCC's identity refuses it where another object could reach the function. A
+so GCC's identity refuses it where another object could reach the function.
+Under Clang's identity lowering builds a variadic function's parameters as
+without AVX, so such a vector, or a record that would travel whole, is
+memory for both back ends (the native back end used to take YMM0 for it). A
 vector member of a structure classifies
 as one unit (`f128` for 16 bytes, `f64` for 8, an integer for 1 to 4), as
 Clang's `classify` treats a vector field; a one-lane `double` member puts

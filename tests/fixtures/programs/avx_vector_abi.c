@@ -31,6 +31,12 @@ __m256 nine(__m256 a0, __m256 a1, __m256 a2, __m256 a3, __m256 a4, __m256 a5, __
 struct wrap wrapped(struct wrap w, float x);
 struct tagged tagged_add(struct tagged t, __m256d d);
 __m256 sum_va(int n, ...);
+#ifdef __clang__
+/* A variadic function's named vector: on the stack for Clang, as LLVM's
+ * convention keeps every vector of a variadic function, and in %ymm0 for
+ * GCC, which bcc refuses under its identity. */
+__m256d named_va(__m256d a, double x, ...);
+#endif
 v16sf scale16(v16sf a, float s);
 __m256i apply(binary f, __m256i a, __m256i b);
 extern const binary table[1];
@@ -62,6 +68,17 @@ struct tagged tagged_add(struct tagged t, __m256d d) {
   t.tag = -t.tag;
   return t;
 }
+
+#ifdef __clang__
+__m256d named_va(__m256d a, double x, ...) {
+  va_list ap;
+  va_start(ap, x);
+  double y = va_arg(ap, double);
+  __m256d b = va_arg(ap, __m256d);
+  va_end(ap);
+  return _mm256_add_pd(_mm256_mul_pd(a, _mm256_set1_pd(x)), _mm256_mul_pd(b, _mm256_set1_pd(y)));
+}
+#endif
 
 /* Pairs of a double, in the next free %xmm register while one is, and a
  * vector, always on the stack. */
@@ -125,6 +142,10 @@ static void run(void) {
   printf("tag:%d\n", t.tag);
   __m256 s = sum_va(3, 2.0, v[1], 0.5, v[2], -1.0, v[3]);
   print("sum_va", &s, 32);
+#ifdef __clang__
+  __m256d named = named_va(_mm256_setr_pd(1, 2, 3, 4), 2.0, 0.5, _mm256_setr_pd(8, 6, 4, 2));
+  print("named_va", &named, 32);
+#endif
   v16sf big = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
   v16sf scaled = scale16(big, -0.5f);
   print("scale16", &scaled, 64);
