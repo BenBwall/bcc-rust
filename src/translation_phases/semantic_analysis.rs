@@ -281,6 +281,7 @@ use crate::{
         arena_list::ArenaList,
         bump::{
             ArenaMap,
+            ArenaSet,
             ArenaVec,
             Bump,
         },
@@ -1020,6 +1021,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             },
             | Work::VectorDeclaratorAttributes(list) => {
                 let mut ty = self.take_type();
+                let member = self.member_declarators.contains(&list.as_ptr().addr());
                 for direct in list {
                     if let DirectDeclarator::Attributes(a) = direct {
                         ty = self.mode_attribute(ty, a, false);
@@ -1033,7 +1035,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                             ty = if self.layout_attribute(a) {
                                 self.types.unmodeled(UnmodeledType::ExtendedVector)
                             } else {
-                                self.vector_attribute(ty, a, true)
+                                self.vector_attribute(ty, a, true, member)
                             };
                         }
                     }
@@ -1257,7 +1259,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     while let Some(item) = chain {
                         if let SpecifierExtensionKind::Attributes(attribute) = item.kind {
                             base = self.mode_attribute(base, attribute, false);
-                            base = self.vector_attribute(base, attribute, true);
+                            base = self.vector_attribute(base, attribute, true, false);
                         }
                         chain = item.next;
                     }
@@ -1750,6 +1752,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     vectors::AttributeSite::MemberDeclarator,
                 ));
                 if let Some(decl) = d.declarator {
+                    _ = self.member_declarators.insert(decl.kind.as_ptr().addr());
                     self.work.push(Work::Declarator(decl, base, false, true));
                 } else {
                     self.values.push(base);
@@ -2413,6 +2416,9 @@ struct Analyzer<'a, 'tu, 's> {
     external:                 ArenaMap<'s, StringCacheId, usize>,
     scope_entries:            ArenaVec<'s, &'s Collection<'s, usize>>,
     parameters:               ArenaMap<'s, usize, (&'tu [Parameter<'tu>], usize)>,
+    /// The direct declarators (by address) of structure and union members,
+    /// whose alignment-only attributes align the member's storage.
+    member_declarators:       ArenaSet<'s, usize>,
     work:                     ArenaVec<'s, Work<'tu, 's>>,
     values:                   ArenaVec<'s, TypeId>,
     integers:                 ArenaVec<'s, Option<Integer>>,

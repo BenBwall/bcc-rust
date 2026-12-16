@@ -39,6 +39,13 @@ mod tests {
         matches_the_claimed_compiler("array_compound_literals.c");
     }
 
+    /// `aligned` after a vector member's declarator raises the member's
+    /// alignment and never lowers it; a typedef may lower it.
+    #[test]
+    fn aligned_vector_members_match_the_claimed_compiler() {
+        matches_the_claimed_compiler("aligned_vector_members.c");
+    }
+
     /// `__builtin_fprintf` and the `v*printf` builtins both compilers
     /// have, and GCC's `__builtin_fputs`, `__builtin_fputc`,
     /// `__builtin_putc`, `__builtin_fwrite`, `__builtin_imaxabs` and

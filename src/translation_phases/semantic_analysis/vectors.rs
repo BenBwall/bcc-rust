@@ -55,7 +55,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         chain: Option<&'tu super::SpecifierExtension<'tu>>,
         site: AttributeSite,
     ) -> TypeId {
-        let storage_alignment = site == AttributeSite::MemberDeclarator;
+        let member = site == AttributeSite::MemberDeclarator;
         let tcc_mode = site == AttributeSite::Specifiers { type_after: false };
         let mut current = chain;
         while let Some(item) = current {
@@ -73,7 +73,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     ty = if self.layout_attribute(a) {
                         self.types.unmodeled(UnmodeledType::ExtendedVector)
                     } else {
-                        self.vector_attribute(ty, a, storage_alignment)
+                        self.vector_attribute(ty, a, member, member)
                     };
                 }
                 current = item.next;
@@ -468,7 +468,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     }
 
     /// GNU `vector_size` operates on the element even on a pointer, array or
-    /// function declarator. Explicit stacks rebuild the derivations.
+    /// function declarator. Explicit stacks rebuild the derivations. With
+    /// `storage_alignment`, `aligned` alone on a type that is no vector
+    /// aligns the declared object; with `member`, after a member's
+    /// declarator, it does so for a vector type too.
     /// GNU extension: GCC manual, "Vector Extensions".
     /// <https://gcc.gnu.org/onlinedocs/gcc/Vector-Extensions.html>
     pub(super) fn vector_attribute(
@@ -476,6 +479,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         mut ty: TypeId,
         a: &AttributeSpecifier<'tu>,
         storage_alignment: bool,
+        member: bool,
     ) -> TypeId {
         let tokens = a.tokens;
         let mut bytes = None;
@@ -606,7 +610,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 ));
             }
         }
-        if let Some((element, count, mut align)) = vector {
+        // After a member's declarator, `aligned` alone sets the member's
+        // storage alignment, which it can only raise, even for a vector
+        // member: GCC and Clang place `v4d v __attribute__((aligned(8)))`
+        // at the vector's own 32-byte boundary. A typedef or an object
+        // declaration takes it as the vector type's alignment, which it may
+        // lower. GCC manual, "Common Variable Attributes" (`aligned`).
+        let member_storage = member && bytes.is_none();
+        if let Some((element, count, mut align)) = vector.filter(|_| !member_storage) {
             if let Some(value) = alignment {
                 if let Some(value) = value.filter(|n| n.is_power_of_two()) {
                     if self.honours_alignment(value, a.source_vectors) {

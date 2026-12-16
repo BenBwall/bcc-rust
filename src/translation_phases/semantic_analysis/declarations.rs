@@ -712,7 +712,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     self.types.unmodeled(UnmodeledType::ExtendedVector)
                 } else {
                     let base = self.mode_attribute(base, attribute, false);
-                    self.vector_attribute(base, attribute, true)
+                    self.vector_attribute(base, attribute, true, false)
                 };
                 self.values.push(ty);
             },
