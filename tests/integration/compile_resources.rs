@@ -884,4 +884,47 @@ void f(int x, unsigned v)                  {{
             );
         }
     }
+
+    /// A stray operand recovery skips, as `1` in `((x) 1)`, was left out of
+    /// the source of the group, index or statement expression around it,
+    /// whose tokens then no longer formed one range: its source was copied
+    /// in pieces, and each enclosing construct copied that again, so 8,000
+    /// nested parentheses took 660 MiB (found by the malformed-input sweep in
+    /// a 50,000-parenthesis line). The recovered construct's source is now
+    /// every token it read: 16,000 levels against 4,000 within eight times
+    /// the processor time, in 600 MiB.
+    #[test]
+    fn stray_operands_deep_in_nested_operands_stay_linear() {
+        let shape = |open: &'static str, close: &'static str| {
+            move |levels: usize| {
+                format!(
+                    "void g(void) {{ y = {}x{} 1{}; }}\n",
+                    open.repeat(levels),
+                    close,
+                    close
+                )
+            }
+        };
+        let budget = Budget {
+            megabytes: 600,
+            seconds:   HANG_GUARD,
+        };
+        let args = ["-fsyntax-only"];
+        for (open, close) in [("(", ")"), ("a[", "]"), ("({", ";})")] {
+            let source = shape(open, close);
+            let mut times = Vec::new();
+            for _ in 0..2 {
+                let (_, _, reference) = run_child(&source(4_000), &args, false, budget);
+                let (_, _, measured) = run_child(&source(16_000), &args, false, budget);
+                if measured < reference * 8 {
+                    break;
+                }
+                times.push((measured, reference));
+            }
+            assert!(
+                times.len() < 2,
+                "{open}: 16,000 levels against 4,000 took {times:?}"
+            );
+        }
+    }
 }

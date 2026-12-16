@@ -898,8 +898,16 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
         e: &mut ExpressionParts<'tu, 'p>,
         source: SourceVectors,
     ) -> Option<()> {
+        // The `(` was just consumed.
+        let start = self.cursor.consumed - 1;
         let statement = self.parse_compound(false)?;
-        let mut merged = self.context.merge_vectors(source, statement.source_vectors);
+        // A recovered body's source, like a recovered group's
+        // (`parse_grouped`), is every token read since the `(`.
+        let mut merged = if statement.recovered {
+            self.cursor.source_since(start)
+        } else {
+            self.context.merge_vectors(source, statement.source_vectors)
+        };
         let token = self.cursor.current();
         let consume = is_operator(token, OperatorTokenType::ClosingParenthesis);
         if consume {
@@ -934,6 +942,8 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
         e: &mut ExpressionParts<'tu, 'p>,
         opening: SourceVectors,
     ) -> Option<()> {
+        // The `(` was just consumed.
+        let start = self.cursor.consumed - 1;
         let child = self
             .parse_expression(
                 ExpressionMode::Expression,
@@ -942,7 +952,16 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
             )?
             .expression;
         let mut operator_source = opening;
-        let mut source = self.context.merge_vectors(opening, child.source_vectors);
+        // Recovery may have skipped stray tokens the child does not cover,
+        // as `1` in `((x) 1)`; the group's source is then every token it
+        // read, so it stays one range of the token array. Merging the pieces
+        // instead copied them, and each group around it copied that copy
+        // again: quadratic in the nesting.
+        let mut source = if self.hard_error_count > e.errors {
+            self.cursor.source_since(start)
+        } else {
+            self.context.merge_vectors(opening, child.source_vectors)
+        };
         let token = self.cursor.current();
         let consume = if let Some(close) =
             token.filter(|token| is_operator(Some(*token), OperatorTokenType::ClosingParenthesis))
@@ -982,6 +1001,8 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
         base: &'tu Expression<'tu>,
         opening: SourceVectors,
     ) -> Option<()> {
+        // The `[` was just consumed.
+        let start = self.cursor.consumed - 1;
         let child = self
             .parse_expression(
                 ExpressionMode::Expression,
@@ -990,8 +1011,14 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
             )?
             .expression;
         let mut operator_source = opening;
-        let mut source = self.context.merge_vectors(base.source_vectors, opening);
-        source = self.context.merge_vectors(source, child.source_vectors);
+        // A recovered index's source, like a recovered group's
+        // (`parse_grouped`), is every token read since the `[`.
+        let index = if self.hard_error_count > e.errors {
+            self.cursor.source_since(start)
+        } else {
+            self.context.merge_vectors(opening, child.source_vectors)
+        };
+        let mut source = self.context.merge_vectors(base.source_vectors, index);
         let token = self.cursor.current();
         let consume = if let Some(close) =
             token.filter(|token| is_operator(Some(*token), OperatorTokenType::ClosingSquareBracket))
