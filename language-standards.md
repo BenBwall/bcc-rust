@@ -141,29 +141,35 @@ feature matrix, is implemented through the batch pipeline. These limits remain:
   Preprocessing diagnostics precede parser diagnostics by pipeline design.
 - GCC features GCC's own run tests still find missing or different under
   the GCC identity (the
-  [2026-12-14 survey](docs/research/gcc-torture-execute-linux-2026-12-14.md)
+  [2026-12-16 survey](docs/research/gcc-torture-execute-linux-2026-12-16.md)
   and the [`gcc.dg` failure record](docs/research/gcc-dg-failures-2026-12-12.md)
   have the tests and the rest of the triage):
-  - Options the command line does not accept: `-fnon-call-exceptions`
-    (cleanups for a trapping instruction; `-fexceptions` itself runs
-    cleanups while an exception or forced unwind passes a call on the LLVM
-    back end and in the interpreter, and is refused on the native back end
-    where a function needs a landing pad; [the design](docs/design/c-exceptions.md)
-    has what remains), `-fsplit-stack`, `-frounding-math`,
-    `-funsigned-bitfields` and `-fno-strict-aliasing`, each an "unexpected
-    argument".
-  - GCC 15's `counted_by` (accepted and ignored) and
+  - `-fsplit-stack`, an "unexpected argument". `-fexceptions` runs cleanups
+    while an exception or forced unwind passes a call on the LLVM and
+    native back ends and in the interpreter on Linux, but is refused where a
+    function needs a landing pad on Windows (both back ends for
+    `x86_64-pc-windows-msvc`, the native back end for MinGW) and on
+    WebAssembly; `-fnon-call-exceptions` is refused for an operation that
+    may trap in the scope of a cleanup (an access through a pointer, an
+    integer division, floating arithmetic: "not yet supported by
+    lowering"), and under GCC's identity for WebAssembly targets, which
+    ignore it under Clang's. [The design](docs/design/c-exceptions.md) has
+    what remains. bcc does not define `__GCC_HAVE_DWARF2_CFI_ASM`.
+  - A structure or union member declared with no type specifier (C89's
+    implicit `int`: `struct s { const a; };`, a member whose only specifier
+    is an attribute) is refused in every mode ("missing type specifier"),
+    which stops `gcc.dg/bitfld-9`.
+  - GCC 15's `counted_by` (accepted and ignored by object-size queries) and
     `__builtin_counted_by_ref`, and `__builtin_has_attribute`, which is
     refused by name.
   - `no_callee_saved_registers`, refused by lowering ("calling
     conventions"); the `mode` attribute's `HF`, `HC`, `BF` and `BC` modes,
     and so complex `__bf16`; and C2y's `__builtin_uabs` family, accepted by
     semantic analysis and refused by lowering.
-  - Sibling calls that return a structure are made only for Clang's
-    `musttail` ([middle-end.md](middle-end.md), "Sibling calls"); stack
-    protectors only on Linux targets (middle-end.md, "Stack protector");
-    pointer parameters are not sized from `access` or array bounds in object
-    size queries, deliberately (below, the attribute table).
+  - Stack protectors only on Linux targets (middle-end.md, "Stack
+    protector"); pointer parameters are not sized from `access` or array
+    bounds in object size queries, deliberately (below, the attribute
+    table), nor are the answers GCC gives only when it optimizes copied.
   - `_Float128x`, which GCC 14 does not support on x86-64 either.
 
 ## CLI reference
