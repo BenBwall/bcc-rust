@@ -9,8 +9,6 @@
 //! Clang miscompiles it, and also built for `wasm32-wasip1`, whose ILP32
 //! data model it avoids depending on. `atomic_complex.c` (complex objects)
 //! prints what GCC, and the bundled Clang, print under every identity.
-//! `atomic_member_abi.c` links halves passing records with atomic members
-//! between bcc and the claimed compiler.
 
 #[cfg(test)]
 #[expect(
@@ -189,62 +187,6 @@ mod tests {
                 if let Some(expected) = reference(compiler, "atomic_half.c", &[half]) {
                     matches_on_every_back_end(identity, "atomic_half.c", &[half], &expected);
                 }
-            }
-        }
-    }
-
-    /// `atomic_member_abi.c`: records with atomic members and atomic
-    /// complex values cross between halves built by bcc's back ends and by
-    /// the compiler each identity claims, which pass them differently
-    /// (Clang in memory, GCC in registers), in every pairing.
-    #[test]
-    fn atomic_member_records_link_with_the_claimed_compiler() {
-        let name = "atomic_member_abi.c";
-        for (identity, compiler) in IDENTITIES {
-            let Some(expected) = reference(compiler, name, &[]) else {
-                continue;
-            };
-            let source = fixture(name);
-            let bcc_binary = env!("CARGO_BIN_EXE_bcc-rust");
-            let compilers: [&[&str]; 4] = [
-                &[compiler, "-O0", "-w"],
-                &[bcc_binary, identity, "-O0"],
-                &[bcc_binary, identity, "--backend=native", "--opt=bcc"],
-                &[bcc_binary, identity, "--backend=native", "--native-object"],
-            ];
-            let half = |compiler: &[&str], which: &str| {
-                let object = temporary(&format!("{which}.o"));
-                let built = Command::new(compiler[0])
-                    .args(&compiler[1..])
-                    .args([&source, which, "-c", "-o", object.to_str().unwrap()])
-                    .output()
-                    .unwrap();
-                assert!(
-                    built.status.success(),
-                    "{compiler:?}: {}",
-                    text(&built.stderr)
-                );
-                object
-            };
-            for callee in compilers {
-                let definitions = half(callee, "-DCALLEE_ONLY");
-                for caller in compilers {
-                    let checks = half(caller, "-DCALLER_ONLY");
-                    let executable = temporary("abi.exe");
-                    let linked = Command::new(compiler)
-                        .args([&definitions, &checks])
-                        .arg("-o")
-                        .arg(&executable)
-                        .arg("-latomic")
-                        .output()
-                        .unwrap();
-                    assert!(linked.status.success(), "{}", text(&linked.stderr));
-                    let run = run_native(&mut Command::new(&executable)).unwrap();
-                    assert_eq!(text(&run.stdout), expected, "{callee:?} {caller:?}");
-                    std::fs::remove_file(executable).unwrap();
-                    std::fs::remove_file(checks).unwrap();
-                }
-                std::fs::remove_file(definitions).unwrap();
             }
         }
     }

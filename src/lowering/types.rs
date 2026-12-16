@@ -575,6 +575,13 @@ fn flattened_layout<'s>(
             }
         }
     }
+    // Clang's System V classification puts a record with a flexible array
+    // member in memory; GCC since 4.4 skips the member and classifies the
+    // rest (its note: "the ABI of passing struct with a flexible array member
+    // has changed in GCC 4.4"). psABI §3.2.3, "Classification".
+    if rules == RuleSet::Clang && flags.contains(AggregateFlags::FLEXIBLE) {
+        flags |= AggregateFlags::MEMORY;
+    }
     if types.target.record_passing == RecordPassing::SingleElement
         && single_element(types, ty, scratch)?
     {

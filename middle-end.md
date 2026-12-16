@@ -2061,8 +2061,10 @@ aggregate `va_arg` descriptors use the same storage preflight as fixed aggregate
 counts must also fit `u32`, as required by IR indices and LLVM-C.
 
 **System V x86-64** (Linux): eightbyte classification per the psABI §3.2.3, with
-Clang's choices where the document leaves room — aggregates over 16 bytes,
-with a misaligned member or a flexible array member are MEMORY; INTEGER
+Clang's choices where the document leaves room — aggregates over 16 bytes or
+with a misaligned member are MEMORY, and so, under the Clang identity, are
+those with a flexible array member, which GCC (since 4.4) and the GCC
+identity classify by their other members; INTEGER
 eightbytes travel as the narrowest integer covering their scalars (or the lone
 scalar's own type), SSE ones as `f32` or `f64`, SSE+SSEUP as `f128`, and a
 narrow low part before a narrow high part widens to eight bytes. Arguments get

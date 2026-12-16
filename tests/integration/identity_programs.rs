@@ -39,6 +39,22 @@ mod tests {
         matches_the_claimed_compiler("array_compound_literals.c");
     }
 
+    /// Records with atomic members and atomic complex values cross between
+    /// halves built by bcc's back ends and by the claimed compiler, which
+    /// pass them differently (Clang in memory, GCC in registers).
+    #[test]
+    fn atomic_member_records_link_with_the_claimed_compiler() {
+        links_with_the_claimed_compiler("atomic_member_abi.c");
+    }
+
+    /// Records with a flexible array member cross between halves built by
+    /// bcc's back ends and by the claimed compiler: Clang passes them in
+    /// memory, GCC by their other members.
+    #[test]
+    fn flexible_member_records_link_with_the_claimed_compiler() {
+        links_with_the_claimed_compiler("flexible_member_abi.c");
+    }
+
     /// `aligned` after a vector member's declarator raises the member's
     /// alignment and never lowers it; a typedef may lower it.
     #[test]
@@ -578,6 +594,85 @@ mod tests {
     /// Each identity's value of `fixture` matches its compiler's build,
     /// interpreted before and after optimization and built through LLVM
     /// and the native back end.
+    /// Links fixture `name`'s definitions (`-DCALLEE_ONLY`) and calls
+    /// (`-DCALLER_ONLY`), each built by the claimed compiler and by bcc's
+    /// LLVM and native back ends (assembly and direct objects), in every
+    /// pairing under each identity, and compares each run with the
+    /// claimed compiler's whole program. Skipped off x86-64 Linux.
+    fn links_with_the_claimed_compiler(name: &str) {
+        if !cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        )) {
+            return;
+        }
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/programs")
+            .join(name)
+            .to_str()
+            .unwrap()
+            .to_owned();
+        let bcc_binary = env!("CARGO_BIN_EXE_bcc-rust");
+        for (identity, compiler) in [
+            ("--compiler-identity=clang", CLANG),
+            ("--compiler-identity=gcc", "gcc"),
+        ] {
+            let whole = temporary("whole.exe");
+            let built = Command::new(compiler)
+                .args([&source, "-w", "-o", whole.to_str().unwrap(), "-latomic"])
+                .output()
+                .unwrap();
+            assert!(
+                built.status.success(),
+                "{compiler}: {}",
+                text(&built.stderr)
+            );
+            let expected = text(&run_native(&mut Command::new(&whole)).unwrap().stdout);
+            std::fs::remove_file(whole).unwrap();
+            let compilers: [&[&str]; 4] = [
+                &[compiler, "-O0", "-w"],
+                &[bcc_binary, identity, "-O0"],
+                &[bcc_binary, identity, "--backend=native", "--opt=bcc"],
+                &[bcc_binary, identity, "--backend=native", "--native-object"],
+            ];
+            let half = |compiler: &[&str], which: &str| {
+                let object = temporary(&format!("{which}.o"));
+                let built = Command::new(compiler[0])
+                    .args(&compiler[1..])
+                    .args([&source, which, "-c", "-o", object.to_str().unwrap()])
+                    .output()
+                    .unwrap();
+                assert!(
+                    built.status.success(),
+                    "{compiler:?}: {}",
+                    text(&built.stderr)
+                );
+                object
+            };
+            for callee in compilers {
+                let definitions = half(callee, "-DCALLEE_ONLY");
+                for caller in compilers {
+                    let checks = half(caller, "-DCALLER_ONLY");
+                    let executable = temporary("halves.exe");
+                    let linked = Command::new(compiler)
+                        .args([&definitions, &checks])
+                        .arg("-o")
+                        .arg(&executable)
+                        .arg("-latomic")
+                        .output()
+                        .unwrap();
+                    assert!(linked.status.success(), "{}", text(&linked.stderr));
+                    let run = run_native(&mut Command::new(&executable)).unwrap();
+                    assert_eq!(text(&run.stdout), expected, "{name} {callee:?} {caller:?}");
+                    std::fs::remove_file(executable).unwrap();
+                    std::fs::remove_file(checks).unwrap();
+                }
+                std::fs::remove_file(definitions).unwrap();
+            }
+        }
+    }
+
     fn matches_the_claimed_compiler(fixture: &str) {
         matches_the_claimed_compiler_in(fixture, "-std=gnu17", false);
     }
