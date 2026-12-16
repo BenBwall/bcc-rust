@@ -398,3 +398,43 @@ fn gnu89_inline_bodies_reach_llvm_on_the_msvc_target() {
         }
     }
 }
+
+/// A call of `alloca` declared without a prototype with other than one
+/// argument (GCC's `Walloca-16.c`: `void *alloca (); ... alloca ()`) calls
+/// the function, as GCC's does, where analysis once expanded it in place
+/// without its operand and lowering stopped with an internal error. One
+/// argument still expands in place.
+#[test]
+fn alloca_without_a_prototype_and_one_argument_is_called() {
+    let source = "void *alloca();
+void *none(void) { return alloca(); }
+void *two(void) { return alloca(1, 2); }
+void *one(void) { return alloca(16); }";
+    let target = Target::LinuxGnu;
+    let configuration = CompilerConfiguration::default()
+        .with_target(target)
+        .with_gnu_extensions(true);
+    with_configured_module(
+        source,
+        target,
+        false,
+        Profile::PreAbi,
+        configuration,
+        |module, _| {
+            let text = module.to_string();
+            for function in ["none", "two"] {
+                let body = text
+                    .split(&format!("function @{function}("))
+                    .nth(1)
+                    .and_then(|rest| rest.split("\n}").next())
+                    .unwrap_or_else(|| panic!("{function}:\n{text}"));
+                assert!(body.contains("@alloca("), "{function}:\n{text}");
+            }
+            let one = text.split("function @one(").nth(1).unwrap();
+            assert!(
+                !one.split("\n}").next().unwrap().contains("@alloca("),
+                "{text}"
+            );
+        },
+    );
+}
