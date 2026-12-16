@@ -8,9 +8,9 @@ The three differential sweeps before this one
 the contract that malformed input yields diagnostics and a non-zero exit,
 never a panic, an internal error, an abort, a hang or unbounded memory.
 
-**Result.** 159,500 mutated inputs (1,271,585 compiler runs over eleven
+**Result.** 200,000 mutated inputs (1,594,707 compiler runs over eleven
 modes and both identities) and the 17,982 `gcc.dg` sources as they are
-found **25 distinct defects**, every one present on `main`: 20 panics,
+found **26 distinct defects**, every one present on `main`: 21 panics,
 internal errors, endless loops or wrong output (among them a valid GNU
 paste rejected and an invalid WebAssembly module emitted), and 5 quadratic
 or unbounded costs; the diagnostic-quality sample found one more, a
@@ -64,34 +64,36 @@ bytes while it keeps its key.
 
 ## Runs
 
-**159,500 mutated inputs**, seeds 1 to 159,500, by the family of
-their last mutation: token 64,721, pp 25,579, targeted 24,542, byte 12,737, splice 9,699, truncate 9,620, driver 6,317, nesting 6,285. The semantic run accepted 17,576
-under the Clang identity and 20,589 under GCC's, which then ran
+**200,000 mutated inputs**, seeds 1 to 200,000, by the family of
+their last mutation: token 81,084, pp 32,022, targeted 30,818, byte 15,956, splice 12,246, truncate 11,984, nesting 7,969, driver 7,921. The semantic run accepted 22,084
+under the Clang identity and 25,795 under GCC's, which then ran
 through every lowering mode and back end. A personality case runs under
 the Clang column only, which is why the columns differ in `-E`.
 
 | Mode | Clang identity | GCC identity |
 | --- | --- | --- |
-| `-E` | 159,339 | 153,025 |
-| `--tokens` | 153,022 | 153,025 |
-| semantic run | 159,500 | 153,183 |
-| `-fsyntax-only` | 38,311 | 38,308 |
-| `--emit=ir` | 17,107 | 20,589 |
-| `--emit=ir --opt=bcc` | 17,107 | 20,589 |
-| `--emit=llvm` | 17,107 | 20,589 |
-| native assembly | 17,107 | 20,589 |
-| native direct object | 17,107 | 20,589 |
-| WebAssembly text | 17,107 | 20,589 |
-| `--interpret` | 17,107 | 20,589 |
-| **all modes** | | **1,271,585** |
+| `-E` | 199,808 | 191,890 |
+| `--tokens` | 191,887 | 191,890 |
+| semantic run | 200,000 | 192,079 |
+| `-fsyntax-only` | 48,032 | 48,028 |
+| `--emit=ir` | 21,504 | 25,795 |
+| `--emit=ir --opt=bcc` | 21,504 | 25,795 |
+| `--emit=llvm` | 21,504 | 25,795 |
+| native assembly | 21,504 | 25,795 |
+| native direct object | 21,504 | 25,795 |
+| WebAssembly text | 21,504 | 25,795 |
+| `--interpret` | 21,504 | 25,795 |
+| **all modes** | | **1,594,707** |
 
 The binary: `main`'s development profile (`382cfe9c9`) for seeds 1 to
 15,000, then opt-level-1 builds of this branch (`c11f12de5` for 15,001 to
 35,000, `5e39d3699` after), so the later runs no longer met the bugs fixed
-by then; each finding's input was rerun on `main`'s binary and on the
-final one (`9ebe84785`, "Findings"). Raw counts: 119 panicking runs,
-124 with an internal error, 233 timeouts and
-236 over the cap, deduplicated below.
+by then. Raw counts: 151 panicking runs,
+144 with an internal error, 403 timeouts and
+251 over the cap, deduplicated below. Every input whose run panicked or
+reported an internal error (283 runs) was rerun on the final binary
+(`27fb69e30`): all end with diagnostics or compile. Seeds 1 to 1,197 also
+ran once before the memory watchdog existed; that run is not counted.
 
 **GCC's `gcc.dg` testsuite as it is** (17,982 sources, both identities,
 `-std=gnu17`: `-E`, the semantic run, and `--emit=ir --opt=bcc`, native
@@ -135,6 +137,7 @@ fails the same way; every finding was.
 | 18 | `#line 4294967295` then `#include "h.h"`, under `-E` | `#line` mutation | the line after the include overflowed computing the return marker | `59763ffa4` (#292) | fixed (`04198adc4`) |
 | 19 | `#define A(x,...) x##,##__VA_ARGS__` / `A(1)` | `gcc.dg/cpp/pr30805.c` (a `dg-do preprocess` test GCC passes) | the elided GNU comma left no placemarker, so `x ##` pasted with the next token of the file: a valid input rejected, `x` printed instead of `1` | `2ee16058e` (#33) | fixed (`ad69eb2ff`); `x ## , ## __VA_ARGS__ ## y`, where GCC and Clang both report pastes, still differs |
 | 25 | `static int bar (int); void foo (void) { int e; { int baz (void) { return bar (e); } } }` (GCC's rules) | `gcc.dg/debug/debug-4.c` | a nested function is lowered with the body around it, called or not, but reachability counted its references only when it was referenced: the static function it named was omitted, and lowering stopped with an internal error | `4cb220d3b` (#486) | fixed (`40e5274e0`): each nested function is reached from the function around it |
+| 26 | `void f(void) { 1 ? a(b : c); }` | a splice of two programs (seed 145,066; minimised `n{?a(b:`) | an identifier before `:` in a call's argument is taken for a label and left unread, while the call saw an operand starter after a missing comma and parsed another argument at the same token: an endless loop keeping an argument per turn until memory ran out | `8f688cc85` (#4) | fixed (`27fb69e30`) |
 
 ### Resource blow-ups
 
@@ -186,11 +189,11 @@ following `#endif`, which COVERAGE.md's review criteria ask to avoid; left.
 
 ## Checks
 
-On this branch's head (`9ebe84785`), after merging `main` at `042056d59`:
+On this branch's head (`27fb69e30`), after merging `main` at `042056d59`:
 `cargo +nightly fmt --check`; `cargo clippy --all-targets -- -D warnings`
 and with `--features benchmarking-internals`; `cargo test --features
 benchmarking-internals --test allocation_count` (34 passed); `cargo test
---all-targets --no-fail-fast`: 4,643 passed and the four host-toolchain
+--all-targets --no-fail-fast`: 4,644 passed and the four host-toolchain
 failures expected on this machine
 (`coff_direct_objects_link_with_both_bundled_windows_linkers`,
 `default_windows_native_fallback_reports_shared_failures_plainly`,
@@ -221,7 +224,7 @@ programs under the GCC identity and 543 under Clang's on bcc's eight arms,
   dominated by such inputs and by deep nesting of constructs all three
   compilers handle quadratically.
 - Mutations are lexical: few inputs are valid programs with unusual shapes,
-  so lowering and the back ends saw about 12% of inputs (those accepted),
+  so lowering and the back ends saw 11 to 13% of inputs (those accepted),
   mostly the generated programs with small edits. The generator does not
   construct valid programs that stress lowering (the differential sweeps
   do).
