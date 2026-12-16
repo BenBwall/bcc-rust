@@ -214,6 +214,40 @@ mod tests {
         );
     }
 
+    /// C89's implicit `int` in member declarations (`gcc.dg/bitfld-9`): a
+    /// member written with qualifiers or attributes only is an `int`, a
+    /// bit-field so written is a plain one, and a typedef name after the
+    /// qualifiers is the member's type, as GCC 13 prints with each option.
+    /// From C99 the members are `-Wimplicit-int`, an error by default as in
+    /// GCC 14 and Clang 23.
+    #[test]
+    fn members_without_type_specifiers_are_implicit_int() {
+        let fixture = "gcc_dg_implicit_int_members.c";
+        run_everywhere(fixture, &["-std=gnu89"], "7 42 9 3 4 2 8\n111\n");
+        run_everywhere(
+            fixture,
+            &["-std=gnu89", "-funsigned-bitfields"],
+            "7 42 9 3 4 2 8\n000\n",
+        );
+        for identity in ["--compiler-identity=gcc", "--compiler-identity=clang"] {
+            let output = bcc(&[
+                identity,
+                "-std=gnu17",
+                "--emit=ir",
+                "--input",
+                "struct s { const a; volatile *p; } v;",
+            ]);
+            let stderr = text(&output.stderr);
+            assert!(!output.status.success(), "{identity}: {stderr}");
+            assert_eq!(
+                stderr.matches("[-Wimplicit-int]").count(),
+                2,
+                "{identity}: {stderr}"
+            );
+            assert!(!stderr.contains("internal error"), "{stderr}");
+        }
+    }
+
     /// An atomic structure passed or returned by value is refused by name:
     /// its calling convention is not modeled.
     #[test]

@@ -407,6 +407,9 @@ pub(crate) struct StructDeclaration<'tu> {
     pub(crate) type_specifiers:        TypeSpecifiers<'tu>,
     /// As [`DeclarationSpecifiers::type_after_attributes`].
     pub(crate) type_after_attributes:  bool,
+    /// As [`DeclarationSpecifiers::implicit_int`]: C89's implicit `int`
+    /// for a member written with qualifiers or attributes only.
+    pub(crate) implicit_int:           bool,
     pub(crate) struct_declarator_list: ArenaList<'tu, StructDeclarator<'tu>>,
     pub(crate) source_vectors:         SourceVectors,
 }
