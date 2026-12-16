@@ -868,7 +868,8 @@ void f(int x, unsigned v)                  {{
             seconds:   HANG_GUARD,
         };
         let args = ["-fsyntax-only"];
-        for source in [&fenv as &dyn Fn(usize) -> String, &pack] {
+        let shapes: [&dyn Fn(usize) -> String; 2] = [&fenv, &pack];
+        for source in shapes {
             let mut times = Vec::new();
             for _ in 0..2 {
                 let (_, _, reference) = run_child(&source(4_000), &args, false, budget);
