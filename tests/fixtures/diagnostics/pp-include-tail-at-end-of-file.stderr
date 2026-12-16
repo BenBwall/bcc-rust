@@ -1,0 +1,13 @@
+warning: extra tokens at end of `#include` directive
+ --> pp-include-tail-at-end-of-file.c:3:29
+  |
+3 | #include "included-error.h" x
+  |                             ^ ignored
+
+error: expected an identifier or `(` in the declarator, found `;`
+ --> included-error.h:1:19
+  |
+1 | int header_value, ;
+  |                   ^ expected a name
+
+1 error and 1 warning generated.

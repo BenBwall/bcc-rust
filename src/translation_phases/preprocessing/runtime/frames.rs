@@ -40,7 +40,13 @@ impl<'x> Expander<'_, '_, '_, 'x> {
         &mut self,
         frame: TokenizerFrame<'x>,
     ) {
-        self.tokenizer_stack.last_mut().unwrap().tokenizer = take(&mut self.tokenizer);
+        // The includer's frame is gone when the tail of an `#include` ran to
+        // the end of the input without a newline (`#include "a.h" x` at the
+        // end of the main file): its exhausted tokenizer needs no saving,
+        // and the header is still read, as in GCC and Clang.
+        if let Some(parent) = self.tokenizer_stack.last_mut() {
+            parent.tokenizer = take(&mut self.tokenizer);
+        }
         self.tokenizer = frame.tokenizer.clone();
         self.tokenizer_stack.push(frame);
         self.pushed_frames += 1;
