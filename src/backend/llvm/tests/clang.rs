@@ -380,6 +380,27 @@ fn command_lines_follow_the_options() {
         arguments(None, false, OutputKind::Object),
         format!("{target} -fuse-ld=lld -c in.o -o out")
     );
+    // `-fsplit-stack` reaches clang's link, which adds
+    // `--wrap=pthread_create` for libgcc's thread setup.
+    let mut code = CodeOptions::default();
+    code.hardening.split_stack = true;
+    let options = LlvmOptions {
+        opt: None,
+        disable_llvm_passes: false,
+        target: Target::LinuxGnu,
+        kind: OutputKind::Executable,
+        code,
+        fast_math_runtime: false,
+    };
+    let command = toolchain.command(Path::new("in.o"), Path::new("out"), options);
+    let split: Vec<_> = command
+        .get_args()
+        .map(|argument| argument.to_str().unwrap())
+        .collect();
+    assert_eq!(
+        split.join(" "),
+        format!("{target} -fuse-ld=lld -fsplit-stack in.o -o out -lm")
+    );
 }
 
 #[test]

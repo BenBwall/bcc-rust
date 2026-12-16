@@ -112,11 +112,6 @@ const REFUSED: &[(&str, &str)] = &[
         "bcc's -ftrapv traps on overflow directly, without a handler",
     ),
     (
-        "-fsplit-stack",
-        "bcc's functions run on one contiguous stack, which a program that relies on split stacks \
-         would overflow",
-    ),
-    (
         "-fsemantic-interposition",
         "bcc does not promise interposable calls",
     ),
@@ -539,7 +534,6 @@ const IGNORED: &[&str] = &[
     "-fno-coverage*",
     "-fno-test-coverage",
     "-fno-instrument-functions",
-    "-fno-split-stack",
     "-fno-stack-check",
     "-fno-stack-limit",
     "-fno-jmc",
@@ -980,7 +974,6 @@ mod tests {
             "-fshort-enums",
             "-fno-inline-atomics",
             "-fexec-charset=latin1",
-            "-fsplit-stack",
             "-fsanitize=address",
             "-fprofile-arcs",
             "-fopenmp",

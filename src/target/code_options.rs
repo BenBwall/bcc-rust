@@ -132,6 +132,11 @@ pub(crate) struct Hardening {
     pub(crate) undefined:          super::sanitizers::UndefinedSanitizer,
     /// `-pg`: each function calls `mcount` on entry, for `gprof`.
     pub(crate) profile:            bool,
+    /// `-fsplit-stack`: each function checks the stack limit glibc keeps
+    /// for the thread and calls libgcc's `__morestack` for a new stack
+    /// segment when its frame would not fit (`crate::ir::split_stack`).
+    /// Only `x86_64-unknown-linux-gnu` has it (`Cli::report_split_stack`).
+    pub(crate) split_stack:        bool,
 }
 
 impl Hardening {
@@ -145,6 +150,7 @@ impl Hardening {
         sanitize_thread:    false,
         undefined:          super::sanitizers::UndefinedSanitizer::NONE,
         profile:            false,
+        split_stack:        false,
     };
 
     /// What a compilation for `target` has before its options: on Linux,
@@ -161,7 +167,11 @@ impl Hardening {
     }
 
     /// What makes the bundled clang link the run-time support these need: a
-    /// sanitizer's library, or the profiling startup file.
+    /// sanitizer's library, the profiling startup file, or split stacks'
+    /// `--wrap=pthread_create`, through which libgcc sets up each new
+    /// thread's stack limit (GCC's and Clang's drivers both pass it with
+    /// `-fsplit-stack`; libgcc's `__morestack` itself comes from `-lgcc`,
+    /// which every link has).
     /// `UndefinedBehaviorSanitizer`'s reports come from the library the
     /// compiler bcc answers as links: Clang's, which its address and thread
     /// sanitizers' libraries contain, or GCC's `libubsan`, which GCC links
@@ -178,6 +188,7 @@ impl Hardening {
             (undefined && !gcc_library).then_some("-fsanitize=undefined"),
             gcc_library.then_some("-Wl,--push-state,--no-as-needed,-lubsan,--pop-state"),
             self.profile.then_some("-pg"),
+            self.split_stack.then_some("-fsplit-stack"),
         ]
         .into_iter()
         .flatten()

@@ -45,7 +45,8 @@
 //!   `parser/lexer.rs` splitting it into tokens.
 //! - Analysis and checking: `cfg.rs` computes predecessors and successors;
 //!   `dominators.rs` reverse post-order and the dominator tree; `verifier.rs`
-//!   checks a module and reports structured errors.
+//!   checks a module and reports structured errors; `split_stack.rs` decides
+//!   which functions `-fsplit-stack` checks.
 //! - `tests.rs` and `tests/` exercise each of these.
 //!
 //! The IR is not a C translation phase. Where one of its rules exists because
@@ -73,6 +74,7 @@ mod printer;
 // Analysis and checking
 mod cfg;
 mod dominators;
+mod split_stack;
 mod verifier;
 
 pub(crate) use bits::{
@@ -199,6 +201,12 @@ pub(crate) use parser::{
     ParseError,
     ParseErrorKind,
     parse_module,
+};
+pub(crate) use split_stack::{
+    LARGE_FRAME,
+    SplitStackRefusal,
+    ifunc_resolvers,
+    split_stack,
 };
 pub(crate) use types::Type;
 pub(crate) use verifier::{
@@ -332,6 +340,9 @@ pub(crate) struct Function<'ir> {
     /// relatives whatever the function's objects, and the only guarded
     /// functions under `-fstack-protector-explicit`.
     pub(crate) stack_protect:      bool,
+    /// GNU `no_split_stack`: no stack-limit check under `-fsplit-stack`
+    /// ([`split_stack`]).
+    pub(crate) no_split_stack:     bool,
     /// GNU `no_instrument_function`: `-pg` leaves this function alone.
     pub(crate) no_instrument:      bool,
     /// GNU `no_sanitize`: the sanitizers that leave this function alone.

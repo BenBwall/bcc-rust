@@ -117,6 +117,7 @@
 -fno-signed-bitfields
 -fno-signed-char
 -fno-signed-zeros
+-fno-split-stack
 -fno-stack-clash-protection
 -fno-stack-protector
 -fno-strict-aliasing
@@ -150,6 +151,7 @@
 -fsigned-bitfields
 -fsigned-char
 -fsigned-zeros
+-fsplit-stack
 -fsso-struct=big-endian
 -fsso-struct=little-endian
 -fsso-struct=native

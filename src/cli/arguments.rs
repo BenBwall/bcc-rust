@@ -697,6 +697,8 @@ impl Cli {
                 | "-fstack-clash-protection" => hardening.stack_clash = true,
                 | "-fno-stack-clash-protection" => hardening.stack_clash = false,
                 | "-pg" => hardening.profile = true,
+                | "-fsplit-stack" => hardening.split_stack = true,
+                | "-fno-split-stack" => hardening.split_stack = false,
                 | "-fno-omit-frame-pointer" => hardening.keep_frame_pointer = true,
                 | "-fomit-frame-pointer" => hardening.keep_frame_pointer = false,
                 | _ => {},
@@ -1042,6 +1044,67 @@ impl Cli {
             );
         }
         failed
+    }
+
+    /// Refuses `-fsplit-stack` by name where the code would not grow its
+    /// stack: split stacks need the stack limit glibc reserves for them in
+    /// the thread's control block (`%fs:0x70`, `tcbhead_t`'s
+    /// `__private_ss`) and libgcc's `__morestack`, which bcc has only on
+    /// `x86_64-unknown-linux-gnu`. Inspection views and `--emit=ir` write no
+    /// code, and the interpreter keeps each call's frame in memory of its
+    /// own rather than on a machine stack, so a program runs there whatever
+    /// its stack needs, as split stacks promise, up to the interpreter's
+    /// frame limit, which is the same with and without the option. With the
+    /// LLVM back end it refuses `-fcf-protection`'s branch tracking beside
+    /// it: LLVM 23 writes no `endbr64` where `__morestack` calls back into
+    /// the function (GCC does), so indirect branch tracking would stop the
+    /// program, and LLD cannot find a check behind an `endbr64` to adjust
+    /// for a call into code without split stacks. (The native back end
+    /// refuses `-fcf-protection` itself.) Returns whether it refused it.
+    /// GNU extension: GCC manual, "Code Gen Options", `-fsplit-stack`; glibc
+    /// `sysdeps/x86_64/nptl/tls.h`; libgcc `config/i386/morestack.S`.
+    pub(super) fn report_split_stack(&self) -> bool {
+        use super::{
+            code_generation::Emit,
+            driver::{
+                Severity,
+                report,
+            },
+        };
+        let generation = &self.code_generation;
+        if !generation.requested()
+            || generation.interpret
+            || matches!(generation.emit, Some(Emit::Ir | Emit::IrAbi))
+            || !self.last_of("-fsplit-stack", "-fno-split-stack")
+        {
+            return false;
+        }
+        if self.target == Target::LinuxGnu {
+            if generation.backend != BackEnd::Llvm || !self.hardening().branch_protection {
+                return false;
+            }
+            report(
+                self,
+                Severity::Error,
+                format_args!(
+                    "'-fcf-protection' cannot be combined with '-fsplit-stack' with the LLVM back \
+                     end: LLVM 23 places no endbr64 where __morestack calls back into each \
+                     function, so indirect branch tracking would stop the program"
+                ),
+            );
+            return true;
+        }
+        let triple = self.target.triple();
+        report(
+            self,
+            Severity::Error,
+            format_args!(
+                "'-fsplit-stack' is not supported for target '{triple}': bcc's split stacks need \
+                 glibc's stack limit in the thread control block and libgcc's __morestack, which \
+                 only x86_64-unknown-linux-gnu has"
+            ),
+        );
+        true
     }
 
     /// The library functions code generation may treat as builtins, from
@@ -1611,7 +1674,9 @@ impl LanguageFlag {
             | "-masm=intel"
             | "-masm=att"
             | "-fno-omit-frame-pointer"
-            | "-fomit-frame-pointer" => return Some(Self::Code),
+            | "-fomit-frame-pointer"
+            | "-fsplit-stack"
+            | "-fno-split-stack" => return Some(Self::Code),
             | _ if is_hardening_option(text) => return Some(Self::Code),
             | _ if is_diagnostic_presentation(text) => return Some(Self::Presentation),
             | "-fstrict-aliasing" | "-fno-strict-aliasing" | "-fno-ident" =>

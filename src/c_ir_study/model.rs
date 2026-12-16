@@ -327,6 +327,7 @@ fn ordinary_symbol(attributes: &EntityAttributes<'_>) -> bool {
             no_instrument:         false,
             no_stack_protector:    false,
             stack_protect:         false,
+            no_split_stack:        false,
             no_sanitize_address:   false,
             no_sanitize_thread:    false,
             no_sanitize_undefined: _,

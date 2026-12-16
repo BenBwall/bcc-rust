@@ -11,6 +11,10 @@
 //! 16-byte aligned, so the block starts aligned to 16; an alignment above 16
 //! allocates `align - 16` extra bytes and rounds the address up within them,
 //! never down into the outgoing arguments a callee may write.
+//! Under `-fsplit-stack` a checked function's allocation compares the
+//! lowered `%rsp` with the stack segment's limit first and, past it, takes
+//! the block from libgcc's `__morestack_allocate_stack_space`, leaving `%rsp`
+//! where it was ([`crate::backend::native::mir::Callee::SplitStackAllocate`]).
 //! `stack_save` reads `%rsp`; `stack_restore` writes it back, releasing
 //! every later allocation (C99 §6.2.4p6, p. 32; PDF p. 44).
 //!
@@ -78,6 +82,20 @@ impl Selector<'_, '_, '_> {
                 });
             },
         }
+        if self.split_stack {
+            self.copy(Reg::Phys(PReg::Rdi), bytes);
+            self.func.calls = true;
+            self.emit(MInst::Call {
+                callee:        Callee::SplitStackAllocate,
+                uses:          PRegSet::of(&[PReg::Rdi]),
+                clobbers:      self.conv.caller_saved,
+                returns_twice: false,
+                guarded:       false,
+            });
+            self.copy(dst, Reg::Phys(PReg::Rax));
+            self.align_block(dst, extra, align);
+            return;
+        }
         if matches!(self.target, Target::WindowsGnu | Target::WindowsMsvc) {
             let probe = if self.target == Target::WindowsMsvc {
                 "__chkstk"
@@ -108,6 +126,12 @@ impl Selector<'_, '_, '_> {
             dst,
             addr: Mem::new(Base::Frame(FrameObject::OutgoingEnd), 0),
         });
+        self.align_block(dst, extra, align);
+    }
+
+    /// Rounds the address of a dynamic block with `extra` spare bytes up to
+    /// `align`.
+    fn align_block(&mut self, dst: Reg, extra: u64, align: Align) {
         if extra > 0 {
             // The block starts 16-byte aligned and has `extra` spare bytes,
             // so the next multiple of `align` is at most `extra` above it.

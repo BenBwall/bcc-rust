@@ -263,6 +263,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 | Rule::NoInline => self.inline_attribute(subject, attribute, Inlining::Never),
                 | Rule::AlwaysInline => self.inline_attribute(subject, attribute, Inlining::Always),
                 | Rule::NoStackProtector => self.no_stack_protector(subject, attribute),
+                | Rule::NoSplitStack => self.no_split_stack(subject, attribute),
                 | Rule::StackProtect => self.stack_protect(subject, attribute),
                 | Rule::NoInstrument => self.no_instrument(subject, attribute),
                 | Rule::NoSanitize => self.no_sanitize(subject, attribute),
@@ -726,6 +727,22 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         };
         let entity = self.entity_of(binding);
         self.attributes.entity(entity).no_stack_protector = true;
+    }
+
+    /// GCC's `no_split_stack` on a function, which it keeps out of
+    /// `-fsplit-stack` (`crate::ir::split_stack`); elsewhere it is ignored
+    /// with a warning. GNU extension: GCC manual, "Common Function
+    /// Attributes".
+    fn no_split_stack(&mut self, subject: Subject, attribute: WrittenAttribute<'_>) {
+        if !self.no_arguments(attribute) {
+            return;
+        }
+        let Subject::Function { binding, .. } = subject else {
+            self.ignored(attribute);
+            return;
+        };
+        let entity = self.entity_of(binding);
+        self.attributes.entity(entity).no_split_stack = true;
     }
 
     /// GCC's `stack_protect` on a function: a guard under

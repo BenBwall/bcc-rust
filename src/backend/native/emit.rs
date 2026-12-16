@@ -77,6 +77,7 @@ use super::{
         PRegSet,
         Reg,
         ShiftAmount,
+        SplitStack,
         SymbolRef,
         TlsOffset,
         VectorForm,
@@ -124,6 +125,28 @@ pub(crate) const INLINE_ASM_START: &str = "#APP";
 /// writes it.
 pub(crate) const MODULE_ASM_START: &str = "# Start of file scope inline assembly";
 
+/// Where glibc keeps the thread's stack limit for split stacks: the
+/// `__private_ss` word of `tcbhead_t`, at `%fs:0x70`, which libgcc's
+/// `__morestack` sets for each new segment.
+/// glibc `sysdeps/x86_64/nptl/tls.h`; libgcc `config/i386/morestack.S`
+/// (`X86_64_SAVE_NEW_STACK_BOUNDARY`).
+const STACK_LIMIT: u32 = 0x70;
+
+/// A frame that takes fewer bytes than this compares `%rsp` itself with the
+/// stack limit: `__morestack` leaves at least as many free below the limit
+/// it sets (GCC's `SPLIT_STACK_AVAILABLE`, LLVM's `kSplitStackAvailable`).
+const SPLIT_STACK_AVAILABLE: u32 = 256;
+
+/// Whether `-fsplit-stack` applies, and whether the unit has a function
+/// written with its stack-limit check and one without, which the object's
+/// notes say (`Emitter::split_stack_notes`).
+#[derive(Clone, Copy, Default)]
+struct SplitNotes {
+    on:        bool,
+    checked:   bool,
+    unchecked: bool,
+}
+
 /// Writes one module's assembly.
 #[expect(
     clippy::struct_excessive_bools,
@@ -150,6 +173,11 @@ pub(crate) struct Emitter<'o, 'm, 'ir> {
     /// The next number a stack protector's check label takes, unique in
     /// the listing.
     guard_uid:            u32,
+    /// The next number a split-stack allocation's labels take, after its
+    /// function's number.
+    split_uid:            u32,
+    /// What `-fsplit-stack` asks and what the unit's functions did.
+    split_stack:          SplitNotes,
     /// What each listing line of a function is for, when asked.
     recorder:             Option<ListingRecorder<'o>>,
     /// The debug information `-g` asks for.
@@ -236,6 +264,8 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
             asm_uid: 0,
             resume_uid: 0,
             guard_uid: 0,
+            split_uid: 0,
+            split_stack: SplitNotes::default(),
             recorder: None,
             debug: None,
             unwind: Unwind::Tables,
@@ -250,6 +280,12 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
     /// than through `DW.ref.__gcc_personality_v0`.
     pub(crate) const fn absolute_personality(&mut self) {
         self.indirect_personality = false;
+    }
+
+    /// Writes the code of `-fsplit-stack`: each function's stack-limit
+    /// check and the object's notes.
+    pub(crate) const fn split_stack(&mut self) {
+        self.split_stack.on = true;
     }
 
     /// Writes the call-frame information `unwind` says, rather than the
@@ -441,10 +477,20 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
             debug.prologue(self.out, !frame.writes_prologue())?;
         }
         let from = self.written();
+        if self.split_stack.on {
+            if func.split_stack.is_some() {
+                self.split_stack.checked = true;
+            } else {
+                self.split_stack.unchecked = true;
+            }
+        }
         if function.entry == EntryConvention::Interrupt {
             self.handler_prologue(frame)?;
         } else {
-            self.prologue(frame)?;
+            if let Some(split) = func.split_stack {
+                self.split_stack_check(id, frame, split)?;
+            }
+            self.prologue(frame, func.split_stack)?;
         }
         self.record(from, id, InstSource::Entry);
         let aligned = aligned_blocks(func, arena);
@@ -750,7 +796,108 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
         )
     }
 
-    fn prologue(&mut self, frame: &Frame<'_>) -> fmt::Result {
+    /// The `-fsplit-stack` check before the prologue, as GCC writes it
+    /// (`ix86_expand_split_stack_prologue`): `%rsp`, less the frame from
+    /// [`SPLIT_STACK_AVAILABLE`] bytes on, against the thread's limit; if
+    /// the segment is too small, `__morestack` gets the frame's size in
+    /// `%r10` and the bytes of stack arguments to copy in `%r11`, allocates
+    /// a segment, and calls the code after the `retq` that follows its call
+    /// on it. When the function returns there, `__morestack` releases the
+    /// segment and returns to that `retq`, which returns to the caller.
+    /// The CFA stays `%rsp + 8` throughout, the CIE's rule: `__morestack`'s
+    /// own call-frame information steps over the `retq` to the caller.
+    ///
+    /// The first bytes are `cmpq %fs:0x70, %rsp` or `leaq -N(%rsp), %r11`
+    /// with a 32-bit displacement, the forms a linker (gold, LLD) rewrites
+    /// to reserve more stack where the function calls code without split
+    /// stacks, and `__morestack_non_split` recognizes a variadic function by
+    /// the `leaq 24(%rbp), %r11` right after the `retq`, which finds the
+    /// caller's stack arguments through `__morestack`'s frame: such a
+    /// function keeps where its variable arguments start in `%r11`, for the
+    /// prologue to store ([`FrameObject::IncomingBase`]). A nested
+    /// function's static chain waits in `%rax`, which `__morestack` keeps.
+    /// GNU extension: GCC manual, "Code Gen Options", `-fsplit-stack`;
+    /// libgcc `config/i386/morestack.S`; LLVM
+    /// `X86FrameLowering::adjustForSegmentedStacks`; LLD
+    /// `X86_64::adjustPrologueForCrossSplitStack`.
+    fn split_stack_check(
+        &mut self,
+        id: FuncId,
+        frame: &Frame<'_>,
+        split: SplitStack,
+    ) -> fmt::Result {
+        let bytes = frame.split_stack_bytes();
+        let uid = id.index();
+        if bytes < SPLIT_STACK_AVAILABLE {
+            writeln!(self.out, "\tcmpq\t%fs:{STACK_LIMIT}, %rsp")?;
+        } else {
+            writeln!(self.out, "\tleaq\t-{bytes}(%rsp), %r11")?;
+            writeln!(self.out, "\tcmpq\t%fs:{STACK_LIMIT}, %r11")?;
+        }
+        writeln!(self.out, "\tjae\t.LMS{uid}")?;
+        if split.chain {
+            writeln!(self.out, "\tmovq\t%r10, %rax")?;
+        }
+        writeln!(self.out, "\tmovl\t${bytes}, %r10d")?;
+        writeln!(self.out, "\tmovl\t${}, %r11d", split.arguments)?;
+        writeln!(self.out, "\tcallq\t__morestack\n\tretq")?;
+        if split.chain {
+            writeln!(self.out, "\tmovq\t%rax, %r10")?;
+        }
+        if split.variadic_base {
+            writeln!(self.out, "\tleaq\t24(%rbp), %r11\n\tjmp\t.LMSB{uid}")?;
+            writeln!(self.out, ".LMS{uid}:\n\tleaq\t8(%rsp), %r11\n.LMSB{uid}:")
+        } else {
+            writeln!(self.out, ".LMS{uid}:")
+        }
+    }
+
+    /// A dynamic allocation under `-fsplit-stack`
+    /// ([`Callee::SplitStackAllocate`]): the new `%rsp` against the limit at
+    /// `%fs:0x70`, as the prologue's check compares it, and past it a block
+    /// from libgcc's `__morestack_allocate_stack_space`, which is hidden in
+    /// libgcc's archive, so the call binds locally.
+    fn split_stack_allocate(&mut self, id: FuncId, frame: &Frame<'_>) -> fmt::Result {
+        let (function, number) = (id.index(), self.split_uid);
+        self.split_uid += 1;
+        let (_, above) = frame.address(FrameObject::OutgoingEnd);
+        writeln!(self.out, "\tmovq\t%rsp, %rax\n\tsubq\t%rdi, %rax")?;
+        writeln!(
+            self.out,
+            "\tcmpq\t%fs:{STACK_LIMIT}, %rax\n\tjb\t.LMSA{function}_{number}"
+        )?;
+        writeln!(self.out, "\tmovq\t%rax, %rsp\n\tleaq\t{above}(%rsp), %rax")?;
+        writeln!(
+            self.out,
+            "\tjmp\t.LMSD{function}_{number}\n.LMSA{function}_{number}:"
+        )?;
+        writeln!(
+            self.out,
+            "\tcallq\t__morestack_allocate_stack_space\n.LMSD{function}_{number}:"
+        )
+    }
+
+    /// The notes that tell the linker this object's code checks the stack
+    /// limit (`.note.GNU-split-stack`), and that some does not
+    /// (`.note.GNU-no-split-stack`), so that it adjusts the check of a
+    /// function that calls code without one, as LLVM writes them.
+    fn split_stack_notes(&mut self) -> fmt::Result {
+        let SplitNotes {
+            checked, unchecked, ..
+        } = self.split_stack;
+        if checked {
+            writeln!(self.out, "\t.section\t.note.GNU-split-stack,\"\",@progbits")?;
+            if unchecked {
+                writeln!(
+                    self.out,
+                    "\t.section\t.note.GNU-no-split-stack,\"\",@progbits"
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    fn prologue(&mut self, frame: &Frame<'_>, split: Option<SplitStack>) -> fmt::Result {
         let size = frame.allocation();
         let mut cfa = 8;
         for (index, &register) in frame.saved.iter().enumerate() {
@@ -809,6 +956,16 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
         }
         if !self.elf {
             self.seh(format_args!(".seh_endprologue"))?;
+        }
+        // The check left where the stack arguments start in `%r11`, which
+        // the guard's copy then takes.
+        if split.is_some_and(|split| split.variadic_base) {
+            let (base, offset) = frame.address(FrameObject::IncomingBase);
+            writeln!(
+                self.out,
+                "\tmovq\t%r11, {offset}(%{})",
+                base.name(Width::B64)
+            )?;
         }
         self.store_guard(frame)?;
         // The outgoing arguments start at `%rsp`; an over-aligned copy
@@ -1004,7 +1161,8 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
                 "{rex}\tjmpq\t*%{}",
                 target.phys().name(Width::B64)
             ),
-            | Callee::TlsGetAddr { .. } => unreachable!("no sibling call reaches __tls_get_addr"),
+            | Callee::TlsGetAddr { .. } | Callee::SplitStackAllocate =>
+                unreachable!("no sibling call reaches a runtime sequence"),
         }
     }
 
@@ -1241,6 +1399,7 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
                     "\tleaq\t{}@TLSLD(%rip), %rdi\n\tcallq\t__tls_get_addr@PLT",
                     symbol_name(self.module, symbol)
                 ),
+                | Callee::SplitStackAllocate => self.split_stack_allocate(func, frame),
             },
             | MInst::XMov { width, dst, src } => match src {
                 | Operand::Reg(src) =>
@@ -1713,6 +1872,7 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
         }
         if self.elf {
             self.personality_reference()?;
+            self.split_stack_notes()?;
             // Trampolines run on the stack, which the module then needs
             // executable, as GCC marks it.
             let stack = if self.module.uses_trampolines() {
