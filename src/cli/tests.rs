@@ -358,3 +358,108 @@ fn a_value_that_starts_with_a_dash_stays_a_value() {
         );
     }
 }
+
+/// The GCC test runners pass a test's `-f` options to bcc from
+/// `scripts/gcc_survey_options.list` under `--implemented-options`. Every
+/// `-f` option of GCC's that bcc implements must be listed there or
+/// excluded with a reason, and nothing listed may be one bcc does not
+/// implement, so the list cannot drift from [`arguments::LanguageFlag`].
+#[test]
+#[expect(
+    clippy::disallowed_types,
+    clippy::disallowed_macros,
+    reason = "The test collects option spellings with std strings and vectors."
+)]
+fn the_survey_option_list_matches_the_options_bcc_implements() {
+    const LIST: &str = include_str!("../../scripts/gcc_survey_options.list");
+    const GCC: &str = include_str!("personality/options/gcc-flags.list");
+    // Values tried for an option GCC lists as taking one without naming
+    // them (`-fNAME=`).
+    const VALUES: &[&str] = &[
+        "0",
+        "1",
+        "2",
+        "3",
+        "4",
+        "8",
+        "16",
+        "default",
+        "hidden",
+        "internal",
+        "protected",
+        "standard",
+        "fast",
+        "big-endian",
+        "little-endian",
+        "native",
+        "intel",
+        "att",
+    ];
+    let entries = || {
+        LIST.lines()
+            .map(|line| line.split('#').next().unwrap_or_default().trim())
+            .filter(|line| !line.is_empty())
+    };
+    let listed: Vec<&str> = entries().filter(|x| !x.starts_with('!')).collect();
+    let excluded: Vec<&str> = entries().filter_map(|x| x.strip_prefix('!')).collect();
+    let mut errors = Vec::new();
+    for option in listed.iter().chain(&excluded) {
+        let probe = if option.ends_with('=') {
+            format!("{option}no such value")
+        } else {
+            (*option).to_owned()
+        };
+        if !arguments::implements_language_option(&probe) {
+            errors.push(format!("{option} is listed but bcc does not implement it"));
+        }
+    }
+    let known = |option: &str| {
+        listed.contains(&option)
+            || excluded
+                .iter()
+                .any(|x| *x == option || (x.ends_with('=') && option.starts_with(x)))
+    };
+    for line in GCC.lines().filter(|line| line.starts_with("-f")) {
+        let base = line.split_whitespace().next().unwrap_or_default();
+        let candidates: Vec<String> = if let Some((name, values)) = base.split_once('=') {
+            let prefix = format!("{name}=");
+            // An option taking any value, such as `-ftls-model=`, is known
+            // by one listed value or by its excluded prefix.
+            if arguments::implements_language_option(&format!("{prefix}no such value")) {
+                if !listed.iter().any(|x| x.starts_with(&prefix)) && !known(&prefix) {
+                    errors.push(format!(
+                        "{prefix} is implemented but neither listed nor excluded"
+                    ));
+                }
+                continue;
+            }
+            // GCC lists the values of some (`=[full|branch|none]`).
+            let values = values.strip_prefix('[').and_then(|x| x.strip_suffix(']'));
+            values
+                .map_or(VALUES.to_vec(), |values| values.split('|').collect())
+                .iter()
+                .map(|value| format!("{prefix}{value}"))
+                .collect()
+        } else {
+            let positive = base
+                .strip_prefix("-fno-")
+                .map_or(base.to_owned(), |x| format!("-f{x}"));
+            let negative = format!("-fno-{}", &positive[2..]);
+            vec![positive, negative]
+        };
+        for candidate in candidates {
+            if arguments::implements_language_option(&candidate) && !known(&candidate) {
+                errors.push(format!(
+                    "{candidate} is implemented but neither listed nor excluded"
+                ));
+            }
+        }
+    }
+    errors.sort();
+    errors.dedup();
+    assert!(
+        errors.is_empty(),
+        "scripts/gcc_survey_options.list:\n{}",
+        errors.join("\n")
+    );
+}

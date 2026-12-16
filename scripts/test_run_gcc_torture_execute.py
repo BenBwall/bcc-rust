@@ -11,8 +11,10 @@ import tempfile
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from run_gcc_torture_execute import (classify, disagreement, invoke, summary, source_options, supported_options,
-                                     survey_file, target_option, x_file_options, ARMS, TARGET)
+import run_gcc_torture_execute
+from run_gcc_torture_execute import (classify, disagreement, implemented_options, invoke, summary, source_options,
+                                     supported_options, survey_file, target_option, use_implemented_options,
+                                     x_file_options, ARMS, LANGUAGE_FLAGS, TARGET)
 
 
 def result(stderr="", exit_code=0, timeout=False, stdout=""):
@@ -45,6 +47,29 @@ class SourceOptionsTests(unittest.TestCase):
         # bcc's own command line spells these two its own way.
         self.assertEqual(supported_options(["-mgeneral-regs-only", "-muintr", "-mcx16"]),
                          (["--general-regs-only", "--user-interrupts"], ["-mcx16"]))
+
+    def test_implemented_options_are_passed_only_when_asked(self):
+        flags = ["-fstrict-flex-arrays=2", "-funsigned-bitfields", "-fsigned-char", "-fno-strict-aliasing",
+                 "-fno-asynchronous-unwind-tables", "-fno-unwind-tables", "-fstrict-flex-arrays"]
+        self.assertEqual(supported_options(flags), ([], flags))
+        with patch.object(run_gcc_torture_execute, "LANGUAGE_FLAGS", set(LANGUAGE_FLAGS)):
+            use_implemented_options()
+            self.assertEqual(supported_options(flags), (flags, []))
+            # Excluded options and values bcc refuses stay unapplied.
+            refused = ["-fdiagnostics-color=always", "-fsanitize=undefined", "-fstrict-flex-arrays=4",
+                       "-fexcess-precision=16", "-ftree-vrp"]
+            self.assertEqual(supported_options(refused), ([], refused))
+        self.assertEqual(supported_options(flags), ([], flags))
+
+    def test_the_implemented_list_holds_every_f_option_already_passed(self):
+        listed = implemented_options()
+        self.assertEqual({flag for flag in LANGUAGE_FLAGS if flag.startswith("-f") and not
+                          flag.startswith(("-fms-", "-fno-ms-"))} - listed, set())
+        self.assertNotIn("-fdiagnostics-color", listed)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "options.list"
+            path.write_text("# comment\n-fwrapv  # trailing\n!-fshow-column\n\n", encoding="utf-8")
+            self.assertEqual(implemented_options(path), {"-fwrapv"})
 
     def test_contradicting_options_pass_through_in_source_order(self):
         # bcc takes the last of each pair, as GCC does. Dropping the second, or

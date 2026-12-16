@@ -1,0 +1,175 @@
+# Every GCC `-f` option bcc implements (`LanguageFlag::parse` in
+# src/cli/arguments.rs), one spelling a line, which the GCC test runners
+# (scripts/run_gcc_torture_execute.py, scripts/run_gcc_dg_execute.py) pass
+# to bcc under --implemented-options when a test's dg-options names it.
+# `the_survey_option_list_matches_the_options_bcc_implements` in
+# src/cli/tests.rs fails when an option of GCC 15's list
+# (src/cli/personality/options/gcc-flags.list) that bcc implements is
+# neither here nor excluded, or when a line here is one bcc does not
+# implement. A line starting with `!` is excluded: the runners never pass
+# it, and a `!` entry ending in `=` excludes every value. `#` starts a
+# comment.
+
+# Excluded: diagnostic presentation changes the compiler output the
+# runners classify.
+!-fdiagnostics-color
+!-fdiagnostics-color=always
+!-fdiagnostics-color=auto
+!-fdiagnostics-color=never
+!-fdiagnostics-format=
+!-fdiagnostics-parseable-fixits
+!-fdiagnostics-plain-output
+!-fdiagnostics-show-caret
+!-fdiagnostics-show-line-numbers
+!-fdiagnostics-show-option
+!-fno-diagnostics-color
+!-fno-diagnostics-parseable-fixits
+!-fno-diagnostics-show-caret
+!-fno-diagnostics-show-line-numbers
+!-fno-diagnostics-show-option
+!-fno-show-column
+!-fshow-column
+
+# Excluded: a sanitizer test states its verdict in dg-output, which the
+# runners do not read; without the sanitizer the program runs to its end.
+!-fno-sanitize-recover
+!-fno-sanitize-trap
+!-fno-sanitize-undefined-trap-on-error
+!-fsanitize-recover
+!-fsanitize-recover=
+!-fsanitize-trap
+!-fsanitize-trap=
+!-fsanitize-undefined-trap-on-error
+!-fsanitize=
+
+# Applied.
+-fPIC
+-fPIE
+-fassociative-math
+-fasynchronous-unwind-tables
+-fbuiltin
+-fcf-protection
+-fcf-protection=branch
+-fcf-protection=full
+-fcf-protection=none
+-fcf-protection=return
+-fcommon
+-fcx-fortran-rules
+-fcx-limited-range
+-fdata-sections
+-fdelete-null-pointer-checks
+-fdollars-in-identifiers
+-fexceptions
+-fexcess-precision=fast
+-fexcess-precision=standard
+-ffast-math
+-ffinite-math-only
+-ffreestanding
+-ffunction-sections
+-fgnu89-inline
+-fhosted
+-finline
+-fjump-tables
+-fmath-errno
+-fms-extensions
+-fno-PIC
+-fno-PIE
+-fno-associative-math
+-fno-asynchronous-unwind-tables
+-fno-builtin
+-fno-builtin-printf
+-fno-common
+-fno-cx-fortran-rules
+-fno-cx-limited-range
+-fno-data-sections
+-fno-delete-null-pointer-checks
+-fno-dollars-in-identifiers
+-fno-exceptions
+-fno-fast-math
+-fno-finite-math-only
+-fno-function-sections
+-fno-gnu89-inline
+-fno-ident
+-fno-inline
+-fno-jump-tables
+-fno-math-errno
+-fno-ms-extensions
+-fno-non-call-exceptions
+-fno-omit-frame-pointer
+-fno-optimize-sibling-calls
+-fno-pack-struct
+-fno-permissive
+-fno-pic
+-fno-pie
+-fno-reciprocal-math
+-fno-rounding-math
+-fno-short-wchar
+-fno-signaling-nans
+-fno-signed-bitfields
+-fno-signed-char
+-fno-signed-zeros
+-fno-stack-clash-protection
+-fno-stack-protector
+-fno-strict-aliasing
+-fno-strict-flex-arrays
+-fno-strict-overflow
+-fno-strict-volatile-bitfields
+-fno-trapping-math
+-fno-trapv
+-fno-unsafe-math-optimizations
+-fno-unsigned-bitfields
+-fno-unsigned-char
+-fno-unwind-tables
+-fno-wrapv
+-fno-wrapv-pointer
+-fnon-call-exceptions
+-fomit-frame-pointer
+-foptimize-sibling-calls
+-fpack-struct
+-fpack-struct=1
+-fpack-struct=16
+-fpack-struct=2
+-fpack-struct=4
+-fpack-struct=8
+-fpermissive
+-fpic
+-fpie
+-freciprocal-math
+-frounding-math
+-fshort-wchar
+-fsignaling-nans
+-fsigned-bitfields
+-fsigned-char
+-fsigned-zeros
+-fsso-struct=big-endian
+-fsso-struct=little-endian
+-fsso-struct=native
+-fstack-clash-protection
+-fstack-protector
+-fstack-protector-all
+-fstack-protector-explicit
+-fstack-protector-strong
+-fstrict-aliasing
+-fstrict-flex-arrays
+-fstrict-flex-arrays=0
+-fstrict-flex-arrays=1
+-fstrict-flex-arrays=2
+-fstrict-flex-arrays=3
+-fstrict-overflow
+-fstrict-volatile-bitfields
+-ftrapping-math
+-ftrapv
+-funsafe-math-optimizations
+-funsigned-bitfields
+-funsigned-char
+-funwind-tables
+-fvisibility=default
+-fvisibility=hidden
+-fvisibility=internal
+-fvisibility=protected
+-fwrapv
+-fwrapv-pointer
+-ftls-model=global-dynamic
+-ftls-model=local-dynamic
+-ftls-model=initial-exec
+-ftls-model=local-exec
