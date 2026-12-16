@@ -178,17 +178,76 @@ mod tests {
             "{}",
             refused(aligned, "--backend=llvm")
         );
-        let preserved = "void use (void *);\n__attribute__ ((no_caller_saved_registers)) void p \
-                         (void) { char b[300]; use (b); }";
+        let apply = "void use ();\nvoid ap (void) { __builtin_apply ((void (*) ()) use, \
+                     __builtin_apply_args (), 64); }";
         for backend in ["--backend=llvm", "--backend=native"] {
-            let message = refused(preserved, backend);
+            let message = refused(apply, backend);
             assert!(
                 message.contains(
-                    "-fsplit-stack cannot be given to a function with no_caller_saved_registers"
+                    "-fsplit-stack cannot be given to a function that calls __builtin_apply"
                 ),
                 "{backend}: {message}"
             );
         }
+        // Through GCC's personality, for `-mgeneral-regs-only`: these
+        // functions save no SSE state.
+        let directory = temporary("preserved");
+        std::fs::create_dir(&directory).unwrap();
+        let source = directory.join("preserved.c");
+        std::fs::write(
+            &source,
+            "struct frame;\nvoid use (void *);\n__attribute__ ((no_caller_saved_registers)) void \
+             p (void) { char b[300]; use (b); }\n",
+        )
+        .unwrap();
+        let handler = directory.join("handler.c");
+        std::fs::write(
+            &handler,
+            "struct frame;\nvoid use (void *);\n__attribute__ ((interrupt)) void h (struct frame \
+             *f) { char b[300]; use (b); }\n",
+        )
+        .unwrap();
+        for backend in ["--backend=llvm", "--backend=native"] {
+            let output = bcc(&[
+                "--gcc-mode",
+                "--target=x86_64-unknown-linux-gnu",
+                "-mgeneral-regs-only",
+                "-fsplit-stack",
+                "-Xbcc",
+                backend,
+                "-S",
+                "-o",
+                "-",
+                handler.to_str().unwrap(),
+            ]);
+            assert!(
+                text(&output.stderr)
+                    .contains("-fsplit-stack cannot be given to an interrupt handler"),
+                "{backend}: {}",
+                text(&output.stderr)
+            );
+            let output = bcc(&[
+                "--gcc-mode",
+                "--target=x86_64-unknown-linux-gnu",
+                "-mgeneral-regs-only",
+                "-fsplit-stack",
+                "-Xbcc",
+                backend,
+                "-S",
+                "-o",
+                "-",
+                source.to_str().unwrap(),
+            ]);
+            assert!(!output.status.success(), "{backend}");
+            assert!(
+                text(&output.stderr).contains(
+                    "-fsplit-stack cannot be given to a function with no_caller_saved_registers"
+                ),
+                "{backend}: {}",
+                text(&output.stderr)
+            );
+        }
+        std::fs::remove_dir_all(directory).unwrap();
     }
 
     /// Only `x86_64-unknown-linux-gnu` has split stacks: the option is
@@ -283,7 +342,7 @@ mod tests {
     #[test]
     fn personalities_pass_the_option_to_the_compiler_and_the_link() {
         let source = fixture();
-        for personality in ["gcc", "clang"] {
+        for personality in ["--gcc-mode", "--clang-mode"] {
             let output = bcc(&[
                 personality,
                 "--target=x86_64-unknown-linux-gnu",

@@ -96,7 +96,8 @@ impl core::fmt::Display for SplitStackRefusal {
                  check would change before saving them",
             ),
             | Self::UntypedCall => f.write_str(
-                "__builtin_apply, whose stack arguments must be on the stack the call runs on",
+                "a function that calls __builtin_apply, whose stack arguments must be on the \
+                 stack the call runs on",
             ),
             | Self::Variadic =>
                 f.write_str("a variadic function, which LLVM 23 cannot give a stack-limit check"),
