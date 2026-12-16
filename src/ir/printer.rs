@@ -260,6 +260,9 @@ impl<'ir> Module<'ir> {
             if function.stack_protect {
                 f.write_str(" stack_protect")?;
             }
+            if function.no_split_stack {
+                f.write_str(" no_split_stack")?;
+            }
             if function.no_instrument {
                 f.write_str(" no_instrument")?;
             }

@@ -78,6 +78,20 @@ impl Selector<'_, '_, '_> {
                 });
             },
         }
+        if self.split_stack {
+            self.copy(Reg::Phys(PReg::Rdi), bytes);
+            self.func.calls = true;
+            self.emit(MInst::Call {
+                callee:        Callee::SplitStackAllocate,
+                uses:          PRegSet::of(&[PReg::Rdi]),
+                clobbers:      self.conv.caller_saved,
+                returns_twice: false,
+                guarded:       false,
+            });
+            self.copy(dst, Reg::Phys(PReg::Rax));
+            self.align_block(dst, extra, align);
+            return;
+        }
         if matches!(self.target, Target::WindowsGnu | Target::WindowsMsvc) {
             let probe = if self.target == Target::WindowsMsvc {
                 "__chkstk"
@@ -108,6 +122,12 @@ impl Selector<'_, '_, '_> {
             dst,
             addr: Mem::new(Base::Frame(FrameObject::OutgoingEnd), 0),
         });
+        self.align_block(dst, extra, align);
+    }
+
+    /// Rounds the address of a dynamic block with `extra` spare bytes up to
+    /// `align`.
+    fn align_block(&mut self, dst: Reg, extra: u64, align: Align) {
         if extra > 0 {
             // The block starts 16-byte aligned and has `extra` spare bytes,
             // so the next multiple of `align` is at most `extra` above it.

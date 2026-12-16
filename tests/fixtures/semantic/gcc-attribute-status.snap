@@ -66,7 +66,7 @@ no_sanitize_address | 1 | 1 | NoSanitize
 no_sanitize_coverage | 1 | 1 | accepted: bcc has no -fsanitize-coverage
 no_sanitize_thread | 1 | 1 | NoSanitize
 no_sanitize_undefined | 1 | 1 | NoSanitize
-no_split_stack | 1 | 1 | accepted: bcc has no -fsplit-stack
+no_split_stack | 1 | 1 | NoSplitStack
 no_stack_limit | 1 | 1 | accepted: bcc has no -fstack-limit
 no_stack_protector | 1 | 1 | NoStackProtector
 nocf_check | 1 | 0 | not implemented: -fcf-protection does not read it

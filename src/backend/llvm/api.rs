@@ -1914,6 +1914,11 @@ impl<'id> Session<'id> {
         self.code.hardening.stack_protector
     }
 
+    /// Whether definitions run on split stacks (`-fsplit-stack`).
+    pub(super) const fn split_stack(&self) -> bool {
+        self.code.hardening.split_stack
+    }
+
     /// A function the stack protector guards (`guarded`,
     /// [`crate::ir::stack_protection`]) is `sspreq`: bcc picks the guarded
     /// functions by GCC's rules on both back ends, where LLVM's `ssp` and

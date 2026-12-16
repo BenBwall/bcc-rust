@@ -118,6 +118,12 @@ pub(super) fn declare<'id, 'a, 'm>(
                 crate::ir::stack_protection(api.stack_protector(), function, body).is_some()
             });
             api.hardening(value, guarded, function.no_sanitize, function.no_instrument);
+            if let Some(body) = &function.body
+                && api.split_stack()
+                && split_stack(function, signature.variadic, body)?
+            {
+                api.string_attribute(value, "split-stack", "");
+            }
             api.unwinding(value);
         } else {
             math_without_errno(api, value, module, function.name);
@@ -399,6 +405,48 @@ fn null_pointer_validity<'id>(api: &Session<'id>, function: Val<'id>, module: &M
             false,
         );
     }
+}
+
+/// Whether the defined `function` gets LLVM's `"split-stack"` attribute
+/// under `-fsplit-stack`, as Clang gives every definition but one with
+/// `no_split_stack`: its prologue then checks the stack limit and calls
+/// `__morestack`, and LLVM marks the object with `.note.GNU-split-stack`
+/// (and `.note.GNU-no-split-stack` if a definition lacks the check). A
+/// function no back end can give split stacks is refused
+/// ([`crate::ir::split_stack`]), and so are two LLVM 23 cannot: a variadic
+/// one, whose prologue it reports as a fatal error, and one with a dynamic
+/// allocation aligned above 16 bytes, which it places at the unrounded
+/// address `__morestack_allocate_stack_space` returns when the segment is
+/// full (`X86TargetLowering::LowerDYNAMIC_STACKALLOC`).
+/// GNU extension: GCC manual, "Code Gen Options", `-fsplit-stack`.
+fn split_stack<'m>(
+    function: &crate::ir::Function<'m>,
+    variadic: bool,
+    body: &crate::ir::Body<'_>,
+) -> Result<bool, EmitError<'m>> {
+    use crate::ir::SplitStackRefusal;
+    let aligned = || {
+        body.blocks()
+            .flat_map(|block| body.block_insts(block))
+            .find_map(|&inst| match *body.inst(inst) {
+                | crate::ir::InstData::DynAlloca { align, .. } if align.bytes() > 16 =>
+                    Some(align.bytes()),
+                | _ => None,
+            })
+    };
+    let refusal = match crate::ir::split_stack(function, body) {
+        | Ok(false) => return Ok(false),
+        | Ok(true) if variadic => SplitStackRefusal::Variadic,
+        | Ok(true) => match aligned() {
+            | Some(align) => SplitStackRefusal::AlignedAllocation(align),
+            | None => return Ok(true),
+        },
+        | Err(refusal) => refusal,
+    };
+    Err(EmitError::SplitStack {
+        function: function.name,
+        refusal,
+    })
 }
 
 /// Gives a function its entry convention, and a defined function its

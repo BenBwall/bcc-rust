@@ -527,6 +527,10 @@ pub(crate) enum Construct {
     /// not become an ordinary call (`isel/sibling.rs`).
     /// Clang extension: Clang Attributes Reference, `musttail`.
     MustTail(super::isel::SiblingRefusal),
+    /// A function that cannot run on split stacks under `-fsplit-stack`
+    /// ([`crate::ir::split_stack`]), which without the stack-limit check
+    /// would overflow a stack segment.
+    SplitStack(crate::ir::SplitStackRefusal),
 }
 
 impl fmt::Display for Unsupported<'_> {
@@ -535,6 +539,16 @@ impl fmt::Display for Unsupported<'_> {
             f.write_str(
                 "the native back end does not emit landing pads for Windows (an SEH handler that \
                  runs cleanups while an exception unwinds, -fexceptions); use the LLVM back end",
+            )?;
+            if let Some(function) = self.function {
+                write!(f, " (in @{function})")?;
+            }
+            return Ok(());
+        }
+        if let Construct::SplitStack(refusal) = self.construct {
+            write!(
+                f,
+                "-fsplit-stack cannot be given to {refusal} with the native back end"
             )?;
             if let Some(function) = self.function {
                 write!(f, " (in @{function})")?;
@@ -606,7 +620,8 @@ impl fmt::Display for Unsupported<'_> {
             )?,
             | Construct::LandingPadsWithoutTables =>
                 write!(f, "a landing pad in code without unwind tables")?,
-            | Construct::MustTail(_) | Construct::LandingPads => unreachable!("written above"),
+            | Construct::MustTail(_) | Construct::LandingPads | Construct::SplitStack(_) =>
+                unreachable!("written above"),
         }
         if let Some(function) = self.function {
             write!(f, " (in @{function})")?;

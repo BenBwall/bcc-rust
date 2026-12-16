@@ -152,7 +152,7 @@ fn run_driver(args: &Cli, matches: &clap::ArgMatches) -> Result<i32, MainError> 
         driver::report(args, driver::Severity::Error, format_args!("{conflict}"));
         return Ok(1);
     }
-    if args.report_unprotected_code() {
+    if args.report_unprotected_code() || args.report_split_stack() {
         return Ok(1);
     }
     driver::run(args, matches)

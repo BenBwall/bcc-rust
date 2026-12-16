@@ -396,6 +396,9 @@ fn emit<'m>(
     if code.relocation(target) == Relocation::Static {
         emitter.absolute_personality();
     }
+    if code.hardening.split_stack {
+        emitter.split_stack();
+    }
     // Without unwind tables, GCC and Clang still give a debugger the
     // call-frame information, in `.debug_frame`; there is no DWARF on COFF.
     if code.omit_unwind_tables {
@@ -434,6 +437,7 @@ fn emit<'m>(
                     keep_frame_pointer: code.hardening.keep_frame_pointer,
                     stack_protector: code.hardening.stack_protector,
                     jump_tables: !code.no_jump_tables,
+                    split_stack: code.hardening.split_stack,
                     avx: function
                         .target
                         .map_or(code.x86_features.avx(), |features| features.avx()),
