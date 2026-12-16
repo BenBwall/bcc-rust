@@ -1508,7 +1508,7 @@ unknown-attribute warning of the Clang identity.
 
 ### GNU vector constraints
 
-The four `sema-vector-*` fixtures cover `InvalidVectorAttribute` (invalid byte
+[`sema-vector-size-too-large`](sema-vector-size-too-large.c) refuses more lanes than Clang counts (u32) or GCC takes (2147483646), where Clang says `vector size too large` and GCC `number of vector components ... exceeds 2147483646`. The four other `sema-vector-*` fixtures cover `InvalidVectorAttribute` (invalid byte
 count), `InvalidVectorElement` (a void element, which GCC words "invalid vector
 type for attribute 'vector_size'"), `InvalidVectorOperand` (unsafe scalar splat, floating
 remainder, logical negation and vector element addresses), `InvalidVectorBuiltin` (runtime shuffle index
