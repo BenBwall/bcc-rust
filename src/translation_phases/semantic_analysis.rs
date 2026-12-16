@@ -690,6 +690,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             | Work::DeclarationEnd(declarator) => self.open_cleanup(declarator),
             | Work::Availability(work) => self.availability_work(work),
             | Work::Function(f) => {
+                if self.refuse_definition_in_signature(f) {
+                    return;
+                }
                 self.taint(f.recovered);
                 self.enter_extension_declaration(f.declaration_specifiers);
                 if Self::constexpr_storage(f.declaration_specifiers.extensions) {

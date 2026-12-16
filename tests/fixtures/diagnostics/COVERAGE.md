@@ -1289,6 +1289,7 @@ pinned by the `.args` sidecars.
 | `InvalidFunctionDefinition` | [function-declarator](sema3-function-declarator.c) |
 | `FunctionDefinitionStorage` | [function-storage](sema3-function-storage.c) |
 | `NestedFunctionStorage` | [nested-function-storage](sema-nested-function-storage.c) |
+| `NestedFunctionInParameter` | [GCC's rules](sema-nested-function-in-parameter-gcc.c): a named refusal of GCC's noncompile/pr30552-4.c, whose nested body semantic analysis would enter before the enclosing function's, though numbered after it (an assertion once stopped it); [Clang's](sema-nested-function-in-parameter-clang.c), whose parser rejects both definitions |
 | `IncompleteFunctionReturn` | [function-return](sema3-function-return.c) |
 | `InvalidDefinitionParameterList` | [parameter-list](sema3-parameter-list.c) |
 | `UnnamedDefinitionParameter` | [parameter-name](sema3-parameter-name.c), [parameter typedef warning](sema3-parameter-typedef-warn.c) |

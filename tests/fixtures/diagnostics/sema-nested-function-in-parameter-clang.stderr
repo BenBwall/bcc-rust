@@ -1,0 +1,17 @@
+error: function definition is not allowed here
+ --> sema-nested-function-in-parameter-clang.c:6:34
+  |
+6 |   void fun(int a[({ void h(void) {} 10; })]) {}
+  |                                  ^ a function defined in a block
+  |
+  = note: only GCC accepts this, as a GNU nested function
+
+error: function definition is not allowed here
+ --> sema-nested-function-in-parameter-clang.c:6:46
+  |
+6 |   void fun(int a[({ void h(void) {} 10; })]) {}
+  |                                              ^ a function defined in a block
+  |
+  = note: only GCC accepts this, as a GNU nested function
+
+2 errors generated.
