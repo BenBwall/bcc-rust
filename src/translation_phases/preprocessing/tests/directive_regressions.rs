@@ -542,6 +542,36 @@ fn include_tails_ending_the_file_keep_the_includer() {
     );
 }
 
+/// An `#embed` line that ends its file without a new-line read past the
+/// file's end, which popped the file's frame before the embedded tokens'
+/// was pushed above it, and the preprocessor panicked on the empty stack
+/// (`#embed __FILE__` at the end of a file, from the malformed-input sweep).
+/// The resource's bytes still follow.
+#[test]
+fn an_embed_line_ending_the_file_keeps_its_bytes() {
+    let headers = TempDir::new("directive");
+    headers.write("data.bin", "AB");
+    let configuration = CompilerConfiguration::new(CStandard::C23, ExtensionPolicy::Allow);
+    with_configured_directive_tokens(
+        "first\n#embed \"data.bin\"",
+        &headers.join("main.c"),
+        configuration,
+        |tokens, context| {
+            let spellings: Vec<_> = tokens
+                .iter()
+                .map(|token| {
+                    context
+                        .string_cache
+                        .at(token.contents)
+                        .trim_end_matches('\0')
+                })
+                .collect();
+            assert_eq!(spellings, ["first", "65", ",", "66"]);
+            assert!(context.take_pending_errors().is_empty());
+        },
+    );
+}
+
 #[test]
 fn include_nesting_supports_at_least_fifteen_header_levels() {
     let headers = TempDir::new("directive");
