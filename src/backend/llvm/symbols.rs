@@ -120,9 +120,15 @@ pub(super) fn declare<'id, 'a, 'm>(
             api.hardening(value, guarded, function.no_sanitize, function.no_instrument);
             if let Some(body) = &function.body
                 && api.split_stack()
-                && split_stack(function, signature.variadic, body)?
             {
-                api.string_attribute(value, "split-stack", "");
+                // Only glibc keeps the stack limit the check reads; the
+                // command line refuses the option for the other targets.
+                if platform != Target::LinuxGnu {
+                    return Err(EmitError::SplitStackTarget(platform.triple()));
+                }
+                if split_stack(function, signature.variadic, body)? {
+                    api.string_attribute(value, "split-stack", "");
+                }
             }
             api.unwinding(value);
         } else {

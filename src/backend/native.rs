@@ -354,6 +354,16 @@ fn emit<'m>(
         }
         .into());
     }
+    // Split stacks need glibc's stack limit in the thread control block
+    // and libgcc's `__morestack`; the command line refuses the option for
+    // the other targets first.
+    if code.hardening.split_stack && target != Target::LinuxGnu {
+        return Err(Unsupported {
+            function:  None,
+            construct: Construct::SplitStackTarget,
+        }
+        .into());
+    }
     let stubs = Bump::new();
     let references = support::GlobalReferences::collect(module, &stubs);
     support::check_module(module, target, &references)?;

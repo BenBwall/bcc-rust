@@ -91,16 +91,16 @@ fn each_function_checks_the_stack_limit_before_its_prologue() {
         let small = function_text(&text, "small");
         assert!(
             small.contains(
-                "small:\n\t.cfi_startproc\n\tcmpq\t%fs:112, %rsp\n\tjae\t.LMS0\n\tmovl\t$0, \
-                 %r10d\n\tmovl\t$0, %r11d\n\tcallq\t__morestack\n\tretq\n.LMS0:\n"
+                "small:\n\t.cfi_startproc\n\tcmpq\t%fs:112, %rsp\n\tjae\t.LMS1\n\tmovl\t$0, \
+                 %r10d\n\tmovl\t$0, %r11d\n\tcallq\t__morestack\n\tretq\n.LMS1:\n"
             ),
             "{small}"
         );
         let large = function_text(&text, "large");
         assert!(
             large.contains(
-                "\tleaq\t-312(%rsp), %r11\n\tcmpq\t%fs:112, %r11\n\tjae\t.LMS1\n\tmovl\t$312, \
-                 %r10d\n\tmovl\t$0, %r11d\n\tcallq\t__morestack\n\tretq\n.LMS1:\n\tsubq\t$312, \
+                "\tleaq\t-312(%rsp), %r11\n\tcmpq\t%fs:112, %r11\n\tjae\t.LMS2\n\tmovl\t$312, \
+                 %r10d\n\tmovl\t$0, %r11d\n\tcallq\t__morestack\n\tretq\n.LMS2:\n\tsubq\t$312, \
                  %rsp\n"
             ),
             "{large}"
@@ -114,7 +114,7 @@ fn each_function_checks_the_stack_limit_before_its_prologue() {
         assert!(
             va.contains(
                 "\tcallq\t__morestack\n\tretq\n\tleaq\t24(%rbp), \
-                 %r11\n\tjmp\t.LMSB3\n.LMS3:\n\tleaq\t8(%rsp), %r11\n.LMSB3:\n"
+                 %r11\n\tjmp\t.LMSB4\n.LMS4:\n\tleaq\t8(%rsp), %r11\n.LMSB4:\n"
             ) && va.contains("\tmovq\t%r11, "),
             "{va}"
         );
@@ -123,7 +123,7 @@ fn each_function_checks_the_stack_limit_before_its_prologue() {
         assert!(
             nested.contains(
                 "\tmovq\t%r10, %rax\n\tmovl\t$312, %r10d\n\tmovl\t$0, \
-                 %r11d\n\tcallq\t__morestack\n\tretq\n\tmovq\t%rax, %r10\n.LMS4:\n"
+                 %r11d\n\tcallq\t__morestack\n\tretq\n\tmovq\t%rax, %r10\n.LMS5:\n"
             ),
             "{nested}"
         );
@@ -226,6 +226,16 @@ fn functions_split_stacks_cannot_serve_are_refused() {
         "-fsplit-stack cannot be given to a nested function that reads variable arguments, whose \
          static chain and %al would both need %rax across __morestack with the native back end \
          (in @n)"
+    );
+    // Only glibc keeps the stack limit the check reads.
+    let mut text = String::new();
+    let module = parse_module(&arena, "abi lowered\n").unwrap();
+    assert_eq!(
+        super::super::emit_assembly_with(&module, Target::LinuxMusl, split(None), &mut text)
+            .unwrap_err()
+            .to_string(),
+        "not yet supported by the native back end: -fsplit-stack for a target other than \
+         x86_64-unknown-linux-gnu"
     );
     // A naked function has no prologue to check in, as in LLVM.
     let naked = refused("function @k() external naked", "").unwrap();

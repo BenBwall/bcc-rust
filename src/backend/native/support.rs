@@ -531,6 +531,9 @@ pub(crate) enum Construct {
     /// ([`crate::ir::split_stack`]), which without the stack-limit check
     /// would overflow a stack segment.
     SplitStack(crate::ir::SplitStackRefusal),
+    /// `-fsplit-stack` for a target other than `x86_64-unknown-linux-gnu`,
+    /// which has no stack limit for the check to read or no `__morestack`.
+    SplitStackTarget,
 }
 
 impl fmt::Display for Unsupported<'_> {
@@ -620,6 +623,10 @@ impl fmt::Display for Unsupported<'_> {
             )?,
             | Construct::LandingPadsWithoutTables =>
                 write!(f, "a landing pad in code without unwind tables")?,
+            | Construct::SplitStackTarget => write!(
+                f,
+                "-fsplit-stack for a target other than x86_64-unknown-linux-gnu"
+            )?,
             | Construct::MustTail(_) | Construct::LandingPads | Construct::SplitStack(_) =>
                 unreachable!("written above"),
         }
