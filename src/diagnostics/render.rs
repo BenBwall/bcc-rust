@@ -787,14 +787,6 @@ impl Renderer {
             | Some(lead) => lead,
             | None => crate::diagnostics::format_in!(scratch, "{} {bar} ", gutter.pad),
         };
-        // Sort once and walk the marks line by line: rescanning every mark
-        // for each line made a label spanning many lines quadratic.
-        let mut file_marks = ArenaVec::new_in(scratch);
-        file_marks.extend(marks.iter().filter(|mark| mark.file == file));
-        // Equal marks keep the order they were made in. An unstable sort with
-        // that tiebreak needs no buffer, where a stable sort of many marks
-        // would allocate one.
-        file_marks.sort_unstable_by_key(|mark| (mark.line, mark.start, !mark.primary, mark.order));
         let line_text = |line: usize| -> &str {
             let start = starts.get(line - 1).copied().unwrap_or(text.len());
             let end = starts
@@ -803,11 +795,25 @@ impl Renderer {
                 .max(start);
             text[start..end].trim_end_matches('\r')
         };
+        // Sort once and walk the marks line by line: rescanning every mark
+        // for each line made a label spanning many lines quadratic. A line
+        // too long to print is not quoted, as Clang quotes none longer than
+        // 4096 bytes (`MaxLineLengthToPrint` in `TextDiagnostic.cpp`): each
+        // diagnostic on it would otherwise print all of it again.
+        let mut file_marks = ArenaVec::new_in(scratch);
+        file_marks.extend(marks.iter().filter(|mark| {
+            mark.file == file && line_text(mark.line).len() <= MAX_LINE_LENGTH_TO_PRINT
+        }));
+        // Equal marks keep the order they were made in. An unstable sort with
+        // that tiebreak needs no buffer, where a stable sort of many marks
+        // would allocate one.
+        file_marks.sort_unstable_by_key(|mark| (mark.line, mark.start, !mark.primary, mark.order));
         let mut previous: Option<usize> = None;
         for on_line in file_marks.chunk_by(|left, right| left.line == right.line) {
             let line = on_line[0].line;
             if let Some(previous) = previous {
-                if line == previous + 2 {
+                if line == previous + 2 && line_text(previous + 1).len() <= MAX_LINE_LENGTH_TO_PRINT
+                {
                     self.write_source_line(
                         out,
                         previous + 1,
@@ -815,7 +821,7 @@ impl Renderer {
                         gutter,
                         scratch,
                     );
-                } else if line > previous + 2 {
+                } else if line >= previous + 2 {
                     let _ = writeln!(out, "{}", self.paint("...", Self::gutter_style()));
                 }
             }
@@ -1418,6 +1424,9 @@ impl Tabs {
         }
     }
 }
+
+/// The longest source line a snippet quotes, in bytes (Clang's).
+const MAX_LINE_LENGTH_TO_PRINT: usize = 4096;
 
 /// Width bcc's own format gives a tab when a source line is echoed.
 const BCC_TAB_WIDTH: usize = 4;
