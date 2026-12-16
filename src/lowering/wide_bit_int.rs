@@ -905,7 +905,7 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
 
     /// The wide `item` of `width` and signedness converted to the narrower
     /// type `to`, whose representation is `target`.
-    fn narrow_from_wide(
+    pub(super) fn narrow_from_wide(
         &mut self,
         item: Item,
         (width, signed): (u32, bool),

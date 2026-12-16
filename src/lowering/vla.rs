@@ -150,7 +150,29 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 self.hardbool_truth(item, None, source)?,
             | _ => item,
         };
-        let signed = self.repr(bound.ty, source)?.signed();
+        // A `_BitInt` wider than 128 bits lives in memory: its low limb is
+        // the bound converted to the 64-bit type below (C23 §6.3.1.3p3,
+        // p. 43; PDF p. 55). The sanitizer, whose report would print the
+        // value as the wide type, does not check it.
+        let wide = self.wide_bit_int(item.ty);
+        let (item, signed) = match wide {
+            | Some((width, signed)) => {
+                let target = super::types::Repr::Int {
+                    ty: Type::I64,
+                    signed,
+                    width: 64,
+                };
+                let operand = self.narrow_from_wide(item, (width, signed), target, source)?;
+                (
+                    super::work::Item {
+                        operand,
+                        ty: item.ty,
+                    },
+                    signed,
+                )
+            },
+            | None => (item, self.repr(bound.ty, source)?.signed()),
+        };
         let (bits, converted_signed) = self
             .unit
             .sema
@@ -161,7 +183,9 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 LoweringError::missing("bound extent conversion is not retained", source)
             })?;
         let value = self.value(item, source)?;
-        self.check_vla_bound(index, value, bound.ty);
+        if wide.is_none() {
+            self.check_vla_bound(index, value, bound.ty);
+        }
         let value = self.extend(value, signed, super::types::int_type(bits));
         let value = self.extend(value, converted_signed, Type::I64);
         self.draft.def_var(self.bounds[&index], value);
