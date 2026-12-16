@@ -2715,6 +2715,15 @@ protection only on Linux targets, with the LLVM back end, so the program
 would not be protected". A later `-fno-` option or `-fcf-protection=none`
 withdraws the request. The interpreter, `--emit=ir` and the inspection
 views write no machine code and take the options on any target.
+`-fsplit-stack` (`Hardening::split_stack`) gives every function a
+stack-limit check on both back ends (see "Split stacks" below); it is
+refused by name for every target but `x86_64-unknown-linux-gnu`
+(`Cli::report_split_stack`: "'-fsplit-stack' is not supported for target
+'x86_64-pc-windows-msvc': bcc's split stacks need glibc's stack limit in the
+thread control block and libgcc's __morestack, which only
+x86_64-unknown-linux-gnu has"), and beside `-fcf-protection` with the LLVM
+back end; `-fno-split-stack` withdraws it. The interpreter and `--emit=ir`
+take it on any target.
 
 ## Testing
 
@@ -4885,6 +4894,89 @@ that does not, as with GCC 13 (`gcc_dg_regressions`,
 call whose aggregate result is returned in memory under `-strong` (bcc's
 slot for it is a temporary; the 29-function set agrees because its result
 is a declared local), and `--param ssp-buffer-size` other than 8.
+
+## Split stacks (2026-12-16)
+
+`-fsplit-stack` (`Hardening::split_stack`) lets a program run with a small
+initial stack that grows in segments as calls need it: each function's
+prologue compares the stack pointer, less its frame, with the limit glibc
+keeps for the thread in its control block (`%fs:0x70`, `tcbhead_t`'s
+`__private_ss`, glibc `sysdeps/x86_64/nptl/tls.h`), and calls libgcc's
+`__morestack` with the frame's size in `%r10` and the bytes of stack
+arguments in `%r11` when it would not fit. `__morestack` allocates a
+segment, copies the stack arguments to it, and calls the code after the
+`retq` that follows its call; when the function returns there,
+`__morestack` releases the segment and returns to that `retq` (libgcc
+`config/i386/morestack.S`; GCC wiki, "SplitStacks"; GCC manual, "Code Gen
+Options"). The link passes `-fsplit-stack` to the bundled clang, which adds
+`--wrap=pthread_create` as GCC's and Clang's drivers do, so libgcc sets each
+new thread's limit; `__morestack` comes from `-lgcc`. bcc links with LLD,
+which, like gold, finds the check at the start of a function that calls
+code without split stacks (another object without `.note.GNU-split-stack`,
+or a shared library's function, such as `qsort` or `pthread_exit`) and
+widens it, sending its `__morestack` call to `__morestack_non_split`, which
+asks for a megabyte more (LLD `X86_64::adjustPrologueForCrossSplitStack`);
+GCC's own builds, linked by ld.bfd, have no such adjustment.
+
+**Which functions** (`ir::split_stack`, on both back ends): every
+definition, except one with GNU `no_split_stack` (`Function::no_split_stack`,
+`no_split_stack` in the IR text) and a naked one, whose assembly body runs on
+whatever stack it is entered on, as LLVM writes it. Refused by name, on both
+back ends: an interrupt handler and a `no_caller_saved_registers` function,
+whose `%r10` and `%r11` the check changes before the prologue could save
+them (GCC 13 and LLVM 23 both write the check there anyway), and a function
+that calls `__builtin_apply`, whose stack arguments must be at the stack
+pointer the call runs with. GCC's `split-*` tests also declare
+`no_split_stack` functions that switch contexts (`split-5`).
+
+- *LLVM.* A checked definition gets Clang's `"split-stack"` attribute, and
+  LLVM writes the check and the notes. LLVM 23 stops with a fatal error for
+  a variadic function ("Segmented stacks do not support vararg functions"),
+  and places a dynamic allocation aligned above 16 bytes at the unrounded
+  address `__morestack_allocate_stack_space` returns when the segment is
+  full, so `symbols::split_stack` refuses both by name ("@down: -fsplit-stack
+  cannot be given to a variadic function, which LLVM 23 cannot give a
+  stack-limit check with the LLVM back end"). `-fcf-protection` beside it is
+  refused on the command line: LLVM writes no `endbr64` where `__morestack`
+  calls back into the function, where GCC does, and LLD cannot find a check
+  behind `endbr64` to adjust it.
+- *Native.* The check is GCC's sequence before the prologue (see
+  `docs/design/native-backend.md`, "Split stacks"), including the variadic
+  form `__morestack_non_split` recognizes and a nested function's static
+  chain kept in `%rax`; a nested function that reads variable arguments,
+  whose `%al` also needs `%rax`, is refused by name. A dynamic allocation
+  compares the lowered stack pointer with the limit and takes a block from
+  `__morestack_allocate_stack_space` when the segment is full, as GCC's and
+  LLVM's do; such a block lives as long as the segment (on the initial
+  stack, as long as the thread), so `stack_restore` releases only what the
+  segment held. `-fcf-protection` is refused here anyway.
+- *Interpreter.* Accepted on any target: each call's frame is an object of
+  the interpreter's memory, not a machine stack, so a program never runs
+  out of stack bytes there, which is what split stacks promise; the
+  interpreter's limit of a million frames is the same with and without the
+  option. libgcc's `__splitstack_*` routines are not in its host.
+- *Other targets* are refused by name: musl's thread control block has no
+  such slot, Windows has no `__morestack` (Clang 23 writes the check against
+  `%gs:40` there with nothing to call), and WebAssembly has no machine
+  stack to check (Clang 23 ignores the option).
+
+What the run time gives (GCC 13 and bcc alike): a `longjmp` out of deeper
+segments back to the first works, but the limit stays the deepest segment's,
+so a program that then grows the stack again overflows the first one; GCC's
+build of the same program crashes the same way.
+
+`tests/integration/split_stack.rs` runs `tests/fixtures/programs/
+split_stack_growth.c` (large frames, stack arguments, memory results,
+variable arguments, `alloca` and VLAs, an allocation aligned to 64 bytes,
+sibling calls, nested functions, `longjmp`, `qsort` calling back, and
+`pthread_exit`'s forced unwind running cleanups across segments, each in a
+64 KiB thread) on the LLVM back end and on the native one with both object
+writers, without and with bcc's optimizer, `-fstack-protector-all` and
+`-fPIC`; GCC 13's `-fsplit-stack` build of it passes with gold or LLD and,
+linked by ld.bfd, crashes in `pthread_exit`'s unwinder, which then runs on a
+small segment. GCC 15.2's `split-1`, `split-2` and `split-5` pass on all
+four arms and `split-3` on the native ones; `pr85388-1` to `-3` add
+`-fcf-protection`, which both back ends refuse beside it.
 
 ## x86 `target` attributes (2026-11-08)
 

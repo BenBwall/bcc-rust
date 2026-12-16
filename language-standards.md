@@ -32,6 +32,13 @@ feature matrix, is implemented through the batch pipeline. These limits remain:
   WebAssembly targets refuse them by name. Decimal debug information and
   `printf`'s decimal conversions are missing (see
   [Decimal floating types](#decimal-floating-types-2026-12-11)).
+- `-fsplit-stack` and GNU `no_split_stack` work on `x86_64-unknown-linux-gnu`
+  alone, and refuse by name a handler, a `no_caller_saved_registers`
+  function and `__builtin_apply` on both back ends, and on the LLVM back end
+  a variadic function, an allocation aligned above 16 bytes and
+  `-fcf-protection` beside the option (see
+  [middle-end.md](middle-end.md), "Split stacks"); the interpreter takes the
+  option on any target.
 - Integer constants are limited to 64-bit magnitudes, except `wb` and `uwb`
   constants, which reach `BITINT_MAXWIDTH`; larger magnitudes are diagnosed.
   Preprocessing expressions use a 64-bit intmax/uintmax model.

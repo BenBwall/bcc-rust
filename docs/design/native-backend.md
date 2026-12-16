@@ -2247,6 +2247,108 @@ operation that may trap in a cleanup's scope, so no pad is ever entered
 from one, and a trap elsewhere unwinds through the frame by its exact
 call-frame information (`middle-end.md`, "Native landing pads").
 
+### Split stacks (2026-12-16)
+
+Under `-fsplit-stack` (`middle-end.md`, "Split stacks") each checked function
+(`MFunction::split_stack`, from `ir::split_stack`) starts with GCC's
+sequence (`ix86_expand_split_stack_prologue`), written by
+`Emitter::split_stack_check` before the prologue. `N` is
+`Frame::split_stack_bytes`: the pushes, the frame below them (its red-zone
+bytes too) and what realigning `%rsp` for an over-aligned stack argument may
+take; `A` is the bytes of stack arguments, rounded to 8, that `__morestack`
+copies to the new segment (every named one, and the area a sibling call
+writes its own into).
+
+```text
+f:                                   ; N < 256           ; N >= 256
+    cmpq    %fs:112, %rsp                                 leaq -N(%rsp), %r11
+                                                          cmpq %fs:112, %r11
+    jae     .LMS0
+    [movq   %r10, %rax]              ; nested: the static chain waits in %rax
+    movl    $N, %r10d
+    movl    $A, %r11d
+    callq   __morestack
+    retq                             ; __morestack calls the next instruction
+    [movq   %rax, %r10]              ; nested
+.LMS0:
+    pushq   ...                      ; the prologue, as without the option
+```
+
+A function that runs `va_start` cannot have its variable arguments copied,
+since no one can count them; they stay on the caller's segment, and the
+check finds where they start, through `__morestack`'s frame after the call
+and from `%rsp` otherwise:
+
+```text
+    callq   __morestack
+    retq
+    leaq    24(%rbp), %r11           ; 4c 8d 5d 18, which __morestack_non_split
+    jmp     .LMSB0                   ; looks for after the retq
+.LMS0:
+    leaq    8(%rsp), %r11
+.LMSB0:
+    pushq   ...
+    movq    %r11, B(%rsp)            ; FrameObject::IncomingBase, before the
+                                     ; stack protector's copy takes %r11
+```
+
+`va_start` then sets `overflow_arg_area` from that slot rather than from
+`FrameObject::Incoming`. A nested function that runs `va_start` is refused
+by name: its static chain and `%al` would both need `%rax`.
+
+- **Choices.** GCC's and LLVM's sequences differ in ways the run time does
+  not see: GCC branches with `jae` past the call (LLVM `ja`, which differs
+  only when `%rsp` equals the limit), and both write the `__morestack` call
+  inline at `-O0` and at the function's end when they optimize; both pass
+  the whole frame below the return address in `%r10`. bcc writes GCC's
+  `-O0` form, inline, at every level, and checks every function, a leaf
+  without a frame too, as GCC does (LLVM leaves out one that needs no stack
+  and makes no call). The bytes linkers rewrite match both: the first instruction is
+  `cmpq %fs:0x70, %rsp` (`64 48 3b 24 25 70 00 00 00`) or a `leaq` into
+  `%r11` with a 32-bit displacement (`4c 8d 9c 24`), which LLD's
+  `adjustPrologueForCrossSplitStack` and gold's `do_calls_non_split` turn
+  into `stc` or a larger displacement when the function calls code without
+  split stacks, and `callq __morestack` is a call relocation against the
+  symbol they redirect to `__morestack_non_split`.
+- **Call-frame information.** None is written for the check: the CFA is the
+  CIE's `%rsp + 8` until the first push, and `__morestack`'s own CFI
+  (`.cfi_def_cfa %rsp, 16` at its entry) steps over the `retq` it returns
+  through, so an unwinder walking out of a function that runs on a new
+  segment goes from `__morestack` straight to the function's caller. A
+  forced unwind (`pthread_exit`) runs each frame's landing pads across the
+  segments, and `__morestack`'s own cleanup resets the limit as it passes.
+- **Dynamic allocation.** `dyn_alloca` in a checked function becomes a call
+  whose callee is `Callee::SplitStackAllocate`, with the rounded size in
+  `%rdi` and the block's address in `%rax`, and every caller-saved register
+  clobbered:
+
+  ```text
+      movq    %rsp, %rax
+      subq    %rdi, %rax
+      cmpq    %fs:112, %rax
+      jb      .LMSA0
+      movq    %rax, %rsp             ; room on this segment: as without the option
+      leaq    OUT(%rsp), %rax        ; above the outgoing arguments
+      jmp     .LMSD0
+  .LMSA0:
+      callq   __morestack_allocate_stack_space
+  .LMSD0:
+  ```
+
+  An alignment above 16 bytes asks for `align - 16` more bytes and rounds
+  the address up within them, on either path, so the block is aligned where
+  LLVM's is not. `__builtin_apply` is refused by name instead.
+- **Notes.** A unit with a checked function ends with
+  `.section .note.GNU-split-stack,"",@progbits`, and, if it also defines a
+  function without the check (`no_split_stack`, naked), with
+  `.note.GNU-no-split-stack`, as LLVM writes them; the linker then expects
+  no check in that unit's functions.
+- **Objects.** The direct ELF writer encodes the sequences as the pinned
+  clang assembles the listing, which `tests/split_stack.rs` checks, with the
+  bytes above; the operand table's `Call` samples include the allocation
+  sequence, so `every_instruction_form_encodes_as_the_assembler_does` covers
+  it. Without the option the listing, and so the object, is unchanged.
+
 ## Machine entries
 
 `Function::entry` chooses a function's prologue and epilogue; `frame.rs` has the
