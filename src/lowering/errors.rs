@@ -183,6 +183,10 @@ pub(crate) enum Construct {
     /// not implement: x87, MMX and register pairs, `__int128`, aggregates in
     /// registers, or an immediate address with an offset.
     InlineAssemblyOperand,
+    /// A conversion between a `_BitInt` wider than 128 bits and a decimal
+    /// floating type, which GCC computes with libgcc's `__bid_*bitint*`
+    /// routines and bcc has no lowering for.
+    WideBitIntDecimal,
     /// Floating code under `-mgeneral-regs-only` that GCC would compile but
     /// bcc has no general-register code for.
     FloatingWithoutSse,
@@ -374,6 +378,8 @@ impl Construct {
             | Self::InlineAssembly => "MSVC inline assembly",
             | Self::InlineAssemblyOperand =>
                 "inline assembly operands of this register class or type",
+            | Self::WideBitIntDecimal =>
+                "a conversion between a _BitInt wider than 128 bits and a decimal floating type",
             | Self::FloatingWithoutSse => "floating-point values under -mgeneral-regs-only",
             | Self::StackPointerVariableWrite =>
                 "an assignment to a register variable in the stack pointer",
