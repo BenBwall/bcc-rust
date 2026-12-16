@@ -2447,3 +2447,24 @@ block0(v0: i64, v1: f64):
         assert!(message.contains("`apply_args` instruction"), "{message}");
     }
 }
+
+/// A constant offset of `i64::MIN`, as `p[-__PTRDIFF_MAX__ - 1]` writes, is
+/// too far to fold into an operand's displacement: the address is computed
+/// in a register instead of the selector overflowing on its magnitude.
+#[test]
+fn the_most_negative_offset_is_not_folded_into_an_operand() {
+    let text = assembly(
+        "abi lowered
+function @g(ptr) -> i8 external {
+block0(v0: ptr):
+    v1 = iconst.i64 -9223372036854775808
+    v2 = ptr_add inbounds v0, v1
+    v3 = load.i8 v2, align 1
+    return v3
+}
+",
+        Target::LinuxGnu,
+    );
+    let g = function_text(&text, "g");
+    assert!(g.contains("$-9223372036854775808"), "{g}");
+}
