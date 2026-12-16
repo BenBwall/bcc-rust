@@ -567,6 +567,32 @@ fn missing_call_argument_comma_preserves_later_arguments() {
     });
 }
 
+/// A run of arguments without separators reports the first missing `,`
+/// only, and still keeps every argument.
+#[test]
+fn a_run_of_call_arguments_without_commas_reports_one_error() {
+    with_parse("int f(void) { foo(a b c d, e); return; }\n", |parsed| {
+        let items = block_items(function_definition(parsed, 0).body);
+        let BlockItem::Statement(statement) = items[0] else {
+            panic!("expected expression statement")
+        };
+        let StatementType::Expression(ExpressionSlot::Parsed(root)) = statement.kind else {
+            panic!("expected parsed expression")
+        };
+        let ExpressionType::Call { arguments, .. } = root.kind else {
+            panic!("expected call expression")
+        };
+        assert_eq!(
+            arguments
+                .iter()
+                .map(|expression| expression_text(parsed, expression))
+                .collect::<Vec<_>>(),
+            ["a", "b", "c", "d", "e"]
+        );
+        assert_eq!(parser_errors(parsed).count(), 1, "{:#?}", parsed.errors);
+    });
+}
+
 #[test]
 fn equal_precedence_chains_nested_conditionals_and_casts_keep_their_associativity() {
     with_parse(

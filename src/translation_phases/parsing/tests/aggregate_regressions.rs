@@ -518,3 +518,34 @@ fn stray_closing_parenthesis_does_not_end_an_enumerator_or_member_list() {
         });
     }
 }
+
+/// C99 §6.7.8p1: elements are separated by `,`. A run of operands without
+/// one (`{ 1 1 1 1 }`, as a macro whose arguments went wrong expands to
+/// thousands) is one mistake: the element before it reports the missing
+/// operator (and the list its missing `}` at the same token, which renders
+/// once), and the run is skipped to the list's next `,` or `}` as one error
+/// element, keeping the elements after it and the following input. The
+/// errors do not grow with the run.
+#[test]
+fn a_run_of_elements_without_separators_reports_one_error() {
+    for (source, elements) in [
+        ("int x[] = { 1 1 }; int ok;", 2),
+        ("int x[] = { 1 1 1 1 1 1 1 1 }; int ok;", 2),
+        ("int x[] = { 1 2, 3 }; int ok;", 3),
+        ("int x[] = { 1 (2) \"s\" y, 3, 4 }; int ok;", 4),
+    ] {
+        with_parse(source, |parsed| {
+            let errors = errors(parsed);
+            assert_eq!(errors.len(), 2, "{source}: {errors:#?}");
+            assert!(
+                matches!(
+                    errors[1],
+                    ParserErrorType::ExpectedClosingCurlyBraceInInitializerList(_)
+                ),
+                "{source}: {errors:#?}"
+            );
+            assert_eq!(parsed.items.len(), 2, "{source}");
+            assert_eq!(initializer_element_count(parsed, 0), elements, "{source}");
+        });
+    }
+}

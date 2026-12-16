@@ -1040,6 +1040,9 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
         call.source_vectors.extend([base.source_vectors, opening]);
         call.operator_sources.push(opening);
         let mut consume = is_operator(self.cursor.current(), OperatorTokenType::ClosingParenthesis);
+        // One missing `,` is reported per call: the arguments after it are
+        // still parsed, and a run of them (`f(a b c d)`) reports one mistake.
+        let mut separator_reported = false;
         if !consume {
             loop {
                 let Some(argument) = self.parse_expression(
@@ -1072,12 +1075,15 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
                     && is_expression_operand_starter(token.kind)
                     && !self.at_strong_boundary(e, token)
                 {
-                    self.report(
-                        ParserErrorType::ExpectedCommaOrClosingParenthesisInFunctionCall(Some(
-                            token.kind,
-                        )),
-                        Some(token),
-                    );
+                    if !separator_reported {
+                        self.report(
+                            ParserErrorType::ExpectedCommaOrClosingParenthesisInFunctionCall(Some(
+                                token.kind,
+                            )),
+                            Some(token),
+                        );
+                        separator_reported = true;
+                    }
                     continue;
                 }
                 consume = is_operator(token, OperatorTokenType::ClosingParenthesis);
