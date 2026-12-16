@@ -655,12 +655,18 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 parameter_list,
                 is_variadic,
             } => {
-                if matches!(
-                    self.types.nodes[base.index],
-                    TypeKind::Array(..) | TypeKind::Function { .. }
-                ) {
-                    self.error(SemanticErrorKind::InvalidDerivedType, source, None, None);
-                }
+                // A function whose result already failed this check
+                // (`int f(void)(void)(void)`, its result unknown) reports
+                // nothing more: one error per declarator, as Clang gives,
+                // rather than one per level of a deep nest.
+                let base = match self.types.nodes[base.index] {
+                    | TypeKind::Function { result, .. } if self.types.unanalyzed(result) => result,
+                    | TypeKind::Array(..) | TypeKind::Function { .. } => {
+                        self.error(SemanticErrorKind::InvalidDerivedType, source, None, None);
+                        self.types.unknown()
+                    },
+                    | _ => base,
+                };
                 // Clang refuses a storage-only `__fp16` result.
                 if self.storage_half(base) {
                     self.error(SemanticErrorKind::Fp16Return, source, None, None);

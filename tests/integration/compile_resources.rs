@@ -793,4 +793,39 @@ void f(int x, unsigned v)                  {{
             "{count} blocks of alloc_size queries against as many reads took {times:?}"
         );
     }
+
+    /// `int p(void)(void)...` declares a function returning a function at
+    /// each level: semantic analysis reported every level again, each
+    /// diagnostic quoting the whole line, so 4,096 levels took 10 s and
+    /// 1 GiB (found by the malformed-input sweep at 2^18 levels, past any
+    /// cap). The suffixes are a loop, not nesting, so `--max-nesting-depth`
+    /// does not bound them; one error is reported, as Clang reports, and
+    /// the cost is linear: 16,384 levels against 4,096 within eight times
+    /// the processor time, in 200 MiB.
+    #[test]
+    fn functions_returning_functions_report_once_in_linear_time() {
+        let source = |levels: usize| format!("int p{};\n", "(void)".repeat(levels));
+        let budget = Budget {
+            megabytes: 200,
+            seconds:   HANG_GUARD,
+        };
+        let args = ["-fsyntax-only"];
+        let mut times = Vec::new();
+        for _ in 0..2 {
+            let (_, few, reference) = run_child(&source(4_096), &args, false, budget);
+            let (status, many, measured) = run_child(&source(16_384), &args, false, budget);
+            assert!(
+                libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 1,
+                "{many}"
+            );
+            for messages in [&few, &many] {
+                assert_eq!(messages.matches("error:").count(), 1, "{messages}");
+            }
+            if measured < reference * 8 {
+                return;
+            }
+            times.push((measured, reference));
+        }
+        panic!("16,384 levels against 4,096 took {times:?} of processor time");
+    }
 }
