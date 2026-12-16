@@ -372,6 +372,30 @@ mod tests {
         );
     }
 
+    /// Under `-E`, a return from a header after `#line 4294967295` records
+    /// the line after the `#include`, past the largest line number: that
+    /// once overflowed (found by the malformed-input sweep). The text marks
+    /// the return at the largest number, as GCC prints it.
+    #[test]
+    fn returning_from_a_header_after_the_largest_line_number() {
+        let directory =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/preprocessing-cli-line");
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("header.h"), "int in_header;\n").unwrap();
+        let input = directory.join("input.c");
+        std::fs::write(
+            &input,
+            "#line 4294967295\n#include \"header.h\"\nint after;\n",
+        )
+        .unwrap();
+        let output = bcc(&["-E", input.to_str().unwrap()]);
+        clean(&output);
+        let text = String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n");
+        assert!(text.contains("int in_header;"), "{text}");
+        assert!(text.contains("# 4294967295 \""), "{text}");
+        assert!(text.contains("int after;"), "{text}");
+    }
+
     #[test]
     fn forced_includes_follow_definitions_and_use_normal_lookup() {
         let directory =
