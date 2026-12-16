@@ -2769,7 +2769,10 @@ take it on any target.
   [results](docs/research/gcc-torture-execute-results.md)), and
   `scripts/random_program_conformance.py` compares bcc's interpreter and
   native arms with Clang on Csmith and YARPGen programs
-  ([results](docs/research/conformance-testing-2026-10-14.md)). Both are
+  ([results](docs/research/conformance-testing-2026-10-14.md)); the
+  [2026-12-16 campaign](docs/research/conformance-testing-2026-12-16.md)
+  repeated it on a Linux host with the LLVM test-suite's `SingleSource`
+  programs, c-testsuite and a random ABI-exchange generator. These are
   surveys run by hand, not test gates. Embench and Polybench for performance
   are still to come (see the methodology note).
 
