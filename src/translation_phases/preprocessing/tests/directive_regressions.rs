@@ -572,6 +572,38 @@ fn an_embed_line_ending_the_file_keeps_its_bytes() {
     );
 }
 
+/// GNU's `, ## __VA_ARGS__` deletes the comma alone when the variable
+/// arguments are left out, so a `##` before the comma pastes its left
+/// operand with nothing: `x ## , ## __VA_ARGS__` of `A(1)` is `1`, as GCC's
+/// `cpp/pr30805.c` expects and Clang agrees. bcc dropped the comma and the
+/// parameter both and pasted `x` with the next token of the file.
+#[test]
+fn an_elided_gnu_comma_leaves_a_placemarker() {
+    let headers = TempDir::new("directive");
+    let configuration = CompilerConfiguration::new(CStandard::C17, ExtensionPolicy::Allow)
+        .with_gnu_extensions(true);
+    with_configured_directive_tokens(
+        "#define A(x,...) x##,##__VA_ARGS__\nA(1) | A(2, 3)\n",
+        &headers.join("main.c"),
+        configuration,
+        |tokens, context| {
+            let spellings: Vec<_> = tokens
+                .iter()
+                .map(|token| {
+                    context
+                        .string_cache
+                        .at(token.contents)
+                        .trim_end_matches('\0')
+                })
+                .collect();
+            assert_eq!(spellings[..2], ["1", "|"]);
+            let errors = context.take_pending_errors();
+            // `2 ## ,` is no token, as GCC and Clang report too.
+            assert_eq!(errors.len(), 1, "{errors:#?}");
+        },
+    );
+}
+
 #[test]
 fn include_nesting_supports_at_least_fifteen_header_levels() {
     let headers = TempDir::new("directive");
