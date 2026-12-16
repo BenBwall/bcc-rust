@@ -1159,8 +1159,10 @@ bitflags! {
         /// compiler's convention ([`AggregateLayout::scalars`]); none
         /// means memory.
         const VECTOR = 1 << 4;
-        /// A member, a one-lane GNU vector, puts the aggregate in memory
-        /// under the claimed compiler's System V classification.
+        /// A member (a one-lane GNU vector, or under Clang's rules an
+        /// atomic member), or the atomic type of a complex value under
+        /// Clang's rules, puts the aggregate in memory under the claimed
+        /// compiler's System V classification.
         const MEMORY = 1 << 5;
         /// A vector or a record wrapping one that travels whole in registers
         /// wider than XMM, as AVX lets it under the claimed compiler's

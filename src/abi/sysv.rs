@@ -120,6 +120,7 @@ pub(super) fn result<'s>(
         return Ok(ResultPlan::wide(layout));
     }
     if layout.flags.contains(AggregateFlags::COMPLEX)
+        && !layout.flags.contains(AggregateFlags::MEMORY)
         && layout
             .scalars
             .first()

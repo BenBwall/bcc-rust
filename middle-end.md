@@ -2083,6 +2083,17 @@ variable length, 16-byte storage on the GNU targets unless its declaration
 specifies an alignment (psABI §3.1.2), without changing the C type's
 alignment.
 
+Atomic types split the two compilers. Clang's `X86_64ABIInfo::classify` has
+no case for an atomic type and leaves its eightbyte MEMORY, so under the
+Clang identity a record with an `_Atomic` member at any depth (an array
+element, a nested record, a union member) and an `_Atomic(_Complex T)`
+parameter or result go in memory (`byval` and `sret`), while an atomic
+scalar or vector travels as its value type; GCC classifies the value types,
+and the GCC identity does too. Lowering marks such layouts `memory`.
+`src/abi/tests/conformance/atomic_members.rs` exchanges them with Clang and
+`tests/fixtures/programs/atomic_member_abi.c` links bcc's halves with the
+claimed compiler's under each identity.
+
 **Win64** (both Windows targets): aggregates of 1, 2, 4 or 8 bytes without a
 flexible array member travel as integers of that size and come back in RAX;
 any other is passed by reference to the caller's copy and returned through

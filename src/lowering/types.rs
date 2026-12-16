@@ -456,6 +456,7 @@ fn flattened_layout<'s>(
         // in member order and the scalars come out by offset.
         let mut work = ArenaVec::new_in(scratch);
         let mut visited = ArenaSet::with_hasher_in(rustc_hash::FxBuildHasher, scratch);
+        let root = ty;
         work.push((ty, 0_u64));
         while let Some((ty, offset)) = work.pop() {
             // C99 §6.7.2.1p14: union members share their object's address.
@@ -553,7 +554,18 @@ fn flattened_layout<'s>(
                     return Err(LoweringErrorKind::MissingFact(
                         "an aggregate has a function member",
                     )),
-                | TypeKind::Atomic(value) => work.push((value, offset)),
+                | TypeKind::Atomic(value) => {
+                    // Clang's `X86_64ABIInfo::classify` has no case for an
+                    // atomic type, so an atomic member, at any depth and in
+                    // an array, leaves its eightbyte MEMORY and the record
+                    // goes to memory; GCC classifies the value type.
+                    // Measured with the pinned Clang 23.1.5 and GCC 13.3.
+                    // psABI §3.2.3, "Classification", rule 1.
+                    if rules == RuleSet::Clang && ty != root {
+                        flags |= AggregateFlags::MEMORY;
+                    }
+                    work.push((value, offset));
+                },
                 // A vector member is classified as one unit, as Clang's
                 // `X86_64ABIInfo::classify` treats a `VectorType` field.
                 | TypeKind::Vector { .. } => match super::vectors::member_leaf(types, ty, rules)? {
@@ -715,7 +727,21 @@ pub(super) fn object_layout<'s>(
     scratch: &'s Bump,
 ) -> Result<AggregateLayout<'s>, LoweringErrorKind> {
     if matches!(repr(types, ty)?, Repr::Complex { .. }) {
-        complex_layout(types, ty, scratch)
+        let complex = complex_layout(types, ty, scratch)?;
+        // Clang passes and returns an atomic complex value in memory, since
+        // its classification has no case for an atomic type (see
+        // `flattened_layout`); GCC classifies the complex type.
+        Ok(
+            if rules == RuleSet::Clang && matches!(types.kind(ty), TypeKind::Atomic(_)) {
+                AggregateLayout {
+                    align: align(layout(types, ty)?),
+                    flags: complex.flags | AggregateFlags::MEMORY,
+                    ..complex
+                }
+            } else {
+                complex
+            },
+        )
     } else if matches!(types.kind(types.non_atomic(ty)), TypeKind::Vector { .. })
         || matches!(types.kind(ty), TypeKind::BitInt { .. })
     {
