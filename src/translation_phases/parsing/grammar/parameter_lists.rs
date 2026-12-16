@@ -362,14 +362,7 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
                 {
                     continue 'parameters;
                 }
-                let before = self.cursor.consumed;
                 self.recover_parameter(list, SynchronizationKind::Parameter);
-                if self.cursor.consumed == before {
-                    // Recovery stopped at the stray token itself.
-                    let token = self.cursor.current().expect("a stray token remains");
-                    list.source_vectors.push(token.source_vectors);
-                    self.consume_token();
-                }
             }
         }
     }
@@ -496,16 +489,32 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
         }
     }
 
+    /// Skips a malformed stretch of a parameter list. The callers report the
+    /// token they stand at and loop until a `,` or `)`, so recovery that
+    /// stops at that very token (a declaration or attribute starter, as
+    /// `[[` in `f(a [[x]])`) consumes it: otherwise the loop reports it
+    /// again forever.
     fn recover_parameter(
         &mut self,
         list: &mut ParameterListParts<'tu, 'p>,
         kind: SynchronizationKind,
     ) {
+        let before = self.cursor.consumed;
         if let Some(recovered) = self.recover(SynchronizationSet {
             kind,
             target: ProductionKind::ParameterList,
         }) {
             list.source_vectors.push(recovered);
+        }
+        if self.cursor.consumed == before
+            && let Some(token) = self.cursor.current()
+            && !is_operator(Some(token), OperatorTokenType::Comma)
+            && !is_operator(Some(token), OperatorTokenType::ClosingParenthesis)
+            && !is_operator(Some(token), OperatorTokenType::Semicolon)
+            && !is_operator(Some(token), OperatorTokenType::ClosingCurlyBrace)
+        {
+            list.source_vectors.push(token.source_vectors);
+            self.consume_token();
         }
     }
 }

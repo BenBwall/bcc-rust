@@ -327,6 +327,11 @@ fn a_static_assertion_in_a_parameter_list_ends() {
         "int f(int a, _Static_assert(1, \"m\")); int ok;",
         "int f(int a _Static_assert(1, \"m\") int b); int ok;",
         "int f(_Static_assert",
+        // Recovery in an identifier list stopped at the `[[` it was called
+        // for, and the list reported it again forever.
+        "int f(a [[x]] b); int ok;",
+        "int f(a, b [[ ]]); int ok;",
+        "f(f()[[",
     ] {
         with_parse(source, |parsed| {
             let errors = errors(parsed);
