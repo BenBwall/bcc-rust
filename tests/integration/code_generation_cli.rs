@@ -3561,7 +3561,7 @@ int main(void) {
     }
 
     #[test]
-    fn inline_only_calls_stay_external_and_w_suppresses_only_warnings() {
+    fn inline_only_calls_follow_the_optimizer_and_w_suppresses_only_warnings() {
         for (flags, definition) in [
             (vec!["-std=c99"], "inline int f(void) { return 99; }"),
             (
@@ -3574,7 +3574,10 @@ int main(void) {
             ),
         ] {
             let source = format!("{definition} int main(void) {{ return f(); }}");
-            for opt in ["--opt=none", "--opt=bcc"] {
+            // Without the optimizer the call names the external function,
+            // which the interpreter does not have; bcc's optimizer expands
+            // it from the inline body, as GCC and Clang do at -O2.
+            for (opt, status) in [("--opt=none", 70), ("--opt=bcc", 99)] {
                 let mut args = flags.clone();
                 args.extend([opt, "--emit=llvm"]);
                 let output = bcc(&source, &args);
@@ -3587,7 +3590,12 @@ int main(void) {
                 _ = args.pop();
                 args.push("--interpret");
                 let output = bcc(&source, &args);
-                assert_eq!(output.status.code(), Some(70), "{}", text(&output.stderr));
+                assert_eq!(
+                    output.status.code(),
+                    Some(status),
+                    "{}",
+                    text(&output.stderr)
+                );
             }
         }
         let source = "int main(void) { exit(0); }";

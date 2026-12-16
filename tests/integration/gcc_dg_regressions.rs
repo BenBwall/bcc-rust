@@ -248,6 +248,60 @@ mod tests {
         }
     }
 
+    /// C99 inline-only definitions with no external definition
+    /// (`gcc.dg/pr48837`, `20031102-1`, `pr27959`): bcc's optimizer
+    /// expands their calls from the inline bodies, as GCC and Clang do at
+    /// `-O2`, in the interpreter and on both back ends, LLVM's code
+    /// generator alone included (the survey's arm A1). Without the
+    /// optimizer the calls name the missing external functions, as at GCC's
+    /// and Clang's `-O0`.
+    #[test]
+    fn the_optimizer_expands_calls_of_inline_only_definitions() {
+        if !cfg!(all(target_arch = "x86_64", target_os = "linux")) {
+            eprintln!("skipping: the fixture runs on an x86-64 Linux host");
+            return;
+        }
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/programs/gcc_dg_inline_only_calls.c");
+        let source = source.to_str().unwrap();
+        let expected = "42 5 1 6\n";
+        for identity in ["--compiler-identity=gcc", "--compiler-identity=clang"] {
+            let output = bcc(&[identity, "--opt=bcc", "--interpret", source]);
+            assert_eq!(
+                (output.status.code(), text(&output.stdout).as_str()),
+                (Some(0), expected),
+                "{identity}: {}",
+                text(&output.stderr)
+            );
+            for arm in [
+                &["--opt=bcc", "--llvm-opt=O2", "--llvm-codegen-only"][..],
+                &["--opt=bcc", "--backend=native"],
+                &["--opt=bcc", "--backend=llvm"],
+            ] {
+                let executable = temporary("program.exe");
+                let built = bcc(&[
+                    &[identity, source, "-o", executable.to_str().unwrap()][..],
+                    arm,
+                ]
+                .concat());
+                assert!(built.status.success(), "{arm:?}: {}", text(&built.stderr));
+                let run = run_native(&mut Command::new(&executable)).unwrap();
+                assert_eq!(
+                    (run.status.code(), text(&run.stdout).as_str()),
+                    (Some(0), expected),
+                    "{identity} {arm:?}"
+                );
+                std::fs::remove_file(executable).unwrap();
+            }
+            let output = bcc(&[identity, "--interpret", source]);
+            assert!(
+                text(&output.stderr).contains("call to @twice, which has no definition"),
+                "{}",
+                text(&output.stderr)
+            );
+        }
+    }
+
     /// An atomic structure passed or returned by value is refused by name:
     /// its calling convention is not modeled.
     #[test]
