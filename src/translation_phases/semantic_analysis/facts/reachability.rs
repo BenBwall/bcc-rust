@@ -169,6 +169,20 @@ impl SemanticTranslationUnit<'_> {
                 heads[owner] = Some(edges.len() - 1);
             }
         }
+        // GNU: a nested function is emitted with the body around it, used or
+        // not, as in GCC (lowering's `nested_reachable`), so what it
+        // references is reached with that body. GNU extension: GCC manual,
+        // "Nested Functions".
+        for function in self.functions {
+            if let Some(nested) = function.binding
+                && let Some(parent) = self.scopes[function.scope].parent
+                && let Some(outer) = owners[parent]
+            {
+                let outer = canonical[outer];
+                edges.push((canonical[nested], heads[outer], LocalRetention::Inherit));
+                heads[outer] = Some(edges.len() - 1);
+            }
+        }
         let mut work = ArenaVec::new_in(arena);
         for definition in self.definitions {
             let binding = self.bindings[definition.binding];
