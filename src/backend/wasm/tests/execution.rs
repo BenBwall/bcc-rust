@@ -952,3 +952,32 @@ int main(void) { return (int)(g(4, 1) + k() + f(0)); }
         assert_eq!(run.status, 28, "optimize {optimize}: {}", run.stderr);
     }
 }
+
+/// A function whose stack slots are all empty (GNU's `char a[] = {}`) has a
+/// frame of zero bytes, which kept no frame pointer, though the slot's
+/// address reads it: the module named a local it did not declare, which
+/// Node refused and the text writer indexed out of bounds.
+#[test]
+fn empty_stack_objects_keep_a_frame_pointer() {
+    const SOURCE: &str = "void use(char *p) { (void)p; }
+int main(void) { char a[] = {}; use(a); return 0; }";
+    for optimize in [false, true] {
+        let text = compile_with(SOURCE, Target::Wasm32Wasi, optimize, |compiled| {
+            let mut text = String::new();
+            compiled.write_text(&mut text).map(|()| text)
+        })
+        .unwrap_or_else(|error| panic!("optimize {optimize}: {error}"))
+        .unwrap();
+        assert!(
+            text.contains("(local $fp i32)"),
+            "optimize {optimize}:\n{text}"
+        );
+        let bytes = compile(SOURCE, Target::Wasm32Wasi, optimize).unwrap();
+        if !node_available() {
+            eprintln!("note: node is not on the path; skipping the run");
+            continue;
+        }
+        validate("empty-slot", &bytes).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(run("empty-slot", &bytes).status, 0, "optimize {optimize}");
+    }
+}

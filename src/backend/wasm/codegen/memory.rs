@@ -139,7 +139,9 @@ impl Codegen<'_, '_, '_, '_, '_> {
         self.frame.area = low32(u128::from(area_at));
         self.frame.size = size;
         self.frame.align = low32(u128::from(align));
-        self.frame.moves_sp = moves_sp || size > 0;
+        // A slot's address is read from `fp`, which a frame of zero bytes
+        // needs too when its slots are all empty (`char a[] = {}`, GNU).
+        self.frame.moves_sp = moves_sp || size > 0 || !self.frame_slots.is_empty();
         if self.frame.moves_sp {
             self.sp = self.local(ValType::I32, "sp");
             self.fp = self.local(ValType::I32, "fp");
