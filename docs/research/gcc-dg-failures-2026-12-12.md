@@ -1242,3 +1242,106 @@ the compiled arms.
 
 The causes left that bcc could take on are now `-fexceptions` with
 `unwind.h` (7) and `-fsplit-stack` (7).
+
+## Rerun on `main` at `13469eb03` (2026-12-16)
+
+Run as the 2026-12-14 rerun, with the tracked runner, GCC identity, three
+workers and a 60-second deadline, on the dev-profile binary of `main` after
+#528 (`build/scratch.survey1216/runs.sh`, which also reran the torture,
+`dfp` and WebAssembly surveys:
+[2026-12-16 torture record](gcc-torture-execute-linux-2026-12-16.md)):
+
+| Binary | Runner flags | A0 pass | B0 pass | A1 pass | B1 pass | Pass in every arm run |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `main` at `5182d6a62` (2026-12-14) | none | 1,977 | 1,979 | | | 1,977 |
+| `main` at `13469eb03` | none | 1,987 | 1,989 | | | 1,987 |
+| `main` at `5182d6a62` (2026-12-14) | all three | 1,999 | 2,001 | 2,001 | 2,003 | 1,996 |
+| `main` at `13469eb03` | all three | 2,009 | 2,011 | 2,011 | 2,013 | 2,006 |
+
+**No test passes in fewer arms than before**, and every arm failing in both
+runs fails with the same message (258 and 424 such arms). The same ten tests
+change in both countings, fail → pass in every arm:
+
+| PR | Tests | Before |
+| --- | --- | --- |
+| #523 | `torture/fp-double-convert-float-1`, `torture/fp-uint64-convert-double-1`, `-2` | wrong result |
+| #526 (A0, A1), #527 (B0, B1) | `cleanup-5`, `-12`, `-13` | front-end error ("cannot find header `unwind.h`") |
+| #527 | `cleanup-8`, `-9`, `-10`, `-11` | the same |
+
+Each is a compiler change and a runner change that landed in the same PR:
+bcc takes `-frounding-math` (#523), `-fexceptions` with its `unwind.h`
+(#526) and `-fnon-call-exceptions` (#527), and the runner applies the option
+since then. Today's binary under the 2026-12-14 runner, which drops these
+options, gives a wrong result in every arm for all ten (no cleanup runs
+without `-fexceptions`; the conversions round to nearest without
+`-frounding-math`); the 2026-12-14 binary under today's runner stops at the
+option. #526's kept binary passes `cleanup-5`, `-12` and `-13` in A0 and A1
+only ("the native back end does not emit landing pads yet") and refuses
+`-fnon-call-exceptions`; #523's passes the three conversions in all four
+arms. Eight tests that passed before now also get an option they ask for
+(`-frounding-math`: `pr110755`, `pr116891`, `torture/fp-int-convert-timode-1`
+to `-4`, `torture/fp-int-convert-float128-timode-3`; `-fnon-call-exceptions`:
+`torture/pr110556`) and still pass in every arm.
+
+The other changes since 2026-12-14 that the triage names move no count
+here: `-funsigned-bitfields` (#522) and `-fno-strict-aliasing` (#522) are
+accepted now, but the runner does not pass `-funsigned-bitfields`
+(`bitfld-9`, below) and drops `-fno-strict-aliasing` from 11 tests that pass
+without it; the unwind-table options (#524), `FENV_ROUND` (#525) and atomic
+complex objects (#519) appear in no remaining failure.
+
+### Remaining failures (all flags)
+
+111 tests fail in at least one of the four arms (121 on 2026-12-14): the
+2026-12-14 list minus the ten above. By arm, 48 are wrong results in all
+four arms, 34 front-end errors in all four, 17 link errors in all four, 2
+lowering refusals in all four, and 10 differ by arm, the ten the 2026-12-14
+section names. Two causes were reclassified after checking them with this
+binary:
+
+- `bitfld-9` (2026-12-14: the option `-funsigned-bitfields`) stops at a
+  front-end bug: bcc refuses a member declared with no type specifier,
+  C89's implicit `int` (C89 §3.5.2), in every language mode; the test
+  declares `__attribute__((dummy)) int0 : 1;` under `-std=gnu89`. GCC 13.3
+  and Clang 23.1.5 take `struct s { const a; };` in C89 mode, and so did no
+  bcc binary since 2026-12-12. With that member written `int int0`, the
+  test passes in all four arms given `-funsigned-bitfields -fsigned-char`,
+  which bcc takes and the runner does not pass, and aborts without them.
+- `pr101836`, `pr101836_1`, `_2` and `_3` (2026-12-14: object sizes) pass in
+  all four arms when compiled by hand with their `-fstrict-flex-arrays[=N]`
+  option, which bcc takes (since #512) and the runner does not pass (the
+  object-size round's survey noted it for these tests).
+
+| Class | Tests | Cause | Tests by name |
+| --- | ---: | --- | --- |
+| R | 5 | GCC 14 or 15 features bcc refuses | `torture/bfloat16-complex` (`mode (BC)`), `torture/no-callee-saved-run-1a` (`no_callee_saved_registers`), `c23-attr-reproducible-5`, `c23-attr-unsequenced-5` (`__builtin_has_attribute`, refused by name, asked about GCC 15 attributes), `builtin-counted-by-ref-1` (GCC 15's `__builtin_counted_by_ref`) |
+| R | 1 | C89 implicit `int` in a member declaration (above), then the runner's options | `bitfld-9` |
+| R | 1 | the builtin works; the test reads the chain through an uninitialized register variable (GCC only; Clang 23 fails it too) | `cwsc1` |
+| runner | 4 | `-fstrict-flex-arrays` not passed | `pr101836`, `pr101836_1`, `pr101836_2`, `pr101836_3` |
+| O | 26 | object sizes: GCC answers bcc does not copy, `counted_by` (GCC 15), parameter sizes from `access` and array bounds, a loop's trip count, a pointer comparison GCC folds | `builtin-dynamic-object-size-0`, `-1`, `-2`, `-3`, `-4`, `-5`, `-6`, `-8`, `-13`, `-15`, `-16`, `-20`, `-pr120780`, `builtin-object-size-1`, `-2`, `-3`, `-4`, `-6`, `-8`, `-13`, `-15`, `-16`, `flex-array-counted-by-2`, `-3`, `-4`, `-5` |
+| O | 22 | a GCC fold or optimization the test asserts (the fifth round's "The folds the tests assert") | `20031102-1`, `addr_equal-1`, `builtin-bswap-12`, `builtins-32`, `fold-cstring`, `fold-cvect`, `fwrapv-2`, `loop-2`, `noreturn-8`, `pr19633-1`, `pr27959`, `pr27959-2`, `pr48837`, `pr61441`, `pr88598-3`, `signbit-6`, `strlenopt-81`, `torture/builtin-math-7`, `torture/pr27302`, `torture/pr27302-2`, `va-arg-pack-len-1`, `vrp-overflow-1` |
+| O | 12 | `_Float128x`, which GCC 14 lacks on x86-64 too | `torture/float128x-*` (10), `torture/fp-int-convert-float128x`, `-timode` |
+| O | 10 | GCC's GIMPLE front end | `gimplefe-14`, `pr109732`, `pr119071`, `pr80170`, `pr93820-2`, `pr98211`, `torture/20191011-1`, `torture/pr117363-1`, `torture/pr89595`, `torture/pr93586` |
+| O | 7 | `-fsplit-stack` | `pr85388-1`, `-2`, `-3`, `split-1`, `-2`, `-3`, `-5` |
+| O | 6 | one option each: `-fno-inline-atomics`, `-fprofile-arcs`, `-Ofast`, `--specs`, `-fexec-charset`, and LLVM 23's `-O0` `bf16` legalization (A0 only) | `atomic-noinline`, `gcov-info-to-gcda`, `sinatan-1`, `spec-options`, `utf8-1`, `torture/bfloat16-builtin-issignaling-1` |
+| O | 4 | `ilp32` or GCC's default flags | `attr-ms_struct-1`, `-2`, `pragma-align`, `strlenopt-64` |
+| O | 4 | type-based alias analysis | `alias-14`, `gnu23-tag-alias-2`, `-5`, `-7` |
+| O | 2 | `-flto` | `gnu23-tag-alias-3`, `pr114713` |
+| O | 4 | one each: `-fplan9-extensions`, GCC 15's `nullptr` default, `-fshort-enums`, `[*]` in a compound literal | `anon-struct-12`, `torture/pr119973`, `torture/pr71598-2`, `vla-stexp-2` |
+| O | 2 | an effective target or `dg-shouldfail` the runner does not evaluate | `atomic-store-6` (LLVM arms), `field-merge-6` (A1, B1) |
+| G | 1 | fails with GCC 13.3 too | `pr119151` |
+| | 111 | | |
+
+Each option in the `-fsplit-stack` and one-option rows is still an
+"unexpected argument" (`-Ofast`: "invalid integral value"), and each
+feature in the R rows is still refused as the row says, checked with this
+binary on the LLVM and native back ends and in the interpreter.
+
+What bcc could take on, by tests: `-fsplit-stack` (7), the runner's
+missing options (`-fstrict-flex-arrays` 4, `-funsigned-bitfields` and
+`-fsigned-char` for `bitfld-9` with the front-end fix), the optimizer's
+inline-only bodies (4 of the 22 folds), and one test each for
+`__builtin_has_attribute` (two, though both also need GCC 15's
+attributes), `mode (BC)`, `no_callee_saved_registers` and
+`__builtin_counted_by_ref`. The `-fexceptions` and `-frounding-math` rows
+of 2026-12-14 are empty.
