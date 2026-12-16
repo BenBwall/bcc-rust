@@ -339,6 +339,59 @@ fn comments_digraphs_and_trigraphs_obey_mode_boundaries() {
     }
 }
 
+/// A system header's `//` starts a comment in every mode, as GCC and Clang
+/// read their own headers in C89 (bcc's bundled `<tgmath.h>` and
+/// `<cpuid.h>` have such comments); before `*` it stays a division. A
+/// header found through a quoted directory keeps the mode's rule.
+#[test]
+fn line_comments_in_system_headers_survive_c89() {
+    let temp = crate::test_support::TempDir::new("system-line-comments");
+    let system = temp.path().join("system");
+    let user = temp.path().join("user");
+    std::fs::create_dir_all(&system).unwrap();
+    std::fs::create_dir_all(&user).unwrap();
+    std::fs::write(
+        system.join("sys.h"),
+        "sys_first // sys_hidden\nsys_div //**/ sys_operand\n",
+    )
+    .unwrap();
+    std::fs::write(user.join("user.h"), "user_first // user_shown\n").unwrap();
+    for standard in [CStandard::C89, CStandard::C99] {
+        for gnu in [false, true] {
+            let config = mode(standard).with_gnu_extensions(gnu);
+            let tu = crate::util::bump::Bump::new();
+            let pp = crate::util::bump::Bump::new();
+            let mut context = Context::with_configuration(&tu, config);
+            let mut preprocessor = Preprocessor::new_with_arena_source(
+                &pp,
+                &mut context,
+                &temp.path().join("main.c"),
+                "#include <sys.h>\n#include \"user.h\"\n",
+                HeaderSearch {
+                    quote: &[user.as_path()],
+                    system: &[system.as_path()],
+                    ..HeaderSearch::default()
+                },
+            );
+            let tokens = preprocessor.preprocess_all(&mut context);
+            let errors = context.take_pending_errors();
+            assert!(errors.is_empty(), "{standard:?} {gnu}: {errors:?}");
+            let text = tokens
+                .iter()
+                .map(|token| context.string_cache.at(token.contents))
+                .collect::<Vec<_>>()
+                .join(" ");
+            let strict = !config.accepts(Feature::LineComments);
+            let expected = if strict {
+                "sys_first sys_div / sys_operand user_first / / user_shown"
+            } else {
+                "sys_first sys_div user_first"
+            };
+            assert_eq!(text, expected, "{standard:?} {gnu}");
+        }
+    }
+}
+
 #[test]
 fn prefixed_literals_and_concatenation_preserve_encoding() {
     let source = "u\"abc\" U'\\U0001f600' u8\"utf8\" u'\\u00e9'\nu8'a'\n";

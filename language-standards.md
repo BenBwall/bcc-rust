@@ -1662,8 +1662,13 @@ Phase 1 trigraph replacement and phase 2 splicing use the same mode gate in the
 main lexer, included files, terminal-splice diagnostics, and written header-name
 reconstruction. Strict C89-C17 translate trigraphs; GNU modes and C23/C2y
 preserve them. Strict C89 does not combine digraphs; C95 adds them. Strict
-C89/C95 lex `//` as two `/` tokens. GNU89 accepts both features and reports
-their origins under pedantic policy. Diagnostics are deferred with the batch
+C89/C95 lex `//` as two `/` tokens, except in a system header (one found
+through a system directory, beside a system header or included from one),
+where `//` starts a comment in every mode, as GCC and Clang read their own
+headers; before `*` it stays a division there too. A header made a system
+header later, by `#pragma GCC system_header` or a line marker, keeps the
+mode's rule, since its file is lexed whole when it is opened. GNU89 accepts
+both features and reports their origins under pedantic policy. Diagnostics are deferred with the batch
 token entries, so skipped conditional groups do not report extension spellings.
 
 Phase 3 recognizes `u`, `U`, and `u8` string prefixes and `u`/`U` character
