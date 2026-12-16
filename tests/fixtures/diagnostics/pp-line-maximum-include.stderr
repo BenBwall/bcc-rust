@@ -1,0 +1,7 @@
+warning: #warning back from the header
+ --> pp-line-maximum-include.c:0:2
+  |
+5 | #warning back from the header
+  |  ^^^^^^^ `#warning` directive
+
+1 warning generated.

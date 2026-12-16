@@ -2,4 +2,4 @@
    past the largest line number; -E once overflowed computing it. */
 #line 4294967295
 #include "clean.h"
-int y;
+#warning back from the header
