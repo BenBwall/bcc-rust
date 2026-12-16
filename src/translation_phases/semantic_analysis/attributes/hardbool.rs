@@ -84,7 +84,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         mut ty: TypeId,
         declaration: DeclaredAlignment<'tu>,
     ) -> TypeId {
-        if !self.context.configuration.hardbool() {
+        if !self.hardbool_written {
             return ty;
         }
         let mut lists =
@@ -104,7 +104,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             .and_then(Declarator::identifier)
             .map(|identifier| identifier.source_vectors);
         for specifier in lists {
-            for attribute in self.written_attributes(specifier) {
+            for attribute in self.written_attributes_named(specifier, &["hardbool"]) {
                 if self.is_hardbool(specifier.syntax, attribute) {
                     ty = self.hardbool_type(
                         ty,
@@ -126,14 +126,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         specifiers: Option<&'tu SpecifierExtension<'tu>>,
         declarator: Declarator<'tu>,
     ) {
-        if !self.context.configuration.hardbool() {
+        if !self.hardbool_written {
             return;
         }
         let site = declarator
             .identifier()
             .map(|identifier| identifier.source_vectors);
         for specifier in self.declaration_attribute_lists(specifiers, Some(declarator)) {
-            for attribute in self.written_attributes(specifier) {
+            for attribute in self.written_attributes_named(specifier, &["hardbool"]) {
                 if self.is_hardbool(specifier.syntax, attribute) {
                     self.hardbool_error(HardboolFault::Type, site.unwrap_or(attribute.source));
                 }
@@ -149,13 +149,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         attributes: Option<&'tu SpecifierExtension<'tu>>,
         site: SourceVectors,
     ) {
-        if !self.context.configuration.hardbool() {
+        if !self.hardbool_written {
             return;
         }
         let mut chain = attributes;
         while let Some(item) = chain {
             if let SpecifierExtensionKind::Attributes(specifier) = item.kind {
-                for attribute in self.written_attributes(specifier) {
+                for attribute in self.written_attributes_named(specifier, &["hardbool"]) {
                     if self.is_hardbool(specifier.syntax, attribute) {
                         self.hardbool_error(HardboolFault::Type, site);
                     }
@@ -397,6 +397,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             false_value,
             true_value,
         });
+        self.types.any_hardbool = true;
         let id = self.types.tags.len();
         let tag = self.types.tu.alloc(Tag {
             name:                 None,

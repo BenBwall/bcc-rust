@@ -363,3 +363,181 @@ The tracers are in `compile-time-audit-data/` (`cc -O2 -o icount
 icount.c`; each file's first lines give its usage). They need
 `ptrace` of a child, which `kernel.yama.ptrace_scope` 1 allows, and no
 other privilege.
+
+## Follow-up (15-16 December)
+
+Three items the audit left: no benchmark of the back half, the glibc
+unit's extra memory under GCC's identity, and the front end's creep.
+"main" below is `d4a15ac32` (the audit merged; its front end is that of
+`9026cc008`), built as a dev binary in the follow-up's worktree; the
+baseline is the audit's `518120661` binary.
+
+### Benchmarks of the back half
+
+`benches/bench.rs` gains a group per stage over the seventeen
+`benches/c` programs, each its own translation unit, with the front end
+and every earlier stage prepared untimed and the stage's arenas created
+before the clock starts (`src/benchmarking/back_half.rs`). The module
+each stage receives is the command line's for `--backend=native -S`
+(`--opt=bcc` for the optimizer). `bcc optimizer pass` runs each pass as
+`--passes=<pass>` does, after the passes before it in the default order;
+lifting every function into the optimizer's draft and lowering it back is
+part of each such number, which is why none falls below about 1.5 ms.
+The bench profile inherits `release` (fat LTO), which the shared machine
+must not build, so the benchmarks ran locally only once each in Criterion's
+test mode on the dev build; the numbers are CI's, run 49677196529 on
+`50f87bdec` (median estimates):
+
+| Benchmark | Linux (ms) | Windows (ms) |
+| --- | ---: | ---: |
+| Lowering | 3.59 | 4.33 |
+| bcc optimizer (default pipeline) | 5.81 | 9.56 |
+| IR verification | 0.81 | 0.56 |
+| ABI lowering | 1.78 | 2.13 |
+| Native assembly | 3.99 | 5.04 |
+| Native object (encoding only) | 1.38 | 1.80 |
+| LLVM module construction | 2.56 | 3.67 |
+| pass `inline` | 1.92 | 2.67 |
+| pass `sroa` | 1.83 | 1.57 |
+| pass `promote` | 1.86 | 1.50 |
+| pass `fold` | 1.91 | 1.48 |
+| pass `combine` | 1.97 | 1.57 |
+| pass `simplify-cfg` | 2.34 | 2.52 |
+| pass `sccp` | 2.11 | 1.87 |
+| pass `known-bits` | 1.95 | 1.66 |
+| pass `gvn` | 2.37 | 2.39 |
+| pass `licm` | 2.08 | 1.79 |
+| pass `dce` | 1.89 | 1.53 |
+
+The new groups took 1 min 51 s of the Linux job (18 min 42 s in all,
+17 min 46 s-18 min 4 s before) and 1 min 27 s of the Windows job (29 min
+37 s; 23 min 46 s-29 min 27 s before), both well within the +50% the
+follow-up allowed. The `memory` harness adds the back half's high-water
+marks over the same programs (the largest of any one program, dev build
+`--opt=bcc --backend=native -S`): IR arena 563.9 KiB, lowering scratch
+113.1 KiB, optimizer module scratch 2.0 KiB and function scratch
+1,570.9 KiB, ABI scratch 3.2 KiB and function scratch 7.7 KiB, the native
+back end's peak commit 6.0 MiB and its listing 16.0 KiB.
+
+### The glibc unit's memory under GCC's identity
+
+Neither the command line nor the `memory` harness can name the arenas of
+an old binary, so two more `ptrace` tools did it from outside, on the kept
+binaries (`compile-time-audit-data/regions.c` and `alloctrace.c`):
+`regions` reads the resident size of every large mapping (each arena
+region, region vector and large block) from `/proc/PID/smaps` when it is
+unmapped or the process exits, and `alloctrace` breakpoints
+`bump::Inner::set_used` and sums how far each arena's bump pointer
+advanced by the stack above it. Both are deterministic: a binary's region
+sizes repeated to the KB. Arena regions ask for transparent huge pages,
+which quantize resident sizes to 2 MiB on some runs; every number below
+was taken with THP disabled for the compiler (`PR_SET_THP_DISABLE`).
+
+Bisecting the region sizes over the 36 dev binaries the December
+surveys kept (PR heads and `main` at the time) located all of it: the
+semantic-analysis scratch arena grew 12,864 → 14,028 KB with #504
+(hardbool), 14,028 → 14,164 KB over #505-#507, and 14,164 → 15,000 KB
+with #526; the translation-unit arena grew 18,352 → 18,408 KB over
+#504-#506 and 18,408 → 19,664 KB with #526. The allocation trace then
+named the sites:
+
+- **`nothrow` (#526).** The attribute became an entity fact. glibc's
+  `__THROW` puts it on nearly every function it declares, so each got an
+  `EntityAttributes` record (a scratch map that doubled, about 1 MB) and
+  the retained entity-attribute table in the translation-unit arena
+  doubled from 561 KB to 1.12 MB. Only lowering under `-fexceptions`
+  reads the fact.
+- **Copied attribute lists (#504, #510 and others).** Each pass that
+  looks for one or two attributes (hardbool, deprecated and unavailable,
+  nodiscard, function contracts, alloc_size, scalar_storage_order) copied
+  a declaration's whole attribute lists, names and argument tokens, into
+  scratch: 41,608 → 52,913 copies, 4.36 → 5.47 MB.
+
+Fixed (commits on `agent/perf-followup`): `nothrow` and the per-call
+unwinding record are kept only under `-fexceptions`; the passes copy only
+the attributes they name; and the GCC-only hardbool scan and subobject
+hints are skipped in a unit that never spells `hardbool` or an
+object-size builtin. Resident KB at exit of each arena, minor faults
+(minimum of five) and peak resident set, `--syntax-only` of the audit's
+glibc unit:
+
+| Identity | Measure | baseline | main | follow-up |
+| --- | --- | ---: | ---: | ---: |
+| GCC | translation-unit arena | 18,352 | 19,664 | 18,432 |
+| GCC | semantic scratch arena | 12,864 | 15,000 | 11,228 |
+| GCC | preprocessing arena | 9,060 | 9,192 | 9,192 |
+| GCC | minor faults | 13,090 | 14,091 | 12,856 |
+| GCC | peak resident set (MB) | 56.8 | 61.1 | 56.3 |
+| Clang | translation-unit arena | 16,852 | 18,156 | 16,924 |
+| Clang | semantic scratch arena | 9,740 | 10,736 | 9,616 |
+| Clang | preprocessing arena | 8,976 | 9,108 | 9,108 |
+| Clang | minor faults | 11,807 | 12,475 | 11,897 |
+| Clang | peak resident set (MB) | 51.8 | 54.9 | 52.9 |
+
+What is left is the preprocessing arena's +132 KB on both identities,
+which came with #504-#507 and was not attributed, and the larger
+binary's text. No record, node size or region-vector reservation changed;
+`Types` and the interner gained one `bool`, the analyzer two.
+
+### Semantic analysis
+
+The audit's phase counter single-steps the whole process. A variant
+(`compile-time-audit-data/sprof.c`) breakpoints `analyze_translation_unit`
+and single-steps only its activation, keeping a shadow call stack, so
+it gives exact exclusive and inclusive counts per function for the phase
+alone; `bytecode.c`'s analysis takes about two minutes. On it, under
+Clang, the analysis grew 13,233,089 → 13,809,494 instructions from the
+baseline to `main`, and the largest inclusive growers were the
+floating-exception watch started and finished for every expression (#523,
+#525: about 95,000), `converts_as_bool` and `integer_type` (#505:
+135,000 and 138,000), `TypeInterner::hardbool` (#504: 63,000), the
+unwinding-call record of every direct call (#527: 49,000) and the
+discarded-value classification asked twice (26,000). The fixes, each
+byte-identical (below):
+
+| Commit | Change |
+| --- | --- |
+| `perf(sema): Copy only the attributes a pass looks for` | see memory |
+| `perf(sema): Keep nothrow and unwinding calls only under -fexceptions` | no record without the option |
+| `perf(sema): Watch floating exceptions only where the environment matters` | no watch without `-frounding-math` or an FENV pragma in the unit |
+| `perf(sema): Answer hardbool queries at once without hardbool types` | a unit-level flag on the interner and retained types |
+| `perf(sema): Classify a discarded Clang value once` | one `clang_unused_result` per statement |
+| `perf(sema): Ask whether a call is a constant query only above a late one` | `constant_query_call` only for a parent of a late query |
+| `perf(sema): Read the type table once for a truth conversion` | `converts_by_truth`; `integer_type` matches `bool` as arms |
+| `perf(sema): Skip hardbool scans and subobject hints a unit cannot use` | GCC identity: no attribute-list scan without `hardbool`, no subobject hints without an object-size builtin |
+
+Instructions of the analysis of `bytecode.c` (dev build):
+
+| Identity | baseline | main | first six commits | with the truth conversion | follow-up | follow-up / baseline |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Clang | 13,233,089 | 13,809,494 | 13,600,309 | 13,462,158 | 13,448,875 | +1.63% |
+| GCC | 12,872,839 | 13,543,735 | - | 13,239,450 | 13,085,018 | +1.65% |
+
+The whole `--syntax-only` run of `bytecode.c`: Clang 45,188,550
+(baseline) / 45,879,325 (main) / 45,518,419 (follow-up), +0.73% over the
+baseline instead of +1.53%; GCC 48,791,761 / 49,684,843 / 49,225,683,
++0.89% instead of +1.83%.
+
+What remains (+216,000 Clang, +212,000 GCC) has no single source above
+0.1% of the run (46,000 instructions): the enumerator path that #505
+rewrote (`enumerator_done`, whose 116,000 are mostly the binding work
+`step` did inline before; its new parts, `unfixed_enumerator` and
+`enum_member`, are 20,000 and 12,000), `note_allocation_call` (25,000,
+left because finding the callee registers its entity), a dispatch-loop
+closure of 42,000 that the symbols do not tie to a feature, and growth
+of a few thousand instructions each across the expression typing
+functions. The deprecation check per use is one flag test
+(`attributes.availability.marked`), and the discarded-result checks
+start only when something is marked or the value warnings are on, as
+the brief expected.
+
+### Verification
+
+Byte identity with `main` over the 195 `tests/fixtures/programs`,
+`benches/c` and lowering sources under both identities with `--emit=ir`,
+`--emit=ir --opt=bcc`, both native modes, `-fexceptions --emit=ir` and
+`-frounding-math --emit=ir --opt=bcc` (2,340 runs), and every `.c` under
+`tests/fixtures` with `--syntax-only`, as its `.args` give it and under
+each identity (2,898 runs): the same standard output, standard error and
+exit status in all 5,238. The semantic-analysis, hardbool, object-size,
+floating-environment and exceptions unit tests pass.

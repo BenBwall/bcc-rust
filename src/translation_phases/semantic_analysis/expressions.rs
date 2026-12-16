@@ -103,7 +103,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         // Whether the operation `e` performs raises a floating exception,
         // which decides whether it folds where the floating environment is
         // accessible (`floating_environment.rs`).
-        let exceptions = crate::float_parsing::ExceptionWatch::start();
+        let exceptions = self.watch_floating_exceptions();
         self.retain_expression_actions(e);
         let mut info = Self::expression_result(e, self.types.unknown());
         match e.kind {
@@ -580,7 +580,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             // constraints.
             | _ => {},
         }
-        self.drop_dynamic_value(e, &mut info, exceptions.finish());
+        self.drop_dynamic_value(e, &mut info, exceptions);
         if info.unfolded_binary128 {
             info.integer = None;
             info.set_floating(None);

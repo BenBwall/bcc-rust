@@ -1213,7 +1213,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         let bit_width = bits.map(|bits| bits.width);
         let bit_field = bits.is_some();
         let folds = self.context.configuration.folds_exceptional_constants();
-        let boolean = self.truth_type(target) || self.converts_as_bool(target);
+        let boolean = self.converts_by_truth(target);
         // An address's truth converts without a relocation (C99 §6.3.1.2p1).
         if folds
             && boolean
@@ -2623,7 +2623,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         {
             // C99 §6.3.1.2p1, p. 43; PDF p. 55: _Bool uses truth
             // conversion rather than truncating to its one-bit model.
-            self.bindings[index].value = if self.truth_type(ty) || self.converts_as_bool(ty) {
+            self.bindings[index].value = if self.converts_by_truth(ty) {
                 Some(Integer::int(i128::from(!value.is_zero())).cast(bits, signed))
             } else {
                 Some(self.wide.convert(value, bits, signed))

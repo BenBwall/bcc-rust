@@ -486,6 +486,23 @@ pub(crate) fn machine_code<'a>(
     object::functions(assembly, arena).map_err(|error| error.0)
 }
 
+/// The direct ELF or COFF object `--native-object -c` encodes for `target`
+/// from the listing `text`, or the encoder's reason for refusing it.
+/// Benchmarks time the encoder with it, apart from writing a file.
+#[cfg(feature = "benchmarking-internals")]
+pub(crate) fn encode_object<'a>(
+    text: &'a str,
+    target: Target,
+    arena: &'a Bump,
+) -> Result<crate::util::bump::ArenaVec<'a, u8>, &'static str> {
+    match target {
+        | Target::WindowsGnu | Target::WindowsMsvc => object::encode_coff(text, target, arena),
+        | Target::LinuxGnu | Target::LinuxMusl | Target::Wasm32Unknown | Target::Wasm32Wasi =>
+            object::encode(text, arena),
+    }
+    .map_err(|error| error.0)
+}
+
 /// Why the back end produced no assembly.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum NativeError<'m> {

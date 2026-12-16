@@ -15,12 +15,14 @@
 //! - Lexing and preprocessing: `preprocessing.rs`.
 //! - Parsing: `inspection.rs`, `prepared.rs`.
 //! - Semantic analysis: `semantic.rs`.
+//! - Lowering, the optimizer, ABI lowering and the back ends: `back_half.rs`.
 //! - Arena measurements: `measurements.rs`.
 
 // Inputs
 mod input;
 
 // Compiler stages
+mod back_half;
 mod inspection;
 #[cfg(feature = "recursive-lowering-study")]
 mod lowering_study;
@@ -33,6 +35,14 @@ mod measurements;
 
 use std::path::Path;
 
+pub use back_half::{
+    BackHalfArenaUsage,
+    BackHalfStage,
+    OptimizerPass,
+    back_half_arena_usage,
+    back_half_corpus_size,
+    time_back_half,
+};
 pub use input::BenchmarkInput;
 use inspection::summarize_parse;
 pub use inspection::{

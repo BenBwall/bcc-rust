@@ -186,7 +186,7 @@ pub(crate) fn optimize(
 }
 
 /// Runs the module pipeline with independently owned function scratch.
-fn optimize_with_function_scratch(
+pub(crate) fn optimize_with_function_scratch(
     module: &mut Module<'_>,
     options: &OptimizerOptions<'_>,
     scratch: &Bump,

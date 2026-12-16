@@ -773,6 +773,9 @@ impl<'tu, 's> TypeInterner<'tu, 's> {
     /// or not.
     /// GNU extension: GCC manual, "Common Type Attributes", `hardbool`.
     pub(crate) fn hardbool(&self, ty: TypeId) -> Option<Hardbool> {
+        if !self.any_hardbool {
+            return None;
+        }
         hardbool_of(&self.nodes, &self.tags, ty)
     }
 
@@ -803,6 +806,7 @@ impl<'tu, 's> TypeInterner<'tu, 's> {
             tag_aliases: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             tag_results: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             gcc_tag_rules: false,
+            any_hardbool: false,
         };
         _ = result.intern(TypeKind::Unknown);
         result
@@ -814,6 +818,7 @@ impl<'tu, 's> TypeInterner<'tu, 's> {
             nodes:             self.nodes.leak(),
             tags:              self.tags.leak(),
             target:            self.target,
+            any_hardbool:      self.any_hardbool,
         }
     }
 
@@ -941,6 +946,9 @@ pub(crate) struct TypeInterner<'tu, 's> {
     /// GCC's rules: the untagged record type of a named member is
     /// compatible only with itself; Clang compares it member by member.
     pub(crate) gcc_tag_rules: bool,
+    /// Whether the unit made a `hardbool` type, without which no type is
+    /// one and [`Self::hardbool`] answers at once.
+    pub(crate) any_hardbool: bool,
 }
 
 /// The particular type-forming construct semantic analysis cannot model.
@@ -1051,6 +1059,8 @@ pub(crate) struct Types<'tu> {
     pub(crate) nodes:  &'tu [TypeKind<'tu>],
     pub(crate) tags:   &'tu [&'tu Tag<'tu>],
     pub(crate) target: TargetLayout,
+    /// Whether any type is a `hardbool` one ([`TypeInterner::any_hardbool`]).
+    any_hardbool:      bool,
 }
 
 /// Retained nominal type; completion mutates only its member/layout cells.
@@ -1680,6 +1690,9 @@ impl<'tu> Types<'tu> {
     /// or not.
     /// GNU extension: GCC manual, "Common Type Attributes", `hardbool`.
     pub(crate) fn hardbool(&self, ty: TypeId) -> Option<Hardbool> {
+        if !self.any_hardbool {
+            return None;
+        }
         hardbool_of(self.nodes, self.tags, ty)
     }
 

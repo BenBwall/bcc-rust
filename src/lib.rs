@@ -152,10 +152,15 @@ mod test_support;
 #[cfg(feature = "benchmarking-internals")]
 pub use benchmarking::{
     ArenaUsage,
+    BackHalfArenaUsage,
+    BackHalfStage,
     BenchmarkInput,
+    OptimizerPass,
     ParseBenchmarkSummary,
     PreparedParse,
     arena_usage,
+    back_half_arena_usage,
+    back_half_corpus_size,
     lex,
     parse,
     parse_file,
@@ -167,6 +172,7 @@ pub use benchmarking::{
     preprocess_one_million,
     sema,
     sema_source,
+    time_back_half,
     with_prepared_parse,
 };
 #[cfg(feature = "native")]

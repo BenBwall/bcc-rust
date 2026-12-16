@@ -153,7 +153,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             == crate::configuration::CompilerIdentity::Gcc;
         let name = self.bindings[binding].name;
         for list in self.entity_attribute_lists(specifiers, declarator) {
-            for attribute in self.written_attributes(list) {
+            for attribute in
+                self.written_attributes_named(list, &["nodiscard", "warn_unused_result"])
+            {
                 if !matches!(attribute.name, "nodiscard" | "warn_unused_result")
                     || list.recovered
                     || super::catalog::rule(
@@ -725,7 +727,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let mut marks = Marks::default();
         let mut any = false;
         for list in self.entity_attribute_lists(specifiers, declarator) {
-            for attribute in self.written_attributes(list) {
+            for attribute in
+                self.written_attributes_named(list, &["nodiscard", "warn_unused_result"])
+            {
                 if !matches!(attribute.name, "nodiscard" | "warn_unused_result")
                     || list.recovered
                     || self.attribute_ignored(list, attribute.index)

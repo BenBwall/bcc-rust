@@ -187,7 +187,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// Warns for each valid `scalar_storage_order` in `specifier`, where it
     /// applies to nothing.
     fn ignore_storage_order(&mut self, specifier: &'tu AttributeSpecifier<'tu>) {
-        for attribute in self.written_attributes(specifier) {
+        for attribute in self.written_attributes_named(specifier, &["scalar_storage_order"]) {
             if self.is_storage_order(specifier.syntax, attribute)
                 && self.storage_order_argument(attribute).is_ok()
             {
@@ -225,7 +225,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         specifier: &'tu AttributeSpecifier<'tu>,
     ) -> Option<(StorageOrder, SourceVectors)> {
         let mut found = None;
-        for attribute in self.written_attributes(specifier) {
+        for attribute in self.written_attributes_named(specifier, &["scalar_storage_order"]) {
             if self.is_storage_order(specifier.syntax, attribute)
                 && let Ok(order) = self.storage_order_argument(attribute)
             {

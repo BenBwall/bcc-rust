@@ -100,6 +100,21 @@ pub(crate) fn emit_module_with<'m>(
     })
 }
 
+/// Builds the LLVM-C module for `module` and disposes of it, running none
+/// of LLVM's passes, its code generator or its printer. Benchmarks time the
+/// LLVM back end's own construction with it.
+#[cfg(feature = "benchmarking-internals")]
+pub(crate) fn build_module_only<'m>(
+    module: &'m Module<'_>,
+    target: Target,
+    code: CodeOptions,
+) -> Result<(), EmitError<'m>> {
+    let arena = Bump::new();
+    Session::with_code(&arena, target, code, |api| {
+        build_module(module, target, api, &arena)
+    })
+}
+
 /// Writes the assembly LLVM generates for the module, through the IR pipeline
 /// and code generator `options` select, as `-S` prints it. LLVM's buffer is
 /// UTF-8 assembler text; a byte that is not is replaced.

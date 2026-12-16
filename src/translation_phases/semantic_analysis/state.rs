@@ -37,6 +37,13 @@ impl<'c, 'tu, 's> Analyzer<'c, 'tu, 's> {
         let target = context.configuration.layout();
         let pack_alignments = super::packing::states(context, scratch);
         let pragmas = context.has_diagnostic_pragmas();
+        let object_size_queries = ["__builtin_object_size", "__builtin_dynamic_object_size"]
+            .iter()
+            .any(|name| context.string_cache.get_id_from_string(name).is_some());
+        let hardbool_written = configuration.hardbool()
+            && ["hardbool", "__hardbool__"]
+                .iter()
+                .any(|name| context.string_cache.get_id_from_string(name).is_some());
         let prior_error = (matches!(
             configuration.compiler_identity(),
             crate::configuration::CompilerIdentity::Gcc
@@ -95,6 +102,8 @@ impl<'c, 'tu, 's> Analyzer<'c, 'tu, 's> {
             translation_nans: 0,
             runtime_floor: None,
             fenv_access: false,
+            object_size_queries,
+            hardbool_written,
             static_rounding: None,
             soft_rounding: None,
             array_bound_typing: false,

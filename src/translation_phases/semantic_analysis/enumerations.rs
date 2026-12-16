@@ -380,8 +380,24 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 && self.converts_as_bool(ty))
     }
 
+    /// Whether a value converts to `ty` by its truth, as to `bool`: `bool`,
+    /// an enumeration whose fixed underlying type is `bool`
+    /// ([`Self::converts_as_bool`]), or a GCC `hardbool` type
+    /// ([`Self::truth_type`]), answered with one read of the type table.
+    /// C23 (N3220): §6.3.1.2 paragraph 1, p. 47; PDF p. 60. GNU extension:
+    /// GCC manual, "Common Type Attributes", `hardbool`.
+    pub(super) fn converts_by_truth(&self, ty: TypeId) -> bool {
+        match self.types.nodes[self.types.non_atomic(ty).index] {
+            | TypeKind::Scalar(scalar) => scalar == Scalar::Bool,
+            | TypeKind::Tag(id) =>
+                self.fixed_scalar(id) == Some(Scalar::Bool)
+                    || (self.types.any_hardbool && self.types.tags[id].hardbool.get().is_some()),
+            | _ => false,
+        }
+    }
+
     /// The scalar of `tag`'s fixed underlying type, if it has a valid one.
-    fn fixed_scalar(&self, tag: usize) -> Option<Scalar> {
+    pub(super) fn fixed_scalar(&self, tag: usize) -> Option<Scalar> {
         let entry = self.types.tags[tag];
         (entry.underlying.get().is_some() && !entry.tainted.get()).then(|| entry.compatible.get())
     }

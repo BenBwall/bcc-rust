@@ -453,14 +453,19 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// array `a`; the base of a subscript, which `&x[i]` steps into,
     /// designates `x` itself, so `&a[1][2]` designates the row `a[1]`.
     /// `&` of an element is hinted at its array's decay, before the index
-    /// moves the pointer, so `&` hints only a member's address.
+    /// moves the pointer, so `&` hints only a member's address. Only a
+    /// query of the unit reads the hints, so a unit that names no
+    /// object-size builtin keeps none.
     pub(in crate::translation_phases::semantic_analysis) fn retain_subobject_extent(
         &mut self,
         formed: &'tu Expression<'tu>,
         designated: &'tu Expression<'tu>,
         formation: Formation,
     ) {
-        if self.context.configuration.flexible_array_rules() != crate::configuration::RuleSet::Gcc {
+        if !self.object_size_queries
+            || self.context.configuration.flexible_array_rules()
+                != crate::configuration::RuleSet::Gcc
+        {
             return;
         }
         let designated = self.selected_designator(designated);
@@ -499,10 +504,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         &mut self,
         base: &'tu Expression<'tu>,
     ) {
-        if matches!(
-            self.types.nodes[self.expression_info(base).ty.index],
-            TypeKind::Array(..)
-        ) {
+        if self.object_size_queries
+            && matches!(
+                self.types.nodes[self.expression_info(base).ty.index],
+                TypeKind::Array(..)
+            )
+        {
             self.retain_subobject_extent(base, base, Formation::SubscriptBase);
         }
     }

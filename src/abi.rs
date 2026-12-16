@@ -113,7 +113,7 @@ pub(crate) fn lower_abi<'ir>(
 /// Lowers with independently owned function scratch. Callee parameter
 /// objects follow C99 §6.9.1p10, p. 142; PDF p. 154; scratch reclamation is
 /// an implementation choice.
-fn lower_abi_with_function_scratch<'ir>(
+pub(crate) fn lower_abi_with_function_scratch<'ir>(
     module: &mut Module<'ir>,
     target: Target,
     scratch: &Bump,

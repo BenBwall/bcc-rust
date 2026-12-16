@@ -668,7 +668,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         };
         let mut level = Level::None;
         for list in lists {
-            for attribute in self.written_attributes(list) {
+            for attribute in self.written_attributes_named(list, &["deprecated", "unavailable"]) {
                 let written = match attribute.name {
                     | "deprecated" => Level::Deprecated,
                     | "unavailable" => Level::Unavailable,
@@ -854,7 +854,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         let mut marks = Marks::default();
         let mut any = false;
         for list in self.entity_attribute_lists(specifiers, declarator) {
-            for attribute in self.written_attributes(list) {
+            for attribute in self.written_attributes_named(list, &["deprecated", "unavailable"]) {
                 let unavailable = match attribute.name {
                     | "deprecated" => false,
                     | "unavailable" => true,

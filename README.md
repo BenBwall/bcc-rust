@@ -627,7 +627,8 @@ and the `allocation_count` test checks it at run time. The
 The lexer's byte-class scans use `std::simd` when the nightly-only
 `portable-simd` feature is enabled and scalar loops otherwise. Criterion
 benchmarks measure the lexer, the preprocessor, and the full pipeline over
-generated plain, mixed, and macro-heavy inputs. The `memory` harness runs
+generated plain, mixed, and macro-heavy inputs, and the back half over the
+`benches/c` programs. The `memory` harness runs
 each input and phase range (1-3, 1-6, 1-7) in a fresh process and reports
 the operating system's peak commit and peak working set (peak resident
 memory on Unix, where peak commit is unavailable). It then reports each
@@ -644,6 +645,20 @@ It also includes expression-heavy and declaration-heavy inputs to exercise
 nested expressions, declarators, aggregates, and initializers. The
 `Preprocessor allocations` group isolates single strings, empty macro calls,
 and nested reused arguments.
+
+The back half has groups of its own over the seventeen programs of
+[`benches/c`](benches/c), each compiled as its own translation unit, with
+the front end and the earlier stages prepared untimed: `Lowering`, the
+`bcc optimizer` (the default pipeline, verification excluded in the
+optimized build), `IR verification` (once, on the module a back end
+receives), `ABI lowering`, `Native assembly`, `Native object` (encoding the
+listing as a direct object, without writing it) and `LLVM module
+construction` (bcc's LLVM-C calls, without LLVM's passes, code generator
+or printer). `bcc optimizer pass` times each pass alone, as
+`--passes=<pass>` runs it after the passes before it in the default order;
+each number includes lifting every function into the optimizer's draft and
+lowering it back, about 1.5-2 ms of each in CI. The `memory` harness adds the
+back half's arena high-water marks over the same programs.
 
 ```sh
 cargo +nightly bench --features benchmarking-internals,portable-simd --bench bench

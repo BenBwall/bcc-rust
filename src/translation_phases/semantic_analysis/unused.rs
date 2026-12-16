@@ -2218,13 +2218,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
         // Clang words a discarded `nodiscard` call at once, a macro's body
         // included (`DiagnoseUnusedExprResult` asks before `ShouldSuppress`).
-        if let Some((UnusedRule::ClangNodiscard, site, call)) = self.clang_unused_result(e) {
+        let unused = self.clang_unused_result(e);
+        if let Some((UnusedRule::ClangNodiscard, site, call)) = unused {
             if !self.clang_macro_statement_expression(e, site) {
                 self.report_clang_discard(call, site);
             }
             return;
         }
-        if let Some((rule, site, anchor)) = self.clang_unused_result(e)
+        if let Some((rule, site, anchor)) = unused
             && !self
                 .context
                 .written_by_macro_body(Self::operator_site(Self::without_parentheses(e)))

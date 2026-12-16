@@ -2480,6 +2480,15 @@ struct Analyzer<'a, 'tu, 's> {
     /// Whether `#pragma STDC FENV_ACCESS ON` is in effect where analysis
     /// stands, or `-frounding-math` was given ([`Self::dynamic_floating`]).
     fenv_access:              bool,
+    /// Whether the unit names `__builtin_object_size` or
+    /// `__builtin_dynamic_object_size` anywhere, without which no query
+    /// reads the subobject a pointer was formed for
+    /// (`object_sizes/subobjects.rs`).
+    object_size_queries:      bool,
+    /// Whether GCC's identity is in effect and the unit names `hardbool`
+    /// anywhere, without which no declaration makes a hardbool type
+    /// (`attributes/hardbool.rs`).
+    hardbool_written:         bool,
     /// The direction `#pragma STDC FENV_ROUND` sets where analysis stands,
     /// if one does ([`Self::directed_rounding`]).
     static_rounding:          Option<crate::translation_phases::pragma_fenv::RoundingDirection>,
