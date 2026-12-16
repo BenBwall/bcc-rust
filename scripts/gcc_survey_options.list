@@ -42,17 +42,30 @@
 !-fsanitize-undefined-trap-on-error
 !-fsanitize=
 
+# Excluded: protection the native back end refuses ("has no effect ...
+# with the native back end"), which would turn a test the arms pass into
+# a refusal in arms B0 and B1 only.
+!-fcf-protection
+!-fcf-protection=branch
+!-fcf-protection=full
+!-fcf-protection=return
+!-fstack-clash-protection
+
+# Excluded: a position-dependent object needs `-no-pie` when it is linked,
+# which the tests ask for under the `pie_enabled` effective target, one
+# the runners do not decide (gcc.dg/20020312-2).
+!-fno-PIC
+!-fno-PIE
+!-fno-pic
+!-fno-pie
+
 # Applied.
 -fPIC
 -fPIE
 -fassociative-math
 -fasynchronous-unwind-tables
 -fbuiltin
--fcf-protection
--fcf-protection=branch
--fcf-protection=full
 -fcf-protection=none
--fcf-protection=return
 -fcommon
 -fcx-fortran-rules
 -fcx-limited-range
@@ -72,8 +85,6 @@
 -fjump-tables
 -fmath-errno
 -fms-extensions
--fno-PIC
--fno-PIE
 -fno-associative-math
 -fno-asynchronous-unwind-tables
 -fno-builtin
@@ -99,8 +110,6 @@
 -fno-optimize-sibling-calls
 -fno-pack-struct
 -fno-permissive
--fno-pic
--fno-pie
 -fno-reciprocal-math
 -fno-rounding-math
 -fno-short-wchar
@@ -144,7 +153,6 @@
 -fsso-struct=big-endian
 -fsso-struct=little-endian
 -fsso-struct=native
--fstack-clash-protection
 -fstack-protector
 -fstack-protector-all
 -fstack-protector-explicit

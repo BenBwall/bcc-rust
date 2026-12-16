@@ -56,7 +56,8 @@ class SourceOptionsTests(unittest.TestCase):
             use_implemented_options()
             self.assertEqual(supported_options(flags), (flags, []))
             # Excluded options and values bcc refuses stay unapplied.
-            refused = ["-fdiagnostics-color=always", "-fsanitize=undefined", "-fstrict-flex-arrays=4",
+            refused = ["-fdiagnostics-color=always", "-fsanitize=undefined", "-fcf-protection",
+                       "-fstack-clash-protection", "-fno-pic", "-fstrict-flex-arrays=4",
                        "-fexcess-precision=16", "-ftree-vrp"]
             self.assertEqual(supported_options(refused), ([], refused))
         self.assertEqual(supported_options(flags), ([], flags))
