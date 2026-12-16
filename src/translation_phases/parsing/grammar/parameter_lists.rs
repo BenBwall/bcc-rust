@@ -287,6 +287,7 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
     /// §6.7.5.3 paragraph 9, p. 119; PDF p. 131).
     fn parse_parameter_type_list(&mut self, list: &mut ParameterListParts<'tu, 'p>) -> Option<()> {
         'parameters: loop {
+            let start = self.cursor.consumed;
             self.parse_parameter_declaration(list)?;
             loop {
                 self.set_pedantic_suppression(list.suppression_entry);
@@ -352,11 +353,23 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
                     return Some(());
                 }
                 // Preserve a plausible next parameter after an omitted comma
-                // instead of consuming it during recovery.
-                if token.is_some_and(|token| self.declaration_starter(token)) {
+                // instead of consuming it during recovery, when the parameter
+                // before it read something: a token that starts declarations
+                // but no parameter (`_Static_assert`) left the parameter
+                // empty, and starting another there would loop forever.
+                if self.cursor.consumed > start
+                    && token.is_some_and(|token| self.declaration_starter(token))
+                {
                     continue 'parameters;
                 }
+                let before = self.cursor.consumed;
                 self.recover_parameter(list, SynchronizationKind::Parameter);
+                if self.cursor.consumed == before {
+                    // Recovery stopped at the stray token itself.
+                    let token = self.cursor.current().expect("a stray token remains");
+                    list.source_vectors.push(token.source_vectors);
+                    self.consume_token();
+                }
             }
         }
     }

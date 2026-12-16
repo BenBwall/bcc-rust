@@ -313,3 +313,30 @@ fn declarator_in_an_identifier_list_is_one_error() {
         assert_eq!(parsed.items.len(), 2, "{:#?}", parsed.items);
     });
 }
+
+/// `_Static_assert` starts a declaration but no parameter (C11 §6.7.10;
+/// a parameter-declaration is specifiers and a declarator, C99 §6.7.5p1).
+/// The omitted-comma recovery started another parameter at it without
+/// reading anything, forever, each pass keeping an empty parameter: a
+/// two-line input from the malformed-input sweep ran out of memory. The
+/// list now ends with a few errors, and the next declaration parses.
+#[test]
+fn a_static_assertion_in_a_parameter_list_ends() {
+    for source in [
+        "int f(_Static_assert); int ok;",
+        "int f(int a, _Static_assert(1, \"m\")); int ok;",
+        "int f(int a _Static_assert(1, \"m\") int b); int ok;",
+        "int f(_Static_assert",
+    ] {
+        with_parse(source, |parsed| {
+            let errors = errors(parsed);
+            assert!(
+                !errors.is_empty() && errors.len() <= 8,
+                "{source}: {errors:#?}"
+            );
+            if source.ends_with("int ok;") {
+                assert!(parsed.items.len() >= 2, "{source}");
+            }
+        });
+    }
+}
