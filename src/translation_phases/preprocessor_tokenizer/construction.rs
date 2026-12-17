@@ -50,6 +50,7 @@ impl<'a, 'tu, 'arena, 's> Lexer<'a, 'tu, 'arena, 's> {
             virtual_newline: lacks_final_newline,
             reached_eof: false,
             terminal_splice: false,
+            system_header: false,
             splice_armed: true,
             read_end: false,
             read_final_newline: false,
@@ -86,6 +87,11 @@ impl<'a, 'tu, 'arena, 's> Lexer<'a, 'tu, 'arena, 's> {
 
     pub(super) fn with_terminal_splice(mut self, terminal_splice: bool) -> Self {
         self.terminal_splice = terminal_splice;
+        self
+    }
+
+    pub(super) fn in_system_header(mut self, system_header: bool) -> Self {
+        self.system_header = system_header;
         self
     }
 }

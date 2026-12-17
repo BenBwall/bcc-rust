@@ -35,12 +35,7 @@ impl Lexer<'_, '_, '_, '_> {
             end += byte_scan::horizontal_space_run(&self.bytes[end..]);
             match self.peek(end) {
                 | Some(b'/') => match self.peek(end + 1) {
-                    | Some(b'/')
-                        if self
-                            .context
-                            .configuration
-                            .line_comment_before(self.peek(end + 2)) =>
-                    {
+                    | Some(b'/') if self.starts_line_comment(end + 2) => {
                         self.record_spliced_extension(Feature::LineComments, "//", end, end + 2);
                         end = self.skip_line_comment(end + 2);
                     },
@@ -53,6 +48,25 @@ impl Lexer<'_, '_, '_, '_> {
             }
         }
         self.respelled(end, PreprocessorTokenType::Whitespace, " ")
+    }
+
+    /// Whether the `//` before offset `after` starts a comment. Every mode
+    /// but C89's and C95's has the comment, and Clang takes it there too
+    /// unless `*` follows ([`crate::configuration::CompilerConfiguration::line_comment_before`]).
+    /// In a file that is a system header from its start, by its directory
+    /// or the header that includes it, GCC takes `//` for a comment in
+    /// every mode, `//*` included (`lex.cc`, `_cpp_lex_direct`, which reads
+    /// system headers before checking the mode), and Clang by its own rule
+    /// even where bcc's strict C89 would not; neither reports it there.
+    /// C89 had no such comment; C99: §6.4.9 paragraph 2, p. 66; PDF p. 78.
+    pub(super) fn starts_line_comment(&mut self, after: usize) -> bool {
+        let configuration = self.context.configuration;
+        let next = self.peek(after);
+        configuration.line_comment_before(next)
+            || (self.system_header
+                && (configuration.compiler_identity().rules()
+                    == crate::configuration::RuleSet::Gcc
+                    || next != Some(b'*')))
     }
 
     /// Returns the offset of the line ending that ends a `//` comment.

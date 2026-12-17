@@ -300,6 +300,16 @@ impl<'tu> Context<'tu> {
         }
     }
 
+    /// Whether all of `file` is a system header, as one found through a
+    /// system directory, or included from a system header, is before it is
+    /// read. GCC extension over the implementation-defined header places of
+    /// C99 §6.10.2p2-3, pp. 149-150; PDF pp. 161-162.
+    pub(crate) fn is_system_header_from_start(&self, file: u32) -> bool {
+        self.system_headers
+            .get(&self.physical_source_file(file))
+            .is_some_and(|&from| from == 0)
+    }
+
     /// Whether any part of `file` is a system header.
     pub(crate) fn has_system_header_part(&self, file: u32) -> bool {
         self.system_headers.contains_key(&file)
