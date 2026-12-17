@@ -28,8 +28,8 @@ personality). Reproducers for what is left are under
   the fixes do not touch compile byte for byte as on `main` (25 of 25 IR,
   LLVM IR, native assembly, `-E` and object comparisons). Results are in
   "Results" below.
-- **Six bcc bugs found and fixed** (three in the campaign, three more in
-  its review), with regression tests that fail before the fix:
+- **Eight bcc bugs found and fixed** (three in the campaign, five more in
+  its two review rounds), with regression tests that fail before the fix:
   - **F1, wrong configure answer (zlib), link driver.** LLD refuses a version
     script that names a symbol the link does not define, which GNU ld (the
     reference's linker) ignores; zlib's configure concluded that shared
@@ -52,13 +52,21 @@ personality). Reproducers for what is left are under
     `-Xbcc --backend=native -E` was refused and Autoconf's `AC_PROG_CPP`
     fell back to `/lib/cpp` or `cpp` (gawk, hello, libpng, libyaml, m4, sed,
     xz).
-  - **F5, wrong severities, diagnostics.** A Clang pragma naming an
-    extension group now gives that group's diagnostics their final
-    severity, latest pragma first, `push` and `pop` included; a 1,440-case
-    matrix pins Clang 23's output.
+  - **F5, wrong severities, diagnostics.** A Clang pragma naming
+    `-Wc11-extensions` or `-Wc23-extensions` now maps exactly the
+    diagnostics Clang files under those groups (a table read from Clang 23
+    with every group that holds each), by the latest pragma naming a group
+    that holds one, `push` and `pop` included; everything else is decided
+    as on `main`. A 3,816-case matrix pins Clang 23's output and a 198-case
+    differential pins `main`'s byte for byte. The second review found that
+    the first version of F5 changed diagnostics outside those groups
+    (`_BitInt`, a variadic function without a named parameter, a pragma for
+    the GNU variadic subgroup) and missed one inside them (the omitted
+    variadic argument).
   - **F6, a refused project (jansson), driver.** `-fuse-ld=` was accepted
     and ignored; it now chooses the linker, so jansson's GNU ld option
-    `--default-symver` links with `-fuse-ld=bfd`.
+    `--default-symver` links with `-fuse-ld=bfd`, and GCC's
+    `-print-prog-name=ld` names the chosen linker (F8).
 - **Left, with reproducers and estimates:** BearSSL needs the RDRAND
   intrinsics (`_rdrand32_step`), which bcc's headers and back ends lack (L1);
   jansson's default build still fails, since bcc links with LLD where Clang
@@ -121,6 +129,18 @@ arm:
    step's scope first), including one that arrives while the tree is being
    set up; each step's `TMPDIR`, `TMP` and `TEMP` lie inside the tree, so
    nothing a compiler or test writes there outlives it.
+
+A step's counts follow its convention: Automake's summary, CTest's (its
+skipped tests apart from its passes), or patterns for passed, begun and
+failed tests, with each failed `make -k` recipe counted once (a line one
+level up with make's status 2 repeats the sub-make's failure) and an
+expected test that did not run reported as such. A step that prints no
+summary of its convention is "unreported", not a pass of nothing; a
+program a shell reports killed by a signal is a crash, counted apart; and a
+failure the manifest names as failing in every arm (`known_failures`,
+m4's `198.sysval`) is a known failure. Result files are written whole
+(through a temporary file and a rename), and a signal that arrives while a
+step's child starts is handled once the child can be stopped.
 
 `compare` and `report` set each bcc arm against the reference of its
 identity: configure answers (every `#define`/`#undef` of the generated
@@ -256,9 +276,9 @@ needs an LLVM linker plugin the system's `ld` does not have.
 | lz4 | bcc-opt (clang) | pass | 0 | check: exit status → exit status | 8.3 |
 | lz4 | bcc | pass | 0 | check: exit status → exit status | 5.5 |
 | lz4 | clang | pass | | check: pass | |
-| m4 | bcc (clang) | pass | 0 | check: 234/234 (33 skip) → 234/234 (33 skip) | 12.3 |
-| m4 | bcc-native (clang) | pass | 0 | check: 234/234 (33 skip) → 234/234 (33 skip) | 9.6 |
-| m4 | clang | pass | | check: 234/234 (33 skip) | |
+| m4 | bcc (clang) | known-fail | 0 | check: 234/234 (33 skip, 1 known fail) → 234/234 (33 skip, 1 known fail) | 12.3 |
+| m4 | bcc-native (clang) | known-fail | 0 | check: 234/234 (33 skip, 1 known fail) → 234/234 (33 skip, 1 known fail) | 9.6 |
+| m4 | clang | known-fail | | check: 234/234 (33 skip, 1 known fail) | |
 | oniguruma | bcc (clang) | pass | 1 | check: 21/21 → 21/21 | 7.5 |
 | oniguruma | bcc-native (clang) | pass | 1 | check: 21/21 → 21/21 | 6.4 |
 | oniguruma | clang | pass | | check: 21/21 | |
@@ -295,9 +315,11 @@ row, or `gcc` for `bcc (gcc)`); a ratio is the median over the project's
 translation units of bcc's CPU time over the reference's, and "exit
 status" marks a test step only its exit status judges. Counts are those
 of the run's tests, skips apart; "not run" is an expected test that did not
-run and "crash" a program its shell reports killed by a signal, counted
-once. The table is the driver's `report` over every kept log, recounted with
-the review's parsers. The rows of bzip2, Lua, cJSON, lz4, chibicc and hello
+run, "crash" a program its shell reports killed by a signal, counted once,
+and "known fail" a failure the manifest names as failing in every arm, the
+reference's included (m4's `198.sysval`, which makes those rows
+`known-fail`). The table is the driver's `report` over every kept log,
+recounted with the second review's parsers. The rows of bzip2, Lua, cJSON, lz4, chibicc and hello
 under `bcc (clang)`, and of bcc's own command line, ran at `main`, which the
 fixes do not change for them; the native rows of gawk, hello, libpng,
 libyaml, m4, sed and xz and the `jansson-bfd` rows ran on the final compiler
@@ -360,8 +382,8 @@ a bcc bug, so not counted as one; the native row keeps the failure.
 Reference failures, not bcc's: jansson's `check-exports` test fails with
 every compiler (binutils 2.42's `nm -D` prints symbol versions the test
 does not expect), which is the one failure of every `jansson-bfd` row; m4's
-`198.sysval` check fails in every arm in this sandbox; neither is counted
-against bcc.
+`198.sysval` check fails in every arm in this sandbox, which its rows
+report as a known failure; neither is counted against bcc.
 
 ## Findings
 
@@ -457,40 +479,77 @@ nothing to select in a run without code, and `--backend=native
 option sets). The driver's comparison now keeps every answer and replaces
 only the run's own wrapper and work paths.
 
-### F5. A Clang group pragma's mapping is final (fixed, 2f014057f, f6f7b0ff1)
+### F5. Clang pragmas map the diagnostics of their groups (fixed, 3d98ca58d)
 
-The review showed that F3 still lost the pragma's class: `warning
-"-Wc23-extensions"` became an error under `-Werror`; `error
-"-Wc11-extensions"` was silent when the command line already said
-`-Werror=c11-extensions` (F3 compared the two mappings and, finding them
-equal, fell back to the policy); `fatal "-Wc2x-extensions"` was an
-ordinary error; and an earlier `ignored "-Weverything"` hid a later
-`error "-Wc23-extensions"`. Clang maps a group's diagnostics by the latest
-pragma naming it, which keeps `warning` from `-Werror` and `error` from
-`-Wfatal-errors` (`makeUserMapping`). `PragmaState` now records, per
-extension group, the latest pragma naming it, which `-Weverything`
-overwrites, and that setting is the diagnostic's final severity;
-another group's diagnostics keep the command line's classification,
-`-Wno-error=` included. A first version also applied that rule to
-diagnostics of no warning option, which silenced the C23 identifier-list
-error and `defined` from a macro expansion (CI's library tests);
-f6f7b0ff1 limits it to diagnostics of a warning option a pragma governs.
+The review showed that F3 still lost the pragma's class (`warning` became an
+error under `-Werror`; `error` was silent when the command line already
+said `-Werror=c11-extensions`; `fatal` was an ordinary error; an earlier
+`ignored "-Weverything"` hid a later group pragma). Its first fix
+(2f014057f, f6f7b0ff1) took every extension diagnostic of a C11 or C23
+origin for a member of Clang's revision groups and, while such a pragma was
+in force, gave the others the command line's classification. The second
+review showed what that broke against `main` and Clang: `_BitInt` (Clang:
+`-Wbit-int-extension`) became an error under `error "-Wc23-extensions"`,
+`int f(...)` (Clang: an error of no group) was silenced by `ignored
+"-Wc23-extensions"` under `-pedantic-errors`, `ignored
+"-Wgnu-zero-variadic-macro-arguments"` no longer silenced an omitted
+variadic argument under `-Werror=c23-extensions`, and the omitted variadic
+argument, which Clang files under `-Wc23-extensions` through its GNU
+subgroups, stayed silent under `error "-Wc23-extensions"`.
 
-`scripts/generate_extension_pragma_matrix.py` runs the pinned Clang over
-1,440 cases (C99 and C17; nine command lines, among them `-Werror`,
-`-Werror=` and `-Wno-error=` forms, `-pedantic-errors`, `-Wfatal-errors`
-and `-w`; five layouts with `push` and `pop` and `-Weverything` before and
-after; four classes; four groups) into
-`tests/fixtures/diagnostics/clang_extension_pragmas.matrix`, and
-`diagnostic_pragmas::clang_extension_pragma_matrix` replays them: all 1,416
-compared cases agree, where the previous head differed in 233. Two
-differences predate this work and stay outside the comparison: Clang's
-`-Wpre-c11-compat`-style warnings, which `-Weverything` turns on and bcc
-does not model, are left out of the expectations (24 cases where one is the
-fatal error are skipped), and bcc reports a line's C11 keyword diagnostic
-before the parser's diagnostics of earlier lines, so the matrix compares
-each case's diagnostics as a set, and past a fatal error only the lines up
-to it.
+The pragma state is now `main`'s, and a table
+(`clang_extension_groups` in `src/configuration/extension_mapping.rs`)
+lists the diagnostics Clang 23 files under `-Wc11-extensions` and
+`-Wc23-extensions`, each with every group a pragma can name that holds it:
+
+| Diagnostics (bcc's words) | Clang groups (and `-Weverything`) |
+| --- | --- |
+| `_Static_assert`, `_Alignas`, `_Alignof`, `_Noreturn`, `_Thread_local`, `_Generic`, `_Atomic`, anonymous struct or union member | `c11-extensions`, `pedantic` |
+| static assertion without message, label at end of compound statement, label before declaration, unnamed parameter in function definition, `_BitInt` literal suffix | `c23-extensions` |
+| `[[...]]`, empty initializer, fixed enum underlying type, binary integer constant | `c23-extensions`, `pedantic` |
+| omitted variadic macro argument | `c23-extensions`, `pedantic`, `gnu`, `gnu-zero-variadic-macro-arguments`, `variadic-macro-arguments-omitted` |
+
+Each row was read from Clang by compiling the construct before the revision
+that adds it and promoting the warning with `-Werror=GROUP` for every
+candidate group (`generate_extension_pragma_matrix.py --membership`, which
+also confirms that `_BitInt` is in `bit-int-extension` and `pedantic` only).
+While a pragma naming `-Wc11-extensions` or `-Wc23-extensions` is in force,
+the latest pragma naming a group that holds a table diagnostic maps it
+(`PragmaState::clang_groups`, `Context::clang_group_pragma_at`): its class is
+final, `warning` despite `-Werror`, `error` despite `-Wfatal-errors`, `fatal`
+stopping the unit; a table diagnostic no such pragma names keeps the
+command line's classification. Without such a pragma in force, and for every
+diagnostic outside the table, the code path is `main`'s.
+
+Evidence: `diagnostic_pragmas::clang_extension_pragma_matrix` replays
+Clang 23's output (`-ferror-limit=0`) for 3,816 cases: C99 and C17; eleven
+command lines (`-pedantic`, `-pedantic-errors`, `-Werror`,
+`-Werror=c11-extensions`, `-Werror=c23-extensions`, `-Wno-c11-extensions`,
+`-Wno-c23-extensions`, `-Werror -Wno-error=c23-extensions`,
+`-Wfatal-errors`, `-w`); three layouts with `push` and `pop`; four classes;
+the three revision groups alone, and paired before or after a pragma naming
+`-Weverything`, `-Wpedantic`, `-Wgnu`, either variadic subgroup or the other
+revision's group; on a unit that holds every table diagnostic, comparing
+the table's diagnostics. `diagnostic_pragmas::other_pragmas_match_main`
+replays `main`'s exact standard error and status for 198 units: `_BitInt`,
+`int f(...)`, `#warning` and storage classes in compound literals under
+revision-group pragmas, and the table's unit under pragmas naming eight
+other groups, four command lines each. On 66590e4 the matrix differed in
+2,182 cases and the differential in 61; on the fix, in none.
+
+Two differences are stated in the matrix rather than compared. bcc prints a
+line's keyword report (`_Static_assert` in C99) before the parser's reports
+of earlier lines, as `main` does, so each case compares its diagnostics as a
+set. And bcc's reporter takes token conversion's diagnostics (a `_BitInt`
+literal suffix) before the parser's, so where a `fatal` mapping makes both a
+later suffix and an earlier `_Static_assert` fatal, bcc stops at the suffix
+and Clang at the assertion: 80 cases, pinned to bcc's output in
+`tests/fixtures/diagnostics/clang_extension_pragmas.known`, which the
+generator refuses to extend with any other kind of difference. The same
+holds for any diagnostic of an earlier phase on a later line before a fatal
+parser diagnostic (the review's `#warning later`); stopping in source order
+needs the reporter to order diagnostics before it stops, which PR #537 is
+changing, so it is left to that work.
 
 ### F6. `-fuse-ld=` chooses the linker (fixed, 4de63d053)
 
@@ -519,6 +578,20 @@ clang's `-###` listing was split into lines before its quoted words were
 read. It is now read as one stream. GCC prints an empty argument as `""` in
 `-v` and `-###`, which the GCC personality now does (Clang's `-v` keeps an
 empty field). Unit tests in `backend::llvm::driver::tests`.
+
+### F8. The linker probes follow the chosen linker (fixed, 91b52776c)
+
+GCC's `-print-prog-name=ld` names the linker `-fuse-ld=` chose (`ld.bfd`,
+`ld.gold`, `ld.mold`, and `ld` for `lld`); the GCC personality printed the
+bundled `ld.lld` whatever was chosen, so a build that runs the probed
+linker directly bypassed the choice. It now prints `ld.NAME` for a chosen
+system linker and the bundled LLD for `lld` and by default. Clang's
+`-print-prog-name=ld` ignores `-fuse-ld=` (it prints `/usr/bin/ld`), and the
+Clang personality keeps printing its default, the bundled LLD. A
+`-fuse-ld=` path to the bundled `ld.lld` is `lld`, with LLD's
+`--undefined-version`, as `-fuse-ld=lld` is; and `-v` lists no linker
+command when clang's dry run of the link fails, as for a linker it cannot
+find. Regression checks in `personality_cli::fuse_ld_chooses_the_linker`.
 
 ### L1. RDRAND intrinsics (left)
 
