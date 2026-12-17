@@ -109,9 +109,6 @@ struct Spec {
     binary: bool,
     /// What a 32-byte (`L` = 1) form does, if it has one.
     long:   Long,
-    /// Whether the destination is the r/m operand and the source the
-    /// `reg` one (`vcvtps2ph`, which may store to memory).
-    stores: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -188,11 +185,16 @@ fn spec(name: &str) -> Option<Spec> {
         imm,
         binary: binary && vex,
         long,
-        stores: stem == "cvtps2ph",
     })
 }
 
 impl Spec {
+    /// Whether the destination is the r/m operand and the source the `reg`
+    /// one: `vcvtps2ph` (`VEX.66.0F3A 1D`), which may store to memory.
+    const fn stores(self) -> bool {
+        self.opcode.map == 3 && self.opcode.byte == 0x1D
+    }
+
     /// Checks the operand count, kinds and widths: `[$imm,] src, [src1,]
     /// dst`, where only `src` may be memory, and a 32-byte form has YMM
     /// registers (a narrowing one an XMM destination, and a register source
@@ -225,7 +227,7 @@ impl Spec {
         let (source, destination) = match (long, self.long) {
             // The narrowing store takes a register source and writes an
             // XMM register (or memory, which nothing here emits).
-            | (false, _) if self.stores => (Shape::Xmm, Shape::Xmm),
+            | (false, _) if self.stores() => (Shape::Xmm, Shape::Xmm),
             | (false, _) => (Shape::Xm, Shape::Xmm),
             | (true, Long::Narrow) => (Shape::Ymm, Shape::Xmm),
             | (true, Long::Widen) => (Shape::Xm, Shape::Ymm),
@@ -248,7 +250,7 @@ impl<'a> Code<'a> {
         let operands = &operands[usize::from(spec.imm)..];
         let src = operands[0];
         let dst = operands[operands.len() - 1];
-        if spec.vex && spec.stores {
+        if spec.vex && spec.stores() {
             self.vex(spec.opcode, src.ymm(), 0, src.reg()?, dst)?;
         } else if spec.vex {
             let first = if spec.binary { operands[1].reg()? } else { 0 };

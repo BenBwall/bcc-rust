@@ -2,7 +2,7 @@
  * Written for bcc from Intel's definitions of the instructions (Intel SDM
  * Vol. 2A, "VFMADD132PS/VFMADD213PS/VFMADD231PS" and their kin); part of
  * bcc and under its licence. Each lane is `a * b + c` rounded once, through
- * `__bcc_builtin_elementwise_fma` (Clang's `__builtin_elementwise_fma`
+ * `__bcc_builtin_elementwise_fma` (Clang's elementwise fused multiply-add
  * under a spelling of bcc's own), which is the instruction where the
  * calling function has FMA (as it must, in GCC and Clang alike) and C's
  * `fma` elsewhere: `fmsub` negates `c`, `fnmadd` the product and `fnmsub`
