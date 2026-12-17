@@ -341,7 +341,7 @@ fn run_link(command: &mut Command) -> io::Result<Output> {
         let listing = if listed.status.success() {
             String::from_utf8_lossy(&listed.stderr)
         } else {
-            std::borrow::Cow::Borrowed("")
+            Cow::Borrowed("")
         };
         for words in clang_listed_commands(&listing) {
             if let Some((program, arguments)) = words.split_first() {

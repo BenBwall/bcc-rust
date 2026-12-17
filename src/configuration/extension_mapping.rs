@@ -775,7 +775,7 @@ pub(crate) fn clang_extension_groups(
             None,
             "_Static_assert" | "_Alignas" | "_Alignof" | "_Noreturn" | "_Thread_local" | "_Generic"
             | "_Atomic",
-        ) => c11,
+        )
         | (Some(F::AnonymousAggregates), "anonymous struct or union member") => c11,
         | (
             Some(F::C23Keywords),
@@ -783,7 +783,7 @@ pub(crate) fn clang_extension_groups(
             | "label at end of compound statement"
             | "label before declaration",
         )
-        | (Some(F::UnnamedDefinitionParameters), "unnamed parameter in function definition") => c23,
+        | (Some(F::UnnamedDefinitionParameters), "unnamed parameter in function definition")
         | (Some(F::BitIntSuffixes), _) => c23,
         | (Some(F::Attributes), "[[...]]")
         | (Some(F::EmptyInitializers), "empty initializer")
