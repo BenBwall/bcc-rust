@@ -268,7 +268,7 @@ impl<'tu> Context<'tu> {
                 | Some(PragmaClass::Ignored) => return None,
                 | Some(PragmaClass::Warning) => ErrorSeverity::Warning,
                 | Some(PragmaClass::Error) => ErrorSeverity::Error,
-                | None => policy_severity(self.extension_policy_at(option, source), baseline)?,
+                | None => self.pragma_extension_severity(baseline, reach, source)?,
             }
         };
         (!self.withholds(
@@ -277,6 +277,38 @@ impl<'tu> Context<'tu> {
             source,
         ))
         .then_some(severity)
+    }
+
+    /// What the pragmas in force at `source` make of an extension diagnostic
+    /// one of them reaches ([`Self::command_line_classifies`]), where no
+    /// `-Weverything` pragma set its class. Under Clang's rules a pragma
+    /// naming the group that holds it, such as `-Wc23-extensions`, maps it
+    /// as the option of that name on the command line does
+    /// (`DiagnosticsEngine::setSeverityForGroup` in Clang 23's
+    /// `Diagnostic.cpp`), and one Clang warns of by default that no pragma
+    /// mapped keeps the command line's classification, which a pragma naming
+    /// `-Wpedantic` or another group does not change. Otherwise the
+    /// extension policy in force there decides
+    /// ([`Self::extension_policy_at`]). gnulib's `static_assert` check
+    /// relies on the first: it makes `-Wc2x-extensions` an error to learn
+    /// whether a one-argument `static_assert` is native.
+    /// C99: §5.1.1.3 paragraph 1, p. 11; PDF p. 23.
+    fn pragma_extension_severity(
+        &self,
+        baseline: DiagnosticPolicy,
+        reach: ExtensionReach,
+        source: SourceVectors,
+    ) -> Option<ErrorSeverity> {
+        if self.configuration.compiler_identity().rules() == RuleSet::Clang {
+            let here = self.configuration_at(source);
+            if !self.configuration.maps_extension_as(here, reach.clang) {
+                return here.clang_extension_severity(reach.clang);
+            }
+            if reach.option == ExtensionOption::Everything {
+                return self.configuration.clang_extension_severity(reach.clang);
+            }
+        }
+        policy_severity(self.extension_policy_at(reach.option, source), baseline)
     }
 
     /// What the command line's warning options alone make of an extension

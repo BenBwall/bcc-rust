@@ -264,6 +264,45 @@ int d[0];
         }
     }
 
+    /// A Clang pragma naming `-Wc11-extensions` or `-Wc23-extensions`
+    /// (`-Wc2x-extensions`) maps the extension diagnostics of its own group
+    /// as the option of that name does, and leaves the other group's to the
+    /// command line: Clang warns of a `_Static_assert` without a message by
+    /// default, and reports a C11 one in C99 only when something maps it.
+    /// gnulib's `static_assert` check makes `-Wc2x-extensions` an error
+    /// this way; bcc used to drop both diagnostics under any such pragma.
+    /// Each row is Clang 23's output.
+    #[test]
+    fn clang_pragmas_map_their_own_extension_group() {
+        const CODE: &str = "_Static_assert(1, \"x\");\n_Static_assert(1);\n";
+        let cases: [(&str, &str, &str, &[&str]); 18] = [
+            ("c99", "error", "c11", &["2 error", "3 error", "3 warning"]),
+            ("c99", "warning", "c11", &["2 warning", "3 warning", "3 warning"]),
+            ("c99", "ignored", "c11", &["3 warning"]),
+            ("c99", "error", "c23", &["3 error"]),
+            ("c99", "warning", "c23", &["3 warning"]),
+            ("c99", "ignored", "c23", &[]),
+            ("c99", "error", "c2x", &["3 error"]),
+            ("c99", "warning", "c2x", &["3 warning"]),
+            ("c99", "ignored", "c2x", &[]),
+            ("c17", "error", "c11", &["3 warning"]),
+            ("c17", "warning", "c11", &["3 warning"]),
+            ("c17", "ignored", "c11", &["3 warning"]),
+            ("c17", "error", "c23", &["3 error"]),
+            ("c17", "warning", "c23", &["3 warning"]),
+            ("c17", "ignored", "c23", &[]),
+            ("c17", "error", "c2x", &["3 error"]),
+            ("c17", "warning", "c2x", &["3 warning"]),
+            ("c17", "ignored", "c2x", &[]),
+        ];
+        for (standard, class, group, expected) in cases {
+            let source = format!("#pragma clang diagnostic {class} \"-W{group}-extensions\"\n{CODE}");
+            let std = format!("-std={standard}");
+            let reported = compile("own-extension-group", "--clang-mode", &[&std], &source);
+            assert_eq!(reported, expected, "{standard} {class} {group}");
+        }
+    }
+
     /// A pragma naming an option that holds no extension diagnostic, a
     /// `push` and `pop` around any, and under GCC a pragma naming one of its
     /// own options such as `-Wlong-long`, leave the command line's
