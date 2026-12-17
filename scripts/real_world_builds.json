@@ -1,0 +1,748 @@
+{
+ "_comment": "Projects for scripts/real_world_builds.py. Each archive is pinned by SHA-256; steps are the projects' documented build and test commands, with {cc} the logging compiler wrapper, {jobs} the parallelism, {top} the extracted source tree, {work} its parent and {data} scripts/real_world_builds_data. Deadlines are seconds for a debug bcc and scale with --timeout-scale.",
+ "zlib": {
+  "version": "1.3.1",
+  "summary": "compression library; configure script, make test",
+  "archives": [
+   {
+    "file": "zlib-1.3.1.tar.gz",
+    "sha256": "9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23",
+    "url": "https://zlib.net/fossils/zlib-1.3.1.tar.gz"
+   }
+  ],
+  "top": "zlib-1.3.1",
+  "steps": [
+   {
+    "name": "configure",
+    "kind": "configure",
+    "argv": [
+     "./configure"
+    ],
+    "timeout": 600
+   },
+   {
+    "name": "build",
+    "kind": "build",
+    "argv": [
+     "make",
+     "-j{jobs}"
+    ],
+    "timeout": 1800
+   },
+   {
+    "name": "test",
+    "kind": "test",
+    "argv": [
+     "make",
+     "test"
+    ],
+    "timeout": 600,
+    "summary": {
+     "kind": "regex",
+     "pass": "\\*\\*\\* zlib.*test OK \\*\\*\\*",
+     "fail": "\\*\\*\\* .*test FAILED",
+     "expect": 3
+    }
+   }
+  ],
+  "artifacts": [
+   "{top}/configure.log",
+   "{top}/zconf.h"
+  ]
+ },
+ "bzip2": {
+  "version": "1.0.8",
+  "summary": "compression; plain Makefile, its round-trip tests",
+  "archives": [
+   {
+    "file": "bzip2-1.0.8.tar.gz",
+    "sha256": "ab5a03176ee106d3f0fa90e381da478ddae405918153cca248e682cd0c4a2269",
+    "url": "https://sourceware.org/pub/bzip2/bzip2-1.0.8.tar.gz"
+   }
+  ],
+  "top": "bzip2-1.0.8",
+  "steps": [
+   {
+    "name": "build",
+    "kind": "build",
+    "argv": [
+     "make",
+     "-j{jobs}",
+     "CC={cc}",
+     "libbz2.a",
+     "bzip2",
+     "bzip2recover"
+    ],
+    "timeout": 1800
+   },
+   {
+    "name": "test",
+    "kind": "test",
+    "argv": [
+     "make",
+     "CC={cc}",
+     "check"
+    ],
+    "timeout": 600,
+    "summary": {
+     "kind": "regex",
+     "pass": "^cmp sample\\d\\.",
+     "fail": "differ",
+     "expect": 6
+    }
+   }
+  ]
+ },
+ "lua": {
+  "version": "5.4.7",
+  "summary": "interpreter; make linux, the official test suite in portable mode",
+  "archives": [
+   {
+    "file": "lua-5.4.7.tar.gz",
+    "sha256": "9fbf5e28ef86c69858f6d3d34eccc32e911c1a28b4120ff3e84aaa70cfbf1e30",
+    "url": "https://www.lua.org/ftp/lua-5.4.7.tar.gz"
+   },
+   {
+    "file": "lua-5.4.7-tests.tar.gz",
+    "sha256": "8a4898ffe4c7613c8009327a0722db7a41ef861d526c77c5b46114e59ebf811e",
+    "url": "https://www.lua.org/tests/lua-5.4.7-tests.tar.gz"
+   }
+  ],
+  "top": "lua-5.4.7",
+  "steps": [
+   {
+    "name": "build",
+    "kind": "build",
+    "argv": [
+     "make",
+     "-j{jobs}",
+     "CC={cc} -std=gnu99",
+     "linux"
+    ],
+    "timeout": 2400
+   },
+   {
+    "name": "test",
+    "kind": "test",
+    "cwd": "{work}/lua-5.4.7-tests",
+    "argv": [
+     "{top}/src/lua",
+     "-e_U=true",
+     "all.lua"
+    ],
+    "timeout": 1800,
+    "summary": {
+     "kind": "regex",
+     "pass": "^final OK",
+     "expect": 1
+    }
+   }
+  ]
+ },
+ "sqlite": {
+  "version": "3.47.2",
+  "summary": "the amalgamation's autoconf build; a deterministic SQL workload compared with the reference",
+  "archives": [
+   {
+    "file": "sqlite-autoconf-3470200.tar.gz",
+    "sha256": "f1b2ee412c28d7472bc95ba996368d6f0cdcf00362affdadb27ed286c179540b",
+    "url": "https://www.sqlite.org/2024/sqlite-autoconf-3470200.tar.gz"
+   }
+  ],
+  "top": "sqlite-autoconf-3470200",
+  "steps": [
+   {
+    "name": "configure",
+    "kind": "configure",
+    "argv": [
+     "./configure",
+     "--disable-readline",
+     "--enable-fts5",
+     "--enable-rtree"
+    ],
+    "timeout": 900
+   },
+   {
+    "name": "build",
+    "kind": "build",
+    "argv": [
+     "make",
+     "-j{jobs}"
+    ],
+    "timeout": 7200
+   },
+   {
+    "name": "smoke",
+    "kind": "test",
+    "argv": [
+     "./sqlite3",
+     ":memory:"
+    ],
+    "stdin": "{data}/sqlite_smoke.sql",
+    "timeout": 600,
+    "record_output": "all"
+   }
+  ],
+  "artifacts": [
+   "{top}/config.log"
+  ]
+ },
+ "cjson": {
+  "version": "1.7.18",
+  "summary": "JSON parser; CMake with its custom warning-flag probes, ctest",
+  "archives": [
+   {
+    "file": "cJSON-1.7.18.tar.gz",
+    "sha256": "3aa806844a03442c00769b83e99970be70fbef03735ff898f4811dd03b9f5ee5",
+    "url": "https://github.com/DaveGamble/cJSON/archive/refs/tags/v1.7.18.tar.gz"
+   }
+  ],
+  "top": "cJSON-1.7.18",
+  "steps": [
+   {
+    "name": "configure",
+    "kind": "configure",
+    "argv": [
+     "cmake",
+     "-S",
+     ".",
+     "-B",
+     "build",
+     "-DENABLE_CJSON_TEST=On",
+     "-DENABLE_CJSON_UTILS=On",
+     "-DCMAKE_C_COMPILER={cc}"
+    ],
+    "timeout": 600
+   },
+   {
+    "name": "build",
+    "kind": "build",
+    "argv": [
+     "cmake",
+     "--build",
+     "build",
+     "-j{jobs}"
+    ],
+    "timeout": 1800
+   },
+   {
+    "name": "test",
+    "kind": "test",
+    "argv": [
+     "ctest",
+     "--test-dir",
+     "build",
+     "--output-on-failure"
+    ],
+    "timeout": 600,
+    "summary": "ctest"
+   }
+  ],
+  "artifacts": [
+   "{top}/build/CMakeCache.txt"
+  ]
+ },
+ "jansson": {
+  "version": "2.14",
+  "summary": "JSON library; autoconf, make check",
+  "archives": [
+   {
+    "file": "jansson-2.14.tar.gz",
+    "sha256": "5798d010e41cf8d76b66236cfb2f2543c8d082181d16bc3085ab49538d4b9929",
+    "url": "https://github.com/akheron/jansson/releases/download/v2.14/jansson-2.14.tar.gz"
+   }
+  ],
+  "top": "jansson-2.14",
+  "steps": [
+   {
+    "name": "configure",
+    "kind": "configure",
+    "argv": [
+     "./configure"
+    ],
+    "timeout": 1800
+   },
+   {
+    "name": "build",
+    "kind": "build",
+    "argv": [
+     "make",
+     "-j{jobs}"
+    ],
+    "timeout": 3600
+   },
+   {
+    "name": "check",
+    "kind": "test",
+    "argv": [
+     "make",
+     "check",
+     "-j{jobs}"
+    ],
+    "timeout": 3600,
+    "summary": "automake"
+   }
+  ],
+  "artifacts": [
+   "{top}/config.h",
+   "{top}/config.log"
+  ]
+ },
+ "expat": {
+  "version": "2.6.4",
+  "summary": "XML parser; autoconf, make check (its C++ test driver uses the host g++)",
+  "archives": [
+   {
+    "file": "expat-2.6.4.tar.xz",
+    "sha256": "a695629dae047055b37d50a0ff4776d1d45d0a4c842cf4ccee158441f55ff7ee",
+    "url": "https://github.com/libexpat/libexpat/releases/download/R_2_6_4/expat-2.6.4.tar.xz"
+   }
+  ],
+  "top": "expat-2.6.4",
+  "steps": [
+   {
+    "name": "configure",
+    "kind": "configure",
+    "argv": [
+     "./configure",
+     "--without-docbook"
+    ],
+    "timeout": 1800
+   },
+   {
+    "name": "build",
+    "kind": "build",
+    "argv": [
+     "make",
+     "-j{jobs}"
+    ],
+    "timeout": 3600
+   },
+   {
+    "name": "check",
+    "kind": "test",
+    "argv": [
+     "make",
+     "check",
+     "-j{jobs}"
+    ],
+    "timeout": 5400,
+    "summary": "automake"
+   }
+  ],
+  "artifacts": [
+   "{top}/expat_config.h",
+   "{top}/config.log"
+  ]
+ },
+ "libyaml": {
+  "version": "0.2.5",
+  "summary": "YAML parser; autoconf, make check",
+  "archives": [
+   {
+    "file": "yaml-0.2.5.tar.gz",
+    "sha256": "c642ae9b75fee120b2d96c712538bd2cf283228d2337df2cf2988e3c02678ef4",
+    "url": "https://github.com/yaml/libyaml/releases/download/0.2.5/yaml-0.2.5.tar.gz"
+   }
+  ],
+  "top": "yaml-0.2.5",
+  "steps": [
+   {
+    "name": "configure",
+    "kind": "configure",
+    "argv": [
+     "./configure"
+    ],
+    "timeout": 1800
+   },
+   {
+    "name": "build",
+    "kind": "build",
+    "argv": [
+     "make",
+     "-j{jobs}"
+    ],
+    "timeout": 3600
+   },
+   {
+    "name": "check",
+    "kind": "test",
+    "argv": [
+     "make",
+     "check",
+     "-j{jobs}"
+    ],
+    "timeout": 3600,
+    "summary": "automake"
+   }
+  ],
+  "artifacts": [
+   "{top}/include/config.h",
+   "{top}/config.h",
+   "{top}/config.log"
+  ]
+ },
+ "pcre2": {
+  "version": "10.44",
+  "summary": "regular expressions; autoconf, make check (RunTest, RunGrepTest)",
+  "archives": [
+   {
+    "file": "pcre2-10.44.tar.bz2",
+    "sha256": "d34f02e113cf7193a1ebf2770d3ac527088d485d4e047ed10e5d217c6ef5de96",
+    "url": "https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.44/pcre2-10.44.tar.bz2"
+   }
+  ],
+  "top": "pcre2-10.44",
+  "steps": [
+   {
+    "name": "configure",
+    "kind": "configure",
+    "argv": [
+     "./configure"
+    ],
+    "timeout": 1800
+   },
+   {
+    "name": "build",
+    "kind": "build",
+    "argv": [
+     "make",
+     "-j{jobs}"
+    ],
+    "timeout": 5400
+   },
+   {
+    "name": "check",
+    "kind": "test",
+    "argv": [
+     "make",
+     "check",
+     "-j{jobs}"
+    ],
+    "timeout": 5400,
+    "summary": "automake"
+   }
+  ],
+  "artifacts": [
+   "{top}/config.h",
+   "{top}/config.log"
+  ]
+ },
+ "xz": {
+  "version": "5.6.3",
+  "summary": "liblzma and xz; autoconf, make check",
+  "archives": [
+   {
+    "file": "xz-5.6.3.tar.xz",
+    "sha256": "db0590629b6f0fa36e74aea5f9731dc6f8df068ce7b7bafa45301832a5eebc3a",
+    "url": "https://github.com/tukaani-project/xz/releases/download/v5.6.3/xz-5.6.3.tar.xz"
+   }
+  ],
+  "top": "xz-5.6.3",
+  "steps": [
+   {
+    "name": "configure",
+    "kind": "configure",
+    "argv": [
+     "./configure",
+     "--disable-doc",
+     "--disable-nls"
+    ],
+    "timeout": 1800
+   },
+   {
+    "name": "build",
+    "kind": "build",
+    "argv": [
+     "make",
+     "-j{jobs}"
+    ],
+    "timeout": 5400
+   },
+   {
+    "name": "check",
+    "kind": "test",
+    "argv": [
+     "make",
+     "check",
+     "-j{jobs}"
+    ],
+    "timeout": 3600,
+    "summary": "automake"
+   }
+  ],
+  "artifacts": [
+   "{top}/config.h",
+   "{top}/config.log"
+  ]
+ },
+ "sed": {
+  "version": "4.9",
+  "summary": "GNU sed with gnulib; a heavy configure, make check",
+  "archives": [
+   {
+    "file": "sed-4.9.tar.xz",
+    "sha256": "6e226b732e1cd739464ad6862bd1a1aba42d7982922da7a53519631d24975181",
+    "url": "https://ftp.gnu.org/gnu/sed/sed-4.9.tar.xz"
+   }
+  ],
+  "top": "sed-4.9",
+  "steps": [
+   {
+    "name": "configure",
+    "kind": "configure",
+    "argv": [
+     "./configure",
+     "--disable-nls"
+    ],
+    "timeout": 3600
+   },
+   {
+    "name": "build",
+    "kind": "build",
+    "argv": [
+     "make",
+     "-j{jobs}"
+    ],
+    "timeout": 3600
+   },
+   {
+    "name": "check",
+    "kind": "test",
+    "argv": [
+     "make",
+     "check",
+     "-j{jobs}"
+    ],
+    "timeout": 5400,
+    "summary": "automake"
+   }
+  ],
+  "artifacts": [
+   "{top}/config.h",
+   "{top}/config.log"
+  ]
+ },
+ "hello": {
+  "version": "2.12.1",
+  "summary": "GNU hello with gnulib; configure, make check",
+  "archives": [
+   {
+    "file": "hello-2.12.1.tar.gz",
+    "sha256": "8d99142afd92576f30b0cd7cb42a8dc6809998bc5d607d88761f512e26c7db20",
+    "url": "https://ftp.gnu.org/gnu/hello/hello-2.12.1.tar.gz"
+   }
+  ],
+  "top": "hello-2.12.1",
+  "steps": [
+   {
+    "name": "configure",
+    "kind": "configure",
+    "argv": [
+     "./configure",
+     "--disable-nls"
+    ],
+    "timeout": 1800
+   },
+   {
+    "name": "build",
+    "kind": "build",
+    "argv": [
+     "make",
+     "-j{jobs}"
+    ],
+    "timeout": 3600
+   },
+   {
+    "name": "check",
+    "kind": "test",
+    "argv": [
+     "make",
+     "check",
+     "-j{jobs}"
+    ],
+    "timeout": 3600,
+    "summary": "automake"
+   }
+  ],
+  "artifacts": [
+   "{top}/config.h",
+   "{top}/config.log"
+  ]
+ },
+ "oniguruma": {
+  "version": "6.9.9",
+  "summary": "regular expressions; autoconf, make check",
+  "archives": [
+   {
+    "file": "onig-6.9.9.tar.gz",
+    "sha256": "60162bd3b9fc6f4886d4c7a07925ffd374167732f55dce8c491bfd9cd818a6cf",
+    "url": "https://github.com/kkos/oniguruma/releases/download/v6.9.9/onig-6.9.9.tar.gz"
+   }
+  ],
+  "top": "onig-6.9.9",
+  "steps": [
+   {
+    "name": "configure",
+    "kind": "configure",
+    "argv": [
+     "./configure"
+    ],
+    "timeout": 1800
+   },
+   {
+    "name": "build",
+    "kind": "build",
+    "argv": [
+     "make",
+     "-j{jobs}"
+    ],
+    "timeout": 3600
+   },
+   {
+    "name": "check",
+    "kind": "test",
+    "argv": [
+     "make",
+     "check",
+     "-j{jobs}"
+    ],
+    "timeout": 5400,
+    "summary": "automake"
+   }
+  ],
+  "artifacts": [
+   "{top}/config.h",
+   "{top}/config.log"
+  ]
+ },
+ "lz4": {
+  "version": "1.10.0",
+  "summary": "compression; plain Makefiles, make check (test-lz4-essentials)",
+  "archives": [
+   {
+    "file": "lz4-1.10.0.tar.gz",
+    "sha256": "537512904744b35e232912055ccf8ec66d768639ff3abe5788d90d792ec5f48b",
+    "url": "https://github.com/lz4/lz4/releases/download/v1.10.0/lz4-1.10.0.tar.gz"
+   }
+  ],
+  "top": "lz4-1.10.0",
+  "steps": [
+   {
+    "name": "build",
+    "kind": "build",
+    "argv": [
+     "make",
+     "-j{jobs}",
+     "CC={cc}"
+    ],
+    "timeout": 2400
+   },
+   {
+    "name": "check",
+    "kind": "test",
+    "argv": [
+     "make",
+     "CC={cc}",
+     "check"
+    ],
+    "timeout": 2400
+   }
+  ]
+ },
+ "bearssl": {
+  "version": "0.6",
+  "summary": "TLS library; plain Makefile, testcrypto and testx509",
+  "archives": [
+   {
+    "file": "bearssl-0.6.tar.gz",
+    "sha256": "6705bba1714961b41a728dfc5debbe348d2966c117649392f8c8139efc83ff14",
+    "url": "https://bearssl.org/bearssl-0.6.tar.gz"
+   }
+  ],
+  "top": "bearssl-0.6",
+  "steps": [
+   {
+    "name": "build",
+    "kind": "build",
+    "argv": [
+     "make",
+     "-j{jobs}",
+     "CC={cc}",
+     "LD={cc}",
+     "LDDLL={cc}"
+    ],
+    "timeout": 3600
+   },
+   {
+    "name": "testcrypto",
+    "kind": "test",
+    "argv": [
+     "build/testcrypto",
+     "all"
+    ],
+    "timeout": 3600,
+    "continue": true,
+    "summary": {
+     "kind": "regex",
+     "pass": "^Test \\S+: \\.*\\s*done\\.",
+     "fail": "^Test \\S+: .*(ERR|FAIL)"
+    }
+   },
+   {
+    "name": "testx509",
+    "kind": "test",
+    "argv": [
+     "build/testx509"
+    ],
+    "timeout": 600,
+    "summary": {
+     "kind": "regex",
+     "pass": ": OK$",
+     "fail": "(?i)fail|error"
+    }
+   }
+  ]
+ },
+ "chibicc": {
+  "version": "90d1f7f",
+  "summary": "a small C11 compiler; built by CC, then its tests compiled by it and linked by CC",
+  "archives": [
+   {
+    "file": "chibicc-90d1f7f.tar.gz",
+    "sha256": "cadb44e82354002000f6d2bbf41d3155f47a9b3e9abd50a309fdcd9b5ef791e0",
+    "url": "https://github.com/rui314/chibicc/archive/90d1f7f199cc55b13c7fdb5839d1409806633fdb.tar.gz"
+   }
+  ],
+  "top": "chibicc-90d1f7f199cc55b13c7fdb5839d1409806633fdb",
+  "steps": [
+   {
+    "name": "build",
+    "kind": "build",
+    "argv": [
+     "make",
+     "-j{jobs}",
+     "CC={cc}",
+     "chibicc"
+    ],
+    "timeout": 1800
+   },
+   {
+    "name": "test",
+    "kind": "test",
+    "argv": [
+     "make",
+     "-j{jobs}",
+     "CC={cc}",
+     "test"
+    ],
+    "timeout": 1800,
+    "summary": {
+     "kind": "regex",
+     "pass": "^OK$",
+     "fail": "^\\S+ => \\d+ expected but got"
+    }
+   }
+  ]
+ }
+}

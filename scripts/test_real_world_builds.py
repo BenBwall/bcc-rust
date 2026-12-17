@@ -1,0 +1,293 @@
+"""Tests for the real-world build driver: manifest, wrapper, parsers, cleanup.
+
+Run from the repository root with
+`python -m unittest discover -s scripts -p "test_real_world_builds.py"`.
+The end-to-end tests need a POSIX shell and `make`, and skip without them.
+"""
+
+import hashlib
+import io
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+import real_world_builds as rwb
+
+
+def make_archive(path, top, files):
+    """Write a .tar.gz holding `top/<name>` for each (name, text, mode)."""
+    with tarfile.open(path, "w:gz") as tar:
+        for name, text, mode in files:
+            data = text.encode()
+            info = tarfile.TarInfo(f"{top}/{name}")
+            info.size = len(data)
+            info.mode = mode
+            tar.addfile(info, io.BytesIO(data))
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+class ManifestTests(unittest.TestCase):
+    def test_tracked_manifest_loads_and_pins_every_archive(self):
+        manifest = rwb.load_manifest()
+        self.assertGreaterEqual(len(manifest), 12)
+        for name, project in manifest.items():
+            self.assertTrue(project["archives"], name)
+            for archive in project["archives"]:
+                self.assertRegex(archive["sha256"], r"^[0-9a-f]{64}$")
+                self.assertTrue(archive["url"].startswith("https://"), name)
+
+    def test_manifest_data_files_exist(self):
+        for project in rwb.load_manifest().values():
+            for step in project["steps"]:
+                if "stdin" in step:
+                    path = Path(step["stdin"].replace("{data}", str(rwb.DATA)))
+                    self.assertTrue(path.is_file(), path)
+
+    def test_bad_manifests_are_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "m.json"
+            base = {"version": "1", "top": "x", "steps": [],
+                    "archives": [{"file": "x.tar.gz", "sha256": "0" * 64, "url": "https://x"}]}
+            for change in ({"archives": [{"file": "../x", "sha256": "0" * 64, "url": ""}]},
+                           {"archives": [{"file": "x", "sha256": "abc", "url": ""}]},
+                           {"steps": [{"name": "s", "kind": "deploy", "argv": []}]}):
+                path.write_text(json.dumps({"p": {**base, **change}}))
+                with self.assertRaises(ValueError):
+                    rwb.load_manifest(path)
+
+
+class ParserTests(unittest.TestCase):
+    def test_automake_summaries_are_summed_and_xpass_fails(self):
+        text = ("# TOTAL: 3\n# PASS:  2\n# SKIP:  1\n# XFAIL: 0\n# FAIL:  0\n# XPASS: 0\n# ERROR: 0\n"
+                "# TOTAL: 2\n# PASS:  0\n# SKIP:  0\n# XFAIL: 1\n# FAIL:  0\n# XPASS: 1\n# ERROR: 0\n")
+        counts = rwb.count_tests("automake", text, Path("."))
+        self.assertEqual(counts, {"total": 5, "pass": 2, "skip": 1, "xfail": 1, "fail": 1, "error": 0})
+
+    def test_ctest_summary(self):
+        counts = rwb.count_tests("ctest", "95% tests passed, 1 tests failed out of 20\n", Path("."))
+        self.assertEqual(counts, {"total": 20, "pass": 19, "fail": 1})
+        self.assertEqual(rwb.count_tests("ctest", "no summary", Path("."))["error"], 1)
+
+    def test_regex_summary_reports_missing_expected_passes(self):
+        summary = {"kind": "regex", "pass": r"^ok", "fail": r"^bad", "expect": 3}
+        self.assertEqual(rwb.count_tests(summary, "ok\nok\nbad\n", Path(".")),
+                         {"total": 3, "pass": 2, "fail": 1})
+        self.assertEqual(rwb.count_tests(summary, "ok\n", Path("."))["error"], 2)
+
+    def test_config_header_defines_and_undefs(self):
+        text = ("#define HAVE_A 1\n/* #undef HAVE_B */\n#  define EMPTY\n"
+                "#define STR \"x y\"  \n")
+        self.assertEqual(rwb.parse_config_header(text),
+                         {"HAVE_A": "1", "HAVE_B": None, "EMPTY": "", "STR": "\"x y\""})
+
+    def test_config_cache_and_cmake_cache(self):
+        log = "ac_cv_header_x_h=yes\nac_cv_c_bigendian=no\nother=1\ngl_cv_func_f='no'\n"
+        self.assertEqual(rwb.parse_config_cache(log),
+                         {"ac_cv_header_x_h": "yes", "ac_cv_c_bigendian": "no", "gl_cv_func_f": "no"})
+        cache = ("HAVE_X:INTERNAL=1\nFLAG_SUPPORTED_Wall:INTERNAL=1\n"
+                 "CMAKE_C_COMPILER:FILEPATH=/usr/bin/cc\nX_PATH:INTERNAL=/a/b\n"
+                 "CMAKE_HAVE_LIBC_PTHREAD:INTERNAL=1\n")
+        self.assertEqual(rwb.parse_cmake_cache(cache),
+                         {"HAVE_X": "1", "FLAG_SUPPORTED_Wall": "1"})
+
+
+class CompileLogTests(unittest.TestCase):
+    def record(self, argv, cwd="/o/work/p-bcc/src", cpu=1.0, rss=1000, exit=0):
+        return {"argv": argv, "cwd": cwd, "cpu": cpu, "maxrss_kb": rss, "exit": exit}
+
+    def test_only_project_translation_units_are_keyed(self):
+        key = rwb.translation_unit_key
+        self.assertIsNone(key(self.record(["conftest.c", "-o", "conftest"])))
+        self.assertIsNone(key(self.record(["-c", "conftest.c"])))
+        self.assertIsNone(key(self.record(["-c", "a.c"], cwd="/o/CMakeFiles/CMakeScratch/x")))
+        self.assertIsNone(key(self.record(["-o", "app", "a.o", "b.o"])))
+        self.assertEqual(key(self.record(["-O2", "-c", "-o", "a.o", "a.c"])),
+                         "/o/work/p-bcc/src|a.c|a.o")
+
+    def test_keys_of_two_arms_match_and_ratios_find_outliers(self):
+        def arm(label, cpus):
+            records = [self.record(["-c", f"/o/work/{label}/src/u{i}.c", "-o", f"u{i}.o"],
+                                   cwd=f"/o/work/{label}/src", cpu=cpu)
+                       for i, cpu in enumerate(cpus)]
+            return {"label": label, "status": "pass", "steps": [],
+                    "compiles": rwb.summarize_compiles(records)}
+        reference = arm("p-clang", [1.0] * 5)
+        candidate = arm("p-bcc", [2.0, 2.0, 2.0, 2.0, 100.0])
+        report = rwb.compare_results(reference, candidate)
+        self.assertEqual(report["units_compared"], 5)
+        self.assertEqual(report["cpu_ratio_median"], 2.0)
+        self.assertEqual(list(report["cpu_ratio_outliers"].values()), [100.0])
+
+    def test_wrapper_logs_and_keeps_the_exit_status(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fake = root / "fake-cc"
+            fake.write_text(f"#!{sys.executable}\nimport sys\nprint(sys.argv[1:])\n"
+                            "sys.exit(3 if '--fail' in sys.argv else 0)\n")
+            fake.chmod(0o755)
+            log = root / "compiles.jsonl"
+            wrapper = rwb.write_wrapper(root / "bin", fake, ["--gcc-mode"], log)
+            done = subprocess.run([wrapper, "-c", "x.c"], capture_output=True, text=True, check=False)
+            self.assertEqual(done.returncode, 0)
+            self.assertIn("'--gcc-mode', '-c', 'x.c'", done.stdout)
+            self.assertEqual(subprocess.run([wrapper, "--fail"], capture_output=True,
+                                            check=False).returncode, 3)
+            records = rwb.read_compile_log(log)
+            self.assertEqual([r["argv"] for r in records], [["-c", "x.c"], ["--fail"]])
+            self.assertEqual([r["exit"] for r in records], [0, 3])
+
+
+class ComparisonTests(unittest.TestCase):
+    def test_configure_differences_skip_paths_and_programs(self):
+        reference = {"label": "a", "status": "pass", "steps": [],
+                     "configure": {"config.h:HAVE_X": "1", "cache:ac_cv_prog_CC": "/a/cc",
+                                   "cache:ac_cv_header_y_h": "yes"}}
+        candidate = {"label": "b", "status": "pass", "steps": [],
+                     "configure": {"config.h:HAVE_X": None, "cache:ac_cv_prog_CC": "/b/cc",
+                                   "cache:ac_cv_header_y_h": "yes"}}
+        report = rwb.compare_results(reference, candidate)
+        self.assertEqual(report["configure_differences"], [("config.h:HAVE_X", "1", None)])
+        self.assertIn("config.h:HAVE_X", rwb.render_comparison(report))
+
+    def test_outputs_are_compared_by_hash(self):
+        step = {"name": "smoke", "status": "pass", "output_sha256": "aa"}
+        report = rwb.compare_results({"label": "a", "status": "pass", "steps": [step]},
+                                     {"label": "b", "status": "pass",
+                                      "steps": [{**step, "output_sha256": "bb"}]})
+        self.assertIs(report["tests"][0]["output_matches"], False)
+        self.assertIn("DIFFERS", rwb.render_comparison(report))
+
+
+class FileSafetyTests(unittest.TestCase):
+    def test_remove_tree_refuses_paths_outside_the_root(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "out"
+            (root / "work" / "x").mkdir(parents=True)
+            with self.assertRaises(ValueError):
+                rwb.remove_tree(Path(directory), root)
+            with self.assertRaises(ValueError):
+                rwb.remove_tree(root, root)
+            read_only = root / "work" / "x" / "ro"
+            read_only.mkdir()
+            (read_only / "f").write_text("x")
+            read_only.chmod(0o500)
+            rwb.remove_tree(root / "work" / "x", root)
+            self.assertFalse((root / "work" / "x").exists())
+
+    def test_extraction_refuses_members_outside_the_destination(self):
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory) / "evil.tar.gz"
+            with tarfile.open(archive, "w:gz") as tar:
+                info = tarfile.TarInfo("../escape")
+                info.size = 1
+                tar.addfile(info, io.BytesIO(b"x"))
+            destination = Path(directory) / "dest"
+            destination.mkdir()
+            with self.assertRaises(tarfile.TarError):
+                rwb.extract(archive, destination)
+            self.assertFalse((Path(directory) / "escape").exists())
+
+    def test_check_archive_refuses_a_wrong_hash(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "a.tar.gz"
+            path.write_bytes(b"data")
+            with self.assertRaises(SystemExit):
+                rwb.check_archive(Path(directory), {"file": "a.tar.gz", "sha256": "0" * 64,
+                                                    "url": "https://x"})
+
+    def test_substitution_leaves_shell_braces(self):
+        self.assertEqual(rwb.substitute("{cc} ${HOME} {unknown}", {"cc": "/c"}),
+                         "/c ${HOME} {unknown}")
+
+
+@unittest.skipUnless(os.name == "posix" and shutil.which("make"), "needs make and a POSIX shell")
+class EndToEndTests(unittest.TestCase):
+    """A tiny project with a Makefile, built with a fake compiler."""
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        root = Path(self.directory.name)
+        self.sources = root / "sources"
+        self.sources.mkdir()
+        self.output = root / "out"
+        makefile = ("all:\n\t$(CC) -c -o a.o a.c\n\t$(CC) -c -o b.o b.c\n"
+                    "check:\n\t@echo ok-1; echo ok-2; test \"$$SLEEP\" = \"\" || sleep 60\n")
+        digest = make_archive(self.sources / "tiny-1.tar.gz", "tiny-1",
+                              [("Makefile", makefile, 0o644), ("a.c", "int a;\n", 0o644),
+                               ("b.c", "int b;\n", 0o644)])
+        self.compiler = root / "fake-cc"
+        self.compiler.write_text("#!/bin/sh\n# a compiler that writes its output name\n"
+                                 "while [ $# -gt 0 ]; do [ \"$1\" = -o ] && touch \"$2\"; shift; done\n")
+        self.compiler.chmod(0o755)
+        self.manifest = {"tiny": {
+            "version": "1", "top": "tiny-1",
+            "archives": [{"file": "tiny-1.tar.gz", "sha256": digest, "url": "https://example.invalid/"}],
+            "steps": [{"name": "build", "kind": "build", "argv": ["make", "CC={cc}"]},
+                      {"name": "check", "kind": "test", "argv": ["make", "check"], "timeout": 30,
+                       "env": {"SLEEP": ""},
+                       "summary": {"kind": "regex", "pass": "^ok-", "expect": 2}}]}}
+
+    def tearDown(self):
+        self.directory.cleanup()
+
+    def arguments(self, *extra):
+        return ["run", "--sources", str(self.sources), "--output", str(self.output),
+                "--project", "tiny", "--arm", "bcc", "--cc", str(self.compiler),
+                "--no-sandbox", *extra]
+
+    def run_main(self, *extra):
+        original = rwb.load_manifest
+        rwb.load_manifest = lambda path=None: self.manifest
+        try:
+            return rwb.main(self.arguments(*extra))
+        finally:
+            rwb.load_manifest = original
+
+    def test_a_passing_run_writes_its_result_and_removes_the_work_tree(self):
+        self.assertEqual(self.run_main(), 0)
+        result = json.loads((self.output / "tiny-bcc.json").read_text())
+        self.assertEqual(result["status"], "pass")
+        self.assertEqual(result["steps"][1]["tests"], {"total": 2, "pass": 2, "fail": 0})
+        self.assertEqual(len(result["compiles"]["units"]), 2)
+        self.assertFalse((self.output / "work" / "tiny-bcc").exists())
+
+    def test_keep_leaves_the_work_tree(self):
+        self.assertEqual(self.run_main("--keep"), 0)
+        self.assertTrue((self.output / "work" / "tiny-bcc" / "tiny-1" / "a.o").exists())
+
+    def test_a_tampered_archive_stops_before_any_work(self):
+        (self.sources / "tiny-1.tar.gz").write_bytes(b"tampered")
+        with self.assertRaises(SystemExit):
+            self.run_main()
+        self.assertFalse((self.output / "work").exists())
+
+    def test_an_interrupted_run_removes_its_work_tree(self):
+        self.manifest["tiny"]["steps"][1]["env"]["SLEEP"] = "1"
+        script = (f"import sys; sys.path.insert(0, {str(Path(rwb.__file__).parent)!r})\n"
+                  "import real_world_builds as rwb, json\n"
+                  f"rwb.load_manifest = lambda path=None: json.loads({json.dumps(json.dumps(self.manifest))})\n"
+                  f"sys.exit(rwb.main({self.arguments()!r}))\n")
+        child = subprocess.Popen([sys.executable, "-c", script], stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.PIPE, start_new_session=True)
+        work = self.output / "work" / "tiny-bcc" / "tiny-1"
+        deadline = time.monotonic() + 30
+        while not (work / "b.o").exists() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        self.assertTrue((work / "b.o").exists())
+        time.sleep(0.5)
+        child.send_signal(signal.SIGTERM)
+        child.wait(timeout=30)
+        self.assertEqual(child.returncode, 128 + signal.SIGTERM)
+        self.assertFalse((self.output / "work" / "tiny-bcc").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
