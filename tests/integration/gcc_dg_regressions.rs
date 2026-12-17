@@ -2150,7 +2150,7 @@ mod tests {
                 .lines()
                 .find(|line| line.contains("'alignof' on an incomplete array type"));
             assert_eq!(
-                reported.map(|line| &line[..line.find(':').unwrap() + 1]),
+                reported.map(|line| &line[..=line.find(':').unwrap()]),
                 wanted,
                 "{pragma} {flags:?}: {stderr}"
             );
