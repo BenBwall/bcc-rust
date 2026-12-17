@@ -16,9 +16,15 @@ personality). Reproducers for what is left are under
 - **22 project configurations (21 projects), every one with its own tests.**
   Under bcc's Clang personality (`--clang-mode`, bcc's default identity) with
   the LLVM back end, and again with the native back end, every project that
-  builds passes exactly the tests the reference passes: no wrong output, no
-  crash, no internal error, no hang. The six smallest also pass with
-  `--opt=bcc`. Results are in "Results" below.
+  builds passes exactly the tests the reference passes, with no configure
+  answer different from Clang's: no wrong output, no crash, no internal
+  error, no hang. The one native test failure (tcc's `tcctest`) is an inline
+  assembly statement that reads its output operand where it means its input
+  ("Explained test failure" below). The six smallest projects also pass with
+  `--opt=bcc`, and hello, sed and xz under `--gcc-mode` against GCC. Programs
+  the fixes do not touch compile byte for byte as on `main` (25 of 25 IR,
+  LLVM IR, native assembly, `-E` and object comparisons). Results are in
+  "Results" below.
 - **Three bcc bugs found and fixed**, one commit each, with regression tests
   that fail before the fix:
   - **F1, wrong configure answer (zlib), link driver.** LLD refuses a version
@@ -50,9 +56,11 @@ personality). Reproducers for what is left are under
   of a `CC`; the personalities behave as GCC and Clang do. Autoconf, CMake
   and most Makefiles therefore need `--clang-mode` (or `--gcc-mode`), as
   [driver-modes.md](../design/driver-modes.md) says.
-- **Compile time.** The debug bcc takes a median 4-16 times the release
-  Clang's CPU time per translation unit, per project; no unit is an outlier
-  (more than 20 times its project's median ratio).
+- **Compile time.** The debug bcc takes a median 1.4-21 times the release
+  Clang's CPU time per translation unit, per project and arm (the lowest,
+  1.4 and 2.3, for SQLite, whose one large unit costs Clang 17 s at `-O2`,
+  where bcc's native back end runs no optimizer); no unit is an
+  outlier (more than 20 times its run's median ratio).
 
 ## What was covered before
 
@@ -167,14 +175,12 @@ needs an LLVM linker plugin the system's `ld` does not have.
 
 ## Results
 
-(Checkpoint: the campaign is still running; the libtool projects' `bcc (clang)` rows are from the first round, before F2.)
-
 | Project | Arm | Status | Configure differences | Tests (reference → arm) | Compile CPU ratio (median) |
 | --- | --- | --- | ---: | --- | ---: |
 | bearssl | bcc | build-fail | 0 |  | 13.3 |
 | bearssl | clang | pass | | testcrypto: 24/24; testx509: 53/53 | |
 | bearssl-no-rdrand | bcc (clang) | pass | 0 | testcrypto: 24/24 → 24/24; testx509: 53/53 → 53/53 | 9.6 |
-| bearssl-no-rdrand | bcc-native (clang) | pass | 0 | testcrypto: 24/24 → 24/24; testx509: 53/53 → 53/53 | 12.3 |
+| bearssl-no-rdrand | bcc-native (clang) | pass | 0 | testcrypto: 24/24 → 24/24; testx509: 53/53 → 53/53 | 13.9 |
 | bearssl-no-rdrand | clang | pass | | testcrypto: 24/24; testx509: 53/53 | |
 | bzip2 | bcc (clang) | pass | 0 | test: 6/6 → 6/6 | 4.3 |
 | bzip2 | bcc-native (clang) | pass | 0 | test: 6/6 → 6/6 | 4.8 |
@@ -191,10 +197,11 @@ needs an LLVM linker plugin the system's `ld` does not have.
 | cjson | bcc-opt (clang) | pass | 0 | test: 22/22 → 22/22 | 20.9 |
 | cjson | bcc | pass | 14 | test: 22/22 → 22/22 | 10.2 |
 | cjson | clang | pass | | test: 22/22 | |
-| expat | bcc (clang) | pass | 1 | check: 2/2 → 2/2 | 5.8 |
+| expat | bcc (clang) | pass | 0 | check: 2/2 → 2/2 | 6.8 |
 | expat | bcc-native (clang) | pass | 0 | check: 2/2 → 2/2 | 6.5 |
 | expat | clang | pass | | check: 2/2 | |
 | gawk | bcc (clang) | pass | 0 | check: 1/1 → 1/1 | 10.4 |
+| gawk | bcc-native (clang) | pass | 0 | check: 1/1 → 1/1 | 11.7 |
 | gawk | clang | pass | | check: 1/1 | |
 | hello | bcc (clang) | pass | 0 | check: 6/7 (1 skip) → 6/7 (1 skip) | 9.5 |
 | hello | bcc (gcc) | pass | 0 | check: 6/7 (1 skip) → 6/7 (1 skip) | 6.3 |
@@ -202,12 +209,14 @@ needs an LLVM linker plugin the system's `ld` does not have.
 | hello | bcc | configure-fail | 464 |  |  |
 | hello | clang | pass | | check: 6/7 (1 skip) | |
 | hello | gcc | pass | | check: 6/7 (1 skip) | |
-| jansson | bcc (clang) | build-fail | 1 |  | 8.1 |
+| jansson | bcc (clang) | build-fail | 0 |  | 9.1 |
 | jansson | bcc (gcc) | build-fail | 0 |  | 9.6 |
 | jansson | bcc-native (clang) | build-fail | 0 |  | 7.8 |
 | jansson | bcc | configure-fail | 60 |  |  |
 | jansson | clang | test-fail | | check: 0/1 (1 fail) | |
 | jansson | gcc | test-fail | | check: 0/1 (1 fail) | |
+| libpng | bcc (clang) | pass | 0 | check: 32/32 → 32/32 | 6.9 |
+| libpng | bcc-native (clang) | pass | 0 | check: 32/32 → 32/32 | 6.6 |
 | libpng | clang | pass | | check: 32/32 | |
 | libyaml | bcc (clang) | pass | 0 | check: 2/2 → 2/2 | 6.5 |
 | libyaml | bcc-native (clang) | pass | 0 | check: 2/2 → 2/2 | 5.2 |
@@ -223,24 +232,30 @@ needs an LLVM linker plugin the system's `ld` does not have.
 | lz4 | bcc-opt (clang) | pass | 0 | check: exit status → exit status | 8.3 |
 | lz4 | bcc | pass | 0 | check: exit status → exit status | 5.5 |
 | lz4 | clang | pass | | check: pass | |
+| m4 | bcc (clang) | pass | 0 | check: 234/267 (33 skip) → 234/267 (33 skip) | 12.3 |
+| m4 | bcc-native (clang) | pass | 0 | check: 234/267 (33 skip) → 234/267 (33 skip) | 12.7 |
 | m4 | clang | pass | | check: 234/267 (33 skip) | |
-| oniguruma | bcc (clang) | pass | 1 | check: 21/21 → 21/21 | 5.2 |
+| oniguruma | bcc (clang) | pass | 0 | check: 21/21 → 21/21 | 7.5 |
 | oniguruma | bcc-native (clang) | pass | 0 | check: 21/21 → 21/21 | 6.4 |
 | oniguruma | clang | pass | | check: 21/21 | |
-| pcre2 | bcc (clang) | pass | 1 | check: 3/3 → 3/3 | 16.4 |
+| pcre2 | bcc (clang) | pass | 0 | check: 3/3 → 3/3 | 15.1 |
 | pcre2 | bcc-native (clang) | pass | 0 | check: 3/3 → 3/3 | 13.9 |
 | pcre2 | clang | pass | | check: 3/3 | |
+| quickjs | bcc (clang) | pass | 0 | test: exit status → exit status | 5.0 |
+| quickjs | bcc-native (clang) | pass | 0 | test: exit status → exit status | 5.2 |
 | quickjs | clang | pass | | test: pass | |
 | sed | bcc (clang) | pass | 0 | check: 211/260 (49 skip) → 211/260 (49 skip) | 9.6 |
 | sed | bcc (gcc) | pass | 2 | check: 211/260 (49 skip) → 211/260 (49 skip) | 7.7 |
 | sed | bcc-native (clang) | pass | 0 | check: 211/260 (49 skip) → 211/260 (49 skip) | 10.5 |
 | sed | clang | pass | | check: 211/260 (49 skip) | |
 | sed | gcc | pass | | check: 211/260 (49 skip) | |
-| sqlite | bcc (clang) | pass | 1 | smoke: exit status → exit status (same output) | 1.9 |
+| sqlite | bcc (clang) | pass | 0 | smoke: exit status → exit status (same output) | 2.3 |
 | sqlite | bcc-native (clang) | pass | 0 | smoke: exit status → exit status (same output) | 1.4 |
 | sqlite | clang | pass | | smoke: pass | |
+| tcc | bcc (clang) | pass | 0 | test: 141/141 → 141/141 | 6.8 |
+| tcc | bcc-native (clang) | test-fail | 0 | test: 141/141 → 139/141 (2 fail) | 6.7 |
 | tcc | clang | pass | | test: 141/141 | |
-| xz | bcc (clang) | pass | 1 | check: 19/19 → 19/19 | 14.9 |
+| xz | bcc (clang) | pass | 0 | check: 19/19 → 19/19 | 16.5 |
 | xz | bcc (gcc) | pass | 0 | check: 19/19 → 19/19 | 9.4 |
 | xz | bcc-native (clang) | pass | 0 | check: 19/19 → 19/19 | 12.5 |
 | xz | clang | pass | | check: 19/19 | |
@@ -252,7 +267,12 @@ needs an LLVM linker plugin the system's `ld` does not have.
 | zlib | clang | pass | | test: 3/3 | |
 
 Each "bcc" row is compared with the reference of its identity (the `clang`
-row, or `gcc` for `bcc (gcc)`). Before the fixes, the libtool projects'
+row, or `gcc` for `bcc (gcc)`); a ratio is the median over the project's
+translation units of bcc's CPU time over the reference's, and "exit
+status" marks a test step only its exit status judges. The rows of
+bzip2, Lua, cJSON, lz4, chibicc and hello under `bcc (clang)`, and of bcc's
+own command line, ran at `main`, which the fixes do not change for them;
+every other bcc row ran on the fixed compiler (`56c838daa`). Before the fixes, the libtool projects'
 `bcc (clang)` rows had one configure difference each
 (`lt_cv_archive_cmds_need_lc`, F2), zlib's had none in `config.h` but built
 no shared library (F1, 2 of 3 tests), and sed's had two (F3).
@@ -274,6 +294,27 @@ Configure differences that remain, all explained:
   personality claims GCC 14.2, which ships `<stdckdint.h>`, and the host
   GCC is 13.3.
 - **cJSON under bcc's own command line**: the warning flags above.
+
+### Explained test failure: tcc's `tcctest` under the native back end
+
+tcc's `make test` compiles `tests/tcctest.c` with `CC` (`-O0 -std=gnu99`) to
+make the reference output its own build must match. The native back end's
+program crashed after printing 925 of 1,057 lines, in `test_asm_call`:
+
+```c
+asm volatile ("push %%rdi; push %%rdi; mov %0, %%rdi;"
+              "call getenv@plt;" "pop %%rdi; pop %%rdi"
+              : "=a" (s) : "r" (str));
+```
+
+`%0` is the output `"=a"(s)`, which the template reads before writing; the
+test means `%1`, the input. GCC and Clang happen to put the input in `%rax`
+as well (an output without `&` may share an input's register), so `getenv`
+gets `"PATH"`; bcc's native allocator put the input in `%rcx`, which GCC's
+rules equally allow, and `getenv` read whatever `%rax` held. With `%1` in
+the template the native build's output is identical to Clang's, all 1,057
+lines. bcc's LLVM back end allocates as Clang does and passes unchanged. Not
+a bcc bug, so not counted as one; the native row keeps the failure.
 
 Reference failures, not bcc's: jansson's `check-exports` test fails with
 every compiler (binutils 2.42's `nm -D` prints symbol versions the test
@@ -408,7 +449,9 @@ alone with `/usr/bin/time`: `-E` 78 MB, `-fsyntax-only` 521 MB, `-g -O0 -c`
 end's syntax tree, semantic facts and provenance (some 130 bytes per
 preprocessed byte), and the rest is the LLVM module and its passes, built
 while the front end's arenas are still held. No other unit of the campaign
-exceeds 1 GB. Not attempted: the front end's footprint is a design matter
+exceeds 1 GB. The native back end, which builds no LLVM module, peaks at
+1.05-1.07 GB on the same unit, so the front end's share is the part both
+arms have. Not attempted: the front end's footprint is a design matter
 (arena lifetimes), not a cheap fix.
 
 ## Not attempted
