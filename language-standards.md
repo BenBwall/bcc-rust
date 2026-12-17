@@ -1665,9 +1665,14 @@ preserve them. Strict C89 does not combine digraphs; C95 adds them. Strict
 C89/C95 lex `//` as two `/` tokens, except in a system header (one found
 through a system directory, beside a system header or included from one),
 where `//` starts a comment in every mode, as GCC and Clang read their own
-headers; before `*` it stays a division there too. A header made a system
-header later, by `#pragma GCC system_header` or a line marker, keeps the
-mode's rule, since its file is lexed whole when it is opened. GNU89 accepts
+headers; before `*` it stays a division under Clang's rules and is a comment
+under GCC's (`12 //**/ +3` is 4 for Clang and 12 for GCC there). A header made a system
+header later, by `#pragma GCC system_header` or a line marker with flag 3,
+keeps the mode's rule after it, where GCC and Clang take `//` for a comment:
+its file was lexed whole when it was opened. Matching them would take
+re-lexing the rest of the file where the pragma or marker takes effect and
+moving the reading cursor onto the new entries; the limitation is pinned by
+`preprocessing::tests::language_modes::line_comments_in_system_headers_survive_c89`. GNU89 accepts
 both features and reports their origins under pedantic policy. Diagnostics are deferred with the batch
 token entries, so skipped conditional groups do not report extension spellings.
 

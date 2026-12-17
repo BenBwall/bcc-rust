@@ -55,14 +55,18 @@ impl Lexer<'_, '_, '_, '_> {
     /// system header in every mode, as GCC and Clang read their own
     /// headers in C89 (GCC's `_cpp_lex_direct` skips its C90 check in a
     /// system header; Clang takes `//` for a comment it does not report
-    /// there). Before `*` it stays a division in C89 (`a //**/ b`).
+    /// there). Before `*` Clang keeps a division in C89 (`a //**/ b`),
+    /// in a system header too; GCC's system header takes the comment
+    /// there as well, so under GCC's rules `12 //**/ +3` is 12.
     /// C99: §6.4.9p2, p. 66; PDF p. 78.
     ///
     /// [`line_comment_before`]: crate::configuration::CompilerConfiguration::line_comment_before
     pub(super) fn line_comment_before(&mut self, after: usize) -> bool {
         let next = self.peek(after);
+        let gcc = self.context.configuration.compiler_identity().rules()
+            == crate::configuration::RuleSet::Gcc;
         self.context.configuration.line_comment_before(next)
-            || (self.system_header && next != Some(b'*'))
+            || (self.system_header && (gcc || next != Some(b'*')))
     }
 
     /// Returns the offset of the line ending that ends a `//` comment.

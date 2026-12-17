@@ -341,10 +341,16 @@ fn comments_digraphs_and_trigraphs_obey_mode_boundaries() {
 
 /// A system header's `//` starts a comment in every mode, as GCC and Clang
 /// read their own headers in C89 (bcc's bundled `<tgmath.h>` and
-/// `<cpuid.h>` have such comments); before `*` it stays a division. A
-/// header found through a quoted directory keeps the mode's rule.
+/// `<cpuid.h>` have such comments). Before `*` it stays a division under
+/// Clang's rules and is a comment under GCC's (`12 //**/ +3` is 4 for Clang
+/// and 12 for GCC in a system header). A header found through a quoted
+/// directory keeps the mode's rule. Known limitation, pinned here: a file
+/// that becomes a system header only at `#pragma GCC system_header` was
+/// lexed whole when it was opened, so after the pragma it keeps the mode's
+/// rule (`language-standards.md`).
 #[test]
 fn line_comments_in_system_headers_survive_c89() {
+    use crate::configuration::CompilerIdentity;
     let temp = crate::test_support::TempDir::new("system-line-comments");
     let system = temp.path().join("system");
     let user = temp.path().join("user");
@@ -356,38 +362,53 @@ fn line_comments_in_system_headers_survive_c89() {
     )
     .unwrap();
     std::fs::write(user.join("user.h"), "user_first // user_shown\n").unwrap();
-    for standard in [CStandard::C89, CStandard::C99] {
-        for gnu in [false, true] {
-            let config = mode(standard).with_gnu_extensions(gnu);
-            let tu = crate::util::bump::Bump::new();
-            let pp = crate::util::bump::Bump::new();
-            let mut context = Context::with_configuration(&tu, config);
-            let mut preprocessor = Preprocessor::new_with_arena_source(
-                &pp,
-                &mut context,
-                &temp.path().join("main.c"),
-                "#include <sys.h>\n#include \"user.h\"\n",
-                HeaderSearch {
-                    quote: &[user.as_path()],
-                    system: &[system.as_path()],
-                    ..HeaderSearch::default()
-                },
-            );
-            let tokens = preprocessor.preprocess_all(&mut context);
-            let errors = context.take_pending_errors();
-            assert!(errors.is_empty(), "{standard:?} {gnu}: {errors:?}");
-            let text = tokens
-                .iter()
-                .map(|token| context.string_cache.at(token.contents))
-                .collect::<Vec<_>>()
-                .join(" ");
-            let strict = !config.accepts(Feature::LineComments);
-            let expected = if strict {
-                "sys_first sys_div / sys_operand user_first / / user_shown"
-            } else {
-                "sys_first sys_div user_first"
-            };
-            assert_eq!(text, expected, "{standard:?} {gnu}");
+    std::fs::write(
+        user.join("late.h"),
+        "#pragma GCC system_header\nlate_first // late_shown\n",
+    )
+    .unwrap();
+    for identity in [CompilerIdentity::Clang, CompilerIdentity::Gcc] {
+        for standard in [CStandard::C89, CStandard::C99] {
+            for gnu in [false, true] {
+                let config = mode(standard)
+                    .with_compiler_identity(identity)
+                    .with_gnu_extensions(gnu);
+                let tu = crate::util::bump::Bump::new();
+                let pp = crate::util::bump::Bump::new();
+                let mut context = Context::with_configuration(&tu, config);
+                let mut preprocessor = Preprocessor::new_with_arena_source(
+                    &pp,
+                    &mut context,
+                    &temp.path().join("main.c"),
+                    "#include <sys.h>\n#include \"user.h\"\n#include \"late.h\"\n",
+                    HeaderSearch {
+                        quote: &[user.as_path()],
+                        system: &[system.as_path()],
+                        ..HeaderSearch::default()
+                    },
+                );
+                let tokens = preprocessor.preprocess_all(&mut context);
+                let errors = context.take_pending_errors();
+                assert!(
+                    errors.is_empty(),
+                    "{identity:?} {standard:?} {gnu}: {errors:?}"
+                );
+                let text = tokens
+                    .iter()
+                    .map(|token| context.string_cache.at(token.contents))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let strict = !config.accepts(Feature::LineComments);
+                let expected = match (strict, identity) {
+                    | (false, _) => "sys_first sys_div user_first late_first",
+                    | (true, CompilerIdentity::Gcc) =>
+                        "sys_first sys_div user_first / / user_shown late_first / / late_shown",
+                    | (true, _) =>
+                        "sys_first sys_div / sys_operand user_first / / user_shown late_first / / \
+                         late_shown",
+                };
+                assert_eq!(text, expected, "{identity:?} {standard:?} {gnu}");
+            }
         }
     }
 }
