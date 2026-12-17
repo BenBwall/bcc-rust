@@ -1,0 +1,9 @@
+error: a nested function defined in a parameter declaration is not supported: `h`
+ --> sema-nested-function-in-parameter-gcc.c:6:26
+  |
+6 |   void fun(int a[({ void h(void) {} 10; })]) {}
+  |                          ^^^^^^^ nested definition in a parameter declaration
+  |
+  = note: GCC Nested Functions: GCC accepts a definition in a statement expression of a parameter's declaration; bcc refuses it
+
+1 error generated.

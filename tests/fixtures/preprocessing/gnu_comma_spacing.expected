@@ -1,0 +1,11 @@
+f(a ,) f(a , 1) f(a , 1, 2)
+f(a) f(a,) f(a, 1)
+f(a ,) f(a , 1)
+f(a ) f(a ) f(a , 1)
+[ x] [ ,1 x] <p y> <p , q y>
+(1) [1] {1} 1"s" 1 2 1
+(start) [start ,1] start
+1 [1] (1) 1"s" 1 2
+1 tail [1 tail]
+1 [1] 1 f(a)
+"f(a ,)" "[1]" "12" "f(a)" "(start)" "1" "[1]" "[ x]" "<p y>" "f(a )" "1 tail" "f(a)"

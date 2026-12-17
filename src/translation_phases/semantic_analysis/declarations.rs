@@ -529,7 +529,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 | _ => Err(SemanticErrorKind::BitIntWidthTooLarge),
             }
         } else {
-            let pattern = value.value.cast_unsigned() & (u128::MAX >> (128 - value.bits));
+            // The width's own type may be wider than 128 bits
+            // (`_BitInt((_BitInt(1000))1)`), whose value fits in 128 then.
+            let mask = u128::MAX
+                .checked_shr(128_u32.saturating_sub(value.bits))
+                .unwrap_or(0);
+            let pattern = value.value.cast_unsigned() & mask;
             #[expect(
                 clippy::cast_possible_truncation,
                 reason = "Clang reads the low 64 bits of a wider width."
@@ -571,7 +576,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         parameter: bool,
         fold_bounds: bool,
     ) {
-        let base = self.take_type();
+        let mut base = self.take_type();
         match *direct {
             | DirectDeclarator::Parenthesized(p) =>
                 self.work
@@ -587,7 +592,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 } else if !parameter && is_pointer {
                     self.error(SemanticErrorKind::InvalidStarBound, source, None, None);
                 }
+                // As for a function's result below, an element that is a
+                // function whose result already failed reports nothing more.
                 if matches!(
+                    self.types.nodes[base.index],
+                    TypeKind::Function { result, .. } if self.types.unanalyzed(result)
+                ) {
+                    base = self.types.unknown();
+                } else if matches!(
                     self.types.nodes[base.index],
                     TypeKind::Scalar(Scalar::Void) | TypeKind::Function { .. }
                 ) || matches!(self.types.nodes[base.index],TypeKind::Tag(id) if !self.types.tags[id].complete.get() && !self.types.tags[id].tainted.get())
@@ -597,6 +609,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     )
                 {
                     self.error(SemanticErrorKind::InvalidDerivedType, source, None, None);
+                    if matches!(self.types.nodes[base.index], TypeKind::Function { .. }) {
+                        base = self.types.unknown();
+                    }
                 }
                 // §6.7.2.1p2 forbids such elements; GCC accepts them.
                 if let TypeKind::Tag(id) = self.types.nodes[base.index]
@@ -655,12 +670,19 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 parameter_list,
                 is_variadic,
             } => {
-                if matches!(
-                    self.types.nodes[base.index],
-                    TypeKind::Array(..) | TypeKind::Function { .. }
-                ) {
-                    self.error(SemanticErrorKind::InvalidDerivedType, source, None, None);
-                }
+                // A function whose result already failed this check
+                // (`int f(void)(void)(void)`, its result unknown) reports
+                // nothing more: one error per declarator, as Clang gives,
+                // rather than one per level of a deep nest.
+                let base = match self.types.nodes[base.index] {
+                    | TypeKind::Function { result, .. } if self.types.unanalyzed(result) => result,
+                    | TypeKind::Array(..) if self.types.unanalyzed(base) => self.types.unknown(),
+                    | TypeKind::Array(..) | TypeKind::Function { .. } => {
+                        self.error(SemanticErrorKind::InvalidDerivedType, source, None, None);
+                        self.types.unknown()
+                    },
+                    | _ => base,
+                };
                 // Clang refuses a storage-only `__fp16` result.
                 if self.storage_half(base) {
                     self.error(SemanticErrorKind::Fp16Return, source, None, None);

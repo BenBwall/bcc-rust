@@ -1,0 +1,19 @@
+error: stray byte <80> in source
+ --> sema-deprecated-invalid-byte-gcc.c:5:26
+  |
+5 | int f(void) { int a = 1; <80> return sys_old + a; }
+  |                          ^^^^ this byte begins no UTF-8 character
+  |
+  = note: C99 §6.4: no C token is spelled with this byte
+
+warning: 'sys_old' is deprecated [-Wdeprecated-declarations]
+ --> sema-deprecated-invalid-byte-gcc.c:5:1
+  |
+4 | __attribute__((deprecated)) int sys_old;
+  |                                 ------- declared here
+5 | int f(void) { int a = 1; <80> return sys_old + a; }
+  | ^^^ deprecated declaration used here
+  |
+  = note: C23 §6.7.13.5p6: an implementation should diagnose the use of a deprecated name
+
+1 error and 1 warning generated.

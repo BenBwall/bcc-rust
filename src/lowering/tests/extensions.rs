@@ -1148,3 +1148,23 @@ fn floating_absolute_values_fold_converted_arguments() {
         );
     }
 }
+
+/// A nested function is emitted with the body around it, called or not, as
+/// in GCC; what it references must be reached with that body. A static
+/// function only an uncalled nested function names was omitted, and
+/// lowering the nested body stopped with an internal error (GCC's
+/// `debug/debug-4.c`). GNU extension: GCC manual, "Nested Functions".
+#[test]
+fn uncalled_nested_functions_reach_what_they_name() {
+    let gcc = crate::configuration::CompilerConfiguration::default()
+        .with_gnu_extensions(true)
+        .with_compiler_identity(crate::configuration::CompilerIdentity::Gcc);
+    let ir = lower_with(
+        "static int bar(int x) { return x; }
+void foo(void) { int e = 1; { int baz(void) { return bar(e); } } }",
+        gcc,
+    )
+    .unwrap_or_else(|errors| panic!("{errors:?}"));
+    assert!(ir.contains("function @bar("), "{ir}");
+    assert!(ir.contains("function @baz."), "{ir}");
+}

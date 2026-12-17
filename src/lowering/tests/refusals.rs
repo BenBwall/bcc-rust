@@ -389,3 +389,39 @@ fn builtin_aliases_call_the_internal_function_of_their_spelling() {
     assert!(text.contains("function @strlen(ptr"), "{text}");
     assert!(text.contains("external"), "{text}");
 }
+
+/// A conversion between a `_BitInt` wider than 128 bits and a decimal
+/// floating type, which GCC computes with libgcc's routines, is refused by
+/// name, either way (GCC's `bitint-10.c`), rather than stopping lowering as
+/// a missing fact.
+#[test]
+fn wide_bit_int_decimal_conversions_are_refused_by_name() {
+    let gcc = crate::configuration::CompilerConfiguration::default()
+        .with_gnu_extensions(true)
+        .with_compiler_identity(crate::configuration::CompilerIdentity::Gcc);
+    for source in [
+        "void f(_BitInt(129) *x, _Decimal64 *y) { x[0] = y[0]; }",
+        "void f(unsigned _BitInt(300) *x, _Decimal128 *y) { y[0] = x[0]; }",
+    ] {
+        let errors = lower_with(source, gcc).expect_err("the conversion is unsupported");
+        assert_eq!(
+            errors,
+            [
+                "not yet supported by lowering: a conversion between a _BitInt wider than 128 \
+                 bits and a decimal floating type"
+            ],
+            "{source}"
+        );
+    }
+}
+
+/// A GNU vector of 8 GiB is aligned to its size, past the 2^31 bytes the
+/// IR's alignment holds: refused by name rather than as a missing fact.
+#[test]
+fn vectors_aligned_past_the_ir_are_refused_by_name() {
+    let message = refusal("typedef __attribute__((vector_size(1LL << 33))) int v;\nv g;");
+    assert_eq!(
+        message,
+        "not yet supported by lowering: an object aligned to more than 2^31 bytes"
+    );
+}

@@ -1,0 +1,17 @@
+error: invalid vector attribute
+ --> sema-vector-size-too-large.c:3:9
+  |
+3 | typedef __attribute__((vector_size(1LL << 40))) int huge;
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ invalid vector size or element type
+  |
+  = note: GCC Vector Extensions: vector_size requires an integer or real floating element and a positive multiple of its size
+
+error: invalid vector attribute
+ --> sema-vector-size-too-large.c:4:9
+  |
+4 | typedef __attribute__((vector_size(1LL << 34))) char lanes;
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ invalid vector size or element type
+  |
+  = note: GCC Vector Extensions: vector_size requires an integer or real floating element and a positive multiple of its size
+
+2 errors generated.

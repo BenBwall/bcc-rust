@@ -65,11 +65,39 @@ use crate::{
 };
 
 impl<'tu> Analyzer<'_, 'tu, '_> {
+    /// Refuses a GNU nested definition inside a parameter declaration of a
+    /// definition, as in `void f (int a[({ void g (void) {} 1; })]) {}`,
+    /// whose body would be analyzed before the enclosing function's though
+    /// numbered after it; returns whether it did. GCC accepts one; Clang's
+    /// parser rejects every nested definition, so under its rules the error
+    /// is already reported. GNU extension: GCC manual, "Nested Functions".
+    /// <https://gcc.gnu.org/onlinedocs/gcc/Nested-Functions.html>
+    pub(super) fn refuse_definition_in_signature(
+        &mut self,
+        f: &'tu FunctionDefinition<'tu>,
+    ) -> bool {
+        if self.functions.open_signatures == 0 {
+            return false;
+        }
+        if self.context.configuration.compiler_identity().rules()
+            != crate::configuration::RuleSet::Clang
+        {
+            self.error(
+                SemanticErrorKind::NestedFunctionInParameter,
+                f.declarator.source_vectors,
+                f.declarator.identifier().map(|name| name.name),
+                None,
+            );
+        }
+        true
+    }
+
     pub(super) fn prepare_function(&mut self, f: &'tu FunctionDefinition<'tu>) {
         self.work.push(Work::RestoreReferenceFunction(
             self.functions.reference_function,
         ));
         self.functions.reference_function = Some(std::ptr::from_ref(f).addr());
+        self.functions.open_signatures += 1;
         // Definition parameter expressions execute on entry. Index them while
         // resolving the signature, using the same root as the later body.
         let previous = self.control.current;
@@ -95,6 +123,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// GNU extension: GCC manual, "Nested Functions".
     /// <https://gcc.gnu.org/onlinedocs/gcc/Nested-Functions.html>
     pub(super) fn function_body(&mut self, f: &'tu FunctionDefinition<'tu>, declared_type: TypeId) {
+        self.functions.open_signatures -= 1;
         let nested = self.scopes[self.scope].kind != ScopeKind::File;
         let name = f.declarator.identifier();
         let prior = self.bindings.len();
@@ -3626,6 +3655,9 @@ pub(super) struct State<'tu, 's> {
     pub(super) initializer_value: Option<usize>,
     pub(super) current: Option<FunctionContext<'tu>>,
     next_function: usize,
+    /// Definitions whose signature is being analyzed, before their bodies
+    /// begin: a definition met then is inside a parameter declaration.
+    pub(super) open_signatures: usize,
     old_names: ArenaMap<'s, (usize, StringCacheId), SourceVectors>,
     pub(super) old_types: ArenaMap<'s, (usize, StringCacheId), TypeId>,
     entities: ArenaMap<'s, StringCacheId, Entity>,
@@ -3712,6 +3744,7 @@ impl<'s> State<'_, 's> {
             initializer_value: None,
             current: None,
             next_function: 0,
+            open_signatures: 0,
             old_names: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             old_types: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             entities: ArenaMap::with_hasher_in(FxBuildHasher, scratch),

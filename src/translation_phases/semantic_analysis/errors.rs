@@ -264,6 +264,9 @@ pub(crate) enum SemanticErrorKind {
     /// GNU extension: GCC manual, "Nested Functions".
     /// <https://gcc.gnu.org/onlinedocs/gcc/Nested-Functions.html>
     NestedFunctionStorage,
+    /// GNU: a nested definition inside a parameter declaration of a
+    /// definition, which GCC accepts and bcc does not analyze.
+    NestedFunctionInParameter,
     /// GCC: a local register variable's label names no register.
     /// GNU extension: GCC manual, "Local Register Variables".
     InvalidRegisterName,
@@ -1644,6 +1647,7 @@ impl SemanticErrorKind {
             | Self::InvalidFunctionDefinition => "not a function declarator",
             | Self::FunctionDefinitionStorage => "storage class is not allowed on a definition",
             | Self::NestedFunctionStorage => "storage class is not allowed on a nested definition",
+            | Self::NestedFunctionInParameter => "nested definition in a parameter declaration",
             | Self::InvalidRegisterName | Self::UnknownRegisterName => "not a register name",
             | Self::InaccessibleRegister => "not accessible on this target",
             | Self::RegisterNotGeneral => "not a register a variable can live in",
@@ -2545,6 +2549,11 @@ impl SemanticErrorKind {
             | Self::GlobalRegisterSize => (
                 "size of register does not match variable size",
                 "Clang: a global register variable has the size of its register",
+            ),
+            | Self::NestedFunctionInParameter => (
+                "a nested function defined in a parameter declaration is not supported",
+                "GCC Nested Functions: GCC accepts a definition in a statement expression of a \
+                 parameter's declaration; bcc refuses it",
             ),
             | Self::NestedFunctionStorage => (
                 "invalid storage class in nested function definition",

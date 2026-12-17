@@ -606,6 +606,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                             && n % l.size == 0
                             && i64::try_from(n).is_ok()
                             && (!gcc || (n / l.size).is_power_of_two())
+                            // Clang's "vector size too large" past `u32`
+                            // lanes, GCC's "number of vector components
+                            // exceeds 2147483646".
+                            && n / l.size <= if gcc { 2_147_483_646 } else { u64::from(u32::MAX) }
                     })
                 })
             {

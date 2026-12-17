@@ -274,3 +274,45 @@ fn quoted_strings_use_c_escapes() {
     assert_eq!(count_of(1, "error").to_string(), "1 error");
     assert_eq!(count_of(2, "error").to_string(), "2 errors");
 }
+
+/// A line longer than 4096 bytes is not quoted, as Clang quotes none
+/// (`MaxLineLengthToPrint`): every diagnostic on such a line printed all of
+/// it again, so a few thousand of them on one generated line wrote hundreds
+/// of megabytes. A diagnostic with nothing left to quote prints its place
+/// alone, without the snippet's empty gutter lines. A shorter line keeps
+/// its snippet.
+#[test]
+fn lines_too_long_to_print_are_not_quoted() {
+    for (length, quoted) in [(4000, true), (5000, false)] {
+        let text = format!(
+            "int x = {};\nint y \"abc\";\n",
+            "1+".repeat(length / 2) + "1"
+        );
+        with_context(&text, |context, file| {
+            let long = span(context, file, &text, "int x");
+            let short = span(context, file, &text, "\"abc\"");
+            let arena = Bump::new();
+            let mut renderer = Renderer::new(ColorChoice::Plain);
+            let diagnostic = Explanation::new(&arena, "on the long line")
+                .label("here")
+                .at(ErrorSeverity::Error, long);
+            let actual = renderer.render_text(&diagnostic, context).to_owned();
+            assert!(actual.contains(" --> example.c:1:1\n"), "{actual}");
+            assert_eq!(actual.contains("1+1+1"), quoted, "{length}: {actual}");
+            assert!(actual.len() < 9000, "{length}: {}", actual.len());
+            if !quoted {
+                assert!(
+                    !actual.lines().any(|line| line.trim() == "|"),
+                    "{length}: {actual}"
+                );
+            }
+            let diagnostic = Explanation::new(&arena, "on the short line")
+                .label("here")
+                .at(ErrorSeverity::Error, short)
+                .secondary(long, "the long line");
+            let actual = renderer.render_text(&diagnostic, context).to_owned();
+            assert!(actual.contains("2 | int y \"abc\";"), "{actual}");
+            assert_eq!(actual.contains("1+1+1"), quoted, "{length}: {actual}");
+        });
+    }
+}

@@ -644,11 +644,21 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
                 ),
                 token,
             );
+            // An element that already reported the token it stopped at, as
+            // `{ 1 2 3 }` reports a missing operator before `2`, is followed
+            // by a run its error explains: skip the run to this list's next
+            // `,` or `}` as one element, so that each of its tokens does not
+            // report the same mistake again.
+            let element_recovered = list
+                .elements
+                .last()
+                .is_some_and(|element| element.initializer.recovered);
             return match boundary {
                 | ListBoundary::MissingClose => ListStep::Finish,
                 // The `,` is missing before a malformed element; skip it as
                 // one element so it is not diagnosed again.
                 | ListBoundary::MalformedElement => ListStep::SkipMalformedElement,
+                | ListBoundary::None if element_recovered => ListStep::SkipMalformedElement,
                 | ListBoundary::None => ListStep::ElementOrClose,
             };
         }
