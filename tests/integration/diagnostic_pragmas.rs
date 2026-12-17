@@ -12,6 +12,7 @@
 )]
 mod tests {
     use std::{
+        fmt::Write as _,
         fs,
         path::PathBuf,
         process::{
@@ -331,13 +332,12 @@ int d[0];
     /// (`class:group`, joined by `,`) placed around the body as `layout`
     /// says, then one more C23 extension after any `pop`.
     fn matrix_source(body: &str, layout: &str, pragmas: &str) -> String {
-        let pragmas: String = pragmas
-            .split(',')
-            .map(|item| {
-                let (class, group) = item.split_once(':').unwrap();
-                format!("#pragma clang diagnostic {class} \"-W{group}\"\n")
-            })
-            .collect();
+        let mut lines = String::new();
+        for item in pragmas.split(',') {
+            let (class, group) = item.split_once(':').unwrap();
+            writeln!(lines, "#pragma clang diagnostic {class} \"-W{group}\"").unwrap();
+        }
+        let pragmas = lines;
         let push = "#pragma clang diagnostic push\n";
         let pop = "#pragma clang diagnostic pop\n";
         let (head, tail) = match layout {

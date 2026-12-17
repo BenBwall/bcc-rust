@@ -16438,7 +16438,8 @@ warn.c:34: warning: cast between pointer and integer of different size
     /// in `CFLAGS`: Autoconf's `AC_PROG_CPP` runs `$CC $CFLAGS -E`, and under
     /// `-Xbcc --backend=native` it used to fall back to `/lib/cpp`. Each run
     /// prints what it prints without the option, but for the `__OPTIMIZE__`
-    /// that `--opt=bcc` defines.
+    /// that `--opt=bcc` defines in place of `__NO_INLINE__` and the
+    /// `__GCC_HAVE_DWARF2_CFI_ASM` a direct native object leaves out.
     #[test]
     fn code_generator_options_leave_runs_without_code_alone() {
         let directory = Directory::new();
@@ -16473,15 +16474,26 @@ warn.c:34: warning: cast between pointer and integer of different size
                     };
                     let output = directory.bcc(mode, &[&options[..], run].concat());
                     succeeds(&output);
-                    // `--opt=bcc` defines `__OPTIMIZE__`, its documented
-                    // effect.
-                    if selector != ["--opt=bcc"] || !run.contains(&"-dM") {
-                        assert_eq!(
-                            stdout(&output),
-                            stdout(&plain),
-                            "{mode} {options:?} {run:?}"
-                        );
-                    }
+                    // Three macros are these options' documented effects:
+                    // `--opt=bcc` defines `__OPTIMIZE__` in place of
+                    // `__NO_INLINE__`, and a direct native
+                    // object, which encodes no inline assembly, leaves
+                    // `__GCC_HAVE_DWARF2_CFI_ASM` undefined.
+                    let without_effects = |text: String| {
+                        text.lines()
+                            .filter(|line| {
+                                !line.starts_with("#define __OPTIMIZE__ ")
+                                    && !line.starts_with("#define __NO_INLINE__ ")
+                                    && !line.starts_with("#define __GCC_HAVE_DWARF2_CFI_ASM ")
+                            })
+                            .map(str::to_owned)
+                            .collect::<Vec<_>>()
+                    };
+                    assert_eq!(
+                        without_effects(stdout(&output)),
+                        without_effects(stdout(&plain)),
+                        "{mode} {options:?} {run:?}"
+                    );
                 }
             }
         }
