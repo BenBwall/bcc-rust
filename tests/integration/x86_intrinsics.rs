@@ -1063,7 +1063,9 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(_xgetbv(0)), long long), 
 
     /// The interpreter converts exactly but does not model the flags, so a
     /// program that reads them after an F16C conversion stops, naming the
-    /// instruction.
+    /// instruction. Freestanding, with C's `fetestexcept` declared rather
+    /// than taken from a C library's `<fenv.h>` (0x3d is x86's
+    /// `FE_ALL_EXCEPT`), so it needs no hosted headers.
     #[test]
     fn interpreter_names_f16c_conversions_whose_flags_it_refuses() {
         for (conversion, instruction) in [
@@ -1074,14 +1076,20 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(_xgetbv(0)), long long), 
             std::fs::write(
                 &source,
                 format!(
-                    "#include <fenv.h>\n#include <immintrin.h>\n__attribute__((target(\"f16c\"))) \
-                     int main(void) {{\n\x20 volatile float x = 1.0001f;\n\x20 \
-                     feclearexcept(FE_ALL_EXCEPT);\n\x20 volatile float r = {conversion};\n\x20 \
-                     return fetestexcept(FE_ALL_EXCEPT) != 0;\n}}\n"
+                    "#include <immintrin.h>\nint feclearexcept(int);\nint \
+                     fetestexcept(int);\n__attribute__((target(\"f16c\"))) int main(void) \
+                     {{\n\x20 volatile float x = 1.0001f;\n\x20 feclearexcept(0x3d);\n\x20 \
+                     volatile float r = {conversion};\n\x20 return fetestexcept(0x3d) != 0;\n}}\n"
                 ),
             )
             .unwrap();
-            let output = bcc(&["--interpret", "-w", source.to_str().unwrap()]);
+            let output = bcc(&[
+                "--target=x86_64-unknown-linux-gnu",
+                "-ffreestanding",
+                "--interpret",
+                "-w",
+                source.to_str().unwrap(),
+            ]);
             let stderr = text(&output.stderr);
             assert!(
                 stderr.contains(&format!(
@@ -1109,6 +1117,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(_xgetbv(0)), long long), 
             std::fs::write(&source, format!("{pragma}{body}")).unwrap();
             let output = bcc(&[
                 "--target=x86_64-unknown-linux-gnu",
+                "-ffreestanding",
                 "--emit=llvm",
                 source.to_str().unwrap(),
             ]);
