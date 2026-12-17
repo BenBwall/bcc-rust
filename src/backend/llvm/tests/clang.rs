@@ -355,6 +355,8 @@ fn command_lines_follow_the_options() {
             .join(" ")
     };
     let target = "--target=x86_64-unknown-linux-gnu";
+    // LLD keeps GNU ld's leniency towards version scripts, but not for `-c`.
+    const GNU_LD: &str = "-Wl,--undefined-version";
     for level in [
         OptLevel::O0,
         OptLevel::O1,
@@ -365,16 +367,16 @@ fn command_lines_follow_the_options() {
     ] {
         assert_eq!(
             arguments(Some(level), true, OutputKind::Executable),
-            format!("{target} {} -fuse-ld=lld in.o -o out -lm", level.flag())
+            format!("{target} {} -fuse-ld=lld {GNU_LD} in.o -o out -lm", level.flag())
         );
     }
     assert_eq!(
         arguments(None, false, OutputKind::SharedLibrary),
-        format!("{target} -fuse-ld=lld -shared in.o -o out -lm")
+        format!("{target} -fuse-ld=lld {GNU_LD} -shared in.o -o out -lm")
     );
     assert_eq!(
         arguments(None, false, OutputKind::PositionDependentExecutable),
-        format!("{target} -fuse-ld=lld -no-pie in.o -o out -lm")
+        format!("{target} -fuse-ld=lld {GNU_LD} -no-pie in.o -o out -lm")
     );
     assert_eq!(
         arguments(None, false, OutputKind::Object),
@@ -399,7 +401,7 @@ fn command_lines_follow_the_options() {
         .collect();
     assert_eq!(
         split.join(" "),
-        format!("{target} -fuse-ld=lld -fsplit-stack in.o -o out -lm")
+        format!("{target} -fuse-ld=lld {GNU_LD} -fsplit-stack in.o -o out -lm")
     );
 }
 

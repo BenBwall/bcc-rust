@@ -170,6 +170,19 @@ const FAST_MATH_RUNTIME: &str = "-ffast-math";
 /// GNU nested functions' trampolines run on, as GCC's objects get one.
 pub(crate) const EXECUTABLE_STACK: &str = "-Wl,-z,execstack";
 
+/// The linker options that keep a GNU ld default LLD changed, for an ELF
+/// link by LLD. bcc links with LLD where GCC and the pinned Clang run the
+/// system's GNU ld, and since LLD 16 a version script naming a symbol the
+/// link does not define is an error (`--no-undefined-version`), which GNU
+/// ld ignores: zlib's configure links a one-function library against its
+/// whole `zlib.map` to learn whether shared libraries work. These come
+/// before the command line's own linker options, so its
+/// `-Wl,--no-undefined-version` still wins.
+fn gnu_ld_defaults(target: Target, kind: OutputKind) -> Option<&'static str> {
+    (matches!(target, Target::LinuxGnu | Target::LinuxMusl) && kind != OutputKind::Object)
+        .then_some("-Wl,--undefined-version")
+}
+
 /// How the toolchain prints each command it runs to stderr first, for the
 /// driver's `-v`: [`CommandStyle`] as a number, or 0 for not at all.
 static PRINT_COMMANDS: AtomicU8 = AtomicU8::new(0);
@@ -588,6 +601,7 @@ impl Toolchain {
         if kind != OutputKind::Object {
             _ = command.arg("-fuse-ld=lld");
         }
+        _ = command.args(gnu_ld_defaults(target, kind));
         _ = command.args(kind.link_flag());
         _ = command
             .arg(operand(assembly).as_os_str())
@@ -627,6 +641,7 @@ impl Toolchain {
         }
         _ = command
             .arg("-fuse-ld=lld")
+            .args(gnu_ld_defaults(options.target, options.kind))
             .args(options.code.hardening.link_flags())
             .args(options.kind.link_flag())
             .args(inputs)
@@ -752,6 +767,7 @@ impl Toolchain {
         }
         _ = command
             .arg("-fuse-ld=lld")
+            .args(gnu_ld_defaults(options.target, options.kind))
             .args(options.code.hardening.link_flags())
             .args(options.kind.link_flag())
             .arg(operand(object).as_os_str())
