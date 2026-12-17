@@ -61,16 +61,6 @@ impl CompilerConfiguration {
         }
     }
 
-    /// Whether `other`, such as the configuration the diagnostic pragmas
-    /// leave at some place, gives an extension diagnostic of `class` the
-    /// mapping this one gives it, `-Wno-error=` included: a pragma naming a
-    /// group that holds the class sets its mapping as the option of that
-    /// name does.
-    pub(crate) fn maps_extension_as(self, other: Self, class: ExtensionClass) -> bool {
-        self.extension_mappings.classes[class as usize]
-            == other.extension_mappings.classes[class as usize]
-    }
-
     /// GCC's severity for one of its pedantic warnings (a `pedwarn`), filed
     /// as `filing` says under `group`, where `enabled` says whether the
     /// extension policy enables it: `-w` silences it before anything else

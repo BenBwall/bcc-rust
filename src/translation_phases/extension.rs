@@ -242,6 +242,21 @@ impl<'tu> Context<'tu> {
         if self.configuration.suppress_warnings() && !matches!(baseline, DiagnosticPolicy::Error) {
             return None;
         }
+        // A Clang pragma naming the diagnostic's own group, or a later
+        // `-Weverything`, gave it its final severity.
+        if let Some((class, _)) = self.extension_group_setting_at(reach.group, source) {
+            let severity = match class {
+                | PragmaClass::Ignored => return None,
+                | PragmaClass::Warning => ErrorSeverity::Warning,
+                | PragmaClass::Error => ErrorSeverity::Error,
+            };
+            return (!self.withholds(
+                severity,
+                !matches!(baseline, DiagnosticPolicy::Error),
+                source,
+            ))
+            .then_some(severity);
+        }
         let option = reach.option;
         // GCC makes no `-Wpedantic` report where an `__extension__` that
         // held the pragmas setting its `pedantic` flag has ended and
@@ -281,17 +296,14 @@ impl<'tu> Context<'tu> {
 
     /// What the pragmas in force at `source` make of an extension diagnostic
     /// one of them reaches ([`Self::command_line_classifies`]), where no
-    /// `-Weverything` pragma set its class. Under Clang's rules a pragma
-    /// naming the group that holds it, such as `-Wc23-extensions`, maps it
-    /// as the option of that name on the command line does
-    /// (`DiagnosticsEngine::setSeverityForGroup` in Clang 23's
-    /// `Diagnostic.cpp`), and one Clang warns of by default that no pragma
-    /// mapped keeps the command line's classification, which a pragma naming
-    /// `-Wpedantic` or another group does not change. Otherwise the
-    /// extension policy in force there decides
-    /// ([`Self::extension_policy_at`]). gnulib's `static_assert` check
-    /// relies on the first: it makes `-Wc2x-extensions` an error to learn
-    /// whether a one-argument `static_assert` is native.
+    /// pragma naming its own group ([`Self::extension_group_setting_at`]) or
+    /// `-Weverything` set its class. Under Clang's rules one Clang warns of
+    /// by default keeps the command line's classification, which a pragma
+    /// naming `-Wpedantic` or another group does not change, and so does any
+    /// other while no `-Wpedantic` pragma is in force: a pragma naming
+    /// `-Wc23-extensions` leaves `-Werror=c11-extensions` its C11
+    /// diagnostics. Otherwise the extension policy in force there decides
+    /// ([`Self::extension_policy_at`]).
     /// C99: §5.1.1.3 paragraph 1, p. 11; PDF p. 23.
     fn pragma_extension_severity(
         &self,
@@ -299,16 +311,22 @@ impl<'tu> Context<'tu> {
         reach: ExtensionReach,
         source: SourceVectors,
     ) -> Option<ErrorSeverity> {
-        if self.configuration.compiler_identity().rules() == RuleSet::Clang {
-            let here = self.configuration_at(source);
-            if !self.configuration.maps_extension_as(here, reach.clang) {
-                return here.clang_extension_severity(reach.clang);
-            }
-            if reach.option == ExtensionOption::Everything {
-                return self.configuration.clang_extension_severity(reach.clang);
-            }
+        if self.clang_command_line_decides(reach, source) {
+            return self.configuration.clang_extension_severity(reach.clang);
         }
         policy_severity(self.extension_policy_at(reach.option, source), baseline)
+    }
+
+    /// Whether, under Clang's rules, the command line's classification
+    /// decides an extension diagnostic a pragma reaches
+    /// ([`Self::pragma_extension_severity`]), so that the severity it gives
+    /// is final: `-Wno-error=` has had its say.
+    fn clang_command_line_decides(&self, reach: ExtensionReach, source: SourceVectors) -> bool {
+        self.configuration.compiler_identity().rules() == RuleSet::Clang
+            && self
+                .everything_class_outside_pedantic(reach.option, source)
+                .is_none()
+            && (reach.option == ExtensionOption::Everything || !self.pedantic_pragma_at(source))
     }
 
     /// What the command line's warning options alone make of an extension
@@ -445,7 +463,11 @@ impl<'tu> Context<'tu> {
         severity: ErrorSeverity,
         reach: ExtensionReach,
     ) {
-        if self.severity_is_settled(reach, source) {
+        if let Some((_, fatal)) = self.extension_group_setting_at(reach.group, source) {
+            self.push_mapped_extension(error, severity, fatal);
+        } else if self.severity_is_settled(reach, source)
+            || self.clang_command_line_decides(reach, source)
+        {
             self.push_final_extension(error, severity);
         } else {
             self.classified_extension(source, error, reach.option);

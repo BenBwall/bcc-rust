@@ -65,22 +65,42 @@ class ManifestTests(unittest.TestCase):
 
 
 class ParserTests(unittest.TestCase):
-    def test_automake_summaries_are_summed_and_xpass_fails(self):
+    def test_automake_summaries_are_summed_skips_apart_and_xpass_fails(self):
         text = ("# TOTAL: 3\n# PASS:  2\n# SKIP:  1\n# XFAIL: 0\n# FAIL:  0\n# XPASS: 0\n# ERROR: 0\n"
                 "# TOTAL: 2\n# PASS:  0\n# SKIP:  0\n# XFAIL: 1\n# FAIL:  0\n# XPASS: 1\n# ERROR: 0\n")
         counts = rwb.count_tests("automake", text, Path("."))
-        self.assertEqual(counts, {"total": 5, "pass": 2, "skip": 1, "xfail": 1, "fail": 1, "error": 0})
+        self.assertEqual(counts, {"total": 4, "pass": 2, "skip": 1, "xfail": 1, "fail": 1, "error": 0})
+
+    def test_a_missing_summary_is_none_not_zero_tests(self):
+        self.assertIsNone(rwb.count_tests("automake", "make: Nothing to be done\n", Path(".")))
+        self.assertIsNone(rwb.count_tests("ctest", "no summary", Path(".")))
 
     def test_ctest_summary(self):
         counts = rwb.count_tests("ctest", "95% tests passed, 1 tests failed out of 20\n", Path("."))
         self.assertEqual(counts, {"total": 20, "pass": 19, "fail": 1})
-        self.assertEqual(rwb.count_tests("ctest", "no summary", Path("."))["error"], 1)
 
-    def test_regex_summary_reports_missing_expected_passes(self):
+    def test_regex_summary_reports_tests_not_run(self):
         summary = {"kind": "regex", "pass": r"^ok", "fail": r"^bad", "expect": 3}
         self.assertEqual(rwb.count_tests(summary, "ok\nok\nbad\n", Path(".")),
                          {"total": 3, "pass": 2, "fail": 1})
-        self.assertEqual(rwb.count_tests(summary, "ok\n", Path("."))["error"], 2)
+        self.assertEqual(rwb.count_tests(summary, "ok\n", Path("."))["not_run"], 2)
+
+    def test_a_nested_make_failure_and_a_crash_count_once(self):
+        # tcc's `make -k test` when the reference program crashes: the
+        # recipe fails once, and two enclosing makes report it again.
+        text = ("Segmentation fault (core dumped)\n"
+                "make[2]: *** [Makefile:114: test.ref] Error 139\n"
+                "------------ abitest-cc ------------\n"
+                "make[2]: *** [Makefile:200: other] Error 1\n"
+                "make[1]: *** [Makefile:84: all] Error 2\n"
+                "make: *** [Makefile:462: test] Error 2\n")
+        self.assertEqual(rwb.make_failures(text), ["test.ref", "other"])
+        self.assertEqual(rwb.count_crashes(text), 1)
+        self.assertEqual(rwb.count_crashes("/bin/sh: line 1: 123 Aborted (core dumped) ./t\n"), 1)
+        summary = {"kind": "regex", "pass": r"^-+ \S+ -+$", "started": True,
+                   "make_failures": True, "expect": 4}
+        self.assertEqual(rwb.count_tests(summary, text, Path(".")),
+                         {"total": 2, "pass": 0, "fail": 2, "not_run": 2})
 
     def test_config_header_defines_and_undefs(self):
         text = ("#define HAVE_A 1\n/* #undef HAVE_B */\n#  define EMPTY\n"
@@ -126,6 +146,8 @@ class CompileLogTests(unittest.TestCase):
         self.assertEqual(report["cpu_ratio_median"], 2.0)
         self.assertEqual(list(report["cpu_ratio_outliers"].values()), [100.0])
 
+    @unittest.skipUnless(os.name == "posix" and hasattr(os, "wait4"),
+                         "the wrapper is a POSIX script that uses os.wait4")
     def test_wrapper_logs_and_keeps_the_exit_status(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -146,15 +168,23 @@ class CompileLogTests(unittest.TestCase):
 
 
 class ComparisonTests(unittest.TestCase):
-    def test_configure_differences_skip_paths_and_programs(self):
-        reference = {"label": "a", "status": "pass", "steps": [],
-                     "configure": {"config.h:HAVE_X": "1", "cache:ac_cv_prog_CC": "/a/cc",
-                                   "cache:ac_cv_header_y_h": "yes"}}
-        candidate = {"label": "b", "status": "pass", "steps": [],
-                     "configure": {"config.h:HAVE_X": None, "cache:ac_cv_prog_CC": "/b/cc",
-                                   "cache:ac_cv_header_y_h": "yes"}}
+    def test_wrapper_paths_compare_equal_but_another_tool_does_not(self):
+        reference = {"label": "p-clang", "status": "pass", "steps": [],
+                     "configure": {"config.h:HAVE_X": "1",
+                                   "cache:ac_cv_prog_CC": "/o/bin/p-clang/cc",
+                                   "cache:ac_cv_prog_CPP": "/o/bin/p-clang/cc -E",
+                                   "cache:ac_cv_objext": "o",
+                                   "cache:lt_cv_objdir": "/o/work/p-clang/p-1/.libs"}}
+        candidate = {"label": "p-bcc-clang", "status": "pass", "steps": [],
+                     "configure": {"config.h:HAVE_X": None,
+                                   "cache:ac_cv_prog_CC": "/x/bin/p-bcc-clang/cc",
+                                   "cache:ac_cv_prog_CPP": "/lib/cpp",
+                                   "cache:ac_cv_objext": "o",
+                                   "cache:lt_cv_objdir": "/x/work/p-bcc-clang/p-1/.libs"}}
         report = rwb.compare_results(reference, candidate)
-        self.assertEqual(report["configure_differences"], [("config.h:HAVE_X", "1", None)])
+        self.assertEqual(report["configure_differences"],
+                         [("cache:ac_cv_prog_CPP", "$CC -E", "/lib/cpp"),
+                          ("config.h:HAVE_X", "1", None)])
         self.assertIn("config.h:HAVE_X", rwb.render_comparison(report))
 
     def test_outputs_are_compared_by_hash(self):
@@ -241,7 +271,8 @@ class EndToEndTests(unittest.TestCase):
         self.sources.mkdir()
         self.output = root / "out"
         makefile = ("all:\n\t$(CC) -c -o a.o a.c\n\t$(CC) -c -o b.o b.c\n"
-                    "check:\n\t@echo ok-1; echo ok-2; test \"$$SLEEP\" = \"\" || sleep 60\n")
+                    "check:\n\t@echo ok-1; echo ok-2; test \"$$SLEEP\" = \"\" || sleep 60\n"
+                    "temporary:\n\t@mktemp\n")
         digest = make_archive(self.sources / "tiny-1.tar.gz", "tiny-1",
                               [("Makefile", makefile, 0o644), ("a.c", "int a;\n", 0o644),
                                ("b.c", "int b;\n", 0o644)])
@@ -279,6 +310,48 @@ class EndToEndTests(unittest.TestCase):
         self.assertEqual(result["status"], "pass")
         self.assertEqual(result["steps"][1]["tests"], {"total": 2, "pass": 2, "fail": 0})
         self.assertEqual(len(result["compiles"]["units"]), 2)
+        self.assertFalse((self.output / "work" / "tiny-bcc").exists())
+
+    def test_steps_keep_their_temporary_files_inside_the_work_tree(self):
+        self.manifest["tiny"]["steps"].append(
+            {"name": "temporary", "kind": "test", "argv": ["make", "temporary"]})
+        outside = Path(self.directory.name) / "outside"
+        outside.mkdir()
+        saved = {name: os.environ.get(name) for name in ("TMPDIR", "TMP", "TEMP")}
+        os.environ.update(TMPDIR=str(outside), TMP=str(outside), TEMP=str(outside))
+        try:
+            self.assertEqual(self.run_main(), 0)
+        finally:
+            for name, value in saved.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
+        made = (self.output / "logs" / "tiny-bcc" / "temporary.log").read_text().strip()
+        self.assertTrue(made.startswith(str((self.output / "work" / "tiny-bcc").resolve())), made)
+        self.assertEqual(list(outside.iterdir()), [])
+        self.assertFalse((self.output / "work" / "tiny-bcc").exists())
+
+    def test_an_automake_step_without_a_summary_is_unreported(self):
+        self.manifest["tiny"]["steps"][1]["summary"] = "automake"
+        self.assertEqual(self.run_main(), 1)
+        result = json.loads((self.output / "tiny-bcc.json").read_text())
+        self.assertEqual(result["steps"][1]["status"], "unreported")
+        self.assertNotIn("tests", result["steps"][1])
+
+    def test_an_interruption_during_setup_leaves_nothing(self):
+        script = (f"import os, signal, sys; sys.path.insert(0, {str(Path(rwb.__file__).parent)!r})\n"
+                  "import real_world_builds as rwb, json\n"
+                  f"rwb.load_manifest = lambda path=None: json.loads({json.dumps(json.dumps(self.manifest))})\n"
+                  "original = rwb.write_wrapper\n"
+                  "def interrupt(*args):\n"
+                  "    path = original(*args)\n"
+                  "    os.kill(os.getpid(), signal.SIGTERM)\n"
+                  "    return path\n"
+                  "rwb.write_wrapper = interrupt\n"
+                  f"sys.exit(rwb.main({self.arguments()!r}))\n")
+        done = subprocess.run([sys.executable, "-c", script], capture_output=True, check=False)
+        self.assertEqual(done.returncode, 128 + signal.SIGTERM, done.stderr)
         self.assertFalse((self.output / "work" / "tiny-bcc").exists())
 
     def test_keep_leaves_the_work_tree(self):

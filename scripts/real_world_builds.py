@@ -56,6 +56,8 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+# The work tree's directory for the steps' temporary files (`TMPDIR`).
+TEMPORARY = ".tmp"
 MANIFEST = HERE / "real_world_builds.json"
 DATA = HERE / "real_world_builds_data"
 
@@ -148,14 +150,18 @@ def run_project(manifest, args):
         check_archive(sources, archive)
     work = output / "work" / label
     logs = output / "logs" / label
+    # From here on an interruption removes the work tree, even half made.
+    _ACTIVE.update(scope=None, work=(work, output), keep=args.keep)
+    install_signal_handlers()
     remove_tree(work, output)
     remove_tree(logs, output)
     work.mkdir(parents=True)
     logs.mkdir(parents=True)
+    # Compilers, configure scripts and test runners write their temporary
+    # files here, so they stay under the output and go with the work tree.
+    (work / TEMPORARY).mkdir()
     wrapper = write_wrapper(output / "bin" / label, Path(compiler).resolve(), flags,
                             logs / "compiles.jsonl")
-    _ACTIVE.update(scope=None, work=(work, output), keep=args.keep)
-    install_signal_handlers()
     result = {
         "project": args.project, "version": project["version"], "arm": args.arm,
         "personality": args.personality, "compiler": str(Path(compiler).resolve()),
@@ -168,6 +174,7 @@ def run_project(manifest, args):
         variables = {
             "cc": str(wrapper), "jobs": str(args.jobs), "work": str(work),
             "data": str(DATA), "top": str(work / project["top"]),
+            "tmp": str(work / TEMPORARY),
         }
         for step in project["steps"]:
             outcome = run_step(step, variables, logs, args)
@@ -197,7 +204,8 @@ def run_step(step, variables, logs, args):
     argv = [substitute(part, variables) for part in step["argv"]]
     cwd = Path(substitute(step.get("cwd", "{top}"), variables))
     env = dict(os.environ)
-    env.update({"LC_ALL": "C", "LANG": "C", "MAKEFLAGS": "", "MFLAGS": "", "CC": variables["cc"]})
+    env.update({"LC_ALL": "C", "LANG": "C", "MAKEFLAGS": "", "MFLAGS": "", "CC": variables["cc"],
+                "TMPDIR": variables["tmp"], "TMP": variables["tmp"], "TEMP": variables["tmp"]})
     for name, value in step.get("env", {}).items():
         env[name] = substitute(value, variables)
     deadline = int(step.get("timeout", 1800) * args.timeout_scale)
@@ -230,12 +238,21 @@ def run_step(step, variables, logs, args):
         outcome["status"] = "fail"
     else:
         outcome["status"] = "pass"
+    crashes = count_crashes(text)
+    if crashes:
+        outcome["crashes"] = crashes
     summary = step.get("summary")
     if summary:
         tests = count_tests(summary, text, cwd)
-        outcome["tests"] = tests
-        if tests.get("fail", 0) or tests.get("error", 0):
-            outcome["status"] = "fail"
+        if tests is None:
+            # The step ran, but said nothing this driver can count: report
+            # that rather than a pass of no tests.
+            if outcome["status"] == "pass":
+                outcome["status"] = "unreported"
+        else:
+            outcome["tests"] = tests
+            if tests.get("fail", 0) or tests.get("error", 0) or tests.get("not_run", 0):
+                outcome["status"] = "fail"
     if step.get("record_output"):
         body = output_body(text, step.get("record_output"))
         outcome["output_sha256"] = hashlib.sha256(body.encode()).hexdigest()
@@ -268,32 +285,77 @@ def output_body(text, mode):
 
 AUTOMAKE_FIELDS = ("total", "pass", "skip", "xfail", "fail", "xpass", "error")
 
+# What a shell prints when a program it ran dies of a signal, once per crash.
+CRASH = re.compile(r"^(?:.*: line \d+: +\d+ )?(Segmentation fault|Aborted|Bus error|"
+                   r"Illegal instruction|Floating point exception|Killed)(?: +\(core dumped\))?",
+                   re.MULTILINE)
+
+# GNU make's report of a failed recipe, with the sub-make's depth.
+MAKE_FAILURE = re.compile(r"^make(?:\[(\d+)\])?: \*\*\* \[(?:[^]]*?: )?([^]]+)\] Error \d+",
+                          re.MULTILINE)
+
 
 def count_tests(summary, text, cwd):
-    """Count tests from a step's output in the named convention."""
+    """Count tests from a step's output in the named convention: `total`
+    is the tests run, skips apart; `None` when the output holds no summary
+    of the kind at all."""
     kind = summary["kind"] if isinstance(summary, dict) else summary
     if kind == "automake":
+        found = re.findall(r"^# (TOTAL|PASS|SKIP|XFAIL|FAIL|XPASS|ERROR): +(\d+)",
+                           text, re.MULTILINE)
+        if not any(field == "TOTAL" for field, _ in found):
+            return None
         counts = dict.fromkeys(AUTOMAKE_FIELDS, 0)
-        for field, value in re.findall(r"^# (TOTAL|PASS|SKIP|XFAIL|FAIL|XPASS|ERROR): +(\d+)",
-                                       text, re.MULTILINE):
+        for field, value in found:
             counts[field.lower()] += int(value)
         counts["fail"] += counts.pop("xpass")
+        counts["total"] -= counts["skip"]
         return counts
     if kind == "ctest":
         match = re.search(r"(\d+)% tests passed, (\d+) tests failed out of (\d+)", text)
         if not match:
-            return {"total": 0, "pass": 0, "fail": 0, "error": 1}
+            return None
         failed, total = int(match.group(2)), int(match.group(3))
         return {"total": total, "pass": total - failed, "fail": failed}
     if kind == "regex":
-        passed = len(re.findall(summary["pass"], text, re.MULTILINE))
+        # `pass` matches each passed test, or with `started` each test begun,
+        # of which the failures are the rest; `make_failures` counts each
+        # failed `make -k` recipe once; `expect` is how many should run.
+        matched = len(re.findall(summary["pass"], text, re.MULTILINE))
         failed = len(re.findall(summary["fail"], text, re.MULTILINE)) if "fail" in summary else 0
+        if summary.get("make_failures"):
+            failed += len(make_failures(text))
+        if summary.get("started"):
+            run, passed = max(matched, failed), max(matched - failed, 0)
+        else:
+            run, passed = matched + failed, matched
+        counts = {"total": run, "pass": passed, "fail": failed}
         expected = summary.get("expect")
-        counts = {"total": passed + failed, "pass": passed, "fail": failed}
-        if expected is not None and passed + failed < expected:
-            counts["error"] = expected - passed - failed
+        if expected is not None and run < expected:
+            counts["not_run"] = expected - run
         return counts
     raise ValueError(f"unknown test summary kind {kind!r}")
+
+
+def make_failures(text):
+    """The recipes that failed under `make -k`, each once: a failure that only
+    reports a failed sub-make one level deeper (the next shallower line
+    after a deeper one) is the same failure again."""
+    failures = []
+    deeper = None
+    for match in MAKE_FAILURE.finditer(text):
+        depth = int(match.group(1) or 0)
+        if deeper is not None and depth == deeper - 1:
+            deeper = depth
+            continue
+        failures.append(match.group(2))
+        deeper = depth
+    return failures
+
+
+def count_crashes(text):
+    """How many programs the step's shells report killed by a signal."""
+    return len(CRASH.findall(text))
 
 
 # --- the compiler wrapper -------------------------------------------------
@@ -460,8 +522,15 @@ def parse_cmake_cache(text):
 
 # --- comparing two runs -----------------------------------------------
 
-VOLATILE_CACHE = re.compile(r"^cache:(ac_cv_prog_|ac_cv_path_|ac_cv_env_|lt_cv_path|"
-                            r"lt_cv_prog_compiler|am_cv_CC_dependencies|ac_cv_c_compiler)")
+def normalize_value(value, label):
+    """A configure answer with the run's own paths replaced, so that two
+    arms compare equal where they chose the same tool: the logging wrapper
+    becomes `$CC` and the work tree `$WORK`. A tool found elsewhere, such as
+    `/lib/cpp` where `$CC -E` was refused, stays as it is."""
+    if not isinstance(value, str):
+        return value
+    value = re.sub(rf"\S*/bin/{re.escape(label)}/cc\b", "$CC", value)
+    return re.sub(rf"\S*/work/{re.escape(label)}\b", "$WORK", value)
 
 
 def load_result(path):
@@ -475,11 +544,12 @@ def load_result(path):
 
 def compare_results(reference, candidate):
     """Configure, test and CPU-time differences between two result files."""
-    ref_conf, cand_conf = reference.get("configure", {}), candidate.get("configure", {})
+    ref_conf = {key: normalize_value(value, reference["label"])
+                for key, value in reference.get("configure", {}).items()}
+    cand_conf = {key: normalize_value(value, candidate["label"])
+                 for key, value in candidate.get("configure", {}).items()}
     differences = []
     for key in sorted(set(ref_conf) | set(cand_conf)):
-        if VOLATILE_CACHE.match(key):
-            continue
         if ref_conf.get(key, "<absent>") != cand_conf.get(key, "<absent>"):
             differences.append((key, ref_conf.get(key, "<absent>"), cand_conf.get(key, "<absent>")))
     tests = []
@@ -489,6 +559,7 @@ def compare_results(reference, candidate):
         tests.append({
             "step": step["name"], "status": (ref.get("status"), step["status"]),
             "tests": (ref.get("tests"), step.get("tests")),
+            "crashes": (ref.get("crashes", 0), step.get("crashes", 0)),
             "output_matches": (None if "output_sha256" not in step
                                else ref.get("output_sha256") == step["output_sha256"]),
         })
@@ -554,7 +625,8 @@ def render_report(output):
             continue
         comparison = compare_results(load_result(results[reference_label]), result)
         tests = "; ".join(
-            f"{test['step']}: {format_counts(test['tests'][0])} → {format_counts(test['tests'][1])}"
+            f"{test['step']}: {format_counts(test['tests'][0], test['crashes'][0])} → "
+            f"{format_counts(test['tests'][1], test['crashes'][1])}"
             + ("" if test["output_matches"] is None
                else (" (same output)" if test["output_matches"] else " (output differs)"))
             for test in comparison["tests"]
@@ -569,16 +641,18 @@ def render_report(output):
 
 
 def format_tests(step):
-    return format_counts(step.get("tests")) if step.get("tests") else step["status"]
+    if step.get("tests") or step.get("crashes"):
+        return format_counts(step.get("tests"), step.get("crashes", 0))
+    return step["status"]
 
 
-def format_counts(counts):
-    """`pass/total` with the skips, failures and errors that are not 0."""
-    if not counts:
-        return "exit status"
-    text = f"{counts.get('pass', 0)}/{counts.get('total', 0)}"
-    extra = [f"{counts[name]} {name}" for name in ("skip", "xfail", "fail", "error")
-             if counts.get(name)]
+def format_counts(counts, crashes=0):
+    """`pass/run` with the skips, failures, errors, tests not run and crashes
+    that are not 0."""
+    text = "exit status" if not counts else f"{counts.get('pass', 0)}/{counts.get('total', 0)}"
+    counts = dict(counts or {}, crash=crashes)
+    extra = [f"{counts[name]} {name.replace('_', ' ')}"
+             for name in ("skip", "xfail", "fail", "error", "not_run", "crash") if counts.get(name)]
     return text + (f" ({', '.join(extra)})" if extra else "")
 
 

@@ -309,6 +309,113 @@ int d[0];
         }
     }
 
+    /// The layouts of `scripts/generate_extension_pragma_matrix.py`: the
+    /// pragma placed around the code, which ends with one more C23
+    /// extension after any `pop`.
+    fn matrix_source(layout: &str, pragma: &str) -> String {
+        let code = "_Static_assert(1, \"x\");\n_Static_assert(1);\n";
+        let push = "#pragma clang diagnostic push\n";
+        let pop = "#pragma clang diagnostic pop\n";
+        let ignored = "#pragma clang diagnostic ignored \"-Weverything\"\n";
+        let (head, tail) = match layout {
+            | "plain" => (pragma.to_owned(), ""),
+            | "pushed-and-popped" => (format!("{push}{pragma}{pop}"), ""),
+            | "inside-push" => (format!("{push}{pragma}"), pop),
+            | "after-everything-ignored" => (format!("{ignored}{pragma}"), ""),
+            | "before-everything-ignored" => (format!("{pragma}{ignored}"), ""),
+            | other => panic!("unknown layout {other}"),
+        };
+        format!("{head}{code}{tail}_Static_assert(2);\n")
+    }
+
+    /// The line of a matrix item, `line:severity`.
+    fn line_of(item: &str) -> u32 {
+        item.split(':').next().unwrap().parse().unwrap()
+    }
+
+    /// Every combination of language mode, command-line options, layout with
+    /// `push` and `pop`, class (`fatal` included) and Clang extension group
+    /// (`-Wc11-extensions`, `-Wc23-extensions`, `-Wc2x-extensions`,
+    /// `-Weverything`) reports each diagnostic on the line and at the
+    /// severity Clang 23 does (bcc prints a line's C11 keyword report before
+    /// its parser reports, where Clang prints them by column): a pragma naming
+    /// a diagnostic's group maps it as the latest such pragma says, `warning`
+    /// despite `-Werror`, `error` despite `-Wfatal-errors`, `fatal` stopping
+    /// the unit, and only `-w` silences it.
+    /// `scripts/generate_extension_pragma_matrix.py` records Clang's output in
+    /// the fixture, without the `-Wpre-c11-compat`-style
+    /// warnings `-Weverything` adds, which bcc does not model (`SKIP` where
+    /// one is fatal).
+    #[test]
+    fn clang_extension_pragma_matrix() {
+        let expected = include_str!("../fixtures/diagnostics/clang_extension_pragmas.txt");
+        let cases: Vec<&str> = expected.lines().collect();
+        let failures = std::sync::Mutex::new(Vec::new());
+        let workers = 8;
+        std::thread::scope(|scope| {
+            for worker in 0..workers {
+                let (cases, failures) = (&cases, &failures);
+                _ = scope.spawn(move || {
+                    let root = directory(&format!("matrix-{worker}"));
+                    for case in cases.iter().skip(worker).step_by(workers) {
+                        let fields: Vec<&str> = case.split('|').collect();
+                        let [standard, command_line, layout, class, group, wanted] = fields[..]
+                        else {
+                            panic!("malformed case {case}");
+                        };
+                        if wanted == "SKIP" {
+                            continue;
+                        }
+                        let pragma = format!("#pragma clang diagnostic {class} \"-W{group}\"\n");
+                        fs::write(root.join("input.c"), matrix_source(layout, &pragma)).unwrap();
+                        let std = format!("-std={standard}");
+                        let mut arguments = vec!["--clang-mode", &std, "-fsyntax-only"];
+                        arguments.extend(command_line.split_whitespace());
+                        arguments.push("input.c");
+                        let output = run(&root, &arguments);
+                        // Severities, not order: bcc prints the C11 keyword's
+                        // reports before the parser's on the same lines.
+                        let mut found: Vec<String> = lines(&output)
+                            .iter()
+                            .map(|line| {
+                                line.replacen(' ', ":", 1)
+                                    .replace("fatal error", "fatal-error")
+                            })
+                            .collect();
+                        let mut wanted: Vec<&str> = wanted.split_whitespace().collect();
+                        // bcc queues a line's C11 keyword report before the
+                        // parser reaches an earlier fatal one, so past a
+                        // fatal error only the lines up to it compare.
+                        if let Some(fatal) =
+                            wanted.iter().find(|item| item.ends_with("fatal-error"))
+                        {
+                            let last = line_of(fatal);
+                            found.retain(|item| line_of(item) <= last);
+                        }
+                        found.sort();
+                        wanted.sort_unstable();
+                        if found != wanted {
+                            failures.lock().unwrap().push(format!(
+                                "{standard} [{command_line}] {layout} {class} {group}: Clang \
+                                 `{}`, bcc `{}`",
+                                wanted.join(" "),
+                                found.join(" ")
+                            ));
+                        }
+                    }
+                });
+            }
+        });
+        let failures = failures.into_inner().unwrap();
+        assert!(
+            failures.is_empty(),
+            "{} of {} cases differ:\n{}",
+            failures.len(),
+            cases.len(),
+            failures.join("\n")
+        );
+    }
+
     /// A pragma naming an option that holds no extension diagnostic, a
     /// `push` and `pop` around any, and under GCC a pragma naming one of its
     /// own options such as `-Wlong-long`, leave the command line's

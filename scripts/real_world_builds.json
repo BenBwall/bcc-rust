@@ -989,7 +989,9 @@
     "summary": {
      "kind": "regex",
      "pass": "^(Test: \\S+\\.\\.\\.|------------ test\\S* ------------)$",
-     "fail": "^(Test: \\S+\\.\\.\\. failed|make\\[\\d\\]: \\*\\*\\*)"
+     "started": true,
+     "make_failures": true,
+     "expect": 141
     }
    }
   ],
