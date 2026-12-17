@@ -2106,6 +2106,8 @@ fn follows_definition(rule: Rule, name: &str) -> bool {
 pub(in crate::translation_phases::semantic_analysis) struct AttributeState<'tu, 's> {
     /// Specifier lists already checked by name, by address.
     pub(in crate::translation_phases::semantic_analysis) checked: ArenaMap<'s, usize, ()>,
+    /// The list being checked is a statement's.
+    pub(in crate::translation_phases::semantic_analysis) on_statement: bool,
     pub(in crate::translation_phases::semantic_analysis) refusals: ArenaVec<'s, AttributeRefusal>,
     pub(in crate::translation_phases::semantic_analysis) conventions:
         ArenaVec<'s, super::super::ConventionFacts>,
@@ -2209,6 +2211,7 @@ impl<'tu, 's> AttributeState<'tu, 's> {
     pub(in crate::translation_phases::semantic_analysis) fn new(scratch: &'s Bump) -> Self {
         Self {
             checked:             ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            on_statement:        false,
             refusals:            ArenaVec::new_in(scratch),
             conventions:         ArenaVec::new_in(scratch),
             entities:            ArenaMap::with_hasher_in(FxBuildHasher, scratch),
