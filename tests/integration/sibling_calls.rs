@@ -135,6 +135,31 @@ mod tests {
             "int g (int); int f (int x) { [[gnu::musttail]] return g (x); }",
         ]);
         assert!(gcc.contains("= call @g("), "{gcc}");
+        // GCC 14 takes GNU attributes that open a block item for a
+        // declaration's, and so refuses the `return` after them, in its
+        // words; Clang's rules apply them to the statement. A secondary
+        // statement is no block item.
+        for (identity, source, refused) in [
+            ("gcc", "int g (int); int f (int x) { __attribute__((musttail)) return g (x); }", true),
+            ("gcc", "int g (int); int f (int x) { __attribute__((unused)) return g (x); }", true),
+            ("clang", "int g (int); int f (int x) { __attribute__((musttail)) return g (x); }", false),
+            ("gcc", "int g (int); int f (int x) { __attribute__((fallthrough)); return g (x); }", false),
+        ] {
+            let output = bcc(&[
+                LINUX,
+                &format!("--compiler-identity={identity}"),
+                "-fsyntax-only",
+                "--input",
+                source,
+            ]);
+            let stderr = text(&output.stderr);
+            assert_eq!(!output.status.success(), refused, "{identity} {source}: {stderr}");
+            assert_eq!(
+                stderr.contains("expected identifier or '(' before 'return'"),
+                refused,
+                "{stderr}"
+            );
+        }
     }
 
     /// A structure or union call that a `return` returns as it is fills
