@@ -912,7 +912,12 @@ void f(int x, unsigned v)                  {{
         };
         let shapes: [&dyn Fn(usize) -> String; 2] = [&fenv, &pack];
         for source in shapes {
-            assert_growth_linear(16_000, source, &["-fsyntax-only"], budget);
+            drop(assert_growth_linear(
+                16_000,
+                source,
+                &["-fsyntax-only"],
+                budget,
+            ));
         }
     }
 
@@ -944,7 +949,12 @@ void f(int x, unsigned v)                  {{
             seconds:   HANG_GUARD,
         };
         for (open, close) in [("(", ")"), ("a[", "]"), ("({", ";})")] {
-            assert_growth_linear(16_000, shape(open, close), &["-fsyntax-only"], budget);
+            drop(assert_growth_linear(
+                16_000,
+                shape(open, close),
+                &["-fsyntax-only"],
+                budget,
+            ));
         }
     }
 
