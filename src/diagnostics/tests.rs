@@ -278,7 +278,9 @@ fn quoted_strings_use_c_escapes() {
 /// A line longer than 4096 bytes is not quoted, as Clang quotes none
 /// (`MaxLineLengthToPrint`): every diagnostic on such a line printed all of
 /// it again, so a few thousand of them on one generated line wrote hundreds
-/// of megabytes. A shorter line keeps its snippet.
+/// of megabytes. A diagnostic with nothing left to quote prints its place
+/// alone, without the snippet's empty gutter lines. A shorter line keeps
+/// its snippet.
 #[test]
 fn lines_too_long_to_print_are_not_quoted() {
     for (length, quoted) in [(4000, true), (5000, false)] {
@@ -298,6 +300,12 @@ fn lines_too_long_to_print_are_not_quoted() {
             assert!(actual.contains(" --> example.c:1:1\n"), "{actual}");
             assert_eq!(actual.contains("1+1+1"), quoted, "{length}: {actual}");
             assert!(actual.len() < 9000, "{length}: {}", actual.len());
+            if !quoted {
+                assert!(
+                    !actual.lines().any(|line| line.trim() == "|"),
+                    "{length}: {actual}"
+                );
+            }
             let diagnostic = Explanation::new(&arena, "on the short line")
                 .label("here")
                 .at(ErrorSeverity::Error, short)
