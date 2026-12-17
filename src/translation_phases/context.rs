@@ -47,6 +47,7 @@ mod literals;
 
 use std::path::Path;
 
+pub(crate) use diagnostic_pragmas::GroupPragma;
 pub(crate) use expansion_sites::ArgumentSubstitution;
 use expansion_sites::ExpansionSites;
 pub(crate) use fix_it_places::FixItPlacement;

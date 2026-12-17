@@ -4341,6 +4341,49 @@ int main(void) {
         ))
     }
 
+    /// A shared library whose version script names a symbol the library
+    /// does not define links, as with GNU ld, which GCC and Clang run on
+    /// Linux; LLD refuses it unless told `--undefined-version`. zlib's
+    /// configure decides on shared libraries this way. The command line's
+    /// own `-Wl,--no-undefined-version` still refuses it.
+    #[test]
+    fn version_scripts_may_name_undefined_symbols_as_with_gnu_ld() {
+        if host() != Some("x86_64-unknown-linux-gnu") {
+            eprintln!("skipping version-script link: not a Linux GNU host");
+            return;
+        }
+        let script = temporary("undefined.map");
+        std::fs::write(&script, "V1 { global: f; missing; local: *; };\n").unwrap();
+        let library = temporary("undefined.so");
+        let version_script = format!("-Wl,--version-script,{}", script.display());
+        let output_path = format!("--output={}", library.display());
+        for backend in [&[][..], &["--backend=native"]] {
+            let base = [
+                &["--target=x86_64-unknown-linux-gnu", "-fPIC", "-shared"][..],
+                backend,
+                &[version_script.as_str(), output_path.as_str()],
+            ]
+            .concat();
+            let output = bcc("int f(void) { return 1; }\n", &base);
+            assert!(
+                output.status.success(),
+                "{backend:?}: {}",
+                text(&output.stderr)
+            );
+            assert!(library.is_file(), "{backend:?}");
+            std::fs::remove_file(&library).unwrap();
+            let strict = [&base[..], &["-Wl,--no-undefined-version"]].concat();
+            let output = bcc("int f(void) { return 1; }\n", &strict);
+            assert!(!output.status.success(), "{backend:?}");
+            assert!(
+                text(&output.stderr).contains("missing"),
+                "{}",
+                text(&output.stderr)
+            );
+        }
+        drop(std::fs::remove_file(&script));
+    }
+
     #[test]
     fn object_output_cannot_overwrite_input_source() {
         assert_output_preserves_input(true, false);
