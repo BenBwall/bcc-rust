@@ -225,6 +225,10 @@ pub(crate) struct CompilerConfiguration {
     /// semantics up; GCC's driver, which drops an option a later negation
     /// cancels, links `crtfastmath.o` if either does.
     fast_math_given: u8,
+    /// `-ffp-contract=off` or `=on` is in effect: no floating operation is
+    /// contracted, even under `-ffast-math`
+    /// ([`CompilerConfiguration::fast_math_flags`]).
+    no_contraction: bool,
     /// `-fexcess-precision=standard` was given last, which keeps GCC from
     /// defining `__FAST_MATH__`; bcc evaluates in each type's own format
     /// either way.
@@ -272,6 +276,10 @@ pub(crate) struct CompilerConfiguration {
     everything: bool,
     /// `-Wfatal-errors`: GCC stops at the first error it reports.
     fatal_errors: bool,
+    /// `-ferror-limit=N` or `-fmax-errors=N`: how many errors are reported
+    /// before the compilation stops; 0 for no limit, the library's default
+    /// ([`CompilerConfiguration::error_stop`]).
+    error_limit: u32,
     /// The compiler the identity macros claim.
     identity: CompilerIdentity,
     diagnostic_format: DiagnosticFormat,
@@ -300,6 +308,31 @@ pub(crate) struct CompilerConfiguration {
 /// derivations; footnote 13 asks implementations to avoid fixed limits, so
 /// the limit is configurable (`--max-nesting-depth`).
 pub(crate) const DEFAULT_MAX_NESTING_DEPTH: u32 = 1 << 18;
+
+/// Where an error limit ([`CompilerConfiguration::error_stop`]) ends the
+/// compilation, counting errors as they are reported.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct ErrorStop {
+    /// The limit as the command line gave it.
+    pub(crate) limit:          usize,
+    /// The error, counted from 1, at which the compilation stops: nothing
+    /// after it is reported.
+    pub(crate) stopping_error: usize,
+    /// Clang's rule: that error is replaced by the fatal error saying so,
+    /// rather than reported (GCC's rule) and followed by a note.
+    pub(crate) replaced:       bool,
+}
+
+impl ErrorStop {
+    /// How many errors the phases may queue before they stop early: twice
+    /// the stopping error, so that errors folded into others at one place
+    /// ([`crate::diagnostics::DiagnosticReporter`]) still leave the reporter
+    /// enough to reach it, and those a parser's lookahead reports a little
+    /// out of order still sort before it.
+    pub(crate) const fn queued_errors(self) -> usize {
+        self.stopping_error.saturating_mul(2)
+    }
+}
 
 // Tests
 #[cfg(test)]

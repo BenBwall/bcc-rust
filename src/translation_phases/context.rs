@@ -251,6 +251,11 @@ pub(crate) struct Context<'tu> {
     /// The parser has started: an extension diagnostic now reports syntax
     /// or semantics of translation phase 7 rather than the preprocessor's.
     pub(crate) parsing_started: bool,
+    /// A phase stopped early because the errors it queued reached the error
+    /// limit ([`Self::stop_at_error_limit`]), so the reporter ends the
+    /// diagnostics with the limit's message even if errors it folds leave
+    /// it short of the stopping error.
+    pub(crate) stopped_at_error_limit: bool,
     /// What `#pragma GCC diagnostic` and `#pragma clang diagnostic` changed.
     diagnostic_pragmas: diagnostic_pragmas::DiagnosticPragmas<'tu>,
     /// The pragmas a text of phase 4 ([`Self::phase_four_text`]) writes back

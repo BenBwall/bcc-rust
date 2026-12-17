@@ -280,6 +280,29 @@ impl<'tu> Context<'tu> {
         self.drained_errors + errors
     }
 
+    /// Whether a phase on the parse path should stop because the errors
+    /// queued so far reach the error limit's early stop
+    /// ([`crate::configuration::ErrorStop::queued_errors`]); records the
+    /// stop when they do. The queue's length is checked first, so the
+    /// preprocessor can ask after every token.
+    ///
+    /// The reporter renders the preprocessor's errors first, then the
+    /// parser's in source order with the warnings of both phases, then
+    /// semantic analysis's errors in the order they were found; so an error
+    /// a stopped phase would have reported later comes after the stopping
+    /// error, and is never written (C99 §5.1.1.3p1 asks for one diagnostic).
+    pub(crate) fn stop_at_error_limit(&mut self) -> bool {
+        let Some(stop) = self.configuration.error_stop() else {
+            return false;
+        };
+        let errors = stop.queued_errors();
+        if self.pending_errors.len() + self.drained_errors < errors || self.error_count() < errors {
+            return false;
+        }
+        self.stopped_at_error_limit = true;
+        true
+    }
+
     /// Where the first queued error that is an error by default, rather than
     /// a warning the settings made one, was read: GCC's `errorcount` counts
     /// these, leaving out what `-Werror` promotes (`DK_WERROR` in GCC's

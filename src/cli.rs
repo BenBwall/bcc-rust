@@ -141,7 +141,10 @@ fn run_driver(args: &Cli, matches: &clap::ArgMatches) -> Result<i32, MainError> 
             target: args.target.triple(),
         });
     }
-    if args.report_x86_options_on_wasm() || args.report_bit_field_signedness_options() {
+    if args.report_option_values()
+        || args.report_x86_options_on_wasm()
+        || args.report_bit_field_signedness_options()
+    {
         return Ok(1);
     }
     if let Some(conflict) = args
@@ -200,6 +203,11 @@ struct Cli {
     /// notes after the diagnostics of each unit that has any.
     #[arg(long, hide = true)]
     unrecognized_warning_option: Vec<String>,
+    /// A `-f` or `-m` option bcc's own command line does not know, which
+    /// it refuses by name in the words of the identity's compiler
+    /// (`Cli::report_option_values`).
+    #[arg(long, hide = true)]
+    unknown_option: Vec<String>,
     /// A warning option Clang's front end does not take, which the Clang
     /// and clang-cl personalities pass for bcc to warn about as Clang does,
     /// without effect.

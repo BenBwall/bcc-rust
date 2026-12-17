@@ -32,6 +32,7 @@ mod diagnostic_parity;
 mod diagnostic_pragmas;
 mod diagnostics_golden;
 mod driver_cli;
+mod error_limit_cli;
 mod excessive_alignment;
 mod explorer;
 mod extension_marks;

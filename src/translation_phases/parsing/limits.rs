@@ -39,6 +39,18 @@ impl<'tu> Parser<'_, 'tu, '_> {
         self.resource_failure_at(resource, limit, None)
     }
 
+    /// Ends the input at the error limit, inside a block: the blocks open
+    /// around this point end where they are, without the end-of-input
+    /// errors they would report, and [`Parser::drive`] returns no further
+    /// external declaration. What was parsed stays for semantic analysis,
+    /// whose warnings before the stopping error are still reported.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn abandon_at_error_limit(&mut self) {
+        self.cursor.abandon();
+        self.compound_end = super::CompoundEnd::EndOfInput;
+    }
+
     pub(super) fn resource_failure_at(
         &mut self,
         resource: ParserResource,

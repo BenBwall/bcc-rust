@@ -20,6 +20,22 @@ use crate::{
 };
 
 impl Analyzer<'_, '_, '_> {
+    /// Where the error limit ends analysis: after the external declaration
+    /// in which analysis itself has reported the error that stops the
+    /// compilation. Its errors never fold into another, and the reporter
+    /// writes them after every earlier phase's diagnostics in the order they
+    /// were found, so nothing analysis would report later comes before that
+    /// error ([`crate::configuration::CompilerConfiguration::error_stop`]).
+    /// C99: §5.1.1.3 paragraph 1, p. 11; PDF p. 23.
+    pub(super) fn error_stop(&self) -> AnalysisErrorStop {
+        AnalysisErrorStop(self.context.configuration.error_stop().map(|stop| {
+            (
+                self.context.error_count(),
+                stop.stopping_error,
+            )
+        }))
+    }
+
     /// Runs `report` with `operands` as the ranges Clang underlines with `~`
     /// beside the caret of what it reports: an assignment's or initializer's
     /// value, a binary operator's operands (Clang's
@@ -529,5 +545,23 @@ impl Analyzer<'_, '_, '_> {
         if !self.runtime_bound {
             self.error(SemanticErrorKind::ConstantOverflow, source, None, None);
         }
+    }
+}
+
+/// The errors queued before analysis began and the stopping error of the
+/// error limit, if there is one ([`Analyzer::error_stop`]).
+#[derive(Clone, Copy)]
+pub(super) struct AnalysisErrorStop(Option<(usize, usize)>);
+
+impl AnalysisErrorStop {
+    /// Whether analysis has reported the stopping error, which it records in
+    /// `context` when it has.
+    pub(super) fn reached(self, context: &mut crate::translation_phases::Context<'_>) -> bool {
+        let Some((before, stopping_error)) = self.0 else {
+            return false;
+        };
+        let reached = context.error_count().saturating_sub(before) >= stopping_error;
+        context.stopped_at_error_limit |= reached;
+        reached
     }
 }

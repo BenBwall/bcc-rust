@@ -217,6 +217,40 @@ mod tests {
             .map_or(0, |kilobytes| kilobytes << 10)
     }
 
+    /// The error limit ends the compilation promptly: once the errors reach
+    /// it no phase reads further, so 100,000 bad declarations, or a function
+    /// of 100,000 bad statements, cost a small part of what they cost with
+    /// the limit lifted. Preprocessing still reads the whole file, as the
+    /// parser's errors come only after it.
+    #[test]
+    fn error_limit_stops_the_phases() {
+        let budget = Budget {
+            megabytes: 1500,
+            seconds:   HANG_GUARD,
+        };
+        let mut declarations = String::new();
+        let mut statements = String::from("void f(void) {\n");
+        for index in 0..100_000 {
+            writeln!(declarations, "int x{index} = ;").unwrap();
+            writeln!(statements, "  x{index} = ;").unwrap();
+        }
+        statements.push_str("}\n");
+        for source in [declarations, statements] {
+            let mut ratios = Vec::new();
+            for _ in 0..2 {
+                let unlimited = run_child(&source, &["-ferror-limit=0"], false, budget).2;
+                let limited = run_child(&source, &[], false, budget).2;
+                let ratio = limited.as_secs_f64() / unlimited.as_secs_f64();
+                eprintln!("limited {limited:?} against unlimited {unlimited:?}: {ratio:.2}");
+                if ratio < 0.5 {
+                    break;
+                }
+                ratios.push(ratio);
+            }
+            assert!(ratios.len() < 2, "the limited runs took {ratios:.2?} of the unlimited");
+        }
+    }
+
     /// GCC's `limits-fndefn.c` defines a function with 100,000 parameters.
     /// The LLVM back end added each parameter's attributes one at a time,
     /// and LLVM keeps every intermediate attribute list, each as long as the

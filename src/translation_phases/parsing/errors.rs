@@ -262,6 +262,11 @@ impl<'tu> Parser<'_, 'tu, '_> {
                 ..error
             });
         }
+        // Parsing stops at the next block item or external declaration
+        // once the errors reach the error limit (`Parser::drive`).
+        if !self.context.stopped_at_error_limit {
+            _ = self.context.stop_at_error_limit();
+        }
     }
 
     /// Attaches a "missing `;`" suggestion after `source` to the diagnostic

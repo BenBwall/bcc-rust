@@ -350,9 +350,16 @@ and no `errno`, unless `-fexcess-precision=standard` is given; Clang's every
 option `-ffast-math` implies but the complex arithmetic and contraction. The
 Clang identity defines `__NO_MATH_ERRNO__` under `-fno-math-errno`, which,
 as in Clang, is the default on musl and WebAssembly unless
-`-f[no-]math-errno` is given. `-ffp-contract=` is still ignored, so
-`-ffast-math -ffp-contract=off` keeps LLVM's `contract` flag, which bcc's
-baseline x86-64 code (no FMA) cannot show.
+`-f[no-]math-errno` is given. bcc contracts no floating expression itself
+(C99 §6.5p8 permits but does not require it), so `-ffp-contract=off` and
+`=on` are what it does; they withdraw LLVM's `contract` flag, which
+`-ffast-math` and `-funsafe-math-optimizations` otherwise give every
+floating operation, and `=fast` (and Clang's `=fast-honor-pragmas`) gives
+that permission back. As in Clang, a later `-ffast-math` or
+`-funsafe-math-optimizations` implies `-ffp-contract=fast` again; GCC's leave
+the contraction mode alone. Another value is refused in the identity
+compiler's words. Clang's `overriding '-ffast-math' option with
+'-ffp-contract=off'` warning is not given.
 
 `-frounding-math` and `-fno-rounding-math` are taken under every identity,
 the last deciding, as in GCC and Clang: `-ffast-math` turns rounding math
@@ -1955,7 +1962,18 @@ union definition that ends while one is in effect, without its own
 `scalar_storage_order` attribute, takes that order, so `big-endian` followed
 by `default` before any definition changes nothing. `default` is the order
 `-fsso-struct=big-endian|little-endian|native` names, the target's own
-without the option.
+without the option. Under the Clang and clang-cl identities, `#pragma
+ms_struct on` gives every structure and union whose definition begins after
+it the bit-field layout of the `ms_struct` attribute (a `gcc_struct` or
+`ms_struct` attribute of its own still wins), and `off` or `reset` give the
+command line's again (`-m[no-]ms-bitfields`, else the target's, so Windows
+targets keep Microsoft's), as in Clang 23; the operand is macro-replaced, and
+another operand or extra tokens are ignored with Clang's `-Wignored-pragmas`
+warning. A differential of 1,200 generated records with bit-fields, toggled
+by the pragma (396 of whose layouts it changes), matched Clang 23's sizes, alignments and bit images. Clang's
+error for the pragma inside a structure's body is not given; bcc applies it
+from there on. GCC knows no such pragma on the targets bcc has, so its
+identity ignores it as an unknown pragma.
 Another operand is ignored with GCC's `-Wpragmas` warning. Packing is implementation-defined pragma behavior
 under C99 §6.10.6p1, not a GNU/MSVC language-mode gate. Semantic analysis owns
 the cap, bit-field placement and explicit-alignment interaction; see
@@ -2070,6 +2088,40 @@ Clang's `fatal` reports `fatal error` and ends the compilation. GCC's
 pragma made it one (`NoErrorAsFatal`): the `error` of a group, or of
 `-Wpedantic` or `-Weverything` for the extension diagnostics, stays an error
 even where `-pedantic-errors` made one too.
+
+### Error limit
+
+`-ferror-limit=N` (Clang's) and `-fmax-errors=N` (GCC's) limit the errors a
+translation unit reports; `0` lifts the limit, and both spellings set it on
+bcc's own command line. The Clang and clang-cl identities default to Clang's
+driver's `-ferror-limit 19`; the GCC identity has no limit, as in GCC 14, and
+neither have the `cl` identity (whose error C1003 bcc does not model) and
+TCC's, which stops at its first error anyway. Under Clang's rules the error
+after the limit is replaced by `fatal error: too many errors emitted, stopping
+now [-ferror-limit=]`, which counts (`20 errors generated.`); under GCC's the
+limit's own error is the last, followed by `compilation terminated due to
+-fmax-errors=N.` and none of GCC's closing lines. Warnings do not count;
+warnings `-Werror` or a pragma made errors do, in both compilers. Each value
+is read as its compiler reads it (Clang: any LLVM radix, so `010` is 8; GCC:
+decimal, `0x` or `0b`, at most `INT_MAX`), and a bad one is refused in its
+words. The GCC personality refuses `-ferror-limit=` as GCC does, and the
+Clang personality leaves `-fmax-errors=` without effect as Clang does
+(without Clang's `argument unused` warning).
+
+The stop is prompt. On the compile path the preprocessor and the parser stop
+reading once twice the stopping error's count is queued (a margin for
+errors that fold into one at a place and for parser lookahead), the parser at
+its next block item or external declaration, leaving open blocks open
+without end-of-input errors; semantic analysis stops after the external
+declaration in which it has itself reported the stopping error. bcc writes
+preprocessing errors first, then the parser's in source order with the
+warnings, then semantic analysis's in the order found, so nothing a stopped
+phase would have reported comes before the stopping error. If folding still
+leaves fewer errors than the limit, the limit's message ends the
+diagnostics anyway. `-E` writes its whole text, as Clang's does, and only the
+diagnostics stop. The library (`pipeline`) has no limit by default: the limit
+is a `CompilerConfiguration` setting (`with_error_limit`), which the command
+line sets.
 
 These warnings gained a group for the pragmas to name, which the command line
 now controls too: `cpp` (`#warnings` in Clang) for `#warning`, Clang's

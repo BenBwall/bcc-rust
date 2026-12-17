@@ -195,8 +195,9 @@ const IGNORED: &[&str] = &[
     // Diagnostics, reports and dumps.
     "-f[no-]diagnostics-*",
     "-fmessage-length=",
+    // Clang leaves GCC's `-fmax-errors=` unused (`gnu.rs`); bcc
+    // implements both compilers' error limits.
     "-fmax-errors=",
-    "-ferror-limit=",
     "-f[no-]show-column",
     "-ftabstop=",
     "-f[no-]color-diagnostics",
@@ -449,9 +450,9 @@ const IGNORED: &[&str] = &[
     "-fuse-ld=",
     "-f[no-]openmp-simd",
     // Permissions bcc need not use, and the floating-point behavior bcc
-    // already has: no contraction, no excess precision on x86-64, errno set
-    // by the math functions, IEEE results. bcc's own command line takes
-    // `-ffast-math`, `-fno-signed-zeros` and their relatives, which the
+    // already has: no excess precision on x86-64, errno set by the math
+    // functions, IEEE results. bcc's own command line takes `-ffast-math`,
+    // `-fno-signed-zeros`, `-ffp-contract=` and their relatives, which the
     // personalities pass on before consulting these lists.
     "-f[no-]protect-parens",
     "-fcomplex-arithmetic=",
@@ -463,7 +464,6 @@ const IGNORED: &[&str] = &[
     "-fpermitted-flt-eval-methods=",
     "-fexcess-precision=",
     "-f[no-]float-store",
-    "-ffp-contract=",
     "-f[no-]fp-int-builtin-inexact",
     "-fstrict-float-cast-overflow",
     // What bcc already does.
@@ -1003,7 +1003,6 @@ mod tests {
             "-ftree-vectorize",
             "-fno-tree-vectorize",
             "-free",
-            "-ffp-contract=off",
             "-fexcess-precision=standard",
             "-fno-sanitize=all",
             "-finput-charset=UTF-8",

@@ -298,7 +298,11 @@ pub(crate) fn analyze<'tu>(
     let mut analyzer = Analyzer::new(context, &scratch);
     analyzer.record_weak_names(unit.external_declarations(), unit.root_ends());
     analyzer.check_fenv_placement(unit.root_ends());
+    let error_stop = analyzer.error_stop();
     for (index, &root) in unit.external_declarations().iter().enumerate() {
+        if error_stop.reached(analyzer.context) {
+            break;
+        }
         analyzer.assert_balanced();
         analyzer.functions.emission.root_end =
             unit.root_ends().get(index).copied().unwrap_or(usize::MAX);

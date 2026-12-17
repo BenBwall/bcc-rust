@@ -145,7 +145,9 @@ impl<'tu, 'pp> Preprocessor<'tu, 'pp> {
     }
 
     /// Stops after the first token that exceeds the configured provenance
-    /// budget, letting the parser report the existing resource diagnostic.
+    /// budget, letting the parser report the existing resource diagnostic,
+    /// and ends the input early once its errors reach the error limit
+    /// ([`Context::stop_at_error_limit`]).
     fn collect_with_limit(
         &mut self,
         context: &mut Context<'tu>,
@@ -153,6 +155,10 @@ impl<'tu, 'pp> Preprocessor<'tu, 'pp> {
         mut push: impl FnMut(Token),
     ) -> Option<Token> {
         self.resting_mut().source_segment_limit = source_segment_limit;
+        let error_stop = context
+            .configuration
+            .error_stop()
+            .map_or(usize::MAX, crate::configuration::ErrorStop::queued_errors);
         self.run(context, |preprocessor| {
             let Some(mut token) = preprocessor.next_iterator_item() else {
                 return ControlFlow::Break(None);
@@ -166,6 +172,10 @@ impl<'tu, 'pp> Preprocessor<'tu, 'pp> {
                     context.retain_token_source(limit_token.source_vectors);
                 context.append_pending_errors(preprocessor.pending_parser_errors.drain(..));
                 return ControlFlow::Break(Some(limit_token));
+            }
+            if context.pending_queue_length() >= error_stop && context.stop_at_error_limit() {
+                context.append_pending_errors(preprocessor.pending_parser_errors.drain(..));
+                return ControlFlow::Break(None);
             }
             ControlFlow::Continue(())
         })

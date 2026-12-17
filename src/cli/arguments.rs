@@ -214,6 +214,10 @@ pub(super) fn normalize_language_arguments(
             normalized.push(format!("--{flag}={value}").into());
         } else if LanguageFlag::parse(text).is_some() {
             normalized.push(format!("--language-option={text}").into());
+        } else if text.len() > 2 && (text.starts_with("-f") || text.starts_with("-m")) {
+            // No option of clap's is spelled so: name it rather than let
+            // clap read `-f` as a short option it does not have.
+            normalized.push(format!("--unknown-option={text}").into());
         } else {
             opaque_value = matches!(
                 text,
@@ -418,6 +422,106 @@ impl Cli {
             .with_max_nesting_depth(self.max_nesting_depth)
             .with_cl_warnings(self.cl_warnings())
             .with_non_call_exceptions(self.non_call_exceptions())
+            .with_error_limit(self.error_limit())
+    }
+
+    /// The error limit: the last `-ferror-limit=N` or `-fmax-errors=N`
+    /// whose value its compiler reads, or else the default of the
+    /// identity's compiler. Clang's driver passes `-ferror-limit 19`, and
+    /// clang-cl's too; GCC 14 has no limit, and neither has bcc under the
+    /// `cl` identity, whose error C1003 it does not model, or TCC's, which
+    /// stops at its first error. Both spellings set the limit on bcc's own
+    /// command line; the Clang personality leaves `-fmax-errors=` unused,
+    /// as Clang does.
+    fn error_limit(&self) -> u32 {
+        self.language_option
+            .iter()
+            .rev()
+            .find_map(|option| error_limit_value(option)?.ok())
+            .unwrap_or(match self.compiler_identity {
+                | Identity::Clang | Identity::ClangCl => CLANG_ERROR_LIMIT,
+                | Identity::Gcc | Identity::Msvc | Identity::Tcc => 0,
+            })
+    }
+
+    /// Refuses, in the words of the identity's compiler, the options bcc's
+    /// own command line does not know (`unknown argument: '-fbogus'`), the
+    /// values of `-ferror-limit=`, `-fmax-errors=` and `-ffp-contract=` its
+    /// compiler would refuse, and the `-m` options that take away an x86-64
+    /// instruction set bcc's code uses. Returns whether any was refused.
+    pub(super) fn report_option_values(&self) -> bool {
+        use super::driver::{
+            Severity,
+            report,
+        };
+        let gcc = self.compiler_identity == Identity::Gcc;
+        let mut failed = false;
+        for option in &self.unknown_option {
+            failed = true;
+            if gcc {
+                report(
+                    self,
+                    Severity::Error,
+                    format_args!("unrecognized command-line option '{option}'"),
+                );
+            } else {
+                report(
+                    self,
+                    Severity::Error,
+                    format_args!("unknown argument: '{option}'"),
+                );
+            }
+        }
+        for option in &self.language_option {
+            let option = option.as_str();
+            if let Some(Err(fault)) = error_limit_value(option) {
+                failed = true;
+                report(self, Severity::Error, format_args!("{fault}"));
+            }
+            match LanguageFlag::parse(option) {
+                | Some(LanguageFlag::FpContract(contraction)) => {
+                    let value = &option["-ffp-contract=".len()..];
+                    if gcc && !matches!(value, "off" | "on" | "fast") {
+                        // GCC 14, `common.opt`'s `fp_contract_mode` enum.
+                        failed = true;
+                        report(
+                            self,
+                            Severity::Error,
+                            format_args!("unknown floating point contraction style '{value}'"),
+                        );
+                        report(
+                            self,
+                            Severity::Note,
+                            format_args!("valid arguments to '-ffp-contract=' are: fast off on"),
+                        );
+                    } else if contraction.is_none() {
+                        failed = true;
+                        report(
+                            self,
+                            Severity::Error,
+                            format_args!(
+                                "unsupported argument '{value}' to option '-ffp-contract='"
+                            ),
+                        );
+                    }
+                },
+                | Some(LanguageFlag::BaselineOff) if !self.target.is_wasm() => {
+                    failed = true;
+                    let why = if option == "-m32" {
+                        "bcc's x86 targets are 64-bit"
+                    } else {
+                        "bcc's x86-64 code uses the baseline instruction set"
+                    };
+                    report(
+                        self,
+                        Severity::Error,
+                        format_args!("'{option}' is not supported: {why}"),
+                    );
+                },
+                | _ => {},
+            }
+        }
+        failed
     }
 
     /// Whether `-fnon-call-exceptions` is in effect: the last of it and its
@@ -833,7 +937,12 @@ impl Cli {
         let mut failed = false;
         for option in &self.language_option {
             let option = option.as_str();
-            if !crate::target::is_feature_option(option) {
+            if !crate::target::is_feature_option(option)
+                && !matches!(
+                    LanguageFlag::parse(option),
+                    Some(LanguageFlag::Baseline | LanguageFlag::BaselineOff)
+                )
+            {
                 continue;
             }
             if !gcc && matches!(option, "-msse4.2" | "-msse4") {
@@ -1188,8 +1297,12 @@ impl Cli {
 pub(super) fn implements_language_option(text: &str) -> bool {
     text.starts_with("-ftls-model=")
         || text.starts_with("-fdiagnostics-format=")
-        || LanguageFlag::parse(text)
-            .is_some_and(|flag| !matches!(flag, LanguageFlag::UnknownWarning))
+        || LanguageFlag::parse(text).is_some_and(|flag| {
+            !matches!(
+                flag,
+                LanguageFlag::UnknownWarning | LanguageFlag::Baseline | LanguageFlag::BaselineOff
+            )
+        })
 }
 
 /// Whether `text` asks for a run-time check [`Cli::code_options`] gives Linux
@@ -1455,6 +1568,24 @@ enum LanguageFlag {
     Code,
     /// An option [`Cli::diagnostic_presentation`] reads.
     Presentation,
+    /// `-ferror-limit=N` (Clang's) or `-fmax-errors=N` (GCC's), which
+    /// [`Cli::error_limit`] reads in order and
+    /// [`Cli::report_option_values`] checks.
+    ErrorLimit,
+    /// `-ffp-contract=off` or `=on` (true): no floating operation is
+    /// contracted; `=fast` or `=fast-honor-pragmas` (false): contraction is
+    /// permitted, which bcc may leave undone. `None` for another value,
+    /// which [`Cli::report_option_values`] refuses.
+    FpContract(Option<bool>),
+    /// A `-m` option for an instruction set every x86-64 processor has
+    /// (`-msse2`, `-mfxsr`) or for the 64-bit ABI bcc's x86 targets use
+    /// (`-m64`): what bcc's code already is. A WebAssembly target refuses
+    /// it ([`Cli::report_x86_options_on_wasm`]).
+    Baseline,
+    /// `-mno-sse2` and the other options that take a baseline x86-64
+    /// instruction set away, or `-m32`, which [`Cli::report_option_values`]
+    /// refuses: bcc's x86-64 code needs them.
+    BaselineOff,
     /// An option whose contract bcc's output meets as it is, so it changes
     /// nothing: `-f[no-]strict-aliasing` (bcc makes no type-based aliasing
     /// assumption and its LLVM IR carries no TBAA metadata, so it never uses
@@ -1508,6 +1639,18 @@ impl FloatingPointGroup {
             | Self::Fast => configuration.with_fast_math_given(false, relaxed),
             | Self::Unsafe => configuration.with_fast_math_given(true, relaxed),
             | Self::Finite => configuration,
+        };
+        // Clang's `-ffast-math` and `-funsafe-math-optimizations` imply
+        // `-ffp-contract=fast` over an earlier `-ffp-contract=off`
+        // (`RenderFloatingPointOptions`); GCC's leave the contraction mode
+        // alone.
+        let configuration = if relaxed
+            && self != Self::Finite
+            && configuration.compiler_identity().rules() == RuleSet::Clang
+        {
+            configuration.with_no_contraction(false)
+        } else {
+            configuration
         };
         if self == Self::Fast
             && !configuration.gives_floating_point(RelaxedFloatingPoint::CxLimitedRange)
@@ -1681,6 +1824,10 @@ impl LanguageFlag {
             | _ if is_diagnostic_presentation(text) => return Some(Self::Presentation),
             | "-fstrict-aliasing" | "-fno-strict-aliasing" | "-fno-ident" =>
                 return Some(Self::NoEffect),
+            | "-mmmx" | "-msse" | "-msse2" | "-mfxsr" | "-m80387" | "-mx87" | "-m64" =>
+                return Some(Self::Baseline),
+            | "-mno-mmx" | "-mno-sse" | "-mno-sse2" | "-mno-fxsr" | "-mno-80387" | "-mno-x87"
+            | "-m32" => return Some(Self::BaselineOff),
             | _ if crate::target::is_feature_option(text)
                 || text == crate::target::UNKNOWN_VECTOR_ABI
                 || text.starts_with(crate::target::LENT_FEATURES) =>
@@ -1709,6 +1856,16 @@ impl LanguageFlag {
                 | "0" | "1" | "2" | "3" => level.parse().ok().map(Self::StrictFlexArrays),
                 | _ => None,
             };
+        }
+        if text.starts_with("-ferror-limit=") || text.starts_with("-fmax-errors=") {
+            return Some(Self::ErrorLimit);
+        }
+        if let Some(value) = text.strip_prefix("-ffp-contract=") {
+            return Some(Self::FpContract(match value {
+                | "off" | "on" => Some(true),
+                | "fast" | "fast-honor-pragmas" => Some(false),
+                | _ => None,
+            }));
         }
         if let Some(value) = text.strip_prefix("-fvisibility=") {
             use crate::configuration::DefaultVisibility as V;
@@ -1833,7 +1990,12 @@ impl LanguageFlag {
             | Self::Code
             | Self::Presentation
             | Self::NoEffect
+            | Self::ErrorLimit
+            | Self::FpContract(None)
+            | Self::Baseline
+            | Self::BaselineOff
             | Self::Builtins => configuration,
+            | Self::FpContract(Some(off)) => configuration.with_no_contraction(off),
             // GCC's and Clang's `-Wall` hold `-Wimplicit` and
             // `-Wreturn-mismatch`, each in its own way.
             | Self::AllWarnings(enabled) => configuration.with_all_warnings(enabled),
@@ -2022,6 +2184,88 @@ const SINGLE_DASH_LINKER_OPTIONS: [&str; 9] = [
     "-static-libgcc",
     "-shared-libgcc",
 ];
+
+/// The error limit Clang's driver passes its compiler unless the command
+/// line gives one (`Clang::ConstructJob`): 19 errors, then the fatal error
+/// that stops the compilation, 20 in all.
+const CLANG_ERROR_LIMIT: u32 = 19;
+
+/// The limit `option` sets, if it is `-ferror-limit=N` or `-fmax-errors=N`,
+/// or why its compiler refuses the value. Clang reads `N` as LLVM reads an
+/// unsigned integer of any radix (`0x1f`, `017`); GCC as
+/// [`gcc_integral_argument`] does, up to `INT_MAX`, but takes the
+/// saturated value of an overlong number as the largest `unsigned`.
+fn error_limit_value(option: &str) -> Option<Result<u32, ErrorLimitFault<'_>>> {
+    if let Some(value) = option.strip_prefix("-ferror-limit=") {
+        return Some(clang_unsigned(value).ok_or(ErrorLimitFault::Clang(value)));
+    }
+    let value = option.strip_prefix("-fmax-errors=")?;
+    Some(match crate::configuration::gcc_integral_argument(value) {
+        | _ if value.is_empty() => Err(ErrorLimitFault::GccMissing),
+        | Some(-1) => Ok(u32::MAX),
+        | Some(limit) => match u32::try_from(limit) {
+            | Ok(limit) if i32::try_from(limit).is_ok() => Ok(limit),
+            | Ok(_) => Err(ErrorLimitFault::GccTooBig),
+            | Err(_) if limit > 0 => Err(ErrorLimitFault::GccTooBig),
+            | Err(_) => Err(ErrorLimitFault::GccNotInteger),
+        },
+        | None => Err(ErrorLimitFault::GccNotInteger),
+    })
+}
+
+/// `text` as LLVM's `StringRef::getAsInteger` reads an `unsigned` with
+/// radix 0: `0x` or `0X` hexadecimal, `0b` or `0B` binary, `0o` or a
+/// leading `0` octal, and decimal otherwise, with no sign or space.
+fn clang_unsigned(text: &str) -> Option<u32> {
+    let (digits, radix) = if let Some(digits) = text
+        .strip_prefix("0x")
+        .or_else(|| text.strip_prefix("0X"))
+    {
+        (digits, 16)
+    } else if let Some(digits) = text.strip_prefix("0b").or_else(|| text.strip_prefix("0B")) {
+        (digits, 2)
+    } else if let Some(digits) = text.strip_prefix("0o") {
+        (digits, 8)
+    } else if text.len() > 1
+        && let Some(digits) = text.strip_prefix('0')
+    {
+        (digits, 8)
+    } else {
+        (text, 10)
+    };
+    if digits.is_empty() || !digits.chars().all(|digit| digit.is_digit(radix)) {
+        return None;
+    }
+    u32::from_str_radix(digits, radix).ok()
+}
+
+/// Why the compiler of an error-limit option refuses its value, in its
+/// words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ErrorLimitFault<'a> {
+    /// Clang's `-ferror-limit=` with this value.
+    Clang(&'a str),
+    /// GCC's `-fmax-errors=` with no value.
+    GccMissing,
+    /// GCC's `-fmax-errors=` with no non-negative integer.
+    GccNotInteger,
+    /// GCC's `-fmax-errors=` past `INT_MAX`.
+    GccTooBig,
+}
+
+impl std::fmt::Display for ErrorLimitFault<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            | Self::Clang(value) =>
+                write!(formatter, "invalid integral value '{value}' in '-ferror-limit {value}'"),
+            | Self::GccMissing => formatter.write_str("missing argument to '-fmax-errors='"),
+            | Self::GccNotInteger => formatter
+                .write_str("argument to '-fmax-errors=' should be a non-negative integer"),
+            | Self::GccTooBig =>
+                formatter.write_str("argument to '-fmax-errors=' is bigger than 2147483647"),
+        }
+    }
+}
 
 /// GCC's single-dash link options, which clap receives with two dashes:
 /// `-shared` would otherwise read as `-s hared`.

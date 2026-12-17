@@ -69,7 +69,11 @@ pub(crate) struct DiagnosticReporter<'r, 'tu> {
     pub(crate) errors:   usize,
     pub(crate) warnings: usize,
     /// A fatal diagnostic was written, so nothing further is.
-    fatal_reported:      bool,
+    pub(crate) fatal_reported: bool,
+    /// GCC's error limit ended the compilation after the error written
+    /// last, so nothing further is written
+    /// ([`crate::configuration::CompilerConfiguration::error_stop`]).
+    pub(crate) limit_reached: bool,
     /// A warning `cl`'s `/WX` made an error was written, after `cl`'s
     /// error C2220.
     treated_as_error:    bool,
@@ -269,6 +273,7 @@ impl<'r, 'tu> DiagnosticReporter<'r, 'tu> {
         let gcc = context.configuration.diagnostic_format()
             == crate::configuration::DiagnosticFormat::Gcc;
         let errors_fatal = context.configuration.errors_fatal();
+        let error_stop = context.configuration.error_stop();
         for PendingDiagnostic { mut diagnostic, .. } in self.pending.drain(..) {
             // Clang's `-Wfatal-errors` leaves an error a pragma made one
             // (`DiagnosticIDs::getDiagnosticSeverity`).
@@ -299,12 +304,24 @@ impl<'r, 'tu> DiagnosticReporter<'r, 'tu> {
             {
                 continue;
             }
-            // Clang's `fatal` ends the compilation, counts and all.
-            if self.fatal_reported {
+            // Clang's `fatal` ends the compilation, counts and all, and so
+            // does the error limit.
+            if self.fatal_reported || self.limit_reached {
                 continue;
             }
-            self.fatal_reported = diagnostic.fatal;
             let stopped = stops_at_error && self.errors != 0;
+            // The error the limit stops at: Clang writes its fatal error in
+            // its place, GCC writes it and stops after it.
+            let stopping = error_stop.filter(|stop| {
+                !stopped
+                    && diagnostic.severity == ErrorSeverity::Error
+                    && self.errors + 1 == stop.stopping_error
+            });
+            if stopping.is_some_and(|stop| stop.replaced) {
+                diagnostic = too_many_errors(self.diagnostics, context);
+            }
+            self.limit_reached = stopping.is_some_and(|stop| !stop.replaced);
+            self.fatal_reported = diagnostic.fatal;
             match diagnostic.severity {
                 | ErrorSeverity::Error => self.errors += 1,
                 | ErrorSeverity::Warning => self.warnings += 1,
@@ -342,8 +359,44 @@ impl<'r, 'tu> DiagnosticReporter<'r, 'tu> {
         self.flush(context, out)?;
         let gcc = context.configuration.diagnostic_format()
             == crate::configuration::DiagnosticFormat::Gcc;
+        let fatal_errors = context.configuration.fatal_errors()
+            || context.configuration.diagnostic_format()
+                == crate::configuration::DiagnosticFormat::Tcc;
+        // A phase that stopped at the error limit left the errors it would
+        // have reported unread; when folding left fewer than the stopping
+        // error, the limit still says so.
+        if let Some(stop) = context.configuration.error_stop()
+            && context.stopped_at_error_limit
+            && !(self.fatal_reported || self.limit_reached || (fatal_errors && self.errors != 0))
+        {
+            if stop.replaced {
+                let diagnostic = too_many_errors(self.diagnostics, context);
+                self.fatal_reported = true;
+                self.errors += 1;
+                let text = self.renderer.render_text(&diagnostic, context);
+                if let Some(observer) = &mut self.observer {
+                    observer(&diagnostic, text, context);
+                }
+                out.write_all(text.as_bytes())?;
+            } else {
+                self.limit_reached = true;
+            }
+        }
         let terminated = (context.configuration.fatal_errors() || (gcc && self.fatal_reported))
             && self.errors != 0;
+        if let Some(stop) = context.configuration.error_stop()
+            && self.limit_reached
+            && !terminated
+        {
+            // GCC ends there, without its closing lines
+            // (`diagnostic_context::check_max_errors` exits).
+            writeln!(
+                out,
+                "compilation terminated due to -fmax-errors={}.",
+                stop.limit
+            )?;
+            return Ok(());
+        }
         if terminated {
             // GCC names `-Wfatal-errors` when it, not a fatal error, ends
             // the compilation (`diagnostic_context::action_after_output`).
@@ -519,10 +572,25 @@ impl<'r, 'tu> DiagnosticReporter<'r, 'tu> {
             errors: 0,
             warnings: 0,
             fatal_reported: false,
+            limit_reached: false,
             treated_as_error: false,
             promoted: 0,
         }
     }
+}
+
+/// Clang's fatal error in place of the error after its error limit
+/// (`diag::fatal_too_many_errors`), counted as an error.
+fn too_many_errors<'tu>(diagnostics: &'tu Bump, context: &Context<'_>) -> Diagnostic<'tu> {
+    let message = if context.configuration.diagnostic_presentation().option_names {
+        "too many errors emitted, stopping now [-ferror-limit=]"
+    } else {
+        "too many errors emitted, stopping now"
+    };
+    let mut diagnostic =
+        Explanation::new(diagnostics, message).at(ErrorSeverity::Error, SourceVectors::default());
+    diagnostic.fatal = true;
+    diagnostic
 }
 
 /// Whether semantic analysis reported `error`.
