@@ -82,6 +82,7 @@
 -fgnu89-inline
 -fhosted
 -finline
+-finstrument-functions
 -fjump-tables
 -fmath-errno
 -fms-extensions
@@ -102,6 +103,7 @@
 -fno-gnu89-inline
 -fno-ident
 -fno-inline
+-fno-instrument-functions
 -fno-jump-tables
 -fno-math-errno
 -fno-ms-extensions

@@ -529,6 +529,12 @@ there is an undefined symbol.
 file, so a run writes `gmon.out` for `gprof`, and `no_instrument_function` keeps a
 function out. `-p` still warns.
 
+`-finstrument-functions` makes each function call `__cyg_profile_func_enter`
+and `__cyg_profile_func_exit` with its address and call site, on both back
+ends and in the interpreter (middle-end.md, "Function instrumentation");
+`no_instrument_function` keeps a function out. WebAssembly targets and
+interrupt handlers refuse it by name.
+
 `-fno-omit-frame-pointer` on Linux keeps a frame pointer in every function on
 both back ends, and `-fomit-frame-pointer` drops it. As in GCC, which turns
 `-fomit-frame-pointer` on from `-O1`, an unoptimized compilation (one without
@@ -588,7 +594,7 @@ to the options TCC itself implements; see [TCC](#tcc).
   as GCC's `split-2.c` test recursing 10 MB deep on a thread, would
   overflow), and
   instrumentation whose output a build expects (`-fsanitize=`,
-  `-fprofile-arcs`, `--coverage`, `-finstrument-functions`, `-fopenmp`).
+  `-fprofile-arcs`, `--coverage`, `-fopenmp`).
   An option the lists do not name is refused too, so a newly added option is
   refused until someone audits it.
 

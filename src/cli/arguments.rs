@@ -651,10 +651,14 @@ impl Cli {
     /// The run-time checks the options ask for, each from its last option,
     /// over what an unoptimized or optimized compilation starts with
     /// ([`Hardening::initial`]). Only Linux has them: the personalities warn
-    /// about them on Windows.
+    /// about them on Windows. `-finstrument-functions`, whose calls lowering
+    /// writes, applies on every target, and lowering refuses it by name
+    /// where the code has no return addresses.
     fn hardening(&self) -> Hardening {
         let mut hardening =
             Hardening::initial(self.target, self.code_generation.optimization_macros().0);
+        hardening.instrument_functions =
+            self.last_of("-finstrument-functions", "-fno-instrument-functions");
         if !matches!(self.target, Target::LinuxGnu | Target::LinuxMusl) {
             return hardening;
         }
@@ -1676,7 +1680,9 @@ impl LanguageFlag {
             | "-fno-omit-frame-pointer"
             | "-fomit-frame-pointer"
             | "-fsplit-stack"
-            | "-fno-split-stack" => return Some(Self::Code),
+            | "-fno-split-stack"
+            | "-finstrument-functions"
+            | "-fno-instrument-functions" => return Some(Self::Code),
             | _ if is_hardening_option(text) => return Some(Self::Code),
             | _ if is_diagnostic_presentation(text) => return Some(Self::Presentation),
             | "-fstrict-aliasing" | "-fno-strict-aliasing" | "-fno-ident" =>

@@ -533,7 +533,6 @@ const IGNORED: &[&str] = &[
     "-fno-profile-*",
     "-fno-coverage*",
     "-fno-test-coverage",
-    "-fno-instrument-functions",
     "-fno-stack-check",
     "-fno-stack-limit",
     "-fno-jmc",

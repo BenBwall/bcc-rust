@@ -5031,6 +5031,46 @@ small segment. GCC 15.2's `split-1`, `split-2` and `split-5` pass on all
 four arms and `split-3` on the native ones; `pr85388-1` to `-3` add
 `-fcf-protection`, which both back ends refuse beside it.
 
+## Function instrumentation (2026-12-17)
+
+`-finstrument-functions` (`Hardening::instrument_functions`) makes each
+function a unit defines call `__cyg_profile_func_enter (this_fn,
+call_site)` as it starts and `__cyg_profile_func_exit (this_fn,
+call_site)` before each return, with the function's address and the
+address it returns to (GCC manual, "Instrumentation Options"). Lowering
+writes the calls (`lowering/instrumentation.rs`), as GCC instruments before
+it inlines, so the LLVM and native back ends and the interpreter run the
+same IR, and a body bcc's optimizer later inlines into its caller still
+reports its entry and exit; the entry block computes `func_addr` and
+`return_address` once and every return passes the two values on:
+
+```text
+v0 = func_addr @f
+v1 = return_address
+call @__cyg_profile_func_enter(v0, v1)
+...
+call @__cyg_profile_func_exit(v0, v1)
+ret v2
+```
+
+The exit call follows the cleanups a `return` runs, and a `musttail` call
+comes after it, once its arguments are evaluated, as Clang places it. A
+`longjmp` out of the function, a call that does not return, and an
+exception unwinding the frame under `-fexceptions` call no exit routine, as
+in Clang's code (GCC calls it from a finally clause while an exception
+unwinds). A copy of a function made for one call's
+`__builtin_va_arg_pack ()` reports the function it copies. GNU
+`no_instrument_function` leaves a function alone, as do `naked` functions,
+whose body may hold nothing but assembly. An interrupt handler, which the
+processor enters without a return address, and every function on
+WebAssembly, whose code has none (Clang's WebAssembly back end cannot lower
+`llvm.returnaddress` either), are refused by name. The two routines are
+called by name (`runtime_calls.rs`): the program defines them, with
+`no_instrument_function`, or links a library that does. GCC's
+`-finstrument-functions-exclude-function-list=` and `-exclude-file-list=`
+and Clang's `-finstrument-functions-after-inlining` are refused as unknown
+options. Without the option, nothing changes.
+
 ## x86 `target` attributes (2026-11-08)
 
 A function's `target("...")` attribute, read in semantic analysis
