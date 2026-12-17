@@ -434,6 +434,13 @@ pub(super) struct CodeGeneration {
     /// default for Linux targets and for a module with file-scope assembly.
     #[arg(long, overrides_with = "native_object")]
     pub(super) no_native_object: bool,
+    /// Link with this linker instead of the bundled LLD, named as Clang's
+    /// -fuse-ld= names it: bfd, gold, mold or any NAME whose ld.NAME the
+    /// bundled clang finds on PATH, a path, or nothing for the system's ld.
+    /// Linux targets only; the GCC and Clang personalities pass their
+    /// -fuse-ld= here.
+    #[arg(long, value_name = "NAME")]
+    pub(super) linker: Option<String>,
 }
 
 /// What `--emit` prints.

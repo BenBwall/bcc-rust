@@ -16269,6 +16269,115 @@ warn.c:34: warning: cast between pointer and integer of different size
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
+    /// `-fuse-ld=` chooses the linker, as in the compilers: the bundled
+    /// clang runs `ld.bfd`, `ld.gold` or a path for the Clang personality,
+    /// and for GCC's one of its four names, so a GNU ld option LLD lacks
+    /// (jansson's `-Wl,--default-symver`) links; Clang refuses a linker it
+    /// cannot find and GCC a name it does not know. Only the bundled LLD
+    /// gets LLD's `--undefined-version`.
+    #[test]
+    fn fuse_ld_chooses_the_linker() {
+        if !cfg!(all(target_os = "linux", target_env = "gnu"))
+            || !Path::new("/usr/bin/ld.bfd").is_file()
+        {
+            eprintln!("skipping -fuse-ld: no GNU ld on a Linux GNU host");
+            return;
+        }
+        let directory = Directory::new();
+        directory.write("s.c", "int json_f(void) { return 1; }\n");
+        let shared = [
+            "-fPIC",
+            "-shared",
+            "-Wl,--default-symver",
+            "s.c",
+            "-o",
+            "s.so",
+        ];
+        for mode in ["--clang-mode", "--gcc-mode"] {
+            let lld = directory.bcc(mode, &shared);
+            assert!(!lld.status.success(), "{mode}: LLD has no --default-symver");
+            assert!(
+                stderr(&lld).contains("--default-symver"),
+                "{}",
+                stderr(&lld)
+            );
+            for backend in [&[][..], &["-Xbcc", "--backend=native"]] {
+                let args = [backend, &["-fuse-ld=bfd", "-v"], &shared[..]].concat();
+                let output = directory.bcc(mode, &args);
+                succeeds(&output);
+                let text = stderr(&output);
+                // The bundled clang's link command, then the linker's.
+                let linker = text
+                    .lines()
+                    .find(|line| {
+                        line.split_whitespace()
+                            .next()
+                            .is_some_and(|program| program.trim_matches('"').ends_with("/ld.bfd"))
+                    })
+                    .unwrap_or_else(|| panic!("{mode} {backend:?}: {text}"));
+                assert!(!linker.contains("--undefined-version"), "{mode}: {linker}");
+                assert!(!text.contains("--undefined-version"), "{mode}: {text}");
+            }
+        }
+        let path = directory.bcc(
+            "--clang-mode",
+            &[&["-fuse-ld=/usr/bin/ld.bfd"], &shared[..]].concat(),
+        );
+        succeeds(&path);
+        let missing = directory.bcc(
+            "--clang-mode",
+            &[&["-fuse-ld=/no/such/ld"], &shared[..]].concat(),
+        );
+        assert!(!missing.status.success());
+        assert!(
+            stderr(&missing).contains("invalid linker name in argument '-fuse-ld=/no/such/ld'"),
+            "{}",
+            stderr(&missing)
+        );
+        for option in ["-fuse-ld=foo", "-fuse-ld=/usr/bin/ld.bfd"] {
+            let output = directory.bcc("--gcc-mode", &[&[option], &shared[..]].concat());
+            assert!(!output.status.success(), "{option}");
+            assert!(
+                stderr(&output).contains(&format!("unrecognized command-line option '{option}'")),
+                "{}",
+                stderr(&output)
+            );
+        }
+    }
+
+    /// Another linker than the bundled LLD is a system linker, which bcc
+    /// runs only for a Linux target; a compile without a link takes it.
+    #[test]
+    fn a_system_linker_is_refused_for_other_targets() {
+        let directory = Directory::new();
+        directory.write("m.c", "int main(void) { return 0; }\n");
+        for target in ["--target=x86_64-w64-windows-gnu", "--target=wasm32-wasip1"] {
+            let output = directory.bcc(
+                "",
+                &[target, "-nostdlibinc", "--linker=bfd", "m.c", "-o", "m"],
+            );
+            assert_eq!(output.status.code(), Some(1), "{target}");
+            assert!(
+                stderr(&output).contains("chooses a system linker for Linux targets only"),
+                "{target}: {}",
+                stderr(&output)
+            );
+        }
+        let output = directory.bcc(
+            "",
+            &[
+                "--target=x86_64-w64-windows-gnu",
+                "-nostdlibinc",
+                "--linker=bfd",
+                "-c",
+                "m.c",
+                "-o",
+                "m.o",
+            ],
+        );
+        succeeds(&output);
+    }
+
     /// A run that generates no code takes bcc's code-generator options, as
     /// GCC and Clang take `-O2` with `-E`, so a build system can put them
     /// in `CFLAGS`: Autoconf's `AC_PROG_CPP` runs `$CC $CFLAGS -E`, and under

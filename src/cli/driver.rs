@@ -91,6 +91,7 @@ pub(super) fn run(args: &Cli, matches: &ArgMatches) -> Result<i32, MainError> {
         }
     }));
     crate::backend::llvm::link_math_library(!args.code_generation.no_default_libm);
+    crate::backend::llvm::select_linker(args.code_generation.linker.as_deref());
     let inputs = ordered_inputs(args, matches)?;
     let generation = &args.code_generation;
     let output = generation.output_path.as_deref();
@@ -109,6 +110,24 @@ pub(super) fn run(args: &Cli, matches: &ArgMatches) -> Result<i32, MainError> {
     } else {
         Stage::Inspect
     };
+    // Another linker than the bundled LLD is the system's, which only a
+    // Linux target's link through the bundled clang can run soundly.
+    if stage == Stage::Link
+        && args
+            .code_generation
+            .linker
+            .as_deref()
+            .is_some_and(|linker| linker != "lld")
+        && !matches!(
+            args.target,
+            crate::target::Target::LinuxGnu | crate::target::Target::LinuxMusl
+        )
+    {
+        return Err(MainError::Driver(
+            "--linker (-fuse-ld=) chooses a system linker for Linux targets only; the bundled LLD \
+             links this target",
+        ));
+    }
     if let Some(output) = output {
         // clang-cl counts `-Xlinker`'s operand against `/Fo` even with `/c`,
         // and its personality hands a link's compile step the same options,

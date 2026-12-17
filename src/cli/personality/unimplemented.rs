@@ -446,7 +446,6 @@ const IGNORED: &[&str] = &[
     "-f[no-]use-init-array",
     "-f[no-]direct-access-external-data",
     "-f[no-]zero-initialized-in-bss",
-    "-fuse-ld=",
     "-f[no-]openmp-simd",
     // Permissions bcc need not use, and the floating-point behavior bcc
     // already has: no contraction, no excess precision on x86-64, errno set

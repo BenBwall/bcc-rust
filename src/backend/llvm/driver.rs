@@ -170,17 +170,58 @@ const FAST_MATH_RUNTIME: &str = "-ffast-math";
 /// GNU nested functions' trampolines run on, as GCC's objects get one.
 pub(crate) const EXECUTABLE_STACK: &str = "-Wl,-z,execstack";
 
-/// The linker options that keep a GNU ld default LLD changed, for an ELF
-/// link by LLD. bcc links with LLD where GCC and the pinned Clang run the
-/// system's GNU ld, and since LLD 16 a version script naming a symbol the
-/// link does not define is an error (`--no-undefined-version`), which GNU
-/// ld ignores: zlib's configure links a one-function library against its
-/// whole `zlib.map` to learn whether shared libraries work. These come
-/// before the command line's own linker options, so its
-/// `-Wl,--no-undefined-version` still wins.
-fn gnu_ld_defaults(target: Target, kind: OutputKind) -> Option<&'static str> {
-    (matches!(target, Target::LinuxGnu | Target::LinuxMusl) && kind != OutputKind::Object)
-        .then_some("-Wl,--undefined-version")
+/// The linker [`select_linker`] chose for this run: `None` for the bundled
+/// LLD.
+#[expect(
+    clippy::disallowed_types,
+    reason = "The driver sets the command line's linker name once per run, outside compilation."
+)]
+static LINKER: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Makes links run `linker`, named as Clang's `-fuse-ld=` names one (`bfd`,
+/// `gold`, a path, or empty for the system's `ld`), in place of the bundled
+/// LLD; `None` or `lld` keeps LLD. The bundled clang finds it and refuses a
+/// name it cannot find, in Clang's words. The driver allows another linker
+/// only for Linux targets.
+pub(crate) fn select_linker(linker: Option<&str>) {
+    let mut selected = LINKER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    *selected = linker.filter(|&name| name != "lld").map(str::to_owned);
+}
+
+/// The options that choose the linker of a link to `kind` for `target`:
+/// `-fuse-ld=` for the bundled clang, then the linker options that keep a
+/// GNU ld default LLD changed. bcc links with LLD where GCC and the pinned
+/// Clang run the system's GNU ld, and since LLD 16 a version script naming
+/// a symbol the link does not define is an error
+/// (`--no-undefined-version`), which GNU ld ignores: zlib's configure links
+/// a one-function library against its whole `zlib.map` to learn whether
+/// shared libraries work. They come before the command line's own linker
+/// options, so its `-Wl,--no-undefined-version` still wins, and only for
+/// LLD: another linker keeps its own defaults.
+fn linker_options(
+    linker: Option<&str>,
+    target: Target,
+    kind: OutputKind,
+) -> impl Iterator<Item = std::ffi::OsString> + use<> {
+    let choice = concat_os("-fuse-ld=", OsStr::new(linker.unwrap_or("lld")));
+    let gnu_ld = (linker.is_none()
+        && matches!(target, Target::LinuxGnu | Target::LinuxMusl)
+        && kind != OutputKind::Object)
+        .then(|| "-Wl,--undefined-version".into());
+    std::iter::once(choice).chain(gnu_ld)
+}
+
+/// [`linker_options`] for the linker [`select_linker`] chose.
+fn selected_linker_options(
+    target: Target,
+    kind: OutputKind,
+) -> impl Iterator<Item = std::ffi::OsString> + use<> {
+    let selected = LINKER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    linker_options(selected.as_deref(), target, kind)
 }
 
 /// How the toolchain prints each command it runs to stderr first, for the
@@ -610,9 +651,8 @@ impl Toolchain {
             _ = command.arg(concat_os("--sysroot=", sysroot.as_os_str()));
         }
         if kind != OutputKind::Object {
-            _ = command.arg("-fuse-ld=lld");
+            _ = command.args(selected_linker_options(target, kind));
         }
-        _ = command.args(gnu_ld_defaults(target, kind));
         _ = command.args(kind.link_flag());
         _ = command
             .arg(operand(assembly).as_os_str())
@@ -651,8 +691,7 @@ impl Toolchain {
             _ = command.arg(concat_os("--sysroot=", sysroot.as_os_str()));
         }
         _ = command
-            .arg("-fuse-ld=lld")
-            .args(gnu_ld_defaults(options.target, options.kind))
+            .args(selected_linker_options(options.target, options.kind))
             .args(options.code.hardening.link_flags())
             .args(options.kind.link_flag())
             .args(inputs)
@@ -777,8 +816,7 @@ impl Toolchain {
             _ = command.arg(concat_os("--sysroot=", sysroot.as_os_str()));
         }
         _ = command
-            .arg("-fuse-ld=lld")
-            .args(gnu_ld_defaults(options.target, options.kind))
+            .args(selected_linker_options(options.target, options.kind))
             .args(options.code.hardening.link_flags())
             .args(options.kind.link_flag())
             .arg(operand(object).as_os_str())
@@ -882,6 +920,37 @@ impl std::error::Error for NotFound {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The bundled LLD links unless a linker was chosen, with GNU ld's
+    /// leniency towards version scripts on Linux; a chosen linker keeps its
+    /// own defaults.
+    #[test]
+    fn linker_options_choose_the_linker_and_its_defaults() {
+        let options = |linker, target, kind| {
+            linker_options(linker, target, kind)
+                .map(|option| option.into_string().unwrap())
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let lld = "-fuse-ld=lld -Wl,--undefined-version";
+        assert_eq!(options(None, Target::LinuxGnu, OutputKind::Executable), lld);
+        assert_eq!(
+            options(None, Target::LinuxMusl, OutputKind::SharedLibrary),
+            lld
+        );
+        assert_eq!(
+            options(None, Target::LinuxGnu, OutputKind::Object),
+            "-fuse-ld=lld"
+        );
+        assert_eq!(
+            options(None, Target::WindowsGnu, OutputKind::Executable),
+            "-fuse-ld=lld"
+        );
+        for linker in ["bfd", "gold", "/usr/bin/ld.bfd", ""] {
+            let chosen = options(Some(linker), Target::LinuxGnu, OutputKind::SharedLibrary);
+            assert_eq!(chosen.strip_prefix("-fuse-ld="), Some(linker), "{chosen}");
+        }
+    }
 
     /// Clang's `-v` quotes the program and the words that hold a space,
     /// `"`, `\` or `$`; its `-###` every word; GCC's `-v` none.

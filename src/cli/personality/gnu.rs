@@ -2406,6 +2406,18 @@ impl State<'_> {
             }
             return;
         }
+        // The linker: Clang runs any `ld.NAME` it finds, or a path; GCC
+        // knows only these four (GCC 14, `common.opt`), and refuses the rest
+        // as unrecognized options.
+        if let Some(linker) = text.strip_prefix("-fuse-ld=") {
+            if self.compiler == Compiler::Gcc && !matches!(linker, "bfd" | "gold" | "lld" | "mold")
+            {
+                self.unrecognized.push(text.into());
+            } else {
+                self.out.push(format!("--linker={linker}").into());
+            }
+            return;
+        }
         // MinGW-w64's driver options, which the lists of a Linux GCC lack.
         if matches!(
             text,
