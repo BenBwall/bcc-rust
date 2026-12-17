@@ -66,7 +66,7 @@ trace allocates nothing in the arenas it measures. `arenas.py` turns a
 trace into the tables below. The trace build is slower and carries 6 MiB of
 backtrace machinery on the C heap, so peaks are taken from the plain build.
 
-**Inputs** (`compile-memory-audit-data/inputs.txt`): the SQLite 3.47.2
+**Inputs** (`compile-memory-audit-data/inputs.list`): the SQLite 3.47.2
 amalgamation (9.2 MB) as it is and preprocessed by bcc (2.8 MB), SQLite's
 `shell.c`, QuickJS 2024-01-13 `quickjs.c`, Lua 5.4.7 as one unit
 (`onelua.c`), TinyCC 0.9.27 as one unit (`tcc.c` with `ONE_SOURCE`), PCRE2
@@ -219,7 +219,7 @@ All three keep output byte-identical (below).
 | Commit | Change |
 | --- | --- |
 | `feat(tooling): Add a memory trace of regions and arena types` | the trace (measurement only; compiled only with `memory-trace`) |
-| `perf(parse): Retain each attribute's own tokens, not the whole array` | `TokenCursor::retain_since` copies each attribute's range while the copies together hold fewer tokens than the array, and falls back to the shared copy past that, so nested attributes stay linear |
+| `perf(parse): Retain each attribute's own tokens, not the whole array` | `TokenCursor::retain_since` copies each attribute's range while the copies together hold fewer tokens than the array, and falls back to the shared copy past that, so the tokens nested attributes retain stay linear in the input |
 | `perf(memory): Give arena blocks of 1 MiB or more regions of their own` | `LARGE_BLOCK_BYTES` 16 MiB → 1 MiB |
 | `perf(memory): Return the parser's stack to the OS after parsing` | `compilation_stack::release_unused` discards the worker stack's pages below the caller's frame (`MADV_DONTNEED`) when parsing ends |
 
@@ -245,8 +245,10 @@ block ends in.
 **The token array.** Copying each attribute's tokens costs SQLite a few KB
 where the shared copy cost 21 MiB. The existing test of 1,024 nested
 alignment attributes (`nested_alignment_operands_have_linear_parser_work`)
-still bounds the work at twice the source size: the per-range copies stop
-once they reach the array's size, and the shared copy takes over.
+still bounds the parser's work at twice the source size: the per-range
+copies stop once they reach the array's size, and the shared copy takes
+over. That bound is the token retention's alone; semantic analysis of
+nested attributes is not linear (below, "What remains").
 
 **The stack.** `release_unused` runs on the compilation worker, after
 `parse_translation_unit`; off the worker (library callers that do not use
@@ -428,6 +430,19 @@ Measured potential, SQLite at `-O0` on the branch unless noted:
 - **The interpreter**: 12 bytes per byte of program data; keeping pointer
   provenance in a side table keyed by the stored pointer's first byte would
   make it 2 bytes per byte (about 160 MiB less for 16 MiB of data).
+- **Nested attributes in semantic analysis** (found by the review of this
+  branch): `written()` (`semantic_analysis/attributes/written.rs`) walks
+  each specifier's whole token list, and an attribute nested in another's
+  argument (`__attribute__((aligned(sizeof(int __attribute__((...))))))`)
+  lies inside every enclosing list, so each level rescans all levels inside
+  it, and `copy_written_attributes` copies every argument list it finds into
+  the scratch arena for each pass that asks. Nesting 256 → 1,024 levels
+  takes 0.31 → 3.89 s of processor time and 35 → 219 MiB at its peak on the
+  branch (the same on `main`: 0.36 → 4.75 s, 36 → 227 MiB), the square
+  of the depth; 4,096 levels exceeds 3 GiB. Making it linear needs the
+  specifiers' argument ranges indexed once (or the nested specifiers
+  skipped by their extent) and the passes to borrow argument tokens rather
+  than copy them; it changes every attribute pass, so it is left.
 - **CPU findings recorded in passing**: the native back end takes 174 s of
   processor time on one function of 100,000 statements and 144 s on
   `limits-caselabels.c`, against 8-10 s for their analysis; neither is
@@ -453,7 +468,7 @@ things differ:
 ## Files
 
 `compile-memory-audit-data/`: `measure.sh` (one measured compilation),
-`inputs.txt` (the inputs as a template) and `inputs.py` (the synthetic
+`inputs.list` (the inputs as a template) and `inputs.py` (the synthetic
 ones), `identity.sh` (byte identity of two compilers on one source) and
 `arenas.py` (per-arena tables from a trace). Build the trace with
 `cargo build --features memory-trace` and run the compiler with
