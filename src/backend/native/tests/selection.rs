@@ -2468,3 +2468,16 @@ block0(v0: ptr):
     let g = function_text(&text, "g");
     assert!(g.contains("$-9223372036854775808"), "{g}");
 }
+
+/// An empty `byval` argument (a zero-sized GNU record with a flexible array
+/// member, which Clang passes `byval` of size 0) takes one eight-byte stack
+/// slot, as LLVM's `CCState::HandleByVal` gives it, so the arguments after
+/// it are where Clang's code looks for them.
+#[test]
+fn empty_byval_arguments_take_one_stack_slot() {
+    let mut assigner = crate::backend::native::conv::CallConv::SYSTEM_V.assigner();
+    let empty = assigner.memory(0, 8);
+    let next = assigner.memory(24, 8);
+    assert_eq!((empty, next), (0, 8));
+    assert_eq!(assigner.stack_bytes(), 32);
+}

@@ -450,6 +450,9 @@ fn flattened_layout<'s>(
     if types.tag(ty).is_some_and(|tag| tag.contains_flexible.get()) {
         flags |= AggregateFlags::FLEXIBLE;
     }
+    if clang_memory_for_atomic_member(types, ty, rules) {
+        flags |= AggregateFlags::MEMORY;
+    }
     let mut scalars = ArenaVec::new_in(scratch);
     if whole.size <= AggregateLayout::MAX_SCALAR_BYTES {
         // Pending (type, offset) pairs, pushed in reverse so that they pop
@@ -465,9 +468,7 @@ fn flattened_layout<'s>(
             if !visited.insert((ty.unqualified(), offset)) {
                 continue;
             }
-            if types
-                .natural_alignment(ty)
-                .is_some_and(|align| align > 0 && offset % align != 0)
+            if canonical_alignment(types, ty).is_some_and(|align| align > 0 && offset % align != 0)
             {
                 flags |= AggregateFlags::UNALIGNED;
             }
@@ -553,6 +554,8 @@ fn flattened_layout<'s>(
                     return Err(LoweringErrorKind::MissingFact(
                         "an aggregate has a function member",
                     )),
+                // An atomic member makes the whole record memory under
+                // Clang's rules ([`clang_memory_for_atomic_member`]).
                 | TypeKind::Atomic(value) => work.push((value, offset)),
                 // A vector member is classified as one unit, as Clang's
                 // `X86_64ABIInfo::classify` treats a `VectorType` field.
@@ -562,6 +565,13 @@ fn flattened_layout<'s>(
                 },
             }
         }
+    }
+    // Clang's System V classification puts a record with a flexible array
+    // member in memory; GCC since 4.4 skips the member and classifies the
+    // rest (its note: "the ABI of passing struct with a flexible array member
+    // has changed in GCC 4.4"). psABI §3.2.3, "Classification".
+    if rules == RuleSet::Clang && flags.contains(AggregateFlags::FLEXIBLE) {
+        flags |= AggregateFlags::MEMORY;
     }
     if types.target.record_passing == RecordPassing::SingleElement
         && single_element(types, ty, scratch)?
@@ -575,6 +585,44 @@ fn flattened_layout<'s>(
         scalars: scratch.alloc_slice_copy(&scalars),
         first: None,
     })
+}
+
+/// The alignment System V classification judges a member's offset by: its
+/// type's natural alignment, without what a typedef's `aligned` changed.
+/// A GNU vector type carries its alignment, so a vector's is its size
+/// rounded up to a power of two: Clang takes the canonical type's
+/// alignment (`X86_64ABIInfo::classify`, "contains unaligned fields"), and
+/// GCC also passes `struct { int i; v v; }` in memory for an 8-byte `v`
+/// typedef'd `aligned(4)` (measured with Clang 23.1.5 and GCC 13.3).
+/// psABI §3.2.3, "Classification", rule 1.
+fn canonical_alignment(types: &Types<'_>, ty: TypeId) -> Option<u64> {
+    match types.kind(types.non_atomic(ty)) {
+        | TypeKind::Vector { .. } => layout(types, ty).ok().map(|l| l.size.next_power_of_two()),
+        | _ => types.natural_alignment(ty),
+    }
+}
+
+/// Whether the record `ty` goes to memory under the System V convention of
+/// `rules` because a member, at any depth (in a nested record or union, or as
+/// an array's element), has an atomic type. Clang's
+/// `X86_64ABIInfo::classify` has no case for an atomic type and leaves its
+/// eightbyte MEMORY, whatever the value type (a scalar, a complex value, a
+/// record or a vector, which AVX would otherwise pass whole); GCC classifies
+/// the value type. Every System V classification, ordinary
+/// ([`flattened_layout`]) or of a record AVX would pass whole
+/// (`wide_vectors::record_travels_whole`), asks this first. An atomic type
+/// `ty` itself is no member: Clang passes an atomic scalar or vector as its
+/// value type. Measured with the pinned Clang 23.1.5 and GCC 13.3.
+/// psABI §3.2.3, "Classification", rule 1.
+pub(super) fn clang_memory_for_atomic_member(
+    types: &Types<'_>,
+    ty: TypeId,
+    rules: RuleSet,
+) -> bool {
+    rules == RuleSet::Clang
+        && types
+            .tag(types.non_atomic(ty))
+            .is_some_and(|tag| tag.kind != TagKind::Enum && tag.contains_atomic.get())
 }
 
 /// Whether `ty` is a structure or union whose one non-empty member, looking
@@ -715,7 +763,21 @@ pub(super) fn object_layout<'s>(
     scratch: &'s Bump,
 ) -> Result<AggregateLayout<'s>, LoweringErrorKind> {
     if matches!(repr(types, ty)?, Repr::Complex { .. }) {
-        complex_layout(types, ty, scratch)
+        let complex = complex_layout(types, ty, scratch)?;
+        // Clang passes and returns an atomic complex value in memory, since
+        // its classification has no case for an atomic type (see
+        // `flattened_layout`); GCC classifies the complex type.
+        Ok(
+            if rules == RuleSet::Clang && matches!(types.kind(ty), TypeKind::Atomic(_)) {
+                AggregateLayout {
+                    align: align(layout(types, ty)?),
+                    flags: complex.flags | AggregateFlags::MEMORY,
+                    ..complex
+                }
+            } else {
+                complex
+            },
+        )
     } else if matches!(types.kind(types.non_atomic(ty)), TypeKind::Vector { .. })
         || matches!(types.kind(ty), TypeKind::BitInt { .. })
     {

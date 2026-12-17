@@ -2061,8 +2061,10 @@ aggregate `va_arg` descriptors use the same storage preflight as fixed aggregate
 counts must also fit `u32`, as required by IR indices and LLVM-C.
 
 **System V x86-64** (Linux): eightbyte classification per the psABI §3.2.3, with
-Clang's choices where the document leaves room — aggregates over 16 bytes,
-with a misaligned member or a flexible array member are MEMORY; INTEGER
+Clang's choices where the document leaves room — aggregates over 16 bytes or
+with a misaligned member are MEMORY, and so, under the Clang identity, are
+those with a flexible array member, which GCC (since 4.4) and the GCC
+identity classify by their other members; INTEGER
 eightbytes travel as the narrowest integer covering their scalars (or the lone
 scalar's own type), SSE ones as `f32` or `f64`, SSE+SSEUP as `f128`, and a
 narrow low part before a narrow high part widens to eight bytes. Arguments get
@@ -2082,6 +2084,20 @@ whole union. Lowering also gives an array variable of at least 16 bytes, or of
 variable length, 16-byte storage on the GNU targets unless its declaration
 specifies an alignment (psABI §3.1.2), without changing the C type's
 alignment.
+
+Atomic types split the two compilers. Clang's `X86_64ABIInfo::classify` has
+no case for an atomic type and leaves its eightbyte MEMORY, so under the
+Clang identity a record with an `_Atomic` member at any depth (an array
+element, a nested record, a union member) and an `_Atomic(_Complex T)`
+parameter or result go in memory (`byval` and `sret`), whatever the atomic
+value's type, also where AVX would pass the record whole in YMM; an atomic
+scalar or vector itself travels as its value type. GCC classifies the value
+types, and the GCC identity does too. Lowering marks such layouts `memory`
+(`types::clang_memory_for_atomic_member`, which every System V
+classification asks first).
+`src/abi/tests/conformance/atomic_members.rs` exchanges them with Clang and
+`tests/fixtures/programs/atomic_member_abi.c` links bcc's halves with the
+claimed compiler's under each identity.
 
 **Win64** (both Windows targets): aggregates of 1, 2, 4 or 8 bytes without a
 flexible array member travel as integers of that size and come back in RAX;
@@ -2756,7 +2772,10 @@ take it on any target.
   [results](docs/research/gcc-torture-execute-results.md)), and
   `scripts/random_program_conformance.py` compares bcc's interpreter and
   native arms with Clang on Csmith and YARPGen programs
-  ([results](docs/research/conformance-testing-2026-10-14.md)). Both are
+  ([results](docs/research/conformance-testing-2026-10-14.md)); the
+  [2026-12-16 campaign](docs/research/conformance-testing-2026-12-16.md)
+  repeated it on a Linux host with the LLVM test-suite's `SingleSource`
+  programs, c-testsuite and a random ABI-exchange generator. These are
   surveys run by hand, not test gates. Embench and Polybench for performance
   are still to come (see the methodology note).
 
@@ -4019,7 +4038,12 @@ A 64-byte result is `whole 64` for Clang, which LLVM splits over YMM0 and YMM1,
 and memory for GCC. `__int128` lanes stay in memory for both. A named
 vector in a variadic function is on the stack for Clang, since LLVM's
 `CC_X86_64_C` says `CCIfNotVarArg`, and in YMM for GCC, which bcc can't write,
-so GCC's identity refuses it where another object could reach the function. A
+so GCC's identity refuses it where another object could reach the function.
+Under Clang's identity such a vector, or a record that would travel whole,
+is memory for both back ends (the native back end used to take YMM0 for it),
+in a stack slot aligned to the vector's size, 32 bytes, as LLVM places the
+`<8 x i32>` Clang passes, even where a typedef or the record lowers the C
+alignment. A
 vector member of a structure classifies
 as one unit (`f128` for 16 bytes, `f64` for 8, an integer for 1 to 4), as
 Clang's `classify` treats a vector field; a one-lane `double` member puts

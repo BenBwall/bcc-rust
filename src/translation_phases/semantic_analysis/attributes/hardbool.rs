@@ -411,6 +411,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             tainted:              Cell::new(false),
             unmodeled:            Cell::new(None),
             contains_flexible:    Cell::new(false),
+            contains_atomic:      Cell::new(false),
             compatible:           Cell::new(base),
             packed:               Cell::new(false),
             microsoft_layout:     Cell::new(None),

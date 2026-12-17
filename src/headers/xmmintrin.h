@@ -72,17 +72,18 @@ __BCC_SSE __m128 _mm_sqrt_ps(__m128 __a) { return (__m128)__bcc_builtin_ia32_sqr
  * correctly rounded values, which lie within that bound but differ from
  * a processor's table. Like the instructions, they read a subnormal as a
  * zero of its sign, and RCPPS gives a zero for a magnitude of 2^126 or
- * more, whose reciprocal is subnormal. */
+ * more, whose reciprocal is subnormal. The bounds are spelled without
+ * hexadecimal floating constants, which C89 lacks. */
 __BCC_SSE float __bcc_rcp(float __x) {
   float __m = __builtin_fabsf(__x);
-  if (__m < 0x1p-126f)
+  if (__m < __FLT_MIN__)
     return __builtin_copysignf(__builtin_inff(), __x);
-  if (__m >= 0x1p126f && __m <= 0x1.fffffep127f)
+  if (__m >= 1.0f / __FLT_MIN__ && __m <= __FLT_MAX__)
     return __builtin_copysignf(0.0f, __x);
   return 1.0f / __x;
 }
 __BCC_SSE float __bcc_rsqrt(float __x) {
-  if (__builtin_fabsf(__x) < 0x1p-126f)
+  if (__builtin_fabsf(__x) < __FLT_MIN__)
     return __builtin_copysignf(__builtin_inff(), __x);
   return 1.0f / __builtin_elementwise_sqrt(__x);
 }

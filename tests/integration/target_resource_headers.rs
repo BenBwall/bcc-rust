@@ -65,4 +65,37 @@ mod tests {
             }
         }
     }
+
+    /// `<cpuid.h>` and `<x86intrin.h>` comment with `//`, which a system
+    /// header may do in C89 as well: Clang and GCC read their own headers
+    /// so, and bcc's bundled copies of Clang's need it.
+    #[test]
+    fn resource_headers_with_line_comments_compile_in_c89() {
+        let bcc = Path::new(env!("CARGO_BIN_EXE_bcc-rust"));
+        for standard in ["c89", "gnu89"] {
+            for identity in ["clang", "gcc"] {
+                let output = Command::new(bcc)
+                    .args([
+                        "--target=x86_64-unknown-linux-gnu",
+                        &format!("-std={standard}"),
+                        &format!("--compiler-identity={identity}"),
+                        "-ffreestanding",
+                        "-nostdlibinc",
+                        "-fsyntax-only",
+                        "tests/fixtures/targets/c89_resource_headers.c",
+                    ])
+                    .env("NO_COLOR", "1")
+                    .env_remove("CLICOLOR_FORCE")
+                    .env_remove("CPATH")
+                    .env_remove("C_INCLUDE_PATH")
+                    .output()
+                    .unwrap();
+                let diagnostics = String::from_utf8_lossy(&output.stderr);
+                assert!(
+                    output.status.success() && !diagnostics.contains("error:"),
+                    "{standard} {identity}: {diagnostics}"
+                );
+            }
+        }
+    }
 }

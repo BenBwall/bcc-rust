@@ -338,12 +338,16 @@ impl ArgumentAssigner {
     }
 
     /// The stack location of an argument copied whole to the stack (System
-    /// V `byval`), aligned to at least eight bytes.
+    /// V `byval`), aligned to at least eight bytes. Even an empty one (a
+    /// zero-sized GNU record with a flexible array member) takes one
+    /// eight-byte slot, as LLVM's `CCState::HandleByVal` gives every `byval`
+    /// argument at least the minimum slot, so Clang finds the arguments after
+    /// it eight bytes further on.
     pub(crate) fn memory(&mut self, size: u32, align: u32) -> u32 {
         let align = align.max(8);
         self.stack = self.stack.next_multiple_of(align);
         let offset = self.stack_offset();
-        self.stack += size.next_multiple_of(8);
+        self.stack += size.max(1).next_multiple_of(8);
         offset
     }
 
