@@ -744,5 +744,298 @@
     }
    }
   ]
+ },
+ "bearssl-no-rdrand": {
+  "version": "0.6",
+  "summary": "BearSSL with its RDRAND seeder off (-DBR_RDRAND=0): bcc's headers have no _rdrand32_step",
+  "archives": [
+   {
+    "file": "bearssl-0.6.tar.gz",
+    "sha256": "6705bba1714961b41a728dfc5debbe348d2966c117649392f8c8139efc83ff14",
+    "url": "https://bearssl.org/bearssl-0.6.tar.gz"
+   }
+  ],
+  "top": "bearssl-0.6",
+  "steps": [
+   {
+    "name": "build",
+    "kind": "build",
+    "argv": [
+     "make",
+     "-j{jobs}",
+     "CC={cc}",
+     "LD={cc}",
+     "LDDLL={cc}",
+     "CFLAGS=-W -Wall -Os -fPIC -DBR_RDRAND=0"
+    ],
+    "timeout": 3600
+   },
+   {
+    "name": "testcrypto",
+    "kind": "test",
+    "argv": [
+     "build/testcrypto",
+     "all"
+    ],
+    "timeout": 3600,
+    "continue": true,
+    "summary": {
+     "kind": "regex",
+     "pass": "^Test \\S+: \\.*\\s*done\\.",
+     "fail": "^Test \\S+: .*(ERR|FAIL)"
+    }
+   },
+   {
+    "name": "testx509",
+    "kind": "test",
+    "argv": [
+     "build/testx509"
+    ],
+    "timeout": 600,
+    "summary": {
+     "kind": "regex",
+     "pass": ": OK$",
+     "fail": "(?i)fail|error"
+    }
+   }
+  ]
+ },
+ "gawk": {
+  "version": "5.3.1",
+  "summary": "GNU awk; gnulib configure, its own test suite of about 900 awk programs",
+  "archives": [
+   {
+    "file": "gawk-5.3.1.tar.xz",
+    "sha256": "694db764812a6236423d4ff40ceb7b6c4c441301b72ad502bb5c27e00cd56f78",
+    "url": "https://ftp.gnu.org/gnu/gawk/gawk-5.3.1.tar.xz"
+   }
+  ],
+  "top": "gawk-5.3.1",
+  "steps": [
+   {
+    "name": "configure",
+    "kind": "configure",
+    "argv": [
+     "./configure",
+     "--disable-nls"
+    ],
+    "timeout": 1800
+   },
+   {
+    "name": "build",
+    "kind": "build",
+    "argv": [
+     "make",
+     "-j{jobs}"
+    ],
+    "timeout": 3600
+   },
+   {
+    "name": "check",
+    "kind": "test",
+    "argv": [
+     "make",
+     "check"
+    ],
+    "timeout": 3600,
+    "summary": {
+     "kind": "regex",
+     "pass": "^ALL TESTS PASSED",
+     "fail": "^\\d+ TESTS? FAILED"
+    }
+   }
+  ],
+  "artifacts": [
+   "{top}/config.h",
+   "{top}/config.log"
+  ]
+ },
+ "m4": {
+  "version": "1.4.19",
+  "summary": "GNU m4; gnulib configure, make check (gnulib's tests and m4's own)",
+  "archives": [
+   {
+    "file": "m4-1.4.19.tar.xz",
+    "sha256": "63aede5c6d33b6d9b13511cd0be2cac046f2e70fd0a07aa9573a04a82783af96",
+    "url": "https://ftp.gnu.org/gnu/m4/m4-1.4.19.tar.xz"
+   }
+  ],
+  "top": "m4-1.4.19",
+  "steps": [
+   {
+    "name": "configure",
+    "kind": "configure",
+    "argv": [
+     "./configure",
+     "--disable-nls"
+    ],
+    "timeout": 1800
+   },
+   {
+    "name": "build",
+    "kind": "build",
+    "argv": [
+     "make",
+     "-j{jobs}"
+    ],
+    "timeout": 3600
+   },
+   {
+    "name": "check",
+    "kind": "test",
+    "argv": [
+     "make",
+     "-k",
+     "check",
+     "-j{jobs}"
+    ],
+    "timeout": 3600,
+    "summary": "automake",
+    "tolerate_exit": true
+   }
+  ],
+  "artifacts": [
+   "{top}/config.h",
+   "{top}/config.log"
+  ]
+ },
+ "libpng": {
+  "version": "1.6.44",
+  "summary": "PNG library against the system zlib; autoconf, make check",
+  "archives": [
+   {
+    "file": "libpng-1.6.44.tar.xz",
+    "sha256": "60c4da1d5b7f0aa8d158da48e8f8afa9773c1c8baa5d21974df61f1886b8ce8e",
+    "url": "https://download.sourceforge.net/libpng/libpng-1.6.44.tar.xz"
+   }
+  ],
+  "top": "libpng-1.6.44",
+  "steps": [
+   {
+    "name": "configure",
+    "kind": "configure",
+    "argv": [
+     "./configure"
+    ],
+    "timeout": 1800
+   },
+   {
+    "name": "build",
+    "kind": "build",
+    "argv": [
+     "make",
+     "-j{jobs}"
+    ],
+    "timeout": 3600
+   },
+   {
+    "name": "check",
+    "kind": "test",
+    "argv": [
+     "make",
+     "check",
+     "-j{jobs}"
+    ],
+    "timeout": 3600,
+    "summary": "automake"
+   }
+  ],
+  "artifacts": [
+   "{top}/config.h",
+   "{top}/config.log",
+   "{top}/pnglibconf.h"
+  ]
+ },
+ "tcc": {
+  "version": "mob 6b8bc7f",
+  "summary": "Tiny C Compiler's development branch (0.9.27 no longer builds against glibc 2.34+) built by CC; its own make test",
+  "archives": [
+   {
+    "file": "tinycc-6b8bc7f.tar.gz",
+    "sha256": "0ab627ecd62b8e9a036f8d7b5d48a61c5bec305e99576beed08897290357a122",
+    "url": "https://github.com/TinyCC/tinycc/archive/6b8bc7fc03fc49d4bbf85bf675b17a3eba4ff634.tar.gz"
+   }
+  ],
+  "top": "tinycc-6b8bc7fc03fc49d4bbf85bf675b17a3eba4ff634",
+  "steps": [
+   {
+    "name": "configure",
+    "kind": "configure",
+    "argv": [
+     "./configure",
+     "--cc={cc}"
+    ],
+    "timeout": 600
+   },
+   {
+    "name": "build",
+    "kind": "build",
+    "argv": [
+     "make",
+     "-j{jobs}"
+    ],
+    "timeout": 1800
+   },
+   {
+    "name": "test",
+    "kind": "test",
+    "argv": [
+     "make",
+     "-k",
+     "test"
+    ],
+    "timeout": 1800,
+    "tolerate_exit": true,
+    "summary": {
+     "kind": "regex",
+     "pass": "^(Test: \\S+\\.\\.\\.|------------ test\\S* ------------)$",
+     "fail": "^(Test: \\S+\\.\\.\\. failed|make\\[\\d\\]: \\*\\*\\*)"
+    }
+   }
+  ],
+  "artifacts": [
+   "{top}/config.h",
+   "{top}/config.mak"
+  ]
+ },
+ "quickjs": {
+  "version": "2024-01-13",
+  "summary": "QuickJS JavaScript engine (computed gotos, -fwrapv); make qjs, make test, without LTO",
+  "archives": [
+   {
+    "file": "quickjs-2024-01-13.tar.xz",
+    "sha256": "3c4bf8f895bfa54beb486c8d1218112771ecfc5ac3be1036851ef41568212e03",
+    "url": "https://bellard.org/quickjs/quickjs-2024-01-13.tar.xz"
+   }
+  ],
+  "top": "quickjs-2024-01-13",
+  "steps": [
+   {
+    "name": "build",
+    "kind": "build",
+    "argv": [
+     "make",
+     "-j{jobs}",
+     "CONFIG_LTO=",
+     "CC={cc}",
+     "HOST_CC={cc}",
+     "qjs",
+     "run-test262"
+    ],
+    "timeout": 5400
+   },
+   {
+    "name": "test",
+    "kind": "test",
+    "argv": [
+     "make",
+     "CONFIG_LTO=",
+     "CC={cc}",
+     "HOST_CC={cc}",
+     "test"
+    ],
+    "timeout": 3600
+   }
+  ]
  }
 }

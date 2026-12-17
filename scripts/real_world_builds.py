@@ -27,8 +27,9 @@ Arms (the compiler is `--cc`, or `--reference-cc` for the reference arms):
     clang        the reference Clang
     gcc          the host GCC
 
-`--personality gcc|clang` adds `--gcc-mode` or `--clang-mode` to the bcc arms
-(and names the result `PROJECT-ARM-PERSONALITY`).
+`--personality gcc|clang` adds `--gcc-mode` or `--clang-mode` to the bcc arms,
+passing the arm's own options through `-Xbcc`, and names the result
+`PROJECT-ARM-PERSONALITY`.
 
 Usage, from the repository root:
 
@@ -99,6 +100,8 @@ def main(argv=None):
     compare = commands.add_parser("compare", help="compare two result files")
     compare.add_argument("reference", type=Path)
     compare.add_argument("candidate", type=Path)
+    report = commands.add_parser("report", help="a Markdown table of every result against its reference")
+    report.add_argument("output", type=Path)
     args = parser.parse_args(argv)
     manifest = load_manifest()
     if args.command == "list":
@@ -107,6 +110,9 @@ def main(argv=None):
         return 0
     if args.command == "fetch":
         return fetch_archives(manifest, args.sources, args.projects or sorted(manifest))
+    if args.command == "report":
+        print(render_report(args.output))
+        return 0
     if args.command == "compare":
         report = compare_results(load_result(args.reference), load_result(args.candidate))
         print(render_comparison(report))
@@ -130,7 +136,10 @@ def run_project(manifest, args):
     if args.personality:
         if kind != "cc":
             sys.exit("--personality applies to the bcc arms only")
-        flags.insert(0, PERSONALITIES[args.personality])
+        # A personality reads its compiler's options: bcc's own reach it
+        # through `-Xbcc`, as docs/design/driver-modes.md describes.
+        flags = [PERSONALITIES[args.personality]] + [
+            word for flag in flags for word in ("-Xbcc", flag)]
         label += f"-{args.personality}"
     flags += args.flag
     output = args.output.resolve()
@@ -520,6 +529,57 @@ def render_comparison(report):
     for key, rss in report["memory_over_1g"].items():
         lines.append(f"  over 1 GB ({rss // 1024} MB): {key}")
     return "\n".join(lines)
+
+
+def render_report(output):
+    """One row per result in `output`, each bcc arm against the reference
+    of its identity: `clang` for bcc's own command line and the Clang
+    personality, `gcc` for the GCC personality."""
+    results = {path.stem: path for path in sorted(output.glob("*.json"))}
+    rows = ["| Project | Arm | Status | Configure differences | Tests (reference → arm) "
+            "| Compile CPU ratio (median) |", "| --- | --- | --- | ---: | --- | ---: |"]
+    for label, path in results.items():
+        result = load_result(path)
+        if result["arm"] in ("clang", "gcc"):
+            reference_label = None
+        else:
+            identity = "gcc" if result.get("personality") == "gcc" else "clang"
+            reference_label = f"{result['project']}-{identity}"
+        tests = "; ".join(
+            f"{step['name']}: {format_tests(step)}" for step in result["steps"]
+            if step["kind"] == "test")
+        if reference_label is None or reference_label not in results:
+            rows.append(f"| {result['project']} | {result['arm']} | {result['status']} | "
+                        f"| {tests} | |")
+            continue
+        comparison = compare_results(load_result(results[reference_label]), result)
+        tests = "; ".join(
+            f"{test['step']}: {format_counts(test['tests'][0])} → {format_counts(test['tests'][1])}"
+            + ("" if test["output_matches"] is None
+               else (" (same output)" if test["output_matches"] else " (output differs)"))
+            for test in comparison["tests"]
+            if any(step["name"] == test["step"] and step["kind"] == "test"
+                   for step in result["steps"]))
+        arm = result["arm"] + (f" ({result['personality']})" if result.get("personality") else "")
+        median = comparison["cpu_ratio_median"]
+        rows.append(f"| {result['project']} | {arm} | {result['status']} | "
+                    f"{len(comparison['configure_differences'])} | {tests} | "
+                    f"{'' if median is None else f'{median:.1f}'} |")
+    return "\n".join(rows)
+
+
+def format_tests(step):
+    return format_counts(step.get("tests")) if step.get("tests") else step["status"]
+
+
+def format_counts(counts):
+    """`pass/total` with the skips, failures and errors that are not 0."""
+    if not counts:
+        return "exit status"
+    text = f"{counts.get('pass', 0)}/{counts.get('total', 0)}"
+    extra = [f"{counts[name]} {name}" for name in ("skip", "xfail", "fail", "error")
+             if counts.get(name)]
+    return text + (f" ({', '.join(extra)})" if extra else "")
 
 
 # --- archives -------------------------------------------------------------

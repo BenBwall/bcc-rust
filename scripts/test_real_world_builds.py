@@ -166,6 +166,28 @@ class ComparisonTests(unittest.TestCase):
         self.assertIn("DIFFERS", rwb.render_comparison(report))
 
 
+class ReportTests(unittest.TestCase):
+    def test_each_arm_is_reported_against_its_identity_reference(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            def write(label, arm, personality, tests, configure):
+                (output / f"{label}.json").write_text(json.dumps({
+                    "project": "p", "arm": arm, "personality": personality, "label": label,
+                    "status": "pass", "configure": configure,
+                    "steps": [{"name": "check", "kind": "test", "status": "pass", "tests": tests}],
+                    "compiles": {"units": {}}}))
+            write("p-clang", "clang", None, {"total": 3, "pass": 2, "skip": 1}, {"h:A": "1"})
+            write("p-gcc", "gcc", None, {"total": 3, "pass": 3}, {"h:A": "2"})
+            write("p-bcc-clang", "bcc", "clang", {"total": 3, "pass": 1, "fail": 1, "skip": 1},
+                  {"h:A": "1"})
+            write("p-bcc-gcc", "bcc", "gcc", {"total": 3, "pass": 3}, {"h:A": "1"})
+            table = rwb.render_report(output).splitlines()
+            self.assertIn("| p | bcc (clang) | pass | 0 | check: 2/3 (1 skip) → 1/3 (1 skip, 1 fail) |  |",
+                          table)
+            self.assertIn("| p | bcc (gcc) | pass | 1 | check: 3/3 → 3/3 |  |", table)
+            self.assertIn("| p | clang | pass | | check: 2/3 (1 skip) | |", table)
+
+
 class FileSafetyTests(unittest.TestCase):
     def test_remove_tree_refuses_paths_outside_the_root(self):
         with tempfile.TemporaryDirectory() as directory:
