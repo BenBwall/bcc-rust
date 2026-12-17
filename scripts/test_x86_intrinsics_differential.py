@@ -198,6 +198,14 @@ class JudgementTests(unittest.TestCase):
         self.assertEqual(audit.judge_case(add, {add.tag: [nan_plus]}, {add.tag: [nan_minus]},
                                           "")[0], "wrong")
 
+    def test_the_interpreter_has_no_random_number_ready(self):
+        rdrand = intrinsic("_rdrand32_step", [("pointer", "unsigned int *")], "int", "rdrnd")
+        case = audit.make_cases(rdrand)[0]
+        reference = {case.tag: ["1"]}
+        self.assertEqual(audit.judge_case(case, reference, {case.tag: ["0"]}, "", "I0")[0], "pass")
+        self.assertEqual(audit.judge_case(case, reference, {case.tag: ["0"]}, "", "A0")[0], "wrong")
+        self.assertEqual(audit.judge_case(case, reference, {case.tag: ["1"]}, "", "B0")[0], "pass")
+
     def test_an_intrinsic_takes_its_worst_case(self):
         self.assertEqual(audit.intrinsic_status(["pass", "wrong", "built"]), "wrong")
         self.assertEqual(audit.intrinsic_status(["pass", "built"]), "built")

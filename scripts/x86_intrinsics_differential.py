@@ -120,6 +120,9 @@ NONDETERMINISTIC = re.compile(
     r"^(_rdrand\d+_step|_rdseed\d+_step|__rdtsc|__rdtscp|_rdtsc|_rdpid_u32|__cpuid.*|"
     r"__get_cpuid.*|_xgetbv|_mm\d*_undefined_.*|_readfsbase_u\d+|_readgsbase_u\d+|"
     r"_mm_getcsr|_MM_GET_.*|__readeflags|_mm_malloc|_xsave.*|_fxsave.*|__rdpmc|_rdpmc)$")
+# What bcc's interpreter documents for an instruction a processor answers
+# its own way: its generator never has a random number ready.
+INTERPRETED = {re.compile(r"^_rd(rand|seed)\d+_step$"): "0"}
 # Approximations: `float` lanes compared within 1.5 * 2^-12, relatively.
 APPROXIMATE = re.compile(r"^_mm(256)?_(rcp|rsqrt)_(ps|ss)$")
 # Negating FMAs: whether a NaN operand keeps its sign depends on whether the
@@ -142,6 +145,9 @@ FIXED_IMMEDIATES = {"_xgetbv": 0}
 EXCLUDED = re.compile(r"^__SSC_MARK$")
 # Inputs that index memory: only small lanes keep them inside the buffer.
 SMALL_ONLY = re.compile(r"gather")
+# Bit scans, undefined for zero, which the small and special inputs hold:
+# random operands only.
+RANDOM_ONLY = re.compile(r"^(__bs[fr][dq]|_bit_scan_(forward|reverse))$")
 
 FLOAT_VECTORS = {"__m128": "f", "__m256": "f", "__m128d": "d", "__m256d": "d",
                  "__m128_u": "f", "__m256_u": "f", "__m128d_u": "d", "__m256d_u": "d"}
@@ -454,7 +460,8 @@ def lane_kind(type_):
 
 
 def make_cases(intrinsic):
-    modes = (1,) if SMALL_ONLY.search(intrinsic.name) else (0, 1, 2)
+    modes = (1,) if SMALL_ONLY.search(intrinsic.name) else (0,) if RANDOM_ONLY.match(
+        intrinsic.name) else (0, 1, 2)
     seed = sum(ord(c) * 31 ** i for i, c in enumerate(intrinsic.name)) % 1_000_003
     cases = []
     for mode in modes:
@@ -580,7 +587,7 @@ ERROR_LINE = re.compile(r"^(?P<file>[^:\s]+\.c):(?P<line>\d+):(?P<col>\d+): erro
 def settle_with_clang(clang, cases, workdir, stem, runnable):
     """Builds the program with Clang, adjusting cases from its errors until
     it builds; cases Clang cannot build are dropped as unprobed."""
-    for _ in range(6):
+    for _ in range(10):
         live = [c for c in cases if not c.unprobed]
         source, line_map = program_source(live, [runnable(c) for c in live])
         path = workdir / f"{stem}.c"
@@ -613,6 +620,10 @@ def settle_with_clang(clang, cases, workdir, stem, runnable):
                 value = re.search(r"argument value (-?\d+) is outside", message)
                 if value and argument is None:
                     argument = next((j for j in only if case.immediates.get(j) == int(value[1])), None)
+                if argument is None and only and vector_type(message):
+                    # One operand at a time: the first taken for an
+                    # immediate becomes the vector Clang wanted.
+                    argument = only[0]
             vector = vector_type(message)
             needs = re.search(r"needs target feature ([\w.,|-]+)|requires target feature '([\w.-]+)'", message)
             parameter = re.search(r"to parameter of type '([^']*)'", message)
@@ -738,7 +749,8 @@ def classify_failure(text, name):
     if re.search(r"(undeclared|implicit declaration|implicitly declaring).{0,40}" + escaped, text) or \
             re.search(escaped + r".{0,40}(undeclared|not declared)", text):
         return "missing"
-    if re.search(r"not supported|unsupported|not implemented|cannot (lower|run|encode)|refus", text):
+    if re.search(r"not supported|unsupported|unavailable|not implemented|cannot (lower|run|encode)|"
+                 r"refus", text):
         return "refused"
     return "error"
 
@@ -781,9 +793,15 @@ def same_but_nan_signs(expected, actual, width):
     return True
 
 
-def judge_case(case, reference, output, run_status):
+def judge_case(case, reference, output, run_status, arm=""):
     """pass or wrong for a case an arm built and ran: its result line and
-    the lines of the memory and lvalues it wrote (`tag+m`, `tag+0`)."""
+    the lines of the memory and lvalues it wrote (`tag+m`, `tag+0`). The
+    interpreter's documented answers ([`INTERPRETED`]) stand in for the
+    reference there."""
+    if arm == "I0" and reference.get(case.tag) != ["not-run"]:
+        for pattern, answer in INTERPRETED.items():
+            if pattern.match(case.intrinsic.name):
+                reference = {case.tag: [answer]}
     tags = [tag for tag in reference if tag == case.tag or tag.startswith(case.tag + "+")]
     if not output or case.tag not in output:
         return "error", run_status or "no output"
@@ -871,7 +889,8 @@ def audit_arm(args, arm, live, reference, runnable, workdir, stem, results, deta
                     if phase == "build":
                         status, detail = classify_failure(text, case.intrinsic.name), text.strip()[-600:]
                     else:
-                        status, detail = judge_case(case, reference, output, text if phase == "run" else "")
+                        stopped_text = text if phase == "run" else ""
+                        status, detail = judge_case(case, reference, output, stopped_text, arm)
                         if not runnable(case) and status == "pass":
                             status = "built"
                     results[case.tag][arm], details[case.tag][arm] = status, detail
@@ -891,7 +910,7 @@ def audit_arm(args, arm, live, reference, runnable, workdir, stem, results, deta
                 continue
             if stopped is not None:
                 continue
-            status, detail = judge_case(case, reference, output, "")
+            status, detail = judge_case(case, reference, output, "", arm)
             if not runnable(case) and status == "pass":
                 status = "built"
             results[case.tag][arm], details[case.tag][arm] = status, detail
