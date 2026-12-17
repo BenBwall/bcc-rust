@@ -1345,3 +1345,116 @@ inline-only bodies (4 of the 22 folds), and one test each for
 attributes), `mode (BC)`, `no_callee_saved_registers` and
 `__builtin_counted_by_ref`. The `-fexceptions` and `-frounding-math` rows
 of 2026-12-14 are empty.
+
+## Rerun on `main` at `e9c75d604` (2026-12-17), and two options
+
+Run as the 2026-12-16 rerun, with the tracked runner, GCC identity, three
+workers and a 60-second deadline, on the dev-profile binary of `main` after
+#532, #533, #534 and #535 (`build/scratch.survey1217/runs.sh`, which also
+reran the torture, `dfp` and WebAssembly surveys:
+[2026-12-17 torture record](gcc-torture-execute-linux-2026-12-17.md)), and
+once more with `--implemented-options`, the option list #532 added
+(`scripts/gcc_survey_options.list`), from an export of `main`'s own
+`scripts/`. The branch `agent/survey-1217` then implements
+`-finstrument-functions` and `-fshort-enums`, and its binary was run the
+same three ways under the branch's runners:
+
+| Binary | Runner flags | A0 pass | B0 pass | A1 pass | B1 pass | Pass in every arm run |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `main` at `13469eb03` (2026-12-16) | none | 1,987 | 1,989 | | | 1,987 |
+| `main` at `e9c75d604` | none | 1,987 | 1,989 | | | 1,987 |
+| `agent/survey-1217` | none | 1,987 | 1,989 | | | 1,987 |
+| `main` at `13469eb03` (2026-12-16) | all three | 2,009 | 2,011 | 2,011 | 2,013 | 2,006 |
+| `main` at `e9c75d604` | all three | 2,009 | 2,011 | 2,016 | 2,018 | 2,006 |
+| `agent/survey-1217` | all three | 2,009 | 2,011 | 2,016 | 2,018 | 2,006 |
+| `main` at `e9c75d604` | all three, `--implemented-options` | 2,017 | 2,023 | 2,024 | 2,030 | 2,014 |
+| `agent/survey-1217` | all three, `--implemented-options` | 2,018 | 2,024 | 2,025 | 2,031 | 2,015 |
+
+**No test passes in fewer arms than on 2026-12-16** under the same runner
+flags, and every arm failing in both runs fails with the same message, but
+for #532's `bitfld-9` (258 and 414 such arms). The changes:
+
+| PR | Tests | Change |
+| --- | --- | --- |
+| #532 | `20031102-1`, `loop-2`, `pr27959`, `pr27959-2`, `pr48837` | link error → pass in A1 and B1 (all three flags): calls of C99 inline-only functions take the inline body where bcc's optimizer runs; A0 and B0 still fail to link, as GCC's and Clang's `-O0` code does |
+| #532 | `bitfld-9` | front-end error ("missing type specifier") → wrong result, both countings: the member's implicit `int` is accepted, and the test needs `-funsigned-bitfields -fsigned-char`, which only `--implemented-options` passes |
+
+With `--implemented-options` on `main` (no 2026-12-16 run to compare), the
+list passes `-fstrict-flex-arrays` and `-funsigned-bitfields -fsigned-char`
+(#532: `pr101836`, `_1`, `_2`, `_3` and `bitfld-9` pass in every arm) and
+`-fsplit-stack` (#533: `split-1`, `-2`, `-5`, `pr85388-1`, `-2` pass in every
+arm; `split-3` and `pr85388-3` pass in B0 and B1; `split-6` and `pr85388-5`,
+which passed only because the option was dropped, are refused by name in
+A0 and A1 with `split-3` and `pr85388-3`: LLVM 23 gives a variadic function
+no stack-limit check). These are #533's own after-counts.
+
+The runs of 2026-12-17 first read the option list from the branch's
+worktree, which already named the two new options, so `main`'s binary was
+handed `-finstrument-functions` for `20001117-1` and refused it; that run
+was discarded and repeated from `main`'s `scripts/`, which the table uses.
+
+### `-finstrument-functions` and `-fshort-enums`
+
+Both were refused as unknown arguments; the GCC identity's personality
+refused `-fshort-enums` as an option that changes the program.
+
+- `-finstrument-functions` makes lowering call
+  `__cyg_profile_func_enter (this_fn, call_site)` at each function's entry and
+  `__cyg_profile_func_exit` before each return, after the return's cleanups
+  and before a `musttail` call, so the LLVM and native back ends and the
+  interpreter run the same calls ([middle-end.md](../../middle-end.md),
+  "Function instrumentation"). `no_instrument_function` and naked functions
+  are left alone; interrupt handlers and WebAssembly targets, which have no
+  return address to report, are refused by name. `20001117-1` passed before
+  only because the runner dropped the option; it passes with it now, and
+  the torture `eeprof-1`, which checks the calls' order and addresses,
+  passes in all six arms under both identities.
+- `-fshort-enums` gives every enumeration without a fixed underlying type
+  the smallest integer type its range fits, as GNU `packed` gives one
+  (`language-standards.md`); `torture/pr71598-2`, which stores through
+  `unsigned short *` and `unsigned char *` into such enumerations, passes in
+  every arm.
+
+The branch's binary gives `main`'s class in every arm and `main`'s
+message in every failing arm without the runner's flags and with all three
+(258 and 414 arms). With `--implemented-options` the one change is
+`torture/pr71598-2`, front-end error → pass in every arm; `20001117-1` gets
+its option and passes in every arm, as it did without it; the other 370
+failing arms keep their messages.
+
+### Remaining failures (all flags, `--implemented-options`)
+
+102 tests fail in at least one of the four arms on the branch (103 on
+`main`; 111 on 2026-12-16 without the option list). By cause, ranked:
+
+| Class | Tests | Cause | Tests by name |
+| --- | ---: | --- | --- |
+| O | 26 | object sizes: GCC answers bcc does not copy, `counted_by` (GCC 15), parameter sizes from `access` and array bounds, a loop's trip count, a pointer comparison GCC folds | `builtin-dynamic-object-size-0`, `-1`, `-2`, `-3`, `-4`, `-5`, `-6`, `-8`, `-13`, `-15`, `-16`, `-20`, `-pr120780`, `builtin-object-size-1`, `-2`, `-3`, `-4`, `-6`, `-8`, `-13`, `-15`, `-16`, `flex-array-counted-by-2`, `-3`, `-4`, `-5` |
+| O | 22 | a GCC fold or optimization the test asserts; the first five fail only to link in A0 and B0 since #532 | `20031102-1`, `loop-2`, `pr27959`, `pr27959-2`, `pr48837`, `addr_equal-1`, `builtin-bswap-12`, `builtins-32`, `fold-cstring`, `fold-cvect`, `fwrapv-2`, `noreturn-8`, `pr19633-1`, `pr61441`, `pr88598-3`, `signbit-6`, `strlenopt-81`, `torture/builtin-math-7`, `torture/pr27302`, `torture/pr27302-2`, `va-arg-pack-len-1`, `vrp-overflow-1` |
+| O | 12 | `_Float128x`, which GCC 14 lacks on x86-64 too | `torture/float128x-*` (10), `torture/fp-int-convert-float128x`, `-timode` |
+| O | 10 | GCC's GIMPLE front end | `gimplefe-14`, `pr109732`, `pr119071`, `pr80170`, `pr93820-2`, `pr98211`, `torture/20191011-1`, `torture/pr117363-1`, `torture/pr89595`, `torture/pr93586` |
+| R | 5 | GCC 14 or 15 features bcc refuses | `torture/bfloat16-complex` (`mode (BC)`), `torture/no-callee-saved-run-1a` (`no_callee_saved_registers`), `c23-attr-reproducible-5`, `c23-attr-unsequenced-5` (`__builtin_has_attribute` on GCC 15 attributes), `builtin-counted-by-ref-1` |
+| R | 4 | `-fsplit-stack` in a variadic function on the LLVM arms (A0, A1; B0 and B1 pass) | `split-3`, `split-6`, `pr85388-3`, `pr85388-5` |
+| O | 5 | one option each: `-fno-inline-atomics`, `-fprofile-arcs`, `-Ofast` (and GCC's `sin (atan (x))` fold), `--specs`, `-fexec-charset=ISO-8859-2` | `atomic-noinline`, `gcov-info-to-gcda`, `sinatan-1`, `spec-options`, `utf8-1` |
+| O | 1 | LLVM 23's `-O0` `bf16` legalization (A0 only) | `torture/bfloat16-builtin-issignaling-1` |
+| runner | 4 | `ilp32` (`attr-ms_struct-1`, `-2`), GCC's default `-ansi` (`pragma-align`'s implicit `int main`), a dropped `-Wno-incompatible-pointer-types` (`strlenopt-64` passes in all four arms with it) | `attr-ms_struct-1`, `-2`, `pragma-align`, `strlenopt-64` |
+| O | 4 | type-based alias analysis | `alias-14`, `gnu23-tag-alias-2`, `-5`, `-7` |
+| O | 2 | `-flto` | `gnu23-tag-alias-3`, `pr114713` |
+| O | 3 | one each: `-fplan9-extensions`, GCC 15's `nullptr` default, `[*]` in a member of a structure declared in a prototype (bcc and Clang 23 reject it, GCC takes it) | `anon-struct-12`, `torture/pr119973`, `vla-stexp-2` |
+| runner | 2 | an effective target or `dg-shouldfail` the runner does not evaluate | `atomic-store-6` (LLVM arms), `field-merge-6` (A1, B1) |
+| R | 1 | the builtin works; the test reads the chain through an uninitialized register variable (Clang 23 fails it too) | `cwsc1` |
+| G | 1 | fails with GCC 13.3 too | `pr119151` |
+| | 102 | | |
+
+`strlenopt-64` moves from "`ilp32` or GCC's default flags" to the runner:
+it fails only because the runner passes no `-W` option, and with its
+`-Wno-incompatible-pointer-types` it passes in A0, B0, A1 and B1.
+
+None of these is a miscompile, and none of the clusters of three or more
+is bcc's to take on: they assert GCC's optimizer (object sizes, folds,
+alias analysis), lie outside the GCC 14 identity (`_Float128x`, the
+GIMPLE front end), or are LLVM's limit (`-fsplit-stack` in variadic
+functions, refused by name). The single options left are each a subsystem
+for one test: `-fno-inline-atomics` (every atomic operation as a libatomic
+call), `-fexec-charset` (a conversion table per character set),
+`-fplan9-extensions`, `-fprofile-arcs` and `--specs`.
