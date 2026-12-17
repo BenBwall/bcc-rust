@@ -5031,6 +5031,64 @@ small segment. GCC 15.2's `split-1`, `split-2` and `split-5` pass on all
 four arms and `split-3` on the native ones; `pr85388-1` to `-3` add
 `-fcf-protection`, which both back ends refuse beside it.
 
+## Function instrumentation (2026-12-17)
+
+`-finstrument-functions` (`Hardening::instrument_functions`) makes each
+function a unit defines call `__cyg_profile_func_enter (this_fn,
+call_site)` as it starts and `__cyg_profile_func_exit (this_fn,
+call_site)` before each return, with the function's address and the
+address it returns to (GCC manual, "Instrumentation Options"). Lowering
+writes the calls (`lowering/instrumentation.rs`), as GCC instruments before
+it inlines, so the LLVM and native back ends and the interpreter run the
+same IR, and a body bcc's optimizer later inlines into its caller still
+reports its entry and exit; the entry block computes `func_addr` and
+`return_address` once and every return passes the two values on:
+
+```text
+v0 = func_addr @f
+v1 = return_address
+call @__cyg_profile_func_enter(v0, v1)
+...
+call @__cyg_profile_func_exit(v0, v1)
+ret v2
+```
+
+The exit call follows the cleanups a `return` runs, and a `musttail` call
+comes after it, once its arguments are evaluated, as Clang places it. A
+`longjmp` out of the function, a call that does not return, and an
+exception unwinding the frame under `-fexceptions` call no exit routine, as
+in Clang's code (GCC calls it from a finally clause while an exception
+unwinds). A copy of a function made for one call's
+`__builtin_va_arg_pack ()` reports the function it copies. GNU
+`no_instrument_function` leaves a function alone, as do `naked` functions,
+whose body may hold nothing but assembly, and an inline definition that
+supplies no external definition (C99's inline-only definition, GNU `extern
+inline`, `always_inline` or not): GCC 13.3, GCC 14.2 and Clang 23 call no
+routine from such a body at `-O0` or `-O2`, and its private copy
+(`f.always_inline`) names no external symbol, so a program that links
+without the option links with it. A static function, `inline` or
+`always_inline`, is instrumented wherever its body is expanded, with its own
+address, as in both compilers. A weak inline definition, which bcc emits
+as a weak definition, is instrumented as Clang instruments it, except
+under GCC's rules when it is GNU `extern inline` or `always_inline`, which
+GCC 13.3 and 14.2 leave without calls (GCC instruments only a plain C99
+weak inline definition). One limit both compilers share: the hooks make a
+static function's address observable, so its body is kept even where
+every call is expanded, and a call in that body to a function no unit
+defines, which inlining would have proved dead (`return x ? missing () :
+0` called with 0), fails to link with the option and links without it, in
+GCC, Clang and bcc alike. An interrupt handler, which the
+processor enters without a return address, and every function on
+WebAssembly, whose code has none (Clang's WebAssembly back end cannot lower
+`llvm.returnaddress` either), are refused by name. The two routines are
+called by name (`runtime_calls.rs`): the program defines them, with
+`no_instrument_function`, or links a library that does. GCC's
+`-finstrument-functions-exclude-function-list=`, `-exclude-file-list=` and
+`-finstrument-functions-once` and Clang's
+`-finstrument-functions-after-inlining` and
+`-finstrument-function-entry-bare` are refused by name. Without the option,
+nothing changes.
+
 ## x86 `target` attributes (2026-11-08)
 
 A function's `target("...")` attribute, read in semantic analysis

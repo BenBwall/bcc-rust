@@ -50,6 +50,7 @@ mod icx_cli;
 mod identity_programs;
 mod implicit_fallthrough;
 mod inline_asm;
+mod instrument_functions;
 mod language_cli;
 mod late_builtins;
 mod link_temporary_object;

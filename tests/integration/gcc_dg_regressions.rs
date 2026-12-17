@@ -1785,6 +1785,284 @@ mod tests {
         }
     }
 
+    /// `-fshort-enums` gives each enumeration the smallest integer type
+    /// its range fits, as `packed` gives one (`torture/pr71598-2`): `int`,
+    /// `unsigned short`, `unsigned char`, `signed char`, `unsigned int` and
+    /// `unsigned long` here, whose objects are accessed as those types.
+    /// `-fno-short-enums` after it, and a fixed underlying type, keep the
+    /// size of `int`.
+    #[test]
+    fn short_enums_take_the_smallest_type() {
+        run_everywhere(
+            "gcc_dg_short_enums.c",
+            &["-fshort-enums"],
+            "4 2 1 1 4 8 4\n2 2 2 2\n",
+        );
+        let probe = "enum a { a0 = 1 }; enum b : long { b0 = 1 }; enum c { c0 = -129 \
+                     };\n_Static_assert(sizeof(enum a) == SIZE_A, \
+                     \"a\");\n_Static_assert(sizeof(enum b) == 8, \
+                     \"b\");\n_Static_assert(sizeof(enum c) == SIZE_C, \"c\");\n";
+        for (options, sizes) in [
+            (&["-fshort-enums"][..], ["-DSIZE_A=1", "-DSIZE_C=2"]),
+            (
+                &["-fshort-enums", "-fno-short-enums"][..],
+                ["-DSIZE_A=4", "-DSIZE_C=4"],
+            ),
+            (&[][..], ["-DSIZE_A=4", "-DSIZE_C=4"]),
+        ] {
+            for identity in ["--compiler-identity=gcc", "--compiler-identity=clang"] {
+                let output = bcc(&[
+                    &[
+                        identity,
+                        "--target=x86_64-unknown-linux-gnu",
+                        "-nostdlibinc",
+                        "-std=c23",
+                        "-fsyntax-only",
+                        "--input",
+                        probe,
+                    ][..],
+                    options,
+                    &sizes,
+                ]
+                .concat());
+                assert!(
+                    output.status.success(),
+                    "{identity} {options:?}: {}",
+                    text(&output.stderr)
+                );
+            }
+        }
+    }
+
+    /// GNU `mode` on an enumeration definition gives it that width, with
+    /// and without `-fshort-enums`, wherever the attribute stands on the
+    /// tag, over `packed`; the enumeration is unsigned under GCC's rules
+    /// when no value is negative and signed under Clang's, as each compiler
+    /// makes it. A mode its values do not fit, or that is no integer mode,
+    /// is an error in both; on an enumeration with a C23 fixed type GCC
+    /// ignores the mode and Clang applies it, which bcc refuses by name.
+    #[test]
+    fn enumeration_modes_give_their_width() {
+        let probe = "enum __attribute__((mode(QI))) a { a0 = 1 };\nenum __attribute__((mode(HI))) \
+                     b { b0 = -1 };\nenum c { c0 = 1 } __attribute__((mode(DI)));\nenum \
+                     __attribute__((mode(word))) d { d0 };\nenum __attribute__((packed, \
+                     mode(SI))) e { e0 };\n_Static_assert(sizeof(enum a) == 1 && sizeof(enum b) \
+                     == 2, \"ab\");\n_Static_assert(sizeof(enum c) == 8 && sizeof(enum d) == 8, \
+                     \"cd\");\n_Static_assert(sizeof(enum e) == 4 && _Alignof(enum c) == 8, \
+                     \"e\");\n_Static_assert((enum b)-1 < 0, \"b \
+                     signed\");\n_Static_assert(((enum a)-1 < 0) == SIGNED, \"a\");\n";
+        let run = |identity: &str, options: &[&str], source: &str| {
+            bcc(&[
+                &[
+                    identity,
+                    "--target=x86_64-unknown-linux-gnu",
+                    "-nostdlibinc",
+                    "-std=gnu23",
+                    "--emit=ir",
+                    "--input",
+                    source,
+                ][..],
+                options,
+            ]
+            .concat())
+        };
+        for (identity, signed) in [
+            ("--compiler-identity=gcc", "-DSIGNED=0"),
+            ("--compiler-identity=clang", "-DSIGNED=1"),
+        ] {
+            for short in [&[][..], &["-fshort-enums"]] {
+                let output = run(identity, &[short, &[signed]].concat(), probe);
+                assert!(
+                    output.status.success(),
+                    "{identity} {short:?}: {}",
+                    text(&output.stderr)
+                );
+            }
+            for (source, message) in [
+                (
+                    "enum __attribute__((mode(QI))) e { e0 = -1, e1 = 200 };",
+                    "specified mode too small for enumerated values",
+                ),
+                (
+                    "enum __attribute__((mode(SF))) e { e0 };",
+                    "invalid mode attribute",
+                ),
+            ] {
+                let output = run(identity, &[], source);
+                let stderr = text(&output.stderr);
+                assert!(!output.status.success(), "{identity} {source}");
+                assert!(stderr.contains(message), "{identity} {source}: {stderr}");
+            }
+        }
+        let fixed = "enum __attribute__((mode(HI))) e : int { e0 };\nint size = sizeof(enum e);\n";
+        let output = run("--compiler-identity=gcc", &[], fixed);
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        let output = run("--compiler-identity=clang", &[], fixed);
+        let stderr = text(&output.stderr);
+        assert!(
+            stderr.contains(
+                "not yet supported by lowering: the `mode` attribute on an enumeration with a \
+                 fixed underlying type"
+            ),
+            "{stderr}"
+        );
+    }
+
+    /// The width of an enumeration's mode reaches its enumerators: on an
+    /// MSVC target, whose enumerations are otherwise `int`, a `mode(DI)`
+    /// one keeps 64-bit values, and a `mode(TI)` one 128-bit values on every
+    /// target, as in Clang (and GCC); a value above the signed 128-bit
+    /// range, which only GCC's unsigned `TI` holds, is refused by name.
+    /// `word` and `pointer` are the target's pointer width (4 bytes on
+    /// wasm32), for enumerations and for other declarations. The argument
+    /// must be one mode name (`mode(QI, HI)` is refused, as in both); under
+    /// GCC's rules a mode beside a fixed underlying type is ignored with a
+    /// warning whatever it names, as GCC 14 ignores it.
+    #[test]
+    fn enumeration_modes_reach_enumerators_and_targets() {
+        let check = |target: &str, identity: &str, source: &str| {
+            bcc(&[
+                identity,
+                target,
+                "-nostdlibinc",
+                "-std=gnu23",
+                "-fsyntax-only",
+                "--input",
+                source,
+            ])
+        };
+        let wide = "enum __attribute__((mode(DI))) e { a = 1LL << 40, b };\n_Static_assert(a == \
+                    1LL << 40 && b == (1LL << 40) + 1, \"a b\");\n_Static_assert(sizeof(enum e) \
+                    == 8, \"size\");\n";
+        let ti = "enum __attribute__((mode(TI))) t { t0 = (__int128)1 << 80, t1 \
+                  };\n_Static_assert(t0 == (__int128)1 << 80 && t1 == t0 + 1, \
+                  \"t\");\n_Static_assert(sizeof(enum t) == 16, \"size\");\n";
+        let pointer = "enum __attribute__((mode(pointer))) p { p0 };\ntypedef int w \
+                       __attribute__((mode(word)));\ntypedef int u \
+                       __attribute__((mode(unwind_word)));\n_Static_assert(sizeof(enum p) == \
+                       WIDTH && sizeof(w) == WIDTH, \"p\");\n_Static_assert(sizeof(u) == WIDTH, \
+                       \"u\");\n";
+        for identity in ["--compiler-identity=gcc", "--compiler-identity=clang"] {
+            for target in [
+                "--target=x86_64-pc-windows-msvc",
+                "--target=x86_64-unknown-linux-gnu",
+            ] {
+                for source in [wide, ti] {
+                    let output = check(target, identity, source);
+                    assert!(
+                        output.status.success(),
+                        "{identity} {target}: {}",
+                        text(&output.stderr)
+                    );
+                }
+            }
+            for (target, width) in [
+                ("--target=x86_64-unknown-linux-gnu", "8"),
+                ("--target=wasm32-unknown-unknown", "4"),
+            ] {
+                let output = check(target, identity, &pointer.replace("WIDTH", width));
+                assert!(
+                    output.status.success(),
+                    "{identity} {target}: {}",
+                    text(&output.stderr)
+                );
+            }
+            for malformed in [
+                "enum __attribute__((mode(QI, HI))) e { e0 };",
+                "enum __attribute__((mode(QI + 42))) e { e0 };",
+            ] {
+                let output = check("--target=x86_64-unknown-linux-gnu", identity, malformed);
+                assert!(!output.status.success(), "{identity} {malformed}");
+                assert!(
+                    text(&output.stderr).contains("invalid mode attribute"),
+                    "{identity} {malformed}: {}",
+                    text(&output.stderr)
+                );
+            }
+        }
+        let high = "enum __attribute__((mode(TI))) t { t0 = ((unsigned __int128)1 << 127) + 7 };";
+        let output = check(
+            "--target=x86_64-unknown-linux-gnu",
+            "--compiler-identity=gcc",
+            high,
+        );
+        assert!(
+            text(&output.stderr)
+                .contains("an enumerator above the signed 128-bit range is not supported"),
+            "{}",
+            text(&output.stderr)
+        );
+        let fixed = "enum __attribute__((mode(SF))) e : unsigned long { e0 \
+                     };\n_Static_assert(sizeof(enum e) == 8, \"ignored\");\n";
+        let output = check(
+            "--target=x86_64-unknown-linux-gnu",
+            "--compiler-identity=gcc",
+            fixed,
+        );
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        assert!(
+            text(&output.stderr).contains("mode"),
+            "{}",
+            text(&output.stderr)
+        );
+    }
+
+    /// GNU `__alignof__` and `_Alignof` of an expression whose type is an
+    /// array of unknown size, a flexible array member or `extern T a[];`,
+    /// give its element type's alignment, as GCC and Clang do
+    /// (`flex-array-counted-by-2`); other such expressions and the type name
+    /// follow each identity's compiler.
+    #[test]
+    fn alignof_an_array_of_unknown_size_is_its_elements() {
+        let probe = "struct s { int n; double d[]; } *p;\nstruct t { char c; struct { short x; } \
+                     a[]; } *q;\nextern short ar[];\n_Static_assert(__alignof__(p->d) == 8 && \
+                     _Alignof(p->d) == 8, \"d\");\n_Static_assert(__alignof__(q->a) == 2 && \
+                     __alignof__(ar) == 2, \"a\");\n";
+        for identity in ["--compiler-identity=gcc", "--compiler-identity=clang"] {
+            let output = bcc(&[
+                identity,
+                "--target=x86_64-unknown-linux-gnu",
+                "-nostdlibinc",
+                "-fsyntax-only",
+                "--input",
+                probe,
+            ]);
+            assert!(
+                output.status.success(),
+                "{identity}: {}",
+                text(&output.stderr)
+            );
+        }
+        // Another expression of such a type, and the type name itself: GCC
+        // refuses both as incomplete; Clang takes the element's alignment
+        // (the type name is a C2y change it accepts in every mode).
+        for source in [
+            "_Static_assert(__alignof__(*(int (*)[])0) == 4, \"deref\");",
+            "_Static_assert(_Alignof(int[]) == 4 && __alignof__(short[]) == 2, \"type\");",
+        ] {
+            let check = |identity: &str| {
+                bcc(&[
+                    identity,
+                    "--target=x86_64-unknown-linux-gnu",
+                    "-nostdlibinc",
+                    "-fsyntax-only",
+                    "--input",
+                    source,
+                ])
+            };
+            assert!(
+                !check("--compiler-identity=gcc").status.success(),
+                "gcc {source}"
+            );
+            let output = check("--compiler-identity=clang");
+            assert!(
+                output.status.success(),
+                "clang {source}: {}",
+                text(&output.stderr)
+            );
+        }
+    }
+
     /// A wide character constant of several `wchar_t` units, several
     /// characters or one outside the BMP under `-fshort-wchar`, is GCC's
     /// warning and its last unit: `L'\U0001f600'` is the low surrogate

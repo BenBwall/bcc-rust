@@ -350,6 +350,9 @@ pub(crate) enum UnsupportedAttribute {
     /// arithmetic in x87 registers, whose excess precision bcc's SSE code
     /// would not give.
     TargetX87Math,
+    /// GNU `mode` on an enumeration with a C23 fixed underlying type, which
+    /// Clang gives the mode's width and GCC ignores.
+    FixedEnumMode,
 }
 
 impl UnsupportedAttribute {
@@ -368,6 +371,8 @@ impl UnsupportedAttribute {
             | Self::TargetBaseline =>
                 "a `target` attribute that turns off x87, MMX, FXSR, SSE or SSE2, or asks for \
                  general registers only",
+            | Self::FixedEnumMode =>
+                "the `mode` attribute on an enumeration with a fixed underlying type",
             | Self::TargetX87Math =>
                 "a `target` attribute whose `fpmath=` asks for x87 floating-point arithmetic, with \
                  its excess precision",

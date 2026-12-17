@@ -3391,8 +3391,9 @@ fn ms_integer(width: u8, signedness: Option<bool>) -> Scalar {
 /// GCC and Clang choose an enumeration's compatible integer type from
 /// its range; the target may instead select a fixed type. Nonnegative
 /// ranges use unsigned int and widen to the target unsigned maximum type;
-/// negative ranges use int and widen to the signed maximum type.
-/// This choice is implementation-defined.
+/// negative ranges use int and widen to the signed maximum type. A packed
+/// enumeration, and every one under `-fshort-enums`, takes the smallest
+/// type instead. This choice is implementation-defined.
 /// C99: §6.7.2.2 paragraph 4, p. 105; PDF p. 117.
 pub(super) fn compatible_enum_type(
     (low, high): (i128, i128),
@@ -3405,7 +3406,7 @@ pub(super) fn compatible_enum_type(
     // GNU packed selects the smallest integer representation that contains
     // every enumerator, retaining signedness for negative ranges.
     // <https://gcc.gnu.org/onlinedocs/gcc/Common-Type-Attributes.html>
-    if packed {
+    if packed || target.short_enums {
         for scalar in if low >= 0 {
             [
                 Scalar::UnsignedChar,

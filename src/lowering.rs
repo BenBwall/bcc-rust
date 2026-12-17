@@ -51,12 +51,13 @@
 //!   in memory and compute in the C runtime beside it; `vectors.rs` GNU
 //!   vectors, which live in memory and compute lane by lane; `initializers.rs`
 //!   walks braced initializers; `assembly.rs` lowers GNU `asm` statements;
-//!   `vla.rs` evaluates saved array extents and runs the cleanups of the
-//!   regions an exit leaves: dynamic stack restores, and GNU cleanup calls from
-//!   `cleanup.rs`; `target_features.rs` refuses what an x86 `target` attribute
-//!   asks that bcc cannot compile, and calls both compilers refuse across
-//!   features; `runtime_calls.rs` calls the runtime functions lowering names on
-//!   its own, such as `pow` for a Windows `__builtin_powi`.
+//!   `instrumentation.rs` the calls `-finstrument-functions` adds at entry and
+//!   before each return; `vla.rs` evaluates saved array extents and runs the
+//!   cleanups of the regions an exit leaves: dynamic stack restores, and GNU
+//!   cleanup calls from `cleanup.rs`; `target_features.rs` refuses what an x86
+//!   `target` attribute asks that bcc cannot compile, and calls both compilers
+//!   refuse across features; `runtime_calls.rs` calls the runtime functions
+//!   lowering names on its own, such as `pow` for a Windows `__builtin_powi`.
 //! - Construction: `ssa.rs` holds the draft function and its SSA variables;
 //!   `debug_locations.rs` and `debug_types.rs` what `-g` records beside it;
 //!   `emit.rs` copies a finished draft into the module; `types.rs` maps C types
@@ -99,6 +100,7 @@ mod gnu;
 mod half;
 mod hardbool;
 mod initializers;
+mod instrumentation;
 mod nested;
 mod places;
 #[cfg(feature = "recursive-lowering-study")]
@@ -821,6 +823,9 @@ struct FunctionLowerer<'u, 'a, 'tu, 'ir, 's> {
     /// its block, its position there and its result
     /// ([`FunctionLowerer::musttail_return`]).
     musttail:            Option<(Block, usize, Option<crate::ir::Value>)>,
+    /// What each exit passes to `-finstrument-functions`' exit routine,
+    /// once the entry has called the entry routine (`instrumentation.rs`).
+    instrumentation:     Option<instrumentation::Instrumentation>,
     /// The call a `return` statement returns as it is, by its expression's
     /// address, when the function returns a structure or union of the
     /// call's type: the call fills the function's own result object

@@ -343,7 +343,8 @@ pub(crate) struct Function<'ir> {
     /// GNU `no_split_stack`: no stack-limit check under `-fsplit-stack`
     /// ([`split_stack`]).
     pub(crate) no_split_stack:     bool,
-    /// GNU `no_instrument_function`: `-pg` leaves this function alone.
+    /// GNU `no_instrument_function`: `-pg` leaves this function alone, as
+    /// lowering leaves it without `-finstrument-functions`' calls.
     pub(crate) no_instrument:      bool,
     /// GNU `no_sanitize`: the sanitizers that leave this function alone.
     pub(crate) no_sanitize:        NoSanitize,

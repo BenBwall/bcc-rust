@@ -700,7 +700,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     }
 
     /// GCC's and Clang's `no_instrument_function` on a function, which it
-    /// keeps out of `-pg`; elsewhere it is ignored with a warning.
+    /// keeps out of `-pg` and `-finstrument-functions`; elsewhere it is
+    /// ignored with a warning.
     /// GNU extension: GCC manual, "Common Function Attributes".
     fn no_instrument(&mut self, subject: Subject, attribute: WrittenAttribute<'_>) {
         if !self.no_arguments(attribute) {

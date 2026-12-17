@@ -3032,6 +3032,10 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 source,
             ));
         }
+        // `-finstrument-functions`: the function exits as the call starts.
+        if musttail {
+            self.instrument_exit();
+        }
         let saved_rounding = rounding.map(|mode| self.install_rounding(mode));
         let value = match (direct, callee_value) {
             | (direct, callee_value) if let Some(chain) = explicit_chain => {
