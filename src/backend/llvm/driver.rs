@@ -191,14 +191,19 @@ static PRINT_COMMANDS: AtomicU8 = AtomicU8::new(0);
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
 pub(crate) enum CommandStyle {
-    /// Clang's `-v` and `-###`: every word quoted, with `"`, `\` and `$`
-    /// escaped by a backslash.
+    /// Clang's `-###`: every word quoted, with `"`, `\` and `$` escaped by
+    /// a backslash.
     Clang = 1,
     /// GCC's `-###`: a word with a character other than a letter, digit,
     /// `_`, `/`, `-` or `.` quoted as Clang quotes it, the others bare.
     GccDryRun = 2,
     /// GCC's `-v`: every word bare.
     GccVerbose = 3,
+    /// Clang's `-v`: the program quoted as for `-###`, and an argument only
+    /// when it holds a space, `"`, `\` or `$` (LLVM's `sys::printArg`
+    /// without `Quote`). libtool greps a link's `-v` output for ` -lc ` to
+    /// learn whether the compiler links the C library itself.
+    ClangVerbose = 4,
 }
 
 /// Makes the toolchain print each command it runs, in `style`, before
@@ -234,6 +239,7 @@ fn printed_style() -> Option<CommandStyle> {
         | 1 => Some(CommandStyle::Clang),
         | 2 => Some(CommandStyle::GccDryRun),
         | 3 => Some(CommandStyle::GccVerbose),
+        | 4 => Some(CommandStyle::ClangVerbose),
         | _ => None,
     }
 }
@@ -323,7 +329,7 @@ pub(crate) fn write_command<'a>(
     program: &'a OsStr,
     arguments: impl IntoIterator<Item = &'a OsStr>,
 ) -> io::Result<()> {
-    for word in std::iter::once(program).chain(arguments) {
+    for (index, word) in std::iter::once(program).chain(arguments).enumerate() {
         let bytes = word.as_encoded_bytes();
         let quoted = match style {
             | CommandStyle::Clang => true,
@@ -331,6 +337,8 @@ pub(crate) fn write_command<'a>(
                 byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'/' | b'-' | b'.')
             }),
             | CommandStyle::GccVerbose => false,
+            | CommandStyle::ClangVerbose =>
+                index == 0 || bytes.iter().any(|byte| matches!(byte, b' ' | b'"' | b'\\' | b'$')),
         };
         if !quoted {
             out.write_all(b" ")?;
@@ -872,8 +880,38 @@ impl std::error::Error for NotFound {}
 mod tests {
     use super::*;
 
-    /// `clang -###` lists each command with every word quoted, as Clang's
-    /// `-v` prints it; the words come back unescaped, and the lines that
+    /// Clang's `-v` quotes the program and the words that hold a space,
+    /// `"`, `\` or `$`; its `-###` every word; GCC's `-v` none.
+    #[test]
+    fn each_style_quotes_the_words_its_compiler_quotes() {
+        let words = ["/usr/bin/ld", "-lc", "a b", "q\"", "C:\\x", "$HOME", "-o", "out"];
+        let print = |style| {
+            let mut line = Vec::new();
+            write_command(
+                &mut line,
+                style,
+                OsStr::new(words[0]),
+                words[1..].iter().map(OsStr::new),
+            )
+            .unwrap();
+            String::from_utf8(line).unwrap()
+        };
+        assert_eq!(
+            print(CommandStyle::ClangVerbose),
+            " \"/usr/bin/ld\" -lc \"a b\" \"q\\\"\" \"C:\\\\x\" \"\\$HOME\" -o out\n"
+        );
+        assert_eq!(
+            print(CommandStyle::Clang),
+            " \"/usr/bin/ld\" \"-lc\" \"a b\" \"q\\\"\" \"C:\\\\x\" \"\\$HOME\" \"-o\" \"out\"\n"
+        );
+        assert_eq!(
+            print(CommandStyle::GccVerbose),
+            " /usr/bin/ld -lc a b q\" C:\\x $HOME -o out\n"
+        );
+    }
+
+    /// `clang -###` lists each command with every word quoted, as
+    /// [`CommandStyle::Clang`] prints it; the words come back unescaped, and the lines that
     /// name no command are none.
     #[test]
     fn clang_listed_commands_read_back_their_words() {

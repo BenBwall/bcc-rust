@@ -16321,17 +16321,31 @@ warn.c:34: warning: cast between pointer and integer of different size
         );
         assert!(text.ends_with("End of search list.\n"), "{text}");
         assert!(directory.path("a.o").exists());
-        // bcc's own `-v` prints the commands it runs.
+        // bcc's own `-v` prints the commands it runs, as Clang's `-v` does:
+        // the program quoted, an argument only if it needs it.
         if cfg!(all(target_os = "linux", target_env = "gnu")) {
-            let output = directory.bcc("", &["-v", "a.c", "b.c", "-o", "ab"]);
+            let output = directory.bcc("", &["-v", "a.c", "b.c", "-o", "a b"]);
             succeeds(&output);
             let text = stderr(&output);
             let clang = text
                 .lines()
-                .find(|printed| printed.contains("\"-fuse-ld=lld\""))
+                .find(|printed| printed.contains(" -fuse-ld=lld "))
                 .unwrap_or_else(|| panic!("{text}"));
             assert!(clang.starts_with(" \""), "{clang}");
-            assert!(clang.contains("\"-o\" \"ab\""), "{clang}");
+            assert!(clang.contains(" -o \"a b\""), "{clang}");
+            // libtool's `archive_cmds_need_lc` check greps a shared link's
+            // `-v` output for ` -lc `: Clang's linker command shows it.
+            directory.write("s.c", "int f(void) { return 1; }\n");
+            for mode in ["--clang-mode", "--gcc-mode"] {
+                let output = directory.bcc(mode, &["-shared", "-fPIC", "s.c", "-v", "-o", "s.so"]);
+                succeeds(&output);
+                let text = stderr(&output);
+                let linker = text
+                    .lines()
+                    .find(|printed| printed.contains("ld.lld"))
+                    .unwrap_or_else(|| panic!("{mode}: {text}"));
+                assert!(linker.contains(" -lc "), "{mode}: {linker}");
+            }
         }
     }
 

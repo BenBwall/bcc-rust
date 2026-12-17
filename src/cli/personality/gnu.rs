@@ -579,13 +579,15 @@ pub(super) fn plan_translated(
         ..Plan::default()
     };
     // GCC quotes `-###`'s words only where the shell needs it and `-v`'s
-    // not at all; Clang quotes every word.
+    // not at all; Clang quotes every word of `-###` and, for `-v`, the
+    // program and the words with a space, `"`, `\` or `$`.
     let style = |dry_run: bool| {
         use crate::backend::llvm::CommandStyle;
         match (personality, dry_run) {
             | (Personality::Gcc, true) => CommandStyle::GccDryRun,
             | (Personality::Gcc, false) => CommandStyle::GccVerbose,
-            | _ => CommandStyle::Clang,
+            | (_, true) => CommandStyle::Clang,
+            | (_, false) => CommandStyle::ClangVerbose,
         }
     };
     // `-v` prints each step before running it, and bcc's driver then
