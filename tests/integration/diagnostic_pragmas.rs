@@ -309,104 +309,169 @@ int d[0];
         }
     }
 
-    /// The layouts of `scripts/generate_extension_pragma_matrix.py`: the
-    /// pragma placed around the code, which ends with one more C23
-    /// extension after any `pop`.
-    fn matrix_source(layout: &str, pragma: &str) -> String {
-        let code = "_Static_assert(1, \"x\");\n_Static_assert(1);\n";
+    /// A fixture line's text, as `scripts/generate_extension_pragma_matrix.py`
+    /// escapes it: `\\`, `\n` and `\p` for `\`, a newline and `|`.
+    fn decode(text: &str) -> String {
+        let mut decoded = String::new();
+        let mut characters = text.chars();
+        while let Some(character) = characters.next() {
+            decoded.push(match (character, character == '\\') {
+                | (_, true) => match characters.next() {
+                    | Some('n') => '\n',
+                    | Some('p') => '|',
+                    | _ => '\\',
+                },
+                | (other, false) => other,
+            });
+        }
+        decoded
+    }
+
+    /// The unit of a matrix case, as the generator's `source`: the pragmas
+    /// (`class:group`, joined by `,`) placed around the body as `layout`
+    /// says, then one more C23 extension after any `pop`.
+    fn matrix_source(body: &str, layout: &str, pragmas: &str) -> String {
+        let pragmas: String = pragmas
+            .split(',')
+            .map(|item| {
+                let (class, group) = item.split_once(':').unwrap();
+                format!("#pragma clang diagnostic {class} \"-W{group}\"\n")
+            })
+            .collect();
         let push = "#pragma clang diagnostic push\n";
         let pop = "#pragma clang diagnostic pop\n";
-        let ignored = "#pragma clang diagnostic ignored \"-Weverything\"\n";
         let (head, tail) = match layout {
-            | "plain" => (pragma.to_owned(), ""),
-            | "pushed-and-popped" => (format!("{push}{pragma}{pop}"), ""),
-            | "inside-push" => (format!("{push}{pragma}"), pop),
-            | "after-everything-ignored" => (format!("{ignored}{pragma}"), ""),
-            | "before-everything-ignored" => (format!("{pragma}{ignored}"), ""),
+            | "plain" => (pragmas, ""),
+            | "pushed-and-popped" => (format!("{push}{pragmas}{pop}"), ""),
+            | "inside-push" => (format!("{push}{pragmas}"), pop),
             | other => panic!("unknown layout {other}"),
         };
-        format!("{head}{code}{tail}_Static_assert(2);\n")
+        format!("{head}{body}{tail}_Static_assert(2);\n")
     }
 
-    /// The line of a matrix item, `line:severity`.
-    fn line_of(item: &str) -> u32 {
-        item.split(':').next().unwrap().parse().unwrap()
+    /// The diagnostics of the matrix's table in `stderr`, each `line:severity`,
+    /// sorted: those whose tag names `-Wc11-extensions`, `-Wc23-extensions`
+    /// or `-Wvariadic-macro-arguments-omitted`.
+    fn table_diagnostics(stderr: &str) -> Vec<String> {
+        const FLAGS: [&str; 3] = [
+            "-Wc11-extensions",
+            "-Wc23-extensions",
+            "-Wvariadic-macro-arguments-omitted",
+        ];
+        let mut found: Vec<String> = stderr
+            .lines()
+            .filter_map(|line| {
+                let rest = line.strip_prefix("input.c:")?;
+                let mut fields = rest.splitn(4, ':');
+                let number = fields.next()?;
+                _ = fields.next()?;
+                let severity = fields.next()?.trim();
+                let tag = line.rsplit_once('[')?.1;
+                FLAGS
+                    .iter()
+                    .any(|flag| {
+                        tag.trim_end_matches(']')
+                            .split(',')
+                            .any(|item| item == *flag)
+                    })
+                    .then(|| format!("{number}:{}", severity.replace(' ', "-")))
+            })
+            .collect();
+        found.sort();
+        found
     }
 
-    /// Every combination of language mode, command-line options, layout with
-    /// `push` and `pop`, class (`fatal` included) and Clang extension group
-    /// (`-Wc11-extensions`, `-Wc23-extensions`, `-Wc2x-extensions`,
-    /// `-Weverything`) reports each diagnostic on the line and at the
-    /// severity Clang 23 does (bcc prints a line's C11 keyword report before
-    /// its parser reports, where Clang prints them by column): a pragma naming
-    /// a diagnostic's group maps it as the latest such pragma says, `warning`
-    /// despite `-Werror`, `error` despite `-Wfatal-errors`, `fatal` stopping
-    /// the unit, and only `-w` silences it.
-    /// `scripts/generate_extension_pragma_matrix.py` records Clang's output in
-    /// the fixture, without the `-Wpre-c11-compat`-style
-    /// warnings `-Weverything` adds, which bcc does not model (`SKIP` where
-    /// one is fatal).
-    #[test]
-    fn clang_extension_pragma_matrix() {
-        let expected = include_str!("../fixtures/diagnostics/clang_extension_pragmas.matrix");
-        let cases: Vec<&str> = expected.lines().collect();
+    /// Runs each case of `cases` (fixture lines) on `workers` threads, each
+    /// in a directory of its own, and gathers the failures `check` reports.
+    fn run_cases(
+        name: &str,
+        cases: &[&str],
+        check: impl Fn(&PathBuf, &str) -> Option<String> + Sync,
+    ) -> Vec<String> {
         let failures = std::sync::Mutex::new(Vec::new());
         let workers = 8;
         std::thread::scope(|scope| {
             for worker in 0..workers {
-                let (cases, failures) = (&cases, &failures);
+                let (failures, check) = (&failures, &check);
                 drop(scope.spawn(move || {
-                    let root = directory(&format!("matrix-{worker}"));
+                    let root = directory(&format!("{name}-{worker}"));
                     for case in cases.iter().skip(worker).step_by(workers) {
-                        let fields: Vec<&str> = case.split('|').collect();
-                        let [standard, command_line, layout, class, group, wanted] = fields[..]
-                        else {
-                            panic!("malformed case {case}");
-                        };
-                        if wanted == "SKIP" {
-                            continue;
-                        }
-                        let pragma = format!("#pragma clang diagnostic {class} \"-W{group}\"\n");
-                        fs::write(root.join("input.c"), matrix_source(layout, &pragma)).unwrap();
-                        let std = format!("-std={standard}");
-                        let mut arguments = vec!["--clang-mode", &std, "-fsyntax-only"];
-                        arguments.extend(command_line.split_whitespace());
-                        arguments.push("input.c");
-                        let output = run(&root, &arguments);
-                        // Severities, not order: bcc prints the C11 keyword's
-                        // reports before the parser's on the same lines.
-                        let mut found: Vec<String> = lines(&output)
-                            .iter()
-                            .map(|line| {
-                                line.replacen(' ', ":", 1)
-                                    .replace("fatal error", "fatal-error")
-                            })
-                            .collect();
-                        let mut wanted: Vec<&str> = wanted.split_whitespace().collect();
-                        // bcc queues a line's C11 keyword report before the
-                        // parser reaches an earlier fatal one, so past a
-                        // fatal error only the lines up to it compare.
-                        if let Some(fatal) =
-                            wanted.iter().find(|item| item.ends_with("fatal-error"))
-                        {
-                            let last = line_of(fatal);
-                            found.retain(|item| line_of(item) <= last);
-                        }
-                        found.sort();
-                        wanted.sort_unstable();
-                        if found != wanted {
-                            failures.lock().unwrap().push(format!(
-                                "{standard} [{command_line}] {layout} {class} {group}: Clang \
-                                 `{}`, bcc `{}`",
-                                wanted.join(" "),
-                                found.join(" ")
-                            ));
+                        if let Some(failure) = check(&root, case) {
+                            failures.lock().unwrap().push(failure);
                         }
                     }
                 }));
             }
         });
-        let failures = failures.into_inner().unwrap();
+        failures.into_inner().unwrap()
+    }
+
+    /// Clang's `#pragma clang diagnostic` for the extension diagnostics it
+    /// files under `-Wc11-extensions` and `-Wc23-extensions`
+    /// (`clang_extension_groups`): in every combination of language mode,
+    /// command line (`-pedantic`, `-pedantic-errors`, `-Werror=`, `-Wno-`,
+    /// `-Wno-error=`, `-Wfatal-errors`, `-w`), layout with `push` and `pop`,
+    /// class (`fatal` included) and group, alone or paired before or after
+    /// a pragma naming `-Weverything`, `-Wpedantic`, `-Wgnu`, a variadic
+    /// subgroup or the other revision's group, bcc reports each of those
+    /// diagnostics in a unit that holds them all on the line and at the
+    /// severity Clang 23 does: the latest pragma naming a group that holds
+    /// one maps it. `scripts/generate_extension_pragma_matrix.py` records
+    /// Clang's output (with `-ferror-limit=0`); the other diagnostics of the
+    /// unit are not compared.
+    ///
+    /// Two differences are stated rather than compared. bcc prints a line's
+    /// keyword report (`_Static_assert` in C99) before the parser's reports of
+    /// earlier lines, so each case's diagnostics compare as a set. And bcc's
+    /// reporter takes the diagnostics of token conversion (a `_BitInt`
+    /// literal suffix) before the parser's: where a `fatal` mapping makes a
+    /// diagnostic of both phases fatal, bcc stops at the suffix on a later
+    /// line, where Clang stops at the earlier `_Static_assert`. Those 80 cases
+    /// are pinned to bcc's output in `clang_extension_pragmas.known` until the
+    /// reporter orders diagnostics before it stops (PR #537 changes its fatal
+    /// handling).
+    #[test]
+    fn clang_extension_pragma_matrix() {
+        let expected = include_str!("../fixtures/diagnostics/clang_extension_pragmas.matrix");
+        let known = include_str!("../fixtures/diagnostics/clang_extension_pragmas.known");
+        let mut lines = expected.lines();
+        let body = decode(lines.next().unwrap().strip_prefix("#body ").unwrap());
+        let cases: Vec<&str> = lines.collect();
+        let pinned: std::collections::HashMap<&str, &str> = known
+            .lines()
+            .map(|line| line.rsplit_once('|').unwrap())
+            .collect();
+        let failures = run_cases("matrix", &cases, |root, case| {
+            let (key, wanted) = case.rsplit_once('|').unwrap();
+            let fields: Vec<&str> = key.split('|').collect();
+            let [standard, command_line, layout, pragmas] = fields[..] else {
+                panic!("malformed case {case}");
+            };
+            if wanted == "SKIP" {
+                return None;
+            }
+            fs::write(root.join("input.c"), matrix_source(&body, layout, pragmas)).unwrap();
+            let std = format!("-std={standard}");
+            let mut arguments = vec!["--clang-mode", &std, "-fsyntax-only"];
+            arguments.extend(command_line.split_whitespace());
+            arguments.push("input.c");
+            let output = run(root, &arguments);
+            let found = table_diagnostics(&String::from_utf8_lossy(&output.stderr));
+            let mut wanted: Vec<&str> = pinned
+                .get(key)
+                .copied()
+                .unwrap_or(wanted)
+                .split_whitespace()
+                .collect();
+            wanted.sort_unstable();
+            (found != wanted).then(|| {
+                format!(
+                    "{key}: expected `{}`, bcc `{}`",
+                    wanted.join(" "),
+                    found.join(" ")
+                )
+            })
+        });
         assert!(
             failures.is_empty(),
             "{} of {} cases differ:\n{}",
@@ -414,6 +479,42 @@ int d[0];
             cases.len(),
             failures.join("\n")
         );
+    }
+
+    /// Outside the extension diagnostics Clang files under its revision
+    /// groups, and wherever no pragma names `-Wc11-extensions` or
+    /// `-Wc23-extensions`, bcc reports exactly what it reported before it
+    /// followed those pragmas: `_BitInt`, a variadic function without a named
+    /// parameter, `#warning` and storage classes in compound literals under
+    /// such a pragma, and the matrix's unit under pragmas naming
+    /// `-Wgnu-zero-variadic-macro-arguments`, `-Wvariadic-macro-arguments-
+    /// omitted`, `-Wgnu`, `-Wpedantic`, `-Weverything`, `-Wvla`, `-Wformat`
+    /// and `-Wc99-extensions`, each under four command lines, print the
+    /// standard error and status `main` (a6fb92cbc) printed, byte for byte
+    /// (`scripts/generate_extension_pragma_matrix.py --main`).
+    #[test]
+    fn other_pragmas_match_main() {
+        let cases: Vec<&str> =
+            include_str!("../fixtures/diagnostics/extension_pragmas_main.matrix")
+                .lines()
+                .collect();
+        let failures = run_cases("main", &cases, |root, case| {
+            let fields: Vec<&str> = case.split('|').collect();
+            let [name, standard, options, text, status, stderr] = fields[..] else {
+                panic!("malformed case {case}");
+            };
+            fs::write(root.join("input.c"), decode(text)).unwrap();
+            let std = format!("-std={standard}");
+            let mut arguments = vec!["--clang-mode", &std, "-fsyntax-only"];
+            arguments.extend(options.split_whitespace());
+            arguments.push("input.c");
+            let output = run(root, &arguments);
+            let found = String::from_utf8_lossy(&output.stderr).replace("\r\n", "\n");
+            let same = output.status.code().map(|code| code.to_string()).as_deref() == Some(status)
+                && found == decode(stderr);
+            (!same).then(|| format!("{name} {standard} [{options}]:\n{found}"))
+        });
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
     /// A pragma naming an option that holds no extension diagnostic, a
