@@ -80,7 +80,7 @@ mod tests {
     /// time the compiler used, user and system, which time spent waiting
     /// for a loaded machine does not inflate.
     fn run_within(source: &str, args: &[&str], compile: bool, budget: Budget) -> Duration {
-        let (status, messages, processor) = run_child(source, args, compile, budget);
+        let (status, messages, processor, _) = run_child(source, args, compile, budget);
         assert!(
             libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0,
             "{args:?}: status {status:#x}\n{messages}"
@@ -90,13 +90,16 @@ mod tests {
 
     /// Runs the compiler as [`run_within`] does, whether or not it
     /// succeeds, and returns its `wait4` status, what it wrote to standard
-    /// error, and the processor time it used.
+    /// error, the processor time it used, and the peak of its own resident
+    /// set in bytes, as `VmHWM` read while it runs. `wait4`'s `ru_maxrss`
+    /// cannot tell that peak: it keeps the high-water mark of the process
+    /// that executed the compiler, this test binary, which can be larger.
     fn run_child(
         source: &str,
         args: &[&str],
         compile: bool,
         budget: Budget,
-    ) -> (i32, String, Duration) {
+    ) -> (i32, String, Duration, u64) {
         let scratch = Scratch::new();
         let input = scratch.0.join("input.c");
         fs::write(&input, source).unwrap();
@@ -123,6 +126,7 @@ mod tests {
         let pid = libc::pid_t::try_from(child.id()).unwrap();
         let limit = budget.megabytes << 20;
         let start = Instant::now();
+        let mut own_peak = 0;
         let (status, peak, processor) = loop {
             let mut status = 0;
             // SAFETY: `rusage` is plain old data that wait4 fills in.
@@ -140,7 +144,8 @@ mod tests {
                     processor_time(&usage.ru_utime) + processor_time(&usage.ru_stime),
                 );
             }
-            let resident = resident_bytes(pid);
+            let (resident, high_water) = resident_bytes(pid);
+            own_peak = own_peak.max(high_water);
             let elapsed = start.elapsed();
             if resident > limit || elapsed.as_secs() >= budget.seconds {
                 // SAFETY: `pid` is this test's unreaped child, so the signal
@@ -153,7 +158,7 @@ mod tests {
                     resident >> 20
                 );
             }
-            thread::sleep(Duration::from_millis(5));
+            thread::sleep(Duration::from_millis(1));
         };
         // std's handle must not wait for the child this loop reaped.
         drop(child);
@@ -163,7 +168,7 @@ mod tests {
             "{args:?}: peak {} MiB exceeds {budget:?}",
             peak >> 20
         );
-        (status, messages, processor)
+        (status, messages, processor, own_peak)
     }
 
     /// A `timeval` from `wait4`'s resource usage as a duration.
@@ -206,15 +211,60 @@ mod tests {
     /// stops one that never ends, however loaded the machine.
     const HANG_GUARD: u64 = 300;
 
-    /// The child's current resident set, or 0 once it has exited.
-    fn resident_bytes(pid: libc::pid_t) -> u64 {
-        fs::read_to_string(format!("/proc/{pid}/status"))
-            .ok()
-            .and_then(|status| {
-                let line = status.lines().find(|line| line.starts_with("VmRSS:"))?;
-                line.split_whitespace().nth(1)?.parse::<u64>().ok()
-            })
-            .map_or(0, |kilobytes| kilobytes << 10)
+    /// Runs the compiler on `source(size)`, on `source(size / 4)` and on an
+    /// empty unit, with `args` and whatever their exit status, and fails
+    /// unless, in one of two tries, the larger input costs less than eight
+    /// times the processor time of the smaller and its peak resident set
+    /// grows less than eight times as much above the empty unit's: four
+    /// times the input may cost four times as much, where a cost that grows
+    /// with its square costs sixteen. A ratio holds on any host, where an
+    /// absolute peak differs with the page size, transparent huge pages,
+    /// the allocator and the binary's own size; `budget` only stops a
+    /// runaway. An empty unit can end before its peak is read, which leaves
+    /// its peak 0 and the bound only looser. Returns what the larger run wrote
+    /// to standard error and its status, for the caller's checks.
+    fn assert_growth_linear(
+        size: usize,
+        source: impl Fn(usize) -> String,
+        args: &[&str],
+        budget: Budget,
+    ) -> (i32, String) {
+        let (few, many) = (source(size / 4), source(size));
+        let mut tries = Vec::new();
+        for _ in 0..2 {
+            let (_, _, _, baseline) = run_child("", args, false, budget);
+            let (_, _, reference, small) = run_child(&few, args, false, budget);
+            let (status, messages, measured, large) = run_child(&many, args, false, budget);
+            let growth = |peak: u64| peak.saturating_sub(baseline) >> 20;
+            let (small, large) = (growth(small), growth(large));
+            eprintln!(
+                "{args:?}: {size} took {measured:?} and {large} MiB over an empty unit's {} MiB; \
+                 a quarter {reference:?} and {small} MiB",
+                baseline >> 20
+            );
+            if measured < reference * 8 && large < small.max(1) * 8 {
+                return (status, messages);
+            }
+            tries.push((measured, reference, large, small));
+        }
+        panic!(
+            "{args:?}: {size} against a quarter took (time, time, MiB, MiB) {tries:?}; the bound \
+             is eight times each"
+        );
+    }
+
+    /// The child's current resident set and its peak since it executed
+    /// the compiler (`VmRSS` and `VmHWM`), or 0 once it has exited.
+    fn resident_bytes(pid: libc::pid_t) -> (u64, u64) {
+        let status = fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default();
+        let field = |name: &str| {
+            status
+                .lines()
+                .find_map(|line| line.strip_prefix(name))
+                .and_then(|rest| rest.split_whitespace().next()?.parse::<u64>().ok())
+                .map_or(0, |kilobytes| kilobytes << 10)
+        };
+        (field("VmRSS:"), field("VmHWM:"))
     }
 
     /// GCC's `limits-fndefn.c` defines a function with 100,000 parameters.
@@ -421,7 +471,7 @@ mod tests {
         };
         let render = |lines: usize| {
             let source = format!("int a = 1 2\n{}{}", "x\n".repeat(lines), ";\nint b;\n");
-            let (status, messages, processor) = run_child(&source, &[], false, budget);
+            let (status, messages, processor, _) = run_child(&source, &[], false, budget);
             assert!(
                 libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 1,
                 "status {status:#x}\n{messages}"
@@ -800,9 +850,11 @@ void f(int x, unsigned v)                  {{
     /// 1 GiB (found by the malformed-input sweep at 2^18 levels, past any
     /// cap). The suffixes are a loop, not nesting, so `--max-nesting-depth`
     /// does not bound them; one error per declarator is reported, as Clang
-    /// reports, also where arrays alternate with the functions, and
-    /// the cost is linear: 16,384 levels against 4,096 within eight times
-    /// the processor time, in 200 MiB.
+    /// reports, also where arrays alternate with the functions. The cost is
+    /// linear in time and memory ([`assert_growth_linear`]): in a debug
+    /// build, 32,768 levels peak at 104 MiB (81 MiB over an empty unit,
+    /// against 22 MiB for 8,192), and 16,384 took over 3 GiB before. The
+    /// budget only stops a runaway.
     #[test]
     fn functions_returning_functions_report_once_in_linear_time() {
         // Functions returning functions, and functions and arrays of them
@@ -816,27 +868,15 @@ void f(int x, unsigned v)                  {{
             )
         };
         let budget = Budget {
-            megabytes: 200,
+            megabytes: 1000,
             seconds:   HANG_GUARD,
         };
-        let args = ["-fsyntax-only"];
-        let mut times = Vec::new();
-        for _ in 0..2 {
-            let (_, few, reference) = run_child(&source(4_096), &args, false, budget);
-            let (status, many, measured) = run_child(&source(16_384), &args, false, budget);
-            assert!(
-                libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 1,
-                "{many}"
-            );
-            for messages in [&few, &many] {
-                assert_eq!(messages.matches("error:").count(), 3, "{messages}");
-            }
-            if measured < reference * 8 {
-                return;
-            }
-            times.push((measured, reference));
-        }
-        panic!("16,384 levels against 4,096 took {times:?} of processor time");
+        let (status, messages) = assert_growth_linear(32_768, source, &["-fsyntax-only"], budget);
+        assert!(
+            libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 1,
+            "{messages}"
+        );
+        assert_eq!(messages.matches("error:").count(), 3, "{messages}");
     }
 
     /// A `#pragma STDC FENV_ACCESS` or `#pragma pack` deep inside nested
@@ -845,8 +885,11 @@ void f(int x, unsigned v)                  {{
     /// merge its tokens' ranges into one, so each copied its pieces: 8,000
     /// levels took 1.3 GiB (found by the malformed-input sweep in a program
     /// that includes itself from inside a block). The pragmas' places are
-    /// now kept apart: 16,000 levels against 4,000 within eight times the
-    /// processor time, in 300 MiB.
+    /// now kept apart, and the cost is linear in time and memory
+    /// ([`assert_growth_linear`]): in a debug build 16,000 levels peak at
+    /// 195 MiB with the `FENV_ACCESS` pragma (303 MiB on CI's runner) and
+    /// 93 MiB with `pack`, where 4,000 levels took 370 and 350 MiB before
+    /// and 16,000 over 3 GiB. The budget only stops a runaway.
     #[test]
     fn pragmas_deep_in_nested_constructs_stay_linear() {
         let fenv = |levels: usize| {
@@ -864,25 +907,12 @@ void f(int x, unsigned v)                  {{
             )
         };
         let budget = Budget {
-            megabytes: 300,
+            megabytes: 1500,
             seconds:   HANG_GUARD,
         };
-        let args = ["-fsyntax-only"];
         let shapes: [&dyn Fn(usize) -> String; 2] = [&fenv, &pack];
         for source in shapes {
-            let mut times = Vec::new();
-            for _ in 0..2 {
-                let (_, _, reference) = run_child(&source(4_000), &args, false, budget);
-                let (_, _, measured) = run_child(&source(16_000), &args, false, budget);
-                if measured < reference * 8 {
-                    break;
-                }
-                times.push((measured, reference));
-            }
-            assert!(
-                times.len() < 2,
-                "16,000 levels against 4,000 took {times:?}"
-            );
+            assert_growth_linear(16_000, source, &["-fsyntax-only"], budget);
         }
     }
 
@@ -892,8 +922,11 @@ void f(int x, unsigned v)                  {{
     /// in pieces, and each enclosing construct copied that again, so 8,000
     /// nested parentheses took 660 MiB (found by the malformed-input sweep in
     /// a 50,000-parenthesis line). The recovered construct's source is now
-    /// every token it read: 16,000 levels against 4,000 within eight times
-    /// the processor time, in 600 MiB.
+    /// every token it read, and the cost is linear in time and memory
+    /// ([`assert_growth_linear`]): in a debug build 16,000 levels peak at
+    /// 109 MiB for `(` and `a[` (2.5 GiB and over 3 GiB before) and
+    /// 351 MiB for `({`, whose statement expressions cost as much before.
+    /// The budget only stops a runaway.
     #[test]
     fn stray_operands_deep_in_nested_operands_stay_linear() {
         let shape = |open: &'static str, close: &'static str| {
@@ -907,25 +940,11 @@ void f(int x, unsigned v)                  {{
             }
         };
         let budget = Budget {
-            megabytes: 600,
+            megabytes: 1500,
             seconds:   HANG_GUARD,
         };
-        let args = ["-fsyntax-only"];
         for (open, close) in [("(", ")"), ("a[", "]"), ("({", ";})")] {
-            let source = shape(open, close);
-            let mut times = Vec::new();
-            for _ in 0..2 {
-                let (_, _, reference) = run_child(&source(4_000), &args, false, budget);
-                let (_, _, measured) = run_child(&source(16_000), &args, false, budget);
-                if measured < reference * 8 {
-                    break;
-                }
-                times.push((measured, reference));
-            }
-            assert!(
-                times.len() < 2,
-                "{open}: 16,000 levels against 4,000 took {times:?}"
-            );
+            assert_growth_linear(16_000, shape(open, close), &["-fsyntax-only"], budget);
         }
     }
 }
