@@ -712,8 +712,12 @@ impl<'tu> Context<'tu> {
         let Some(state) = self.pragma_state_at(source) else {
             return GroupPragma::Elsewhere;
         };
+        // A pragma naming `-Wc2y-extensions` maps only the diagnostics that
+        // group holds.
         if state.clang_groups[ClangGroups::C11_INDEX].is_none()
             && state.clang_groups[ClangGroups::C23_INDEX].is_none()
+            && (state.clang_groups[ClangGroups::C2Y_INDEX].is_none()
+                || !groups.holds(ClangGroups::C2Y_INDEX))
         {
             return GroupPragma::Elsewhere;
         }

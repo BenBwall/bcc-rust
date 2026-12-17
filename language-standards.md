@@ -2738,8 +2738,10 @@ does in every mode (a C2y change). Before C2y, Clang's `-pedantic` note
 follows `_Alignof` and `alignof` of it (not `__alignof__`, and not inside
 `__extension__`), in its words and group: "'alignof' on an incomplete array
 type is a C2y extension [-Wc2y-extensions]". `-Wc2y-extensions` turns it on
-without `-pedantic` and `-Wno-c2y-extensions` off; bcc files no other
-diagnostic under that group (its other C2y notes name `-Wpedantic`, where
+without `-pedantic` and `-Wno-c2y-extensions` off, and Clang's
+`#pragma clang diagnostic` naming `-Wc2y-extensions` maps it as one naming
+`-Wpedantic` or `-Weverything` does (Clang's `-Wpre-c2y-compat` note in C2y
+is not given); bcc files no other diagnostic under that group (its other C2y notes name `-Wpedantic`, where
 Clang names `-Wc2y-extensions`), and says the option is partly implemented.
 Equal arithmetic operands retain their aligned typedef type, subject to the
 usual promotions. A later object redeclaration supplies its typedef-derived

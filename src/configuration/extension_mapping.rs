@@ -733,8 +733,11 @@ impl ClangGroups {
     pub(crate) const C11_INDEX: usize = 0;
     pub(crate) const C23: Self = Self(1 << 1);
     pub(crate) const C23_INDEX: usize = 1;
+    /// `-Wc2y-extensions`, which holds bcc's one C2y diagnostic in it.
+    pub(crate) const C2Y: Self = Self(1 << 7);
+    pub(crate) const C2Y_INDEX: usize = 7;
     /// How many groups there are, the bits above.
-    pub(crate) const COUNT: usize = 7;
+    pub(crate) const COUNT: usize = 8;
     pub(crate) const EVERYTHING: Self = Self(1 << 6);
     pub(crate) const GNU: Self = Self(1 << 3);
     pub(crate) const GNU_ZERO_VARIADIC: Self = Self(1 << 4);
@@ -761,6 +764,7 @@ impl ClangGroups {
             | "gnu-zero-variadic-macro-arguments" => 4,
             | "variadic-macro-arguments-omitted" => 5,
             | "everything" => 6,
+            | "c2y-extensions" => 7,
             | _ => return None,
         })
     }
@@ -769,11 +773,12 @@ impl ClangGroups {
 /// The Clang groups that hold the extension diagnostic bcc reports for
 /// `feature` (if it names one) with the words `spelling`, for the
 /// diagnostics Clang 23 files under `-Wc11-extensions` or `-Wc23-extensions`
-/// (with `-Weverything`); `None` for every other one, whose classification
-/// under a pragma stays the extension policy's. Each entry was read from
-/// Clang 23 by compiling the construct before the revision that adds it and
-/// promoting the warning with `-Werror=GROUP` for each group a pragma can
-/// name. Clang files `_BitInt` itself under `-Wbit-int-extension`, a
+/// (with `-Weverything`), and `alignof` of an incomplete array type, which it
+/// files under `-Wc2y-extensions`; `None` for every other one, whose
+/// classification under a pragma stays the extension policy's. Each entry was
+/// read from Clang 23 by compiling the construct before the revision that adds
+/// it and promoting the warning with `-Werror=GROUP` for each group a pragma
+/// can name. Clang files `_BitInt` itself under `-Wbit-int-extension`, a
 /// variadic function without a named parameter as an error of no group, and
 /// `#warning` under `-Wpedantic` alone, so they are not here.
 pub(crate) fn clang_extension_groups(
@@ -806,6 +811,9 @@ pub(crate) fn clang_extension_groups(
         | (Some(F::BinaryConstants), "binary integer constant") => c23_pedantic,
         // `ext_pp_missing_variadic_argument`, in the GNU subgroup of
         // `-Wc23-extensions` its tag names.
+        // `ext_c2y_alignof_incomplete_array`
+        // (`Context::report_alignof_incomplete_array`).
+        | (None, "alignof") => ClangGroups::C2Y.with(ClangGroups::PEDANTIC),
         | (Some(F::OmittedVariadicArguments), _) => c23_pedantic
             .with(ClangGroups::GNU)
             .with(ClangGroups::GNU_ZERO_VARIADIC)

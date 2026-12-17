@@ -145,6 +145,9 @@ impl<'tu> Context<'tu> {
         let mut reach = self.reach(origin, None, ExtensionOption::Pedantic);
         reach.clang = ExtensionClass::C2y;
         reach.group = ExtensionGroup::C2yExtensions;
+        // Clang's pragmas naming `-Wc2y-extensions`, `-Wpedantic` or
+        // `-Weverything` map it.
+        reach.clang_groups = self.clang_groups(None, "alignof");
         self.report_extension_in("alignof", origin, source_vectors, reach);
     }
 
