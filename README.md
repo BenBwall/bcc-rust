@@ -231,7 +231,14 @@ the compiler's spelling of an unsigned plain `char` (`-funsigned-char`,
 `cl /J`), and the compiler's diagnostic
 format, default target, system header directories, output names and version
 banners, which still name bcc. bcc's own `--compiler-identity` and
-`--diagnostic-format` select the identity and format alone.
+`--diagnostic-format` select the identity and format alone. bcc's own command
+line names an option it does not know in the identity's words (`error:
+unknown argument: '-fbogus'`, or GCC's `unrecognized command-line option`),
+takes the `-m` options of the baseline x86-64 instruction set (`-msse2`,
+`-mfxsr`, `-m64`) and refuses those that take one away (`-mno-sse2`, `-m32`);
+its error limit (`-ferror-limit=N`, `-fmax-errors=N`) defaults to Clang's 20
+reported errors under the Clang identities and to none under GCC's
+([language-standards.md](language-standards.md#error-limit)).
 [docs/design/driver-modes.md](docs/design/driver-modes.md) records each
 compiler's conventions, the mapping, and every deviation.
 

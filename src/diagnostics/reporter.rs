@@ -53,29 +53,33 @@ use crate::{
 /// own arena (`'r`). Parser mode keeps it for the whole compilation; token
 /// mode resets it between flushed batches.
 pub(crate) struct DiagnosticReporter<'r, 'tu> {
-    arena:               &'r Bump,
+    arena:                     &'r Bump,
     /// Sees each diagnostic as it is rendered, with its text.
-    observer:            Option<&'r mut Observer<'r>>,
-    diagnostics:         &'tu Bump,
-    renderer:            Renderer,
-    pending:             ArenaVec<'r, PendingDiagnostic<'r, 'tu>>,
+    observer:                  Option<&'r mut Observer<'r>>,
+    diagnostics:               &'tu Bump,
+    renderer:                  Renderer,
+    pending:                   ArenaVec<'r, PendingDiagnostic<'r, 'tu>>,
     /// The parser diagnostic reported last: where it was folded or stored,
     /// and the input the parser had consumed by then.
-    last_parser:         Option<(usize, usize)>,
+    last_parser:               Option<(usize, usize)>,
     /// Where the preprocessing diagnostic reported last was folded or stored.
-    last_other:          Option<usize>,
+    last_other:                Option<usize>,
     /// The latest pending preprocessing error at each location.
-    other_errors:        ArenaMap<'r, &'r [SourceVector], usize>,
-    pub(crate) errors:   usize,
-    pub(crate) warnings: usize,
+    other_errors:              ArenaMap<'r, &'r [SourceVector], usize>,
+    pub(crate) errors:         usize,
+    pub(crate) warnings:       usize,
     /// A fatal diagnostic was written, so nothing further is.
-    fatal_reported:      bool,
+    pub(crate) fatal_reported: bool,
+    /// GCC's error limit ended the compilation after the error written
+    /// last, so nothing further is written
+    /// ([`crate::configuration::CompilerConfiguration::error_stop`]).
+    pub(crate) limit_reached:  bool,
     /// A warning `cl`'s `/WX` made an error was written, after `cl`'s
     /// error C2220.
-    treated_as_error:    bool,
+    treated_as_error:          bool,
     /// The warnings written as errors that GCC's format counts
     /// (`DK_WERROR`), which end its diagnostics with a line saying so.
-    pub(crate) promoted: usize,
+    pub(crate) promoted:       usize,
 }
 
 /// What a compiler says about its own command line with each translation
@@ -269,6 +273,7 @@ impl<'r, 'tu> DiagnosticReporter<'r, 'tu> {
         let gcc = context.configuration.diagnostic_format()
             == crate::configuration::DiagnosticFormat::Gcc;
         let errors_fatal = context.configuration.errors_fatal();
+        let error_stop = context.configuration.error_stop();
         for PendingDiagnostic { mut diagnostic, .. } in self.pending.drain(..) {
             // Clang's `-Wfatal-errors` leaves an error a pragma made one
             // (`DiagnosticIDs::getDiagnosticSeverity`).
@@ -299,12 +304,39 @@ impl<'r, 'tu> DiagnosticReporter<'r, 'tu> {
             {
                 continue;
             }
-            // Clang's `fatal` ends the compilation, counts and all.
-            if self.fatal_reported {
+            // Clang's `fatal` ends the compilation, counts and all, and so
+            // does the error limit.
+            if self.fatal_reported || self.limit_reached {
                 continue;
             }
-            self.fatal_reported = diagnostic.fatal;
+            // GCC reads an overlong `-fmax-errors=` as the largest
+            // `unsigned`, which its signed check takes for -1, so it stops
+            // before the first diagnostic of any kind (`check_max_errors`),
+            // with a failing status.
+            if error_stop.is_some_and(|stop| !stop.replaced && stop.limit == u32::MAX as usize) {
+                self.limit_reached = true;
+                self.errors = self.errors.max(1);
+                continue;
+            }
             let stopped = stops_at_error && self.errors != 0;
+            // The error the limit stops at: Clang writes its fatal error in
+            // its place, GCC writes it and stops after it.
+            let stopping = error_stop.filter(|stop| {
+                !stopped
+                    && diagnostic.severity == ErrorSeverity::Error
+                    && self.errors + 1 == stop.stopping_error
+            });
+            // Clang replaces only an error, never a fatal error of its own,
+            // such as a missing header, which counts and ends the unit
+            // (`DiagnosticIDs::ProcessDiag` checks for `Error`).
+            // bcc's own format reports a missing header as an ordinary
+            // error; at the limit it stands for Clang's fatal one.
+            let replaced = stopping.is_some_and(|stop| stop.replaced);
+            if replaced && !diagnostic.fatal && !diagnostic.ends_unit_in_clang {
+                diagnostic = too_many_errors(self.diagnostics, context);
+            }
+            self.limit_reached = stopping.is_some_and(|stop| !stop.replaced);
+            self.fatal_reported = diagnostic.fatal || (replaced && diagnostic.ends_unit_in_clang);
             match diagnostic.severity {
                 | ErrorSeverity::Error => self.errors += 1,
                 | ErrorSeverity::Warning => self.warnings += 1,
@@ -342,8 +374,34 @@ impl<'r, 'tu> DiagnosticReporter<'r, 'tu> {
         self.flush(context, out)?;
         let gcc = context.configuration.diagnostic_format()
             == crate::configuration::DiagnosticFormat::Gcc;
+        // A phase stops early at the error limit only once the errors it
+        // queued are sure to reach the stopping error here
+        // (`Context::stop_at_error_limit`).
+        debug_assert!(
+            !context.stopped_at_error_limit
+                || self.fatal_reported
+                || self.limit_reached
+                || context.configuration.fatal_errors()
+                || context.configuration.diagnostic_format()
+                    == crate::configuration::DiagnosticFormat::Tcc
+                || self.errors == 0,
+            "a phase stopped at the error limit before the reporter reached it"
+        );
         let terminated = (context.configuration.fatal_errors() || (gcc && self.fatal_reported))
             && self.errors != 0;
+        if let Some(stop) = context.configuration.error_stop()
+            && self.limit_reached
+            && !terminated
+        {
+            // GCC ends there, without its closing lines
+            // (`diagnostic_context::check_max_errors` exits).
+            writeln!(
+                out,
+                "compilation terminated due to -fmax-errors={}.",
+                stop.limit
+            )?;
+            return Ok(());
+        }
         if terminated {
             // GCC names `-Wfatal-errors` when it, not a fatal error, ends
             // the compilation (`diagnostic_context::action_after_output`).
@@ -519,10 +577,25 @@ impl<'r, 'tu> DiagnosticReporter<'r, 'tu> {
             errors: 0,
             warnings: 0,
             fatal_reported: false,
+            limit_reached: false,
             treated_as_error: false,
             promoted: 0,
         }
     }
+}
+
+/// Clang's fatal error in place of the error after its error limit
+/// (`diag::fatal_too_many_errors`), counted as an error.
+fn too_many_errors<'tu>(diagnostics: &'tu Bump, context: &Context<'_>) -> Diagnostic<'tu> {
+    let message = if context.configuration.diagnostic_presentation().option_names {
+        "too many errors emitted, stopping now [-ferror-limit=]"
+    } else {
+        "too many errors emitted, stopping now"
+    };
+    let mut diagnostic =
+        Explanation::new(diagnostics, message).at(ErrorSeverity::Error, SourceVectors::default());
+    diagnostic.fatal = true;
+    diagnostic
 }
 
 /// Whether semantic analysis reported `error`.

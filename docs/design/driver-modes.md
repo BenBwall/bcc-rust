@@ -187,7 +187,11 @@ C99 and later, which bcc does not report, and of Clang's `-Wgnu`,
 `-Wgnu-zero-variadic-macro-arguments`, `-Wpre-c23-compat` and
 `-Wc++20-extensions` bcc reads only what they make of an omitted variadic
 argument; bcc's own command line warns that each is only partly
-implemented. `-Wfatal-errors` stops at
+implemented. The GCC personality passes `-fmax-errors=` on and the Clang
+personality `-ferror-limit=` ([the error limit](../../language-standards.md#error-limit));
+Clang leaves GCC's spelling unused, and GCC refuses Clang's as unknown.
+`-ffp-contract=` is passed on too, and checked for the values each compiler
+takes. `-Wfatal-errors` stops at
 the first error bcc reports, and bcc reports a preprocessing diagnostic
 before the errors of the lines above it where GCC, Clang and TCC report
 them in source order.
@@ -557,7 +561,7 @@ to the options TCC itself implements; see [TCC](#tcc).
   `-fstrict-aliasing`), code generation tuning (`-mtune=`, `-falign-*`,
   `-mtls-dialect=`), what bcc always does (`-fno-strict-aliasing`: bcc
   emits no type-based alias information;
-  `-ffp-contract=off`: bcc forms no fused operations; `-fexcess-precision=`:
+  `-fexcess-precision=`:
   x86-64 has none; `-mno-avx`: bcc uses only the baseline instruction set;
   `-march=x86-64`), the
   target's own ABI choices (`-mabi=ms` for a Windows target,

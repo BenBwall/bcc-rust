@@ -17,7 +17,7 @@ instead of getting an exception edge, which the four `gcc.dg` tests do not
 need (their faulting functions have no cleanup). What remains: landing pads
 on Windows (SEH handlers on MinGW, funclets on MSVC) and on WebAssembly,
 refused by name; exception edges for trapping operations inside cleanup
-scopes; and `__GCC_HAVE_DWARF2_CFI_ASM`.
+scopes.
 
 One deviation from the plan below: the IR has no `invoke` instruction. A
 call that may unwind stays an ordinary `call` or `call_indirect`, the last
@@ -168,11 +168,9 @@ which forces values live across the region into slots: in practice,
   placed by the existing layout rules).
 - **`-fno-asynchronous-unwind-tables`.** `-fexceptions` already keeps the
   tables (the personality adds `-funwind-tables`), so no new rule.
-- **`__GCC_HAVE_DWARF2_CFI_ASM`.** bcc does not define it
-  (`src/target/macro-exclusions.tsv`), so cleanup-13 compiles its
-  fallback; defining it when the tables or `.debug_frame` are written would
-  let inline `.cfi_*` directives in, which the direct ELF writer refuses
-  ("unknown CFI directive") and would need `.cfi_escape`.
+- **`__GCC_HAVE_DWARF2_CFI_ASM`.** Defined on the Linux targets when the
+  tables or `.debug_frame` are written, as GCC and Clang define it, so
+  cleanup-13 compiles its `.cfi_escape` path, which both back ends run.
 - **Windows.** SEH, not DWARF: MinGW's `__gcc_personality_seh0` and an
   `UNW_FLAG_EHANDLER` handler in `.xdata`. Out of scope for the first step;
   `-fexceptions` stays ignored there.

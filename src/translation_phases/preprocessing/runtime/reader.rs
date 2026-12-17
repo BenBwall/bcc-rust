@@ -87,6 +87,14 @@ impl Expander<'_, '_, '_, '_> {
                 }
                 return Some(result);
             }
+            // A run of directives produces no token for the caller to check
+            // the error limit at (`Preprocessor::collect_with_limit`).
+            if matches!(self.output_purpose, OutputPurpose::Parsing)
+                && self.context.error_limit_check_due()
+                && self.context.stop_at_error_limit()
+            {
+                return None;
+            }
         }
     }
 

@@ -135,11 +135,16 @@ pub(super) fn print_preprocessor_output_in<'tu>(
     );
     let mut items = items.into_iter();
     let (mut errors, mut warnings, mut promoted) = (0, 0, 0);
+    // An error limit, or a fatal error, ends the diagnostics of every later
+    // batch too.
+    let (mut fatal_reported, mut limit_reached) = (false, false);
     loop {
         let mut reporter = DiagnosticReporter::new(reporter_arena, context.tu_arena(), color);
         reporter.errors = errors;
         reporter.warnings = warnings;
         reporter.promoted = promoted;
+        reporter.fatal_reported = fatal_reported;
+        reporter.limit_reached = limit_reached;
         let token = loop {
             match items.next() {
                 | Some(Err(error)) => reporter.report(&error, context),
@@ -156,6 +161,8 @@ pub(super) fn print_preprocessor_output_in<'tu>(
         errors = reporter.errors;
         warnings = reporter.warnings;
         promoted = reporter.promoted;
+        fatal_reported = reporter.fatal_reported;
+        limit_reached = reporter.limit_reached;
         drop(reporter);
         // The reporter's copied locations and folding state are gone; only
         // counts survive, and no raw pointer into its arena is retained.

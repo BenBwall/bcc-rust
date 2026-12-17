@@ -174,7 +174,16 @@ feature matrix, is implemented through the batch pipeline. These limits remain:
     integer division, floating arithmetic: "not yet supported by
     lowering"), and under GCC's identity for WebAssembly targets, which
     ignore it under Clang's. [The design](docs/design/c-exceptions.md) has
-    what remains. bcc does not define `__GCC_HAVE_DWARF2_CFI_ASM`.
+    what remains. `__GCC_HAVE_DWARF2_CFI_ASM` is defined under the GCC and
+    Clang identities on the Linux targets when functions have unwind tables
+    (the default, `-funwind-tables`, or exceptions) or `-g` describes their
+    frames, as GCC 14 and Clang 23 define it: both back ends then write each
+    frame's `.cfi_*` directives and take inline ones within them, and refuse
+    inline ones otherwise, as the assemblers do. `-fno-dwarf2-cfi-asm`
+    removes it, `-g` or not, as in both compilers (bcc's frames are still
+    described with `.cfi_*` directives, which give the same tables), and so
+    does `--native-object`, whose in-process writer encodes no inline
+    assembly, so code the macro guards compiles there as before.
   - GCC 15's `counted_by` (accepted and ignored by object-size queries) and
     `__builtin_counted_by_ref`, and `__builtin_has_attribute`, which is
     refused by name.
@@ -380,9 +389,36 @@ and no `errno`, unless `-fexcess-precision=standard` is given; Clang's every
 option `-ffast-math` implies but the complex arithmetic and contraction. The
 Clang identity defines `__NO_MATH_ERRNO__` under `-fno-math-errno`, which,
 as in Clang, is the default on musl and WebAssembly unless
-`-f[no-]math-errno` is given. `-ffp-contract=` is still ignored, so
-`-ffast-math -ffp-contract=off` keeps LLVM's `contract` flag, which bcc's
-baseline x86-64 code (no FMA) cannot show.
+`-f[no-]math-errno` is given. bcc contracts no floating expression itself
+(C99 §6.5p8 permits but does not require it). `-ffp-contract=off` gives the
+LLVM back end no permission to either, even under `-ffast-math`; `=on`
+permits contraction within an expression, which bcc leaves undone, as Clang's
+`llvm.fmuladd` would allow but not require; `=fast` gives every floating
+operation LLVM's `contract` flag, which LLVM may use where the processor
+fuses (`-march=x86-64-v3`, `-mfma`), with or without `-ffast-math`; and
+Clang's `=fast-honor-pragmas` does too unless the unit has a `#pragma STDC
+FP_CONTRACT ON` or `OFF`, which then takes the flag from the whole unit: it
+may fuse less than asked, never where the pragma forbids it. Under Clang's
+rules `#pragma clang fp contract(off)` or `contract(on)` anywhere in the
+unit takes the flag from the whole unit under `fast` too, and
+`reassociate(off)` and `reciprocal(off)` take LLVM's reassociation and
+reciprocal flags, the conservative reading of pragmas Clang applies by
+scope; `contract(fast)`, `reassociate(on)` and `reciprocal(on)` grant
+nothing the command line did not. `exceptions(maytrap|strict)` and
+`eval_method(double|extended)`, which bcc does not apply, are named with a
+`-Wignored-pragmas` warning (`'#pragma clang fp exceptions(strict)' is not
+applied`) rather than dropped. Without the
+option, bcc permits contraction only under `-ffast-math` or
+`-funsafe-math-optimizations`, where Clang's default is `on` and GCC's
+`fast` in its GNU modes; bcc's code is the same either way unless LLVM
+fuses. As in Clang, a later `-ffast-math` or `-funsafe-math-optimizations`
+implies `-ffp-contract=fast` again and their `-fno-` forms `on`; GCC's leave
+the contraction mode alone. Only the LLVM back end can fuse: the native back
+end, the interpreter and WebAssembly never do, so a program whose result
+depends on fusing may differ between them under `fast`, which C permits.
+Another value is refused in the identity compiler's words. Clang's
+`overriding '-ffast-math' option with '-ffp-contract=off'` warning is not
+given.
 
 `-frounding-math` and `-fno-rounding-math` are taken under every identity,
 the last deciding, as in GCC and Clang: `-ffast-math` turns rounding math
@@ -1702,7 +1738,14 @@ keeps the mode's rule after it, where GCC and Clang take `//` for a comment:
 its file was lexed whole when it was opened. Matching them would take
 re-lexing the rest of the file where the pragma or marker takes effect and
 moving the reading cursor onto the new entries; the limitation is pinned by
-`preprocessing::tests::language_modes::line_comments_in_system_headers_survive_c89`. GNU89 accepts
+`preprocessing::tests::language_modes::line_comments_in_system_headers_survive_c89`. Other gaps: GCC's strict C89 takes `//` in user code
+for a comment too (not before `*`, in a directive or a skipped group), with
+the error `C++ style comments are not allowed in ISO C90` once per file, where
+bcc's GCC personality lexes two `/`; GCC's `gnu89 -pedantic` warns once per
+file in those words, where bcc warns at each comment in Clang's; Clang reports
+its `//` once per file as `// comments are not allowed in this language
+[-Wcomment]`; and Clang's `-E` in C89 keeps `//` as tokens, where bcc removes
+the comment. GNU89 accepts
 both features and reports their origins under pedantic policy. Diagnostics are deferred with the batch
 token entries, so skipped conditional groups do not report extension spellings.
 
@@ -1995,7 +2038,57 @@ union definition that ends while one is in effect, without its own
 `scalar_storage_order` attribute, takes that order, so `big-endian` followed
 by `default` before any definition changes nothing. `default` is the order
 `-fsso-struct=big-endian|little-endian|native` names, the target's own
-without the option.
+without the option. Under the Clang and clang-cl identities, `#pragma
+ms_struct on` gives every structure and union whose definition begins after
+it the bit-field layout of the `ms_struct` attribute (a `gcc_struct` or
+`ms_struct` attribute of its own still wins), and `off` or `reset` give the
+command line's again (`-m[no-]ms-bitfields`, else the target's, so Windows
+targets keep Microsoft's), as in Clang 23; the operand is macro-replaced, and
+another operand or extra tokens are ignored with Clang's `-Wignored-pragmas`
+warning. The pragma inside a structure's or union's body is an error, as in
+Clang (`this pragma cannot appear in struct declaration`), and changes no
+layout. Under Clang's rules outside Windows, as in Clang 23's
+`ItaniumRecordLayoutBuilder`: `#pragma pack` overrides `packed` on an
+`ms_struct` bit-field; a zero-width bit-field of the open unit's size aligns
+from the bit the unit reached and takes the data size back, so a later
+member may use the unit's tail while the record keeps its end; and an
+`aligned` bit-field in a packed record starts from its type's alignment
+(System V too). A bit-field after such a zero-width field, where packing had
+misaligned the unit, starts a unit where the zero-width field aligned the
+data size, as Clang 23's AST layout (`-fdump-record-layouts`) places it;
+Clang's code generation then stores such a member elsewhere (it disagrees
+with its own layout), and bcc follows the layout. GCC 14 keeps `packed` under `ms_struct`, as
+its identity does. Differentials against Clang 23: 1,200 records with
+bit-fields toggled by the pragma (396 of whose layouts it changes) matched
+in sizes, alignments and bit images; 4,000 random records mixing the pragma,
+the `ms_struct` and `gcc_struct` attributes, `packed` and `aligned` on records
+and members, `#pragma pack(1|2|4|8)`, zero-width, `_Bool` and enum
+bit-fields, unions and nested records matched in sizes, alignments and
+member offsets on `x86_64-unknown-linux-gnu` (with and without
+`-mms-bitfields`) and `wasm32-unknown-unknown`, and in bit images on Linux
+but for 3 records, the shape above, which now match. On MSVC targets an `aligned`
+bit-field keeps its alignment past `#pragma pack` when it starts a unit and
+is not packed, without becoming the record's required alignment. The same
+4,000 records compared with Clang, `main` and this layout on
+`x86_64-pc-windows-msvc` and `x86_64-w64-mingw32`: no record `main` laid out
+as Clang does changed, and 125 (MSVC) and 376 (MinGW) more now match; the
+Windows targets' own Microsoft layout still differs from Clang's for 183 and
+237 of them, mostly zero-width bit-fields under packing, where on MinGW bcc
+follows GCC (`semantic-analysis.md`), and GNU `packed` and `aligned` on
+mixed bit-fields on MSVC targets. A later sweep of 5,200 records per row,
+adding `packed` and `aligned(N)` on every kind of member, unnamed and
+zero-width bit-fields included, and `#pragma pack(1|2|4|8|16)`, compared
+`main` and this layout with Clang 23 on the four targets (Linux and MinGW
+with and without their `-m[no-]ms-bitfields`, MSVC, WebAssembly): no record
+`main` laid out as Clang does changed (2,126 more match on Linux and
+WebAssembly, 549 more with `-mms-bitfields`, 497 on MinGW, 197 on MSVC),
+the member bit images Clang's layout dump gives matched on Linux, and under
+the GCC identity on Linux 9 records still differ from GCC 14, where `main`
+missed 42. On MinGW bcc lays
+records out as MinGW-w64 GCC does, so the pragma is not applied there: an
+`on` that would change a layout (under `-mno-ms-bitfields`) is named with a
+`-Wignored-pragmas` warning. GCC knows no such pragma on the targets bcc
+has, so its identity ignores it as an unknown pragma.
 Another operand is ignored with GCC's `-Wpragmas` warning. Packing is implementation-defined pragma behavior
 under C99 §6.10.6p1, not a GNU/MSVC language-mode gate. Semantic analysis owns
 the cap, bit-field placement and explicit-alignment interaction; see
@@ -2119,6 +2212,54 @@ Clang's `fatal` reports `fatal error` and ends the compilation. GCC's
 pragma made it one (`NoErrorAsFatal`): the `error` of a group, or of
 `-Wpedantic` or `-Weverything` for the extension diagnostics, stays an error
 even where `-pedantic-errors` made one too.
+
+### Error limit
+
+`-ferror-limit=N` (Clang's) and `-fmax-errors=N` (GCC's) limit the errors a
+translation unit reports; `0` lifts the limit, and both spellings set it on
+bcc's own command line. The Clang and clang-cl identities default to Clang's
+driver's `-ferror-limit 19`; the GCC identity has no limit, as in GCC 14, and
+neither have the `cl` identity (whose error C1003 bcc does not model) and
+TCC's, which stops at its first error anyway. Under Clang's rules the error
+after the limit is replaced by `fatal error: too many errors emitted, stopping
+now [-ferror-limit=]`, which counts (`20 errors generated.`); under GCC's the
+limit's own error is the last, followed by `compilation terminated due to
+-fmax-errors=N.` and none of GCC's closing lines. Warnings do not count;
+warnings `-Werror` or a pragma made errors do, in both compilers. Each value
+is read as its compiler reads it (Clang: any LLVM radix, so `010` is 8; GCC:
+decimal, `0x` or `0b`, at most `INT_MAX`), and a bad one is refused in its
+words. The GCC personality refuses `-ferror-limit=` as GCC does, and the
+Clang personality leaves `-fmax-errors=` without effect as Clang does
+(without Clang's `argument unused` warning).
+
+The limit only changes where the diagnostics stop: the output is the
+unlimited output's first errors, with their notes and the warnings between
+them, and then the limit's message, which a test checks over every
+diagnostics fixture and generated malformed inputs. An error that ends the
+unit in Clang, such as a missing header, is never replaced by the limit's,
+in any diagnostic format (bcc's own reports a missing header as an error,
+Clang's and GCC's as a fatal error) and in every view (`-E`, `--tokens`,
+`--syntax-tree`, `--semantic-types`). Clang reads only its last
+`-ferror-limit=`, GCC every `-fmax-errors=`. GCC reads an overlong
+`-fmax-errors=` value as 4294967295 and then stops before the first
+diagnostic of any kind, printing only `compilation terminated due to
+-fmax-errors=4294967295.`; the GCC identity does the same.
+
+The stop is prompt. On the compile path the preprocessor (between tokens and
+between directives) and the parser (at its next block item or external
+declaration, leaving open blocks open without end-of-input errors) stop once
+the queued errors at distinct places, which the reporter never folds
+together, reach twice the stopping error; extension diagnostics, which
+`__extension__` may still suppress, are not counted. Semantic analysis stops
+reading block items and external declarations once it has itself reported
+the stopping error. bcc writes preprocessing errors first, then the parser's
+in source order with the warnings, then semantic analysis's in the order
+found, so nothing a stopped phase would have reported comes before the
+stopping error. Each file is still lexed whole when it is opened and a unit
+parsed whole before analysis, so a flood of semantic errors costs the parse.
+`-E` writes its whole text, as Clang's does, and only the diagnostics stop. The library (`pipeline`) has no limit by default: the limit
+is a `CompilerConfiguration` setting (`with_error_limit`), which the command
+line sets.
 
 These warnings gained a group for the pragmas to name, which the command line
 now controls too: `cpp` (`#warnings` in Clang) for `#warning`, Clang's
@@ -2402,7 +2543,7 @@ backend work before they can be enabled.
 | `__FXSR__` | Vector/CPU intrinsics, inline assembly and address-space semantics are not implemented. |
 | `__GCC_CONSTRUCTIVE_SIZE` | Vector/CPU intrinsics, inline assembly and address-space semantics are not implemented. |
 | `__GCC_DESTRUCTIVE_SIZE` | Vector/CPU intrinsics, inline assembly and address-space semantics are not implemented. |
-| `__GCC_HAVE_DWARF2_CFI_ASM` | DWARF CFI assembly and unwind code generation are not implemented. |
+| `__GCC_HAVE_DWARF2_CFI_ASM` | Follows the unwind tables and -g on ELF targets; defined beside the identity macros. |
 | `__GNUC_MINOR__` | Compiler identity/version or hosted-mode contract owned separately. |
 | `__GNUC_PATCHLEVEL__` | Compiler identity/version or hosted-mode contract owned separately. |
 | `__GNUC_STDC_INLINE__` | Compiler identity/version or hosted-mode contract owned separately. |
@@ -2501,7 +2642,7 @@ frozen listing too.
 | `__DEC128_*`, `__DEC32_*`, `__DEC64_*`, `__DECIMAL_BID_FORMAT__`, `__DEC_EVAL_METHOD__` | Decimal floating characteristics follow the targets that have the types (target/interchange_floats.rs). |
 | `__FLT_EVAL_METHOD__`, `__GCC_IEC_559`, `__GCC_IEC_559_COMPLEX`, `__LONG_LONG_WIDTH__`, `__NO_INLINE__`, `__SCHAR_WIDTH__`, `__STDC_UTF_16__`, `__STDC_UTF_32__` | Follows the options and language mode; written by the GCC identity's macros. |
 | `__FXSR__`, `__GCC_CONSTRUCTIVE_SIZE`, `__GCC_DESTRUCTIVE_SIZE`, `__SEG_FS`, `__SEG_GS` | Vector/CPU intrinsics, inline assembly and address-space semantics are not implemented. |
-| `__GCC_HAVE_DWARF2_CFI_ASM` | DWARF CFI assembly and unwind code generation are not implemented. |
+| `__GCC_HAVE_DWARF2_CFI_ASM` | Follows the unwind tables and -g on ELF targets; defined beside the identity macros. |
 | `__GNUC_EXECUTION_CHARSET_NAME`, `__GNUC_MINOR__`, `__GNUC_PATCHLEVEL__`, `__GNUC_STDC_INLINE__`, `__GNUC_WIDE_EXECUTION_CHARSET_NAME`, `__GNUC__`, `__STDC_HOSTED__` | Compiler identity/version or hosted-mode contract owned separately. |
 | `__GXX_ABI_VERSION` | C++ ABI and type-info semantics are not implemented. |
 | `__HAVE_SPECULATION_SAFE_VALUE` | __builtin_speculation_safe_value is not implemented. |
