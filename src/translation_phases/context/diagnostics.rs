@@ -280,27 +280,92 @@ impl<'tu> Context<'tu> {
         self.drained_errors + errors
     }
 
-    /// Whether a phase on the parse path should stop because the errors
-    /// queued so far reach the error limit's early stop
+    /// Whether a phase on the parse path should stop because the reporter
+    /// will write at least the error limit's early stop of errors
     /// ([`crate::configuration::ErrorStop::queued_errors`]); records the
-    /// stop when they do. The queue's length is checked first, so the
+    /// stop when it will. The queue's length is checked first, so the
     /// preprocessor can ask after every token.
     ///
-    /// The reporter renders the preprocessor's errors first, then the
-    /// parser's in source order with the warnings of both phases, then
-    /// semantic analysis's errors in the order they were found; so an error
-    /// a stopped phase would have reported later comes after the stopping
-    /// error, and is never written (C99 §5.1.1.3p1 asks for one diagnostic).
+    /// The reporter folds an error only into an earlier one at the same
+    /// place, so the errors at distinct places are a lower bound on what it
+    /// writes; extension diagnostics, which `__extension__` may still
+    /// suppress, are left out of it. The reporter writes the preprocessor's
+    /// errors first, then the parser's in source order with the warnings,
+    /// then semantic analysis's errors in the order they were found; so once
+    /// that bound passes twice the stopping error, what a stopped phase
+    /// would have reported later comes after the stopping error, and is
+    /// never written (C99 §5.1.1.3p1 asks for one diagnostic).
     pub(crate) fn stop_at_error_limit(&mut self) -> bool {
         let Some(stop) = self.configuration.error_stop() else {
+            self.error_places.next_check = usize::MAX;
             return false;
         };
         let errors = stop.queued_errors();
-        if self.pending_errors.len() + self.drained_errors < errors || self.error_count() < errors {
+        self.error_places.next_check = errors.max(self.pending_errors.len() + 1);
+        if self.pending_errors.len() < errors || self.error_count() < errors {
+            return false;
+        }
+        if self.distinct_error_places() < errors {
             return false;
         }
         self.stopped_at_error_limit = true;
         true
+    }
+
+    /// Whether [`Self::stop_at_error_limit`] could answer differently from
+    /// its last answer: the queue has grown since. A cheap test for the
+    /// preprocessor's loops.
+    #[inline]
+    pub(crate) fn error_limit_check_due(&self) -> bool {
+        self.pending_errors.len() >= self.error_places.next_check
+    }
+
+    /// How many distinct places the queued errors other than extension
+    /// diagnostics have, each at no place counting as its own. Counting
+    /// resumes where it stopped while the queue has only grown.
+    fn distinct_error_places(&mut self) -> usize {
+        use std::hash::{
+            BuildHasher as _,
+            Hash as _,
+            Hasher as _,
+        };
+        if self.error_places.edits != self.queue_edits
+            || self.error_places.counted > self.pending_errors.len()
+        {
+            self.error_places.places.clear();
+            self.error_places.counted = 0;
+            self.error_places.distinct = 0;
+            self.error_places.edits = self.queue_edits;
+        }
+        let tu = self.tu_arena();
+        let errors = std::mem::replace(&mut self.pending_errors, ArenaQueue::new_in(tu));
+        for error in errors.iter_from(self.error_places.counted) {
+            if error.is_suppressed()
+                || matches!(error.unclassified(), TranslationError::Extension(_))
+                || error.configured_severity(self) != ErrorSeverity::Error
+            {
+                continue;
+            }
+            let source = error.source_vectors(self);
+            let place = self.get_source_vectors(source);
+            if place.is_empty() {
+                self.error_places.distinct += 1;
+                continue;
+            }
+            let mut hasher = rustc_hash::FxBuildHasher.build_hasher();
+            place.hash(&mut hasher);
+            if self
+                .error_places
+                .places
+                .insert(hasher.finish(), ())
+                .is_none()
+            {
+                self.error_places.distinct += 1;
+            }
+        }
+        self.error_places.counted = errors.len();
+        self.pending_errors = errors;
+        self.error_places.distinct
     }
 
     /// Where the first queued error that is an error by default, rather than
@@ -489,4 +554,32 @@ pub(super) struct ErrorTally {
     edits:   u64,
     counted: usize,
     errors:  usize,
+}
+
+/// The places [`Context::stop_at_error_limit`] has counted: a hash of each
+/// distinct place, as far as the queue position `counted`, while the queue
+/// has seen `edits` removals or suppressions. A hash collision only lowers
+/// the count, which keeps it a lower bound.
+pub(super) struct ErrorPlaces<'tu> {
+    places:     crate::util::bump::ArenaMap<'tu, u64, ()>,
+    counted:    usize,
+    edits:      u64,
+    distinct:   usize,
+    /// The queue length at which the answer could next change.
+    next_check: usize,
+}
+
+impl<'tu> ErrorPlaces<'tu> {
+    pub(super) fn new_in(arena: &'tu crate::util::bump::Bump) -> Self {
+        Self {
+            places:     crate::util::bump::ArenaMap::with_hasher_in(
+                rustc_hash::FxBuildHasher,
+                arena,
+            ),
+            counted:    0,
+            edits:      0,
+            distinct:   0,
+            next_check: 0,
+        }
+    }
 }

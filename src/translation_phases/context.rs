@@ -170,6 +170,10 @@ pub(crate) struct Context<'tu> {
     /// ([`Self::fenv_pragmas`]).
     /// C99: §7.6.1 paragraph 2, p. 187; PDF p. 199.
     pub(crate) fenv_access: bool,
+    /// A `#pragma STDC FP_CONTRACT ON` or `OFF` was read, which
+    /// `-ffp-contract=fast-honor-pragmas` honours for the whole unit
+    /// ([`crate::configuration::CompilerConfiguration::contract_flags`]).
+    pub(crate) fp_contract_pragma: bool,
     /// Whether a `#pragma STDC FENV_ROUND` names a constant mode, so that
     /// lowering brackets operations (`lowering/static_rounding.rs`).
     pub(crate) fenv_round: bool,
@@ -256,6 +260,9 @@ pub(crate) struct Context<'tu> {
     /// diagnostics with the limit's message even if errors it folds leave
     /// it short of the stopping error.
     pub(crate) stopped_at_error_limit: bool,
+    /// The distinct places of the queued errors, which bound from below the
+    /// errors the reporter writes ([`Self::stop_at_error_limit`]).
+    error_places: diagnostics::ErrorPlaces<'tu>,
     /// What `#pragma GCC diagnostic` and `#pragma clang diagnostic` changed.
     diagnostic_pragmas: diagnostic_pragmas::DiagnosticPragmas<'tu>,
     /// The pragmas a text of phase 4 ([`Self::phase_four_text`]) writes back

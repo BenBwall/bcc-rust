@@ -144,7 +144,15 @@ mod tests {
                     processor_time(&usage.ru_utime) + processor_time(&usage.ru_stime),
                 );
             }
-            let (resident, high_water) = resident_bytes(pid);
+            // Until the child has executed the compiler, `/proc` describes
+            // the forked copy of this test binary, whose resident set
+            // (shared with every test thread) a loaded machine leaves in
+            // view long enough to be read as the compiler's peak.
+            let (resident, high_water) = if executed_compiler(pid) {
+                resident_bytes(pid)
+            } else {
+                (0, 0)
+            };
             own_peak = own_peak.max(high_water);
             let elapsed = start.elapsed();
             if resident > limit || elapsed.as_secs() >= budget.seconds {
@@ -169,6 +177,14 @@ mod tests {
             peak >> 20
         );
         (status, messages, processor, own_peak)
+    }
+
+    /// Whether the child `pid` runs the compiler yet, rather than the copy
+    /// of this test binary it was forked as.
+    fn executed_compiler(pid: libc::pid_t) -> bool {
+        fs::read_link(format!("/proc/{pid}/exe")).is_ok_and(|exe| {
+            fs::canonicalize(env!("CARGO_BIN_EXE_bcc-rust")).is_ok_and(|compiler| exe == compiler)
+        })
     }
 
     /// A `timeval` from `wait4`'s resource usage as a duration.
@@ -269,9 +285,10 @@ mod tests {
 
     /// The error limit ends the compilation promptly: once the errors reach
     /// it no phase reads further, so 100,000 bad declarations, or a function
-    /// of 100,000 bad statements, cost a small part of what they cost with
-    /// the limit lifted. Preprocessing still reads the whole file, as the
-    /// parser's errors come only after it.
+    /// of 100,000 bad statements, 50,000 `#error` directives or a function
+    /// with 50,000 undeclared names, cost a small part of what they cost
+    /// with the limit lifted. Each file is still lexed whole when it is
+    /// opened, and a unit is parsed whole before analysis starts.
     #[test]
     fn error_limit_stops_the_phases() {
         let budget = Budget {
@@ -280,12 +297,21 @@ mod tests {
         };
         let mut declarations = String::new();
         let mut statements = String::from("void f(void) {\n");
+        let mut directives = String::new();
+        let mut undeclared = String::from("int g(void) {\n");
         for index in 0..100_000 {
             writeln!(declarations, "int x{index} = ;").unwrap();
             writeln!(statements, "  x{index} = ;").unwrap();
         }
+        // Directives that produce no token, and semantic errors in one
+        // function, whose block items analysis stops reading.
+        for index in 0..50_000 {
+            writeln!(directives, "#error e{index}").unwrap();
+            writeln!(undeclared, "  u{index} = 1;").unwrap();
+        }
         statements.push_str("}\n");
-        for source in [declarations, statements] {
+        undeclared.push_str("  return 0;\n}\n");
+        for source in [declarations, statements, directives, undeclared] {
             let mut ratios = Vec::new();
             for _ in 0..2 {
                 let unlimited = run_child(&source, &["-ferror-limit=0"], false, budget).2;

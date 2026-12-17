@@ -155,10 +155,6 @@ impl<'tu, 'pp> Preprocessor<'tu, 'pp> {
         mut push: impl FnMut(Token),
     ) -> Option<Token> {
         self.resting_mut().source_segment_limit = source_segment_limit;
-        let error_stop = context
-            .configuration
-            .error_stop()
-            .map_or(usize::MAX, crate::configuration::ErrorStop::queued_errors);
         self.run(context, |preprocessor| {
             let Some(mut token) = preprocessor.next_iterator_item() else {
                 return ControlFlow::Break(None);
@@ -173,7 +169,7 @@ impl<'tu, 'pp> Preprocessor<'tu, 'pp> {
                 context.append_pending_errors(preprocessor.pending_parser_errors.drain(..));
                 return ControlFlow::Break(Some(limit_token));
             }
-            if context.pending_queue_length() >= error_stop && context.stop_at_error_limit() {
+            if context.error_limit_check_due() && context.stop_at_error_limit() {
                 context.append_pending_errors(preprocessor.pending_parser_errors.drain(..));
                 return ControlFlow::Break(None);
             }

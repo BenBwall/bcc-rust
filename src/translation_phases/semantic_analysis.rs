@@ -299,9 +299,9 @@ pub(crate) fn analyze<'tu>(
     let mut analyzer = Analyzer::new(context, &scratch);
     analyzer.record_weak_names(unit.external_declarations(), unit.root_ends());
     analyzer.check_fenv_placement(unit.root_ends());
-    let error_stop = analyzer.error_stop();
+    analyzer.error_stop = analyzer.error_stop_from_here();
     for (index, &root) in unit.external_declarations().iter().enumerate() {
-        if error_stop.reached(analyzer.context) {
+        if analyzer.past_error_limit() {
             break;
         }
         analyzer.assert_balanced();
@@ -760,6 +760,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             },
             | Work::FunctionBodyReady(f, ty) => self.function_body(f, ty),
             | Work::OldSignature(f) => self.old_signature(f),
+            // Past the error limit a function's remaining block items are
+            // left unread; each is whole, so the work around them stays
+            // balanced.
+            | Work::BlockItem(_) if self.past_error_limit() => {},
             | Work::BlockItem(item) => match item {
                 | BlockItem::Declaration(d) => {
                     if !self.functions.elided && self.folded_declaration_elided() {
@@ -2395,6 +2399,8 @@ struct Analyzer<'a, 'tu, 's> {
     // a side effect. They are absent from production compilation.
     #[cfg(test)]
     review_steps:             Cell<[usize; 5]>,
+    /// Where the error limit ends analysis ([`Analyzer::past_error_limit`]).
+    error_stop:               diagnostics::AnalysisErrorStop,
     context:                  &'a mut Context<'tu>,
     scratch:                  &'s Bump,
     types:                    TypeInterner<'tu, 's>,

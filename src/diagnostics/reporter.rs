@@ -317,7 +317,10 @@ impl<'r, 'tu> DiagnosticReporter<'r, 'tu> {
                     && diagnostic.severity == ErrorSeverity::Error
                     && self.errors + 1 == stop.stopping_error
             });
-            if stopping.is_some_and(|stop| stop.replaced) {
+            // Clang replaces only an error, never a fatal error of its own,
+            // such as a missing header, which counts and ends the unit
+            // (`DiagnosticIDs::ProcessDiag` checks for `Error`).
+            if stopping.is_some_and(|stop| stop.replaced) && !diagnostic.fatal {
                 diagnostic = too_many_errors(self.diagnostics, context);
             }
             self.limit_reached = stopping.is_some_and(|stop| !stop.replaced);
@@ -359,29 +362,19 @@ impl<'r, 'tu> DiagnosticReporter<'r, 'tu> {
         self.flush(context, out)?;
         let gcc = context.configuration.diagnostic_format()
             == crate::configuration::DiagnosticFormat::Gcc;
-        let fatal_errors = context.configuration.fatal_errors()
-            || context.configuration.diagnostic_format()
-                == crate::configuration::DiagnosticFormat::Tcc;
-        // A phase that stopped at the error limit left the errors it would
-        // have reported unread; when folding left fewer than the stopping
-        // error, the limit still says so.
-        if let Some(stop) = context.configuration.error_stop()
-            && context.stopped_at_error_limit
-            && !(self.fatal_reported || self.limit_reached || (fatal_errors && self.errors != 0))
-        {
-            if stop.replaced {
-                let diagnostic = too_many_errors(self.diagnostics, context);
-                self.fatal_reported = true;
-                self.errors += 1;
-                let text = self.renderer.render_text(&diagnostic, context);
-                if let Some(observer) = &mut self.observer {
-                    observer(&diagnostic, text, context);
-                }
-                out.write_all(text.as_bytes())?;
-            } else {
-                self.limit_reached = true;
-            }
-        }
+        // A phase stops early at the error limit only once the errors it
+        // queued are sure to reach the stopping error here
+        // (`Context::stop_at_error_limit`).
+        debug_assert!(
+            !context.stopped_at_error_limit
+                || self.fatal_reported
+                || self.limit_reached
+                || context.configuration.fatal_errors()
+                || context.configuration.diagnostic_format()
+                    == crate::configuration::DiagnosticFormat::Tcc
+                || self.errors == 0,
+            "a phase stopped at the error limit before the reporter reached it"
+        );
         let terminated = (context.configuration.fatal_errors() || (gcc && self.fatal_reported))
             && self.errors != 0;
         if let Some(stop) = context.configuration.error_stop()
