@@ -196,6 +196,37 @@ mod tests {
         }
     }
 
+    /// A weak inline definition is emitted as a weak definition. Under
+    /// GCC's rules it gets no calls when it is GNU `extern inline` or
+    /// `always_inline`, as GCC 13.3 and 14.2 leave it; under Clang's it is
+    /// instrumented, as Clang does.
+    #[test]
+    fn weak_inline_definitions_follow_each_identity() {
+        let source = "extern inline __attribute__((gnu_inline, weak, always_inline)) int f(void) \
+                      { return 7; }\nint g(void) { return f(); }\n";
+        for (identity, enters) in [
+            ("--compiler-identity=gcc", 1),
+            ("--compiler-identity=clang", 2),
+        ] {
+            let output = bcc(&[
+                TARGET,
+                "-nostdlibinc",
+                identity,
+                "-finstrument-functions",
+                "--emit=ir",
+                "--input",
+                source,
+            ]);
+            assert!(output.status.success(), "{}", text(&output.stderr));
+            let ir = text(&output.stdout);
+            assert_eq!(
+                ir.matches("call @__cyg_profile_func_enter(").count(),
+                enters,
+                "{identity}: {ir}"
+            );
+        }
+    }
+
     /// The variants of the option bcc does not implement are refused by
     /// name, not as an unknown `-f`.
     #[test]

@@ -44,6 +44,7 @@ use super::{
     runtime_calls::RuntimeFunction,
 };
 use crate::{
+    configuration::RuleSet,
     ir::{
         EntryConvention,
         FuncId,
@@ -56,7 +57,11 @@ use crate::{
     },
     translation_phases::{
         SourceVectors,
-        semantic_analysis::BodyEmission,
+        semantic_analysis::{
+            BodyEmission,
+            DefinitionKind,
+            Inlining,
+        },
     },
 };
 
@@ -108,12 +113,10 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
                     BodyEmission::InlineOnly | BodyEmission::PrivateInline
                 )
             });
+        let attributes = self.unit.sema.entity_attributes(binding);
         let excluded = inline_only
-            || self
-                .unit
-                .sema
-                .entity_attributes(binding)
-                .is_some_and(|attributes| attributes.no_instrument);
+            || attributes.is_some_and(|attributes| attributes.no_instrument)
+            || self.weak_inline_gcc_leaves(binding);
         let entry = self.unit.module.function(func).entry;
         if excluded || entry == EntryConvention::Naked {
             return Ok(());
@@ -163,6 +166,26 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
             call_site,
         });
         Ok(())
+    }
+
+    /// Under GCC's rules, whether `binding` is a weak inline definition that
+    /// supplies no external definition and GCC leaves without calls: a GNU
+    /// `extern inline` one, which GCC never compiles on its own, or an
+    /// `always_inline` one, which GCC's instrumentation skips. bcc emits a
+    /// weak inline definition as a weak definition, which Clang instruments
+    /// as any other; GCC instruments only a plain C99 one.
+    /// GNU extension: GCC manual, "Instrumentation Options"; "Common
+    /// Function Attributes", `weak`.
+    fn weak_inline_gcc_leaves(&self, binding: usize) -> bool {
+        let Some(attributes) = self.unit.sema.entity_attributes(binding) else {
+            return false;
+        };
+        attributes.weak
+            && self.unit.context.configuration.compiler_identity().rules() == RuleSet::Gcc
+            && self.unit.sema.definitions.iter().any(|definition| {
+                definition.binding == binding && definition.kind == DefinitionKind::Inline
+            })
+            && (attributes.inlining == Inlining::Always || self.record.gnu_inline)
     }
 
     /// Calls the exit routine where the function is about to return, or to
