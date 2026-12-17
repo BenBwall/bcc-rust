@@ -4365,13 +4365,21 @@ int main(void) {
             ]
             .concat();
             let output = bcc("int f(void) { return 1; }\n", &base);
-            assert!(output.status.success(), "{backend:?}: {}", text(&output.stderr));
+            assert!(
+                output.status.success(),
+                "{backend:?}: {}",
+                text(&output.stderr)
+            );
             assert!(library.is_file(), "{backend:?}");
             std::fs::remove_file(&library).unwrap();
             let strict = [&base[..], &["-Wl,--no-undefined-version"]].concat();
             let output = bcc("int f(void) { return 1; }\n", &strict);
             assert!(!output.status.success(), "{backend:?}");
-            assert!(text(&output.stderr).contains("missing"), "{}", text(&output.stderr));
+            assert!(
+                text(&output.stderr).contains("missing"),
+                "{}",
+                text(&output.stderr)
+            );
         }
         drop(std::fs::remove_file(&script));
     }

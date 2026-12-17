@@ -338,7 +338,10 @@ pub(crate) fn write_command<'a>(
             }),
             | CommandStyle::GccVerbose => false,
             | CommandStyle::ClangVerbose =>
-                index == 0 || bytes.iter().any(|byte| matches!(byte, b' ' | b'"' | b'\\' | b'$')),
+                index == 0
+                    || bytes
+                        .iter()
+                        .any(|byte| matches!(byte, b' ' | b'"' | b'\\' | b'$')),
         };
         if !quoted {
             out.write_all(b" ")?;
@@ -884,7 +887,16 @@ mod tests {
     /// `"`, `\` or `$`; its `-###` every word; GCC's `-v` none.
     #[test]
     fn each_style_quotes_the_words_its_compiler_quotes() {
-        let words = ["/usr/bin/ld", "-lc", "a b", "q\"", "C:\\x", "$HOME", "-o", "out"];
+        let words = [
+            "/usr/bin/ld",
+            "-lc",
+            "a b",
+            "q\"",
+            "C:\\x",
+            "$HOME",
+            "-o",
+            "out",
+        ];
         let print = |style| {
             let mut line = Vec::new();
             write_command(
@@ -911,8 +923,8 @@ mod tests {
     }
 
     /// `clang -###` lists each command with every word quoted, as
-    /// [`CommandStyle::Clang`] prints it; the words come back unescaped, and the lines that
-    /// name no command are none.
+    /// [`CommandStyle::Clang`] prints it; the words come back unescaped, and
+    /// the lines that name no command are none.
     #[test]
     fn clang_listed_commands_read_back_their_words() {
         let words = [

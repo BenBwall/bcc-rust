@@ -277,7 +277,12 @@ int d[0];
         const CODE: &str = "_Static_assert(1, \"x\");\n_Static_assert(1);\n";
         let cases: [(&str, &str, &str, &[&str]); 18] = [
             ("c99", "error", "c11", &["2 error", "3 error", "3 warning"]),
-            ("c99", "warning", "c11", &["2 warning", "3 warning", "3 warning"]),
+            (
+                "c99",
+                "warning",
+                "c11",
+                &["2 warning", "3 warning", "3 warning"],
+            ),
             ("c99", "ignored", "c11", &["3 warning"]),
             ("c99", "error", "c23", &["3 error"]),
             ("c99", "warning", "c23", &["3 warning"]),
@@ -296,7 +301,8 @@ int d[0];
             ("c17", "ignored", "c2x", &[]),
         ];
         for (standard, class, group, expected) in cases {
-            let source = format!("#pragma clang diagnostic {class} \"-W{group}-extensions\"\n{CODE}");
+            let source =
+                format!("#pragma clang diagnostic {class} \"-W{group}-extensions\"\n{CODE}");
             let std = format!("-std={standard}");
             let reported = compile("own-extension-group", "--clang-mode", &[&std], &source);
             assert_eq!(reported, expected, "{standard} {class} {group}");
