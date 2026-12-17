@@ -16269,6 +16269,60 @@ warn.c:34: warning: cast between pointer and integer of different size
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
+    /// A run that generates no code takes bcc's code-generator options, as
+    /// GCC and Clang take `-O2` with `-E`, so a build system can put them
+    /// in `CFLAGS`: Autoconf's `AC_PROG_CPP` runs `$CC $CFLAGS -E`, and under
+    /// `-Xbcc --backend=native` it used to fall back to `/lib/cpp`. Each run
+    /// prints what it prints without the option, but for the `__OPTIMIZE__`
+    /// that `--opt=bcc` defines.
+    #[test]
+    fn code_generator_options_leave_runs_without_code_alone() {
+        let directory = Directory::new();
+        directory.write("p.c", "#define TWICE(x) ((x) + (x))\nint x = TWICE(2);\n");
+        let selectors: [&[&str]; 4] = [
+            &["--backend=native"],
+            &["--backend=native", "--native-object"],
+            &["--backend=native", "--no-native-object"],
+            &["--opt=bcc"],
+        ];
+        let runs: [&[&str]; 7] = [
+            &["-E", "p.c"],
+            &["-O2", "-E", "p.c"],
+            &["-E", "-dM", "p.c"],
+            &["-fsyntax-only", "p.c"],
+            &["-M", "p.c"],
+            &["-MM", "p.c"],
+            &["-E", "-MD", "-MF", "p.d", "p.c"],
+        ];
+        for mode in ["", "--clang-mode", "--gcc-mode"] {
+            for run in runs {
+                let plain = directory.bcc(mode, run);
+                succeeds(&plain);
+                for selector in selectors {
+                    let options: Vec<&str> = if mode.is_empty() {
+                        selector.to_vec()
+                    } else {
+                        selector
+                            .iter()
+                            .flat_map(|option| ["-Xbcc", option])
+                            .collect()
+                    };
+                    let output = directory.bcc(mode, &[&options[..], run].concat());
+                    succeeds(&output);
+                    // `--opt=bcc` defines `__OPTIMIZE__`, its documented
+                    // effect.
+                    if selector != ["--opt=bcc"] || !run.contains(&"-dM") {
+                        assert_eq!(
+                            stdout(&output),
+                            stdout(&plain),
+                            "{mode} {options:?} {run:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     /// `-###` prints each step as GCC and Clang print a subprocess, naming
     /// the running bcc, which runs it in process; `-v` prints each step
     /// before running it, and bcc's driver then prints its header search
