@@ -328,6 +328,36 @@ pub(crate) enum FpContract {
     FastHonorPragmas,
 }
 
+/// What a translation unit's floating-point pragmas take away from every
+/// floating operation of it, as bcc carries them out unit-wide
+/// ([`CompilerConfiguration::contract_flags`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "One flag per pragma setting, each independent."
+)]
+pub(crate) struct FpPragmas {
+    /// `#pragma STDC FP_CONTRACT ON` or `OFF`, which only
+    /// `-ffp-contract=fast-honor-pragmas` honours.
+    pub(crate) stdc_contract:    bool,
+    /// `#pragma clang fp contract(on|off)`, honoured whatever the options.
+    pub(crate) no_contraction:   bool,
+    /// `#pragma clang fp reassociate(off)`.
+    pub(crate) no_reassociation: bool,
+    /// `#pragma clang fp reciprocal(off)`.
+    pub(crate) no_reciprocals:   bool,
+}
+
+impl FpPragmas {
+    /// No such pragma.
+    pub(crate) const NONE: Self = Self {
+        stdc_contract:    false,
+        no_contraction:   false,
+        no_reassociation: false,
+        no_reciprocals:   false,
+    };
+}
+
 /// Where an error limit ([`CompilerConfiguration::error_stop`]) ends the
 /// compilation, counting errors as they are reported.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

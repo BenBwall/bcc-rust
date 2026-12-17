@@ -1785,8 +1785,6 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         // The end of the furthest unit when a zero-width bit-field has taken
         // the data size back below it (Clang's `ms_struct` layout).
         let mut high_water = 0_u64;
-        // A zero-width bit-field took the data size back.
-        let mut rewound = false;
         let mut tcc_run = TccRun::default();
         let mut required = u64::from(tag.alignment.get());
         let named = members.iter().filter(|m| m.initializable()).count();
@@ -1957,7 +1955,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             if pack != 0 && (ms || member.width != Some(0)) {
                 layout.align = layout.align.min(u64::from(pack));
                 if packed
-                    && member.width.is_some()
+                    && member.width.is_some_and(|width| width != 0)
                     && let Some(align) = self.pack_over_packed(member, ms, declared_align, pack)
                 {
                     layout.align = align;
@@ -2101,18 +2099,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                         );
                         alignment = alignment.max(record);
                         high_water = high_water.max(bytes);
-                        rewound |= offset < bytes;
                         bytes = offset;
                         resolved.offset = offset;
                     } else {
-                        if rewound {
-                            tag.unmodeled.set(
-                                tag.unmodeled
-                                    .get()
-                                    .or(Some(UnmodeledType::MsBitFieldAfterRewind)),
-                            );
-                            tag.tainted.set(true);
-                        }
                         let shares = ms_unit.is_some_and(|(size, _, used)| {
                             size == layout.size && used + u64::from(width) <= bits
                         });

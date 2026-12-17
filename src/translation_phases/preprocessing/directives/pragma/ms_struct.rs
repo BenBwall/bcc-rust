@@ -60,6 +60,19 @@ impl Expander<'_, '_, '_, '_> {
             });
             return;
         }
+        // On MinGW, bcc's Microsoft bit-field layout follows GCC, where
+        // Clang's `ms_struct` layout differs, so the pragma is not carried
+        // out there; it says so when it would have changed a layout.
+        if self.context.configuration.target() == crate::target::Target::WindowsGnu {
+            if state == Some(Some(true)) && self.context.configuration.ms_bitfields() == Some(false)
+            {
+                self.context.preprocessor_error(PreprocessorError {
+                    error_type:     PreprocessorErrorType::MsStructPragmaNotApplied,
+                    source_vectors: pragma.source_vectors,
+                });
+            }
+            return;
+        }
         if let Some(ms_bitfields) = state {
             let source = self.context.retain_token_source(pragma.source_vectors);
             self.context.layout_pragmas.push(LayoutPragma {

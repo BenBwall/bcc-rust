@@ -898,14 +898,25 @@ impl CompilerConfiguration {
         self
     }
 
-    /// [`Self::fast_math_flags`] for a unit that has (`pragma`) or has no
-    /// `#pragma STDC FP_CONTRACT`: under `fast-honor-pragmas` such a pragma
-    /// takes the `contract` flag away from the whole unit, which may fuse
-    /// less than asked but never where the pragma forbids it.
-    pub(crate) const fn contract_flags(self, pragma: bool) -> super::FastMathFlags {
+    /// [`Self::fast_math_flags`] for a unit with the floating-point pragmas
+    /// `pragmas`: under `fast-honor-pragmas` a `#pragma STDC FP_CONTRACT`
+    /// takes the `contract` flag away from the whole unit, and so does
+    /// `#pragma clang fp contract(on|off)` under any options, as
+    /// `reassociate(off)` and `reciprocal(off)` take theirs; this may permit
+    /// less than asked, never more.
+    pub(crate) const fn contract_flags(self, pragmas: super::FpPragmas) -> super::FastMathFlags {
         let mut flags = self.fast_math_flags();
-        if pragma && matches!(self.contraction, Some(super::FpContract::FastHonorPragmas)) {
+        if pragmas.no_contraction
+            || (pragmas.stdc_contract
+                && matches!(self.contraction, Some(super::FpContract::FastHonorPragmas)))
+        {
             flags.contract = false;
+        }
+        if pragmas.no_reassociation {
+            flags.reassociate = false;
+        }
+        if pragmas.no_reciprocals {
+            flags.reciprocal = false;
         }
         flags
     }

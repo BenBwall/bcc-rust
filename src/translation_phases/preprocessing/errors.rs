@@ -527,6 +527,16 @@ pub(crate) enum PreprocessorErrorType<'tu> {
     MsStructPragma {
         extra_tokens: bool,
     },
+    /// `#pragma ms_struct on` on MinGW under `-mno-ms-bitfields`, which bcc
+    /// does not carry out: its Microsoft bit-field layout there follows
+    /// GCC, where Clang's `ms_struct` layout differs.
+    /// C99: §6.10.6 paragraph 1, p. 159; PDF p. 171.
+    MsStructPragmaNotApplied,
+    /// A `#pragma clang fp` setting bcc does not carry out (an exception
+    /// mode or evaluation method other than its own), as option and value.
+    /// Clang: `PragmaFPHandler` in `clang/lib/Parse/ParsePragma.cpp`.
+    /// C99: §6.10.6 paragraph 1, p. 159; PDF p. 171.
+    ClangFpPragmaNotApplied(&'tu str, &'tu str),
     /// C99: §6.10.6 paragraph 2, p. 159; PDF p. 171.
     UnknownPragmaSTDCArgument(&'tu str),
     /// A `#pragma STDC FENV_ROUND` that Clang ignores or reports, or one
@@ -1460,6 +1470,26 @@ impl PreprocessorErrorType<'_> {
                 new("extra tokens at end of '#pragma ms_struct' - ignored [-Wignored-pragmas]")
                     .option_suffix()
                     .label("the pragma takes one operand"),
+            | Self::ClangFpPragmaNotApplied(option, setting) => new(format_in!(
+                arena,
+                "'#pragma clang fp {option}({setting})' is not applied [-Wignored-pragmas]"
+            ))
+            .option_suffix()
+            .label("ignored")
+            .note(
+                "bcc evaluates floating operations in their own types and does not keep them in \
+                 order with the exception flags, as `exceptions(ignore)` and \
+                 `eval_method(source)` ask",
+            ),
+            | Self::MsStructPragmaNotApplied =>
+                new("'#pragma ms_struct on' is not applied on MinGW targets [-Wignored-pragmas]")
+                    .option_suffix()
+                    .label("ignored")
+                    .note(
+                        "bcc's Microsoft bit-field layout on MinGW follows GCC, where Clang's \
+                         ms_struct layout differs; -mms-bitfields or the ms_struct attribute \
+                         select it",
+                    ),
             | Self::UnknownPragmaDirective => new("unknown pragma ignored")
                 .label("not recognized")
                 .note("bcc recognizes `#pragma once` and the `#pragma STDC` pragmas"),
@@ -1871,6 +1901,10 @@ impl ToDiagnostic for PreprocessorError<'_> {
             })
             .at(self.severity(), source);
         diagnostic.fatal |= fatal;
+        diagnostic.ends_unit_in_clang = matches!(
+            self.error_type,
+            PreprocessorErrorType::HeaderNotFound { .. }
+        );
         // Clang marks only the place of a conditional directive that no
         // open conditional can take. Clang 23, `DiagnosticLexKinds.td`:
         // `err_pp_endif_without_if`, `pp_err_else_without_if`,
@@ -2250,6 +2284,8 @@ impl GetSeverity for PreprocessorError<'_> {
             | PreprocessorErrorType::UnknownPragmaDirective
             | PreprocessorErrorType::IgnoredPragma(_)
             | PreprocessorErrorType::MsStructPragma { .. }
+            | PreprocessorErrorType::MsStructPragmaNotApplied
+            | PreprocessorErrorType::ClangFpPragmaNotApplied(..)
             | PreprocessorErrorType::UnknownEscapeSequence(_)
             | PreprocessorErrorType::IllegalCharacterEncoding { prefixed: false, .. }
             | PreprocessorErrorType::UnknownPragmaSTDCArgument(..)

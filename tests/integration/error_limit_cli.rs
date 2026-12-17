@@ -122,6 +122,17 @@ mod tests {
             "{text}"
         );
         assert_eq!(output.status.code(), Some(1));
+        // GCC reads an overlong limit as the largest it holds, and then
+        // prints only the line that ends the compilation.
+        let output = bcc(
+            &[&gcc[..], &["-fmax-errors=99999999999999999999999999"]].concat(),
+            &syntax_errors(3),
+        );
+        assert_eq!(
+            stderr(&output),
+            "compilation terminated due to -fmax-errors=4294967295.\n"
+        );
+        assert_eq!(output.status.code(), Some(1));
         // GCC stops after the limit's error even when no other follows.
         let output = bcc(&[&gcc[..], &["-fmax-errors=2"]].concat(), &syntax_errors(2));
         assert!(
@@ -326,6 +337,41 @@ mod tests {
             &["-ffast-math", "-ffp-contract=fast-honor-pragmas"]
         ));
         assert!(!contracts(&["-ffast-math", "-fno-fast-math"]));
+        // `#pragma clang fp contract(off)`, and `reassociate(off)` or
+        // `reciprocal(off)` with them, withdraw the permissions anywhere in
+        // the unit: bcc applies them to the whole unit, so it never fuses
+        // where a pragma forbids it.
+        let clang_off = format!("#pragma clang fp contract(off)\n{source}");
+        for arguments in [
+            &["-ffp-contract=fast"][..],
+            &["-ffp-contract=fast-honor-pragmas"],
+            &["-ffast-math"],
+        ] {
+            assert!(!contracts_in(&clang_off, arguments), "{arguments:?}");
+        }
+        assert!(contracts_in(
+            "#pragma clang fp contract(fast)\ndouble f(double a, double b, double c) { return a * \
+             b + c; }\n",
+            &["-ffp-contract=fast"]
+        ));
+    }
+
+    /// The `#pragma clang fp` settings bcc cannot apply are named, never
+    /// dropped silently; the ones it can apply are taken without a word.
+    #[test]
+    fn clang_fp_pragmas_bcc_cannot_apply_are_named() {
+        let output = bcc(
+            &["--diagnostic-format=clang", "-fno-caret-diagnostics"],
+            "#pragma clang fp exceptions(strict) eval_method(double) reassociate(off)\n#pragma \
+             clang fp reciprocal(off) contract(on)\nint x;\n",
+        );
+        assert!(output.status.success(), "{}", stderr(&output));
+        assert_eq!(
+            stderr(&output),
+            "<input>:1:18: warning: '#pragma clang fp exceptions(strict)' is not applied \
+             [-Wignored-pragmas]\n<input>:1:37: warning: '#pragma clang fp eval_method(double)' \
+             is not applied [-Wignored-pragmas]\n"
+        );
     }
 
     #[test]
@@ -421,6 +467,37 @@ mod tests {
             "{}",
             stderr(&output)
         );
+    }
+
+    /// On MinGW bcc lays records out as MinGW-w64 GCC does, so a
+    /// `#pragma ms_struct on` that would change them under
+    /// `-mno-ms-bitfields` is named and not applied.
+    #[test]
+    fn ms_struct_pragma_is_not_applied_on_mingw() {
+        let source = "#pragma ms_struct on\nstruct S { unsigned char a : 4; unsigned int b : 4; \
+                      };\n_Static_assert(sizeof(struct S) == 4, \"S\");\n";
+        let output = bcc(
+            &[
+                "--target=x86_64-w64-windows-gnu",
+                "--diagnostic-format=clang",
+                "-fno-caret-diagnostics",
+                "-mno-ms-bitfields",
+            ],
+            source,
+        );
+        assert!(output.status.success(), "{}", stderr(&output));
+        assert_eq!(
+            stderr(&output),
+            "<input>:1:9: warning: '#pragma ms_struct on' is not applied on MinGW targets \
+             [-Wignored-pragmas]\n"
+        );
+        // Where MinGW's records are already Microsoft's, `on` changes nothing.
+        let output = bcc(
+            &["--target=x86_64-w64-windows-gnu"],
+            &source.replace("== 4", "== 8"),
+        );
+        assert!(output.status.success(), "{}", stderr(&output));
+        assert_eq!(stderr(&output), "");
     }
 
     #[test]
@@ -548,26 +625,34 @@ mod tests {
     #[test]
     fn a_genuine_fatal_error_is_not_replaced_by_the_limit() {
         let first = "#error first\n#include \"nonexisting.h\"\n";
-        for view in [&[][..], &["-E"], &["--tokens"], &["--syntax-tree"]] {
-            let output = bcc(
-                &[
-                    &[
-                        "--diagnostic-format=clang",
-                        "-fno-caret-diagnostics",
-                        "-ferror-limit=1",
-                    ],
-                    view,
-                ]
-                .concat(),
-                first,
-            );
-            let text = stderr(&output);
-            assert!(
-                text.contains("fatal error: 'nonexisting.h' file not found"),
-                "{view:?}: {text}"
-            );
-            assert!(!text.contains("too many errors"), "{view:?}: {text}");
-            assert_eq!(output.status.code(), Some(1), "{view:?}");
+        let formats: [(&[&str], &str); 3] = [
+            (&[], "error: cannot find header `nonexisting.h`"),
+            (
+                &["--diagnostic-format=clang", "-fno-caret-diagnostics"],
+                "fatal error: 'nonexisting.h' file not found",
+            ),
+            (
+                &["--diagnostic-format=gcc", "-fno-caret-diagnostics"],
+                "fatal error: nonexisting.h: No such file or directory",
+            ),
+        ];
+        for (format, missing) in formats {
+            for view in [
+                &[][..],
+                &["-E"],
+                &["--tokens"],
+                &["--syntax-tree"],
+                &["--semantic-types"],
+            ] {
+                let output = bcc(&[format, &["-ferror-limit=1"], view].concat(), first);
+                let text = stderr(&output);
+                assert!(text.contains(missing), "{format:?} {view:?}: {text}");
+                assert!(
+                    !text.contains("too many errors"),
+                    "{format:?} {view:?}: {text}"
+                );
+                assert_eq!(output.status.code(), Some(1), "{format:?} {view:?}");
+            }
         }
         let output = bcc(
             &[

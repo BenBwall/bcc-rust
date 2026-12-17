@@ -170,10 +170,9 @@ pub(crate) struct Context<'tu> {
     /// ([`Self::fenv_pragmas`]).
     /// C99: §7.6.1 paragraph 2, p. 187; PDF p. 199.
     pub(crate) fenv_access: bool,
-    /// A `#pragma STDC FP_CONTRACT ON` or `OFF` was read, which
-    /// `-ffp-contract=fast-honor-pragmas` honours for the whole unit
-    /// ([`crate::configuration::CompilerConfiguration::contract_flags`]).
-    pub(crate) fp_contract_pragma: bool,
+    /// What the unit's floating-point pragmas take away from every floating
+    /// operation ([`crate::configuration::CompilerConfiguration::contract_flags`]).
+    pub(crate) fp_pragmas: crate::configuration::FpPragmas,
     /// Whether a `#pragma STDC FENV_ROUND` names a constant mode, so that
     /// lowering brackets operations (`lowering/static_rounding.rs`).
     pub(crate) fenv_round: bool,

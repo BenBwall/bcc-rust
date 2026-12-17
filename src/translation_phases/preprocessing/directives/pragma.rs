@@ -4,6 +4,7 @@
 //! C99: #pragma, §6.10.6, p. 159; PDF p. 171; _Pragma destringizing,
 //! §6.10.9 paragraph 1, p. 161; PDF p. 173.
 
+mod clang_fp;
 mod comment;
 mod diagnostic;
 mod ms_struct;
@@ -354,6 +355,15 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
                             consumed_newline = true;
                             break 'base;
                         },
+                        | "clang"
+                            if self.pragma_names()[0] == Some("fp")
+                                && self.context.configuration.compiler_identity().rules()
+                                    == RuleSet::Clang =>
+                        {
+                            self.pragma_clang_fp();
+                            consumed_newline = true;
+                            break 'base;
+                        },
                         | "clang" => {
                             // Only Clang knows these: an unknown pragma is
                             // ignored, whatever macro it names.
@@ -532,7 +542,7 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
                                     // gives up contraction for a unit with
                                     // one (`fast_math_flags`).
                                     if fp_contract && s != "DEFAULT" {
-                                        self.context.fp_contract_pragma = true;
+                                        self.context.fp_pragmas.stdc_contract = true;
                                     }
                                     if fenv_access {
                                         self.retain_fenv_pragma(

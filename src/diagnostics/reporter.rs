@@ -309,6 +309,15 @@ impl<'r, 'tu> DiagnosticReporter<'r, 'tu> {
             if self.fatal_reported || self.limit_reached {
                 continue;
             }
+            // GCC reads an overlong `-fmax-errors=` as the largest
+            // `unsigned`, which its signed check takes for -1, so it stops
+            // before the first diagnostic of any kind (`check_max_errors`),
+            // with a failing status.
+            if error_stop.is_some_and(|stop| !stop.replaced && stop.limit == u32::MAX as usize) {
+                self.limit_reached = true;
+                self.errors = self.errors.max(1);
+                continue;
+            }
             let stopped = stops_at_error && self.errors != 0;
             // The error the limit stops at: Clang writes its fatal error in
             // its place, GCC writes it and stops after it.
@@ -320,11 +329,14 @@ impl<'r, 'tu> DiagnosticReporter<'r, 'tu> {
             // Clang replaces only an error, never a fatal error of its own,
             // such as a missing header, which counts and ends the unit
             // (`DiagnosticIDs::ProcessDiag` checks for `Error`).
-            if stopping.is_some_and(|stop| stop.replaced) && !diagnostic.fatal {
+            // bcc's own format reports a missing header as an ordinary
+            // error; at the limit it stands for Clang's fatal one.
+            let replaced = stopping.is_some_and(|stop| stop.replaced);
+            if replaced && !diagnostic.fatal && !diagnostic.ends_unit_in_clang {
                 diagnostic = too_many_errors(self.diagnostics, context);
             }
             self.limit_reached = stopping.is_some_and(|stop| !stop.replaced);
-            self.fatal_reported = diagnostic.fatal;
+            self.fatal_reported = diagnostic.fatal || (replaced && diagnostic.ends_unit_in_clang);
             match diagnostic.severity {
                 | ErrorSeverity::Error => self.errors += 1,
                 | ErrorSeverity::Warning => self.warnings += 1,

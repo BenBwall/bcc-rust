@@ -60,7 +60,7 @@ impl<'tu> Context<'tu> {
             library_builtins: crate::configuration::LibraryBuiltins::All,
             code_assumptions: crate::target::CodeAssumptions::default(),
             fenv_access: false,
-            fp_contract_pragma: false,
+            fp_pragmas: crate::configuration::FpPragmas::NONE,
             fenv_round: false,
             fenv_round_directed: false,
             deferred_float_ranges: crate::util::bump::ArenaSet::with_hasher_in(FxBuildHasher, tu),

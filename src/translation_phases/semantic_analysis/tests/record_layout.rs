@@ -450,30 +450,19 @@ fn msvc_aligned_bit_field_survives_pack() {
 }
 
 /// A bit-field after a zero-width one that took the data size back inside a
-/// unit packing misaligned is placed by Clang in a way bcc does not follow,
-/// so the record is refused by name rather than laid out differently.
+/// unit packing misaligned starts its unit there, as Clang 23 places it
+/// (`ItaniumRecordLayoutBuilder::LayoutBitField`): in S under `pack(1)`, `a`'s
+/// unit is bytes 1-4, `:0` aligns to byte 4 and `b`'s unit is bytes 4-7, so
+/// `z` is at 8 and the record, aligned by the zero-width field, takes 12.
 #[test]
-fn bit_field_after_a_rewinding_zero_width_field_is_refused() {
-    with_configuration(
+fn bit_field_after_a_rewinding_zero_width_field_follows_clang() {
+    check(
+        Target::LinuxGnu,
         "#pragma ms_struct on
-         #pragma pack(2)
-         struct S { char x; long long a : 3; long long : 0; char c : 4; };
-         struct T { char x; long long a : 3; long long : 0; char c; };",
-        CompilerConfiguration::default().with_target(Target::LinuxGnu),
-        |context, s| {
-            let tag = |name: &str| {
-                s.types
-                    .tags
-                    .iter()
-                    .find(|tag| tag.name.is_some_and(|n| context.string_cache.at(n) == name))
-                    .unwrap()
-            };
-            assert_eq!(
-                tag("S").unmodeled.get(),
-                Some(UnmodeledType::MsBitFieldAfterRewind)
-            );
-            assert_eq!(tag("T").unmodeled.get(), None);
-        },
+         #pragma pack(push, 1)
+         struct S { char x; unsigned a:1; unsigned:0; unsigned b:2; char z; };
+         #pragma pack(pop)",
+        &[("S", (12, 4, &[("x", 0), ("a", 8), ("b", 32), ("z", 64)]))],
     );
 }
 
@@ -511,4 +500,22 @@ fn windows_aligned_bit_fields_keep_their_layouts() {
          __attribute__((aligned(1))); char tail; };",
         &[("S", (4, 4, &[])), ("T", (5, 1, &[("tail", 32)]))],
     );
+}
+
+/// A packed, aligned zero-width bit-field under `#pragma pack(8)` on MinGW
+/// opens no unit and raises nothing under either identity: `z` follows `x`
+/// and the record takes two bytes, as MinGW-w64 GCC 14 and Clang 23 lay it
+/// out.
+#[test]
+fn mingw_packed_zero_width_bit_field_under_pack() {
+    for identity in [CompilerIdentity::Clang, CompilerIdentity::Gcc] {
+        check_as(
+            identity,
+            Target::WindowsGnu,
+            "#pragma pack(push, 8)
+             struct S { char x; unsigned :0 __attribute__((packed, aligned(1))); char z; };
+             #pragma pack(pop)",
+            &[("S", (2, 1, &[("x", 0), ("z", 8)]))],
+        );
+    }
 }
