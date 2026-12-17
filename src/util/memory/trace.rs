@@ -1,5 +1,6 @@
 //! A memory trace for audits of what a compilation holds, built only with
-//! the `memory-trace` feature (`docs/research/compile-memory-audit-2026-12-17.md`).
+//! the `memory-trace` feature
+//! (`docs/research/compile-memory-audit-2026-12-17.md`).
 //!
 //! Every region is labelled where it is reserved: an arena's by the place
 //! that created the arena ([`Bump::new`](super::bump::Bump::new) tracks its
