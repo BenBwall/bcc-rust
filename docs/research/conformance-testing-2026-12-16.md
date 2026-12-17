@@ -36,6 +36,10 @@ and the host's glibc headers through every arm. Reproducers are under
     variadic function's named 32-byte vector (or a record that would travel
     whole) went in YMM0; LLVM, so Clang and bcc's own LLVM back end, keep
     every vector of a variadic function on the stack.
+- **A review round** (below, "Review round") completed F1, F3 and F5, gave
+  the GCC identity GCC's `//*` rule in system headers, and found three more
+  ABI bugs with an extended exchange generator (F6-F8), all fixed, and two
+  atomic layout differences, left (L2, L3).
 - **One finding left, with analysis (L1):** `#pragma ms_struct on` is
   accepted and ignored under the Clang identity; Clang gives the following
   records Microsoft bit-field layout on every target.
@@ -227,6 +231,7 @@ this host's headers in every mode.)
   `c89` under both identities.
 - After F2: all 2,106 accepted; the two excluded rows are `<stdckdint.h>`,
   which GCC 13 does not ship, in `c23` and `gnu23`. No row has a warning.
+  The same on the final compiler of the review round (2,106 of 2,106).
 
 No earlier survey of this host's headers exists to compare with; the
 committed survey's README records method, not counts.
@@ -243,6 +248,83 @@ pass all sixteen. The interpreter runs `setjmp_signal.c` and refuses the
 others by name, at the first host function it lacks (`csqrt`, `mkdtemp`,
 `regcomp`, `div`, `iswalpha`, `pthread_create`, `timegm`).
 
+## Review round
+
+The review of the first version of this branch found three fixes
+incomplete and two lexer gaps; the extended ABI exchange it asked for found
+three more bugs. Each change below has a unit test at its layer and an
+entry in a halves fixture linked against the claimed compiler.
+
+| Item | Before | After | Commit |
+| --- | --- | --- | --- |
+| F1: a record holding an atomic AVX vector, `struct { _Atomic(__m256i) v; }`, `-mavx` | both bcc back ends pass it in YMM0; Clang on the stack and returns it through a hidden pointer; mixed links exit 11 or crash | memory under Clang's rules on every path: record completion records `contains_atomic` (any depth, arrays, unions) and every System V classification, ordinary or AVX-whole, asks it first | `3753b136c` |
+| F5: a variadic function's named wrapper of a vector typedef'd `aligned(8)`, after seven `int` arguments, `-mavx` | bcc's slot at offset 8, Clang's at 32 (the LLVM vector type it passes is 32-aligned); the next variadic argument moved with it | classified as AVX would, then put on the stack aligned to the vector's size | `5074211f3` |
+| F3: `int v __attribute__((vector_size(32), aligned(8)))` as a member, and `aligned` among a member's specifiers | 40 / 8 / 8 (size, alignment, offset) under both identities | 64 / 32 / 32 as GCC and Clang, for every order, placement and spelling (`[[gnu::...]]`) | `2164d5482` |
+| F2, GCC identity: `12 //**/ +3` in a system header under `-std=c89` | 4 (Clang's rule) | 12, as GCC; Clang's identity and user code keep 4 | `33485ba11` |
+| F2: `#pragma GCC system_header` or a flag-3 line marker, then `//`, `-std=c89` | rejected | still rejected: the file was lexed whole when it was opened. The sound fix is to re-lex the rest of the file where the pragma or marker takes effect and move the cursor onto the new entries; left, documented in `language-standards.md` and pinned by `line_comments_in_system_headers_survive_c89` | - |
+
+The reviewer's layout matrix (336 records of vectors, arrays, records,
+bit-fields and `long double` members with `aligned(1)` to `aligned(64)`
+before, after or on both sides of the declarator, under `packed`, `#pragma
+pack(2)` or neither, with and without `-mavx`): all 672 rows of the Clang
+identity equal Clang 23.1.5; 640 of 672 GCC-identity rows equal GCC 13.3,
+the other 32 differing only in GCC's documented `_Alignof` of 16 for a
+record with a 32-byte vector without AVX (sizes and offsets agree).
+
+### New findings with the extended generator
+
+`abi.py` now also generates `_Atomic` members of every type it knows
+(integers to `__int128`, `float`, `double`, `long double`, `_Float16`,
+`_Complex` of each, pointers, vectors), records of one atomic or vector
+member nested up to three deep and in unions, and vector typedefs with
+`aligned(4)` to `aligned(64)`, in every argument position and as results.
+Three shapes it produced are invalid or miscompiled by the references
+themselves, and are left out: an atomic member of a packed record (a
+misaligned atomic object; libatomic faults under GCC), an over-aligned
+vector in a variadic argument (Clang's own `va_arg` disagrees with its
+caller), and `_Atomic` of an over-aligned vector typedef (L2).
+
+- **F6, `4e1e51fd2`.** Returning a 32-byte vector typedef'd `aligned(8)`
+  without AVX failed ABI lowering's verifier (a panic in debug builds, an
+  "invalid bcc IR" refusal otherwise): Clang returns it in XMM0 and XMM1,
+  and the return area kept the 8-byte alignment. The area is now
+  16-aligned. Present before this branch.
+- **F7, part of `3753b136c`.** A vector member at an offset that is not a
+  multiple of its size makes the record MEMORY for both compilers, which
+  judge the offset by the vector type's own alignment; bcc used the
+  typedef-lowered one (`struct { int a; v v; }`, `v` 8 bytes `aligned(4)`,
+  went in registers). Present before this branch.
+- **F8, `da4e99a55`.** A zero-sized `byval` argument (an empty union beside
+  a flexible array member) takes one 8-byte stack slot in LLVM
+  (`CCState::HandleByVal`); the native back end gave it none, shifting
+  every later stack argument. Present before this branch.
+- **L2, left.** Clang lays `_Atomic(T)` of a 16-byte or smaller T out with
+  the alignment of its size, ignoring a vector typedef's `aligned(64)`; bcc
+  keeps 64 under both identities (GCC keeps 64 too). The rule belongs to
+  the shared type layout, which does not know the identity.
+- **L3, left (GCC identity).** GCC keeps a typedef's over-alignment inside
+  `_Atomic` (`_Atomic(i16)` for `int __attribute__((aligned(16)))`: 4
+  bytes aligned to 16; bcc 4) and does not pad an atomic structure of
+  three `char`s (3 bytes aligned to 1; bcc 4 and 4, Clang's layout).
+
+### Exchanges on the final compiler
+
+| Run | Programs (functions) | Mixes | Result |
+| --- | --- | --- | --- |
+| Clang reference, extended generator, half with `-mavx` | 160 (3,200) | 2,400 | all pass |
+| GCC reference, decimal types | 40 (800) | 600 | all pass |
+| `_Atomic(T)` sweep: 16 types x {sole member, beside an `int`, nested two deep, in a union, one-element array} x {without, with `-mavx`}; by value, as a result and through `va_arg`; A0, B0 and B2 against Clang in both directions | 160 | 960 | all pass |
+
+### Compatibility
+
+F1, F4, F5, F6, F7 and F8 change how bcc passes or returns the affected
+records and vectors, and F3 changes the layout of records with an
+under-aligned vector member (the reviewer's `layout_abi.c`: the member moves
+from offset 8 to 32, and every later member and the record's size with
+it). Objects built by an earlier bcc that exchange these types, or hold
+such records in shared data, must be rebuilt; with this branch bcc's
+objects match Clang's (and under the GCC identity GCC's) for them.
+
 ## Findings
 
 ### F1. Records with `_Atomic` members are MEMORY under Clang (fixed)
@@ -256,8 +338,9 @@ others by name, at the first host function it lacks (`csqrt`, `mkdtemp`,
   GCC classifies the value types. `flattened_layout` looked through
   `TypeKind::Atomic`.
 - Introduced with atomic lowering, `39990b8e7` (merged in #72).
-- Fix: `762843354`. Lowering marks such layouts `memory` under Clang's
-  rules. Tests: `abi::tests::conformance::atomic_members` (signatures under
+- Fix: `762843354`, completed in the review round by `3753b136c` (the
+  AVX-whole classification of a record looked through `_Atomic`).
+  Lowering marks such layouts `memory` under Clang's rules. Tests: `abi::tests::conformance::atomic_members` (signatures under
   both identities, exchange with Clang on both back ends),
   `tests/fixtures/programs/atomic_member_abi.c` (halves with the claimed
   compiler).
@@ -271,8 +354,10 @@ others by name, at the first host function it lacks (`csqrt`, `mkdtemp`,
   bundled `<tgmath.h>` and the intrinsic headers are Clang's.
 - Introduced when the bundled `<tgmath.h>` was embedded (`3c6aefae8`,
   #72); the C89 rule itself is `941c2c60d` (#302).
-- Fix: `eaaa34fbd`. A file header search marks as a system header before
-  it is lexed takes `//` as a comment in every mode, not before `*`. A file
+- Fix: `eaaa34fbd`, with `33485ba11` for the GCC identity. A file header
+  search marks as a system header before it is lexed takes `//` as a
+  comment in every mode; before `*` too under GCC's rules, not under
+  Clang's. A file
   made a system header later, by `#pragma GCC system_header` or a line
   marker, keeps the mode's rule (`language-standards.md`). Tests:
   `preprocessing::tests::language_modes::line_comments_in_system_headers_survive_c89`,
@@ -293,7 +378,8 @@ others by name, at the first host function it lacks (`csqrt`, `mkdtemp`,
   which only rises. On a typedef or an object both compilers do lower a
   vector's alignment, and bcc still does.
 - Introduced with GNU vector attributes, `4a6e3d26a` (#72).
-- Fix: `ac6873273`. Tests:
+- Fix: `ac6873273`, completed by `2164d5482` (`aligned` beside
+  `vector_size` or among the member's specifiers). Tests:
   `semantic_analysis::tests::attributes::aligned_vector_members_keep_the_vector_alignment`,
   `tests/fixtures/programs/aligned_vector_members.c` (both identities). It
   accounts for every ABI-exchange disagreement on `main` but the five
@@ -325,8 +411,11 @@ others by name, at the first host function it lacks (`csqrt`, `mkdtemp`,
   wide, which only the native back end honoured. Under the GCC identity bcc
   already refused the shape by name.
 - Introduced with AVX vector passing (`lowering/wide_vectors.rs`).
-- Fix: `ae72db3c8`. Under Clang's rules a variadic function's parameters
-  are laid out as without AVX; its result is unchanged. Tests:
+- Fix: `ae72db3c8`, corrected by `5074211f3`: under Clang's rules a
+  variadic function's parameter AVX would pass whole goes on the stack in a
+  slot aligned to the vector's size (laying the parameters out as without
+  AVX had used the record's own, possibly lower, alignment); its result is
+  unchanged. Tests:
   `lowering::tests::vectors::variadic_functions_keep_32_byte_vector_arguments_in_memory_under_clang`
   and `avx_vector_abi.c`'s `named_va` (`x86_intrinsics` halves test).
 
@@ -368,6 +457,10 @@ Since F1, F4 and F5 change ABI lowering:
   the Clang identity identical but for `memcpy-a4` and `memcpy-a8` on B1,
   which reached the 60 s compile deadline under load (both binaries take 47
   to 66 s to compile them here) and pass when given time.
+
+After the review round, on its final compiler: `gcc_identity_differential.py`
+on round-1 seeds 1 to 1,000, no finding; the exchanges in "Review round",
+all passing; the header survey above.
 
 ## Not covered
 
