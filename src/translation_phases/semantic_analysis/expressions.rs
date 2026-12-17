@@ -438,16 +438,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 info = self.type_sizeof(
                     e,
                     if matches!(e.kind, E::AlignofExpr(_)) {
-                        // GNU: an array of unknown size, such as a flexible
-                        // array member or `extern int a[];`, has its element
-                        // type's alignment, as in GCC and Clang.
-                        let queried = match self.types.nodes[operand.ty.index] {
-                            | TypeKind::Array(element, ArrayBound::Incomplete) => element,
-                            | _ => operand.ty,
-                        };
-                        operand
-                            .place_alignment()
-                            .map_or(queried, |alignment| queried.with_alignment(alignment))
+                        self.aligned_operand_type(&operand)
                     } else {
                         operand.ty
                     },
@@ -661,6 +652,21 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             self.flush_negations(None, self.expression_depth);
         }
         self.retain_expression(info);
+    }
+
+    /// The type GNU `__alignof__` and `_Alignof` of an expression query: the
+    /// operand's, with the alignment of the place it designates; an array
+    /// of unknown size, such as a flexible array member or `extern int
+    /// a[];`, has its element type's alignment, as in GCC and Clang.
+    /// GNU extension: GCC manual, "Alignment".
+    fn aligned_operand_type(&self, operand: &ExpressionInfo<'tu>) -> TypeId {
+        let queried = match self.types.nodes[operand.ty.index] {
+            | TypeKind::Array(element, ArrayBound::Incomplete) => element,
+            | _ => operand.ty,
+        };
+        operand
+            .place_alignment()
+            .map_or(queried, |alignment| queried.with_alignment(alignment))
     }
 
     /// The result of `sizeof` or `_Alignof` of the type name `name`.
