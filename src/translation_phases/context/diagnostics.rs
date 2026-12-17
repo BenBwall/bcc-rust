@@ -324,11 +324,7 @@ impl<'tu> Context<'tu> {
     /// diagnostics have, each at no place counting as its own. Counting
     /// resumes where it stopped while the queue has only grown.
     fn distinct_error_places(&mut self) -> usize {
-        use std::hash::{
-            BuildHasher as _,
-            Hash as _,
-            Hasher as _,
-        };
+        use std::hash::BuildHasher as _;
         if self.error_places.edits != self.queue_edits
             || self.error_places.counted > self.pending_errors.len()
         {
@@ -352,14 +348,8 @@ impl<'tu> Context<'tu> {
                 self.error_places.distinct += 1;
                 continue;
             }
-            let mut hasher = rustc_hash::FxBuildHasher.build_hasher();
-            place.hash(&mut hasher);
-            if self
-                .error_places
-                .places
-                .insert(hasher.finish(), ())
-                .is_none()
-            {
+            let hash = rustc_hash::FxBuildHasher.hash_one(place);
+            if self.error_places.places.insert(hash, ()).is_none() {
                 self.error_places.distinct += 1;
             }
         }

@@ -68,7 +68,7 @@ mod tests {
                 .last()
                 .is_some_and(|line| line.is_empty() || line.ends_with(" generated."))
             {
-                last.1.pop();
+                drop(last.1.pop());
             }
         }
         out
@@ -218,7 +218,7 @@ mod tests {
                 .map(|_| FRAGMENTS[next(FRAGMENTS.len())])
                 .collect();
             let mut source = String::new();
-            for line in 0..1 + next(60) {
+            for line in 0..=next(60) {
                 let fragment = kinds[next(kinds.len())];
                 writeln!(
                     source,
@@ -272,7 +272,7 @@ mod tests {
         let cut = AtomicUsize::new(0);
         std::thread::scope(|scope| {
             for _ in 0..4 {
-                _ = scope.spawn(|| {
+                drop(scope.spawn(|| {
                     while let Some(case) = cases.get(next.fetch_add(1, Ordering::Relaxed)) {
                         match check(case) {
                             | Ok(true) => _ = cut.fetch_add(1, Ordering::Relaxed),
@@ -280,7 +280,7 @@ mod tests {
                             | Err(failure) => failures.lock().unwrap().push(failure),
                         }
                     }
-                });
+                }));
             }
         });
         for index in 0..120 {

@@ -1956,26 +1956,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             let pack = tag.max_member_alignment.get();
             if pack != 0 && (ms || member.width != Some(0)) {
                 layout.align = layout.align.min(u64::from(pack));
-                // Clang's System V layout, and its `ms_struct` layout outside
-                // MSVC targets (both `ItaniumRecordLayoutBuilder`):
-                // `#pragma pack` overrides `packed` on a bit-field, which
-                // keeps its pack-capped declared alignment (`aligned`
-                // included). GCC 14 keeps `packed` under `ms_struct`.
-                let itanium_ms = ms
-                    && !gcc_rules
-                    && self.context.configuration.target() != crate::target::Target::WindowsMsvc;
-                if (!ms || itanium_ms) && packed && member.width.is_some() {
-                    // The member's own `aligned` has replaced its type's
-                    // alignment by then; Clang starts from the type's
-                    // (`UnpackedFieldAlign`).
-                    let unpacked = if member.explicit_alignment == 0 {
-                        declared_align
-                    } else {
-                        self.types.natural_alignment(member.ty).unwrap_or(1)
-                    };
-                    layout.align = unpacked
-                        .max(u64::from(member.explicit_alignment))
-                        .min(u64::from(pack));
+                if packed
+                    && member.width.is_some()
+                    && let Some(align) = self.pack_over_packed(member, ms, declared_align, pack)
+                {
+                    layout.align = align;
                 }
             }
             // MSVC: the alignment a member's `_Alignas`, typedef or nested
@@ -1990,17 +1975,18 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     layout.align = layout.align.max(member_required);
                 }
             }
-            // So does an `aligned` bit-field's, past `#pragma pack` and
-            // `packed` (Clang's `MicrosoftRecordLayoutBuilder::
-            // getAdjustedElementInfo`; `cl` has no such attribute).
-            if self.context.configuration.target() == crate::target::Target::WindowsMsvc
+            // An `aligned` bit-field's alignment survives `#pragma pack` too,
+            // though not in a packed record, when it starts a unit, without
+            // becoming the record's required alignment (Clang's
+            // `MicrosoftRecordLayoutBuilder::getAdjustedElementInfo`; one that
+            // continues the unit leaves before it; `cl` has no such
+            // attribute).
+            let msvc_bit_field_required = (self.context.configuration.target()
+                == crate::target::Target::WindowsMsvc
                 && member.width.is_some_and(|width| width != 0)
                 && member.explicit_alignment != 0
-            {
-                let member_required = u64::from(member.explicit_alignment);
-                required = required.max(member_required);
-                layout.align = layout.align.max(member_required);
-            }
+                && !packed)
+                .then(|| u64::from(member.explicit_alignment));
             // TCC's Microsoft layout ignores `packed`: the pack caps the
             // declared alignment, and under it an `aligned` request replaces
             // it, as TCC lets one lower it (without a pack bcc keeps the
@@ -2106,43 +2092,18 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     // same size and the unit has room.
                     let bits = layout.size * 8;
                     if width == 0 {
-                        let open = ms_unit.take();
-                        let (record, placement) = self.ms_zero_width_boundary(
+                        let (record, offset) = self.ms_zero_width_place(
                             member,
-                            layout.align,
-                            open.is_some(),
-                            packed,
-                            pack,
+                            layout,
+                            ms_unit.take(),
+                            (packed, pack),
+                            bytes,
                         );
                         alignment = alignment.max(record);
-                        if let Some((size, start, used)) = open
-                            && size == layout.size
-                            && !gcc_rules
-                            && !self.types.target.ms_bitfields
-                        {
-                            // Clang's `ms_struct` layout outside Windows
-                            // (`ItaniumRecordLayoutBuilder::LayoutBitField`)
-                            // keeps a unit of the same size open for the
-                            // field, aligns it from the bit the unit
-                            // reached, which packing may have misaligned,
-                            // and makes that the data size, so a later
-                            // member may take the unit's unused bytes.
-                            let at = start
-                                .saturating_mul(8)
-                                .saturating_add(used)
-                                .div_ceil(placement.max(1).saturating_mul(8))
-                                .saturating_mul(placement.max(1));
-                            high_water = high_water.max(bytes);
-                            rewound |= at < bytes;
-                            bytes = at;
-                            resolved.offset = at;
-                        } else {
-                            // The unit is closed: `bytes` is already its
-                            // end, so the next field starts a new unit at or
-                            // past it.
-                            bytes = align_up(bytes, placement).unwrap_or(bytes);
-                            resolved.offset = bytes;
-                        }
+                        high_water = high_water.max(bytes);
+                        rewound |= offset < bytes;
+                        bytes = offset;
+                        resolved.offset = offset;
                     } else {
                         if rewound {
                             tag.unmodeled.set(
@@ -2151,6 +2112,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                                     .or(Some(UnmodeledType::MsBitFieldAfterRewind)),
                             );
                             tag.tainted.set(true);
+                        }
+                        let shares = ms_unit.is_some_and(|(size, _, used)| {
+                            size == layout.size && used + u64::from(width) <= bits
+                        });
+                        if !shares && let Some(member_required) = msvc_bit_field_required {
+                            layout.align = layout.align.max(member_required);
                         }
                         alignment = alignment.max(layout.align);
                         let unit = match ms_unit {
@@ -2647,6 +2614,80 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 .max(member.ty.alignment)
                 .max(nested),
         )
+    }
+
+    /// The alignment of a packed bit-field under `#pragma pack(pack)`,
+    /// already capped there, in Clang's System V layout and its `ms_struct`
+    /// layout outside MSVC targets (both `ItaniumRecordLayoutBuilder`):
+    /// `#pragma pack` overrides `packed` on a bit-field, which keeps its
+    /// pack-capped declared alignment, `aligned` included; the member's own
+    /// `aligned` has replaced its type's alignment by then, and Clang starts
+    /// from the type's (`UnpackedFieldAlign`). GCC 14 keeps `packed` under
+    /// `ms_struct`, and so does Clang's Microsoft layout (`None`).
+    /// C99: implementation-defined allocation, §6.7.2.1 paragraph 10, p. 102;
+    /// PDF p. 114. <https://gcc.gnu.org/onlinedocs/gcc/Structure-Layout-Pragmas.html>
+    fn pack_over_packed(
+        &self,
+        member: Member,
+        ms: bool,
+        declared_align: u64,
+        pack: u32,
+    ) -> Option<u64> {
+        let itanium_ms = self.context.configuration.compiler_identity().rules() != RuleSet::Gcc
+            && self.context.configuration.target() != crate::target::Target::WindowsMsvc;
+        if ms && !itanium_ms {
+            return None;
+        }
+        let unpacked = if member.explicit_alignment == 0 {
+            declared_align
+        } else {
+            self.types.natural_alignment(member.ty).unwrap_or(1)
+        };
+        Some(
+            unpacked
+                .max(u64::from(member.explicit_alignment))
+                .min(u64::from(pack)),
+        )
+    }
+
+    /// The record alignment a Microsoft-layout zero-width bit-field gives
+    /// and its offset, which is the data size after it, given the unit
+    /// `open` before it (size, byte start, used bits), the packing
+    /// (`packed`, the `#pragma pack` cap) and the data size `bytes`.
+    /// Clang's `ms_struct` layout outside Windows
+    /// (`ItaniumRecordLayoutBuilder::LayoutBitField`) keeps a unit of the same
+    /// size open for the field, aligns it from the bit the unit reached,
+    /// which packing may have misaligned, and makes that the data size, so a
+    /// later member may take the unit's unused bytes; otherwise the unit is
+    /// closed, `bytes` is already its end, and the next field starts a new
+    /// unit at or past it.
+    /// C99: §6.7.2.1 paragraph 11, p. 102; PDF p. 114 (the unit ends);
+    /// implementation-defined allocation, §6.7.2.1p10.
+    fn ms_zero_width_place(
+        &self,
+        member: Member,
+        layout: Layout,
+        open: Option<(u64, u64, u64)>,
+        (packed, pack): (bool, u32),
+        bytes: u64,
+    ) -> (u64, u64) {
+        let (record, placement) =
+            self.ms_zero_width_boundary(member, layout.align, open.is_some(), packed, pack);
+        let clang_rules = self.context.configuration.compiler_identity().rules() == RuleSet::Clang;
+        if let Some((size, start, used)) = open
+            && size == layout.size
+            && clang_rules
+            && !self.types.target.ms_bitfields
+        {
+            let placement = placement.max(1);
+            let at = start
+                .saturating_mul(8)
+                .saturating_add(used)
+                .div_ceil(placement.saturating_mul(8))
+                .saturating_mul(placement);
+            return (record, at);
+        }
+        (record, align_up(bytes, placement).unwrap_or(bytes))
     }
 
     /// The record alignment and placement boundary of a Microsoft-layout

@@ -1180,7 +1180,6 @@ impl ParserErrorType<'_> {
             | Self::TypedefDeclaresNoName
             | Self::TccLabelAtBlockEnd
             | Self::MemberDeclaresNothing => ParserDiagnosticCode::Quality,
-            | Self::PragmaInRecord(_) => ParserDiagnosticCode::Syntax,
             | Self::StorageClassRedefinition(..)
             | Self::ThreadStorageConflict { .. }
             | Self::ConstexprStorageConflict { .. }
@@ -1199,6 +1198,7 @@ impl ParserErrorType<'_> {
             | Self::DeclarationListAfterParameterTypeList
             | Self::DuplicateDefaultLabel
             | Self::NestedFunctionDefinition(_) => ParserDiagnosticCode::Constraint,
+            | Self::PragmaInRecord(_)
             | Self::EmptyTranslationUnit
             | Self::ExpectedFunctionBody(..)
             | Self::ExpectedOpeningCurlyBraceInCompoundStatement(..)

@@ -470,9 +470,45 @@ fn bit_field_after_a_rewinding_zero_width_field_is_refused() {
             };
             assert_eq!(
                 tag("S").unmodeled.get(),
-                Some(crate::translation_phases::semantic_analysis::UnmodeledType::MsBitFieldAfterRewind)
+                Some(UnmodeledType::MsBitFieldAfterRewind)
             );
             assert_eq!(tag("T").unmodeled.get(), None);
         },
+    );
+}
+
+/// The Windows targets' own layouts of `aligned` bit-fields under `packed`
+/// and `#pragma pack`, as `lowering::tests::layout` checks them on a
+/// Windows host and Clang 23 gives them: in a packed record the request
+/// leaves the record's alignment alone on MSVC targets, and one that
+/// continues its unit raises nothing under `#pragma pack(1)`.
+#[test]
+fn windows_aligned_bit_fields_keep_their_layouts() {
+    let source = "struct __attribute__((packed)) S { unsigned a:1; unsigned b:1 \
+                  __attribute__((aligned(4))); };
+                  struct __attribute__((packed)) T { unsigned a:1; unsigned b:1 \
+                  __attribute__((aligned(1))); char tail; };
+                  #pragma pack(push, 1)
+                  struct E { unsigned a:1; unsigned b:1 __attribute__((aligned(16))); char tail; };
+                  struct M { unsigned char a : 1; unsigned b : 2 __attribute__((aligned(8))); char \
+                  z; };
+                  #pragma pack(pop)";
+    check(
+        Target::WindowsMsvc,
+        source,
+        &[
+            ("S", (4, 1, &[("a", 0), ("b", 1)])),
+            ("T", (5, 1, &[("tail", 32)])),
+            ("E", (5, 1, &[("tail", 32)])),
+            ("M", (16, 8, &[("b", 64), ("z", 96)])),
+        ],
+    );
+    check(
+        Target::WindowsGnu,
+        "struct __attribute__((packed)) S { unsigned a:1; unsigned b:1 \
+         __attribute__((aligned(4))); };
+         struct __attribute__((packed)) T { unsigned a:1; unsigned b:1 \
+         __attribute__((aligned(1))); char tail; };",
+        &[("S", (4, 4, &[])), ("T", (5, 1, &[("tail", 32)]))],
     );
 }
