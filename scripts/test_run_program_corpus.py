@@ -10,6 +10,12 @@ import conformance_common as common
 import run_program_corpus as corpus
 
 
+def setUpModule():
+    # The harnesses keep their output beneath the worktree's target/ (and refuse anything else);
+    # a fresh checkout, such as CI's, has no target/ before its first build.
+    (common.ROOT / "target").mkdir(exist_ok=True)
+
+
 class TemporaryTests(unittest.TestCase):
     def setUp(self):
         self.directory = Path(tempfile.mkdtemp(prefix="corpus-test-", dir=common.ROOT / "target"))

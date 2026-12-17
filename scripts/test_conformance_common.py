@@ -10,6 +10,12 @@ import conformance_common as common
 import random_program_conformance as harness
 
 
+def setUpModule():
+    # The harnesses keep their output beneath the worktree's target/ (and refuse anything else);
+    # a fresh checkout, such as CI's, has no target/ before its first build.
+    (common.ROOT / "target").mkdir(exist_ok=True)
+
+
 class InvokeRetryTests(unittest.TestCase):
     def test_a_refused_job_assignment_is_retried(self):
         answers = [OSError(5, "cannot assign a Windows process job: ['x']"), {"exit": 0}]
