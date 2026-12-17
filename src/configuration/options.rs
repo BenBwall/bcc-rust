@@ -4,6 +4,7 @@
 use super::{
     CStandard,
     CompilerConfiguration,
+    ErrorStop,
     ExtensionPolicy,
     Feature,
     FeatureOrigin,
@@ -897,6 +898,44 @@ impl CompilerConfiguration {
             && self.no_trapping_math()
     }
 
+    /// `-ffp-contract=`, or what Clang's `-ffast-math` and
+    /// `-funsafe-math-optimizations` imply. bcc contracts nothing itself:
+    /// `off` and `on` leave the LLVM back end no permission to (C permits
+    /// leaving contraction undone, so `on` holds), and `fast` gives every
+    /// floating operation LLVM's `contract` flag, which it may use where the
+    /// processor fuses; `fast-honor-pragmas` does too unless the unit has a
+    /// `#pragma STDC FP_CONTRACT` ([`Self::contract_flags`]). The native
+    /// back end, the interpreter and WebAssembly never fuse.
+    /// C99: §6.5 paragraph 8, p. 68; PDF p. 80 (a floating expression may be
+    /// contracted); §7.12.2, p. 215; PDF p. 227 (`FP_CONTRACT`).
+    pub(crate) const fn with_contraction(mut self, contraction: Option<super::FpContract>) -> Self {
+        self.contraction = contraction;
+        self
+    }
+
+    /// [`Self::fast_math_flags`] for a unit with the floating-point pragmas
+    /// `pragmas`: under `fast-honor-pragmas` a `#pragma STDC FP_CONTRACT`
+    /// takes the `contract` flag away from the whole unit, and so does
+    /// `#pragma clang fp contract(on|off)` under any options, as
+    /// `reassociate(off)` and `reciprocal(off)` take theirs; this may permit
+    /// less than asked, never more.
+    pub(crate) const fn contract_flags(self, pragmas: super::FpPragmas) -> super::FastMathFlags {
+        let mut flags = self.fast_math_flags();
+        if pragmas.no_contraction
+            || (pragmas.stdc_contract
+                && matches!(self.contraction, Some(super::FpContract::FastHonorPragmas)))
+        {
+            flags.contract = false;
+        }
+        if pragmas.no_reassociation {
+            flags.reassociate = false;
+        }
+        if pragmas.no_reciprocals {
+            flags.reciprocal = false;
+        }
+        flags
+    }
+
     /// The fast-math flags of every floating operation, as Clang gives
     /// them (see [`super::FastMathFlags`]). `-fsignaling-nans` keeps the
     /// operations exact, since the LLVM back end then emits LLVM's
@@ -915,7 +954,11 @@ impl CompilerConfiguration {
             no_signed_zeros:  self.relaxes_floating_point(Relaxed::NoSignedZeros),
             reciprocal:       self.relaxes_floating_point(Relaxed::ReciprocalMath),
             reassociate:      self.associative_math(),
-            contract:         self.relaxes_floating_point(Relaxed::UnsafeMath),
+            contract:         match self.contraction {
+                | None => self.relaxes_floating_point(Relaxed::UnsafeMath),
+                | Some(super::FpContract::Off | super::FpContract::On) => false,
+                | Some(super::FpContract::Fast | super::FpContract::FastHonorPragmas) => true,
+            },
             approximate_func: self.relaxes_floating_point(Relaxed::ApproxFunc),
             no_trapping:      self.no_trapping_math(),
             no_math_errno:    self.relaxes_floating_point(Relaxed::NoMathErrno),
@@ -1116,6 +1159,66 @@ impl CompilerConfiguration {
     /// (`DiagnosticsEngine::setErrorsAsFatal`).
     pub(crate) fn errors_fatal(self) -> bool {
         self.fatal_errors && self.identity.rules() == super::RuleSet::Clang
+    }
+
+    /// `-ferror-limit=N` or `-fmax-errors=N`; 0 for no limit.
+    pub(crate) const fn with_error_limit(mut self, limit: u32) -> Self {
+        self.error_limit = limit;
+        self
+    }
+
+    /// `-fno-dwarf2-cfi-asm`, or `--native-object`, whose in-process object
+    /// writer encodes no inline assembly (true).
+    pub(crate) const fn without_inline_cfi(mut self, without: bool) -> Self {
+        self.no_inline_cfi = without;
+        self
+    }
+
+    /// Whether inline assembly may write `.cfi_*` directives within the
+    /// frames the back end describes, which `__GCC_HAVE_DWARF2_CFI_ASM`
+    /// tells it: on ELF targets when functions have unwind tables or debug
+    /// information describes their frames, unless `-fno-dwarf2-cfi-asm`
+    /// asks GCC and Clang for unwind tables without such directives or the
+    /// in-process object writer, which encodes no inline assembly, writes
+    /// the object. Both bcc back ends describe frames with the directives
+    /// either way; the option only takes away the promise.
+    pub(crate) fn inline_cfi_directives(self) -> bool {
+        let code = self.code_options;
+        !self.no_inline_cfi
+            && matches!(
+                self.target,
+                crate::target::Target::LinuxGnu | crate::target::Target::LinuxMusl
+            )
+            && (!code.omit_unwind_tables || code.debug_info)
+    }
+
+    /// How many errors are reported before the compilation stops, and the
+    /// one that stops it: under Clang's rules the error after `N` is
+    /// replaced by the fatal `too many errors emitted, stopping now`
+    /// (`DiagnosticIDs::ProcessDiag`), under GCC's the `N`th is reported
+    /// and the compilation ends after it (`check_max_errors` in GCC's
+    /// `diagnostic.cc`). `None` without a limit, which is the default: the
+    /// library reports every error, and the command line gives each
+    /// compiler identity its compiler's default (Clang's driver passes
+    /// `-ferror-limit 19`; GCC 14 has none).
+    /// C99: §5.1.1.3 paragraph 1, p. 11; PDF p. 23 asks for at least one
+    /// diagnostic, so stopping after some is conforming.
+    pub(crate) fn error_stop(self) -> Option<ErrorStop> {
+        let limit = usize::try_from(self.error_limit)
+            .ok()
+            .filter(|&limit| limit != 0)?;
+        Some(match self.identity.rules() {
+            | super::RuleSet::Gcc => ErrorStop {
+                limit,
+                stopping_error: limit,
+                replaced: false,
+            },
+            | super::RuleSet::Clang => ErrorStop {
+                limit,
+                stopping_error: limit.saturating_add(1),
+                replaced: true,
+            },
+        })
     }
 
     /// Whether `//` starts a comment when `next` follows it. Clang takes it for
@@ -1385,6 +1488,8 @@ impl CompilerConfiguration {
             pedantic_flag: false,
             extension_mappings: super::extension_mapping::ExtensionMappings::NONE,
             fatal_errors: false,
+            error_limit: 0,
+            no_inline_cfi: false,
             accepted: 0,
             native: 0,
             system_header_warnings: false,
@@ -1419,6 +1524,7 @@ impl CompilerConfiguration {
             given_floating_point: 0,
             fast_math_given: 0,
             standard_excess_precision: false,
+            contraction: None,
             fast_math_saved: 0,
             signaling_nans: false,
             rounding_math: false,

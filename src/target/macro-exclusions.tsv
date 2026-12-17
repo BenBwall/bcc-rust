@@ -21,7 +21,7 @@ __FPCLASS_SNAN	The masks of __builtin_isfpclass follow the compiler identity; de
 __FXSR__	Vector/CPU intrinsics, inline assembly and address-space semantics are not implemented.
 __GCC_CONSTRUCTIVE_SIZE	Vector/CPU intrinsics, inline assembly and address-space semantics are not implemented.
 __GCC_DESTRUCTIVE_SIZE	Vector/CPU intrinsics, inline assembly and address-space semantics are not implemented.
-__GCC_HAVE_DWARF2_CFI_ASM	DWARF CFI assembly and unwind code generation are not implemented.
+__GCC_HAVE_DWARF2_CFI_ASM	Follows the unwind tables and -g on ELF targets; defined beside the identity macros.
 __GNUC_MINOR__	Compiler identity/version or hosted-mode contract owned separately.
 __GNUC_PATCHLEVEL__	Compiler identity/version or hosted-mode contract owned separately.
 __GNUC_STDC_INLINE__	Compiler identity/version or hosted-mode contract owned separately.

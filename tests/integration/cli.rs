@@ -446,7 +446,15 @@ mod tests {
                 include_str!("../fixtures/diagnostics/language/msvc-parser-error.stderr"),
             ),
         ] {
-            let output = run(&["-std=c17", "-fms-extensions", flag, "--input", source]);
+            // The golden keeps every error, past Clang's limit of 20.
+            let output = run(&[
+                "-std=c17",
+                "-fms-extensions",
+                "-ferror-limit=0",
+                flag,
+                "--input",
+                source,
+            ]);
             assert!(output.stdout.is_empty(), "{output:?}");
             assert_eq!(String::from_utf8_lossy(&output.stderr), expected);
         }

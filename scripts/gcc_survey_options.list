@@ -18,6 +18,8 @@
 !-fdiagnostics-color=never
 !-fdiagnostics-format=
 !-fdiagnostics-parseable-fixits
+# The error limit stops the compiler output the runners classify too.
+!-fmax-errors=
 !-fdiagnostics-plain-output
 !-fdiagnostics-show-caret
 !-fdiagnostics-show-line-numbers
@@ -192,3 +194,8 @@
 -ftls-model=local-dynamic
 -ftls-model=initial-exec
 -ftls-model=local-exec
+-ffp-contract=off
+-ffp-contract=on
+-ffp-contract=fast
+-fdwarf2-cfi-asm
+-fno-dwarf2-cfi-asm

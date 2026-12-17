@@ -684,6 +684,12 @@ impl CodeGeneration {
             || self.time_passes
     }
 
+    /// Whether `--native-object` asks the native back end to write the
+    /// object in process, where no inline assembly can be encoded.
+    pub(super) fn direct_object_writer(&self) -> bool {
+        self.backend == BackEnd::Native && self.native_object
+    }
+
     /// The native object writer `--native-object` or `--no-native-object`
     /// requests, whichever came last, or `None` for the target's default.
     fn requested_object_writer(&self) -> Option<native::RequestedWriter> {

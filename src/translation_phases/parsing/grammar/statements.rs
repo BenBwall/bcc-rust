@@ -1092,6 +1092,12 @@ impl<'tu> Parser<'_, 'tu, '_> {
         let mut has_statement = false;
         let mut mixed_reported = false;
         loop {
+            // Past the error limit the block ends here, open, and so do the
+            // blocks around it.
+            if self.context.stopped_at_error_limit {
+                self.abandon_at_error_limit();
+                break;
+            }
             let token = self.cursor.current();
             let Some(token) = token else {
                 // A block within this one met the end first.
