@@ -2026,11 +2026,16 @@ bit-fields, unions and nested records matched in sizes, alignments and
 member offsets on `x86_64-unknown-linux-gnu` (with and without
 `-mms-bitfields`) and `wasm32-unknown-unknown`, and in bit images on Linux
 but for 3 records, measured before the refusal above, which now covers
-those 3 and 4 more records of the same shape. The Windows targets' own
-Microsoft layout still differs from Clang's for some of these combinations:
-on MinGW bcc follows GCC for zero-width bit-fields under packing
-(`semantic-analysis.md`), and on MSVC targets GNU `packed` and `aligned` on
-zero-width or mixed bit-fields are not all followed. GCC knows no such
+those 3 and 4 more records of the same shape. On MSVC targets an `aligned`
+bit-field keeps its alignment past `#pragma pack` when it starts a unit and
+is not packed, without becoming the record's required alignment. The same
+4,000 records compared with Clang, `main` and this layout on
+`x86_64-pc-windows-msvc` and `x86_64-w64-mingw32`: no record `main` laid out
+as Clang does changed, and 125 (MSVC) and 376 (MinGW) more now match; the
+Windows targets' own Microsoft layout still differs from Clang's for 183 and
+237 of them, mostly zero-width bit-fields under packing, where on MinGW bcc
+follows GCC (`semantic-analysis.md`), and GNU `packed` and `aligned` on
+mixed bit-fields on MSVC targets. GCC knows no such
 pragma on the targets bcc has, so its identity ignores it as an unknown
 pragma.
 Another operand is ignored with GCC's `-Wpragmas` warning. Packing is implementation-defined pragma behavior
