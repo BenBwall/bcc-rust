@@ -1908,6 +1908,105 @@ mod tests {
         );
     }
 
+    /// The width of an enumeration's mode reaches its enumerators: on an
+    /// MSVC target, whose enumerations are otherwise `int`, a `mode(DI)`
+    /// one keeps 64-bit values, and a `mode(TI)` one 128-bit values on every
+    /// target, as in Clang (and GCC); a value above the signed 128-bit
+    /// range, which only GCC's unsigned `TI` holds, is refused by name.
+    /// `word` and `pointer` are the target's pointer width (4 bytes on
+    /// wasm32), for enumerations and for other declarations. The argument
+    /// must be one mode name (`mode(QI, HI)` is refused, as in both); under
+    /// GCC's rules a mode beside a fixed underlying type is ignored with a
+    /// warning whatever it names, as GCC 14 ignores it.
+    #[test]
+    fn enumeration_modes_reach_enumerators_and_targets() {
+        let check = |target: &str, identity: &str, source: &str| {
+            bcc(&[
+                identity,
+                target,
+                "-nostdlibinc",
+                "-std=gnu23",
+                "-fsyntax-only",
+                "--input",
+                source,
+            ])
+        };
+        let wide = "enum __attribute__((mode(DI))) e { a = 1LL << 40, b };\n_Static_assert(a == \
+                    1LL << 40 && b == (1LL << 40) + 1, \"a b\");\n_Static_assert(sizeof(enum e) \
+                    == 8, \"size\");\n";
+        let ti = "enum __attribute__((mode(TI))) t { t0 = (__int128)1 << 80, t1 \
+                  };\n_Static_assert(t0 == (__int128)1 << 80 && t1 == t0 + 1, \
+                  \"t\");\n_Static_assert(sizeof(enum t) == 16, \"size\");\n";
+        let pointer = "enum __attribute__((mode(pointer))) p { p0 };\ntypedef int w \
+                       __attribute__((mode(word)));\ntypedef int u \
+                       __attribute__((mode(unwind_word)));\n_Static_assert(sizeof(enum p) == \
+                       WIDTH && sizeof(w) == WIDTH, \"p\");\n_Static_assert(sizeof(u) == WIDTH, \
+                       \"u\");\n";
+        for identity in ["--compiler-identity=gcc", "--compiler-identity=clang"] {
+            for target in [
+                "--target=x86_64-pc-windows-msvc",
+                "--target=x86_64-unknown-linux-gnu",
+            ] {
+                for source in [wide, ti] {
+                    let output = check(target, identity, source);
+                    assert!(
+                        output.status.success(),
+                        "{identity} {target}: {}",
+                        text(&output.stderr)
+                    );
+                }
+            }
+            for (target, width) in [
+                ("--target=x86_64-unknown-linux-gnu", "8"),
+                ("--target=wasm32-unknown-unknown", "4"),
+            ] {
+                let output = check(target, identity, &pointer.replace("WIDTH", width));
+                assert!(
+                    output.status.success(),
+                    "{identity} {target}: {}",
+                    text(&output.stderr)
+                );
+            }
+            for malformed in [
+                "enum __attribute__((mode(QI, HI))) e { e0 };",
+                "enum __attribute__((mode(QI + 42))) e { e0 };",
+            ] {
+                let output = check("--target=x86_64-unknown-linux-gnu", identity, malformed);
+                assert!(!output.status.success(), "{identity} {malformed}");
+                assert!(
+                    text(&output.stderr).contains("invalid mode attribute"),
+                    "{identity} {malformed}: {}",
+                    text(&output.stderr)
+                );
+            }
+        }
+        let high = "enum __attribute__((mode(TI))) t { t0 = ((unsigned __int128)1 << 127) + 7 };";
+        let output = check(
+            "--target=x86_64-unknown-linux-gnu",
+            "--compiler-identity=gcc",
+            high,
+        );
+        assert!(
+            text(&output.stderr)
+                .contains("an enumerator above the signed 128-bit range is not supported"),
+            "{}",
+            text(&output.stderr)
+        );
+        let fixed = "enum __attribute__((mode(SF))) e : unsigned long { e0 \
+                     };\n_Static_assert(sizeof(enum e) == 8, \"ignored\");\n";
+        let output = check(
+            "--target=x86_64-unknown-linux-gnu",
+            "--compiler-identity=gcc",
+            fixed,
+        );
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        assert!(
+            text(&output.stderr).contains("mode"),
+            "{}",
+            text(&output.stderr)
+        );
+    }
+
     /// GNU `__alignof__` and `_Alignof` of an expression whose type is an
     /// array of unknown size, a flexible array member or `extern T a[];`,
     /// give its element type's alignment, as GCC and Clang do

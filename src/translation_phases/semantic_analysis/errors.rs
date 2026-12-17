@@ -1133,6 +1133,11 @@ pub(crate) enum SemanticErrorKind {
     /// GNU `mode` on an enumeration whose values its width does not hold.
     /// GNU extension: GCC manual, "Common Type Attributes", `mode`.
     EnumModeTooSmall,
+    /// An enumerator of a GNU `mode(TI)` enumeration above the signed
+    /// 128-bit range, which GCC's unsigned 128-bit type holds and bcc's
+    /// enumeration ranges do not: refused by name.
+    /// GNU extension: GCC manual, "Common Type Attributes", `mode`.
+    EnumeratorBeyondInt128,
     /// A `transparent_union` attribute ignored, as Clang warns: it names no
     /// union definition, or the union has no member, a floating or vector
     /// first member, or a member whose size differs from the first's or
@@ -1456,6 +1461,7 @@ impl SemanticErrorKind {
             | Self::FenvRoundUnmodelled => "rounds in the constant mode",
             | Self::InvalidModeAttribute => "invalid scalar machine mode",
             | Self::EnumModeTooSmall => "mode too narrow for the enumeration's values",
+            | Self::EnumeratorBeyondInt128 => "above the signed 128-bit range",
             | Self::IgnoredTransparentUnion => "this union cannot be made transparent",
             | Self::UselessAlignment | Self::UselessGccAlignment =>
                 "this declaration declares no object to align",
@@ -2413,6 +2419,11 @@ impl SemanticErrorKind {
             | Self::InvalidModeAttribute => (
                 "invalid mode attribute",
                 "GCC mode requires an eligible scalar type and a supported scalar machine mode",
+            ),
+            | Self::EnumeratorBeyondInt128 => (
+                "an enumerator above the signed 128-bit range is not supported",
+                "GCC's mode(TI) enumeration may be unsigned and hold it; bcc's enumeration \
+                 ranges are signed 128-bit, so it refuses the value rather than truncate it",
             ),
             | Self::EnumModeTooSmall => (
                 "specified mode too small for enumerated values",
