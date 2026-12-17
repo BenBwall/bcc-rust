@@ -155,6 +155,9 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
         record.source_vectors.push(token.source_vectors);
         self.consume_token();
         self.parse_record_members(record)?;
+        if !self.context.layout_pragmas.is_empty() {
+            self.misplaced_layout_pragmas(record.pack_position, record.kind);
+        }
 
         // Microsoft's `__declspec` after a record body is a declaration
         // specifier of the enclosing declaration, as in MSVC and Clang:
@@ -170,6 +173,30 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
         }
         record.body_end_position = self.cursor.consumed;
         Some(())
+    }
+
+    /// Refuses Clang's `#pragma ms_struct` inside the body that began at
+    /// output-token ordinal `open`, as Clang does, and drops it, so that it
+    /// changes no layout. A body nested in this one has dropped its own.
+    #[cold]
+    #[inline(never)]
+    fn misplaced_layout_pragmas(&mut self, open: usize, kind: Option<StructOrUnion>) {
+        let end = self.cursor.consumed;
+        while let Some(index) = self.context.layout_pragmas.iter().position(|pragma| {
+            pragma.ms_struct.is_some() && open < pragma.position && pragma.position < end
+        }) {
+            let pragma = self.context.layout_pragmas.remove(index);
+            let source_vectors = pragma.ms_struct.unwrap_or_default();
+            let contents = self.context.string_cache.intern("ms_struct");
+            self.report(
+                ParserErrorType::PragmaInRecord(kind.unwrap_or(StructOrUnion::Struct)),
+                Some(Token {
+                    kind: TokenType::Identifier,
+                    source_vectors,
+                    contents,
+                }),
+            );
+        }
     }
 
     /// Parses tag attributes before the tag or after the body.

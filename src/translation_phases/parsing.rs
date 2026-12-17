@@ -198,8 +198,10 @@ impl<'tu> Parser<'_, 'tu, '_> {
     /// values under §6.9 paragraph 1, p. 140; PDF p. 152.
     fn drive(&mut self) -> Option<ExternalDeclaration<'tu>> {
         // A resource failure is terminal: the remaining input is neither
-        // fetched nor parsed, so it cannot grow the exhausted storage.
-        if self.resource_limit_reported {
+        // fetched nor parsed, so it cannot grow the exhausted storage. So is
+        // reaching the error limit, after which nothing more is reported
+        // (`Context::stop_at_error_limit`).
+        if self.resource_limit_reported || self.context.stopped_at_error_limit {
             return None;
         }
         if let Some(token) = self.cursor.upstream.preprocessing_limit_token.take() {

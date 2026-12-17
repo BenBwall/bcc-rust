@@ -228,6 +228,9 @@ pub(crate) struct CompilerConfiguration {
     /// semantics up; GCC's driver, which drops an option a later negation
     /// cancels, links `crtfastmath.o` if either does.
     fast_math_given: u8,
+    /// The `-ffp-contract=` in effect, if any
+    /// ([`CompilerConfiguration::fast_math_flags`]).
+    contraction: Option<FpContract>,
     /// `-fexcess-precision=standard` was given last, which keeps GCC from
     /// defining `__FAST_MATH__`; bcc evaluates in each type's own format
     /// either way.
@@ -275,6 +278,14 @@ pub(crate) struct CompilerConfiguration {
     everything: bool,
     /// `-Wfatal-errors`: GCC stops at the first error it reports.
     fatal_errors: bool,
+    /// `-ferror-limit=N` or `-fmax-errors=N`: how many errors are reported
+    /// before the compilation stops; 0 for no limit, the library's default
+    /// ([`CompilerConfiguration::error_stop`]).
+    error_limit: u32,
+    /// Inline assembly cannot write `.cfi_*` directives: `-fno-dwarf2-cfi-asm`
+    /// or the in-process object writer
+    /// ([`CompilerConfiguration::inline_cfi_directives`]).
+    no_inline_cfi: bool,
     /// The compiler the identity macros claim.
     identity: CompilerIdentity,
     diagnostic_format: DiagnosticFormat,
@@ -303,6 +314,77 @@ pub(crate) struct CompilerConfiguration {
 /// derivations; footnote 13 asks implementations to avoid fixed limits, so
 /// the limit is configurable (`--max-nesting-depth`).
 pub(crate) const DEFAULT_MAX_NESTING_DEPTH: u32 = 1 << 18;
+
+/// What `-ffp-contract=` permits.
+/// C99: §6.5 paragraph 8, p. 68; PDF p. 80 (a floating expression may be
+/// contracted); §7.12.2, p. 215; PDF p. 227 (`FP_CONTRACT`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum FpContract {
+    /// `off`: no contraction.
+    Off,
+    /// `on`: contraction within an expression, which bcc leaves undone.
+    On,
+    /// `fast`: contraction anywhere, which the LLVM back end may make.
+    Fast,
+    /// Clang's `fast-honor-pragmas`: as `fast`, but not where
+    /// `#pragma STDC FP_CONTRACT` asks otherwise.
+    FastHonorPragmas,
+}
+
+/// What a translation unit's floating-point pragmas take away from every
+/// floating operation of it, as bcc carries them out unit-wide
+/// ([`CompilerConfiguration::contract_flags`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "One flag per pragma setting, each independent."
+)]
+pub(crate) struct FpPragmas {
+    /// `#pragma STDC FP_CONTRACT ON` or `OFF`, which only
+    /// `-ffp-contract=fast-honor-pragmas` honours.
+    pub(crate) stdc_contract:    bool,
+    /// `#pragma clang fp contract(on|off)`, honoured whatever the options.
+    pub(crate) no_contraction:   bool,
+    /// `#pragma clang fp reassociate(off)`.
+    pub(crate) no_reassociation: bool,
+    /// `#pragma clang fp reciprocal(off)`.
+    pub(crate) no_reciprocals:   bool,
+}
+
+impl FpPragmas {
+    /// No such pragma.
+    pub(crate) const NONE: Self = Self {
+        stdc_contract:    false,
+        no_contraction:   false,
+        no_reassociation: false,
+        no_reciprocals:   false,
+    };
+}
+
+/// Where an error limit ([`CompilerConfiguration::error_stop`]) ends the
+/// compilation, counting errors as they are reported.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct ErrorStop {
+    /// The limit as the command line gave it.
+    pub(crate) limit:          usize,
+    /// The error, counted from 1, at which the compilation stops: nothing
+    /// after it is reported.
+    pub(crate) stopping_error: usize,
+    /// Clang's rule: that error is replaced by the fatal error saying so,
+    /// rather than reported (GCC's rule) and followed by a note.
+    pub(crate) replaced:       bool,
+}
+
+impl ErrorStop {
+    /// How many errors the phases may queue before they stop early: twice
+    /// the stopping error, so that errors folded into others at one place
+    /// ([`crate::diagnostics::DiagnosticReporter`]) still leave the reporter
+    /// enough to reach it, and those a parser's lookahead reports a little
+    /// out of order still sort before it.
+    pub(crate) const fn queued_errors(self) -> usize {
+        self.stopping_error.saturating_mul(2)
+    }
+}
 
 // Tests
 #[cfg(test)]

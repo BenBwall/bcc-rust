@@ -2321,6 +2321,15 @@ impl State<'_> {
             self.out.push(text.into());
             return;
         }
+        // Clang knows GCC's `-fmax-errors=` and leaves it unused, keeping
+        // its own `-ferror-limit=`, which GCC does not know.
+        if self.compiler == Compiler::Clang && text.starts_with("-fmax-errors=") {
+            return;
+        }
+        if self.compiler == Compiler::Gcc && text.starts_with("-ferror-limit=") {
+            self.unrecognized.push(text.into());
+            return;
+        }
         if !clang_only
             && (PLAIN_OPTIONS.contains(&text)
                 || text.starts_with("-std=")

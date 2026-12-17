@@ -386,3 +386,136 @@ fn union_bit_fields_occupy_their_bytes() {
         );
     }
 }
+
+/// Clang 23's `ms_struct` layout outside Windows under packing, as
+/// `-fdump-record-layouts` gives it. `#pragma pack` overrides `packed` on a
+/// bit-field (P); a zero-width bit-field of the open unit's size aligns from
+/// the bit the unit reached and takes the data size back, so a later member
+/// may use the unit's tail while the size keeps its end (R, Q); and an
+/// `aligned` bit-field in a packed record starts from its type's alignment
+/// (A, System V). GCC 14 keeps `packed` under `ms_struct`.
+#[test]
+fn clang_ms_struct_layout_under_packing() {
+    let source = "#pragma ms_struct on
+                  #pragma pack(push, 2)
+                  struct __attribute__((packed)) P { unsigned char a : 1; unsigned b : 2; char z; \
+                  };
+                  struct R { signed char m0; int m1[2]; long long m2 : 3; long long : 0; char \
+                  m4[2]; };
+                  #pragma pack(pop)
+                  #pragma pack(push, 1)
+                  struct Q { char m0 : 7; unsigned long long m1 : 19; unsigned short m2 : 3; short \
+                  : 0; };
+                  #pragma pack(pop)
+                  #pragma ms_struct off
+                  #pragma pack(push, 4)
+                  struct __attribute__((packed)) A { int m : 8 __attribute__((aligned(2))); char \
+                  c; };
+                  #pragma pack(pop)";
+    check(
+        Target::LinuxGnu,
+        source,
+        &[
+            ("P", (8, 2, &[("a", 0), ("b", 16), ("z", 48)])),
+            (
+                "R",
+                (24, 8, &[("m0", 0), ("m1", 16), ("m2", 80), ("m4", 128)]),
+            ),
+            ("Q", (12, 2, &[("m0", 0), ("m1", 8), ("m2", 72)])),
+            ("A", (4, 4, &[("m", 0), ("c", 8)])),
+        ],
+    );
+    check_as(
+        CompilerIdentity::Gcc,
+        Target::LinuxGnu,
+        "#pragma pack(push, 2)
+         struct __attribute__((packed, ms_struct)) P { unsigned char a : 1; unsigned b : 2; char \
+         z; };
+         #pragma pack(pop)",
+        &[("P", (6, 1, &[("z", 40)]))],
+    );
+}
+
+/// Clang 23's Microsoft layout keeps an `aligned` bit-field's alignment past
+/// `#pragma pack` and raises the record's to it.
+#[test]
+fn msvc_aligned_bit_field_survives_pack() {
+    check(
+        Target::WindowsMsvc,
+        "#pragma pack(push, 1)
+         struct M { unsigned char a : 1; unsigned b : 2 __attribute__((aligned(8))); char z; };
+         #pragma pack(pop)",
+        &[("M", (16, 8, &[("a", 0), ("b", 64), ("z", 96)]))],
+    );
+}
+
+/// A bit-field after a zero-width one that took the data size back inside a
+/// unit packing misaligned starts its unit there, as Clang 23 places it
+/// (`ItaniumRecordLayoutBuilder::LayoutBitField`): in S under `pack(1)`, `a`'s
+/// unit is bytes 1-4, `:0` aligns to byte 4 and `b`'s unit is bytes 4-7, so
+/// `z` is at 8 and the record, aligned by the zero-width field, takes 12.
+#[test]
+fn bit_field_after_a_rewinding_zero_width_field_follows_clang() {
+    check(
+        Target::LinuxGnu,
+        "#pragma ms_struct on
+         #pragma pack(push, 1)
+         struct S { char x; unsigned a:1; unsigned:0; unsigned b:2; char z; };
+         #pragma pack(pop)",
+        &[("S", (12, 4, &[("x", 0), ("a", 8), ("b", 32), ("z", 64)]))],
+    );
+}
+
+/// The Windows targets' own layouts of `aligned` bit-fields under `packed`
+/// and `#pragma pack`, as `lowering::tests::layout` checks them on a
+/// Windows host and Clang 23 gives them: in a packed record the request
+/// leaves the record's alignment alone on MSVC targets, and one that
+/// continues its unit raises nothing under `#pragma pack(1)`.
+#[test]
+fn windows_aligned_bit_fields_keep_their_layouts() {
+    let source = "struct __attribute__((packed)) S { unsigned a:1; unsigned b:1 \
+                  __attribute__((aligned(4))); };
+                  struct __attribute__((packed)) T { unsigned a:1; unsigned b:1 \
+                  __attribute__((aligned(1))); char tail; };
+                  #pragma pack(push, 1)
+                  struct E { unsigned a:1; unsigned b:1 __attribute__((aligned(16))); char tail; };
+                  struct M { unsigned char a : 1; unsigned b : 2 __attribute__((aligned(8))); char \
+                  z; };
+                  #pragma pack(pop)";
+    check(
+        Target::WindowsMsvc,
+        source,
+        &[
+            ("S", (4, 1, &[("a", 0), ("b", 1)])),
+            ("T", (5, 1, &[("tail", 32)])),
+            ("E", (5, 1, &[("tail", 32)])),
+            ("M", (16, 8, &[("b", 64), ("z", 96)])),
+        ],
+    );
+    check(
+        Target::WindowsGnu,
+        "struct __attribute__((packed)) S { unsigned a:1; unsigned b:1 \
+         __attribute__((aligned(4))); };
+         struct __attribute__((packed)) T { unsigned a:1; unsigned b:1 \
+         __attribute__((aligned(1))); char tail; };",
+        &[("S", (4, 4, &[])), ("T", (5, 1, &[("tail", 32)]))],
+    );
+}
+
+/// A packed, aligned zero-width bit-field under `#pragma pack(8)` on MinGW
+/// opens no unit and raises nothing under either identity: `z` follows `x`
+/// and the record takes two bytes, as MinGW-w64 GCC 14 and Clang 23 lay it
+/// out.
+#[test]
+fn mingw_packed_zero_width_bit_field_under_pack() {
+    for identity in [CompilerIdentity::Clang, CompilerIdentity::Gcc] {
+        check_as(
+            identity,
+            Target::WindowsGnu,
+            "#pragma pack(push, 8)
+             struct S { char x; unsigned :0 __attribute__((packed, aligned(1))); char z; };
+             #pragma pack(pop)",
+            &[("S", (2, 1, &[("x", 0), ("z", 8)]))],
+        );
+    }
+}

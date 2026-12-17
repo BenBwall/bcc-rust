@@ -326,7 +326,7 @@ fn lower_unit<'tu, 'ir>(
             .interposable_definitions(context.configuration.target()),
     );
     unit.module
-        .set_fast_math(context.configuration.fast_math_flags());
+        .set_fast_math(context.configuration.contract_flags(context.fp_pragmas));
     unit.module
         .set_general_regs_only(context.configuration.general_regs_only());
     unit.module

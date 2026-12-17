@@ -116,6 +116,7 @@ impl OwnedDiagnostic {
         help.extend(self.help.iter().map(String::as_str));
         Diagnostic {
             fatal: false,
+            ends_unit_in_clang: false,
             pragma_mapped: false,
             severity: self.severity,
             message: &self.message,
