@@ -13,20 +13,23 @@ personality). Reproducers for what is left are under
 
 ## Summary
 
-- **22 project configurations (21 projects), every one with its own tests.**
+- **23 project configurations (21 projects), every one with its own tests.**
   Under bcc's Clang personality (`--clang-mode`, bcc's default identity) with
   the LLVM back end, and again with the native back end, every project that
-  builds passes exactly the tests the reference passes, with no configure
-  answer different from Clang's: no wrong output, no crash, no internal
-  error, no hang. The one native test failure (tcc's `tcctest`) is an inline
+  builds passes exactly the tests the reference passes: no wrong output, no
+  crash, no internal error, no hang. After the fixes the only configure
+  answer that differs from Clang's is libtool's `lt_cv_path_LD`, the bundled
+  `ld.lld` (explained in "Results"); the first version of this record
+  claimed none, because its comparison dropped every tool-path answer and so
+  hid the native arm's `/lib/cpp` (F4). The one native test failure (tcc's `tcctest`) is an inline
   assembly statement that reads its output operand where it means its input
   ("Explained test failure" below). The six smallest projects also pass with
   `--opt=bcc`, and hello, sed and xz under `--gcc-mode` against GCC. Programs
   the fixes do not touch compile byte for byte as on `main` (25 of 25 IR,
   LLVM IR, native assembly, `-E` and object comparisons). Results are in
   "Results" below.
-- **Three bcc bugs found and fixed**, one commit each, with regression tests
-  that fail before the fix:
+- **Six bcc bugs found and fixed** (three in the campaign, three more in
+  its review), with regression tests that fail before the fix:
   - **F1, wrong configure answer (zlib), link driver.** LLD refuses a version
     script that names a symbol the link does not define, which GNU ld (the
     reference's linker) ignores; zlib's configure concluded that shared
@@ -42,13 +45,25 @@ personality). Reproducers for what is left are under
     pragma naming `-Wc11-extensions`/`-Wc23-extensions`) silenced every
     extension diagnostic it reached instead of mapping its own group, so
     gnulib's `static_assert` check (GNU sed 4.9) answered "yes, an
-    `<assert.h>` macro" where Clang answers "no".
+    `<assert.h>` macro" where Clang answers "no". The review found that the
+    first fix still lost the pragma's class in four ways (F5).
+  - **F4, wrong configure answer (every Autoconf project, native arm),
+    driver.** `--backend=native` required a code-generating run, so
+    `-Xbcc --backend=native -E` was refused and Autoconf's `AC_PROG_CPP`
+    fell back to `/lib/cpp` or `cpp` (gawk, hello, libpng, libyaml, m4, sed,
+    xz).
+  - **F5, wrong severities, diagnostics.** A Clang pragma naming an
+    extension group now gives that group's diagnostics their final
+    severity, latest pragma first, `push` and `pop` included; a 1,440-case
+    matrix pins Clang 23's output.
+  - **F6, a refused project (jansson), driver.** `-fuse-ld=` was accepted
+    and ignored; it now chooses the linker, so jansson's GNU ld option
+    `--default-symver` links with `-fuse-ld=bfd`.
 - **Left, with reproducers and estimates:** BearSSL needs the RDRAND
   intrinsics (`_rdrand32_step`), which bcc's headers and back ends lack (L1);
-  jansson's shared library link passes GNU ld's `--default-symver`, which
-  LLD does not know, and the personalities accept `-fuse-ld=bfd` without
-  effect, so there is no way round it (L2); `sqlite3.c` peaks at 1.2-1.3 GB
-  in the debug bcc against Clang's 0.5 GB (L3).
+  jansson's default build still fails, since bcc links with LLD where Clang
+  runs GNU ld (L2, now with a working `-fuse-ld=bfd`); `sqlite3.c` peaks at
+  1.2-1.3 GB in the debug bcc against Clang's 0.5 GB (L3).
 - **What bcc's own command line is not for.** It analyzes a bare `cc x.c`
   without linking, rejects `-v` without inputs, refuses binary constants
   under a strict `-std=c11` and warns about the warning options it does not
@@ -103,12 +118,16 @@ arm:
    `CMakeCache.txt`, zlib's `configure.log`), the logs of failed tests and
    automake's `test-suite.log`s, and writes `OUTPUT/PROJECT-ARM.json`;
 5. removes the work tree, also on SIGINT, SIGTERM and SIGHUP (stopping the
-   step's scope first).
+   step's scope first), including one that arrives while the tree is being
+   set up; each step's `TMPDIR`, `TMP` and `TEMP` lie inside the tree, so
+   nothing a compiler or test writes there outlives it.
 
 `compare` and `report` set each bcc arm against the reference of its
 identity: configure answers (every `#define`/`#undef` of the generated
 headers, every `ac_cv_`, `gl_cv_`, `am_cv_` and `lt_cv_` cache value, the
-CMake cache's check results, leaving out program paths), test counts and
+CMake cache's check results, with the run's own wrapper and work-tree
+paths made equal but every other path kept, so a tool found elsewhere
+shows), test counts and
 output hashes, and per-translation-unit CPU time (matched by working
 directory, source and output; configure and CMake probes left out).
 
@@ -150,6 +169,7 @@ python3 scripts/real_world_builds.py report OUT
 | SQLite | 3.47.2 autoconf | `f1b2ee412c28d747...` | Autoconf, libtool | a 40-statement SQL workload, output compared |
 | cJSON | 1.7.18 | `3aa806844a03442c...` | CMake | ctest (22) |
 | jansson | 2.14 | `5798d010e41cf8d7...` | Autoconf, libtool | `make check` |
+| jansson-bfd | 2.14 | the same | the same, `LDFLAGS=-fuse-ld=bfd` | `make check` |
 | expat | 2.6.4 | `a695629dae047055...` | Autoconf, libtool | `make check` (its C++ driver with host g++) |
 | libyaml | 0.2.5 | `c642ae9b75fee120...` | Autoconf, libtool | `make check` |
 | PCRE2 | 10.44 | `d34f02e113cf7193...` | Autoconf, libtool | `make check` (RunTest, RunGrepTest) |
@@ -169,7 +189,8 @@ python3 scripts/real_world_builds.py report OUT
 The full hashes and URLs are in `scripts/real_world_builds.json`. tcc 0.9.27,
 its last release, no longer builds against glibc 2.34 and later
 (`__malloc_hook`), with Clang either, so its development branch is pinned;
-BearSSL is also run with `-DBR_RDRAND=0` (finding L1) for every arm.
+BearSSL is also run with `-DBR_RDRAND=0` (finding L1), and jansson with
+`LDFLAGS=-fuse-ld=bfd` (L2, F6), for every arm.
 QuickJS's default LTO is turned off for every arm: the reference's LTO
 needs an LLVM linker plugin the system's `ld` does not have.
 
@@ -197,30 +218,33 @@ needs an LLVM linker plugin the system's `ld` does not have.
 | cjson | bcc-opt (clang) | pass | 0 | test: 22/22 → 22/22 | 20.9 |
 | cjson | bcc | pass | 14 | test: 22/22 → 22/22 | 10.2 |
 | cjson | clang | pass | | test: 22/22 | |
-| expat | bcc (clang) | pass | 0 | check: 2/2 → 2/2 | 6.8 |
-| expat | bcc-native (clang) | pass | 0 | check: 2/2 → 2/2 | 6.5 |
+| expat | bcc (clang) | pass | 2 | check: 2/2 → 2/2 | 6.8 |
+| expat | bcc-native (clang) | pass | 2 | check: 2/2 → 2/2 | 6.5 |
 | expat | clang | pass | | check: 2/2 | |
 | gawk | bcc (clang) | pass | 0 | check: 1/1 → 1/1 | 10.4 |
-| gawk | bcc-native (clang) | pass | 0 | check: 1/1 → 1/1 | 11.7 |
+| gawk | bcc-native (clang) | pass | 0 | check: 1/1 → 1/1 | 8.6 |
 | gawk | clang | pass | | check: 1/1 | |
-| hello | bcc (clang) | pass | 0 | check: 6/7 (1 skip) → 6/7 (1 skip) | 9.5 |
-| hello | bcc (gcc) | pass | 0 | check: 6/7 (1 skip) → 6/7 (1 skip) | 6.3 |
-| hello | bcc-native (clang) | pass | 0 | check: 6/7 (1 skip) → 6/7 (1 skip) | 5.8 |
-| hello | bcc | configure-fail | 464 |  |  |
-| hello | clang | pass | | check: 6/7 (1 skip) | |
-| hello | gcc | pass | | check: 6/7 (1 skip) | |
-| jansson | bcc (clang) | build-fail | 0 |  | 9.1 |
-| jansson | bcc (gcc) | build-fail | 0 |  | 9.6 |
-| jansson | bcc-native (clang) | build-fail | 0 |  | 7.8 |
-| jansson | bcc | configure-fail | 60 |  |  |
+| hello | bcc (clang) | pass | 0 | check: 6/6 (1 skip) → 6/6 (1 skip) | 9.5 |
+| hello | bcc (gcc) | pass | 0 | check: 6/6 (1 skip) → 6/6 (1 skip) | 6.3 |
+| hello | bcc-native (clang) | pass | 0 | check: 6/6 (1 skip) → 6/6 (1 skip) | 9.9 |
+| hello | bcc | configure-fail | 479 |  |  |
+| hello | clang | pass | | check: 6/6 (1 skip) | |
+| hello | gcc | pass | | check: 6/6 (1 skip) | |
+| jansson | bcc (clang) | build-fail | 2 |  | 9.1 |
+| jansson | bcc (gcc) | build-fail | 2 |  | 9.6 |
+| jansson | bcc-native (clang) | build-fail | 2 |  | 7.8 |
+| jansson | bcc | configure-fail | 94 |  |  |
+| jansson-bfd | bcc (clang) | test-fail | 2 | check: 0/1 (1 fail) → 0/1 (1 fail) | 6.7 |
+| jansson-bfd | bcc-native (clang) | test-fail | 2 | check: 0/1 (1 fail) → 0/1 (1 fail) | 7.6 |
+| jansson-bfd | clang | test-fail | | check: 0/1 (1 fail) | |
 | jansson | clang | test-fail | | check: 0/1 (1 fail) | |
 | jansson | gcc | test-fail | | check: 0/1 (1 fail) | |
-| libpng | bcc (clang) | pass | 0 | check: 32/32 → 32/32 | 6.9 |
-| libpng | bcc-native (clang) | pass | 0 | check: 32/32 → 32/32 | 6.6 |
+| libpng | bcc (clang) | pass | 1 | check: 32/32 → 32/32 | 6.9 |
+| libpng | bcc-native (clang) | pass | 1 | check: 32/32 → 32/32 | 5.3 |
 | libpng | clang | pass | | check: 32/32 | |
-| libyaml | bcc (clang) | pass | 0 | check: 2/2 → 2/2 | 6.5 |
-| libyaml | bcc-native (clang) | pass | 0 | check: 2/2 → 2/2 | 5.2 |
-| libyaml | bcc | configure-fail | 63 |  |  |
+| libyaml | bcc (clang) | pass | 1 | check: 2/2 → 2/2 | 6.5 |
+| libyaml | bcc-native (clang) | pass | 1 | check: 2/2 → 2/2 | 7.9 |
+| libyaml | bcc | configure-fail | 87 |  |  |
 | libyaml | clang | pass | | check: 2/2 | |
 | lua | bcc (clang) | pass | 0 | test: 1/1 → 1/1 | 7.3 |
 | lua | bcc-native (clang) | pass | 0 | test: 1/1 → 1/1 | 7.1 |
@@ -232,32 +256,32 @@ needs an LLVM linker plugin the system's `ld` does not have.
 | lz4 | bcc-opt (clang) | pass | 0 | check: exit status → exit status | 8.3 |
 | lz4 | bcc | pass | 0 | check: exit status → exit status | 5.5 |
 | lz4 | clang | pass | | check: pass | |
-| m4 | bcc (clang) | pass | 0 | check: 234/267 (33 skip) → 234/267 (33 skip) | 12.3 |
-| m4 | bcc-native (clang) | pass | 0 | check: 234/267 (33 skip) → 234/267 (33 skip) | 12.7 |
-| m4 | clang | pass | | check: 234/267 (33 skip) | |
-| oniguruma | bcc (clang) | pass | 0 | check: 21/21 → 21/21 | 7.5 |
-| oniguruma | bcc-native (clang) | pass | 0 | check: 21/21 → 21/21 | 6.4 |
+| m4 | bcc (clang) | pass | 0 | check: 234/234 (33 skip) → 234/234 (33 skip) | 12.3 |
+| m4 | bcc-native (clang) | pass | 0 | check: 234/234 (33 skip) → 234/234 (33 skip) | 9.6 |
+| m4 | clang | pass | | check: 234/234 (33 skip) | |
+| oniguruma | bcc (clang) | pass | 1 | check: 21/21 → 21/21 | 7.5 |
+| oniguruma | bcc-native (clang) | pass | 1 | check: 21/21 → 21/21 | 6.4 |
 | oniguruma | clang | pass | | check: 21/21 | |
-| pcre2 | bcc (clang) | pass | 0 | check: 3/3 → 3/3 | 15.1 |
-| pcre2 | bcc-native (clang) | pass | 0 | check: 3/3 → 3/3 | 13.9 |
+| pcre2 | bcc (clang) | pass | 1 | check: 3/3 → 3/3 | 15.1 |
+| pcre2 | bcc-native (clang) | pass | 1 | check: 3/3 → 3/3 | 13.9 |
 | pcre2 | clang | pass | | check: 3/3 | |
 | quickjs | bcc (clang) | pass | 0 | test: exit status → exit status | 5.0 |
 | quickjs | bcc-native (clang) | pass | 0 | test: exit status → exit status | 5.2 |
 | quickjs | clang | pass | | test: pass | |
-| sed | bcc (clang) | pass | 0 | check: 211/260 (49 skip) → 211/260 (49 skip) | 9.6 |
-| sed | bcc (gcc) | pass | 2 | check: 211/260 (49 skip) → 211/260 (49 skip) | 7.7 |
-| sed | bcc-native (clang) | pass | 0 | check: 211/260 (49 skip) → 211/260 (49 skip) | 10.5 |
-| sed | clang | pass | | check: 211/260 (49 skip) | |
-| sed | gcc | pass | | check: 211/260 (49 skip) | |
-| sqlite | bcc (clang) | pass | 0 | smoke: exit status → exit status (same output) | 2.3 |
-| sqlite | bcc-native (clang) | pass | 0 | smoke: exit status → exit status (same output) | 1.4 |
+| sed | bcc (clang) | pass | 0 | check: 211/211 (49 skip) → 211/211 (49 skip) | 9.6 |
+| sed | bcc (gcc) | pass | 5 | check: 211/211 (49 skip) → 211/211 (49 skip) | 7.7 |
+| sed | bcc-native (clang) | pass | 0 | check: 211/211 (49 skip) → 211/211 (49 skip) | 9.8 |
+| sed | clang | pass | | check: 211/211 (49 skip) | |
+| sed | gcc | pass | | check: 211/211 (49 skip) | |
+| sqlite | bcc (clang) | pass | 1 | smoke: exit status → exit status (same output) | 2.3 |
+| sqlite | bcc-native (clang) | pass | 1 | smoke: exit status → exit status (same output) | 1.4 |
 | sqlite | clang | pass | | smoke: pass | |
 | tcc | bcc (clang) | pass | 0 | test: 141/141 → 141/141 | 6.8 |
-| tcc | bcc-native (clang) | test-fail | 0 | test: 141/141 → 139/141 (2 fail) | 6.7 |
+| tcc | bcc-native (clang) | test-fail | 0 | test: 141/141 → 138/139 (1 fail, 2 not run, 1 crash) | 6.7 |
 | tcc | clang | pass | | test: 141/141 | |
-| xz | bcc (clang) | pass | 0 | check: 19/19 → 19/19 | 16.5 |
-| xz | bcc (gcc) | pass | 0 | check: 19/19 → 19/19 | 9.4 |
-| xz | bcc-native (clang) | pass | 0 | check: 19/19 → 19/19 | 12.5 |
+| xz | bcc (clang) | pass | 1 | check: 19/19 → 19/19 | 16.5 |
+| xz | bcc (gcc) | pass | 1 | check: 19/19 → 19/19 | 9.4 |
+| xz | bcc-native (clang) | pass | 1 | check: 19/19 → 19/19 | 12.2 |
 | xz | clang | pass | | check: 19/19 | |
 | xz | gcc | pass | | check: 19/19 | |
 | zlib | bcc (clang) | pass | 0 | test: 3/3 → 3/3 | 7.5 |
@@ -269,15 +293,29 @@ needs an LLVM linker plugin the system's `ld` does not have.
 Each "bcc" row is compared with the reference of its identity (the `clang`
 row, or `gcc` for `bcc (gcc)`); a ratio is the median over the project's
 translation units of bcc's CPU time over the reference's, and "exit
-status" marks a test step only its exit status judges. The rows of
-bzip2, Lua, cJSON, lz4, chibicc and hello under `bcc (clang)`, and of bcc's
-own command line, ran at `main`, which the fixes do not change for them;
-every other bcc row ran on the fixed compiler (`56c838daa`). Before the fixes, the libtool projects'
+status" marks a test step only its exit status judges. Counts are those
+of the run's tests, skips apart; "not run" is an expected test that did not
+run and "crash" a program its shell reports killed by a signal, counted
+once. The table is the driver's `report` over every kept log, recounted with
+the review's parsers. The rows of bzip2, Lua, cJSON, lz4, chibicc and hello
+under `bcc (clang)`, and of bcc's own command line, ran at `main`, which the
+fixes do not change for them; the native rows of gawk, hello, libpng,
+libyaml, m4, sed and xz and the `jansson-bfd` rows ran on the final compiler
+(after F4 and F6); every other bcc row ran at `56c838daa`, before the
+review's fixes, which do not change them (their configure answers match
+Clang's but for `lt_cv_path_LD`). Before the fixes, the libtool projects'
 `bcc (clang)` rows had one configure difference each
 (`lt_cv_archive_cmds_need_lc`, F2), zlib's had none in `config.h` but built
-no shared library (F1, 2 of 3 tests), and sed's had two (F3).
+no shared library (F1, 2 of 3 tests), sed's had two (F3), and the native
+rows of the seven Autoconf projects above found `/lib/cpp` or `cpp` (F4).
 
 Configure differences that remain, all explained:
+
+- **The linker** (every libtool project): `lt_cv_path_LD` and
+  `lt_cv_path_LDCXX` name the bundled `ld.lld`, which
+  `-print-prog-name=ld` gives, where the reference has `/usr/bin/ld`; see
+  [driver-modes.md](../design/driver-modes.md#build-systems), "The linker
+  is LLD".
 
 - **bcc's own command line** (`bcc` rows): Autoconf's first check runs
   `$CC conftest.c`, which bcc's own command line only analyzes (code
@@ -292,7 +330,10 @@ Configure differences that remain, all explained:
   GNU modes and C23 accept in bcc's own policy. BearSSL stops on L1.
 - **sed under `--gcc-mode`**: `HAVE_STDCKDINT_H`, since bcc's GCC
   personality claims GCC 14.2, which ships `<stdckdint.h>`, and the host
-  GCC is 13.3.
+  GCC is 13.3; and `ac_cv_prog_cc_c11` (then the C99 and C89 checks),
+  since the C11 probe of sed's Autoconf calls `free` without declaring it,
+  which GCC 14 (checked with a GCC 14 build) rejects as bcc's GCC
+  personality does and GCC 13 only warns of.
 - **cJSON under bcc's own command line**: the warning flags above.
 
 ### Explained test failure: tcc's `tcctest` under the native back end
@@ -318,8 +359,9 @@ a bcc bug, so not counted as one; the native row keeps the failure.
 
 Reference failures, not bcc's: jansson's `check-exports` test fails with
 every compiler (binutils 2.42's `nm -D` prints symbol versions the test
-does not expect); m4's `198.sysval` check fails in every arm in this
-sandbox; neither is counted.
+does not expect), which is the one failure of every `jansson-bfd` row; m4's
+`198.sysval` check fails in every arm in this sandbox; neither is counted
+against bcc.
 
 ## Findings
 
@@ -398,6 +440,86 @@ unchanged). Regression test:
 (C99 and C17; `error`, `warning`, `ignored`; `c11`, `c23`, `c2x`), each
 Clang 23's output; the old binary printed nothing for any of them.
 
+### F4. Code-generator options in runs without code (fixed, 664fea407)
+
+Found by the review. `--backend=native` (and `--native-object`,
+`--no-native-object`) carried clap's `requires = "generation"` and a
+second check that wanted `-o`, `-c`, `-S` or `--emit`, so under
+`--clang-mode -Xbcc --backend=native`, as the native arm passes in every
+invocation, `-E`, `-E -dM`, `-M`, `-MM`, `-E -MD` and `-fsyntax-only` exited
+with status 2. Autoconf's `AC_PROG_CPP` runs `$CC -E` and, when that fails,
+takes `/lib/cpp` or `cpp`, which the first comparison hid by dropping every
+`ac_cv_prog_*` answer. GCC and Clang take `-O2` with `-E`; a back end now has
+nothing to select in a run without code, and `--backend=native
+--interpret` stays a conflict. Regression test:
+`personality_cli::code_generator_options_leave_runs_without_code_alone`
+(bcc's own command line and both personalities, seven runs, four
+option sets). The driver's comparison now keeps every answer and replaces
+only the run's own wrapper and work paths.
+
+### F5. A Clang group pragma's mapping is final (fixed, 2f014057f, f6f7b0ff1)
+
+The review showed that F3 still lost the pragma's class: `warning
+"-Wc23-extensions"` became an error under `-Werror`; `error
+"-Wc11-extensions"` was silent when the command line already said
+`-Werror=c11-extensions` (F3 compared the two mappings and, finding them
+equal, fell back to the policy); `fatal "-Wc2x-extensions"` was an
+ordinary error; and an earlier `ignored "-Weverything"` hid a later
+`error "-Wc23-extensions"`. Clang maps a group's diagnostics by the latest
+pragma naming it, which keeps `warning` from `-Werror` and `error` from
+`-Wfatal-errors` (`makeUserMapping`). `PragmaState` now records, per
+extension group, the latest pragma naming it, which `-Weverything`
+overwrites, and that setting is the diagnostic's final severity;
+another group's diagnostics keep the command line's classification,
+`-Wno-error=` included. A first version also applied that rule to
+diagnostics of no warning option, which silenced the C23 identifier-list
+error and `defined` from a macro expansion (CI's library tests);
+f6f7b0ff1 limits it to diagnostics of a warning option a pragma governs.
+
+`scripts/generate_extension_pragma_matrix.py` runs the pinned Clang over
+1,440 cases (C99 and C17; nine command lines, among them `-Werror`,
+`-Werror=` and `-Wno-error=` forms, `-pedantic-errors`, `-Wfatal-errors`
+and `-w`; five layouts with `push` and `pop` and `-Weverything` before and
+after; four classes; four groups) into
+`tests/fixtures/diagnostics/clang_extension_pragmas.matrix`, and
+`diagnostic_pragmas::clang_extension_pragma_matrix` replays them: all 1,416
+compared cases agree, where the previous head differed in 233. Two
+differences predate this work and stay outside the comparison: Clang's
+`-Wpre-c11-compat`-style warnings, which `-Weverything` turns on and bcc
+does not model, are left out of the expectations (24 cases where one is the
+fatal error are skipped), and bcc reports a line's C11 keyword diagnostic
+before the parser's diagnostics of earlier lines, so the matrix compares
+each case's diagnostics as a set, and past a fatal error only the lines up
+to it.
+
+### F6. `-fuse-ld=` chooses the linker (fixed, 4de63d053)
+
+The personalities accepted `-fuse-ld=` with any value and linked with the
+bundled LLD anyway, against the project's rule that no option is accepted
+without its effect. bcc's own `--linker=NAME` now passes `-fuse-ld=NAME` to
+the bundled clang, which runs `ld.bfd`, `ld.gold`, any `ld.NAME` on `PATH`
+or a path as Clang's driver does, and refuses one it cannot find with
+Clang's `invalid linker name in argument`; LLD's `--undefined-version`
+default (F1) applies only to LLD. The Clang personality forwards any value;
+the GCC personality takes GCC's `bfd`, `gold`, `lld` and `mold` and
+refuses a path or another name as an unrecognized option, as GCC does. A
+system linker is refused by name for a target other than Linux. Regression
+tests: `personality_cli::fuse_ld_chooses_the_linker` (jansson's
+`--default-symver` link with `ld.bfd` under both personalities and both back
+ends, the `-v` linker line, Clang's and GCC's errors),
+`a_system_linker_is_refused_for_other_targets` and
+`backend::llvm::driver::tests::linker_options_choose_the_linker_and_its_defaults`.
+With it, `jansson-bfd` (jansson with `LDFLAGS=-fuse-ld=bfd`) builds in every
+arm and fails only the reference's own `check-exports` test.
+
+### F7. `-v` with a newline or an empty argument (fixed, ae2bf5ce8)
+
+A `-v` link printed no linker command when an argument held a newline:
+clang's `-###` listing was split into lines before its quoted words were
+read. It is now read as one stream. GCC prints an empty argument as `""` in
+`-v` and `-###`, which the GCC personality now does (Clang's `-v` keeps an
+empty field). Unit tests in `backend::llvm::driver::tests`.
+
 ### L1. RDRAND intrinsics (left)
 
 [`rdrand.c`](real-world-builds-reproducers-2026-12-17/rdrand.c): BearSSL
@@ -416,7 +538,7 @@ answer and a WebAssembly refusal: about 400-600 lines over eight files,
 a feature rather than a fix. With `-DBR_RDRAND=0` BearSSL builds and passes
 every test in all arms.
 
-### L2. LLD and GNU ld options; `-fuse-ld=` without effect (left)
+### L2. LLD lacks GNU ld options (left; `-fuse-ld=` now works, F6)
 
 [`default-symver.sh`](real-world-builds-reproducers-2026-12-17/default-symver.sh):
 jansson 2.14's `configure.ac` adds `-Wl,--default-symver` whenever
@@ -429,15 +551,11 @@ ld.lld: error: unknown argument '--default-symver'
 
 The pinned Clang links with the system's GNU ld and succeeds; Clang with
 `-fuse-ld=lld` fails the same way, so this is LLD's gap rather than a
-compiler bug. What makes it bcc's: the GCC and Clang personalities accept
-`-fuse-ld=bfd` (and `gold`, `mold`) and ignore it (driver-modes.md files
-it under "build mechanics"), still linking with LLD, so a user cannot work
-round it. Two remedies, both left for a decision: honour `-fuse-ld=` by
-passing it to the bundled clang's link (an option of bcc's own command
-line, the personalities' translation, and `gnu_ld_defaults` only for LLD;
-about 100 lines with tests), or link with the system's `ld` under the GCC
-and Clang personalities on Linux, as those compilers do, which changes the
-documented "the linker is LLD" behaviour.
+compiler bug. Since F6, `LDFLAGS=-fuse-ld=bfd` links it (the
+`jansson-bfd` rows). Left for a decision: linking with the system's `ld` by
+default under the GCC and Clang personalities on Linux, as those compilers
+do, which would build jansson unchanged but changes the documented "the
+linker is LLD" behaviour.
 
 ### L3. `sqlite3.c` peak memory (left)
 
