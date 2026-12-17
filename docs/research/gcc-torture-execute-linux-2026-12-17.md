@@ -518,6 +518,21 @@ on `b3f98b3`, or recorded:
   and fails to link with it, in GCC, Clang and bcc (both identities) alike
   (`middle-end.md`, "Function instrumentation").
 
+Every survey was rerun with the binary of this round (`67b20a830`): the
+plain and `--implemented-options` torture runs at the top level and the
+recursive runs under both identities, the three `gcc.dg` countings, `dfp`
+and WebAssembly give the first review round's results test for test and
+message for message (WebAssembly under the GCC identity after rerunning
+four tests that reached the compile deadline under load and pass alone).
+Programs that use none of the changed features still compile
+byte-identically to `main` (3,110 identical, 562 failing identically, none
+different). Checks on this tree: `cargo test --all-targets --no-fail-fast`
+(lib 3,411 and integration 1,271 passed, only the four host-toolchain
+failures expected here), `allocation_count` (34), both clippy runs, the
+WebAssembly explorer's build and both of its clippy runs, `+nightly fmt
+--check`, the site crate's tests (195 and 2), `web/pipeline/generate.sh
+--check` and the runners' unit tests (55).
+
 ## What was checked and how
 
 - The torture counts come from each run's `results.jsonl`, by the 2026-12-12
