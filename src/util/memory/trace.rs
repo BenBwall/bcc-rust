@@ -1,20 +1,24 @@
 //! A memory trace for audits of what a compilation holds, built only with
-//! the `memory-trace` feature (see `docs/research/compile-memory-audit-*`).
+//! the `memory-trace` feature (`docs/research/compile-memory-audit-2026-12-17.md`).
 //!
 //! Every region is labelled where it is reserved: an arena's by the place
 //! that created the arena ([`Bump::new`](super::bump::Bump::new) tracks its
 //! caller), a large block's by its arena's, and a region vector's by its
 //! element type. Arenas also count the bytes they hand out by type (an
 //! allocation through the `Allocator` interface, as vectors and hash tables
-//! make, has no type and counts by alignment) and the bytes that growth by
-//! copying leaves behind. [`checkpoint`] prints the live regions with their
-//! committed and resident bytes, the process's resident set and peak, and
-//! the C heap, when the environment variable `BCC_MEMORY_TRACE` is set;
-//! with `BCC_MEMORY_TRACE=types` it also prints the per-type totals so far.
+//! make, has no type and counts by alignment) and the bytes that blocks
+//! freed out of order, such as the ones a growing table outgrew, leave
+//! behind. [`checkpoint`] prints the live regions with their committed and
+//! resident bytes, the process's resident set and peak, and the C heap,
+//! when the environment variable `BCC_MEMORY_TRACE` is set; with
+//! `BCC_MEMORY_TRACE=types` it also prints the per-type totals, the
+//! abandoned bytes, and the compiler frames behind every block or abandoned
+//! copy of [`SITE_BYTES`] or more ([`site`]).
 //!
-//! The tables are fixed arrays, so tracing allocates nothing itself; a
-//! table that fills counts the rest under one overflow entry. Everything is
-//! per thread, as regions are.
+//! The per-type and per-region tables are fixed arrays, so they allocate
+//! nothing; a table that fills counts the rest under its last entry. Only
+//! the call sites, recorded under `types`, keep backtraces on the C heap.
+//! Everything is per thread, as regions are.
 
 use std::{
     cell::{

@@ -683,6 +683,11 @@ pipeline time from `Parser only` time; preprocessing changes can otherwise look
 like parser improvements. Track peak commit and peak working set from the
 `memory` harness, the arena high-water marks, source-vector growth, and driver
 steps per token when changing storage, provenance, or parser scheduling.
+For what each arena and region holds at each phase, build with
+`--features memory-trace` and set `BCC_MEMORY_TRACE=1` (`=types` adds the
+bytes by type and the call sites of large blocks); the
+[compile-memory audit](docs/research/compile-memory-audit-2026-12-17.md)
+describes the trace and its findings.
 
 Keep syntax trees, diagnostics, recovery, and ordered source provenance
 equivalent. Exercise macro/include locations, malformed-input continuation,
