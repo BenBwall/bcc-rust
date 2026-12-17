@@ -66,6 +66,7 @@ import re
 import struct
 import subprocess
 import sys
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CLANG = ROOT / "target/llvm/bin/clang"
@@ -124,9 +125,10 @@ NONDETERMINISTIC = re.compile(
     r"^(_rdrand\d+_step|_rdseed\d+_step|__rdtsc|__rdtscp|_rdtsc|_rdpid_u32|__cpuid.*|"
     r"__get_cpuid.*|_xgetbv|_mm\d*_undefined_.*|_readfsbase_u\d+|_readgsbase_u\d+|"
     r"_mm_getcsr|_MM_GET_.*|__readeflags|_mm_malloc|_xsave.*|_fxsave.*|__rdpmc|_rdpmc)$")
-# What bcc's interpreter documents for an instruction a processor answers
-# its own way: its generator never has a random number ready.
-INTERPRETED = {re.compile(r"^_rd(rand|seed)\d+_step$"): "0"}
+# RDRAND and RDSEED: each run is judged against the instruction's contract
+# (status 1 with any number, or status 0 with the destination zero), not
+# against the reference's run, whose status may differ.
+RANDOM_STEP = re.compile(r"^_rd(?:rand|seed)(\d+)_step$")
 # Approximations: `float` lanes compared within 1.5 * 2^-12, relatively.
 APPROXIMATE = re.compile(r"^_mm(256)?_(rcp|rsqrt)_(ps|ss)$")
 # Negating FMAs: whether a NaN operand keeps its sign depends on whether the
@@ -542,6 +544,10 @@ def case_source(case, index, lines):
             out.append(f'  dump("{case.tag}", &r, {size}); dump("{case.tag}+m", buf, {writes});')
         else:
             out.append(f'  dump("{case.tag}", &r, {size});')
+    elif RANDOM_STEP.match(name):
+        bytes_ = int(RANDOM_STEP.match(name)[1]) // 8
+        out.append(f"  {{ int zero = 1; for (unsigned i = 0; i < {bytes_}; i++) zero &= buf[i] == 0;")
+        out.append(f'    printf("{case.tag}:%s\\n", r == 1 || (r == 0 && zero) ? "contract" : "broken"); }}')
     elif re.search(r"_step$|^__get_cpuid", name):
         out.append(f'  printf("{case.tag}:%d\\n", (int)r);')
     else:
@@ -586,10 +592,13 @@ def program_source(cases, runnable):
 
 
 def run(command, timeout=600, cwd=None):
+    """The finished process, or on a timeout one with no return code and
+    what it printed before it was stopped."""
     try:
         result = subprocess.run(command, capture_output=True, timeout=timeout, cwd=cwd)
-    except subprocess.TimeoutExpired:
-        return None
+    except subprocess.TimeoutExpired as expired:
+        return SimpleNamespace(returncode=None, stdout=expired.stdout or b"",
+                               stderr=expired.stderr or b"")
     return result
 
 
@@ -607,7 +616,7 @@ def settle_with_clang(clang, cases, workdir, stem, runnable):
         binary = workdir / f"{stem}-clang"
         # No `-w`: it would also silence the default-error range checks.
         result = run([str(clang), "-O1", "-ferror-limit=0", str(path), "-o", str(binary), "-lm"])
-        if result is None:
+        if result.returncode is None:
             raise RuntimeError(f"clang timed out on {path}")
         if result.returncode == 0:
             return live, source, binary
@@ -713,7 +722,7 @@ def arm_build_and_run(bcc, arm, path, binary, identity):
     if arm != "I0":
         command += ["-o", str(binary)]
     result = run(command)
-    if result is None:
+    if result.returncode is None:
         return "build", {}, "timeout"
     stderr = result.stderr.decode(errors="replace")
     if arm == "I0":
@@ -726,8 +735,10 @@ def arm_build_and_run(bcc, arm, path, binary, identity):
         return "build", {}, stderr
     executed = run([str(binary)], timeout=120)
     binary.unlink(missing_ok=True)
-    if executed is None:
-        return "run", {}, "run: timeout"
+    if executed.returncode is None:
+        # What ran before the stop stands; the case that hung printed
+        # nothing.
+        return "run", parse_output(executed.stdout), "run: timeout"
     if executed.returncode != 0:
         return "run", parse_output(executed.stdout), f"run: exit {executed.returncode}"
     return "ok", parse_output(executed.stdout), ""
@@ -807,13 +818,8 @@ def same_but_nan_signs(expected, actual, width):
 
 def judge_case(case, reference, output, run_status, arm=""):
     """pass or wrong for a case an arm built and ran: its result line and
-    the lines of the memory and lvalues it wrote (`tag+m`, `tag+0`). The
-    interpreter's documented answers ([`INTERPRETED`]) stand in for the
-    reference there."""
-    if arm == "I0" and reference.get(case.tag) != ["not-run"]:
-        for pattern, answer in INTERPRETED.items():
-            if pattern.match(case.intrinsic.name):
-                reference = {case.tag: [answer]}
+    the lines of the memory and lvalues it wrote (`tag+m`, `tag+0`)."""
+    del arm
     tags = [tag for tag in reference if tag == case.tag or tag.startswith(case.tag + "+")]
     if not output or case.tag not in output:
         return "error", run_status or "no output"
@@ -850,15 +856,15 @@ def audit_family(args, family, intrinsics, host_flags, workdir):
     for _ in range(len(cases) + 1):
         live, source, binary = settle_with_clang(args.clang, cases, workdir, stem, runnable)
         reference_run = run([str(binary)], timeout=30)
-        reference = parse_output(reference_run.stdout) if reference_run else {}
-        if reference_run is not None and reference_run.returncode == 0:
+        reference = parse_output(reference_run.stdout)
+        if reference_run.returncode == 0:
             break
         # The case the reference stopped in is unprobed; the rest run again.
         stopped = next((c for c in live if c.tag not in reference), None)
         if stopped is None:
             raise RuntimeError(f"the Clang build of {stem} failed to run")
         stopped.unprobed = "the Clang build stops in it: " + (
-            f"exit {reference_run.returncode}" if reference_run else "timeout")
+            "timeout" if reference_run.returncode is None else f"exit {reference_run.returncode}")
     path = workdir / f"{stem}.c"
     results = {case.tag: {} for case in cases}
     details = {case.tag: {} for case in cases}
@@ -938,8 +944,9 @@ def audit_arm(args, arm, live, reference, runnable, workdir, stem, results, deta
             return
         if stopped is None:
             return
-        position = remaining.index(stopped)
-        remaining = remaining[position + 1:]
+        # The cases before it printed their lines, but their program did
+        # not exit with status 0: they run again without it.
+        remaining = [case for case in remaining if case is not stopped]
 
 
 def host_cpu_flags():

@@ -120,7 +120,7 @@ class GenerationTests(unittest.TestCase):
     def test_nondeterministic_results_print_only_their_flag(self):
         rdrand = intrinsic("_rdrand32_step", [("pointer", "unsigned int *")], "int", "rdrnd")
         source, _ = audit.program_source(audit.make_cases(rdrand), [audit.RUN] * 3)
-        self.assertIn('printf("_rdrand32_step#0:%d\\n", (int)r);', source)
+        self.assertIn('printf("_rdrand32_step#0:%s\\n", r == 1 || (r == 0 && zero)', source)
         self.assertNotIn('dump("_rdrand32_step#0+m"', source)
 
     def test_compile_only_cases_are_not_run(self):
@@ -218,13 +218,55 @@ class JudgementTests(unittest.TestCase):
         self.assertEqual(audit.judge_case(add, {add.tag: [nan_plus]}, {add.tag: [nan_minus]},
                                           "")[0], "wrong")
 
-    def test_the_interpreter_has_no_random_number_ready(self):
+    def test_random_steps_are_judged_by_their_contract(self):
         rdrand = intrinsic("_rdrand32_step", [("pointer", "unsigned int *")], "int", "rdrnd")
-        case = audit.make_cases(rdrand)[0]
-        reference = {case.tag: ["1"]}
-        self.assertEqual(audit.judge_case(case, reference, {case.tag: ["0"]}, "", "I0")[0], "pass")
-        self.assertEqual(audit.judge_case(case, reference, {case.tag: ["0"]}, "", "A0")[0], "wrong")
-        self.assertEqual(audit.judge_case(case, reference, {case.tag: ["1"]}, "", "B0")[0], "pass")
+        cases = audit.make_cases(rdrand)
+        source, _ = audit.program_source(cases, [audit.RUN] * len(cases))
+        # Status 1 with any number, or status 0 with the destination zero:
+        # the reference's status and the arm's may differ.
+        self.assertIn("for (unsigned i = 0; i < 4; i++) zero &= buf[i] == 0;", source)
+        self.assertIn('r == 1 || (r == 0 && zero) ? "contract" : "broken"', source)
+        case = cases[0]
+        reference = {case.tag: ["contract"]}
+        self.assertEqual(audit.judge_case(case, reference, {case.tag: ["contract"]}, "")[0], "pass")
+        self.assertEqual(audit.judge_case(case, reference, {case.tag: ["broken"]}, "")[0], "wrong")
+
+    def test_a_timeout_keeps_what_ran_and_reruns_it(self):
+        import tempfile
+        from pathlib import Path
+        from types import SimpleNamespace
+        cases = audit.make_cases(intrinsic())[:2]
+        first, second = cases
+        reference = {case.tag: ["00"] for case in cases}
+        calls = []
+
+        def arm(_bcc, _arm, path, _binary, _identity):
+            source = Path(path).read_text()
+            calls.append(source.count("static __attribute__"))
+            if "case1();" in source:
+                # The second case hangs after the first printed its line.
+                return "run", {first.tag: ["00"]}, "run: timeout"
+            return "ok", {first.tag: ["00"]}, ""
+        original = audit.arm_build_and_run
+        try:
+            audit.arm_build_and_run = arm
+            results = {case.tag: {} for case in cases}
+            details = {case.tag: {} for case in cases}
+            with tempfile.TemporaryDirectory() as directory:
+                audit.audit_arm(SimpleNamespace(bcc="bcc", identity="clang"), "B1", cases,
+                                reference, lambda _: audit.RUN, Path(directory), "f", results,
+                                details)
+        finally:
+            audit.arm_build_and_run = original
+        self.assertEqual(results[second.tag]["B1"], "error")
+        self.assertEqual(results[first.tag]["B1"], "pass")
+        # The first case ran again alone, where its program had to exit 0.
+        self.assertEqual(calls, [2, 1])
+
+    def test_a_timeout_returns_what_was_printed(self):
+        result = audit.run(["sh", "-c", "echo case:00; sleep 5"], timeout=1)
+        self.assertIsNone(result.returncode)
+        self.assertEqual(audit.parse_output(result.stdout), {"case": ["00"]})
 
     def test_an_intrinsic_takes_its_worst_case(self):
         self.assertEqual(audit.intrinsic_status(["pass", "wrong", "compiled"]), "wrong")
