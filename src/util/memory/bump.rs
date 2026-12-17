@@ -130,6 +130,13 @@ impl Bump {
 
     /// Allocates a block for values of type `T`, which the memory trace
     /// counts under that type.
+    #[cfg_attr(
+        not(feature = "memory-trace"),
+        expect(
+            clippy::extra_unused_type_parameters,
+            reason = "Only the memory trace reads the type."
+        )
+    )]
     fn allocate_typed<T>(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
         let mut inner = self.inner.borrow_mut();
         #[cfg(feature = "memory-trace")]

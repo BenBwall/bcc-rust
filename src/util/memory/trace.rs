@@ -230,7 +230,7 @@ pub(crate) fn site(kind: &'static str, bytes: usize) {
         if !name.contains("bcc_rust::")
             || ["hashbrown", "allocator_api2", "core::", "alloc::", "std::"]
                 .iter()
-                .any(|skip| name.starts_with(skip) || name.starts_with(&format!("<{skip}")))
+                .any(|skip| name.trim_start_matches('<').starts_with(skip))
             || [
                 "util::memory",
                 "util::bump",
@@ -413,7 +413,7 @@ fn resident_bytes(base: usize, bytes: usize) -> usize {
     #[cfg(target_os = "linux")]
     {
         const PAGE: usize = 4096;
-        let mut vector = [0_u8; 1 << 16];
+        let mut vector = [0_u8; 4096];
         let mut resident = 0;
         let mut offset = 0;
         while offset < bytes {
