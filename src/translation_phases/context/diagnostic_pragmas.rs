@@ -29,6 +29,7 @@ use crate::{
         CL_CODED_WARNINGS,
         ClWarningState,
         ClWarnings,
+        ClangGroups,
         CompilerConfiguration,
         DiagnosticGroup,
         ExtensionGroup,
@@ -92,6 +93,9 @@ pub(crate) struct DiagnosticPragmas<'tu> {
     /// The groups any diagnostic pragma has named, whatever it made of
     /// them ([`Context::pragmas_named`]).
     named:                 crate::configuration::GroupMask,
+    /// How many Clang pragmas have named a group of [`ClangGroups`], which
+    /// orders them in [`PragmaState::clang_groups`].
+    clang_group_pragmas:   u32,
     /// A deterministic scaling-test count: the changes and marks the
     /// lookups of GCC's `pedantic` flag read. It is absent from production
     /// compilation.
@@ -180,6 +184,10 @@ struct PragmaState {
     /// What Clang's `-Weverything` last set, which reaches diagnostics
     /// that belong to no other group.
     everything:    Option<PragmaSetting>,
+    /// For each group of [`ClangGroups`], the latest Clang pragma naming it,
+    /// by its place among those pragmas, with what it set
+    /// ([`Context::clang_group_pragma_at`]).
+    clang_groups:  [Option<(u32, PragmaSetting)>; ClangGroups::COUNT],
     /// Which extension diagnostics the pragmas in force reach
     /// ([`CompilerConfiguration::pragma_extension_reach`]). The command
     /// line alone classifies the others, after any other pragma or a
@@ -333,6 +341,7 @@ impl<'tu> DiagnosticPragmas<'tu> {
             file_raise:              NO_RAISE,
             fallthrough:             GccFallthroughValue::default(),
             named:                   crate::configuration::GroupMask::EMPTY,
+            clang_group_pragmas:     0,
             #[cfg(test)]
             flag_steps:              std::cell::Cell::new(0),
         }
@@ -686,6 +695,65 @@ impl<'tu> Context<'tu> {
         (setting.class == PragmaClass::Error).then_some(setting.fatal)
     }
 
+    /// What the Clang pragmas at `source` make of an extension diagnostic in
+    /// the Clang groups `groups`
+    /// ([`crate::configuration::clang_extension_groups`]). Clang classifies a
+    /// diagnostic by the latest pragma naming a group that holds it, `push` and
+    /// `pop` included (`DiagnosticsEngine:: setSeverityForGroup` in Clang 23's
+    /// `Diagnostic.cpp`); bcc follows that only while a pragma naming
+    /// `-Wc11-extensions` or `-Wc23-extensions` is in force, and otherwise
+    /// leaves the diagnostic to the rules every other one follows
+    /// ([`GroupPragma::Elsewhere`]).
+    pub(crate) fn clang_group_pragma_at(
+        &self,
+        groups: ClangGroups,
+        source: SourceVectors,
+    ) -> GroupPragma {
+        let Some(state) = self.pragma_state_at(source) else {
+            return GroupPragma::Elsewhere;
+        };
+        if state.clang_groups[ClangGroups::C11_INDEX].is_none()
+            && state.clang_groups[ClangGroups::C23_INDEX].is_none()
+        {
+            return GroupPragma::Elsewhere;
+        }
+        let latest = (0..ClangGroups::COUNT)
+            .filter(|&index| groups.holds(index))
+            .filter_map(|index| {
+                state.clang_groups[index].map(|(order, setting)| (order, index, setting))
+            })
+            .max_by_key(|&(order, ..)| order);
+        match latest {
+            | None => GroupPragma::Unnamed,
+            | Some((_, _, setting)) => GroupPragma::Mapped(setting.class, setting.fatal),
+        }
+    }
+
+    /// Queues an extension diagnostic at the `severity` and Clang `fatal`
+    /// a pragma's mapping gave it, which the reporter must not change.
+    pub(crate) fn push_mapped_extension(
+        &mut self,
+        mut error: TranslationError<'tu>,
+        severity: ErrorSeverity,
+        fatal: bool,
+    ) {
+        if let TranslationError::Parsing(parsing) = &mut error {
+            parsing.severity_is_final = true;
+            parsing.pragma_mapped = true;
+            parsing.fatal = fatal;
+            self.pending_errors.push_back(error);
+            return;
+        }
+        let error = self.tu.alloc(error);
+        self.pending_errors
+            .push_back(TranslationError::Classified(ClassifiedError {
+                error,
+                severity,
+                fatal,
+                mapped: true,
+            }));
+    }
+
     /// Queues an extension diagnostic of the warning `option`, which
     /// `warning "-Wpedantic"` keeps from `-Werror`. One whose severity is the
     /// extension policy's and that no group of its own classifies is an error
@@ -863,6 +931,15 @@ impl<'tu> Context<'tu> {
         }
         if everything {
             state.everything = setting;
+        }
+        if self.configuration.compiler_identity().rules() == crate::configuration::RuleSet::Clang
+            && let Some(index) = ClangGroups::index_of(name)
+        {
+            self.diagnostic_pragmas.clang_group_pragmas += 1;
+            state.clang_groups[index] = Some((
+                self.diagnostic_pragmas.clang_group_pragmas,
+                PragmaSetting { class, fatal },
+            ));
         }
     }
 
@@ -1150,6 +1227,7 @@ impl<'tu> Context<'tu> {
             mapped: crate::configuration::GroupMask::EMPTY,
             pedantic: None,
             everything: None,
+            clang_groups: [None; ClangGroups::COUNT],
             extensions: ExtensionPragmas::NONE,
             gcc: GccOptions::NONE,
         }
@@ -1234,6 +1312,23 @@ impl<'tu> Context<'tu> {
 /// its `-W`) sets, of those [`GccOptions`] follows: the `pedantic` flag, and
 /// the options GCC files its `pedwarn_c90` reports under and leaves alone
 /// inside `__extension__`.
+/// What the Clang pragmas make of an extension diagnostic of
+/// [`crate::configuration::clang_extension_groups`]
+/// ([`Context::clang_group_pragma_at`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum GroupPragma {
+    /// No pragma naming `-Wc11-extensions` or `-Wc23-extensions` is in
+    /// force: the rules every other diagnostic follows decide it.
+    Elsewhere,
+    /// Such a pragma is in force but none names a group that holds the
+    /// diagnostic: the command line classifies it.
+    Unnamed,
+    /// The latest pragma naming one of its groups (`-Wc23-extensions`, its
+    /// subgroup `-Wvariadic-macro-arguments-omitted`, `-Wpedantic`,
+    /// `-Weverything`): its class (and Clang `fatal`) is final.
+    Mapped(PragmaClass, bool),
+}
+
 fn gcc_option(name: &str) -> Option<ExtensionGroup> {
     Some(match name {
         | "pedantic" => ExtensionGroup::Pedantic,

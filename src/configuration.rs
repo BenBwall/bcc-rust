@@ -51,11 +51,13 @@ pub(crate) use diagnostics::{
     gcc_integral_argument,
 };
 pub(crate) use extension_mapping::{
+    ClangGroups,
     Coverage,
     ExtensionClass,
     ExtensionGroup,
     ExtensionOptionName,
     GccFiling,
+    clang_extension_groups,
 };
 pub(crate) use features::{
     Feature,

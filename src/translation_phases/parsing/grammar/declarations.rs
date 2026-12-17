@@ -684,7 +684,7 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
                     {
                         self.extension_outside_pedantic(
                             Feature::UnnamedDefinitionParameters,
-                            "unnamed parameter in function definition",
+                            crate::translation_phases::extension::UNNAMED_PARAMETER,
                             parameter.source_vectors,
                         );
                     }

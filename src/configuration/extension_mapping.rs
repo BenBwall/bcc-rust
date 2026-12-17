@@ -703,3 +703,99 @@ impl ExtensionMappings {
         self
     }
 }
+
+/// The Clang warning groups a pragma can name that hold one of the extension
+/// diagnostics of [`clang_extension_groups`], one bit each, as Clang 23 files
+/// them: a `-Werror=GROUP` promotes the diagnostic exactly when it is in
+/// GROUP, which `scripts/generate_extension_pragma_matrix.py` (its
+/// `--membership` table) records. `-Weverything` holds every diagnostic.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct ClangGroups(u8);
+
+impl ClangGroups {
+    pub(crate) const C11: Self = Self(1 << 0);
+    /// The bits of `-Wc11-extensions` and `-Wc23-extensions`.
+    pub(crate) const C11_INDEX: usize = 0;
+    pub(crate) const C23: Self = Self(1 << 1);
+    pub(crate) const C23_INDEX: usize = 1;
+    /// How many groups there are, the bits above.
+    pub(crate) const COUNT: usize = 7;
+    pub(crate) const EVERYTHING: Self = Self(1 << 6);
+    pub(crate) const GNU: Self = Self(1 << 3);
+    pub(crate) const GNU_ZERO_VARIADIC: Self = Self(1 << 4);
+    pub(crate) const PEDANTIC: Self = Self(1 << 2);
+    pub(crate) const VARIADIC_OMITTED: Self = Self(1 << 5);
+
+    const fn with(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    /// Whether the group of bit `index` is among these.
+    pub(crate) const fn holds(self, index: usize) -> bool {
+        self.0 & 1 << index != 0
+    }
+
+    /// The bit of the group a pragma names by `name` (without `-W`), if it
+    /// is one of these: `c2x-extensions` is `c23-extensions`' old name.
+    pub(crate) fn index_of(name: &str) -> Option<usize> {
+        Some(match name {
+            | "c11-extensions" => 0,
+            | "c23-extensions" | "c2x-extensions" => 1,
+            | "pedantic" => 2,
+            | "gnu" => 3,
+            | "gnu-zero-variadic-macro-arguments" => 4,
+            | "variadic-macro-arguments-omitted" => 5,
+            | "everything" => 6,
+            | _ => return None,
+        })
+    }
+}
+
+/// The Clang groups that hold the extension diagnostic bcc reports for
+/// `feature` (if it names one) with the words `spelling`, for the
+/// diagnostics Clang 23 files under `-Wc11-extensions` or `-Wc23-extensions`
+/// (with `-Weverything`); `None` for every other one, whose classification
+/// under a pragma stays the extension policy's. Each entry was read from
+/// Clang 23 by compiling the construct before the revision that adds it and
+/// promoting the warning with `-Werror=GROUP` for each group a pragma can
+/// name. Clang files `_BitInt` itself under `-Wbit-int-extension`, a
+/// variadic function without a named parameter as an error of no group, and
+/// `#warning` under `-Wpedantic` alone, so they are not here.
+pub(crate) fn clang_extension_groups(
+    feature: Option<super::Feature>,
+    spelling: &str,
+) -> Option<ClangGroups> {
+    use super::Feature as F;
+    let c11 = ClangGroups::C11.with(ClangGroups::PEDANTIC);
+    let c23 = ClangGroups::C23;
+    let c23_pedantic = ClangGroups::C23.with(ClangGroups::PEDANTIC);
+    let groups = match (feature, spelling) {
+        // `ext_c11_feature`, reported as the keyword is read.
+        | (
+            None,
+            "_Static_assert" | "_Alignas" | "_Alignof" | "_Noreturn" | "_Thread_local" | "_Generic"
+            | "_Atomic",
+        )
+        | (Some(F::AnonymousAggregates), "anonymous struct or union member") => c11,
+        | (
+            Some(F::C23Keywords),
+            "static assertion without message"
+            | "label at end of compound statement"
+            | "label before declaration",
+        )
+        | (Some(F::UnnamedDefinitionParameters), "unnamed parameter in function definition")
+        | (Some(F::BitIntSuffixes), _) => c23,
+        | (Some(F::Attributes), "[[...]]")
+        | (Some(F::EmptyInitializers), "empty initializer")
+        | (Some(F::EnumUnderlyingType), "fixed enum underlying type")
+        | (Some(F::BinaryConstants), "binary integer constant") => c23_pedantic,
+        // `ext_pp_missing_variadic_argument`, in the GNU subgroup of
+        // `-Wc23-extensions` its tag names.
+        | (Some(F::OmittedVariadicArguments), _) => c23_pedantic
+            .with(ClangGroups::GNU)
+            .with(ClangGroups::GNU_ZERO_VARIADIC)
+            .with(ClangGroups::VARIADIC_OMITTED),
+        | _ => return None,
+    };
+    Some(groups.with(ClangGroups::EVERYTHING))
+}

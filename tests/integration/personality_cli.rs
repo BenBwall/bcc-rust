@@ -16281,6 +16281,224 @@ warn.c:34: warning: cast between pointer and integer of different size
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
+    /// `-fuse-ld=` chooses the linker, as in the compilers: the bundled
+    /// clang runs `ld.bfd`, `ld.gold` or a path for the Clang personality,
+    /// and for GCC's one of its four names, so a GNU ld option LLD lacks
+    /// (jansson's `-Wl,--default-symver`) links; Clang refuses a linker it
+    /// cannot find and GCC a name it does not know. Only the bundled LLD
+    /// gets LLD's `--undefined-version`.
+    #[test]
+    fn fuse_ld_chooses_the_linker() {
+        if !cfg!(all(target_os = "linux", target_env = "gnu"))
+            || !Path::new("/usr/bin/ld.bfd").is_file()
+        {
+            eprintln!("skipping -fuse-ld: no GNU ld on a Linux GNU host");
+            return;
+        }
+        let directory = Directory::new();
+        directory.write("s.c", "int json_f(void) { return 1; }\n");
+        let shared = [
+            "-fPIC",
+            "-shared",
+            "-Wl,--default-symver",
+            "s.c",
+            "-o",
+            "s.so",
+        ];
+        for mode in ["--clang-mode", "--gcc-mode"] {
+            let lld = directory.bcc(mode, &shared);
+            assert!(!lld.status.success(), "{mode}: LLD has no --default-symver");
+            assert!(
+                stderr(&lld).contains("--default-symver"),
+                "{}",
+                stderr(&lld)
+            );
+            for backend in [&[][..], &["-Xbcc", "--backend=native"]] {
+                let args = [backend, &["-fuse-ld=bfd", "-v"], &shared[..]].concat();
+                let output = directory.bcc(mode, &args);
+                succeeds(&output);
+                let text = stderr(&output);
+                // The bundled clang's link command, then the linker's.
+                let linker = text
+                    .lines()
+                    .find(|line| {
+                        line.split_whitespace()
+                            .next()
+                            .is_some_and(|program| program.trim_matches('"').ends_with("/ld.bfd"))
+                    })
+                    .unwrap_or_else(|| panic!("{mode} {backend:?}: {text}"));
+                assert!(!linker.contains("--undefined-version"), "{mode}: {linker}");
+                assert!(!text.contains("--undefined-version"), "{mode}: {text}");
+            }
+        }
+        let path = directory.bcc(
+            "--clang-mode",
+            &[&["-fuse-ld=/usr/bin/ld.bfd"], &shared[..]].concat(),
+        );
+        succeeds(&path);
+        let missing = directory.bcc(
+            "--clang-mode",
+            &[&["-fuse-ld=/no/such/ld"], &shared[..]].concat(),
+        );
+        assert!(!missing.status.success());
+        assert!(
+            stderr(&missing).contains("invalid linker name in argument '-fuse-ld=/no/such/ld'"),
+            "{}",
+            stderr(&missing)
+        );
+        // GCC's `-print-prog-name=ld` names the linker `-fuse-ld=` chose;
+        // Clang's names its default, as bcc's is the bundled LLD.
+        let probe = |mode: &str, options: &[&str]| {
+            let output = directory.bcc(mode, &[options, &["-print-prog-name=ld"]].concat());
+            succeeds(&output);
+            stdout(&output).trim().to_owned()
+        };
+        let bundled = probe("--gcc-mode", &[]);
+        assert!(bundled.ends_with("ld.lld"), "{bundled}");
+        assert_eq!(probe("--gcc-mode", &["-fuse-ld=bfd"]), "ld.bfd");
+        assert_eq!(probe("--gcc-mode", &["-fuse-ld=gold"]), "ld.gold");
+        assert_eq!(probe("--gcc-mode", &["-fuse-ld=lld"]), bundled);
+        assert_eq!(probe("--clang-mode", &["-fuse-ld=bfd"]), bundled);
+        // A path to the bundled LLD is `lld`, with its GNU ld defaults: a
+        // version script may name a symbol the library does not define.
+        directory.write("v.map", "V1 { global: json_f; missing; local: *; };\n");
+        let fuse_bundled = format!("-fuse-ld={bundled}");
+        for linker in ["-fuse-ld=lld", fuse_bundled.as_str()] {
+            let output = directory.bcc(
+                "--clang-mode",
+                &[
+                    linker,
+                    "-fPIC",
+                    "-shared",
+                    "-Wl,--version-script,v.map",
+                    "s.c",
+                    "-o",
+                    "v.so",
+                ],
+            );
+            succeeds(&output);
+        }
+        // `-v` lists no linker command for a link that cannot run.
+        let missing = directory.bcc(
+            "--clang-mode",
+            &[&["-v", "-fuse-ld=/no/such/ld"], &shared[..]].concat(),
+        );
+        assert!(!missing.status.success());
+        assert!(
+            !stderr(&missing).contains("crtbeginS.o"),
+            "{}",
+            stderr(&missing)
+        );
+        for option in ["-fuse-ld=foo", "-fuse-ld=/usr/bin/ld.bfd"] {
+            let output = directory.bcc("--gcc-mode", &[&[option], &shared[..]].concat());
+            assert!(!output.status.success(), "{option}");
+            assert!(
+                stderr(&output).contains(&format!("unrecognized command-line option '{option}'")),
+                "{}",
+                stderr(&output)
+            );
+        }
+    }
+
+    /// Another linker than the bundled LLD is a system linker, which bcc
+    /// runs only for a Linux target; a compile without a link takes it.
+    #[test]
+    fn a_system_linker_is_refused_for_other_targets() {
+        let directory = Directory::new();
+        directory.write("m.c", "int main(void) { return 0; }\n");
+        for target in ["--target=x86_64-w64-windows-gnu", "--target=wasm32-wasip1"] {
+            let output = directory.bcc(
+                "",
+                &[target, "-nostdlibinc", "--linker=bfd", "m.c", "-o", "m"],
+            );
+            assert_eq!(output.status.code(), Some(1), "{target}");
+            assert!(
+                stderr(&output).contains("chooses a system linker for Linux targets only"),
+                "{target}: {}",
+                stderr(&output)
+            );
+        }
+        let output = directory.bcc(
+            "",
+            &[
+                "--target=x86_64-w64-windows-gnu",
+                "-nostdlibinc",
+                "--linker=bfd",
+                "-c",
+                "m.c",
+                "-o",
+                "m.o",
+            ],
+        );
+        succeeds(&output);
+    }
+
+    /// A run that generates no code takes bcc's code-generator options, as
+    /// GCC and Clang take `-O2` with `-E`, so a build system can put them
+    /// in `CFLAGS`: Autoconf's `AC_PROG_CPP` runs `$CC $CFLAGS -E`, and under
+    /// `-Xbcc --backend=native` it used to fall back to `/lib/cpp`. Each run
+    /// prints what it prints without the option, but for the `__OPTIMIZE__`
+    /// that `--opt=bcc` defines in place of `__NO_INLINE__` and the
+    /// `__GCC_HAVE_DWARF2_CFI_ASM` a direct native object leaves out.
+    #[test]
+    fn code_generator_options_leave_runs_without_code_alone() {
+        let directory = Directory::new();
+        directory.write("p.c", "#define TWICE(x) ((x) + (x))\nint x = TWICE(2);\n");
+        let selectors: [&[&str]; 4] = [
+            &["--backend=native"],
+            &["--backend=native", "--native-object"],
+            &["--backend=native", "--no-native-object"],
+            &["--opt=bcc"],
+        ];
+        let runs: [&[&str]; 7] = [
+            &["-E", "p.c"],
+            &["-O2", "-E", "p.c"],
+            &["-E", "-dM", "p.c"],
+            &["-fsyntax-only", "p.c"],
+            &["-M", "p.c"],
+            &["-MM", "p.c"],
+            &["-E", "-MD", "-MF", "p.d", "p.c"],
+        ];
+        for mode in ["", "--clang-mode", "--gcc-mode"] {
+            for run in runs {
+                let plain = directory.bcc(mode, run);
+                succeeds(&plain);
+                for selector in selectors {
+                    let options: Vec<&str> = if mode.is_empty() {
+                        selector.to_vec()
+                    } else {
+                        selector
+                            .iter()
+                            .flat_map(|option| ["-Xbcc", option])
+                            .collect()
+                    };
+                    let output = directory.bcc(mode, &[&options[..], run].concat());
+                    succeeds(&output);
+                    // Three macros are these options' documented effects:
+                    // `--opt=bcc` defines `__OPTIMIZE__` in place of
+                    // `__NO_INLINE__`, and a direct native
+                    // object, which encodes no inline assembly, leaves
+                    // `__GCC_HAVE_DWARF2_CFI_ASM` undefined.
+                    let without_effects = |text: String| {
+                        text.lines()
+                            .filter(|line| {
+                                !line.starts_with("#define __OPTIMIZE__ ")
+                                    && !line.starts_with("#define __NO_INLINE__ ")
+                                    && !line.starts_with("#define __GCC_HAVE_DWARF2_CFI_ASM ")
+                            })
+                            .map(str::to_owned)
+                            .collect::<Vec<_>>()
+                    };
+                    assert_eq!(
+                        without_effects(stdout(&output)),
+                        without_effects(stdout(&plain)),
+                        "{mode} {options:?} {run:?}"
+                    );
+                }
+            }
+        }
+    }
+
     /// `-###` prints each step as GCC and Clang print a subprocess, naming
     /// the running bcc, which runs it in process; `-v` prints each step
     /// before running it, and bcc's driver then prints its header search
@@ -16333,17 +16551,31 @@ warn.c:34: warning: cast between pointer and integer of different size
         );
         assert!(text.ends_with("End of search list.\n"), "{text}");
         assert!(directory.path("a.o").exists());
-        // bcc's own `-v` prints the commands it runs.
+        // bcc's own `-v` prints the commands it runs, as Clang's `-v` does:
+        // the program quoted, an argument only if it needs it.
         if cfg!(all(target_os = "linux", target_env = "gnu")) {
-            let output = directory.bcc("", &["-v", "a.c", "b.c", "-o", "ab"]);
+            let output = directory.bcc("", &["-v", "a.c", "b.c", "-o", "a b"]);
             succeeds(&output);
             let text = stderr(&output);
             let clang = text
                 .lines()
-                .find(|printed| printed.contains("\"-fuse-ld=lld\""))
+                .find(|printed| printed.contains(" -fuse-ld=lld "))
                 .unwrap_or_else(|| panic!("{text}"));
             assert!(clang.starts_with(" \""), "{clang}");
-            assert!(clang.contains("\"-o\" \"ab\""), "{clang}");
+            assert!(clang.contains(" -o \"a b\""), "{clang}");
+            // libtool's `archive_cmds_need_lc` check greps a shared link's
+            // `-v` output for ` -lc `: Clang's linker command shows it.
+            directory.write("s.c", "int f(void) { return 1; }\n");
+            for mode in ["--clang-mode", "--gcc-mode"] {
+                let output = directory.bcc(mode, &["-shared", "-fPIC", "s.c", "-v", "-o", "s.so"]);
+                succeeds(&output);
+                let text = stderr(&output);
+                let linker = text
+                    .lines()
+                    .find(|printed| printed.contains("ld.lld"))
+                    .unwrap_or_else(|| panic!("{mode}: {text}"));
+                assert!(linker.contains(" -lc "), "{mode}: {linker}");
+            }
         }
     }
 

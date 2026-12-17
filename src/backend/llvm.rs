@@ -53,6 +53,7 @@ pub(crate) use driver::{
     needs_atomic_runtime,
     operand,
     print_commands,
+    select_linker,
     write_command,
 };
 #[cfg(test)]
