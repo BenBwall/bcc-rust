@@ -210,23 +210,28 @@ mod tests {
         expect_spacing(&source, &expected);
     }
 
-    /// Where the comma is deleted with nothing pasted before it, the token
-    /// that followed `__VA_ARGS__` keeps the space before the comma, as it
-    /// has since the comma paste was added; GCC and Clang print `f(a)`,
-    /// `"f(a)"` and `"f(a , 1)"`. This pins that text so that a change to it
-    /// is deliberate.
+    /// Where the comma is deleted with nothing pasted before it, the white
+    /// space before it goes with it, as GCC's comma token takes its
+    /// `PREV_WHITE` along; where it stays, the variable arguments keep the
+    /// white space written before them, which `#` spells. GCC 13.3, GCC 14.2
+    /// and Clang 23 print this text.
     #[test]
-    fn deleted_gnu_comma_keeps_its_space() {
+    fn deleted_gnu_comma_takes_its_space_along() {
         expect_spacing(
             concat!(
                 "#define E(fmt, ...) f(fmt , ## __VA_ARGS__)\n",
                 "#define N(fmt, args...) f(fmt , ## args)\n",
+                "#define S(fmt, ...) f(fmt,##__VA_ARGS__)\n",
                 "#define STR(x) #x\n",
                 "#define XS(x) STR(x)\n",
                 "#define CALL(m) m\n",
                 "E(a) N(a) CALL(E(a)) XS(E(a)) XS(N(a)) XS(E(a, 1))\n",
+                "XS(E(a,1)) XS(S(a, 1)) XS(S(a,1)) XS(S(a,  1 ,  2)) E(a,1) S(a, 1)\n",
             ),
-            "f(a ) f(a ) f(a ) \"f(a )\" \"f(a )\" \"f(a ,1)\"\n",
+            concat!(
+                "f(a) f(a) f(a) \"f(a)\" \"f(a)\" \"f(a , 1)\"\n",
+                "\"f(a ,1)\" \"f(a, 1)\" \"f(a,1)\" \"f(a, 1 , 2)\" f(a ,1) f(a, 1)\n",
+            ),
         );
     }
 

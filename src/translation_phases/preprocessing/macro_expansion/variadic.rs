@@ -531,6 +531,13 @@ impl<'x> Expander<'_, '_, '_, 'x> {
                 // §6.10.3.3p2-3); anywhere else nothing does, which keeps
                 // the spacing of what follows the expansion.
                 if !pasted_comma {
+                    // GCC's comma takes the white space before it along
+                    // (`PREV_WHITE`), so nothing separates what came before
+                    // from what follows: `f(fmt , ## __VA_ARGS__)` is
+                    // `f(a)`, spelled `"f(a)"` too.
+                    while output.last().is_some_and(|t| t.kind == T::Whitespace) {
+                        _ = output.pop();
+                    }
                     return Some(next + 1);
                 }
                 output.push(PreprocessorToken {
@@ -541,6 +548,19 @@ impl<'x> Expander<'_, '_, '_, 'x> {
                 });
             } else {
                 output.push(token);
+                // The arguments keep the white space written before them,
+                // which `#` spells (GCC's `PREV_WHITE` on their first
+                // token): `#` of `f(a, ## __VA_ARGS__)` for `(a, 1)` is
+                // `"f(a, 1)"`.
+                let mut written = argument.tokenizer.clone();
+                if let Some(white) = written
+                    .next_item(self.context)
+                    .filter(|t| t.kind == T::Whitespace)
+                    && std::iter::from_fn(|| written.next_item(self.context))
+                        .any(|t| !matches!(t.kind, T::Whitespace | T::Newline))
+                {
+                    output.push(white);
+                }
                 let mut parameter = tokens[next];
                 parameter.spacing = parameter.spacing.right_operand();
                 output.push(parameter);
