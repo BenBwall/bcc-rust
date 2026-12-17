@@ -1344,6 +1344,23 @@ pub(super) fn with_identity_macros<'a>(
     {
         out.push_str("#define __EXCEPTIONS 1\n");
     }
+    // Inline assembly may write `.cfi_*` directives where the compiler
+    // writes its own: on ELF targets, when functions have unwind tables or
+    // debug information describes their frames (GCC's
+    // `dwarf2out_do_cfi_asm`; Clang's driver passes the macro on the same
+    // terms). Both bcc back ends then describe each frame with those
+    // directives and take inline ones within it, and refuse them otherwise,
+    // as the assemblers do.
+    let code = configuration.code_options();
+    if matches!(identity, CompilerIdentity::Gcc | CompilerIdentity::Clang)
+        && matches!(
+            configuration.target(),
+            crate::target::Target::LinuxGnu | crate::target::Target::LinuxMusl
+        )
+        && (!code.omit_unwind_tables || code.debug_info)
+    {
+        out.push_str("#define __GCC_HAVE_DWARF2_CFI_ASM 1\n");
+    }
     // The relocation model `-fpic` and its family select, as Clang spells
     // it (GCC manual, "Code Gen Options").
     let relocation = configuration
