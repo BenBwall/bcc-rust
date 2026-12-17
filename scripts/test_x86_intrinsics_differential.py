@@ -107,7 +107,7 @@ class GenerationTests(unittest.TestCase):
 
     def test_a_program_maps_each_argument_line_to_its_case(self):
         cases = audit.make_cases(intrinsic())
-        source, line_map = audit.program_source(cases, [True] * len(cases))
+        source, line_map = audit.program_source(cases, [audit.RUN] * len(cases))
         lines = source.splitlines()
         arguments = [(line, role) for line, role in line_map.items()
                      if isinstance(line, int) and role[1] is not None]
@@ -119,23 +119,43 @@ class GenerationTests(unittest.TestCase):
 
     def test_nondeterministic_results_print_only_their_flag(self):
         rdrand = intrinsic("_rdrand32_step", [("pointer", "unsigned int *")], "int", "rdrnd")
-        source, _ = audit.program_source(audit.make_cases(rdrand), [True] * 3)
+        source, _ = audit.program_source(audit.make_cases(rdrand), [audit.RUN] * 3)
         self.assertIn('printf("_rdrand32_step#0:%d\\n", (int)r);', source)
         self.assertNotIn('dump("_rdrand32_step#0+m"', source)
 
     def test_compile_only_cases_are_not_run(self):
         setcsr = intrinsic("_mm_setcsr", [("value", "unsigned int")], "void")
         cases = audit.make_cases(setcsr)
-        source, _ = audit.program_source(cases, [False] * len(cases))
+        source, _ = audit.program_source(cases, [audit.COMPILED] * len(cases))
         self.assertIn('printf("_mm_setcsr#0:not-run\\n");', source)
+        # The body stays reachable, so that every arm emits it.
+        self.assertIn("if (never) case0();", source)
 
     def test_undefined_upper_halves_are_not_compared(self):
         cast = intrinsic("_mm256_castps128_ps256", [("value", "__m128")], "__m256", "avx")
-        source, _ = audit.program_source(audit.make_cases(cast), [True] * 3)
+        source, _ = audit.program_source(audit.make_cases(cast), [audit.RUN] * 3)
         self.assertIn('dump("_mm256_castps128_ps256#0", &r, 16);', source)
 
 
 class JudgementTests(unittest.TestCase):
+    def test_a_failing_exit_fails_every_case(self):
+        import tempfile
+        from pathlib import Path
+        from types import SimpleNamespace
+        cases = audit.make_cases(intrinsic())
+        reference = {case.tag: [f"{index:02x}"] for index, case in enumerate(cases)}
+        original = audit.arm_build_and_run
+        try:
+            audit.arm_build_and_run = lambda *_: ("run", dict(reference), "run: exit 1")
+            results = {case.tag: {} for case in cases}
+            details = {case.tag: {} for case in cases}
+            with tempfile.TemporaryDirectory() as directory:
+                audit.audit_arm(SimpleNamespace(bcc="bcc", identity="clang"), "A0", cases, reference,
+                                lambda _: audit.RUN, Path(directory), "f", results, details)
+        finally:
+            audit.arm_build_and_run = original
+        self.assertEqual({results[case.tag]["A0"] for case in cases}, {"error"})
+
     def test_vector_types_come_from_clang_diagnostics(self):
         self.assertEqual(audit.vector_type(
             "invalid conversion between vector type '__m256d' (vector of 4 'double' values) "
@@ -207,8 +227,9 @@ class JudgementTests(unittest.TestCase):
         self.assertEqual(audit.judge_case(case, reference, {case.tag: ["1"]}, "", "B0")[0], "pass")
 
     def test_an_intrinsic_takes_its_worst_case(self):
-        self.assertEqual(audit.intrinsic_status(["pass", "wrong", "built"]), "wrong")
-        self.assertEqual(audit.intrinsic_status(["pass", "built"]), "built")
+        self.assertEqual(audit.intrinsic_status(["pass", "wrong", "compiled"]), "wrong")
+        self.assertEqual(audit.intrinsic_status(["pass", "compiled"]), "compiled")
+        self.assertEqual(audit.intrinsic_status(["compiled", "host-skipped"]), "host-skipped")
         self.assertEqual(audit.intrinsic_status(["refused", "missing"]), "missing")
 
 

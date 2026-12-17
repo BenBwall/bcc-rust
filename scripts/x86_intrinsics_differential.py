@@ -26,18 +26,22 @@ then builds and runs the same program:
     B0  --backend=native
     B1  --opt=bcc --backend=native --native-object
 
-A case is `pass` on an arm that prints the reference's line, `wrong` on
-one that prints another, `missing` where bcc declares no such intrinsic
-(the program's build names it as undeclared), `refused` where bcc names it
-as unsupported, and `error` otherwise. A program an arm cannot build is
+A case is `pass` on an arm that prints the reference's line and whose
+program exits with status 0, `wrong` on one that prints another, `missing`
+where bcc declares no such intrinsic (the program's build names it as
+undeclared), `refused` where bcc names it as unsupported, and `error`
+otherwise (a program that printed every line and then failed fails each of
+its cases). A program an arm cannot build is
 retried one case at a time on that arm, so one failing intrinsic does not
 hide the others. Cases whose result is not a function of their operands
 (`NONDETERMINISTIC`: RDRAND, RDTSC, CPUID, `_mm_undefined_*`) print only
 their success flag; approximations (`APPROXIMATE`: RCPPS, RSQRTPS) compare
 their `float` lanes within the instructions' bound, 1.5 * 2^-12; and
 intrinsics that would fault or change the process (`COMPILE_ONLY`: MXCSR
-writes, MONITOR, XRSTOR, FS base writes) are built but not run. A case whose
-feature the host lacks (`/proc/cpuinfo`) is built by every arm and not run.
+writes, MONITOR, XRSTOR, FS base writes) are `compiled` but not run, and a
+case whose feature the host lacks (`/proc/cpuinfo`) is `host-skipped`: both
+stay reachable behind a volatile zero, so every arm compiles and emits
+them (the direct object writer must encode them).
 
     python3 scripts/x86_intrinsics_differential.py audit --bcc <bcc-rust> \\
         --output <dir> [--families sse2,avx2] [--arms I0,A0] [--jobs 4]
@@ -152,6 +156,9 @@ RANDOM_ONLY = re.compile(r"^(__bs[fr][dq]|_bit_scan_(forward|reverse))$")
 FLOAT_VECTORS = {"__m128": "f", "__m256": "f", "__m128d": "d", "__m256d": "d",
                  "__m128_u": "f", "__m256_u": "f", "__m128d_u": "d", "__m256d_u": "d"}
 MODES = ("random", "small", "special")
+# How a case runs: it runs, or is only compiled (`COMPILE_ONLY`), or its
+# feature is missing on the host; the last two are statuses of their own.
+RUN, COMPILED, HOST_SKIPPED = "run", "compiled", "host-skipped"
 # No zero: a macro operand taken for an immediate may be a pointer, and
 # Clang would take 0 as a null pointer where any other value is refused.
 IMMEDIATE_CANDIDATES = (1, 2, 0x1B, 0xB1, 0x4E, 0xFF)
@@ -544,8 +551,11 @@ def case_source(case, index, lines):
 
 
 def program_source(cases, runnable):
-    """The program of `cases`; `runnable[i]` says whether case i is run.
-    Returns the text and a map from line number to (case, argument)."""
+    """The program of `cases`; `runnable[i]` says whether case i is run
+    (`RUN`) or only compiled. A case that is not run stays reachable
+    through a branch on a volatile zero, so that every arm compiles and
+    emits its body. Returns the text and a map from line number to (case,
+    argument)."""
     text = PRELUDE.strip("\n").splitlines()
     line_map = {}
     for index, case in enumerate(cases):
@@ -558,11 +568,13 @@ def program_source(cases, runnable):
         for k in range(len(body)):
             line_map.setdefault(base + k, (index, None))
         text += body
+    text.append("static volatile int never;")
     text.append("int main(void) {")
     for index, case in enumerate(cases):
-        if runnable[index]:
+        if runnable[index] == RUN:
             text.append(f"  case{index}();")
         else:
+            text.append(f"  if (never) case{index}();")
             text.append(f'  printf("{case.tag}:not-run\\n");')
     text.append("  return 0;")
     text.append("}")
@@ -827,12 +839,12 @@ def audit_family(args, family, intrinsics, host_flags, workdir):
 
     def runnable(case):
         if COMPILE_ONLY.match(case.intrinsic.name):
-            return False
+            return COMPILED
         for feature in filter(None, re.split(r"[,\s]+", case.features)):
             flag = HOST_FLAGS.get(feature.split("=")[0])
             if flag and flag not in host_flags:
-                return False
-        return True
+                return HOST_SKIPPED
+        return RUN
 
     stem = "f_" + re.sub(r"\W", "_", family)
     for _ in range(len(cases) + 1):
@@ -891,8 +903,10 @@ def audit_arm(args, arm, live, reference, runnable, workdir, stem, results, deta
                     else:
                         stopped_text = text if phase == "run" else ""
                         status, detail = judge_case(case, reference, output, stopped_text, arm)
-                        if not runnable(case) and status == "pass":
-                            status = "built"
+                        if phase == "run" and status == "pass":
+                            status, detail = "error", text.strip()[-600:]
+                        if runnable(case) != RUN and status == "pass":
+                            status = runnable(case)
                     results[case.tag][arm], details[case.tag][arm] = status, detail
                 return
             for index, message in failed.items():
@@ -911,9 +925,17 @@ def audit_arm(args, arm, live, reference, runnable, workdir, stem, results, deta
             if stopped is not None:
                 continue
             status, detail = judge_case(case, reference, output, "", arm)
-            if not runnable(case) and status == "pass":
-                status = "built"
+            if runnable(case) != RUN and status == "pass":
+                status = runnable(case)
             results[case.tag][arm], details[case.tag][arm] = status, detail
+        if stopped is None and phase == "run":
+            # Every case printed what it should, and the program then
+            # failed: no case passes.
+            for case in remaining:
+                if results[case.tag][arm] in ("pass", COMPILED, HOST_SKIPPED):
+                    results[case.tag][arm] = "error"
+                    details[case.tag][arm] = text.strip()[-600:]
+            return
         if stopped is None:
             return
         position = remaining.index(stopped)
@@ -931,7 +953,7 @@ def host_cpu_flags():
 
 def intrinsic_status(per_case):
     """An intrinsic's status on one arm: the worst of its cases."""
-    order = ["missing", "refused", "error", "wrong", "unprobed", "built", "pass"]
+    order = ["missing", "refused", "error", "wrong", "unprobed", HOST_SKIPPED, COMPILED, "pass"]
     return min(per_case, key=order.index)
 
 
@@ -959,10 +981,10 @@ def write_coverage(path, table, arms):
         cells = []
         for arm in arms:
             counts = table[family][arm]
-            good = counts["pass"] + counts["built"]
-            rest = ", ".join(f"{counts[k]} {k}" for k in ("wrong", "error", "missing", "refused", "unprobed")
+            rest = ", ".join(f"{counts[k]} {k}" for k in (COMPILED, HOST_SKIPPED, "refused", "wrong",
+                                                         "error", "missing", "unprobed")
                              if counts[k])
-            cells.append(f"{good}" + (f" ({rest})" if rest else ""))
+            cells.append(f"{counts['pass']}" + (f" ({rest})" if rest else ""))
         lines.append(f"| {family} | {total} | " + " | ".join(cells) + " |")
     path.write_text("\n".join(lines) + "\n")
 
