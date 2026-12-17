@@ -583,7 +583,7 @@ to the options TCC itself implements; see [TCC](#tcc).
   differently from how those options pass it (see above).
 - **Refused**, with the compiler's kind of error, for everything else:
   options that change layout or the ABI away from the target's
-  (`-fshort-enums`, `-fshort-wchar`, `-fpack-struct=3`, `-mabi=ms` on
+  (`-fpack-struct=3`, `-mabi=ms` on
   Linux, `-mregparm=`, `-mlong-double-64` outside MSVC, `cl /Gv`), instruction sets bcc's code needs (`-mno-sse`,
   `-mgeneral-regs-only` except as below; `cl /arch:AVX2`, which also changes
   macros),

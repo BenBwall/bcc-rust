@@ -114,6 +114,7 @@
 -fno-permissive
 -fno-reciprocal-math
 -fno-rounding-math
+-fno-short-enums
 -fno-short-wchar
 -fno-signaling-nans
 -fno-signed-bitfields
@@ -148,6 +149,7 @@
 -fpie
 -freciprocal-math
 -frounding-math
+-fshort-enums
 -fshort-wchar
 -fsignaling-nans
 -fsigned-bitfields

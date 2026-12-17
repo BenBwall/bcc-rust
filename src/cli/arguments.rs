@@ -1396,6 +1396,8 @@ enum LanguageFlag {
     CharSigned(bool),
     /// `-fshort-wchar` (true) or `-fno-short-wchar`.
     ShortWchar(bool),
+    /// `-fshort-enums` (true) or `-fno-short-enums`.
+    ShortEnums(bool),
     /// `-ffloatn-types` or `-fno-floatn-types`, bcc's own switch for the
     /// `_FloatN` keywords a GCC identity provides.
     InterchangeFloatTypes(bool),
@@ -1564,6 +1566,8 @@ impl LanguageFlag {
             | "-funsigned-char" | "-fno-signed-char" => return Some(Self::CharSigned(false)),
             | "-fshort-wchar" => return Some(Self::ShortWchar(true)),
             | "-fno-short-wchar" => return Some(Self::ShortWchar(false)),
+            | "-fshort-enums" => return Some(Self::ShortEnums(true)),
+            | "-fno-short-enums" => return Some(Self::ShortEnums(false)),
             | "-ffloatn-types" => return Some(Self::InterchangeFloatTypes(true)),
             | "-fno-signed-zeros" | "-fsigned-zeros" =>
                 return Some(Self::RelaxedFloatingPoint(
@@ -1906,6 +1910,7 @@ impl LanguageFlag {
             | Self::StrictFlexArrays(level) => configuration.with_strict_flex_arrays(level),
             | Self::CharSigned(signed) => configuration.with_char_signed(signed),
             | Self::ShortWchar(enabled) => configuration.with_short_wchar(enabled),
+            | Self::ShortEnums(enabled) => configuration.with_short_enums(enabled),
             | Self::InterchangeFloatTypes(enabled) =>
                 configuration.with_interchange_float_types(enabled),
             | Self::RelaxedFloatingPoint(option, relaxed) =>

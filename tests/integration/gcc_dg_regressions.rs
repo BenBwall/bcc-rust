@@ -1785,6 +1785,55 @@ mod tests {
         }
     }
 
+    /// `-fshort-enums` gives each enumeration the smallest integer type
+    /// its range fits, as `packed` gives one (`torture/pr71598-2`): `int`,
+    /// `unsigned short`, `unsigned char`, `signed char`, `unsigned int` and
+    /// `unsigned long` here, whose objects are accessed as those types.
+    /// `-fno-short-enums` after it, and a fixed underlying type, keep the
+    /// size of `int`.
+    #[test]
+    fn short_enums_take_the_smallest_type() {
+        run_everywhere(
+            "gcc_dg_short_enums.c",
+            &["-fshort-enums"],
+            "4 2 1 1 4 8 4\n2 2 2 2\n",
+        );
+        let probe = "enum a { a0 = 1 }; enum b : long { b0 = 1 }; enum c { c0 = -129 \
+                     };\n_Static_assert(sizeof(enum a) == SIZE_A, \
+                     \"a\");\n_Static_assert(sizeof(enum b) == 8, \
+                     \"b\");\n_Static_assert(sizeof(enum c) == SIZE_C, \"c\");\n";
+        for (options, sizes) in [
+            (&["-fshort-enums"][..], ["-DSIZE_A=1", "-DSIZE_C=2"]),
+            (
+                &["-fshort-enums", "-fno-short-enums"][..],
+                ["-DSIZE_A=4", "-DSIZE_C=4"],
+            ),
+            (&[][..], ["-DSIZE_A=4", "-DSIZE_C=4"]),
+        ] {
+            for identity in ["--compiler-identity=gcc", "--compiler-identity=clang"] {
+                let output = bcc(&[
+                    &[
+                        identity,
+                        "--target=x86_64-unknown-linux-gnu",
+                        "-nostdlibinc",
+                        "-std=c23",
+                        "-fsyntax-only",
+                        "--input",
+                        probe,
+                    ][..],
+                    options,
+                    &sizes,
+                ]
+                .concat());
+                assert!(
+                    output.status.success(),
+                    "{identity} {options:?}: {}",
+                    text(&output.stderr)
+                );
+            }
+        }
+    }
+
     /// A wide character constant of several `wchar_t` units, several
     /// characters or one outside the BMP under `-fshort-wchar`, is GCC's
     /// warning and its last unit: `L'\U0001f600'` is the low surrogate

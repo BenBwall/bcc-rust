@@ -96,10 +96,6 @@ const REFUSED: &[(&str, &str)] = &[
         "bcc's optimizer may assume that loops terminate",
     ),
     (
-        "-fshort-enums",
-        "bcc gives every enumeration the size of int",
-    ),
-    (
         "-fno-inline-atomics",
         "bcc expands the atomic builtins inline instead of calling the __atomic_* routines",
     ),
@@ -481,7 +477,6 @@ const IGNORED: &[&str] = &[
     "-fargument-noalias*",
     "-ftoplevel-reorder",
     "-funit-at-a-time",
-    "-fno-short-enums",
     "-freg-struct-return",
     "-fno-pcc-struct-return",
     "-fno-merge-all-constants",
@@ -970,7 +965,6 @@ mod tests {
     fn semantic_options_are_refused_and_harmless_ones_ignored() {
         let linux = |option| treatment(option, Target::LinuxGnu);
         for refused in [
-            "-fshort-enums",
             "-fno-inline-atomics",
             "-fexec-charset=latin1",
             "-fsanitize=address",

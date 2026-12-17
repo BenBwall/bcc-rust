@@ -29,6 +29,10 @@ pub(crate) struct TargetLayout {
     /// What lowering records about a structure or union for the calling
     /// convention.
     pub(crate) record_passing:     RecordPassing,
+    /// `-fshort-enums`: every enumeration without a fixed underlying type
+    /// takes the smallest integer type its range fits, as GNU `packed`
+    /// makes one enumeration do.
+    pub(crate) short_enums:        bool,
 }
 
 impl TargetLayout {
@@ -198,6 +202,7 @@ impl TargetLayout {
         wchar_t:            Scalar::Int,
         long_double_format: LongDoubleFormat::Layout,
         record_passing:     RecordPassing::Classified,
+        short_enums:        false,
     };
 }
 

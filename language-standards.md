@@ -259,7 +259,13 @@ keep their `wchar_t` value. `-fshort-wchar` (2026-12-13) makes `wchar_t`
 `unsigned short` on every target through the same layout, with UTF-16 wide
 literals and wide constants of that range, and the `__WCHAR_*__` macros
 GCC 14 and Clang 23 give under the option (§7.17p2 leaves `wchar_t` to the
-implementation); `-fno-short-wchar` keeps the target's. `-ffloatn-types` adds GCC 7's `_FloatN` keywords,
+implementation); `-fno-short-wchar` keeps the target's. `-fshort-enums`
+(2026-12-17) gives every enumeration without a fixed underlying type the
+smallest integer type its range fits, as GNU `packed` does for one
+(`unsigned char`, `unsigned short`, `unsigned int` or the unsigned maximum
+type for a nonnegative range, the signed ones otherwise), on every target
+whose enumerations are not fixed at `int` (§6.7.2.2p4 leaves the type to
+the implementation); `-fno-short-enums` keeps `int`'s. `-ffloatn-types` adds GCC 7's `_FloatN` keywords,
 constants, macros and builtins (see
 [Interchange floating types](#interchange-floating-types-2026-10-26)); it is
 on by default only under the `gcc` compiler identity, below, and off
