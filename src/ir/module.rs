@@ -186,6 +186,7 @@ impl<'ir> Module<'ir> {
             inlining: InlineControl::Default,
             no_stack_protector: false,
             stack_protect: false,
+            no_split_stack: false,
             no_instrument: false,
             no_sanitize: super::NoSanitize::default(),
             inline_copy_of: None,

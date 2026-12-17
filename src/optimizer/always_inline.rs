@@ -100,6 +100,22 @@ pub(crate) fn resolve_inline_copies(module: &mut Module<'_>, scratch: &Bump) {
     }
 }
 
+/// Removes the bodies of the plain (not `always_inline`) inline copies for
+/// an LLVM pipeline that does not optimize, which Clang gives no
+/// `available_externally` body: bcc's optimizer has expanded the calls it
+/// chose ([`super::inline`]), and every other call reaches the external
+/// definition. C99: §6.7.4p6, pp. 112-113; PDF pp. 124-125.
+pub(crate) fn drop_plain_inline_copies(module: &mut Module<'_>, scratch: &Bump) {
+    let mut ids = ArenaVec::new_in(scratch);
+    ids.extend(module.functions().filter_map(|(func, function)| {
+        (function.inlining != InlineControl::Always && module.inline_copy_target(func).is_some())
+            .then_some(func)
+    }));
+    for func in ids {
+        module.function_mut(func).body = None;
+    }
+}
+
 /// Removes the body of each internal `always_inline` function that nothing
 /// names any more, as GCC and LLVM's always-inliner emit no code for one
 /// whose calls were all expanded, at every optimization level. Something

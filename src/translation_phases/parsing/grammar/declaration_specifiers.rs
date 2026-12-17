@@ -810,8 +810,9 @@ impl<'tu> SpecifierList<'tu> {
                 )
                 && self.specifiers.storage_class.is_none()
             {
-            } else if self.mode == SpecifierMode::Declaration
-                && (self.consumed || self.implicit_name_allowed)
+            } else if (self.mode == SpecifierMode::Declaration
+                && (self.consumed || self.implicit_name_allowed))
+                || (self.mode == SpecifierMode::StructMember && member_declarator_starter(token))
             {
                 if (self.specifiers.storage_class == Some(StorageClass::Auto)
                     || self.specifiers.auto_with_storage_class)
@@ -1254,6 +1255,25 @@ impl<'tu> SpecifierList<'tu> {
             },
         }
     }
+}
+
+/// Whether `token` can follow a member's specifier-qualifier list that named
+/// no type: a declarator, a bit-field's `:`, or the `;` of a member that
+/// declares nothing. The qualifiers or attributes before it then imply
+/// `int`, as C89 allows for every specifier list, member declarations
+/// included; semantic analysis reports it under `-Wimplicit-int`.
+/// C89: §3.5.2, p. 60; PDF p. 74; §3.5.2.1, p. 61; PDF p. 75.
+fn member_declarator_starter(token: Token) -> bool {
+    matches!(
+        token.kind,
+        TokenType::Identifier
+            | TokenType::Operator(
+                OperatorTokenType::Asterisk
+                    | OperatorTokenType::OpeningParenthesis
+                    | OperatorTokenType::Colon
+                    | OperatorTokenType::Semicolon
+            )
+    )
 }
 
 /// Grammar context controlling which specifier families are legal.

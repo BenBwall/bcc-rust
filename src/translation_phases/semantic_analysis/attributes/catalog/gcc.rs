@@ -141,7 +141,6 @@ pub(super) const ACCEPTED: &[(&str, &str)] = &[
     ),
     ("no_reorder", "bcc emits top-level entities in order"),
     ("no_sanitize_coverage", "bcc has no -fsanitize-coverage"),
-    ("no_split_stack", "bcc has no -fsplit-stack"),
     ("no_stack_limit", "bcc has no -fstack-limit"),
     ("noclone", "bcc clones no functions"),
     (

@@ -781,6 +781,7 @@ pub(super) fn forms() -> Vec<MInst> {
             Callee::Reg(v()),
             Callee::TlsGetAddr { symbol: SymbolRef::Runtime("tls"), model: DynamicTls::General },
             Callee::TlsGetAddr { symbol: SymbolRef::Runtime("tls"), model: DynamicTls::Local },
+            Callee::SplitStackAllocate,
         ].into_iter().flat_map(|callee| [(false, false), (true, false), (false, true)].map(
             |(returns_twice, guarded)| MInst::Call {
                 callee,

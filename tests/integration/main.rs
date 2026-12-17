@@ -79,6 +79,7 @@ mod runtime_names;
 mod semantic_cli;
 mod sibling_calls;
 mod signaling_compares;
+mod split_stack;
 mod static_compound_literals;
 mod static_function_designators;
 mod static_relocations;

@@ -1758,6 +1758,7 @@ fn every_instruction_form_encodes_as_the_assembler_does() {
                 stack_protector:        crate::target::StackProtector::Off,
                 avx:                    true,
                 jump_tables:            true,
+                split_stack:            false,
             },
             &scratch,
         )

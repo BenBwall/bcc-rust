@@ -66,6 +66,7 @@ pub(super) fn run(
     // first expansion, which lets each block be split in one pass.
     let mut chosen = ArenaVec::new_in(draft.scratch);
     for (block, position, call, func) in sites {
+        let func = graph.bodies[func.index()];
         if graph.recursive[func.index()] || graph.unsafe_frame[func.index()] {
             continue;
         }
@@ -692,6 +693,15 @@ fn split_landing_block(draft: &mut Draft<'_, '_>, block: Block, pad: Inst) -> Bl
 /// expanded. Removing calls cannot introduce a new recursive component.
 pub(super) struct CallGraph<'s> {
     pub(super) order: ArenaVec<'s, FuncId>,
+    /// The function whose body a direct call of each function runs when it
+    /// is expanded: the function itself, or for an external declaration
+    /// with an inline copy ([`Module::inline_copy_target`]) the copy, as
+    /// LLVM expands a call of a function with an `available_externally`
+    /// body. A call of a C99 inline function may use the inline definition
+    /// or the external one; the call stays a call of the external one
+    /// wherever it is not expanded. C99: §6.7.4p6, pp. 112-113;
+    /// PDF pp. 124-125.
+    bodies:           ArenaVec<'s, FuncId>,
     /// [`nothrow_functions`].
     nothrow:          ArenaVec<'s, bool>,
     recursive:        ArenaVec<'s, bool>,
@@ -711,6 +721,13 @@ impl<'s> CallGraph<'s> {
         // Where a returns-twice address escapes, any indirect call may be
         // one, so its frame is kept like a direct caller's.
         let indirect_returns_twice = module.returns_twice_escapes();
+        let mut bodies = ArenaVec::with_capacity_in(count, scratch);
+        bodies.extend(module.functions().map(|(func, _)| func));
+        for (copy, _) in module.functions() {
+            if let Some(external) = module.inline_copy_target(copy) {
+                bodies[external.index()] = copy;
+            }
+        }
         for (id, function) in module.functions() {
             let mut calls = ArenaVec::new_in(scratch);
             let mut unsafe_body = module.returns_twice(id);
@@ -718,7 +735,7 @@ impl<'s> CallGraph<'s> {
                 for block in body.blocks() {
                     for &inst in body.block_insts(block) {
                         match *body.inst(inst) {
-                            | InstData::Call { func, .. } => calls.push(func),
+                            | InstData::Call { func, .. } => calls.push(bodies[func.index()]),
                             | InstData::FuncAddr { func } =>
                                 unsafe_body |= module.returns_twice(func),
                             | InstData::CallIndirect { .. } =>
@@ -812,6 +829,7 @@ impl<'s> CallGraph<'s> {
         }
         Self {
             order,
+            bodies,
             nothrow: nothrow_functions(module, scratch),
             recursive,
             unsafe_frame,

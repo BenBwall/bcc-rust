@@ -121,6 +121,29 @@ pub(crate) struct MFunction<'a> {
     /// caller reads what the function leaves there.
     /// GNU extension: GCC manual, "Global Register Variables".
     pub(crate) fixed:            PRegSet,
+    /// How the prologue checks the stack limit under `-fsplit-stack`, or
+    /// `None` for a function that does not (`crate::ir::split_stack`).
+    pub(crate) split_stack:      Option<SplitStack>,
+}
+
+/// What a function's split-stack check needs beyond its frame's size:
+/// how many bytes of stack arguments `__morestack` copies to a new
+/// segment, and which registers the call must carry across.
+/// GNU extension: GCC manual, "Code Gen Options", `-fsplit-stack`; libgcc
+/// `config/i386/morestack.S`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct SplitStack {
+    /// The bytes of the incoming stack arguments, which `__morestack`
+    /// copies to the new segment: every named one, and the area a sibling
+    /// call writes its own into.
+    pub(crate) arguments:     u32,
+    /// The function receives a static chain in `%r10`, which `__morestack`
+    /// takes the frame size in, so the check keeps it in `%rax`.
+    pub(crate) chain:         bool,
+    /// The function runs `va_start`: its variable stack arguments, which
+    /// no one can count to copy, stay on the caller's segment, and the
+    /// prologue keeps where they start ([`FrameObject::IncomingBase`]).
+    pub(crate) variadic_base: bool,
 }
 
 impl<'a> MFunction<'a> {
@@ -152,6 +175,7 @@ impl<'a> MFunction<'a> {
             stack_protector:  false,
             slot_ranks:       ArenaVec::new_in(arena),
             fixed:            PRegSet::EMPTY,
+            split_stack:      None,
         }
     }
 
@@ -811,6 +835,10 @@ pub(crate) enum FrameObject {
     OutgoingEnd,
     /// The return address the call pushed, at the CFA minus 8.
     ReturnAddress,
+    /// The slot that holds where the incoming stack arguments start, on
+    /// the caller's stack segment, in a variadic function under
+    /// `-fsplit-stack` ([`SplitStack::variadic_base`]).
+    IncomingBase,
     /// The value of `__builtin_frame_address (0)`: where a frame pointer
     /// saves the caller's `%rbp`, the CFA minus 16, or on Win64 the
     /// establisher frame, `%rsp` after the prologue.
@@ -1243,6 +1271,14 @@ pub(crate) enum Callee {
         symbol: SymbolRef,
         model:  DynamicTls,
     },
+    /// A dynamic allocation of `%rdi` bytes, a multiple of 16, in a
+    /// function that checks the stack limit (`-fsplit-stack`): `%rsp` goes
+    /// down by them where the stack segment has room above its limit, and
+    /// otherwise libgcc's `__morestack_allocate_stack_space` gives a block
+    /// that lives as long as the segment, as GCC's and LLVM's allocations
+    /// do. The block's address comes back in `%rax`: just above the
+    /// outgoing argument area, or the routine's.
+    SplitStackAllocate,
 }
 
 /// The ELF TLS model of a [`Callee::TlsGetAddr`] call.

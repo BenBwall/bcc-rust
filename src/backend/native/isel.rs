@@ -85,6 +85,7 @@ use super::{
         RegClass,
         ShiftAmount,
         ShiftOp,
+        SplitStack,
         UnaryOp,
         VReg,
         Width,
@@ -222,9 +223,21 @@ pub(crate) fn select<'a>(
         })
     };
     let uses_va_start = uses(&[Opcode::VaStart]);
-    if target == Target::WindowsMsvc && module.signature(function.signature).chain {
+    let chain = module.signature(function.signature).chain;
+    if target == Target::WindowsMsvc && chain {
         return Err(Construct::StaticChain);
     }
+    let split_stack = if options.split_stack {
+        crate::ir::split_stack(function, body).map_err(Construct::SplitStack)?
+    } else {
+        false
+    };
+    if split_stack && chain && uses_va_start {
+        return Err(Construct::SplitStack(
+            crate::ir::SplitStackRefusal::NestedVariadic,
+        ));
+    }
+    selector.split_stack = split_stack;
     // A call that copies an argument aligned above 16 bytes to the stack
     // realigns `%rsp` in the prologue, which then addresses the frame
     // from `%rbp` as a moving stack does.
@@ -305,6 +318,18 @@ pub(crate) fn select<'a>(
     }
     selector.load_bases();
     lay_out_added_blocks(&mut selector.func, &spans, arena);
+    if split_stack {
+        // `__morestack` copies whole words.
+        let arguments = selector
+            .incoming_bytes
+            .max(selector.func.incoming)
+            .next_multiple_of(8);
+        selector.func.split_stack = Some(SplitStack {
+            arguments,
+            chain,
+            variadic_base: uses_va_start,
+        });
+    }
     Ok(selector.func)
 }
 
@@ -366,6 +391,9 @@ pub(crate) struct SelectOptions {
     /// (`isel/switch.rs`); `-fno-jump-tables` clears it. GCC manual, "Code
     /// Gen Options".
     pub(crate) jump_tables:            bool,
+    /// `-fsplit-stack`: the prologue checks the stack limit
+    /// ([`crate::ir::split_stack`]).
+    pub(crate) split_stack:            bool,
 }
 
 /// How the selector represents an IR value.
@@ -470,6 +498,10 @@ pub(super) struct Selector<'a, 'm, 'ir> {
     /// The call just selected was a sibling call, which the `return` after
     /// it ends the block with already.
     pub(super) sibling:                bool,
+    /// The function checks the stack limit under `-fsplit-stack`, so its
+    /// dynamic allocations and variable arguments may be on another stack
+    /// segment ([`MFunction::split_stack`]).
+    pub(super) split_stack:            bool,
 }
 
 impl<'a, 'm, 'ir> Selector<'a, 'm, 'ir> {
@@ -515,6 +547,7 @@ impl<'a, 'm, 'ir> Selector<'a, 'm, 'ir> {
             ir_block: Block::new(0),
             incoming_bytes: 0,
             sibling: false,
+            split_stack: false,
         }
     }
 

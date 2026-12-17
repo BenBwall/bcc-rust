@@ -677,8 +677,10 @@ int main(void) { return f(-1.5f)!=1.5f || l(-2.5L)!=2.5L; }";
     /// another unit supplies; mutual recursion leaves the inner call
     /// external. bcc must run the same code at its default level, and plain
     /// `inline` already does (#89 review). The native back end makes the
-    /// same choices with and without bcc's optimizer, and LLVM O2 sees the
-    /// plain inline-only bodies Clang's O2 sees (#109). A weak inline
+    /// same choices with and without bcc's optimizer, except that the
+    /// optimizer may expand a plain inline-only body, as Clang's O2 does
+    /// (`plain-direct`), and LLVM O2 sees the plain inline-only bodies
+    /// Clang's O2 sees (#109). A weak inline
     /// definition is a weak definition that the external one replaces.
     /// C99: §6.7.4p6, pp. 112-113; PDF pp. 124-125.
     #[test]
@@ -686,12 +688,12 @@ int main(void) { return f(-1.5f)!=1.5f || l(-2.5L)!=2.5L; }";
     fn recursive_forceinline_calls_match_clang_at_run_time() {
         const EXTERNAL: &str = "int f(int x) { return 100 + x; } int g(int x) { return 200 + x; } \
                                 int h(int x) { return 300 + x; } int j(int x) { return 400 + x; }";
-        // Each bcc arm with the Clang level it must agree with.
-        const ARMS: [(&[&str], &str); 4] = [
-            (&[], "-O0"),
-            (&["--llvm-opt=O2"], "-O2"),
-            (&["--backend=native"], "-O0"),
-            (&["--backend=native", "--opt=bcc"], "-O0"),
+        // Each bcc arm with the Clang levels one of which it must agree with.
+        const ARMS: [(&[&str], &[&str]); 4] = [
+            (&[], &["-O0"]),
+            (&["--llvm-opt=O2"], &["-O2"]),
+            (&["--backend=native"], &["-O0"]),
+            (&["--backend=native", "--opt=bcc"], &["-O0", "-O2"]),
         ];
         let root = std::env::temp_dir().join(format!("bcc-forceinline-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
@@ -848,11 +850,15 @@ int main(void) { return f(-1.5f)!=1.5f || l(-2.5L)!=2.5L; }";
                     .status
                     .code()
             };
-            for (flags, level) in ARMS {
-                assert_eq!(
-                    status("bcc", flags, level),
-                    status("clang", &[], level),
-                    "{name} {flags:?}: bcc against clang {level}"
+            for (flags, levels) in ARMS {
+                let bcc = status("bcc", flags, "");
+                let clang: Vec<_> = levels
+                    .iter()
+                    .map(|level| status("clang", &[], level))
+                    .collect();
+                assert!(
+                    clang.contains(&bcc),
+                    "{name} {flags:?}: bcc {bcc:?} against clang {levels:?} {clang:?}"
                 );
             }
         }

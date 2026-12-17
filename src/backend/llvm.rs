@@ -400,6 +400,20 @@ pub(crate) enum EmitError<'m> {
          lowered signature differs from the caller's"
     )]
     MustTailSignature(&'m str),
+    /// A function that cannot run on split stacks under `-fsplit-stack`
+    /// ([`crate::ir::split_stack`]): compiled without the stack-limit check,
+    /// it would overflow a stack segment.
+    #[error("@{function}: -fsplit-stack cannot be given to {refusal} with the LLVM back end")]
+    SplitStack {
+        function: &'m str,
+        refusal:  crate::ir::SplitStackRefusal,
+    },
+    /// `-fsplit-stack` for a target without glibc's stack limit in the
+    /// thread control block or libgcc's `__morestack`.
+    #[error(
+        "-fsplit-stack is not supported for {0}: only x86_64-unknown-linux-gnu has split stacks"
+    )]
+    SplitStackTarget(&'static str),
     /// Two relocations of a global share bytes; the verifier only checks
     /// that each fits.
     #[error("@{global}: the relocations at offsets {first} and {second} overlap")]

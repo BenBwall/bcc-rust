@@ -1,8 +1,10 @@
 error: missing type specifier
- --> parser-unicode-identifier.c:1:18
+ --> parser-unicode-identifier.c:1:23
   |
-1 | struct S { const λ; };
-  |                  ^ expected a type such as `int` before this
+1 | int n = sizeof (const λ);
+  |                       ^- skipped to recover
+  |                       |
+  |                       expected a type such as `int` before this
   |
   = note: C99 §6.7.2p2: every declaration needs at least one type specifier; C99 removed implicit `int`
 

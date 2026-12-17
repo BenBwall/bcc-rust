@@ -25,6 +25,11 @@ asked for, so that a count taken without it stays reproducible:
     A test with dg-shouldfail passes when its program exits with a non-zero
     status (a signal included) and fails when it exits with 0. A selector on
     the directive needs --target-selectors to be decided.
+--implemented-options
+    Pass every GCC `-f` option bcc implements (gcc_survey_options.list,
+    kept equal to bcc's option table by a unit test), such as
+    -fstrict-flex-arrays and -funsigned-bitfields, not only the torture
+    runner's list. Since 2026-12-16.
 
 No downloads or source rewrites. The surveys run it as
 
@@ -325,9 +330,13 @@ def main():
                         help="Evaluate directive target selectors for x86-64 Linux LP64 and expand ${srcdir}")
     parser.add_argument("--shouldfail", action="store_true",
                         help="Expect a non-zero exit from a test with dg-shouldfail")
+    parser.add_argument("--implemented-options", action="store_true",
+                        help="Pass every GCC -f option bcc implements (gcc_survey_options.list)")
     parser.add_argument("--output-anywhere", action="store_true",
                         help="Allow --output outside this worktree's target/")
     args = parser.parse_args()
+    if args.implemented_options:
+        torture.use_implemented_options()
     if args.arms:
         unknown = [arm for arm in args.arms.split(",") if arm not in torture.ARMS]
         if unknown:
@@ -365,7 +374,8 @@ def main():
         "arms": torture.ARMS, "bcc_options": args.bcc_option, "jobs": args.jobs,
         "timeout_seconds": args.timeout, "match": args.match, "limit": args.limit,
         "fidelity": {"additional_sources": args.additional_sources,
-                     "target_selectors": args.target_selectors, "shouldfail": args.shouldfail},
+                     "target_selectors": args.target_selectors, "shouldfail": args.shouldfail,
+                     "implemented_options": args.implemented_options},
         "host": platform.platform(), "python_version": platform.python_version(),
         "git_head": torture.invoke(["git", "rev-parse", "HEAD"], args.timeout, environment, ROOT)["stdout"].strip(),
         "git_status": torture.invoke(["git", "status", "--short"], args.timeout, environment, ROOT)["stdout"],

@@ -89,6 +89,7 @@ use self::{
 use crate::{
     ir::{
         DllStorage,
+        Entity as _,
         Linkage,
         Module,
         Symbol,
@@ -354,6 +355,16 @@ fn emit<'m>(
         }
         .into());
     }
+    // Split stacks need glibc's stack limit in the thread control block
+    // and libgcc's `__morestack`; the command line refuses the option for
+    // the other targets first.
+    if code.hardening.split_stack && target != Target::LinuxGnu {
+        return Err(Unsupported {
+            function:  None,
+            construct: Construct::SplitStackTarget,
+        }
+        .into());
+    }
     let stubs = Bump::new();
     let references = support::GlobalReferences::collect(module, &stubs);
     support::check_module(module, target, &references)?;
@@ -396,6 +407,9 @@ fn emit<'m>(
     if code.relocation(target) == Relocation::Static {
         emitter.absolute_personality();
     }
+    if code.hardening.split_stack {
+        emitter.split_stack();
+    }
     // Without unwind tables, GCC and Clang still give a debugger the
     // call-frame information, in `.debug_frame`; there is no DWARF on COFF.
     if code.omit_unwind_tables {
@@ -417,6 +431,7 @@ fn emit<'m>(
     emitter.header()?;
     let mut scratch = Bump::new();
     let indirect_returns_twice = module.returns_twice_escapes();
+    let resolvers = crate::ir::ifunc_resolvers(module, &stubs);
     for (id, function) in module.functions() {
         let Some(body) = &function.body else { continue };
         {
@@ -434,6 +449,7 @@ fn emit<'m>(
                     keep_frame_pointer: code.hardening.keep_frame_pointer,
                     stack_protector: code.hardening.stack_protector,
                     jump_tables: !code.no_jump_tables,
+                    split_stack: code.hardening.split_stack && !resolvers[id.index()],
                     avx: function
                         .target
                         .map_or(code.x86_features.avx(), |features| features.avx()),

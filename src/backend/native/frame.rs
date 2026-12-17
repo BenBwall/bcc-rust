@@ -19,6 +19,9 @@
 //!                             never in use at once share one
 //!                             (`sharing.rs`)
 //!  register save area         System V variadic functions: 176 bytes
+//!  incoming base              8 bytes, a variadic function's under
+//!                             `-fsplit-stack`: where its stack arguments
+//!                             start, maybe on the caller's segment
 //!  Win64 SSE saves            16 bytes each for `%xmm6`-`%xmm15`
 //!  spill slots                8 bytes each, shared by registers never
 //!                             live at once (`regalloc/resolve.rs`)
@@ -65,6 +68,12 @@
 //!  entry `%rsp`               the frame's top slot
 //!  stack slots to outgoing    as above
 //! ```
+//!
+//! Under `-fsplit-stack` the prologue first compares `%rsp`, less the whole
+//! frame below the return address ([`Frame::split_stack_bytes`]), with the
+//! thread's stack limit, and calls `__morestack` for a new segment if the
+//! frame would not fit (`emit.rs`). A frame in the red zone counts its bytes
+//! there too.
 //!
 //! It keeps no frame in the red zone: another handler may interrupt it on the
 //! same stack. A function with [`EntryConvention::PreserveRegisters`] saves
@@ -148,6 +157,8 @@ pub(crate) struct Frame<'a> {
     spills:               u32,
     outgoing_end:         u32,
     register_save:        u32,
+    /// The slot of [`FrameObject::IncomingBase`], if the function has one.
+    incoming_base:        u32,
     incoming:             u32,
     home:                 u32,
     /// Whether the frame follows Win64, whose frame address is the
@@ -251,6 +262,12 @@ impl<'a> Frame<'a> {
             register_save = end;
             end += u64::from(REGISTER_SAVE_BYTES);
         }
+        let mut incoming_base = 0;
+        if func.split_stack.is_some_and(|split| split.variadic_base) {
+            end = end.next_multiple_of(8);
+            incoming_base = end;
+            end += 8;
+        }
         let mut slots = ArenaVec::with_capacity_in(func.slots.len(), arena);
         slots.resize(func.slots.len(), 0);
         // A guarded frame places its slots by rank, lowest first, so the
@@ -352,6 +369,7 @@ impl<'a> Frame<'a> {
             spills: narrow(spills),
             outgoing_end: narrow(outgoing_end),
             register_save: narrow(register_save),
+            incoming_base: narrow(incoming_base),
             incoming,
             home: incoming - conv.home_area,
             win64: conv.kind == ConvKind::Win64,
@@ -371,6 +389,7 @@ impl<'a> Frame<'a> {
             | FrameObject::OutgoingEnd => return (PReg::Rsp, i64::from(self.outgoing_end)),
             | FrameObject::Spill(slot) => self.spills + 8 * slot,
             | FrameObject::RegisterSave(offset) => self.register_save + offset,
+            | FrameObject::IncomingBase => self.incoming_base,
             | FrameObject::ReturnAddress => self.home - 8,
             // On Win64 the frame address is the frame's establisher frame,
             // the address its unwind information names it by: `%rsp` after
@@ -433,6 +452,19 @@ impl<'a> Frame<'a> {
             || self.allocation() > 0
             || self.rbp_based
             || self.realign > 16
+    }
+
+    /// The bytes the frame takes below the return address, which the
+    /// `-fsplit-stack` check asks a stack segment to have above its limit:
+    /// the pushes, the frame below them, in the red zone too, and what
+    /// realigning `%rsp` for an over-aligned stack argument may take.
+    pub(crate) fn split_stack_bytes(&self) -> u32 {
+        let realign = if self.realign > 16 {
+            self.realign - 8
+        } else {
+            0
+        };
+        8 * u32::try_from(self.saved.len()).expect("at most 16 registers") + self.size + realign
     }
 
     /// The distance from `%rsp` after the prologue to the canonical frame

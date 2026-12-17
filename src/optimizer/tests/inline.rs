@@ -725,3 +725,67 @@ block0(v0: i64):
         assert_eq!(report.stats(Pass::Inline).changes, 0, "{output}");
     }
 }
+
+/// A call of an external function with a plain inline copy (a C99
+/// inline-only definition) expands the copy's body, as LLVM expands an
+/// `available_externally` body; the call stays a call of the external
+/// definition where it is not expanded. C99: §6.7.4p6, pp. 112-113;
+/// PDF pp. 124-125.
+#[test]
+fn calls_of_an_inline_only_function_expand_its_copy() {
+    let text = "\
+function @twice.inline(i32) -> i32 internal inline_copy_of @twice {
+block0(v0: i32):
+    v1 = iadd.i32 nsw v0, v0
+    return v1
+}
+
+function @twice(i32) -> i32 external
+
+function @main(i32) -> i32 external {
+block0(v0: i32):
+    v1 = call @twice(v0)
+    v2 = iadd.i32 v1, v0
+    return v2
+}
+";
+    let (output, report) = optimize_text(text, &only(&[Pass::Inline]));
+    assert_eq!(report.stats(Pass::Inline).changes, 1, "{output}");
+    let main = &output[output.find("function @main").unwrap()..];
+    assert!(!main.contains("call @twice"), "{output}");
+}
+
+/// A copy that calls its own external function is recursive, so its calls
+/// stay calls of the external definition, as for any recursive body; a
+/// declaration marked `noinline` has no copy ([`Module::inline_copy_target`]).
+#[test]
+fn recursive_or_noinline_inline_only_copies_are_not_expanded() {
+    let recursive = "\
+function @f.inline(i32) -> i32 internal inline_copy_of @f {
+block0(v0: i32):
+    v1 = call @f(v0)
+    return v1
+}
+
+function @f(i32) -> i32 external
+
+function @main(i32) -> i32 external {
+block0(v0: i32):
+    v1 = call @f(v0)
+    return v1
+}
+";
+    let (output, report) = optimize_text(recursive, &only(&[Pass::Inline]));
+    assert_eq!(report.stats(Pass::Inline).changes, 0, "{output}");
+    let never = recursive
+        .replace(
+            "function @f(i32) -> i32 external",
+            "function @f(i32) -> i32 external noinline",
+        )
+        .replace(
+            "    v1 = call @f(v0)\n    return v1\n}\n\nfunction @f(",
+            "    return v0\n}\n\nfunction @f(",
+        );
+    let (output, report) = optimize_text(&never, &only(&[Pass::Inline]));
+    assert_eq!(report.stats(Pass::Inline).changes, 0, "{output}");
+}

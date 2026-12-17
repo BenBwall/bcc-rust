@@ -214,6 +214,94 @@ mod tests {
         );
     }
 
+    /// C89's implicit `int` in member declarations (`gcc.dg/bitfld-9`): a
+    /// member written with qualifiers or attributes only is an `int`, a
+    /// bit-field so written is a plain one, and a typedef name after the
+    /// qualifiers is the member's type, as GCC 13 prints with each option.
+    /// From C99 the members are `-Wimplicit-int`, an error by default as in
+    /// GCC 14 and Clang 23.
+    #[test]
+    fn members_without_type_specifiers_are_implicit_int() {
+        let fixture = "gcc_dg_implicit_int_members.c";
+        run_everywhere(fixture, &["-std=gnu89"], "7 42 9 3 4 2 8\n111\n");
+        run_everywhere(
+            fixture,
+            &["-std=gnu89", "-funsigned-bitfields"],
+            "7 42 9 3 4 2 8\n000\n",
+        );
+        for identity in ["--compiler-identity=gcc", "--compiler-identity=clang"] {
+            let output = bcc(&[
+                identity,
+                "-std=gnu17",
+                "--emit=ir",
+                "--input",
+                "struct s { const a; volatile *p; } v;",
+            ]);
+            let stderr = text(&output.stderr);
+            assert!(!output.status.success(), "{identity}: {stderr}");
+            assert_eq!(
+                stderr.matches("[-Wimplicit-int]").count(),
+                2,
+                "{identity}: {stderr}"
+            );
+            assert!(!stderr.contains("internal error"), "{stderr}");
+        }
+    }
+
+    /// C99 inline-only definitions with no external definition
+    /// (`gcc.dg/pr48837`, `20031102-1`, `pr27959`): bcc's optimizer
+    /// expands their calls from the inline bodies, as GCC and Clang do at
+    /// `-O2`, in the interpreter and on both back ends, LLVM's code
+    /// generator alone included (the survey's arm A1). Without the
+    /// optimizer the calls name the missing external functions, as at GCC's
+    /// and Clang's `-O0`.
+    #[test]
+    fn the_optimizer_expands_calls_of_inline_only_definitions() {
+        if !cfg!(all(target_arch = "x86_64", target_os = "linux")) {
+            eprintln!("skipping: the fixture runs on an x86-64 Linux host");
+            return;
+        }
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/programs/gcc_dg_inline_only_calls.c");
+        let source = source.to_str().unwrap();
+        let expected = "42 5 1 6\n";
+        for identity in ["--compiler-identity=gcc", "--compiler-identity=clang"] {
+            let output = bcc(&[identity, "--opt=bcc", "--interpret", source]);
+            assert_eq!(
+                (output.status.code(), text(&output.stdout).as_str()),
+                (Some(0), expected),
+                "{identity}: {}",
+                text(&output.stderr)
+            );
+            for arm in [
+                &["--opt=bcc", "--llvm-opt=O2", "--llvm-codegen-only"][..],
+                &["--opt=bcc", "--backend=native"],
+                &["--opt=bcc", "--backend=llvm"],
+            ] {
+                let executable = temporary("program.exe");
+                let built = bcc(&[
+                    &[identity, source, "-o", executable.to_str().unwrap()][..],
+                    arm,
+                ]
+                .concat());
+                assert!(built.status.success(), "{arm:?}: {}", text(&built.stderr));
+                let run = run_native(&mut Command::new(&executable)).unwrap();
+                assert_eq!(
+                    (run.status.code(), text(&run.stdout).as_str()),
+                    (Some(0), expected),
+                    "{identity} {arm:?}"
+                );
+                std::fs::remove_file(executable).unwrap();
+            }
+            let output = bcc(&[identity, "--interpret", source]);
+            assert!(
+                text(&output.stderr).contains("call to @twice, which has no definition"),
+                "{}",
+                text(&output.stderr)
+            );
+        }
+    }
+
     /// An atomic structure passed or returned by value is refused by name:
     /// its calling convention is not modeled.
     #[test]

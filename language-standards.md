@@ -32,6 +32,13 @@ feature matrix, is implemented through the batch pipeline. These limits remain:
   WebAssembly targets refuse them by name. Decimal debug information and
   `printf`'s decimal conversions are missing (see
   [Decimal floating types](#decimal-floating-types-2026-12-11)).
+- `-fsplit-stack` and GNU `no_split_stack` work on `x86_64-unknown-linux-gnu`
+  alone, and refuse by name a handler, a `no_caller_saved_registers`
+  function and `__builtin_apply` on both back ends, and on the LLVM back end
+  a variadic function, a frame of 1 GiB or more of stack objects, an
+  allocation aligned above 16 bytes and `-fcf-protection` beside the option (see
+  [middle-end.md](middle-end.md), "Split stacks"); the interpreter takes the
+  option on any target.
 - Integer constants are limited to 64-bit magnitudes, except `wb` and `uwb`
   constants, which reach `BITINT_MAXWIDTH`; larger magnitudes are diagnosed.
   Preprocessing expressions use a 64-bit intmax/uintmax model.
@@ -4163,7 +4170,7 @@ Probed with GCC 14.2's `cc1`, host GCC 13 (wording), Clang 23.1.1 and TCC
 | --- | --- | --- | --- | --- |
 | Call to an undeclared function (`implicit-function-declaration`) | error from C99 (C23 too); silent in C89 | error in C99 to C17; silent in C89; C23: undeclared identifier | warning | warning (`cl` C4013) |
 | Undeclared library function (same group) | error from C99; C89: GCC's `-Wbuiltin-declaration-mismatch` wording, warning | error from C99; warning in C89 | warning | warning |
-| Implicit int: declaration, function result, undeclared identifier-list parameter, prototype parameter, named or not (`implicit-int`) | error from C99 (C23 too); silent in C89 | error in C99 to C17; silent in C89; C23: `a type specifier is required for all declarations`, no option | silent | silent |
+| Implicit int: declaration, member declaration (a bit-field included), function result, undeclared identifier-list parameter, prototype parameter, named or not (`implicit-int`) | error from C99 (C23 too); silent in C89 | error in C99 to C17; silent in C89; C23: `a type specifier is required for all declarations`, no option | silent | silent |
 | `return;` in a function with a result (`return-mismatch`) | error from C99; silent in C89 | error in every mode | warning | warning |
 | `return` with a value in a `void` function (`return-mismatch`) | error from C99; warning in C89 | error in every mode | warning | warning |
 | Identifier list in a declaration that is no definition (`declaration-missing-parameter-type`) | error from C99; warning in C89 | error in every mode, no option | silent | error, as clang-cl |
@@ -4205,7 +4212,7 @@ The GCC, Clang and TCC diagnostic formats use each compiler's words:
 | --- | --- | --- | --- |
 | implicit declaration | `implicit declaration of function 'f'` | `call to undeclared function 'f'; ISO C99 and later do not support implicit function declarations` | `implicit declaration of function 'f'` |
 | library function | as above | `call to undeclared library function 'printf' with type 'int (const char *, ...)'; ISO C99 and later do not support implicit function declarations` | as above |
-| implicit int | `type defaults to 'int' in declaration of 'x'`, `return type defaults to 'int'`, `type of 'x' defaults to 'int'` (at the function's name) | `type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int` (once per declaration), `parameter 'x' was not declared, defaults to 'int'; ...` | |
+| implicit int | `type defaults to 'int' in declaration of 'x'`, `return type defaults to 'int'`, `type of 'x' defaults to 'int'` (at the function's name), `type defaults to 'int' in type name` (an unnamed parameter or bit-field) | `type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int` (once per declaration), `parameter 'x' was not declared, defaults to 'int'; ...` | |
 | return mismatch | `'return' with no value, in function returning non-void`, `'return' with a value, in function returning void` (at the value) | `non-void function 'f' should return a value`, `void function 'g' should not return a value` | `'return' with no value`, `void function returns a value` |
 | identifier list | `parameter names (without types) in function declaration` (at the declaration) | `a parameter list without types is only allowed in a function definition` (at the first name) | |
 | int-conversion | `initialization of 'int *' from 'int' makes pointer from integer without a cast`, `assignment to ...`, `passing argument 1 of 'f' makes ...`, `returning 'int' from a function with return type 'int *' makes ...` (an initialization at its initializer) | `incompatible integer to pointer conversion initializing 'int *' with an expression of type 'int'`, `assigning to ... from ...`, `passing 'int' to parameter of type 'int *'`, `returning ... from a function with result type ...`, with `; take the address with &` or `; dereference with *` where that would fit | `assignment makes pointer from integer without a cast` (bcc keeps its own) |

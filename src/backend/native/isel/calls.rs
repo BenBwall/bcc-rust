@@ -489,9 +489,25 @@ impl<'a> Selector<'a, '_, '_> {
         match self.va_start {
             | VaStart::SystemV { gp, fp, stack } => {
                 let overflow = self.vreg();
+                // Under split stacks the variable arguments stay on the
+                // caller's segment, whose address the prologue kept.
+                let incoming = if self.split_stack {
+                    let base = self.vreg();
+                    self.emit(MInst::Mov {
+                        width: Width::B64,
+                        dst:   base,
+                        src:   Operand::Mem(Mem::new(Base::Frame(FrameObject::IncomingBase), 0)),
+                    });
+                    Mem::new(
+                        Base::Reg(base),
+                        i32::try_from(stack).expect("the support check bounds stack arguments"),
+                    )
+                } else {
+                    Mem::new(Base::Frame(FrameObject::Incoming(stack)), 0)
+                };
                 self.emit(MInst::Lea {
                     dst:  overflow,
-                    addr: Mem::new(Base::Frame(FrameObject::Incoming(stack)), 0),
+                    addr: incoming,
                 });
                 let save = self.vreg();
                 self.emit(MInst::Lea {

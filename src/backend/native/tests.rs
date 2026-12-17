@@ -15,6 +15,7 @@ mod operands;
 mod programs;
 mod selection;
 mod sibling_calls;
+mod split_stack;
 mod switches;
 mod unwind_tables;
 
@@ -159,6 +160,7 @@ fn with_selection<R>(
             stack_protector:        crate::target::StackProtector::Off,
             avx:                    false,
             jump_tables:            true,
+            split_stack:            false,
         },
         &scratch,
     )

@@ -1643,6 +1643,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         return;
                     }
                     self.check_extension_chain(member.extensions);
+                    self.implicit_member_type(member);
                     self.work.push(Work::RecordMemberBase(tag, member, members));
                     self.work.push(Work::VectorAttributes(
                         member.extensions,
